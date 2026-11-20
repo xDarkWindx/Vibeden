@@ -4429,3 +4429,145 @@ o lote de 4 segue. O `LW-2` fecha as quatro lacunas de `LW-2-B1`, mas abre dois 
 
 **Rodou:** leitura de 32.40 e do código citado (`cbf8f5bf`). **Não rodou:** nada além disso.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.40 Fechamento corrigido do Lote 3 para o codador (`BC-U1-R`, `PD2-E5-G1`, `PD2-E5-I2`, `BC-S1`) e desenho próprio de `LW-2` para o revisor (planejador, 2026-11-20; sobre `f553dcc0`)
+
+**1. Correções de `32.39` incorporadas no pedido ao codador (`docs/inbox/coder.md`, 4 commits aprovados):**
+
+1. **`BC-U1-R` (fecha `BC-U1-R-B1`, 1 efeito único: só a reversão do padrão para `off`):**
+   - Alterar apenas `default_mode = 0` (`off`) para `uniform_stream_reuse` em `src/core/policy_registry.h`, `src/core/policy.cpp`, `tools/policy-harness/mutants.py` e `docs/env-switches.md`.
+   - **Sem nenhum código extra em `buffer_cache.h` ou `uniform_stream_reuse.h`**: o `verify` existente (`ref.mapped`) permanece intacto para provar a cópia que a GPU lê; o bypass antes da leitura (`ARGON-D1`) fica fora deste lote.
+
+2. **`PD2-E5-G1` (aprovado em `32.37` e `32.39` como está):**
+   - Fast-path de 1 página de 4 KiB (`(address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE`) em `RasterizerVulkan::GuardStreamWrite` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:1456-1508`): 1 única tradução `memory.GpuToCpuAddress(address)`, `posted.marks.AnyPostedUse(*device_address, size)` e `NeedShaderPageCheck(quiet_pages != nullptr && quiet_pages->AllQuiet(*device_address, size), pipeline_cache.HasPendingRemovals())` antes de `pipeline_cache.AnyEntryOnPages` (também no loop multi-página); se `RP::GuardStable` e `!hit`, chama `posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1)` reutilizando `*device_address`.
+   - Helper puro `NeedShaderPageCheck` em `src/video_core/render_pages.h` + testes e mutantes no `frame-stats-harness`.
+
+3. **`PD2-E5-I2` (fecha `I2-B1`: alcance novo exclusivamente em `RasterizerVulkan::OnCachedWrites`):**
+   - Remover `CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate)` da entrada de `RasterizerVulkan::InvalidateGPUCache()` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:3279`).
+   - Em `RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes)` (`vk_rasterizer.cpp:3111-3112`) — único caminho chamado por `GPU::Impl::InvalidateGPUCache()` (`src/video_core/gpu.cpp:259,264`, sempre na thread `E` ou com `E` drenada após `if (cached_writes.empty()) return;` na linha `:221`) — trocar `CatchUpRenderUnlessGuarded();` por:
+     ```cpp
+     if (writes.empty()) {
+         return;
+     }
+     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
+     ```
+   - **Não tocar** `OnCacheInvalidation` (`:3215`, chamado por `gpu_thread.cpp:162,176` direto da thread da CPU do jogo e por `gpu.cpp:434` logo após `FlushRegion` `:433` que já alcança `R`) nem `OnCachedWrite` (`:3239`).
+
+4. **`BC-S1` (aprovado em `32.37` e `32.39`, com `BC-S1-D1` fechado: `Forget` quando `sync_rest_size != 0`):**
+   - Em `src/video_core/buffer_cache/geometry_binding_memo.h`, parametrizar `SyncMemo<std::size_t N = NumSlots>` e definir `inline constexpr std::size_t NumStorageSlots = 6 * 16;` (96 slots: 5 estágios gráficos + 1 compute × 16).
+   - Em `BufferCache<P>` (`buffer_cache_base.h`, `buffer_cache.h`), adicionar `GeometryBindingMemo::SyncMemo<GeometryBindingMemo::NumStorageSlots> storage_sync_memo;`, limpo nos mesmos sítios de `geometry_sync_memo` (`BindChannel`, `Clear`).
+   - Em `BufferCache<P>::SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding, bool is_written, bool needs_sync)` (`buffer_cache.h:2778`, recebendo `storage_slot = stage * 16 + index`, com `stage = 5` no compute):
+     - `PlanNativeStorageUse`, `buffer.MarkUsage`, `MarkWrittenBuffer` e `NoteGpuReach` continuam rodando sempre.
+     - Quando `use.sync_rest_size != 0`: executa ambos os `SynchronizeBuffer` (`use.sync_now` e `use.sync_rest_size`) e chama **`storage_sync_memo.Forget(storage_slot)`** (`BC-S1-D1`).
+     - Quando `use.sync_rest_size == 0`: aplica o mesmo protocolo `geometry_memo_mode` (`Off`/`On`/`Verify`, desativado se `Settings::IsGPULevelHigh()`) de `SynchronizeGeometry` (`buffer_cache.h:2209-2251`) sobre `SynchronizeBuffer(buffer, binding.device_addr, use.sync_now)` usando `storage_sync_memo` no slot `storage_slot`.
+   - Testes e mutantes no `frame-stats-harness` (`geometry_binding_memo.cpp`, `geometry-binding-memo-mutants.py`).
+
+---
+
+**2. Desenho próprio em rodada única — `LW-2`: cópia na hora do produtor para páginas de command list escritas pela GPU (`gpu-produced-data-plan.md` 15.48 item 2; fecha `LW-2-B1` itens 1 a 4; classe: contrato; para revisão em `docs/inbox/reviewer.md`):**
+
+- **Problema e teto medido:** na sacada do Ocarina (`20261120-083545`, `112520`), `TakeGpuWrittenListSnapshot` / `ReadGpuWrittenList` executa **158–179 `runtime.Finish()`/s (`67–72 ms/s` = `~2,8 ms/quadro`)** com Front, `E` e GPU parados juntos. A referência (`xFritchx` `dbd3d091`, `buffer_cache.h:8145-8350`, `vk_rasterizer.cpp:4730,4819,5774,6070,6200,6661,10726`, `vk_buffer_cache.cpp:656-710`) elimina o `Finish()` gravando cópias de 4 KiB das páginas de lista conhecidas logo após o compute dispatch ou `DMACopy` que as escreve e submetendo esse comando (`scheduler.Flush()`), de modo que a frente espera apenas a conclusão daquele tick já submetido.
+
+- **Fechamento das 4 lacunas de contrato de `LW-2-B1` + protocolos `CL-B3` e `CL-B4`:**
+
+  1. **Quem grava a cópia e como `render_thread=on` e draws são tratados (`LW-2-B1` item 1):**
+     - **Apenas `DispatchCompute` e `AccelerateDMA::BufferCopy` (`DMACopy`) coletam e gravam cópias de produtor (`collect_list_copies = true`).**
+       - Em `RasterizerVulkan::DispatchCompute` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:2536`), a primeira linha já é `CatchUpRender(CatchUpSite::DispatchCompute)`: `R` está 100% alcançada e ociosa, e o dispatch é gravado por `E` diretamente no `scheduler`.
+       - Em `AccelerateDMA::BufferCopy` (`vk_rasterizer.cpp:3769`), o método roda em `E`; antes de gravar `CopyBuffer` no `scheduler`, `Scheduler::RecordWithUploadBuffer` (`vk_scheduler.h:196`) passa por `SCHEDULER_BUFFER_COMMANDS_GATE` (`GateOnEngine`, `vk_rasterizer.cpp:1383`), que alcança `R` (`WaitPlayed(Posted())`) e drena `buffer_cache.runtime.FlushPending` antes de gravar o DMA.
+     - **Escritas de draw (`collect_list_copies == false`):**
+       - Quando `MarkWrittenBuffer` (`buffer_cache.h:2387`) roda fora de `DispatchCompute`/`DMACopy` (isto é, durante o lado dos buffers de um draw em `E` sob `render_thread=on`, ou num draw em `R`/`E`) e toca uma página inscrita em `gpu_written_registry.IsListPage(page)`:
+       - Em vez de gravar uma cópia (que sairia antes do draw de `R`!), `NoteGpuWrite` marca a página no mapa `list_page_copies` como **`draw_dirty = true`** (invalida qualquer cópia de produtor anterior daquela página e incrementa `page_entry.writes`).
+       - Quando a frente tenta usar cópias do produtor para uma entrada ou snapshot e encontra qualquer página com `draw_dirty == true` (ou sem cópia válida que cubra `copy_writes == writes`), **recusa o caminho rápido e cai no caminho exato existente** (`split.Drain` → `CatchUpRender(MemoryFlush)` → `InvalidateGPUCache` → `DownloadMemory`), que drena `E` e `R`, baixa os bytes atuais e limpa `draw_dirty = false` (`synced_writes = writes`).
+       - Isto é idêntico à distinção `entry.draw_written` do Fritchii (`xFritchx/src/video_core/buffer_cache/buffer_cache.h:8157-8163`), com a vantagem de ser por episódio (`draw_dirty` limpa após o flush exato) em vez de desabilitar a página para sempre.
+
+  2. **Submissão em `E` e espera da frente sem tocar `scheduler.Wait` nem `Flush` (`LW-2-B1` item 2):**
+     - Ao final de `RasterizerVulkan::DispatchCompute` (após `cmdbuf.Dispatch` / `cmdbuf.DispatchIndirect` e após `FlushStorageWrites()` do `SCOPE_EXIT`, ainda sob `buffer_cache.mutex` ou logo antes de soltá-lo, com `R` parada) e ao final de `AccelerateDMA::BufferCopy`:
+       - Se `buffer_cache.RecordListedPageCopies()` gravou ao menos uma cópia:
+         - `RecordListedPageCopies()` lê `const u64 copy_tick = runtime.CurrentTick();` (o tick do command chunk aberto onde o dispatch/DMA e o `CopyBuffer` da página acabaram de ser gravados), carimba `entry.copy_tick = copy_tick` em cada página copiada, e retorna `true`.
+         - O chamador em `E` (`DispatchCompute` / `BufferCopy`) chama imediatamente **`scheduler.Flush()`** (em `E`, com `R` parada!).
+         - Verificado em `Scheduler::Flush` (`vk_scheduler.cpp:68-78`) e `SubmitExecution`: `Flush()` fecha o chunk do `copy_tick`, empurra o trabalho para a `work_queue` do `VulkanWorker` e avança `master_semaphore->NextTick()` (`current_tick` passa a ser `copy_tick + 1`).
+     - **Como a frente espera (`runtime.WaitSubmittedTick(u64 tick)`):**
+       - Como `E` já chamou `scheduler.Flush()` **antes** de encerrar o método `DispatchCompute`/`BufferCopy` no anel do `GpuSplit`, e a frente espera `E` consumir até o corte (`split.WaitListCut()`, veja item 4 abaixo) **antes** de consultar `list_page_copies`, o `copy_tick` **já está garantidamente fechado e enfileirado no `VulkanWorker`** (`copy_tick < master_semaphore->CurrentTick()`).
+       - A frente chama apenas `master_semaphore->Wait(copy_tick)` (exposto via `rasterizer->WaitSubmittedListCopyTick(u64 tick)` → `scheduler.MasterSemaphore().Wait(tick)`):
+         - **Zero chamada a `scheduler.Wait(tick)`**, **zero protocolo de `capped_ticks`**, **zero `scheduler.Flush()` na frente**, **zero acesso ao `chunk` aberto de `E`/`R`**! `MasterSemaphore::Wait(tick)` (`vk_master_semaphore.h:55`) é thread-safe (`wait_mutex`/`wait_cv` ou `vkWaitSemaphores` no timeline semaphore) e já é usado por outras threads fora de `E`/`R`.
+         - Guarda defensiva: se por qualquer razão `tick >= master_semaphore->CurrentTick()` (nunca deve ocorrer após `WaitListCut`; se ocorrer, conta erro de saúde/log e retorna `false`), a frente cai imediatamente no fallback exato com `split.Drain()`.
+
+  3. **Escritas da CPU e caches sem dreno na frente (`LW-2-B1` item 3 e `CL-B2`):**
+     - **A frente NUNCA chama `InvalidateGPUCache()`, `RegisterGpuWrittenListPages()` nem toma `buffer_cache.mutex` sem `split.Drain()`!**
+     - Como lidamos com páginas novas e escritas da CPU (seguradas ou diretas) sem tocar os caches na frente:
+       - **Páginas novas:** se qualquer página da entrada ainda não está inscrita em `list_pages` (1ª vez que a página é lida como command list), ela não tem entrada em `list_page_copies` → a consulta `TryReadFromProducerCopies` retorna `std::nullopt`, e a frente executa o caminho exato existente (`split.Drain()` → `TakeGpuWrittenListSnapshot` / `ReadGpuWrittenList`), que registra a página sob `buffer_cache.mutex` com `E` drenada!
+       - **Escritas da CPU sobre páginas já inscritas em `list_pages`:**
+         - Pelo protocolo já implementado e aprovado em `15.44`, `15.59` e `15.69` (`RegisterGpuWrittenListPages` em `buffer_cache.h:2472-2478`): toda página registrada como `list_page` **tem seus bits removidos do `held_write_mirror` para sempre** (`held_write_mirror->ListPages(*chunk.device, chunk.size)`).
+         - Além disso, toda escrita da CPU que atinge uma `list_page` passa por `OnCPUWrite` (`buffer_cache.h:254`, que chama `NoteCpuOverwriteNotice()`, e `CompleteCpuOverwrite()` / `CompleteGuestCpuWrite` em `core/memory.cpp` após o store, `15.69`) ou por `CachedWriteMemory`/`WriteMemory` (`NoteCpuWriteApplied` → `NoteCpuOverwrite()`).
+         - Em ambos os pontos (`OnCPUWrite`, `NoteCpuWriteApplied` e `WriteMemory`), quando a faixa cruza uma `list_page`, além de incrementar `SessionCpuOverwriteGeneration()`, invalidamos a cópia do produtor daquela página em `list_page_copies` (`entry.cpu_overwritten = true` ou `++entry.writes` sob `list_copy_mutex`, e em `CompleteGuestCpuWrite` o incremento de `CpuOverwriteGeneration()` já acontece após o store).
+         - Cada cópia de produtor em `list_page_copies` guarda a `u64 cpu_generation` (`CpuOverwriteGeneration()`) lida quando a cópia foi registrada. Se a CPU escreveu na página desde então (`CpuOverwriteGeneration() != copy_cpu_generation` ou `entry.cpu_overwritten` ou aviso segurado pendente), `TryReadFromProducerCopies` recusa o caminho sem dreno e **cai no caminho exato com `split.Drain()` + `InvalidateGPUCache()`**!
+         - Resultado: no caso comum (99,9% dos cortes no Ocarina e no Bananza, onde a GPU escreve os comandos na página de lista e a CPU não reescreve a mesma página no mesmo quadro), a frente **não tem nenhum aviso segurado da CPU para aplicar naquela página** e compõe 100% da cópia do produtor + `submitted_bytes` (usando um snapshot da proveniência `gpu_written_words` da página salvo em `list_page_copies[page].gpu_words_bitset` sob `list_copy_mutex`). Se a CPU tocou na página, cai com segurança total no `split.Drain()` exato!
+
+  4. **Posição do produtor (`CL-B3`), múltiplos buffers por página, não-coerência (`CL-B4`) e tempo de vida do staging (`LW-2-B1` item 4):**
+     - **Qual contador do `E` diz "gravou até o produtor" (`CL-B3`):**
+       - Pela regra já estabelecida e aprovada em `15.13` passo 1 e `15.59` (`LW-1`), todo produtor que alimenta um fetch de command list está ordenado antes da entrada por uma espera de nível de host (o bit `sync` da entrada = `NoteListCut()`, que grava `cut_target = write_position`, ou um acquire que chama `NoteQueuedRelease(position)` atualizando `cut_target` em `gpu_split.h:212`).
+       - Antes mesmo de entrar em `ProcessGpuWrittenEntry`, `DmaPusher::Step` **já chama `split.WaitListCut()`** (`gpu_split.h:284`), que bloqueia a frente até `consumed >= cut_target` (com `memory_order_acquire` pareado com o `StoreConsumed` `seq_cst` de `E` após executar cada entrada do anel)!
+       - Além disso, para cobrir qualquer produtor enviado *depois* do último `cut_target` (ex.: quando o jogo usa `WaitForIdle` ou semáforo sem bit `sync` na entrada), `GpuSplit` já mantém `last_compute_entry` (`gpu_split.h:440`); estendemos para `u64 last_list_producer_position` em `GpuSplit` (atualizado na frente ao enviar `KeplerCompute` ou `MaxwellDMA::Launch`). Antes de consultar `list_page_copies`, a frente chama **`split.WaitUntil(split.LastListProducerPosition(), BackStats::DrainGpuWrittenList)`** (`gpu_split.h:260` — método que **já existe** no código!).
+       - Assim que `WaitUntil` retorna, `E` já executou todos os dispatches e DMAs enviados até ali, já gravou `RecordListedPageCopies()` e já chamou `scheduler.Flush()`.
+       - No `GpuSplit::Stop(bool session_end)` (`gpu_split.cpp:175`), `E` já foi `join()`ed; limpamos `list_page_copies` e devolvemos os stagings ao pool antes de reiniciar ou encerrar a sessão (`CL-B3`).
+     - **Página que atravessa mais de um buffer no `BufferCache`:**
+       - Em `RecordListedPageCopies()`, para cada página `page_addr` (`4096 B`) em `pending_list_page_copies`:
+         - Aloca um único `StagingBufferRef staging = runtime.DownloadStagingBuffer(4096, true);`.
+         - Percorre `ForEachBufferInRange(page_addr, 4096, [&](BufferId, Buffer& buffer) { ... })`: para cada buffer que cobre um sub-intervalo `[begin, end)` da página (`begin = max(page_addr, buffer.CpuAddr())`, `end = min(page_addr + 4096, buffer.CpuAddr() + buffer.SizeBytes())`), grava `runtime.CopyBuffer(staging.buffer, buffer, copy_piece, true)` no offset `staging.offset + (begin - page_addr)` e marca os bits correspondentes em `covered_words` (`std::bitset<1024>`).
+         - Só publica a cópia como completa se todos os `gpu_written_words` da página naquele momento estão cobertos por `covered_words` (caso contrário, marca `complete = false` e a frente cai no dreno exato).
+     - **Invalidação de staging não-coerente (`CL-B4`):**
+       - `StagingBufferRef` já carrega `VideoCommon::InvalidateDescriptor<VkDeviceMemory> invalidate` imutável (`vk_staging_buffer_pool.h:34-36`), e `StagingBufferPool::Invalidate(const StagingBufferRef& ref)` (`:58-59`) é **thread-safe por construção** ("touches no pool or allocator state... Coherent: nothing; not coherent: `vkInvalidateMappedMemoryRanges` on the descriptor's range").
+       - Na frente, após `WaitSubmittedListCopyTick(entry.copy_tick)` concluir e sob `list_copy_mutex` (ou copiando para o `ListSnapshot` sob `list_copy_mutex` após o wait), a frente chama `runtime.InvalidateStaging(entry.staging)` antes de ler `entry.staging.mapped_span`! Isso cumpre 100% do contrato `7.7` / `CL-B4` sem tocar no `StagingBufferPool`.
+     - **Vida e liberação do `StagingBufferRef` adiado (`deferred = true`):**
+       - Quem aloca e quem libera é **exclusivamente `E`**, sob `buffer_cache.mutex`:
+         - Quando `E` substitui `entry.staging` por uma cópia mais nova em `RecordListedPageCopies()` (ou invalida em `Clear`/`DeleteBuffer`), `E` move o `{old_tick, old_staging}` para `retired_list_copies` (`std::vector<std::pair<u64, StagingBufferRef>>` em `BufferCache`).
+         - Como a frente lê `entry.staging.mapped_span` segurando `list_copy_mutex` (apenas um `memcpy` de ≤ 4 KiB para o `ListSnapshot` da frente *depois* que `WaitSubmittedListCopyTick` já terminou fora do lock), e `E` também toma `list_copy_mutex` ao substituir `entry.staging`, **nenhum leitor da frente pode estar lendo um `old_staging` que foi movido para `retired_list_copies`**!
+         - Em `RecordListedPageCopies()` e em `BufferCache::TickFrame()` (`buffer_cache.h:188`), `E` varre `retired_list_copies` e, para cada entrada com `runtime.IsFree(retired.first)` (que usa `capped_ticks` se `render_thread=on`), chama `runtime.FreeDeferredStagingBuffer(retired.second)` e remove do vetor. No destrutor / `Clear`, libera todas.
+
+- **Fluxo resumido na frente (`DmaPusher::ProcessGpuWrittenEntry` em `dma_pusher.cpp:470-560`):**
+  1. Se o `list_snapshot` da frente já serve a entrada (`SnapshotReason::Use` da mesma época e `CpuOverwriteGeneration()`), compõe direto dele sem tocar em nada (0 ns de espera, como hoje em `LW-1c`).
+  2. Quando o `list_snapshot` precisa ser renovado (ou em `ReadGpuWrittenList` por entrada):
+     - Antes de chamar `split.Drain()`, a frente chama `split.WaitUntil(split.LastListProducerPosition(), BackStats::DrainGpuWrittenList)` e tenta `rasterizer->TryTakeGpuWrittenListSnapshotFromCopies(chunks, split.ListCutEpoch(), list_snapshot)` (ou `TryReadGpuWrittenListFromCopies`):
+       - Verifica sob `list_copy_mutex` se todas as páginas com bits GPU-written conhecidas (para snapshot) ou da entrada (para entry) estão em `list_page_copies`, têm `complete && !draw_dirty && copy_writes == writes && cpu_generation == CpuOverwriteGeneration()`.
+       - Coleta os `copy_tick` distintos que ainda não estão livres (`!master_semaphore.IsFree(tick)`), solta `list_copy_mutex`, chama `WaitSubmittedListCopyTick(tick)` para cada um (tipicamente 1 tick por corte!).
+       - Re-adquire `list_copy_mutex`, reconfere que as entradas e `CpuOverwriteGeneration()` não mudaram durante a espera, chama `InvalidateStaging(entry.staging)` para cada página e constrói o `ListSnapshot` copiando apenas as faixas de `entry.gpu_words` de `entry.staging.mapped_span`!
+     - Se qualquer página não estiver pronta em `list_page_copies` (1ª vez da página, escrita por draw, ou escrita pela CPU), retorna `false` e executa o caminho exato com `split.Drain()` logo abaixo, sem nenhuma perda de exatidão.
+  3. **Verificação (`gpu_list_reads=verify`):** após compor pelo caminho rápido (`TryTakeGpuWrittenListSnapshotFromCopies`), executa também o caminho com `split.Drain()` + `DownloadMemory` e compara palavra por palavra (qualquer diferença incrementa `verify_mismatches` e loga erro com `LogBudget`; deve ser `0`).
+- **Testes + mutantes (`gpu-written-lists-harness`):**
+  - Produtor `DispatchCompute`/`DMACopy` gravando cópia de página `listed` (incluindo página que cruza 2 buffers) e submetendo `copy_tick`; frente compondo sem `Drain` e sem `Finish`, chamando `InvalidateStaging` no ramo não-coerente.
+  - Escrita por draw (`collect_list_copies == false`) marcando `draw_dirty` → frente caindo no `Drain` exato e limpando `draw_dirty`.
+  - Escrita da CPU (`OnCPUWrite` / `CompleteCpuOverwrite` / `CachedWriteMemory`) mudando `CpuOverwriteGeneration()` → frente recusando a cópia do produtor e caindo no `Drain` exato.
+  - Aposentadoria de `StagingBufferRef` em `retired_list_copies` só liberando quando `IsFree(old_tick)` é verdadeiro.
+  - Mutantes cobrindo cada uma das 4 condições (`draw_dirty`, `WaitSubmittedListCopyTick`, `InvalidateStaging`, `CpuOverwriteGeneration`, `IsFree` antes de `FreeDeferredStagingBuffer`).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.43 Parecer do delta `32.42` (`LW-2`) sobre `1a103734` (revisor, 2026-11-20)
+
+**Veredito:** aprovado; o `LW-2` (passo a) vai ao codador depois do lote de 4. [B] abertos: nenhum.
+
+- **LW2-B1 fechado:** os escritores listados conferem no código: `WriteMemory` (`buffer_cache.h:202`), o inline de
+  `CachedWriteMemory` (:244), `DMACopy` (:342; o destino inteiro é o certo, porque `CopyBuffer` sobrescreve tudo),
+  `DMAClear` (:418), `DiscardWrite` (:474), `UploadMemory` (:2877) e `InlineMemoryImplementation` (:3016, único
+  chamador de `RunInlineMemory`). A junção de buffers (`ClearBuffer` do buffer novo, :2711, e as cópias da junção) não
+  muda conteúdo e cai em `DeleteBuffer` → `stale`, o que é conservador.
+- **LW2-B2 fechado pela saída (a):** com o `Drain` mantido, todo escritor já rodou, e a troca é só de `DownloadMemory`
+  + `Finish` pela cópia + espera do tick. A guarda `tick < CurrentTick()` vale porque o `Flush` do produtor roda no E
+  antes de o dreno voltar.
+- **LW2-D1/D2:** aceitos como escritos.
+
+**[D]**
+- **LW2-D3 (`verify`):** o `verify` do corte (`dma_pusher.cpp`, `snapshot_composed = verify`) compõe a foto e confere
+  contra `ReadGpuWrittenList`. Com `allow_producer_copies = false` nesse ramo, a foto (por cópias) é que fica provada
+  contra o download exato. O relato diz isso com a contagem dos dois lados.
+- **LW2-D4 (espera com trava):** a espera do tick roda dentro de `SnapshotGpuWrittenLists`, com `buffer_cache.mutex`
+  segurado, como o `Finish` de hoje. Com E drenado e R parado não há quem disputar, mas conta em `e_wait_holding_lock` ou
+  na linha de esperas; o relato separa isso.
+- **LW2-D5 (taxa de acerto):** o `Invalidate` por `UploadMemory`/`WriteMemory` é conservador: só um produtor novo limpa
+  o `stale`. Separe `copy_fallbacks_stale` pelo `MutationKind`, para ver se upload de CPU derruba o acerto no Ocarina.
+
+**Rodou:** leitura de 32.42 e do código citado (`1a103734`). **Não rodou:** nada além disso.
+
