@@ -445,6 +445,23 @@ Conferido: `BindHostGraphicsUniformBuffer` (`buffer_cache.h:1250-1335`); os úni
 **Rodou:** leitura do desenho, do código e dos 3 logs novos. **Não rodou:** harness, mutantes, `msvc-check` (desenho sem
 diff; o diff opcional foi relatado com contagem pelo codador).
 
+### 32.32 Evidências medidas (`46b9b80d` + Fritchii `ONEF=0`, 2026-11-20; `vibeden-logs-20261120-112743.zip`)
+
+Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
+
+| Braço | FPS | Quadro | `Back` (`E`) | `Render` (`R`) | `Front` | Evidência |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Vibeden Base (`pin=off`, `ff92267` `verify`) | 21,96 | 45,5 ms | 35,4 ms (`12,11 µs/draw`) | — | 48,8% drain | `20261120-083545` |
+| Vibeden Base + `gpu_thread_placement=pin` | **24,06** (overlay 25) | **41,6 ms** | **32,6 ms** (`11,10 µs/draw`, **-8,3%**) | — | 41,7% drain | `20261120-112720` |
+| Vibeden Combo + `M1 + B5` (sem stats / com stats) | **25** (avg 39,9 / 39,6 ms) | **39,6–39,9 ms** | **~30,5 ms** (`76,3%` busy) | **13,7 ms** (`34,6%` busy) | 36,3% drain | `20261120-112520` |
+| Fritchii v6.2 `ONEF=0` (Clang 22.1.8, **sem** render thread) | **41** (`low 39`) | **24,4 ms** | **23,0 ms** | — | **24,2 ms** (`Limited by front`) | print `image_4.png` |
+| Fritchii v6.2 `ONEF=1` (Clang 22.1.8, com render thread) | **55** | **18,7 ms** | **16,3 ms** | **16,7 ms** | **16,2 ms** | print anterior |
+
+**Decisão após `32.31` + `32.32`:**
+- **SMT confirmado (`gpu_thread_placement=pin`):** `-2,8 ms/quadro` na base (`35,4 → 32,6 ms`, `12,11 → 11,10 µs/draw`).
+- **`M1` + `B5` validados com imagem limpa:** `memory flush` `17.383/s → 103/s` (-99,4%), `E caught R up` `-79%`, `read ahead = 0`, `handle misses = 0`.
+- **Aceito `[D] PD2-E5-I1-D1`:** **pular `PD2-E5-I1`** (agora só `101/s` em `blit or copy`) e enfileirar já ao codador **`BC-U1` + `BC-G1`** (aprovados sem `[B]` em `32.31`), que atacam os `~9,6 ms/f` de diferença real do `Back` (Base e Combo). O próximo desenho ataca **`memory invalidate` (`1.940/s`, 78% do `park sleep`)** + o resto de `E`.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**

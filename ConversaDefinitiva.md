@@ -795,3 +795,21 @@ Li a leitura do Auditor e a Rodada 11 do Revisor. **100% alinhados** — os dois
   3. **`PD2-E5-I1`:** `AccelerateInlineToMemory` em `E` sem `CatchUpRender` quando `AllQuiet` + `GuardStreamWrite` (com detector `read ahead == 0`) — alvo medido `~1,4 ms/f` de `Park` no Combo.
 - **Lote 3 (condicionado aos dados do `46b9b80d` + Lote 2):** `OCCL_LEAN` se `occl-lean candidates/s` confirmar o alvo, mais últimos sites de `Park` (`LendDraw`/`ResetCounter`), mais `CaptureHandles`/`KeyKeep`/`StorageSyncMemo` até `E ≤ 16,5 ms` (teto do `Front` e de `R`).
 
+---
+
+## Evidências medidas (Rodada 13, 2026-11-20; `46b9b80d` + Fritchii `ONEF=0`)
+
+Fonte: `vibeden-logs-20261120-112743.zip` + 4 prints na sacada (1×, SMAA, ScaleForce, `force_max_clock=false`), registrados também em `docs/draw-path-plan.md` `32.32`:
+
+| Braço | FPS | Quadro | `Back` (`E`) | `Render` (`R`) | `Front` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vibeden Base (`pin=off`, `ff92267`) | 21,96 | 45,5 ms | 35,4 ms (`12,11 µs/draw`) | — | 48,8% drain |
+| Vibeden Base + `gpu_thread_placement=pin` | **24,06** (overlay 25) | **41,6 ms** | **32,6 ms** (`11,10 µs/draw`, **-8,3%**) | — | 41,7% drain |
+| Vibeden Combo + `M1 + B5` (sem / com stats) | **25** (39,9 / 39,6 ms) | **39,6–39,9 ms** | **~30,5 ms** (`76,3%` busy) | **13,7 ms** (`34,6%` busy) | 36,3% drain |
+| Fritchii v6.2 `ONEF=0` (Clang 22.1.8, sem render thread) | **41** (`low 39`) | **24,4 ms** | **23,0 ms** | — | **24,2 ms** (`Limited by front`) |
+
+- **1. SMT provado (Auditor confirmado):** `gpu_thread_placement=pin` sozinho na base tirou **`2,8 ms/quadro`** (`35,4 → 32,6 ms`, `12,11 → 11,10 µs/draw`).
+- **2. `M1` + `B5` validados com imagem limpa:** `memory flush` catch-ups desabaram **`17.383/s → 103/s` (-99,4%)**, `E caught R up` caiu **`26.185/s → 5.520/s` (-79%)**, `E park sleep = 14,7 ms/s` (`0,58 ms/f`, sendo `11,4 ms/s` em `memory invalidate 1.920/s`), `read ahead = 0`, `handle misses = 0`.
+- **3. Hipótese da Rodada 11 retirada:** o Fritchii v6.2 **sem** render thread (`ONEF=0`) já bate **41 FPS (`Back = 23,0 ms`)**, `~9,6 ms/quadro` à frente do nosso `Back` (`32,6 ms` com `pin`). No nosso combo, `R` já sobra (`65,4%` ocioso) enquanto `E` segue em `~30,5 ms/f`. **Os dois caminhos se confirmam na ordem do Lote 2 (`32.30`):** cortar trabalho próprio de `E` (`BC-U1`, `BC-G1`) + limpar os `CatchUpRender` de invalidação/inline (`PD2-E5-I1`), além de avaliar Clang/PGO no Windows quando fecharmos os cortes de código.
+
+

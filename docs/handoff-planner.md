@@ -3,21 +3,21 @@
 Atualizado: 2026-11-20 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Em curso: `Lote1-B1` (`46b9b80d`) entregue e validado no Windows (`poll_equal_waits 0/s`, sem travar); consenso fechado com Auditor e Revisor (`ConversaDefinitiva.md` Rodadas 5–12): gargalo é CPU em `E` (`35,3 ms` base; `R` já faz `15,0 ms` e `Front` `17,0 ms`, iguais ao Fritchii v6.2). Plugagem 3D de `C3-E3` pausada.
-- Fechado **desenho `32.30` — Lote 2 (`BC-U1`, `BC-G1`, `PD2-E5-I1`)** e enviado ao revisor (`inbox/reviewer.md`), junto com o diff `46b9b80d..af5076fb`.
-- Próximo passo: parecer do revisor sobre `32.30` → implementação pelo codador → 1 rebuild Windows; em paralelo, usuário pode rodar no `46b9b80d` já compilado o combo com `M1+B5` (`macro_query_reads=stale`) e o teste SMT (`base + pin`), que decidem o Lote 3 (`OCCL_LEAN` etc.).
+- Medido e documentado (`32.31`–`32.32`, `46b9b80d` + Fritchii `ONEF=0`): Base+`pin` = **24,06 FPS** (`Back 32,6 ms`, `-8,3%` `µs/draw`); Combo+`M1+B5` = **25 FPS** (`39,6 ms`, `memory flush` `17.383→103/s`, `E caught R up` `-79%`, imagem limpa, `R` 65% ocioso, `E` `~30,5 ms` e `memory invalidate` `1.940/s`); Fritchii `ONEF=0` = **41 FPS** (`Back 23,0 ms`).
+- Desenho **`32.30`** + diff `46b9b80d..af5076fb` **aprovados** pelo revisor (`32.31`, 0 `[B]`, 4 `[D]`); aceito `PD2-E5-I1-D1` (pular `I1`). **`BC-U1` + `BC-G1`** já enfileirados ao codador (`inbox/coder.md`).
+- Próximo passo: entrega de `BC-U1` + `BC-G1` pelo codador → revisão do diff → 1 rebuild Windows; em paralelo, desenhar o corte de `MemoryInvalidate` (`1.940/s`, 78% do `park sleep`).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.30: desenho fechado do Lote 2 (`BC-U1`, `BC-G1`, `PD2-E5-I1`) e porta do Lote 3.
-- `ConversaDefinitiva.md` Rodadas 10–12: acordo completo entre Auditor, Revisor e Planejador.
+- `draw-path-plan.md` 32.30–32.32: desenho do Lote 2, parecer aprovado (`32.31`) e evidências `46b9b80d` (`32.32`).
+- `inbox/coder.md`: pedido aberto de `BC-U1` + `BC-G1`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: no `46b9b80d` já compilado: combo `M1+B5` (sem/com stats, lê `occl-lean candidates/s`), base `pin`, opcional Fritchii `ONEF=0`; depois 1 rebuild com o Lote 2 (`32.30`); FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight `capture_compat=on`.
+`windows-pending.md`: 1 rebuild após `BC-U1` + `BC-G1` (`32.30`); FE `acquire_answer=verify`; Bananza; PGO/Clang Windows; Nsight `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: caixa vazia (`C3-E3` 3D pausado) · `inbox/coder.md`.
-- Para revisor: desenho **`32.30`** (Lote 2) + diff `46b9b80d..af5076fb` · `inbox/reviewer.md`.
+- Para codador: **`BC-U1` + `BC-G1`** (`32.30`, aprovado em `32.31`) · `inbox/coder.md`.
+- Para revisor: caixa vazia (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
