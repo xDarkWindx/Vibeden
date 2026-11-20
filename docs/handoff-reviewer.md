@@ -1,9 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `2b32b920`.
+Atualizado em 2026-11-20 sobre `cbf8f5bf`.
 
 ## 1. Agora
 
+- LW-2 (32.40 parte 2) revisado em 32.41: 2 [B] (inline sem `writes`; visibilidade depois do `cut_target`: fazer (a) com `Drain`). Parte 1 confere; lote de 4 segue.
 - Fechamento 32.38 revisado (32.39): G1, BC-S1 seguem; BC-U1-R só reversão; I2 só em `OnCachedWrites`; LW-2 volta como desenho próprio. Pedido ao codador precisa de correção do planejador.
 - Desenho 32.36 e `DesenhoArgon.md` revisados (32.37): BC-U1-R, G1, BC-S1, LW-2 aprovados; I2 com condição; 6 [B], 4 [D].
   Pedido ao Windows: spans do E combo × base (`112520`/`112720`), `invalidate empty`, `sample packets overlap`, `Finish`.

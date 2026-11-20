@@ -213,38 +213,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.32 Evidências medidas (`46b9b80d` + Fritchii `ONEF=0`, 2026-11-20; `vibeden-logs-20261120-112743.zip`)
-
-Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
-
-| Braço | FPS | Quadro | `Back` (`E`) | `Render` (`R`) | `Front` | Evidência |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Vibeden Base (`pin=off`, `ff92267` `verify`) | 21,96 | 45,5 ms | 35,4 ms (`12,11 µs/draw`) | — | 48,8% drain | `20261120-083545` |
-| Vibeden Base + `gpu_thread_placement=pin` | **24,06** (overlay 25) | **41,6 ms** | **32,6 ms** (`11,10 µs/draw`, **-8,3%**) | — | 41,7% drain | `20261120-112720` |
-| Vibeden Combo + `M1 + B5` (sem stats / com stats) | **25** (avg 39,9 / 39,6 ms) | **39,6–39,9 ms** | **~30,5 ms** (`76,3%` busy) | **13,7 ms** (`34,6%` busy) | 36,3% drain | `20261120-112520` |
-| Fritchii v6.2 `ONEF=0` (Clang 22.1.8, **sem** render thread) | **41** (`low 39`) | **24,4 ms** | **23,0 ms** | — | **24,2 ms** (`Limited by front`) | print `image_4.png` |
-| Fritchii v6.2 `ONEF=1` (Clang 22.1.8, com render thread) | **55** | **18,7 ms** | **16,3 ms** | **16,7 ms** | **16,2 ms** | print anterior |
-
-**Decisão após `32.31` + `32.32`:**
-- **SMT confirmado (`gpu_thread_placement=pin`):** `-2,8 ms/quadro` na base (`35,4 → 32,6 ms`, `12,11 → 11,10 µs/draw`).
-- **`M1` + `B5` validados com imagem limpa:** `memory flush` `17.383/s → 103/s` (-99,4%), `E caught R up` `-79%`, `read ahead = 0`, `handle misses = 0`.
-- **Aceito `[D] PD2-E5-I1-D1`:** **pular `PD2-E5-I1`** (agora só `101/s` em `blit or copy`) e enfileirar já ao codador **`BC-U1` + `BC-G1`** (aprovados sem `[B]` em `32.31`), que atacam os `~9,6 ms/f` de diferença real do `Back` (Base e Combo). O próximo desenho ataca **`memory invalidate` (`1.940/s`, 78% do `park sleep`)** + o resto de `E`.
-
-### 32.35 Resultado medido do Lote 2 (`2736e86b`, 2026-11-20; `vibeden-logs-20261120-132547.zip`)
-
-Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
-- **`verify` (`20261120-132000`):** `verify_mismatches = 0` em ambos (`BC-U1` e `BC-G1`). O `verify` do `BC-U1` caiu para
-  `2,4 FPS` (`stage buffers 93,3%`, `375 µs/draw`) porque `buffer_cache.h:1456` faz `memcmp` em `ref.mapped` (memória
-  Write-Combined na PCIe).
-- **Base + `gpu_thread_placement=pin` (`20261120-132540` vs `46b9b80d` `20261120-112720`):**
-  - `BC-G1` (`geometry_bind_memo=on`) **ganhou**: `bindings kept 50.250/s` (48%), `syncs skipped 114.797/s` (67,6%),
-    span `buffers` caiu **`6,2% → 5,3%` (`-0,37 ms/f`)**.
-  - `BC-U1` (`uniform_stream_reuse=on`) **regrediu `+1,90 ms/f`**: span `stage buffers` subiu **`7,8% → 12,3%`**
-    (`3,24 → 5,14 ms/f`), levando `Back busy` de `32,6 → 33,2 ms` (`11,10 → 11,43 µs/draw`) e o combo sem stats de
-    `25 → 24 FPS` (`39,9 → 41,5 ms`). Causa (verificada em `buffer_cache.h:1440-1480`): tabela de `2,46 MiB` estoura o
-    L2 de 512 KiB comparando `153 MB/s`, e lê `scratch` antes de checar `Kind::Direct` (`129k/s` cópias duplas).
-- **Decisão:** reverter o padrão de `uniform_stream_reuse` para **`off`** no `dev` (`BC-U1-R`); manter `geometry_bind_memo=on`.
-
 ### 32.37 Parecer do desenho `32.36` (Lote 3) e do `DesenhoArgon.md` (Lotes A, B, C) sobre `698a6b51` (revisor, 2026-11-20)
 
 **Veredito:** `BC-U1-R`, `PD2-E5-G1`, `BC-S1` (A3) e `LW-2` (C3) aprovados para o codador; `PD2-E5-I2` aprovado com
@@ -476,6 +444,54 @@ codador chegue aos itens 1, 2 e 4.
   - Escrita da CPU (`OnCPUWrite` / `CompleteCpuOverwrite` / `CachedWriteMemory`) mudando `CpuOverwriteGeneration()` → frente recusando a cópia do produtor e caindo no `Drain` exato.
   - Aposentadoria de `StagingBufferRef` em `retired_list_copies` só liberando quando `IsFree(old_tick)` é verdadeiro.
   - Mutantes cobrindo cada uma das 4 condições (`draw_dirty`, `WaitSubmittedListCopyTick`, `InvalidateStaging`, `CpuOverwriteGeneration`, `IsFree` antes de `FreeDeferredStagingBuffer`).
+
+### 32.41 Parecer do desenho próprio de `LW-2` (32.40 parte 2) e das correções da parte 1, sobre `cbf8f5bf` (revisor, 2026-11-20)
+
+**Veredito:** a parte 1 confere com o 32.39 (BC-U1-R só a reversão; I2 só em `OnCachedWrites`; `Forget` no BC-S1) e
+o lote de 4 segue. O `LW-2` fecha as quatro lacunas de `LW-2-B1`, mas abre dois furos de exatidão. [B] abertos: 2.
+
+**Fechadas (conferido no código):**
+- **Quem grava:** `DispatchCompute` alcança o R na entrada (`vk_rasterizer.cpp:2535`). O DMA passa pelo
+  `GateOnEngine`. Qualquer outro `MarkWrittenBuffer` fora desses dois, inclusive o `ObtainCPUBuffer(MarkAsWritten)`
+  (`buffer_cache.h:472`), cai em `draw_dirty`.
+- **Espera da frente:** `MasterSemaphore::Wait` serve a outra thread (`vk_master_semaphore.cpp:80-105`: atômico,
+  `Refresh` e fila da `WaitThread`). O `Flush` do tick da cópia fica no E, com o R parado.
+- **Caches sem dreno:** a frente não toca cache nem `buffer_cache.mutex`. A ordem das travas é `buffer_cache.mutex` →
+  `list_copy_mutex` no E e só `list_copy_mutex` na frente.
+- **Posição, várias páginas, staging:** `WaitUntil` existe (`gpu_split.h:260`). A cópia cobre a página por sub-faixa,
+  confere a cobertura dos `gpu_written_words` e invalida o staging não coerente. Só o E solta o staging, e só com
+  `IsFree`.
+
+**[B]**
+- **LW2-B1 (escritores que o `writes` não vê):** `NoteGpuWrite` só tem dois chamadores: `MarkWrittenBuffer` (:2403) e
+  a cópia entre buffers (:396). O upload inline sobre palavras escritas pela GPU (`InlineMemory` →
+  `UploadFlow::RunInlineMemory`) escreve no buffer e na memória do jogo sem passar por `NoteGpuWrite` nem por
+  `NoteCpuWriteApplied`, então não muda `writes` nem a geração da CPU. O caminho exato baixa o buffer e vê o valor
+  novo; a cópia do produtor, gravada antes, tem o velho, e a palavra continua marcada como escrita pela GPU. Resultado:
+  lista de comandos errada, que é justamente o padrão de remendar uma lista que a GPU gerou. Precisa de um ponto único:
+  toda mudança de conteúdo de buffer sobre página de lista (storage, DMA, inline, `ClearBuffer`, upload) sobe o
+  `writes` da página, com um teste por caminho no `gpu-written-lists-harness`. O `verify` só pega o caso se a cena o
+  tiver.
+- **LW2-B2 (o que tem de estar visível depois do `cut_target`):** o `WaitListCut` cobre tudo o que veio antes da espera
+  de host. Depois disso, o desenho espera os dispatches e DMAs (`LastListProducerPosition`), mas não os draws nem os
+  uploads inline enviados entre o último produtor e a entrada. Como o E segue rodando, um draw desses pode marcar
+  `draw_dirty` enquanto a frente já compõe da cópia. O caminho exato drena tudo. Sem uma regra escrita, isso é um
+  relaxamento implícito. Duas saídas:
+  - **(a) Exata, primeiro passo (recomendada):** manter o `split.Drain()`. Todo escritor já rodou, e não há corrida com
+    `draw_dirty`. Troca-se só o `DownloadMemory` + `Finish` pela cópia do produtor + `Wait(copy_tick)`. Sai o que o
+    teto mede (a GPU terminando a fila inteira) e fica só a espera pelo tick do produtor, que já é anterior.
+  - **(b) Depois de (a) medida:** a espera parcial como política declarada (`gpu_list_reads`), com contador e
+    `verify`, e com a regra escrita: o que vem depois do `cut_target` não precisa estar visível (semântica da GPU)
+    ou precisa por inteiro. Uma regra que espera o compute e não espera o draw não vale.
+
+**[D]**
+- **LW2-D1:** contar `list copy flushes/s` e as páginas copiadas por flush. Cada dispatch que toca página de lista vira
+  uma submissão a mais.
+- **LW2-D2:** o ganho real é menor que o teto de 2,8 ms. A frente ainda espera a GPU até o tick do produtor; em (a) o E
+  fica parado durante essa espera, como hoje. O critério de pronto diz quanto do `Finish` (67–72 ms/s) virou espera de
+  tick.
+
+**Rodou:** leitura de 32.40 e do código citado (`cbf8f5bf`). **Não rodou:** nada além disso.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

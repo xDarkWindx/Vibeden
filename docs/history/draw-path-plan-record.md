@@ -4212,3 +4212,41 @@ Quatro commits independentes, nesta ordem:
     - Quando `!is_new` em `table.Read(*gpu_memory, index)` e `entry.generation == bank_generation`: recupera `view_id` em $O(1)$ sem `unordered_map::find`; se `entry.clean_no_alias`, atualiza apenas `lru_cache.Touch(slot_images[image_id].lru_index, frame_tick)` quando `entry.frame_tick != frame_tick` (exatamente como `TryReuseViewBank` faz em `texture_cache.h:3471-3476`!) e pula `RefreshContents`/`SynchronizeAliases`; se `!clean_no_alias`, chama `PrepareImage(image_id, false, false)`. Em `verify`, roda `unordered_map::find` + `PrepareImageView` e confere que o `ImageViewId` retornado é idêntico e que nenhuma imagem `clean_no_alias` tinha `CpuModified` ou alias pendente.
 - **Sobre `ARGON-D2` (`RING-P1`):** aceito integralmente. Quando `RING-P1` entrar (após o Lote 3 e `TC-M1`), o bitmap `known_plain` de 3D e de Compute será derivado por função `constexpr`/inicialização a partir de `execution_mask` do motor mais a lista de métodos interceptados pelo `NativeMacroEngine`, com teste unitário no `command-list-harness` varrendo todos os métodos `0..0xE00` e falhando se qualquer método com handler em `execution_mask` ou no motor nativo estiver marcado como `plain`.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.32 Evidências medidas (`46b9b80d` + Fritchii `ONEF=0`, 2026-11-20; `vibeden-logs-20261120-112743.zip`)
+
+Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
+
+| Braço | FPS | Quadro | `Back` (`E`) | `Render` (`R`) | `Front` | Evidência |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Vibeden Base (`pin=off`, `ff92267` `verify`) | 21,96 | 45,5 ms | 35,4 ms (`12,11 µs/draw`) | — | 48,8% drain | `20261120-083545` |
+| Vibeden Base + `gpu_thread_placement=pin` | **24,06** (overlay 25) | **41,6 ms** | **32,6 ms** (`11,10 µs/draw`, **-8,3%**) | — | 41,7% drain | `20261120-112720` |
+| Vibeden Combo + `M1 + B5` (sem stats / com stats) | **25** (avg 39,9 / 39,6 ms) | **39,6–39,9 ms** | **~30,5 ms** (`76,3%` busy) | **13,7 ms** (`34,6%` busy) | 36,3% drain | `20261120-112520` |
+| Fritchii v6.2 `ONEF=0` (Clang 22.1.8, **sem** render thread) | **41** (`low 39`) | **24,4 ms** | **23,0 ms** | — | **24,2 ms** (`Limited by front`) | print `image_4.png` |
+| Fritchii v6.2 `ONEF=1` (Clang 22.1.8, com render thread) | **55** | **18,7 ms** | **16,3 ms** | **16,7 ms** | **16,2 ms** | print anterior |
+
+**Decisão após `32.31` + `32.32`:**
+- **SMT confirmado (`gpu_thread_placement=pin`):** `-2,8 ms/quadro` na base (`35,4 → 32,6 ms`, `12,11 → 11,10 µs/draw`).
+- **`M1` + `B5` validados com imagem limpa:** `memory flush` `17.383/s → 103/s` (-99,4%), `E caught R up` `-79%`, `read ahead = 0`, `handle misses = 0`.
+- **Aceito `[D] PD2-E5-I1-D1`:** **pular `PD2-E5-I1`** (agora só `101/s` em `blit or copy`) e enfileirar já ao codador **`BC-U1` + `BC-G1`** (aprovados sem `[B]` em `32.31`), que atacam os `~9,6 ms/f` de diferença real do `Back` (Base e Combo). O próximo desenho ataca **`memory invalidate` (`1.940/s`, 78% do `park sleep`)** + o resto de `E`.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.35 Resultado medido do Lote 2 (`2736e86b`, 2026-11-20; `vibeden-logs-20261120-132547.zip`)
+
+Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
+- **`verify` (`20261120-132000`):** `verify_mismatches = 0` em ambos (`BC-U1` e `BC-G1`). O `verify` do `BC-U1` caiu para
+  `2,4 FPS` (`stage buffers 93,3%`, `375 µs/draw`) porque `buffer_cache.h:1456` faz `memcmp` em `ref.mapped` (memória
+  Write-Combined na PCIe).
+- **Base + `gpu_thread_placement=pin` (`20261120-132540` vs `46b9b80d` `20261120-112720`):**
+  - `BC-G1` (`geometry_bind_memo=on`) **ganhou**: `bindings kept 50.250/s` (48%), `syncs skipped 114.797/s` (67,6%),
+    span `buffers` caiu **`6,2% → 5,3%` (`-0,37 ms/f`)**.
+  - `BC-U1` (`uniform_stream_reuse=on`) **regrediu `+1,90 ms/f`**: span `stage buffers` subiu **`7,8% → 12,3%`**
+    (`3,24 → 5,14 ms/f`), levando `Back busy` de `32,6 → 33,2 ms` (`11,10 → 11,43 µs/draw`) e o combo sem stats de
+    `25 → 24 FPS` (`39,9 → 41,5 ms`). Causa (verificada em `buffer_cache.h:1440-1480`): tabela de `2,46 MiB` estoura o
+    L2 de 512 KiB comparando `153 MB/s`, e lê `scratch` antes de checar `Kind::Direct` (`129k/s` cópias duplas).
+- **Decisão:** reverter o padrão de `uniform_stream_reuse` para **`off`** no `dev` (`BC-U1-R`); manter `geometry_bind_memo=on`.
+
