@@ -200,6 +200,11 @@ MUTATIONS = {
                                        "    (void)captured_bytes;\n    (void)bytes;\n    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes;"),
     "h1-compare-block-ignores-base": ("    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&",
                                       "    (void)base;\n    const bool same = captured->past_bound_bytes == past_bound_bytes &&"),
+    # PD2-E5-B5: the posted fragment barrier's counter and line.
+    "b5-take-keeps": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", "s.posted_fragment_barriers = posted_fragment_barriers.load(std::memory_order_relaxed);"),
+    "b5-take-dropped": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", ""),
+    "b5-line-as-resets": ("per_second(c.posted_fragment_barriers) + \", run on E", "per_second(c.posted_resets) + \", run on E"),
+    "b5-kind-aliased": ("EndConditionalRendering, FragmentBarrier };", "EndConditionalRendering, FragmentBarrier = EndConditionalRendering };"),
     # PD2-E5-M1: macro_query_reads=stale.
     "mq-ignores-policy": ("const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read", "const bool stale = in.render_thread_on && in.in_macro_read"),
     "mq-ignores-render-thread": ("const bool stale = in.render_thread_on && in.stale_policy", "const bool stale = in.stale_policy"),

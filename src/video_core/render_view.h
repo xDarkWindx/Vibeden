@@ -923,7 +923,7 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier };
 
 /// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
 /// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
@@ -1148,6 +1148,7 @@ struct CheckSnapshot {
     std::uint64_t posted_clears{};       ///< E5: clears posted
     std::uint64_t posted_queries{};      ///< E5: counter reports posted
     std::uint64_t posted_resets{};       ///< E5: counter resets posted
+    std::uint64_t posted_fragment_barriers{}; ///< PD2-E5-B5: fragment barriers posted instead of catching R up
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
     // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
@@ -1172,7 +1173,7 @@ struct CheckCounters {
         front_catch_ups{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(LendReason::Count)> lends{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sites{};
-    std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, samples_budget_refused{},
+    std::atomic<std::uint64_t> posted_clears{}, posted_queries{}, posted_resets{}, posted_fragment_barriers{}, samples_budget_refused{},
         samples_drains_posted{};
     std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
         acr_fast_posted{}, acr_fast_skipped{};
@@ -1216,6 +1217,7 @@ struct CheckCounters {
         s.posted_clears = take(posted_clears);
         s.posted_queries = take(posted_queries);
         s.posted_resets = take(posted_resets);
+        s.posted_fragment_barriers = take(posted_fragment_barriers);
         s.samples_budget_refused = take(samples_budget_refused);
         s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);
         s.acr_override = take(acr_override);
@@ -1268,7 +1270,8 @@ inline CheckCounters checks;
     };
     std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
                        per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
-                       ", counter resets posted " + per_second(c.posted_resets) + ", run on E for samples room " +
+                       ", counter resets posted " + per_second(c.posted_resets) + ", fragment barriers posted " +
+                       per_second(c.posted_fragment_barriers) + ", run on E for samples room " +
                        per_second(c.samples_budget_refused) +
                        ", samples drains in a posted packet (must be 0, process) " +
                        std::to_string(c.samples_drains_posted) + ", lent by reason:";

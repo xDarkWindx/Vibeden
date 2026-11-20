@@ -1013,12 +1013,13 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.posted_clears = 10;
     counters.posted_queries = 6;
     counters.posted_resets = 4;
+    counters.posted_fragment_barriers = 8;
     counters.samples_budget_refused = 2;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::Query)] = 14;
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
-                  "resets posted 2/s, run on E for samples room 1/s, samples drains in a posted packet (must be 0, "
+                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, samples drains in a posted packet (must be 0, "
                   "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
@@ -1270,6 +1271,14 @@ TEST_CASE("render view PD2-E5-A2: the End packet is a kind of its own", "[render
     CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Clear);
     CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::Query);
     CHECK(V::PacketKind::EndConditionalRendering != V::PacketKind::ResetCounter);
+    for (const auto other : {V::PacketKind::Draw, V::PacketKind::Clear, V::PacketKind::Query, V::PacketKind::ResetCounter,
+                             V::PacketKind::EndConditionalRendering}) {
+        CHECK(V::PacketKind::FragmentBarrier != other); // PD2-E5-B5
+    }
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.posted_fragment_barriers, 3);
+    CHECK(counters.Take().posted_fragment_barriers == 3);
+    CHECK(counters.Take().posted_fragment_barriers == 0); // a window count
 }
 
 // PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, 32.22): macro_query_reads=stale.

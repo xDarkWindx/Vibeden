@@ -1793,6 +1793,9 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         // PD2-E5-A2: touches neither the samples counter nor the buffer cache (no samples_budget).
         query_cache_runtime.EndHostConditionalRendering();
         break;
+    case RV::PacketKind::FragmentBarrier:
+        scheduler.RequestOutsideRenderPassOperationContext();
+        break;
     case RV::PacketKind::Draw:
         break;
     }
@@ -3361,14 +3364,30 @@ void RasterizerVulkan::WaitForIdle() {
     fence_manager.SignalOrdering();
 }
 
+bool RasterizerVulkan::TryPostFragmentBarrier() {
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return false;
+    }
+    // Touches neither the samples counter nor the buffer cache (no samples_budget), like the conditional-rendering End.
+    slot->kind = VideoCommon::RenderView::PacketKind::FragmentBarrier;
+    EndPostedPacket(*slot);
+    VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.posted_fragment_barriers, 1);
+    return true;
+}
+
 void RasterizerVulkan::FragmentBarrier() {
+    // PD2-E5-B5: with render_thread=on the barrier is a packet R plays in order, instead of E catching R up for it.
+    if (render_thread_on && TryPostFragmentBarrier()) {
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     // We already put barriers when a render pass finishes
     scheduler.RequestOutsideRenderPassOperationContext();
 }
 
 void RasterizerVulkan::TiledCacheBarrier() {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
+    // PD2-E5-B5: a declared no-op, so it does not catch R up either (nothing is recorded that R's order could change).
     // TODO: Implementing tiled barriers requires rewriting a good chunk of the Vulkan backend
 }
 

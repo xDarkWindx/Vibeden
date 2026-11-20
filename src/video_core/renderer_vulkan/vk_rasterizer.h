@@ -266,6 +266,7 @@ private:
                       u32 payload, u32 subreport);
     /// E5 (32.3), E: posts the samples counter's reset when SamplesPostBudget has room; false: the caller catches R up.
     bool TryPostReset(VideoCommon::QueryType type);
+    bool TryPostFragmentBarrier();
     /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
     void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
