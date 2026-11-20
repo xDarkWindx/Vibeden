@@ -196,38 +196,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-### 30.6 A trás publica as palavras de semáforo que suas liberações escrevem (planejador, 2026-11-19; três commits `acquire answer from the words the back published`..`puller: acquire_answer answers from the words the back published`; padrão `drain`; revisão devida; só testes dirigidos)
-
-- **Por que:** medido no Zelda (log `205341`, `62ffef9a`): acquires custam 441 ms/s de espera da frente, e os
-  acquires prontos depois do dreno foram liberados por QMD 280/s, QMD add 635/s, report 3D 119/s, sem origem 412/s;
-  **puller 0/s**. O `noted` de 30 só anotava o puller: respondia 0/s neste jogo.
-- **Regra (`engines/acquire_answer.h`, `PublishedWords`, `Decide`):** a trás publica, numa tabela de escritor único
-  com atômicos, o valor e a posição de cada palavra de semáforo que uma liberação sua escreve (payload do cache de
-  queries: puller, report 3D, QMD release, DMA; e o QMD add), pela chave do endereço de dispositivo escrito. A
-  frente responde o acquire GEQUAL por esse valor publicado, sem ler memória do jogo, e faz a próxima lista esperar
-  a posição publicada. Liberação anotada na fila continua decidindo antes.
-- **Não segue o `FrontQmdView` do xLichx:** o nosso escalonador lê o descritor quando o QMD roda (o SDK o corrige
-  enquanto espera); prever na frente pediria ler descritores adiantados. **Não respondido:** QMD ainda na fila,
-  contado em "no queued release while compute was queued".
-- **Deixa declarada:** a tabela não vê escrita da CPU do jogo nem escritores que não publicam; palavra que só
-  avança. `verify` conta `wrong` e `decreased` e loga as primeiras.
-- **"Sem origem" da estatística:** tabela de 1.024 células por endereço virtual, só dos produtores que anotam; cai
-  ali o report sem liberação, alias da página, colisão e a CPU do jogo (hipótese: a maior parte).
-- **Rodou:** `[acquire-answer]` 15 casos (`-O1`, TSan), caso do back-stats, 47 mutantes mortos, msvc-check 0
-  achados. **Não rodou:** ganchos do `query_cache.h` e laço da trás sem harness; baterias; build real; jogo.
-
-### 30.7 Rodada das políticas em `71204fc` e virada de padrões no `dev` (planejador, 2026-11-19; `logs/2026-11-19-politicas-71204fc/`)
-
-Cinco partidas no mesmo build (`71204fc`, Zelda na sacada, `EDEN_BACK_THREAD_STATS=1`, `Aggressive`, `Bc3`, `gpu_accuracy=Low`, `render_thread=off`; medido por `perf_report.py`):
-
-- **Base (`223703`, 78..98 s, sd 1,4%):** 19,30 FPS, **51,8 / 51,5 / 59,0 ms**, 2.816 draws/q, frente 26,8 ms/q (3.300 drenos/s), trás 14,54 µs/draw, cauda 787/min >50 ms, `1% low` 6,6 FPS.
-- **`acquire_answer=verify` (`224021`, conferência, não mede velocidade):** **0 erros na sessão inteira** (`late=0`, `unlanded=0`, `wrong=0`, `decreased=0`); ~875/s respondidos por publicação (`QMD` 469/s + `QMD add` 406/s; `3D report` 0/s).
-- **`acquire_answer=noted` (`224356`, 76..96 s, sd 0,7%):** 20,52 FPS, **48,7 / 48,5 / 54,0 ms (−3,1 ms / −6,0%)**, 2.963 draws/q (+5,2%), frente 23,9 ms/q (**2.550 drenos/s, −23%**), trás 12,96 µs/draw, `1% low` 7,6 FPS. Sobras medidas: `not gequal` 1.498/s (515 novos + 983 polls), `not met` 1.065/s; `no queued release while compute was queued` 0–3/s (**retirada:** previsão de QMD na frente não se constrói).
-- **`native_acquire_fences=quiet` (`224554`, 58..78 s, sd 7,6%):** 20,09 FPS, **49,8 / 47,8 / 60,4 ms (−2,0 ms média / −3,7 ms med)**; últimos 12 s (70..82 s) estáveis em 20,7 FPS e 60,9k draws/s (`1% low` 11,6 FPS).
-- **`front_publish=back-idle` (`224731`, 50..70 s, sd 9,8%):** 21,28 FPS, **47,0 / 45,8 / 54,7 ms (−4,8 ms média / −5,7 ms med)**; `back_idle` agiu 16k–18k/s, cortando a pausa média da trás ociosa de 27,5 → 10,8 µs (sono 4% → 1%). Ressalva: janela automática ainda assentava (−19%, 678 quadros); 58..74 s fechou 22,2 FPS (`1% low` 11,4 FPS, 65,4k draws/s).
-- **Decisão (Parte 1 em `inbox/coder.md`, classe mecânica):** virar os 3 padrões no `dev` (`front_publish=back-idle`, `acquire_answer=noted`, `native_acquire_fences=quiet`), mantendo `batch`, `drain` e `force` selecionáveis; atualizar `docs/env-switches.md` e `policy-harness` (`scenarios.py`). Antes do `main` permanecem devidos: revisão de `acquire_answer` (30.6), `acquire_answer=verify` no FE, conferência de imagem/FE/DK para `quiet` e A/B assentado de `back-idle`.
-- **Estado (POL-FLIP, codador, 2026-11-19):** virados em `policy_registry.h` (`native_acquire_fences` 1→2, `acquire_answer` 0→1, `front_publish` 0→1); `force`, `drain` e `batch` continuam selecionáveis e o log diz a origem `default`. Testes e mutantes de `policy-harness` ajustados; `scenarios.py` não nomeia essas políticas e não mudou. Nenhuma lógica de política mudou.
-
 ## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
 - **Problema (verificado):** em `vk_graphics_pipeline.cpp`, `GraphicsPipeline::CaptureHandles` recusa `desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16`. Na partida de 29.18, isso causou **11.500 empréstimos/s** (`handle_tables`, >90% dos empréstimos), reduzindo o avanço de E sobre R para ~2 draws.
@@ -426,6 +394,20 @@ grava os 256 bytes e sinaliza a ação 3 (`:124-141`), coerente com a extração
 `RequestOutsideRenderPassOperationContext` e `TiledCacheBarrier` tem corpo vazio; a guarda do M1 cobre os três caches e
 o laço de oclusão medido (18,3k leituras de macro/s, 17,4k esperas). **Rodou:** só leitura. **Não rodou:** harness,
 mutantes, `msvc-check` (sem diff).
+
+### 32.22 Fechamento dos deltas `C3-E1-B1` e `PD2-E5-M1-B1` (planejador, 2026-11-19; sobre `13a7230b`)
+
+Só os dois `[B]` de 32.21 (vale este texto sobre os pontos correspondentes de 32.20 itens 1 e 3):
+
+1. **`C3-E1-B1` (fechado):** em `AcquireAnswer::Decide` (`src/video_core/engines/acquire_answer.h`):
+   - `QueuedKind::Known`: continua usando `Meets(in.op, in.queued.payload, in.value)` para `AcquireGequal` e `AcquireEqual` (`MetByQueued`, ordenado pelo Back na fila como o hardware).
+   - `in.published.found` (sem nota em fila): **somente `OpAcquireGequal`** pode retornar `Answer::MetByPublished`. Para **`OpAcquireEqual`**, qualquer `in.published.found` (inclusive quando `in.published.value == in.value`, onde a CPU do guest pode ter zerado a palavra depois da publicação) retorna **`Answer::NotMet`** — no fresh acquire drena e lê a memória; no **poll** cai na válvula de 1 ms de `OnPoll` (em vez de drenar todo poll).
+   - **Teste e mutante obrigatórios (`src/tests/video_core/acquire_answer.cpp`):** caso explícito `AcquireEqual` com `published.found == true && published.value == in.value` comprovando `Answer::NotMet` (fresh drena; poll com válvula fechada retorna `PollStep::Wait`, válvula aberta/idle retorna `PollStep::Drain`), com mutante que derruba qualquer retorno `MetByPublished` em `AcquireEqual`.
+2. **`PD2-E5-M1-B1` (fechado):**
+   - **Portão pela política:** `NoteRenderTargets` **só** roda em `TryPostDraw` e `TryPostClear` quando `macro_query_reads_stale` está ativo (com o padrão `exact`, zero chamadas e zero custo no caminho por draw).
+   - **Tradução por faixa contígua:** em vez de iterar página a página de 4 KiB, `NoteRenderTargets` chama `memory.GetSubmappedRange(gpu_addr, guest_size)` (`src/video_core/memory_manager.cpp:901`, que já percorre `big_page_table_dev` e agrupa em segmentos contíguos de `DAddr`). Para cada segmento `(seg_gpu, seg_size)`, faz **uma** chamada `memory.GpuToCpuAddress(seg_gpu)` e chama `marks.MarkRenderTarget(*dev, seg_size)` (bits de 4 KiB em memória, sem tocar a tabela de páginas). Se `seg_gpu != expected || seg_size == 0 || !dev`, ou ao fim `expected != gpu_addr + guest_size`, ou `!GuardStable(before, after)`, marca `rt_marking_uncertain = true`.
+   - **Diagnóstico (só com `BackStats::Enabled()`):** `CheckCounters`/`CheckSnapshot` adicionam `rt_mark_calls` e `rt_mark_segments` (contando execuções de marcação e segmentos traduzidos), impressos na linha `Render thread` quando `macro_query_reads=stale`.
+3. **`[D]` de 32.21 decididos:** `C3-E1-D1` (aceito: `poll_waits`/`poll_valve`/`poll_idle` já saem na linha `Acquire answer`, e o codador acrescenta a separação `equal` vs `gequal` nos 3 contadores de poll ou no relato); `C3-E2-D1`/`D2` (declarar a suposição monotônica de `KnownAdd` em `policy_registry.h` e `env-switches.md`, e relatar `Unlanded` do `verify`); `M1-D2` (coberto pelo contador `macro_query_reads_stale`).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
