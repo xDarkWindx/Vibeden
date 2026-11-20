@@ -675,15 +675,15 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     return refuse();
                 }
                 RV::BlockCapture& block = capture.AddBlock(desc_key);
-                block.bytes.resize(desc.has_secondary ? span * 2 : span);
+                const std::span<u8> dst = capture.AllocateBlockBytes(block, desc.has_secondary ? span * 2 : span);
                 const auto read_from = [&](GPUVAddr base) {
-                    return [&, base](u64, u8* dst, u64 bytes) { memory.ReadBlockUnsafe(base, dst, bytes); };
+                    return [&, base](u64, u8* out, u64 bytes) { memory.ReadBlockUnsafe(base, out, bytes); };
                 };
                 block.past_bound_bytes = VideoCommon::CbufArrayRead::ReadBlock(
-                    std::span(block.bytes.data(), span), desc.cbuf_offset, cbufs[desc.cbuf_index].size, read_from(primary));
+                    dst.subspan(0, span), desc.cbuf_offset, cbufs[desc.cbuf_index].size, read_from(primary));
                 if (desc.has_secondary) {
                     block.past_bound_bytes += VideoCommon::CbufArrayRead::ReadBlock(
-                        std::span(block.bytes.data() + span, span), desc.secondary_cbuf_offset,
+                        dst.subspan(span, span), desc.secondary_cbuf_offset,
                         cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
                 }
                 continue;
@@ -717,8 +717,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                                                           (std::max)(source.offset, source.stride) + 8);
                         RV::BlockCapture& block = capture.AddBlock(desc_key);
                         block.base = base;
-                        block.bytes.resize(span);
-                        memory.ReadBlockUnsafe(base, block.bytes.data(), span);
+                        const std::span<u8> dst = capture.AllocateBlockBytes(block, span);
+                        memory.ReadBlockUnsafe(base, dst.data(), span);
                         return RV::LendReason::Posted;
                     });
                 if (taken == RV::LendReason::HandleTables) {
@@ -1897,12 +1897,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // (index 0) and the handle records are read with one block read instead of per element.
     GPUVAddr buffer_texture_base{};
     auto& buffer_texture_bytes = scratch.buffer_texture_bytes;
+    std::span<const u8> buffer_texture_view{};
     // docs/draw-path-plan.md 31 (PD-2 E4e): the bytes are E's capture (a posted draw): a word past them is read ahead of E.
     bool buffer_texture_captured{};
     const auto read_buffer_texture_word{[&](u64 offset) {
-        if (offset + sizeof(u32) <= buffer_texture_bytes.size()) {
+        if (offset + sizeof(u32) <= buffer_texture_view.size()) {
             u32 word;
-            std::memcpy(&word, buffer_texture_bytes.data() + offset, sizeof(word));
+            std::memcpy(&word, buffer_texture_view.data() + offset, sizeof(word));
             return word;
         }
         if (buffer_texture_captured) [[unlikely]] {
@@ -2026,17 +2027,18 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const RV::BlockCapture* const captured = captured_block(desc);
             if (reading_capture) {
                 require_captured(captured);
-                buffer_texture_bytes.assign(captured->bytes.begin(), captured->bytes.end());
+                buffer_texture_view = active.capture->BlockBytes(*captured);
                 buffer_texture_captured = true;
             } else {
                 buffer_texture_bytes.resize(span);
                 gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
+                buffer_texture_view = buffer_texture_bytes;
                 if (active.capture != nullptr) [[unlikely]] {
-                    CountCaptureResult(RV::CompareBlock(captured, base, 0, buffer_texture_bytes));
+                    CountCaptureResult(RV::CompareBlock(*active.capture, captured, base, 0, buffer_texture_view));
                 }
             }
             if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) { // draw_thread is the back's
-                NoteHandleTableBytes(base, buffer_texture_bytes);
+                NoteHandleTableBytes(base, buffer_texture_view);
             }
         }};
         const auto read_handle{[&](const auto& desc, u32 index) {
@@ -2087,7 +2089,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
                 cached->count == desc.count && cached->via_header_index == via_header_index &&
                 cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
-                cached->bytes == buffer_texture_bytes) {
+                std::ranges::equal(cached->bytes, buffer_texture_view)) {
                 if (stats) {
                     ++compact_stats.reused;
                 }
@@ -2104,7 +2106,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             decoded.tic_limit = tic_limit;
             decoded.tsc_limit = tsc_limit;
             decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
-                                buffer_texture_bytes.size();
+                                buffer_texture_view.size();
             using Outcome = VideoCommon::TableElementOutcome;
             const auto decode = VideoCommon::DecodeTableElements(
                 desc.count, source, source.size, tic_limit, tsc_limit,
@@ -2133,7 +2135,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 BackStats::Add(BackStats::shared.table_element_handle_limits,
                                outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
-            decoded.bytes = buffer_texture_bytes;
+            decoded.bytes.assign(buffer_texture_view.begin(), buffer_texture_view.end());
             decoded.compact.Build(decoded.handles, decoded.excluded);
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
             if (cached != buffer_texture_handles.end()) {
@@ -2363,9 +2365,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const RV::BlockCapture* const captured = captured_block(desc);
             u64 past_bound{};
+            std::span<const u8> cbuf_words_view{};
             if (reading_capture && captured != nullptr) {
                 // E4e: E read the block at the draw's place, with the limits below checked there.
-                cbuf_words.assign(captured->bytes.begin(), captured->bytes.end());
+                cbuf_words_view = active.capture->BlockBytes(*captured);
                 past_bound = captured->past_bound_bytes;
             } else {
                 if (reading_capture) [[unlikely]] {
@@ -2399,8 +2402,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                                                                         desc.secondary_cbuf_offset,
                                                                         cbufs[desc.secondary_cbuf_index].size, read_from(secondary));
                 }
+                cbuf_words_view = cbuf_words;
                 if (active.capture != nullptr && !reading_capture) [[unlikely]] {
-                    CountCaptureResult(RV::CompareBlock(captured, 0, past_bound, cbuf_words));
+                    CountCaptureResult(RV::CompareBlock(*active.capture, captured, 0, past_bound, cbuf_words_view));
                 }
             }
             if (stats) {
@@ -2409,7 +2413,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
             if (cached != buffer_texture_handles.end() && cached->cacheable &&
                 cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->bytes == cbuf_words) {
+                std::ranges::equal(cached->bytes, cbuf_words_view)) {
                 if (stats) {
                     ++compact_stats.cbuf_reused;
                 }
@@ -2420,7 +2424,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
             const auto word_at = [&](u64 offset) {
                 u32 word;
-                std::memcpy(&word, cbuf_words.data() + offset, sizeof(word));
+                std::memcpy(&word, cbuf_words_view.data() + offset, sizeof(word));
                 return word;
             };
             // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
@@ -2449,7 +2453,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 }
             }
             decoded.excluded.assign(desc.count, 0);
-            decoded.bytes.assign(cbuf_words.begin(), cbuf_words.end());
+            decoded.bytes.assign(cbuf_words_view.begin(), cbuf_words_view.end());
             decoded.compact.Build(decoded.handles, decoded.excluded);
             return &decoded;
         }};

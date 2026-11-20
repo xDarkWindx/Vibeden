@@ -190,6 +190,16 @@ MUTATIONS = {
     "take-resets-totals": ("s.word_diffs = word_diffs.load(std::memory_order_relaxed);", "s.word_diffs = take(word_diffs);"),
     "take-keeps-compared": ("s.compared = take(compared);", "s.compared = compared.load(std::memory_order_relaxed);"),
     "line-resyncs-as-seeds": ("\", flags taken after an entry \" + per_second(c.resyncs)", "\", flags taken after an entry \" + per_second(c.seeds)"),
+    # PD2-E5-H1: HandleCapture arena and CompareBlock.
+    "h1-arena-growth-drops-prior": ("            if (arena_used > 0) {\n                std::memcpy(next.get(), arena.get(), arena_used);\n            }",
+                                    "            if (false && arena_used > 0) {\n                std::memcpy(next.get(), arena.get(), arena_used);\n            }"),
+    "h1-clear-keeps-arena-used": ("        arena_used = 0;\n", ""),
+    "h1-block-bytes-drops-offset": ("        if (block.size == 0) {\n            return {};\n        }\n        return {arena.get() + block.offset, block.size};",
+                                    "        if (block.size == 0) {\n            return {};\n        }\n        return {arena.get(), block.size};"),
+    "h1-compare-block-ignores-bytes": ("    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&\n                      std::equal(bytes.begin(), bytes.end(), captured_bytes.begin(), captured_bytes.end());",
+                                       "    (void)captured_bytes;\n    (void)bytes;\n    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes;"),
+    "h1-compare-block-ignores-base": ("    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&",
+                                      "    (void)base;\n    const bool same = captured->past_bound_bytes == past_bound_bytes &&"),
 }
 
 

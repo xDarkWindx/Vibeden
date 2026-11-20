@@ -608,10 +608,26 @@ TEST_CASE("render view E4e: blocks and records captured by descriptor key, compa
     CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
     V::BlockCapture& array = capture.AddBlock(V::DescriptorKey(0, 0));
     array.past_bound_bytes = 8;
-    array.bytes = {1, 2, 3, 4};
+    {
+        const auto dst = capture.AllocateBlockBytes(array, 4);
+        REQUIRE(dst.size() == 4);
+        dst[0] = 1;
+        dst[1] = 2;
+        dst[2] = 3;
+        dst[3] = 4;
+    }
     V::BlockCapture& table = capture.AddBlock(V::DescriptorKey(1, 2));
     table.base = 0x4000;
-    table.bytes = {9, 9};
+    {
+        // Force arena growth on the 2nd block; the 1st block's bytes must remain intact across reallocation.
+        const std::size_t big = capture.ArenaCapacity() + 64;
+        const auto dst = capture.AllocateBlockBytes(table, big);
+        REQUIRE(dst.size() == big);
+        std::fill(dst.begin(), dst.end(), std::uint8_t{9});
+    }
+    V::BlockCapture& empty_block = capture.AddBlock(V::DescriptorKey(2, 0));
+    CHECK(capture.AllocateBlockBytes(empty_block, 0).empty());
+    CHECK(empty_block.size == 0);
     V::RecordCapture& record = capture.AddRecord(V::DescriptorKey(4, 1));
     record.outcome = 2;
     record.tic = 7;
@@ -625,15 +641,23 @@ TEST_CASE("render view E4e: blocks and records captured by descriptor key, compa
     CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
     CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
     capture.Seal();
-    CHECK(capture.Blocks() == 2);
+    CHECK(capture.Blocks() == 3);
     CHECK(capture.Records() == 1);
     const V::BlockCapture* found = capture.FindBlock(V::DescriptorKey(1, 2));
     REQUIRE(found != nullptr);
     CHECK(found->base == 0x4000);
-    CHECK(found->bytes == std::vector<std::uint8_t>{9, 9});
+    {
+        const auto table_bytes = capture.BlockBytes(*found);
+        CHECK(table_bytes.size() >= 64);
+        CHECK(std::all_of(table_bytes.begin(), table_bytes.end(), [](std::uint8_t b) { return b == 9; }));
+    }
+    const V::BlockCapture* found_empty = capture.FindBlock(V::DescriptorKey(2, 0));
+    REQUIRE(found_empty != nullptr);
+    CHECK(capture.BlockBytes(*found_empty).empty());
     found = capture.FindBlock(V::DescriptorKey(0, 0));
     REQUIRE(found != nullptr);
     CHECK(found->past_bound_bytes == 8);
+    CHECK(std::ranges::equal(capture.BlockBytes(*found), std::array<std::uint8_t, 4>{1, 2, 3, 4}));
     CHECK(capture.FindBlock(V::DescriptorKey(0, 1)) == nullptr);
     CHECK(capture.FindRecord(V::DescriptorKey(1, 2)) == nullptr); // a block's key is no record
     const V::RecordCapture* const found_record = capture.FindRecord(V::DescriptorKey(4, 1));
@@ -647,12 +671,12 @@ TEST_CASE("render view E4e: blocks and records captured by descriptor key, compa
     const std::array<std::uint8_t, 4> same{1, 2, 3, 4};
     const std::array<std::uint8_t, 4> other_byte{1, 2, 3, 5};
     const std::array<std::uint8_t, 3> shorter{1, 2, 3};
-    CHECK(V::CompareBlock(nullptr, 0, 8, same) == V::CaptureResult::Miss);
-    CHECK(V::CompareBlock(found, 0, 8, same) == V::CaptureResult::Hit);
-    CHECK(V::CompareBlock(found, 0, 8, other_byte) == V::CaptureResult::Differs);
-    CHECK(V::CompareBlock(found, 0, 8, shorter) == V::CaptureResult::Differs);
-    CHECK(V::CompareBlock(found, 0, 4, same) == V::CaptureResult::Differs);
-    CHECK(V::CompareBlock(found, 0x10, 8, same) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, nullptr, 0, 8, same) == V::CaptureResult::Miss);
+    CHECK(V::CompareBlock(capture, found, 0, 8, same) == V::CaptureResult::Hit);
+    CHECK(V::CompareBlock(capture, found, 0, 8, other_byte) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0, 8, shorter) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0, 4, same) == V::CaptureResult::Differs);
+    CHECK(V::CompareBlock(capture, found, 0x10, 8, same) == V::CaptureResult::Differs);
     V::RecordCapture resolved = *found_record;
     resolved.key = 0; // the key is not part of the result
     CHECK(V::CompareRecord(nullptr, resolved) == V::CaptureResult::Miss);
@@ -676,20 +700,25 @@ TEST_CASE("render view E4e: blocks and records captured by descriptor key, compa
         CHECK(V::CompareRecord(found_record, changed) == V::CaptureResult::Differs);
     }
 
-    // The next draw in the same slot: everything goes, the blocks' storage stays (no allocation per draw).
+    // The next draw in the same slot: everything goes, the arena stays (no allocation or zero-init per draw).
+    const std::uint8_t* const arena_before_clear = capture.ArenaData();
+    const std::size_t cap_before_clear = capture.ArenaCapacity();
     capture.Clear();
+    CHECK(capture.ArenaData() == arena_before_clear);
+    CHECK(capture.ArenaCapacity() == cap_before_clear);
     CHECK(capture.Blocks() == 0);
     CHECK(capture.Records() == 0);
     CHECK(capture.FindBlock(V::DescriptorKey(0, 0)) == nullptr);
     CHECK(capture.FindRecord(V::DescriptorKey(4, 1)) == nullptr);
     V::BlockCapture& again = capture.AddBlock(V::DescriptorKey(3, 0));
-    CHECK(again.bytes.empty());
+    CHECK(capture.BlockBytes(again).empty());
     CHECK(again.base == 0);
     CHECK(again.past_bound_bytes == 0);
-    CHECK(again.bytes.capacity() >= 4); // the first block's storage, kept
+    CHECK(capture.AllocateBlockBytes(again, 4).size() == 4);
+    CHECK(capture.ArenaData() == arena_before_clear); // fits in the existing arena without reallocating
     V::BlockCapture& again_table = capture.AddBlock(V::DescriptorKey(3, 1)); // the earlier table's place
     CHECK(again_table.base == 0);
-    CHECK(again_table.bytes.empty());
+    CHECK(capture.BlockBytes(again_table).empty());
     V::RecordCapture& record_again = capture.AddRecord(V::DescriptorKey(0, 0));
     CHECK(record_again.tic == 0);
     CHECK_FALSE(record_again.has_index);

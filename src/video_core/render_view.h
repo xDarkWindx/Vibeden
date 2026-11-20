@@ -8,8 +8,12 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <limits>
+#include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -589,11 +593,13 @@ private:
 
 /// E4e: the bytes R's texture side would read in one block for a descriptor: a constant buffer array (the words, the
 /// secondary bank's after the primary's) or a buffer-backed table (the records' span from the validated base).
+/// Stored as an offset/size into HandleCapture's contiguous arena (PD2-E5-H1).
 struct BlockCapture {
     std::uint32_t key{};
     std::uint64_t base{};             ///< a table: its validated base; an array: 0
     std::uint64_t past_bound_bytes{}; ///< an array: bytes past the bound buffer, read as zero (the statistic)
-    std::vector<std::uint8_t> bytes;
+    std::size_t offset{};
+    std::size_t size{};
 };
 
 /// E4e: the one record of a one-element descriptor as E resolved it (SingleRecord with the index and its cbuf words).
@@ -624,10 +630,11 @@ public:
         words.clear();
         blocks_used = 0;
         records_used = 0;
+        arena_used = 0;
         sealed = true;
     }
-    /// E: a block for descriptor `key`, its bytes empty. The slot's storage is reused between draws (no allocation per
-    /// draw once the ring's slots have grown to the draws' sizes).
+    /// E: a block for descriptor `key`, its bytes empty. The slot's storage and arena are reused between draws (no
+    /// allocation or zero-init per draw once the ring's slots have grown to the draws' sizes).
     BlockCapture& AddBlock(std::uint32_t key) {
         if (blocks_used == blocks.size()) {
             blocks.emplace_back();
@@ -636,9 +643,53 @@ public:
         block.key = key;
         block.base = 0;
         block.past_bound_bytes = 0;
-        block.bytes.clear();
+        block.offset = arena_used;
+        block.size = 0;
         sealed = false;
         return block;
+    }
+    /// E: allocates `size` uninitialized bytes in the contiguous arena for `block`.
+    /// Contract (H1-D1): the returned span is invalidated by the next call to AllocateBlockBytes (the arena may grow
+    /// and reallocate); the caller must fill `block` before allocating the next one and never retain spans across calls.
+    std::span<std::uint8_t> AllocateBlockBytes(BlockCapture& block, std::size_t size) {
+        if (size == 0) {
+            block.offset = arena_used;
+            block.size = 0;
+            return {};
+        }
+        if (size > (std::numeric_limits<std::size_t>::max)() - arena_used) {
+            throw std::length_error("HandleCapture arena overflow");
+        }
+        const std::size_t needed = arena_used + size;
+        if (needed > arena_capacity) {
+            const std::size_t doubled = arena_capacity <= (std::numeric_limits<std::size_t>::max)() / 2
+                                            ? arena_capacity * 2
+                                            : (std::numeric_limits<std::size_t>::max)();
+            const std::size_t new_cap = (std::max)(needed, doubled);
+            auto next = std::make_unique_for_overwrite<std::uint8_t[]>(new_cap);
+            if (arena_used > 0) {
+                std::memcpy(next.get(), arena.get(), arena_used);
+            }
+            arena = std::move(next);
+            arena_capacity = new_cap;
+        }
+        block.offset = arena_used;
+        block.size = size;
+        arena_used = needed;
+        return {arena.get() + block.offset, block.size};
+    }
+    /// R: read-only view of `block`'s bytes in the arena; empty when `block.size == 0`.
+    [[nodiscard]] std::span<const std::uint8_t> BlockBytes(const BlockCapture& block) const noexcept {
+        if (block.size == 0) {
+            return {};
+        }
+        return {arena.get() + block.offset, block.size};
+    }
+    [[nodiscard]] const std::uint8_t* ArenaData() const noexcept {
+        return arena.get();
+    }
+    [[nodiscard]] std::size_t ArenaCapacity() const noexcept {
+        return arena_capacity;
     }
     /// E: the record of descriptor `key`.
     RecordCapture& AddRecord(std::uint32_t key) {
@@ -716,6 +767,9 @@ private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
     std::vector<BlockCapture> blocks;
     std::vector<RecordCapture> records;
+    std::unique_ptr<std::uint8_t[]> arena;
+    std::size_t arena_capacity{};
+    std::size_t arena_used{};
     std::size_t blocks_used{};
     std::size_t records_used{};
     bool sealed{true};
@@ -778,13 +832,15 @@ template <class ReadGeneration, class CheckClean, class Read>
 
 /// E4e: a block R read from memory (verify, lent draws) against the one E captured: a miss without a capture, a
 /// difference when the base, the bytes past the bound buffer or any byte differs.
-[[nodiscard]] inline CaptureResult CompareBlock(const BlockCapture* captured, std::uint64_t base,
-                                                std::uint64_t past_bound_bytes, std::span<const std::uint8_t> bytes) {
+[[nodiscard]] inline CaptureResult CompareBlock(const HandleCapture& capture, const BlockCapture* captured,
+                                                std::uint64_t base, std::uint64_t past_bound_bytes,
+                                                std::span<const std::uint8_t> bytes) {
     if (captured == nullptr) {
         return CaptureResult::Miss;
     }
+    const auto captured_bytes = capture.BlockBytes(*captured);
     const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&
-                      std::equal(bytes.begin(), bytes.end(), captured->bytes.begin(), captured->bytes.end());
+                      std::equal(bytes.begin(), bytes.end(), captured_bytes.begin(), captured_bytes.end());
     return same ? CaptureResult::Hit : CaptureResult::Differs;
 }
 
