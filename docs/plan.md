@@ -11,9 +11,9 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | **Lote 3 completo (`BC-U1-R`, `PD2-E5-G1`, `PD2-E5-I2`, `BC-S1`) + núcleo puro de `LW-2` aprovados em `32.45` (`7ab233a0`, 0 `[B]`, 4 `[D]`)**; pronto para build/medida no Windows (Base+`pin` ≤ 32,2 ms, combo `memory invalidate` < 500/s); `cache_hooks.cpp` + `LW3-D1`/`D2` + integração `LW-2` (`LW3-D3`) na caixa do codador | usuário (Windows) / codador | `draw-path-plan.md` 32.45; `windows-pending.md`; `inbox/coder.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `7ab233a0`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diffs dos **Lotes 1, 2 e 3** (`32.25`, `32.34`, `32.45`) e núcleo puro de **`LW-2`** (`32.45`); próxima revisão: `cache_hooks.cpp` + `LW3-D1`/`D2` + diff da integração de `LW-2` passo (a) | codador → revisor | `draw-path-plan.md` 32.42–32.45; `inbox/coder.md` |
-| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; **núcleo puro `list_page_copies.h` aprovado em `32.45`**; conserto de `cache_hooks.cpp` + integração (`BufferCache`/Vulkan/`DmaPusher`/`BackStats`, com `LW3-D3`) na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.42–32.45; `inbox/coder.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | **Lote 3 aprovado (`7ab233a0`) + `LW-2` passo (a) integrado + `LW3-D1`–`D4` + `back-stats-harness` entregues (`a9bcbbd`)**; diff `1a4ca12..a9bcbbd` na caixa do revisor → 1 rebuild no Windows com tudo junto | revisor → usuário (Windows) | `draw-path-plan.md` 32.45–32.46; `inbox/reviewer.md`; `windows-pending.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `7ab233a0`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diffs dos **Lotes 1, 2 e 3** (`32.25`, `32.34`, `32.45`) e núcleo puro de **`LW-2`** (`32.45`); próxima revisão: diff `1a4ca12..a9bcbbd` (`LW-2` integrado + `LW3-D1`–`D4` + `back-stats-harness`) em `inbox/reviewer.md` | revisor | `draw-path-plan.md` 32.45–32.46; `inbox/reviewer.md` |
+| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; **`LW-2` passo (a) integrado (`a9bcbbd`, `msvc-check` 5/5 0 findings, `gpu-written-lists` 70+16)** na caixa do revisor | revisor → usuário (Windows) | `draw-path-plan.md` 32.42–32.46; `inbox/reviewer.md` |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `382d561`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **Conserto de `cache_hooks.cpp` (`LW3-D4`) + `LW3-D1`/`D2` (`BC-S1` contadores/doc) + integração de `LW-2` passo (a) (`LW3-D3`)** | `inbox/coder.md`; `draw-path-plan.md` 32.42–32.45 |
-| Usuário (Windows) | **Lote 3 aprovado (`7ab233a0`):** Base+`pin` (back ≤ 32,2 ms) e combo (`memory invalidate` < 500/s); spans `112520` vs `112720` (sem build) | `windows-pending.md`; `draw-path-plan.md` 32.45 |
+| Revisor | **Diff `1a4ca12..a9bcbbd` (`LW-2` passo (a) integrado + `LW3-D1`–`D4` + `back-stats-harness`)** | `inbox/reviewer.md`; `draw-path-plan.md` 32.42–32.46 |
+| Usuário (Windows) | **1 rebuild após revisão de `a9bcbbd` (Lote 3 + `LW-2`):** Base+`pin` (back ≤ 32,2 ms), combo (`memory invalidate` < 500/s), `LW-2` (`verify` 0, `copy_wait_ms` vs `Finish`); spans `112520` vs `112720` (sem build) | `windows-pending.md`; `draw-path-plan.md` 32.45–32.46 |
 
 Sem pedido nem dono: `backlog.md`.
 
