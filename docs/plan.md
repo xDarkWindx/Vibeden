@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | `C3-E2`, `B5` e `D1` **aprovados** (`32.21`); deltas `C3-E1-B1` e `PD2-E5-M1-B1` fechados em `32.22` e enviados ao revisor | revisor, depois codador e usuário | `draw-path-plan.md` 32.20–32.22; `inbox/reviewer.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `13a7230b`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`** e desenho `C3-E2/B5/D1`; na fila agora: delta `32.22` (`C3-E1-B1`, `M1-B1`), depois itens V (`speed-round.md` I) | revisor | `inbox/reviewer.md`; `draw-path-plan.md` 32.22 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Desenho do **Lote 1** (`32.20` + `32.22`) 100% **aprovado** (`32.23`, 0 `[B]`); pacote completo (5 itens: `C3-E1`, `C3-E2`, `M1`, `B5`, `D1`) enfileirado ao codador | codador, depois revisor e usuário | `draw-path-plan.md` 32.20–32.23; `inbox/coder.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `cd64ca7f`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`** e desenho completo do **Lote 1** (`32.23`); próxima revisão: diff do Lote 1, depois itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 32.23 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `382d561`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | caixa vazia (aguarda aprovação do delta `32.22` do Lote 1) | `inbox/coder.md` |
-| Revisor | delta `32.22` (`C3-E1-B1` e `PD2-E5-M1-B1`) do Lote 1 | `inbox/reviewer.md`; `draw-path-plan.md` 32.22 |
+| Codador | implementar **Lote 1 completo** (`C3-E1`, `C3-E2`, `PD2-E5-M1`, `PD2-E5-B5`, `PD2-E5-D1`, 5 commits) | `inbox/coder.md`; `draw-path-plan.md` 32.20–32.23 |
+| Revisor | caixa vazia (aguarda diff do Lote 1) | `inbox/reviewer.md` |
 | Usuário (Windows) | Fritchii v6.2 sem patches de título (referência de teto); próximo build só depois do Lote 1 completo; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight `capture_compat=on` | `windows-pending.md`; `ConversaDefinitiva.md` |
 
 Sem pedido nem dono: `backlog.md`.
