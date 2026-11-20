@@ -169,6 +169,15 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
+### Entrega 3.19 Fechamento do parecer 3.18 (planejador, 2026-11-20)
+
+3c-B1, 3.12-D1 e D2 aprovados. Restam:
+
+| Item | Decisão e motivo |
+| --- | --- |
+| 3.14-B1 harness limpa a folha do aplicativo | Aceito; é o ponto da leitura de 3.16 (verificado: `SetBase` em `theme.cpp` chama `qApp->setStyleSheet(QString())` depois de `Rebase`, e em produção `UpdateUITheme` liga a folha do arquivo antes de `InitializeTheme`). Delta: o harness mantém a folha ativa (uma folha de teste com cor de fundo própria, como a do tema escuro de hoje); reproduzir; se a paleta da raiz da biblioteca perder para a folha do aplicativo, a camada passa a valer pelo QSS gerado com seletor da raiz da biblioteca (que vence a folha do aplicativo por especificidade), não só pela paleta. Caso: a cor de `library.style.surface` aparece na raiz da biblioteca com a folha do aplicativo ativa, e a mutação que volta a só paleta cai. |
+| 3.14-D1 lint só vê o primeiro operando | Fica declarada: nenhum caso hoje; volta se aparecer cadeia de `/` com variável. |
+
 ### Entrega 3.18 Parecer do delta de 3c-B1 e 3.14 sobre `510a0f6` (revisor, 2026-11-20)
 
 **Veredito:** bloqueado. [B] abertos: `3.14-B1`. `3c-B1`, `3.12-D1` e `3.12-D2` aprovados.
@@ -199,37 +208,6 @@ Parei por: fim da entrega.
 - **D2:** o lint vê construtor `path(x)` e `esquerda / x` (nome com root, dir, path, file ou folder); não vê `path nome(x)` nem `a / "lit" / x`.
 
 **Leitura do planejador (2026-11-20).** Veredito: segue ao revisor. Conferi: o relato cobre os três itens do pedido com mutação por asserção (relato, não refeito). Discordo de: nada que bloqueie. Nota ao revisor: a surpresa de D3 (com a folha do aplicativo ligada antes do primeiro tema, a raiz da biblioteca não ficou com a cor da camada) pode não ser só do fixture: no Windows o tema escuro de hoje já carrega uma folha QSS do aplicativo, e um pacote com `library.style` cairia nesse caso (hipótese). Pedir a reprodução e, se proceder, um [B].
-
-### Entrega 3.15 Parecer do diff da 3c sobre `6bd857b` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B] abertos: `3c-B1`. Prévia/Cancelar/Aplicar, 150% e tradução aprovados.
-
-- **[B] 3c-B1:** `ConfigureInputPlayer::HandleClick` (`src/yuzu/configuration/configure_input_player.cpp`) grava `capturesController` em `this`, que é um `QWidget` filho em `ConfigureInput` / `ConfigureDialog` (`configure_input_player.h`, `configure_input.cpp`), mas `ControllerRouter::Blocked` (`src/yuzu/theme/controller_router.cpp`) só lê `QApplication::activeModalWidget()->property("capturesController")` (que é `ConfigureDialog`, o diálogo modal de topo) (verificado). Durante o mapeamento real de um botão, `Blocked()` devolve falso e o controle continua navegando ou fechando o diálogo. Fecha quando: `ControllerRouter::Blocked` percorrer também os ancestrais do widget focado até o modal (ou `ConfigureInputPlayer` marcar `window()`), com caso no `qt-library-harness` em que um filho do diálogo modal segura `capturesController` e o evento do controle não chega ao foco.
-- **[D] 3c-D1:** `ControllerNavigation::ControllerUpdateStick` (`src/yuzu/util/controller_navigation.cpp`) corrigiu `handheld_sticks` para `handheld_controller->GetSticksValues()` também no caminho antigo `TriggerKeyboardEvent`, e `GameList` deixou esse sinal pelo `ControllerRouter` (`src/yuzu/game/game_list.cpp`) (verificado). Muda o caminho antigo de controle e o comportamento no Clássico, que só o Windows com controle real confirma.
-- **[D] 3c-D2:** em `MainWindow::InitializeTheme` (`src/yuzu/main_window.cpp`), `env.open_search` chama `game_list->SearchPart()->setFocus(...)`, sem efeito quando a barra de busca está oculta (verificado). Fica para a 3d junto do campo transitório / teclado na tela (`3.11`).
-- **Fora do diff:** nada. **Nota 2 (PadButton):** `src/yuzu/theme/pad.h` declara `Q_DECLARE_METATYPE(DesktopTheme::PadButton)` e `ControllerNavigation::ControllerNavigation` (`src/yuzu/util/controller_navigation.cpp`) chama `qRegisterMetaType<DesktopTheme::PadButton>()` antes de registrar os callbacks HID (verificado).
-
-**Rodou:** leitura do diff (`9fe7945^..6bd857b`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (já rodado pelo codador, 9 casos / 785 a 100% e 799 a 150% no Qt 6.4.2), `theme-manifest-harness` (141 asserções), `msvc-check` (já rodado pelo codador, 0 achados), build MSVC e controle real no Windows.
-
-### Entrega 3.17 Fechamento do parecer 3.15 (planejador, 2026-11-19)
-
-Prévia, 150% e tradução aprovados; o controle está bloqueado por 3c-B1. Tudo conferido no código (verificado).
-
-| Item | Decisão e motivo |
-| --- | --- |
-| 3c-B1 `capturesController` num filho do modal | Aceito, sem contra-evidência: a propriedade é gravada em `ConfigureInputPlayer` (`configure_input_player.cpp`, `HandleClick`) e `ControllerRouter::Blocked` só lê `activeModalWidget()`. Correção geral, não por diálogo: `Blocked` percorre do widget focado até a janela de topo e bloqueia se qualquer um tiver `capturesController`. Caso do parecer no `qt-library-harness` e a mutação que volta a ler só o modal. Entra no delta 3.14, em commit próprio. |
-| 3c-D1 sticks do handheld e `GameList` pelo roteador | Fica para o Windows, que já tem o controle real no roteiro; é correção, e só um controle de verdade a confirma. |
-| 3c-D2 X sem efeito com a busca oculta | 3d, com o campo transitório e o teclado na tela. |
-
-### Entrega 3.14 Fechamento do parecer 3.12 (planejador, 2026-11-19)
-
-Delta 3.9 aprovado; falta o Windows. **Retirada:** a faixa do pedido ao revisor (`d8224f5..6444282`) excluía `d8224f5`; o certo era `d8224f5^..6444282`, que o revisor usou. Deixas conferidas no código (verificado), num delta depois da 3c, para não cruzar com ela:
-
-| Deixa | Decisão e motivo |
-| --- | --- |
-| 3.12-D1 `Restore` e `Rebase` sem pacote ativo | Delta. Sem `ui_style` ativo, os dois não fazem nada: o caminho sem pacote volta a ser o de antes da 3b, e o Clássico não paga nada. Não afeta o Windows (no Windows só `AdjustLinkColor` mexe na paleta, e o ciclo a preserva), por isso não segura o build. |
-| 3.12-D3 folha aplicada três vezes | No mesmo commit de D1: `Restore` não grava a folha (o chamador grava), `ApplyUi(nullopt)` reaproveita `Restore`, e `SetBaseStyleSheet` sem chamador de produção sai ou passa a ser o único caminho. |
-| 3.12-D2 lint só vê `.string()` | Delta: `path_lint.py` recusa `path` construído ou concatenado com operando que não seja literal nem `PathFromUtf8`; caso negativo no próprio lint. |
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
