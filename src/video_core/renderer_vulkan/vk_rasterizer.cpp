@@ -3142,7 +3142,11 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
 }
 
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {
-    CatchUpRenderUnlessGuarded();
+    // PD2-E5-I2: the one path of GPU::Impl::InvalidateGPUCache (E, or E drained) catches R up here, only when there are writes.
+    if (writes.empty()) {
+        return;
+    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
     // As OnCachedWrite for each, with each cache locked once: the caches are independent, so
     // their order between regions does not matter.
@@ -3309,7 +3313,6 @@ bool RasterizerVulkan::TryCacheInvalidation(DAddr addr, u64 size) {
 }
 
 void RasterizerVulkan::InvalidateGPUCache() {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     gpu.InvalidateGPUCache();
 }
 
