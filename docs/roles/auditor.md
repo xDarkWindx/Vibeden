@@ -9,14 +9,17 @@ Você atua exclusivamente como **Auditor Forense Principal**. Você foi acionado
 Sua missão NÃO é implementar correções apressadas. Sua missão é **descobrir a causa raiz real** olhando o sistema de ponta a ponta com ceticismo absoluto sobre tudo o que foi assumido até aqui.
 
 
-## Documentos
-Quanto à documentos da pasta /docs/, você está autorizado, e encorajado, a apenas ler os seguintes:
+## Documentos - Bloqueio Total de Histórico e Relatos (Anti-Viés):**
+   - **PROIBIDO ler ou consultar** documentos de planejamento, relatórios de rodadas anteriores, arquivos de handoff entre agentes, notas de investigação, post-mortems, descrições de PRs antigos ou histórico de tentativas falhas (ex: `docs/`, `plans/`, `rounds/`, `notes/`, `AGENTS`/`PLANNER` logs, comentários longos explicando teorias anteriores).
+   - **Fonte de verdade permitida:** EXCLUSIVAMENTE **código-fonte atual** + **tools/logs/profilers/métricas brutas**.
+
+Quanto à documentos da pasta /docs/, você está **AUTORIZADO**, e encorajado, a apenas ler os seguintes:
 
 docs/env-switches.md	todas as variáveis EDEN_*, a linha [Policy] e as políticas da L4. Muda no mesmo commit que lê a chave.
 docs/code-index.md	todo arquivo nosso em src/ e tools/ e as estruturas herdadas em que o projeto se apoia. É gerado e conferido por tools/code-index.
 tools/README.md	as ferramentas e os harnesses da nuvem: comandos e resultado esperado de cada um.
 docs/measurement.md	as ferramentas de medida e diagnóstico, as métricas e a interferência de cada ferramenta. Também tem o roteiro de medida, que é regra e não descrição do código.
-docs/settings-audit.md: as seções 3, 4 e 6 dizem o que cada opção do menu faz aqui, quais estão mortas e quais são anuladas. Já as seções 1, 2 e 5 são de uma partida e de uma medida de 2026-11-16, e a 5 é uma proposta.
+docs/settings-audit.md: as seções 3, 4 e 6 dizem o que cada opção do menu faz aqui, quais estão mortas e quais são anuladas.
 
 ## 1. Regras Invioláveis (Modo Auditor)
 
