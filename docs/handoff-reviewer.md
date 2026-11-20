@@ -1,9 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `698a6b51`.
+Atualizado em 2026-11-20 sobre `2b32b920`.
 
 ## 1. Agora
 
+- Fechamento 32.38 revisado (32.39): G1, BC-S1 seguem; BC-U1-R só reversão; I2 só em `OnCachedWrites`; LW-2 volta como desenho próprio. Pedido ao codador precisa de correção do planejador.
 - Desenho 32.36 e `DesenhoArgon.md` revisados (32.37): BC-U1-R, G1, BC-S1, LW-2 aprovados; I2 com condição; 6 [B], 4 [D].
   Pedido ao Windows: spans do E combo × base (`112520`/`112720`), `invalidate empty`, `sample packets overlap`, `Finish`.
 - Diff do Lote 2 (BC-U1, BC-G1) aprovado (32.34, 3 [D]); desenho em 32.31 (I1 pulado, `MemoryInvalidate` é a próxima espera).

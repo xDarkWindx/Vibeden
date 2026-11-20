@@ -448,6 +448,53 @@ e as linhas `invalidate empty`, `sample packets overlap/reports full` e `Finish`
     - Quando `!is_new` em `table.Read(*gpu_memory, index)` e `entry.generation == bank_generation`: recupera `view_id` em $O(1)$ sem `unordered_map::find`; se `entry.clean_no_alias`, atualiza apenas `lru_cache.Touch(slot_images[image_id].lru_index, frame_tick)` quando `entry.frame_tick != frame_tick` (exatamente como `TryReuseViewBank` faz em `texture_cache.h:3471-3476`!) e pula `RefreshContents`/`SynchronizeAliases`; se `!clean_no_alias`, chama `PrepareImage(image_id, false, false)`. Em `verify`, roda `unordered_map::find` + `PrepareImageView` e confere que o `ImageViewId` retornado é idêntico e que nenhuma imagem `clean_no_alias` tinha `CpuModified` ou alias pendente.
 - **Sobre `ARGON-D2` (`RING-P1`):** aceito integralmente. Quando `RING-P1` entrar (após o Lote 3 e `TC-M1`), o bitmap `known_plain` de 3D e de Compute será derivado por função `constexpr`/inicialização a partir de `execution_mask` do motor mais a lista de métodos interceptados pelo `NativeMacroEngine`, com teste unitário no `command-list-harness` varrendo todos os métodos `0..0xE00` e falhando se qualquer método com handler em `execution_mask` ou no motor nativo estiver marcado como `plain`.
 
+### 32.39 Parecer do fechamento `32.38` sobre `2b32b920` (revisor, 2026-11-20)
+
+**Veredito:** `PD2-E5-G1` e `BC-S1` seguem como estão. `BC-U1-R` segue **só como reversão do padrão**. `PD2-E5-I2` segue
+com o local trocado (I2-B1). **`LW-2` não segue:** o 32.37 aprovou o item e o teto; o mecanismo apareceu só no 32.38 e
+é de contrato. [B] abertos: 3. O pedido em `docs/inbox/coder.md` já foi despachado; o planejador o corrige antes que o
+codador chegue aos itens 1, 2 e 4.
+
+**[B]**
+- **BC-U1-R-B1:** o `verify` proposto compara `verdict.copy->data` com `current`. É a mesma comparação que deu o acerto
+  em `Table::Find` (`uniform_stream_reuse.h:111-116`), então nunca diverge. O risco que o `verify` existe para pegar está
+  na cópia que a GPU lê (`ref`/tick do stream), e esse fica sem prova. Além disso, o `ARGON-D1` era deixa, não pedido, e
+  misturar código na reversão quebra "um efeito por commit". O commit 1 é só o padrão `off`. O bypass antes da leitura,
+  se entrar, vai em commit próprio. Um `verify` com sentido confere a validade do `ref` (tick e epoch) e lê a memória
+  mapeada em amostra (1 em N), declarando a interferência.
+- **I2-B1:** trocar o `CatchUpRenderUnlessGuarded` de `OnCacheInvalidation`/`OnCachedWrite` faz threads de fora do E
+  chamarem `CatchUpRender`. `ThreadManager::InvalidateRegion` e `FlushAndInvalidateRegion` (`gpu_thread.cpp:162`,
+  `:176`) chamam `OnCacheInvalidation` da thread de quem chama, que é a CPU do jogo. Em `gpu.cpp:434` o
+  `FlushRegion` da linha 433 já alcança o R. O alcance novo vai **só** em `OnCachedWrites` (`vk_rasterizer.cpp:3111`),
+  quando `!writes.empty()`: é o único caminho de `GPU::Impl::InvalidateGPUCache` (`gpu.cpp:259`, `:264`), que roda no
+  E. O desenho escolhe isso; não deixa a alternativa para o codador.
+- **LW-2-B1:** o mecanismo do 32.38 não fecha o contrato que o 15.48 item 2 pede ("protocolos de CL-B3 e CL-B4:
+  posição do escritor, canal pendente, staging não coerente; desenho próprio"). Quatro lacunas verificadas:
+  1. **Quem grava a cópia.** "Ao fim de um draw ou dispatch no E": com `render_thread=on` o draw postado é gravado pelo
+     R. Uma cópia gravada pelo E sai antes do draw que escreve a página e copia o dado velho. O dispatch alcança o R e
+     roda no E (`CatchUpSite::DispatchCompute`, `render_view.h:873`), então só ele dá ordem certa. Ou o produtor draw é
+     emprestado ao E, ou cai no caminho exato.
+  2. **A frente não pode chamar `scheduler.Wait`.** O `Wait` tem o protocolo de teto do PD2-E4-B3
+     (`vk_scheduler.h:289-303`: move o teto conforme a thread que chama, é E ou R) e dá `Flush` se o tick ainda é o
+     aberto. Da frente isso é corrida com o E gravando. Precisa de: o E submete o tick da cópia, e a frente espera só um
+     tick já submetido, pelo semáforo, sem `Flush`.
+  3. **A frente não toca os caches sem dreno.** "Aplica os avisos segurados (`InvalidateGPUCache` se necessário)" sem
+     `Drain` fere a regra que deixa a frente usar o rasterizador só depois do dreno (`dma_pusher.cpp:508`). As escritas
+     seguradas da CPU (15.44/15.69) precisam de um caminho que não toque o cache, ou a entrada cai no exato.
+  4. **Vida do staging e posição do produtor.** `DownloadStagingBuffer(4096, true)` é adiado: quem libera, e quando? O
+     `WaitBack(producer_seq)` não existe; qual contador do E diz "gravou até o produtor"? E uma página que atravessa dois
+     buffers gera duas cópias.
+  Teto e ordem continuam valendo (~2,8 ms/f). Volta como desenho próprio em rodada única, com a referência
+  (`xfritchx` `RecordListedPageCopies`/`ReadListCopy`) lida nesses quatro pontos.
+
+**[D]**
+- **BC-S1-D1:** "atualiza/esquece o slot" quando `sync_rest_size != 0`: esquecer (`Forget`) é o seguro; o desenho diz
+  qual.
+- **TC-M1 (esboço da seção 3):** a base confere, porque `bank_generation` sobe na marca `CpuModified`
+  (`texture_cache.h:913`), na criação (`:2935`) e na remoção de views (`:1931`, `:3260`). Reviso quando fechar.
+
+**Rodou:** leitura do 32.38, do pedido ao codador e do código citado (`2b32b920`). **Não rodou:** nada além disso.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
