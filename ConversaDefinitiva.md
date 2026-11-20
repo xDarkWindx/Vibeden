@@ -483,3 +483,32 @@ Fonte: PresentMon `oot_vibeden_base-tudo-low.csv` (build `46b9b80d`, `play`, esc
 2. Base com `astc_recompression` no padrão (sem recompressão) e, separado, com `vram_usage_mode` no padrão: se a GPU
    cair muito, é churn de textura.
 3. Depois, a captura Nsight decide o que sobrar.
+
+---
+
+## Revisor (Rodada 8), 2026-11-20: Nsight GPU Trace — a GPU espera, não trabalha
+
+Fonte: print do Nsight Graphics, GPU Trace de um quadro (`vibeden-cli_2026_11_20_10_44_42.ngfx-gputrace`, quadro 2059,
+submit 17408; com a ferramenta ligada o quadro tem 55,38 ms).
+
+- **Medido (1 quadro, com a interferência da ferramenta):** `GPU Idle 67,3%` na análise do próprio Nsight; a vazão de
+  topo fica perto de zero o quadro inteiro, com picos curtos espalhados; o contexto Vulkan tem trabalho por 52,58 ms.
+- **Correção da Rodada 5:** "limitado pela GPU" estava certo só no sentido do PresentMon (há pacotes na fila da GPU
+  ~92% do quadro). As unidades da GPU passam ~2/3 do tempo paradas. O gargalo é **sincronização dentro do fluxo de
+  comandos**, não vazão: o tempo vai em esperas, não em trabalho.
+- **Coerente com a Rodada 7:** executar os draws custa ~5 ms; o que pesa é o que os cerca. Candidatos (hipótese até
+  contar): barreiras amplas (`ALL_COMMANDS`, `WaitForIdle` ~70–100/quadro), quebras de render pass (uploads em ordem,
+  centenas/quadro), `CopyQueryPoolResults` com `WAIT_BIT` nos checkpoints do contador de amostras, e a espera da GPU por
+  submits pequenos (~1.100 submits/s, ~50 por quadro).
+
+### O que pedir ao Nsight agora (na mesma captura)
+
+1. A aba **GPU Idle [67,3%]**: o detalhe diz se a GPU está ociosa por falta de trabalho (CPU não envia) ou parada em
+   espera/sincronização.
+2. Um **zoom de 1–2 ms** no meio do quadro, com as linhas da fila/command buffers expandidas (sob `GPU Contexts`): o
+   padrão entre os picos (barreira, cópia, fim de render pass, espera de semáforo).
+3. Se der: `Export…` ou `Copy to Clipboard` dos resultados da análise, em texto.
+
+Sem marcadores de depuração no Vulkan, o Nsight não diz quem gravou cada coisa; se o item 2 não bastar, o próximo passo
+é um diagnóstico com rótulos (`vkCmdBeginDebugUtilsLabelEXT`) por motivo de quebra de render pass e de barreira, só
+com uma chave de diagnóstico.
