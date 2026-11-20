@@ -436,6 +436,30 @@ o núcleo do LW-2 espera a integração.
 nesta VM; relato do codador: 70 casos, 17 mutantes `lpc-*` mortos), `frame-stats-harness` (relato: 448 casos),
 `msvc-check`; compilação MSVC de `vk_rasterizer.cpp` e dos templates do `buffer_cache.h`; Windows.
 
+### 32.46 Relato: `LW-2` passo (a) integrado, `LW3-D1`–`D4` e conserto do `back-stats-harness` (codador, 2026-11-20; `7ab233a0..HEAD`)
+
+```text
+Item: LW3-D4, LW3-D1/D2, conserto de BC-U1-R no back-stats-harness, LW-2 passo (a) integração. Commits: `7ab233a0..HEAD` (4 commits). Relato: `draw-path-plan.md` 32.46.
+Harnesses: gpu-written-lists: 70 puros + 16 [gpu-written-hooks], -O2 e ASan+UBSan, ordem declarada e aleatória; back-stats: 37 casos; frame-stats: 448 (-O2, TSan; ASan com o flake de ring_publish.cpp:181); policy: todos.
+Mutações: list-piece-not-clipped derrubada; à mão, desfeitas: os dois NoteListPageBufferMutation(Cpu) fora (hooks: 1 caso cai), troca de dois contadores da linha (back-stats: 1 caso cai); memo 16/16.
+msvc-check: 5 arquivos (vk_buffer_cache_base.cpp, gl_buffer_cache_base.cpp, vk_rasterizer.cpp, vk_buffer_cache.cpp, buffer_cache.h): 5 checked, 0 findings; um erro plantado em RecordListedPageCopies aparece nas duas instâncias (o check compila o template).
+Não compilou na nuvem: nenhum arquivo (com libx11-dev e libavcodec-dev instalados); nada rodou o Vulkan.
+Só o Windows confirma: gpu_list_reads=verify com 0 diferenças; quanto do Finish() virou espera de tick; acerto por MutationKind (windows-pending.md).
+Custo esperado: compute e DMA: uma passada pela tabela por escrita em página de lista, uma cópia de 4 KiB e um Flush por produtor que copiou; foto: um bitset de palavras por página de lista.
+Lacunas locais decididas: DiscardWrite conta como Draw (sem tipo próprio); páginas sem palavra da GPU ficam fora da foto e são baixadas como antes.
+Parei por: fim da entrega.
+```
+
+- Desvio: `ReadGpuWrittenList` (por entrada) segue exato, sem `allow_producer_copies`. Assim o ramo de referência do
+  `verify` (`LW2-D3`) é o download, sem mudar a interface do rasterizador; só a foto do corte lê as cópias.
+- Desvio: sem política para desligar as cópias (o desenho não tem uma). O A/B no Windows só compara contra uma árvore
+  anterior; se o planejador quiser `off` selecionável, pede chave.
+- Surpresa: o `back-stats-harness` falhava desde `8bc18b28` (a linha `Uniform stream reuse` saiu do relatório padrão);
+  consertado em commit próprio.
+- O `tick` da cópia é lido depois de gravar todas as cópias do produtor, não antes: o `Flush` seguinte fecha esse chunk.
+- Escrevi na caixa do codador em rodadas anteriores (`917b136c`, `790574df`); pelo `inbox/README.md` isso é do
+  planejador. Nesta entrega a caixa ficou como estava.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**

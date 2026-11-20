@@ -252,6 +252,16 @@ TEST_CASE("gpu written registry: register pages of a chunk list", "[gpu-written-
     CHECK_FALSE(f.registry.IsListPage(0x900000 + 8 * Page));
     // Registered again: nothing new.
     CHECK(f.registry.RegisterListPages(chunks).new_pages == 0);
+    // LW-2 (32.42): only the list pieces of a range, clipped; nothing for a range off every list page.
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> pieces;
+    const auto collect = [&](std::uint64_t start, std::uint64_t end) { pieces.emplace_back(start, end); };
+    f.registry.ForEachListPieceInRange(0x900000 + 100, 8 * Page, collect);
+    REQUIRE(pieces.size() == 2);
+    CHECK(pieces[0] == std::pair<std::uint64_t, std::uint64_t>{0x900000 + 100, 0x900000 + Page});
+    CHECK(pieces[1] == std::pair<std::uint64_t, std::uint64_t>{0x900000 + 5 * Page, 0x900000 + 8 * Page});
+    pieces.clear();
+    f.registry.ForEachListPieceInRange(0x900000 + Page, 4 * Page, collect);
+    CHECK(pieces.empty());
 }
 
 TEST_CASE("gpu written registry: CPU writes over GPU words, only on known list pages (15.17)", "[gpu-written-registry]") {

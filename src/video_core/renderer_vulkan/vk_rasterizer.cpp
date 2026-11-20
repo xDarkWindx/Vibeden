@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: Copyright 2019 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <exception>
 #include <vector>
 #include <utility>
 #include <string>
@@ -2609,11 +2610,31 @@ void RasterizerVulkan::DispatchCompute() {
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute pipeline unavailable");
         return;
     }
+    // docs/draw-path-plan.md 32.42 (LW-2 step a): the copies of the list pages this dispatch writes are recorded after it
+    // (below, under the locks) and the chunk is flushed once the locks are released (PD2-E4-B2), so their tick is
+    // submitted before the front, which drains E, can wait for it. Declared before the locks: it runs after them.
+    bool flush_list_copies = false;
+    SCOPE_EXIT {
+        if (flush_list_copies) {
+            scheduler.Flush();
+        }
+    };
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
+    buffer_cache.BeginListCopyProducer();
     bool dispatched = false;
-    SCOPE_EXIT { if (dispatched) buffer_cache.runtime.FlushStorageWrites(); };
+    SCOPE_EXIT {
+        if (dispatched) {
+            buffer_cache.runtime.FlushStorageWrites();
+        }
+        buffer_cache.EndListCopyProducer();
+        // Not while an exception unwinds: the pages stay queued and the next producer copies them (a copy taken later
+        // still stands for its producer's mutation count, so a write in between makes it stale).
+        if (std::uncaught_exceptions() == 0) {
+            flush_list_copies = buffer_cache.RecordListedPageCopies();
+        }
+    };
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
                              texture_cache)) {
         VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
@@ -3804,9 +3825,25 @@ bool AccelerateDMA::BufferClear(GPUVAddr src_address, u64 amount, u32 value) {
 
 bool AccelerateDMA::BufferCopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount) {
     const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};
-    std::scoped_lock lock{buffer_cache.mutex};
-    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-    return buffer_cache.DMACopy(src_address, dest_address, amount);
+    bool copied = false;
+    bool flush_list_copies = false;
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        // docs/draw-path-plan.md 32.42 (LW-2 step a): the copy's destination is a producer; its list pages get a copy.
+        buffer_cache.BeginListCopyProducer();
+        SCOPE_EXIT {
+            buffer_cache.EndListCopyProducer();
+        };
+        copied = buffer_cache.DMACopy(src_address, dest_address, amount);
+        buffer_cache.EndListCopyProducer();
+        flush_list_copies = buffer_cache.RecordListedPageCopies();
+    }
+    // Outside the cache's lock (PD2-E4-B2): the tick of the copies is submitted before E finishes this method.
+    if (flush_list_copies) {
+        scheduler.Flush();
+    }
+    return copied;
 }
 
 template <bool IS_IMAGE_UPLOAD>

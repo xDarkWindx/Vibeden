@@ -128,6 +128,11 @@ public:
 
     void Wait(u64 tick);
 
+    /// docs/draw-path-plan.md 32.42 (LW-2 step a): waits for the tick of a list page copy its producer already flushed,
+    /// on the master semaphore only (no scheduler wait, no flush). False, with an error line, when the tick is not
+    /// submitted yet: the caller downloads the page instead.
+    [[nodiscard]] bool WaitSubmittedListCopyTick(u64 tick);
+
     void Finish();
 
     u64 GetDeviceLocalMemory() const;

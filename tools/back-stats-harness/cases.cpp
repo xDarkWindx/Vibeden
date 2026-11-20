@@ -832,6 +832,35 @@ TEST_CASE("BackStats levels: the basic GPU-written list line says the one-read-p
                          "0/s"));
 }
 
+TEST_CASE("BackStats levels: the basic GPU-written list line says the producer copies and takes them (LW-2, 32.42)",
+          "[back-stats]") {
+    // docs/draw-path-plan.md 32.42 (LW2-D1, D4, D5): each counter in its place, the stale fallbacks as the sum of the
+    // kinds and by kind, the wait in microseconds, nothing left for the next window.
+    NewGame("1");
+    auto& lists = shared.gpu_lists;
+    Add(lists.copy_flushes, 10);
+    Add(lists.copy_pages, 30);
+    Add(lists.copy_hits, 500);
+    Add(lists.copy_fallbacks_new, 20);
+    Add(lists.copy_fallbacks_incomplete, 40);
+    for (size_t kind = 1; kind < 7; ++kind) {
+        Add(lists.copy_fallbacks_stale[kind], 10 * kind);
+    }
+    Add(lists.copy_fallbacks_tick, 90);
+    const std::string line = Find(Window(), "GPU-written command lists (15.13):");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, "producer copies (LW-2, draw-path-plan 32.42): producers that copied 1/s (3 pages/s), "
+                         "snapshot pages read from a copy 50/s, downloaded instead: no copy 2/s, copy short of the GPU "
+                         "words 4/s, changed since the producer 21/s (draw 1/s, inline 2/s, clear 3/s, upload 4/s, CPU "
+                         "5/s, delete 6/s), tick not submitted (an error) 9/s; waits for copy ticks with the cache's "
+                         "lock held "));
+    const std::string next = Find(Window(), "GPU-written command lists (15.13):");
+    CHECK(Contains(next, "producers that copied 0/s (0 pages/s), snapshot pages read from a copy 0/s, downloaded "
+                         "instead: no copy 0/s, copy short of the GPU words 0/s, changed since the producer 0/s (draw "
+                         "0/s, inline 0/s, clear 0/s, upload 0/s, CPU 0/s, delete 0/s), tick not submitted (an error) "
+                         "0/s; waits for copy ticks with the cache's lock held 0 us/s"));
+}
+
 TEST_CASE("BackStats levels: the auto fragment of the GPU-written list line says the decider's gauges in the report's "
           "microseconds and takes its counters (15.65)",
           "[back-stats]") {

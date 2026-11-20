@@ -185,6 +185,15 @@ public:
         list_pages.ForEach(std::forward<Func>(func));
     }
 
+    /// docs/draw-path-plan.md 32.42 (LW-2): the pieces of [address, + size) that lie on list pages, func(start, end),
+    /// clipped by ForEachInRange (the buffer cache notes a mutation of a list page's content per piece).
+    template <typename Func>
+    void ForEachListPieceInRange(std::uint64_t address, std::uint64_t size, Func&& func) const {
+        if (MeetsListPages(address, size)) {
+            list_pages.ForEachInRange(address, size, std::forward<Func>(func));
+        }
+    }
+
     [[nodiscard]] bool IsListPage(std::uint64_t address) const {
         return list_pages.Intersects(address & ~(GpuWrittenList::PageSize - 1), GpuWrittenList::PageSize);
     }

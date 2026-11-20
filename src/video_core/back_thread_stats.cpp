@@ -1010,6 +1010,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 snapshots_epoch = Take(lists.snapshots_epoch);
         const u64 snapshots_outside = Take(lists.snapshots_outside);
         const u64 snapshots_cpu = Take(lists.snapshots_cpu);
+        // LW-2 (32.42, LW2-D5): the stale fallbacks by the kind of the mutation that made them stale.
+        std::array<u64, 7> stale{};
+        u64 stale_total = 0;
+        for (size_t kind = 0; kind < stale.size(); ++kind) {
+            stale[kind] = Take(lists.copy_fallbacks_stale[kind]);
+            stale_total += stale[kind];
+        }
         // 15.65: the decider's gauges, doubles stored as their bits (the ticks converted like every counter here).
         const auto gauge = [](const std::atomic<u64>& bits) {
             return std::bit_cast<double>(bits.load(std::memory_order_relaxed));
@@ -1033,7 +1040,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "{:.0f} B/s, snapshot reads outside its ranges (an error) {:.0f}/s; verify: entries compared "
                    "{:.0f}/s, with different bytes {:.0f}/s; auto (15.65): n_hat {:.1f} entries per cut, S {:.2f} us, "
                    "E {:.2f} us, C {:.2f} us, b {:.1f}; cuts bought at the first entry {:.0f}/s, bought mid-cut "
-                   "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s",
+                   "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s; producer copies (LW-2, "
+                   "draw-path-plan 32.42): producers that copied {:.0f}/s ({:.0f} pages/s), snapshot pages read from a "
+                   "copy {:.0f}/s, downloaded instead: no copy {:.0f}/s, copy short of the GPU words {:.0f}/s, changed "
+                   "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
+                   "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
+                   "cache's lock held {:.0f} us/s",
                    per_s(Take(lists.positive)), per_s(Take(lists.unavailable)), per_s(Take(lists.resumed)),
                    per_s(Take(lists.remapped)),
                    us_per_s(Take(lists.read_ticks)), us_per_s(Take(lists.apply_ticks)), per_s(Take(lists.gpu_bytes)), per_s(Take(lists.cut_points)),
@@ -1051,7 +1063,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    gauge(lists.auto_entry_ticks) / ticks_per_us, gauge(lists.auto_compose_ticks) / ticks_per_us,
                    gauge(lists.auto_break_even), per_s(Take(lists.auto_bought_first)),
                    per_s(Take(lists.auto_bought_mid)), per_s(Take(lists.auto_rented_only)),
-                   per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)));
+                   per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)), per_s(Take(lists.copy_flushes)),
+                   per_s(Take(lists.copy_pages)), per_s(Take(lists.copy_hits)), per_s(Take(lists.copy_fallbacks_new)),
+                   per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
+                   per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
+                   per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)));
         STATS_LINE(Split, Full, false,
                    "GPU-written command lists, registry (15.9, 15.15): ranges marked in the bits {:.0f}/s (spared by "
                    "the memo {:.0f}/s), bitmap words read {:.0f}/s; provenance adds {:.0f}/s (spared {:.0f}/s), {} "

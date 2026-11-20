@@ -896,6 +896,24 @@ void BufferCacheRuntime::Wait(u64 tick) {
     scheduler.Wait(tick);
 }
 
+bool BufferCacheRuntime::WaitSubmittedListCopyTick(u64 tick) {
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    if (!VideoCommon::ListPageCopies::TickSubmitted(tick, semaphore.CurrentTick())) [[unlikely]] {
+        // The producer flushes before E finishes the method and the front drains E first: never expected.
+        static Common::LogBudget budget{8};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[GpuListCopies] the copy tick {} is not submitted (current {}): the page is downloaded; {} in "
+                      "this session",
+                      tick, semaphore.CurrentTick(), note.total);
+        }
+        return false;
+    }
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache}; // GW
+    semaphore.Wait(tick);
+    return true;
+}
+
 void BufferCacheRuntime::Finish() {
     scheduler.Finish();
 }

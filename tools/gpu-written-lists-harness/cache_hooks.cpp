@@ -11,6 +11,7 @@
 // gpu.cpp (InvalidateGPUCache; it joins ranges already aligned to the grain, so the whole words do not change), the
 // locks and the threads.
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,7 @@
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/draw_sides.h"
 
 // The render thread's names the extracted hooks of vk_rasterizer.cpp use (PD2-E4-B2, render_thread=off here): a catch-up
@@ -203,6 +205,25 @@ struct HookCache {
         for (std::size_t i = 0; i < size; ++i) {
             host[At(address + i)] = bytes[i];
         }
+    }
+
+    // docs/draw-path-plan.md 32.42 (LW-2): the stand-in has no producer copies. It records the mutations the extracted
+    // hooks note (CPU writes over list pages) and serves no snapshot page from a copy.
+    std::vector<std::pair<u64, VideoCommon::ListPageCopies::MutationKind>> list_mutations;
+    void NoteListPageBufferMutation(DAddr device_addr, u64 size, VideoCommon::ListPageCopies::MutationKind kind) {
+        if (gpu_written_registry.MeetsListPages(device_addr, size)) {
+            list_mutations.emplace_back(device_addr, kind);
+        }
+    }
+    std::vector<std::pair<u64, const u8*>> list_copy_served; ///< always empty here
+    bool ServeListPagesFromCopies() {
+        return false;
+    }
+    bool IsListPageServed(u64) const {
+        return false;
+    }
+    void ReadListBytes(u64 address, u8* destination, u64 size) {
+        device_memory.ReadBlockUnsafe(address, destination, size);
     }
 
     void WriteMemory(DAddr device_addr, u64 size);
@@ -429,6 +450,10 @@ TEST_CASE("cache hooks: a CPU write OnCPUWrite does not hold retires the whole w
         CHECK(words[0x11] == 0xB1);
         CHECK(words[0x12] == 0xB2);
         CHECK(VideoCommon::BackStats::shared.gpu_lists.cpu_reuse.load() != 0);
+        // LW-2 (32.42): each applied CPU write over the list page reaches the producer copies as a CPU mutation.
+        REQUIRE(c.list_mutations.size() >= 2);
+        CHECK(c.list_mutations[0] == std::pair{command, VideoCommon::ListPageCopies::MutationKind::Cpu});
+        CHECK(std::ranges::any_of(c.list_mutations, [&](const auto& m) { return m.first == page + 0x41; }));
     }
 }
 

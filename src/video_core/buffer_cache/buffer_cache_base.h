@@ -39,6 +39,7 @@
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
@@ -354,6 +355,20 @@ public:
     /// the provenance's bytes inside them. Returns the bytes downloaded. Same lock and threads as ReadGpuWrittenList.
     u64 SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot);
 
+    /// docs/draw-path-plan.md 32.42 (LW-2 step a): the writes of the method that runs between Begin and End (a compute
+    /// dispatch, a DMA copy) are producers whose list pages get a copy (RecordListedPageCopies); every other write over a
+    /// list page makes its copy stale. Under the cache's lock, by E (R caught up).
+    void BeginListCopyProducer() noexcept {
+        list_copy_producer = true;
+    }
+    void EndListCopyProducer() noexcept {
+        list_copy_producer = false;
+    }
+    /// Records a 4 KiB copy of every list page a producer wrote since the last call, at the current tick. True when it
+    /// recorded one: the caller flushes the scheduler right after releasing the cache's lock (PD2-E4-B2), so the copy's
+    /// tick is submitted before the front can wait for it. Under the cache's lock, by E.
+    [[nodiscard]] bool RecordListedPageCopies();
+
     std::optional<VideoCore::RasterizerDownloadArea> GetFlushArea(DAddr device_addr, u64 size);
 
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
@@ -590,6 +605,20 @@ private:
     /// invalidations and preservations also call (CL-B9). With the policy off, nothing.
     void NoteCpuWriteApplied(DAddr device_addr, u64 size);
 
+    /// docs/draw-path-plan.md 32.42 (LW2-B1): the one point where a change of a buffer's content over a list page reaches
+    /// the producer copies. Leaves at once off the list pages (and on OpenGL, which has no consumer).
+    void NoteListPageBufferMutation(DAddr device_addr, u64 size, VideoCommon::ListPageCopies::MutationKind kind);
+
+    /// LW3-D3: the stagings of the copies the GPU is done with go back to the pool (`all`: every one, the cache ends).
+    void FreeListPageCopies(bool all);
+
+    /// LW-2 step a: fills list_copy_served with the snapshot's pages a copy serves (after the wait of their ticks and the
+    /// invalidation of their stagings), counting why the others are downloaded. False when it serves none.
+    bool ServeListPagesFromCopies();
+    [[nodiscard]] bool IsListPageServed(u64 page) const;
+    /// The snapshot's read: a served page from its copy, any other from guest memory (downloaded before).
+    void ReadListBytes(u64 address, u8* destination, u64 size);
+
     [[nodiscard]] BufferId FindBuffer(DAddr device_addr, u32 size, bool sparse_compatible);
 
     void SynchronizeBufferWrites(Buffer& buffer);
@@ -765,6 +794,15 @@ private:
     /// session's (video_core/gpu_written_pages.h), cleared where the session begins (core.cpp).
     VideoCommon::GpuWrittenRegistry gpu_written_registry{VideoCommon::SessionGpuWrittenPages(),
                                                          VideoCommon::SessionGpuReachPages()};
+
+    /// docs/draw-path-plan.md 32.42 (LW-2 step a): the producer copies of the list pages, only where the backend has a
+    /// download staging with a mapped span and a submitted-tick wait (Vulkan).
+    static constexpr bool LIST_PAGE_COPIES = USE_MEMORY_MAPS && !IS_OPENGL;
+    using ListCopyStaging = std::conditional_t<LIST_PAGE_COPIES, Async_Buffer, int>;
+    VideoCommon::ListPageCopies::Table<ListCopyStaging> list_page_copies;
+    bool list_copy_producer{};
+    /// The snapshot pages served by a copy during one SnapshotGpuWrittenLists: (page index, the copy's mapped bytes).
+    std::vector<std::pair<u64, const u8*>> list_copy_served;
 
     /// Whether every GPU-written range is copied back to guest memory at the next fence. Switch 2
     /// titles (native tiling) copy back only what their CPU reads (cpu_read_ranges): copying

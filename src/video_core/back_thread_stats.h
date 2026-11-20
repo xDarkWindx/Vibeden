@@ -293,6 +293,16 @@ struct GpuWrittenListCounters {
     std::atomic<u64> auto_rented_only{};  ///< ... that only rented (read per entry)
     std::atomic<u64> auto_refreshes{};    ///< Epochs whose plan a refresh turned around (every 256 or 512)
     std::atomic<u64> auto_retakes{};      ///< Snapshots taken again in a bought epoch (page outside, CPU generation)
+    // docs/draw-path-plan.md 32.42 (LW-2 step a, LW2-D1, D4, D5): the producer copies of the list pages.
+    std::atomic<u64> copy_flushes{};              ///< Producers (compute, DMA) that recorded copies and flushed
+    std::atomic<u64> copy_pages{};                ///< ... the pages they copied
+    std::atomic<u64> copy_hits{};                 ///< Snapshot pages read from a copy (no download)
+    std::atomic<u64> copy_fallbacks_new{};        ///< ... downloaded: no copy of the page yet
+    std::atomic<u64> copy_fallbacks_incomplete{}; ///< ... downloaded: the copy does not hold every GPU word
+    /// ... downloaded: a mutation since the producer, by video_core/buffer_cache/list_page_copies.h MutationKind.
+    std::array<std::atomic<u64>, 7> copy_fallbacks_stale{};
+    std::atomic<u64> copy_fallbacks_tick{};       ///< ... downloaded: the copy's tick was not submitted (an error)
+    std::atomic<u64> copy_wait_ticks{};           ///< Time waiting for copy ticks, with the cache's lock held (LW2-D4)
     // Gauges (last writer), doubles stored as their bits: n_hat, then S, E and C in ticks, then b in entries.
     std::atomic<u64> auto_entries_per_epoch{};
     std::atomic<u64> auto_snapshot_ticks{};

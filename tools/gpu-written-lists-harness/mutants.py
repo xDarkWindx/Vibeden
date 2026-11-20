@@ -128,6 +128,7 @@ GROUPS = [
         "test": "src/tests/video_core/gpu_written_registry.cpp",
         "tag": "[gpu-written-registry]",
         "mutations": {
+            "list-piece-not-clipped": ("            list_pages.ForEachInRange(address, size, std::forward<Func>(func));", "            func(address, address + size);"),
             "bits-not-marked": ("            written.bit_words = pages->Mark(address, size);\n", ""),
             "provenance-not-added": ("            gpu_written_words.Add(address, size);\n", ""),
             # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).

@@ -8,6 +8,8 @@
 
 #include <unordered_set>
 #include <algorithm>
+#include <cstring>
+#include <tuple>
 #include <chrono>
 #include <memory>
 #include <numeric>
@@ -130,7 +132,11 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
 }
 
 template <class P>
-BufferCache<P>::~BufferCache() = default;
+BufferCache<P>::~BufferCache() {
+    // LW3-D3: the stagings of the list page copies go back to the pool (the rasterizer destroys the runtime and the
+    // pool after the cache).
+    FreeListPageCopies(true);
+}
 
 template <class P>
 void BufferCache<P>::RunGarbageCollector() {
@@ -189,6 +195,7 @@ void BufferCache<P>::TickFrame() {
         runtime.FreeDeferredStagingBuffer(buffer);
     }
     async_buffers_death_ring.clear();
+    FreeListPageCopies(false);
 }
 
 template <class P>
@@ -201,6 +208,7 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 template <class P>
 void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcWriteMemory);
+    NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Cpu); // LW-2 (32.42)
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): an invalidation (a service's write, an engine's write through the
     // memory manager, an unmap) over GPU words of a list page changes what the front's snapshot copied. Not counted by
     // OnCPUWrite; the snapshot is taken again.
@@ -399,6 +407,10 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     src_buffer.MarkUsage(copy.src_offset, copy.size);
     dest_buffer.MarkUsage(copy.dst_offset, copy.size);
     runtime.CopyBuffer(dest_buffer, src_buffer, copies, true);
+    // LW-2 (32.42): CopyBuffer writes the whole destination, whatever the source was.
+    NoteListPageBufferMutation(*cpu_dest_address, amount,
+                               list_copy_producer ? VideoCommon::ListPageCopies::MutationKind::ProducerCopy
+                                                  : VideoCommon::ListPageCopies::MutationKind::Draw);
     VideoCommon::CmdDiag::Producer(*cpu_dest_address, amount, "buffer-copy", true);
     if (has_new_downloads) {
         memory_tracker.MarkRegionAsGpuModified(*cpu_dest_address, amount);
@@ -435,6 +447,7 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
     Buffer& dest_buffer = slot_buffers[buffer];
     const u32 offset = dest_buffer.Offset(*cpu_dst_address);
     runtime.ClearBuffer(dest_buffer, offset, size, value);
+    NoteListPageBufferMutation(*cpu_dst_address, size, VideoCommon::ListPageCopies::MutationKind::Clear); // LW-2
     VideoCommon::CmdDiag::Producer(*cpu_dst_address, size, "buffer-clear", true);
     dest_buffer.MarkUsage(offset, size);
     return true;
@@ -474,6 +487,8 @@ std::pair<typename P::Buffer*, u32> BufferCache<P>::ObtainCPUBuffer(
     case ObtainBufferOperation::DiscardWrite: {
         ClearDownload(device_addr, size);
         gpu_modified_ranges.Subtract(device_addr, size);
+        // LW-2 (32.42): counted with the GPU writes that are not producers (no kind of its own).
+        NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Draw);
         break;
     }
     default:
@@ -2412,6 +2427,10 @@ void BufferCache<P>::MarkWrittenBuffer(BufferId buffer_id, DAddr device_addr, u3
     gpu_modified_ranges.Add(device_addr, size);
     QueueDownload(device_addr, size);
     NoteGpuWrite(device_addr, size);
+    // LW-2 (32.42): a compute dispatch's or a DMA's write is a producer (its copy follows); a draw's is not.
+    NoteListPageBufferMutation(device_addr, size,
+                               list_copy_producer ? VideoCommon::ListPageCopies::MutationKind::ProducerCopy
+                                                  : VideoCommon::ListPageCopies::MutationKind::Draw);
 }
 
 template <class P>
@@ -2441,6 +2460,7 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     if (!gpu_written_lists) {
         return;
     }
+    NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Cpu); // LW-2 (32.42)
     namespace BackStats = VideoCommon::BackStats;
     // 15.36 (CL-D14): only the writes that meet a list page are counted and timed; the others leave at once.
     // 15.59 (LW-1): a retirement changes the provenance the front's snapshot copied (also for a write OnCPUWrite was not
@@ -2520,10 +2540,33 @@ VideoCommon::GpuWrittenList::EntryRead BufferCache<P>::ReadGpuWrittenList(
 template <class P>
 u64 BufferCache<P>::SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
     u64 downloaded_bytes = 0;
+    // docs/draw-path-plan.md 32.42 (LW-2 step a, LW2-B2 exit a): with E drained and R stopped, a page whose producer copy
+    // is still its content is read from the copy after the wait of the copy's tick, instead of downloaded with a Finish.
+    // The other pages are downloaded as before (and gpu_modified_ranges moves only for them).
+    const bool any_served = ServeListPagesFromCopies();
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): what is still dirty over every known list page, not only the entry's,
     // so that the next entries of this cut find their bytes in the snapshot.
-    gpu_written_registry.ForEachListRun(
-        [&](u64 begin, u64 end) { downloaded_bytes += DownloadMemory(begin, end - begin); });
+    gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
+        if (!any_served) {
+            downloaded_bytes += DownloadMemory(begin, end - begin);
+            return;
+        }
+        // The run without its served pages, joined (as many downloads as gaps between served pages).
+        constexpr u64 page_size = VideoCommon::ListPageCopies::PageSize;
+        u64 from = begin;
+        for (u64 page_addr = begin & ~(page_size - 1); page_addr < end; page_addr += page_size) {
+            if (!IsListPageServed(page_addr / page_size)) {
+                continue;
+            }
+            if (from < page_addr) {
+                downloaded_bytes += DownloadMemory(from, page_addr - from);
+            }
+            from = (std::min)(end, page_addr + page_size);
+        }
+        if (from < end) {
+            downloaded_bytes += DownloadMemory(from, end - from);
+        }
+    });
     // Under the lock, as every bump of the generation: a CPU write over GPU words after this moves it.
     const u64 generation = VideoCommon::GpuWrittenList::CpuOverwriteGeneration();
     snapshot.Build(
@@ -2532,8 +2575,230 @@ u64 BufferCache<P>::SnapshotGpuWrittenLists(u64 epoch, VideoCommon::GpuWrittenLi
         [this](u64 address, u64 size, auto&& func) {
             gpu_written_registry.ForEachGpuWritten(address, size, std::forward<decltype(func)>(func));
         },
-        [this](u64 address, u8* destination, u64 size) { device_memory.ReadBlockUnsafe(address, destination, size); });
+        [this, any_served](u64 address, u8* destination, u64 size) {
+            if (!any_served) {
+                device_memory.ReadBlockUnsafe(address, destination, size);
+                return;
+            }
+            ReadListBytes(address, destination, size);
+        });
+    list_copy_served.clear();
     return downloaded_bytes;
+}
+
+template <class P>
+bool BufferCache<P>::IsListPageServed(u64 page) const {
+    const auto it = std::ranges::lower_bound(list_copy_served, page, {}, &std::pair<u64, const u8*>::first);
+    return it != list_copy_served.end() && it->first == page;
+}
+
+template <class P>
+void BufferCache<P>::ReadListBytes(u64 address, u8* destination, u64 size) {
+    constexpr u64 page_size = VideoCommon::ListPageCopies::PageSize;
+    while (size != 0) {
+        const u64 page = address / page_size;
+        const u64 offset = address % page_size;
+        const u64 length = (std::min)(size, page_size - offset);
+        const auto it = std::ranges::lower_bound(list_copy_served, page, {}, &std::pair<u64, const u8*>::first);
+        if (it != list_copy_served.end() && it->first == page && it->second != nullptr) {
+            std::memcpy(destination, it->second + offset, static_cast<size_t>(length));
+        } else {
+            device_memory.ReadBlockUnsafe(address, destination, length);
+        }
+        address += length;
+        destination += length;
+        size -= length;
+    }
+}
+
+template <class P>
+bool BufferCache<P>::ServeListPagesFromCopies() {
+    list_copy_served.clear();
+    if constexpr (!LIST_PAGE_COPIES) {
+        return false;
+    } else {
+        namespace C = VideoCommon::ListPageCopies;
+        namespace BackStats = VideoCommon::BackStats;
+        static_assert(C::NumMutationKinds == std::tuple_size_v<decltype(BackStats::shared.gpu_lists.copy_fallbacks_stale)>);
+        if (!gpu_written_lists || list_page_copies.PageCount() == 0) {
+            return false;
+        }
+        const bool stats = BackStats::Enabled();
+        auto& lists = BackStats::shared.gpu_lists;
+        struct Candidate {
+            u64 page;
+            const ListCopyStaging* staging;
+            u64 tick;
+        };
+        boost::container::small_vector<Candidate, 32> candidates;
+        gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
+            for (u64 page_addr = begin & ~(C::PageSize - 1); page_addr < end; page_addr += C::PageSize) {
+                // The words the snapshot reads from this page: the provenance, rounded out to whole words.
+                C::WordSet gpu_words;
+                gpu_written_registry.ForEachGpuWritten(page_addr, C::PageSize, [&](u64 start, u64 stop) {
+                    const u64 from = (std::max)(start, page_addr) - page_addr;
+                    const u64 to = (std::min)(stop, page_addr + C::PageSize) - page_addr;
+                    for (u64 word = from / 4; word < (to + 3) / 4; ++word) {
+                        gpu_words.set(static_cast<size_t>(word));
+                    }
+                });
+                if (gpu_words.none()) {
+                    continue; // nothing of it goes into the snapshot: downloaded as before
+                }
+                const u64 page = page_addr / C::PageSize;
+                switch (list_page_copies.CanUseCopy(page, gpu_words)) {
+                case C::Verdict::Hit: {
+                    const auto* const entry = list_page_copies.Find(page);
+                    candidates.push_back(Candidate{page, &entry->staging, entry->copy_tick});
+                    break;
+                }
+                case C::Verdict::FallbackNew:
+                    if (stats) {
+                        BackStats::Add(lists.copy_fallbacks_new, 1);
+                    }
+                    break;
+                case C::Verdict::FallbackIncomplete:
+                    if (stats) {
+                        BackStats::Add(lists.copy_fallbacks_incomplete, 1);
+                    }
+                    break;
+                case C::Verdict::FallbackStale:
+                    if (stats) {
+                        BackStats::Add(lists.copy_fallbacks_stale[static_cast<size_t>(list_page_copies.StaleKind(page))], 1);
+                    }
+                    break;
+                }
+            }
+        });
+        if (candidates.empty()) {
+            return false;
+        }
+        // Each distinct tick once (typically one per cut): the copy's chunk was flushed by its producer on E, which the
+        // drain finished, so only the semaphore is waited (no scheduler wait, no flush, no Finish).
+        boost::container::small_vector<u64, 4> ticks;
+        boost::container::small_vector<u64, 4> refused;
+        for (const Candidate& candidate : candidates) {
+            if (std::ranges::find(ticks, candidate.tick) == ticks.end()) {
+                ticks.push_back(candidate.tick);
+            }
+        }
+        for (const u64 tick : ticks) {
+            if (runtime.IsFree(tick)) {
+                continue;
+            }
+            const u64 start = stats ? BackStats::Stamp() : 0;
+            if (!runtime.WaitSubmittedListCopyTick(tick)) {
+                refused.push_back(tick);
+            }
+            if (stats) {
+                BackStats::Add(lists.copy_wait_ticks, BackStats::Stamp() - start);
+            }
+        }
+        for (const Candidate& candidate : candidates) {
+            if (std::ranges::find(refused, candidate.tick) != refused.end()) {
+                if (stats) {
+                    BackStats::Add(lists.copy_fallbacks_tick, 1); // downloaded instead
+                }
+                continue;
+            }
+            // CL-B4: a download staging that is not host-coherent is invalidated before the host reads it.
+            runtime.InvalidateStaging(*candidate.staging);
+            list_copy_served.emplace_back(candidate.page, candidate.staging->mapped_span.data());
+        }
+        if (stats) {
+            BackStats::Add(lists.copy_hits, list_copy_served.size());
+        }
+        // The runs come sorted and apart, and the pages of a run in order: the vector is sorted for the lookups.
+        return !list_copy_served.empty();
+    }
+}
+
+template <class P>
+bool BufferCache<P>::RecordListedPageCopies() {
+    if constexpr (!LIST_PAGE_COPIES) {
+        return false;
+    } else {
+        namespace C = VideoCommon::ListPageCopies;
+        const std::vector<u64> pages = list_page_copies.TakePending();
+        if (pages.empty()) {
+            return false;
+        }
+        struct Recorded {
+            u64 page;
+            ListCopyStaging staging;
+            C::WordSet covered;
+        };
+        boost::container::small_vector<Recorded, 8> recorded;
+        for (const u64 page : pages) {
+            const DAddr page_addr = page * C::PageSize;
+            Recorded copy{page, runtime.DownloadStagingBuffer(C::PageSize, true), {}};
+            // A page may lie on several buffers: each piece at its place in the staging, its whole words covered.
+            ForEachBufferInRange(page_addr, C::PageSize, [&](BufferId, Buffer& buffer) {
+                const DAddr begin = (std::max)(page_addr, buffer.CpuAddr());
+                const DAddr end = (std::min)(page_addr + C::PageSize, buffer.CpuAddr() + buffer.SizeBytes());
+                if (begin >= end) {
+                    return;
+                }
+                std::array copies{BufferCopy{
+                    .src_offset = buffer.Offset(begin),
+                    .dst_offset = copy.staging.offset + (begin - page_addr),
+                    .size = end - begin,
+                }};
+                buffer.MarkUsage(copies[0].src_offset, copies[0].size);
+                runtime.CopyBuffer(copy.staging.buffer, buffer, copies, true);
+                for (u64 word = (begin - page_addr + 3) / 4; word < (end - page_addr) / 4; ++word) {
+                    copy.covered.set(static_cast<size_t>(word));
+                }
+            });
+            recorded.push_back(copy);
+        }
+        // Read after every copy is recorded: the chunk the producer flushes next holds them all.
+        const u64 tick = runtime.CurrentTick();
+        u64 kept = 0;
+        for (Recorded& copy : recorded) {
+            if (list_page_copies.RecordCopy(copy.page, tick, copy.covered, true, copy.staging)) {
+                ++kept;
+            } else {
+                runtime.FreeDeferredStagingBuffer(copy.staging); // not queued by a producer: never expected
+            }
+        }
+        namespace BackStats = VideoCommon::BackStats;
+        if (BackStats::Enabled() && kept != 0) {
+            BackStats::Add(BackStats::shared.gpu_lists.copy_flushes, 1);
+            BackStats::Add(BackStats::shared.gpu_lists.copy_pages, kept);
+        }
+        return kept != 0;
+    }
+}
+
+template <class P>
+void BufferCache<P>::NoteListPageBufferMutation(DAddr device_addr, u64 size,
+                                                VideoCommon::ListPageCopies::MutationKind kind) {
+    if constexpr (LIST_PAGE_COPIES) {
+        if (!gpu_written_lists) {
+            return;
+        }
+        gpu_written_registry.ForEachListPieceInRange(device_addr, size, [&](u64 start, u64 end) {
+            list_page_copies.NoteMutation(start, end - start, kind);
+        });
+    }
+}
+
+template <class P>
+void BufferCache<P>::FreeListPageCopies(bool all) {
+    if constexpr (LIST_PAGE_COPIES) {
+        if (all) {
+            list_page_copies.Clear();
+        }
+        if (list_page_copies.RetiredCount() == 0) {
+            return;
+        }
+        // FreeDeferred stamps the entry with the current tick, so the pool reuses it only after that tick too.
+        auto freed = list_page_copies.CollectRetireable([&](u64 tick) { return all || runtime.IsFree(tick); });
+        for (ListCopyStaging& staging : freed) {
+            runtime.FreeDeferredStagingBuffer(staging);
+        }
+    }
 }
 
 template <class P>
@@ -2896,6 +3161,10 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
 template <class P>
 void BufferCache<P>::UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                                   std::span<BufferCopy> copies) {
+    for (const BufferCopy& copy : copies) {
+        NoteListPageBufferMutation(buffer.CpuAddr() + copy.dst_offset, copy.size,
+                                   VideoCommon::ListPageCopies::MutationKind::Upload); // LW-2 (32.42)
+    }
     if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
         MappedUploadMemory(buffer, total_size_bytes, copies);
     } else {
@@ -3035,6 +3304,7 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
 template <class P>
 void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                                 std::span<const u8> inlined_buffer) {
+    NoteListPageBufferMutation(dest_address, copy_size, VideoCommon::ListPageCopies::MutationKind::Inline); // LW-2
     UploadEnv env{*this};
     VideoCommon::UploadFlow::RunInlineMemory(env, dest_address, copy_size, inlined_buffer);
 }
@@ -3179,6 +3449,12 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
 template <class P>
 void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
     ++binding_epoch; // BC-G1: a slot loses its range
+    {
+        // LW-2 (32.42): the copies over the buffer retire; the pages are stale until a producer writes them again.
+        const Buffer& deleted = slot_buffers[buffer_id];
+        NoteListPageBufferMutation(deleted.CpuAddr(), deleted.SizeBytes(),
+                                   VideoCommon::ListPageCopies::MutationKind::Delete);
+    }
     if (buffer_id == inline_buffer_id) {
         // The garbage collector can delete the inline index buffer; recreate it on next use.
         inline_buffer_id = NULL_BUFFER_ID;
