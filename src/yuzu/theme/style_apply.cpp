@@ -26,6 +26,8 @@ QColor ToQColor(Rgba c) {
     return QColor(c.r, c.g, c.b, c.a);
 }
 
+constexpr const char* LibraryRootProperty = "vibedenLibraryRoot";
+
 QString Css(Rgba c) {
     return QStringLiteral("rgba(%1, %2, %3, %4)").arg(c.r).arg(c.g).arg(c.b).arg(c.a);
 }
@@ -390,13 +392,21 @@ void StyleApplier::ApplyLibrary(QWidget* root, const std::optional<ResolvedStyle
             library_font_id = -1;
         }
         root->setPalette(QPalette());
+        root->setProperty(LibraryRootProperty, QVariant());
         root->setStyleSheet({});
         root->setFont(QFont());
         return;
     }
     root->setFont(LoadFont(*style, files.font, QApplication::font(), library_font_id));
     root->setPalette(MakePalette(*style, QApplication::palette()));
-    root->setStyleSheet(MakeStyleSheet(*style, files.frame));
+    // With the application's own sheet active, Qt's sheet style resets the palette that was set on a
+    // widget when the widget's own sheet changes, so the layer also says its colors in the sheet, by a
+    // selector for the root; a widget sheet beats the application's by specificity (3.19).
+    root->setProperty(LibraryRootProperty, true);
+    root->setStyleSheet(QStringLiteral("*[%1=\"true\"] { background-color: %2; color: %3; }\n")
+                            .arg(QLatin1String(LibraryRootProperty), Css(style->surface),
+                                 Css(style->text)) +
+                        MakeStyleSheet(*style, files.frame));
 }
 
 } // namespace DesktopTheme

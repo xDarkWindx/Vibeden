@@ -663,14 +663,15 @@ template <class Fixture>
 void SetBase(Fixture& f, const QString& sheet) {
     qApp->setStyleSheet(sheet);
     f.applier.Rebase();
-    qApp->setStyleSheet(QString()); // the fixture starts with no sheet applied; a package adds base + its own
 }
 
 // 3b item 1: resolved style applied once to the palette and a generated QSS, locally for the library,
 // luminance picking light or dark, and nothing of the previous theme left behind.
 void ExerciseThemeStyle() {
     ThemeFixture f;
-    SetBase(f, QStringLiteral("/*base*/"));
+    // The application's own sheet is on, as UpdateUITheme leaves it before the first theme (3.14-B1).
+    const QString app_sheet = QStringLiteral("/*base*/ QTextEdit { background-color: #303030; }");
+    SetBase(f, app_sheet);
     const QPalette original = QApplication::palette();
     const QFont original_font = QApplication::font();
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
@@ -713,7 +714,7 @@ void ExerciseThemeStyle() {
 
     // A layer that declares nothing restores exactly what the application had.
     apply("classic");
-    CHECK(QApplication::palette() == original && qApp->styleSheet() == QStringLiteral("/*base*/"));
+    CHECK(QApplication::palette() == original && qApp->styleSheet() == app_sheet);
     CHECK(QApplication::font() == original_font && !f.title_dark.has_value());
     CHECK(library_root()->styleSheet().isEmpty());
 
@@ -723,7 +724,7 @@ void ExerciseThemeStyle() {
         apply("paper-3");
     }
     apply("classic");
-    CHECK(QApplication::palette() == original && qApp->styleSheet() == QStringLiteral("/*base*/") &&
+    CHECK(QApplication::palette() == original && qApp->styleSheet() == app_sheet &&
           QApplication::font() == original_font);
 
     // A library-only style is local: the application palette is untouched.
