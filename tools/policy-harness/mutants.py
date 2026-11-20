@@ -308,10 +308,10 @@ MUTATIONS = [
     ("mqr-note-missing", REGISTRY, r'"relaxed, declared: a macro\'s read of a counter report does not catch the render thread up when only reports touched "\n     "its page \(render_thread=on\); counted; image A/B against exact owed before main"', '""'),
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[34].mode == 1 || resolution.selected[29].mode == 3;'),
     # uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1), the registry entry and the projection.
-    ("usr-default-off", REGISTRY, r'kUniformStreamReuseModes, 1,', 'kUniformStreamReuseModes, 0,'),
+    ("usr-default-on", REGISTRY, r'kUniformStreamReuseModes, 0,', 'kUniformStreamReuseModes, 1,'),
     ("usr-verify-as-on", REGISTRY, r'resolution\.selected\[35\]\.mode == 2 \? UniformStreamReuse::Verify', 'resolution.selected[35].mode == 2 ? UniformStreamReuse::On'),
     ("usr-projection-reads-macro-query", REGISTRY, r'resolution\.selected\[35\]\.mode == 1   \? UniformStreamReuse::On', 'resolution.selected[34].mode == 1   ? UniformStreamReuse::On'),
-    ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "new default, exact: a small uniform', '{"on", "compat",\n     "new default, exact: a small uniform'),
+    ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "exact: a small uniform', '{"on", "compat",\n     "exact: a small uniform'),
     # geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1), the registry entry and the projection.
     ("gbm-default-off", REGISTRY, r'kGeometryBindMemoModes, 1,', 'kGeometryBindMemoModes, 0,'),
     ("gbm-verify-as-on", REGISTRY, r'resolution\.selected\[36\]\.mode == 2 \? GeometryBindMemo::Verify', 'resolution.selected[36].mode == 2 ? GeometryBindMemo::On'),

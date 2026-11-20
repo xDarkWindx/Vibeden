@@ -75,12 +75,12 @@ const std::string geometry_bind_memo_on_text =
     "and a clean range is not synchronized again until a CPU bit is set; counted; A/B against off owed before main; "
     "boundary: process)";
 const std::string geometry_bind_memo_default = ", geometry_bind_memo=on (origin: default; " + geometry_bind_memo_on_text;
-// The thirty-sixth (docs/draw-path-plan.md 32.30 item 1, uniform_stream_reuse) at its default (on) comes before it.
+// The thirty-sixth (docs/draw-path-plan.md 32.30 item 1, uniform_stream_reuse) at its default (off, BC-U1-R) comes before it.
 const std::string uniform_stream_reuse_on_text =
-    "experimental: new default, exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same "
+    "experimental: exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same "
     "tick rebinds that copy; counted; A/B against off owed before main; boundary: process)";
 const std::string uniform_stream_reuse_default =
-    ", uniform_stream_reuse=on (origin: default; " + uniform_stream_reuse_on_text + geometry_bind_memo_default;
+    ", uniform_stream_reuse=off (origin: default; compat; boundary: process)" + geometry_bind_memo_default;
 // The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (exact) comes before it.
 const std::string macro_query_reads_default =
     ", macro_query_reads=exact (origin: default; compat; boundary: process)" + uniform_stream_reuse_default;
@@ -2411,30 +2411,30 @@ TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no
     CHECK(P::kEntries[34].parse_alias == nullptr);
 }
 
-TEST_CASE("policy uniform_stream_reuse: on by default, off and verify selectable; no alias", "[policy-pure]") {
-    CHECK(Resolve().uniform_stream_reuse == P::UniformStreamReuse::On);
+TEST_CASE("policy uniform_stream_reuse: off by default, on and verify selectable; no alias", "[policy-pure]") {
+    CHECK(Resolve().uniform_stream_reuse == P::UniformStreamReuse::Off);
     CHECK(Resolve().resolution.selected[35].origin == M::Origin::Default);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=off"}}).uniform_stream_reuse == P::UniformStreamReuse::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}}).uniform_stream_reuse == P::UniformStreamReuse::On);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=verify"}}).uniform_stream_reuse ==
           P::UniformStreamReuse::Verify);
     {
-        const auto s = Resolve({{"EDEN_POLICY", "uniform_stream_reuse=off"}});
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}});
         CHECK(s.resolution.problems.empty());
         CHECK(s.resolution.selected[35].origin == M::Origin::Policy);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", uniform_stream_reuse=off (origin: EDEN_POLICY; compat; boundary: process)" + geometry_bind_memo_default));
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", uniform_stream_reuse=on (origin: EDEN_POLICY; " +
+                                                             uniform_stream_reuse_on_text + geometry_bind_memo_default));
     }
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=verify"}}), {}, settings)[0].text.ends_with(
         ", uniform_stream_reuse=verify (origin: EDEN_POLICY; experimental: diagnostic: binds as off and compares what on "
         "would reuse with the guest's bytes; boundary: process)" +
         geometry_bind_memo_default));
     // Another entry's mode does not move this one.
-    CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}}).uniform_stream_reuse == P::UniformStreamReuse::On);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}}).uniform_stream_reuse == P::UniformStreamReuse::Off);
     for (const char* raw : {"uniform_stream_reuse=On", "uniform_stream_reuse=", "uniform_stream_reuse=1",
                             "uniform_stream_reuse=on,uniform_stream_reuse=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.uniform_stream_reuse == P::UniformStreamReuse::On); // an invalid value keeps the default, with an error
+        CHECK(s.uniform_stream_reuse == P::UniformStreamReuse::Off); // an invalid value keeps the default, with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2445,7 +2445,7 @@ TEST_CASE("policy uniform_stream_reuse: on by default, off and verify selectable
     CHECK(P::kEntries[35].modes[2].name == "verify");
     CHECK(P::kEntries[35].modes[0].classification == "compat");
     CHECK(P::kEntries[35].modes[1].classification == "experimental");
-    CHECK(P::kEntries[35].default_mode == 1);
+    CHECK(P::kEntries[35].default_mode == 0);
     CHECK(P::kEntries[35].alias.empty());
     CHECK(P::kEntries[35].parse_alias == nullptr);
 }
@@ -2460,8 +2460,8 @@ TEST_CASE("policy geometry_bind_memo: on by default, off and verify selectable; 
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "geometry_bind_memo=verify"}}), {}, settings)[0].text.ends_with(
         ", geometry_bind_memo=verify (origin: EDEN_POLICY; experimental: diagnostic: computes as off and compares what "
         "on would keep or skip; boundary: process)"));
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=off"}}).geometry_bind_memo == P::GeometryBindMemo::On);
-    CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).uniform_stream_reuse == P::UniformStreamReuse::On);
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}}).geometry_bind_memo == P::GeometryBindMemo::On);
+    CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).uniform_stream_reuse == P::UniformStreamReuse::Off);
     for (const char* raw : {"geometry_bind_memo=On", "geometry_bind_memo=", "geometry_bind_memo=1",
                             "geometry_bind_memo=on,geometry_bind_memo=off"}) {
         INFO(raw);

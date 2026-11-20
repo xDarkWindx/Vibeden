@@ -463,14 +463,13 @@ inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
      "its page (render_thread=on); counted; image A/B against exact owed before main"},
 }};
 // uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1; video_core/buffer_cache/uniform_stream_reuse.h): the small
-// uniform buffers a draw streams to the GPU. "off" requests and fills a stream copy at every bind, as before. "on" (the
-// default on the dev, exact: the bytes are compared) rebinds the copy of an earlier bind of the same guest bytes in the same
-// stream epoch. "verify" binds as off and compares the reused copy with the guest's bytes, counting a difference (must be
+// uniform buffers a draw streams to the GPU. "off" (the default, BC-U1-R) requests and fills a stream copy at every bind, as before. "on"
+// (exact: the bytes are compared) rebinds the copy of an earlier bind of the same guest bytes in the same stream epoch. "verify" binds as off and compares the reused copy with the guest's bytes, counting a difference (must be
 // 0). Read once by the buffer cache. No alias.
 inline constexpr std::array<Machine::Mode, 3> kUniformStreamReuseModes{{
     {"off", "compat", ""},
     {"on", "experimental",
-     "new default, exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same tick rebinds "
+     "exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same tick rebinds "
      "that copy; counted; A/B against off owed before main"},
     {"verify", "experimental", "diagnostic: binds as off and compares what on would reuse with the guest's bytes"},
 }};
@@ -540,7 +539,7 @@ inline constexpr std::array<Machine::Entry, 37> kEntries{{
     {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"uniform_stream_reuse", kUniformStreamReuseModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_stream_reuse", kUniformStreamReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"geometry_bind_memo", kGeometryBindMemoModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
