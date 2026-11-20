@@ -3238,3 +3238,20 @@ Conferido: `immediate_delete` continua o segundo parâmetro e o coletor (`textur
 nada em `src/`; só `UnmapMemory` passa `Defer`. **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check`
 (sem diff).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.15 Relato: `PD2-E5-T1`, `A1` e `A2` (codador, 2026-11-19; `cf64b4a..10e9c77`)
+
+```text
+Itens: PD2-E5-T1, PD2-E5-A1, PD2-E5-A2. Commits: `cf64b4a..10e9c77` (3, um por item). Relato: `draw-path-plan.md` 32.15.
+Harnesses: frame-stats: 418 casos / 654.890 asserções, O2, TSan e ASan+UBSan (novos: `pending-fb` 8; `render-view` +6).
+Mutações: `pending-fb-mutants.py` 12 de 12; `render-view-mutants.py` 119 de 119 (27 novas de A1/A2; 3 sobreviventes na 1ª rodada viraram caso ou mutante válido); controles 0.
+msvc-check: base `origin/dev`: 0 finding(s); `vk_rasterizer.cpp` não compila na nuvem; `texture_cache.h` entra só como template (não instanciado).
+Só o Windows confirma: compilação; `third thread` = 0 (linha de `FlushDeferredClear`) em jogo e no shutdown; `conditional rendering asked: ...` na linha `Render thread` (A/B sem stats C-00 e com stats); `Query` em `E caught R up by entry` caindo com `fast end posted`/`fast skipped` > 0; imagem do Zelda com oclusão/HCR igual; `UnmapMemory` sem framebuffer em dobro ou ausente (jogo com descarga de memória).
+Custo esperado: T1: um `empty()` por `GetFramebufferId` e por `TickFrame`; A1: uma leitura de `BackStats::Enabled()` por ACR (~26k/s) com stats desligado; A2: tira o `CatchUpRender` dos modos não condicionais, e nenhum custo novo nos condicionais.
+Lacunas locais decididas: `ClassifyAcrKind` (modo de registro cru -> `AcrKind`) em `render_view.h` para A1 e A2 compartilharem e testarem a classificação; `HcrMayBeActiveAfterSlow` puro (resposta ou modo desconhecido); `FormatAcr` anexa o segmento dentro do bloco `Render thread` existente, então com `render_thread=off` e sem `refused_parallel` a linha não sai (contadores ficam no processo); o modo desconhecido não tem contador próprio (só os 7 pedidos).
+Não coberto por teste: a ordem das chamadas em `texture_cache.h` (`GetFramebufferId`, `TickFrame`, `RemoveFramebuffers`; o modelo do teste a repete, os mutantes cobrem o plano) e a fiação do rasterizador (`PlayOutsideDraw`, `BeginPostedPacket`).
+Parei por: fim da entrega.
+```
+

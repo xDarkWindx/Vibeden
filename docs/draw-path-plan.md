@@ -323,20 +323,6 @@ Três itens independentes (1 commit compilável por item; desenho vai ao revisor
      - `SlowCatchUp` (ou `!render_thread_on`): executa `CatchUpRender(CatchUpSite::Query)`, `gpu_memory->FlushCaching()`, `const bool active = query_cache.AccelerateHostConditionalRendering();`, atualiza `hcr_may_be_active = active || is_unknown_mode` (conservador para modo desconhecido) e retorna `active`.
   4. **Verificação na nuvem:** testes em `src/tests/video_core/render_view.cpp` (O2, ASan+UBSan, TSan) e mutantes em `tools/frame-stats-harness/render-view-mutants.py` cobrindo todas as combinações de `ClassifyAcr` (inclusive modo desconhecido → `SlowCatchUp`) e `PendingRemovalPlan` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; Windows A/B sem stats (C-00) e com stats (confirmando `third thread = 0` e distribuição de ACR por modo).
 
-### 32.15 Relato: `PD2-E5-T1`, `A1` e `A2` (codador, 2026-11-19; `cf64b4a..10e9c77`)
-
-```text
-Itens: PD2-E5-T1, PD2-E5-A1, PD2-E5-A2. Commits: `cf64b4a..10e9c77` (3, um por item). Relato: `draw-path-plan.md` 32.15.
-Harnesses: frame-stats: 418 casos / 654.890 asserções, O2, TSan e ASan+UBSan (novos: `pending-fb` 8; `render-view` +6).
-Mutações: `pending-fb-mutants.py` 12 de 12; `render-view-mutants.py` 119 de 119 (27 novas de A1/A2; 3 sobreviventes na 1ª rodada viraram caso ou mutante válido); controles 0.
-msvc-check: base `origin/dev`: 0 finding(s); `vk_rasterizer.cpp` não compila na nuvem; `texture_cache.h` entra só como template (não instanciado).
-Só o Windows confirma: compilação; `third thread` = 0 (linha de `FlushDeferredClear`) em jogo e no shutdown; `conditional rendering asked: ...` na linha `Render thread` (A/B sem stats C-00 e com stats); `Query` em `E caught R up by entry` caindo com `fast end posted`/`fast skipped` > 0; imagem do Zelda com oclusão/HCR igual; `UnmapMemory` sem framebuffer em dobro ou ausente (jogo com descarga de memória).
-Custo esperado: T1: um `empty()` por `GetFramebufferId` e por `TickFrame`; A1: uma leitura de `BackStats::Enabled()` por ACR (~26k/s) com stats desligado; A2: tira o `CatchUpRender` dos modos não condicionais, e nenhum custo novo nos condicionais.
-Lacunas locais decididas: `ClassifyAcrKind` (modo de registro cru -> `AcrKind`) em `render_view.h` para A1 e A2 compartilharem e testarem a classificação; `HcrMayBeActiveAfterSlow` puro (resposta ou modo desconhecido); `FormatAcr` anexa o segmento dentro do bloco `Render thread` existente, então com `render_thread=off` e sem `refused_parallel` a linha não sai (contadores ficam no processo); o modo desconhecido não tem contador próprio (só os 7 pedidos).
-Não coberto por teste: a ordem das chamadas em `texture_cache.h` (`GetFramebufferId`, `TickFrame`, `RemoveFramebuffers`; o modelo do teste a repete, os mutantes cobrem o plano) e a fiação do rasterizador (`PlayOutsideDraw`, `BeginPostedPacket`).
-Parei por: fim da entrega.
-```
-
 ### 32.16 Desenho: `PD2-E5-S1` (stream buffer sem lock para E) e `PD2-E5-H1` (`HandleCapture` sem zero-init + zero cópia dupla em R) (planejador, 2026-11-19; classe: contrato)
 
 Baseado no perfil `db6007dc4f-Ocarina.json` (32.10, itens 4 e 5 da ordem): dois commits compiláveis, independentes, sem chave nem política nova, sem `if` por jogo. **Não** inclui mudança de nível de sonda em `NoteHandleTableBytes` (fica para higiene separada se preciso).
@@ -415,6 +401,18 @@ em `vk_staging_buffer_pool.cpp`; `IsFree` sem lock passa por `capped_ticks`, já
 fallback de `GetStreamBuffer` vira `nullopt` sem mudar a atualização dos iteradores. **Rodou:** leitura do diff e do
 desenho. **Não rodou:** harness, mutantes e `msvc-check` (relatados em 32.15 com contagem, sem divergência com o diff);
 Windows.
+
+### 32.18 Entrega de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) (codador, 2026-11-19)
+
+- **Estado:** entregue no `dev`, pronto para revisão do diff (`inbox/reviewer.md`) e validação Windows.
+- **Implementado:**
+  - `PD2-E5-S1` (`66cbd7a`): `StagingRoute`, `RouteStagingRequest` e `SharedGuard::Share(on_owner, context)` + `OnStreamOwner()` em `src/video_core/render_thread.h`; `TryGetStreamBuffer` sem chamar `GetStagingBuffer` e `guard.Lock()` único fora de `StreamNoLock` em `vk_staging_buffer_pool.{h,cpp}`; `staging_pool.Share` passando `OnLender()` em `vk_rasterizer.cpp:643`; 2 casos novos (puro + TSan com `Channel<>` real: E em `StreamNoLock` + fallback vs R e 3ª thread) em `tests/video_core/render_thread.cpp` e 7 mutantes `s1-*` em `render-thread-mutants.py`.
+  - `PD2-E5-H1` (`127f916`): `BlockCapture` com `offset`/`size`, `HandleCapture` move-only com arena `std::unique_ptr<std::uint8_t[]>` via `std::make_unique_for_overwrite`, `AllocateBlockBytes` (com contrato `H1-D1` documentado: span invalidado na próxima alocação), `BlockBytes` e `CompareBlock(capture, ...)` em `src/video_core/render_view.h`; `CaptureHandles` escrevendo direto no span e `ConfigureSplitImpl` (`prepare_buffer_table`, `buffer_handles`, `cbuf_handles`) lendo via `std::span<const u8>` sem `assign()` em `vk_graphics_pipeline.cpp`; testes de crescimento preservando bloco anterior, bloco 0, reuso de arena após `Clear()`, `CompareBlock` e `Seal`/`FindBlock` em `tests/video_core/render_view.cpp` e 5 mutantes `h1-*` em `render-view-mutants.py`.
+- **Verificação na nuvem:**
+  - `frame-stats-harness` O2 e ASan+UBSan: **420 casos / 654.925 asserções** (654.914 após S1); TSan (`setarch x86_64 -R`, `g++` com `-Wno-maybe-uninitialized` pelo falso positivo pré-existente do GCC 12 em `render_view.cpp:880`): `[render-thread]` **28 casos / 80.276 asserções** e `[render-view]` **30 casos / 13.533 asserções**.
+  - Mutantes: `render-thread-mutants.sh s1-*` **7/7** mortos (controle `0/28`); `render-view-mutants.py h1-*` (`CXX=clang++` pelo mesmo `-O1` em `render_view.cpp:880`) **5/5** mortos (controle `0/30`).
+  - `msvc-check` sobre `origin/dev`: **4 verificados, 4 `not checked`** (`vk_graphics_pipeline.cpp`, `vk_rasterizer.cpp`, `vk_staging_buffer_pool.{h,cpp}` por `boost` ausente na nuvem), **0 achados**.
+- **Não rodou na nuvem:** compilação MSVC/Vulkan dos 4 arquivos acima, partida no Windows e medição de `R busy`/FPS vs `10e9c77` (`S1-D1`/`S1-D2`).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
