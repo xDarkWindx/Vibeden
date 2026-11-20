@@ -427,6 +427,23 @@ Conferido, com `arquivo:linha`:
 **Rodou:** leitura do diff. **Não rodou:** harness, mutantes, `msvc-check` (relatados em 32.24 com contagem, sem
 divergência); compilação dos `vk_*`, `kepler_compute.cpp`, `puller.cpp` e `memory_manager.cpp` no MSVC; Windows.
 
+### 32.26 [B] tardio do Lote 1: a base trava no boot (revisor, 2026-11-20; build `ff922671`)
+
+- **[B] Lote1-B1 (tardio, medido no Windows):** com as políticas padrão (`play`), o Ocarina para aos ~21 s
+  (`20261120-083003_Main_play_ff92267.txt`). Os canais 2 e 3 suspendem em `0x2913ed1000` pedindo 2 (atual 1) às 20,67 s
+  e nunca resumem; o canal 1 resume em `0x290d675000 == 1` às 20,71 s, suspende de novo às 21,35 s com a palavra de
+  volta a 0 e nunca resume; depois disso não há mais apresentação. No `382d561` (`20261119-225349_Pai_play`), as mesmas
+  esperas resumiam em ~3–16 ms. Assinatura: um release que deveria aterrissar não aterrissa (ou aterrissa em outra
+  palavra). Só C3-E1 e C3-E2 mudam o caminho padrão; M1 e B5 só agem com `render_thread=on`, e D1 só com stats.
+  A leitura do diff não achou a linha (o despacho por palavra da `0x107` no front e no back é equivalente; o acquire
+  fresco com `NotMet` drena e lê como antes; `AA::Publish` e `AddU32AtDevice` repetem o caminho antigo no endereço
+  ligado). Fecha quando: a causa estiver isolada e corrigida, e a partida `play` passar da sacada com `verify` sem
+  `Wrong`/`Unlanded`.
+- **Isolamento pedido ao usuário (sem rebuild):** `play; EDEN_POLICY=acquire_answer=drain` (sem tabela de releases:
+  desliga C3-E1 e C3-E2) e `base; EDEN_POLICY=acquire_answer=verify` (decide pelas regras novas, mas drena e confere;
+  roda o release ligado do C3-E2 no back). Se o primeiro roda e o segundo trava, a causa está no release ligado do back
+  (C3-E2); se os dois rodam, está numa decisão que resume cedo, e o `verify` mostra a palavra.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
