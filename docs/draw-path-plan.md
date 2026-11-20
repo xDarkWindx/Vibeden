@@ -480,6 +480,38 @@ Parei por: fim da entrega.
 - `BC-G1`: `dirty_gen` vem de um contador global (`next_dirty_generation`) e sobe também quando um gerenciador do pool ganha nova região (`GetNewManager`): uma soma só cresce, nunca repete. `UpdateVertexBuffer` com `enable == 0` devolve nulo antes de traduzir. A chave do índice usa o tamanho do draw (`count + first`). Só o caminho otimizado de vértices (desktop) usa o `SyncMemo`; o de Android fica como estava.
 - Deixa (`[D] BC-G1-D1`): o ganho do `SyncMemo` depende de o gerenciador ter bits sujos fora da faixa; `sync_hits` decide.
 
+### 32.34 Parecer do diff do Lote 2 (`BC-U1` `691d52f1`, `BC-G1` `2beb9d29`) sobre `a4dca5c5` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows com `verify` primeiro (critério de 32.30).
+
+- **[D] BC-U1-D3:** o tempo de vida pelo tick vale também quando o `Request` cai fora do stream buffer: a entrada de
+  staging é carimbada com o tick atual e só é reaproveitada com `IsFree(tick)`, falso no próprio tick
+  (`vk_staging_buffer_pool.cpp` `TryGetReservedBuffer`). Ficou implícito no relato; uma linha no comentário de
+  `StreamEpoch` evita a dúvida.
+- **[D] BC-G1-D2:** `SynchronizeGeometry` lê `Settings::IsGPULevelHigh()` em todo binding de geometria; a precisão pode
+  mudar com o jogo rodando, então ler a cada chamada está certo, mas é uma leitura por slot e por draw. Medir com o
+  resto.
+- **[D] BC-G1-D3:** a exatidão do `SyncMemo` depende de toda escrita que acende bit de CPU no `WordManager` passar por
+  `ChangeRegionState(CPU|CachedCPU, true)` ou `FlushCachedWrites` (conferido em `word_manager.h`). Um caminho futuro que
+  escreva nas palavras de CPU por fora quebra o memo em silêncio; um `static_assert` ou um comentário no `Span(Type::CPU)`
+  mutável ajuda. O `verify` é a prova em jogo.
+- **Fora do diff:** nada.
+
+Conferido no código:
+- **BC-U1:** o reuso entra depois de o ramo marcar o binding como rápido (`buffer_cache.h:1357-1363`), só no caminho
+  que hoje copia do guest para o stream; o acerto chama `RebindStreamUniform`, que repete o `AddBuffer` de
+  `BindMappedUniformBuffer` (`vk_buffer_cache.h:181-189`) com o mesmo buffer, offset e tamanho; no erro, o que é
+  comparado é o que vai para o stream; `verify` liga como `off` no acerto e compara a cópia como a GPU a lê.
+- **BC-G1:** a chave de `UpdateIndexBuffer`/`UpdateVertexBuffer` cobre todas as entradas da tradução (geração do
+  mapeamento lida antes, espaço de endereço, faixa, tamanho, `binding_epoch`); o memo só é gravado se a geração não mudou
+  durante a tradução, e o `binding_epoch` é relido depois do `FindBuffer` (que pode criar buffer); o `SyncMemo` usa
+  `buffer_id`, `binding_epoch` e a soma de gerações, e só grava se nenhuma geração subiu durante o próprio sync.
+- **`dirty_gen`:** contador global, nunca repete (inclusive para gerenciador reaproveitado, `RaiseDirtyGeneration` em
+  `GetNewManager`); `DirtyGenerationSum` não cria gerenciador e recusa faixa sem gerenciador ou acima de 64 MiB.
+
+**Rodou:** leitura do diff. **Não rodou:** harness, mutantes, `msvc-check` (relatados em 32.33 com contagem, sem
+divergência); compilação MSVC dos templates e do runtime Vulkan; Windows.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
