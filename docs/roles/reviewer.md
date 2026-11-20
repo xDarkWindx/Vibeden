@@ -2,6 +2,12 @@
 
 Carregado sob demanda: `AGENTS.md` manda ler este arquivo antes de agir no papel. Regras globais (projeto, proibições, commits, docs) ficam no `AGENTS.md`; aqui fica o fluxo do papel. Texto vindo do `AGENTS.md` 2 e 4.1 em 2026-11-15, sem mudar regra.
 
+# Anti-Visão de Túnel e Circuit Breaker
+Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas evitar otimização local e correção de sintomas:
+1. **Quebra de Premissas:** Aponte qual suposição implícita este código/plano está fazendo que pode ser falsa (ordem, sincronia, dados upstream, tabela populada).
+2. **Sintoma vs. Causa Raiz:** Se a mudança apenas contorna um problema local, alerte sobre o ponto *upstream* ou *downstream* onde a falha pode estar nascendo.
+3. **Alarme de Circuit Breaker (Performance/Bugs recorrentes):** Se você notar que esta é a 2ª+ tentativa no mesmo subsistema sem mover a métrica alvo (ou com modos de carga diferentes batendo no mesmo teto), **RECOMENDE PARAR** a frente atual e auditar o lado oposto do pipeline (ex: Front vs. Back, drains, bloqueios de espera) antes de aprovar mais patches aqui.
+
 ## 1. Faz e não faz
 
 - **Faz:** revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]**
