@@ -169,6 +169,15 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
+### Entrega 3.21 Parecer do delta de 3.14-B1 sobre `ea25835` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum (`3.14-B1` fechado).
+
+- **[D] 3.14-D2:** em `tools/qt-library-harness/theme.cpp` (`ExerciseThemeStyle`), `app_sheet` usa `QTextEdit` e as asserções conferem `root->palette()` e `root->styleSheet()`, sem conferir a vista filha (`GameList::CollectionPart()`, `QTreeView`/`QListView`). Em `src/yuzu/theme/style_apply.cpp` (`MakeStyleSheet`), `QAbstractItemView` já recebe `background`, `alternate-background-color`, `color`, `selection-background-color` e `selection-color`, mas regra mais específica na folha do aplicativo (ex.: `QTreeView`/`QListView`) ou leitor direto de `QPalette::Base`/`Highlight` sob `library_root` não está exercitado no harness (verificado no código; falta Windows para conferir com a folha real). Alternativa: ampliar `ExerciseThemeStyle` com regra de `QAbstractItemView`/`QWidget` em `app_sheet` e asserção na vista filha, ou conferir no Windows com o tema escuro.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff (`ea25835^..ea25835`), `git diff --check` (0 achados). **Não rodou:** `qt-library-harness` (sem Qt6 na nuvem; relato 3.20 com 9 casos / 796 a 100% e 810 a 150%, e mutação derrubada), `theme-manifest-harness` (141 asserções), `msvc-check` (relato 3.20 com 0 achados), build MSVC e Windows.
+
 ### Entrega 3.20 Relato: delta 3.14-B1, cor da biblioteca com a folha do aplicativo (codador, 2026-11-20; `686a52b..ea25835`)
 
 ```text
