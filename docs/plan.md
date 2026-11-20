@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | `PD2-E5-T1/A1/A2` (`10e9c77`) e desenho `32.16` (`PD2-E5-S1` + `PD2-E5-H1`) **aprovados** pelo revisor (`32.17`, 0 `[B]`); `S1` e `H1` enfileirados em `inbox/coder.md` | codador, depois revisor e usuário | `draw-path-plan.md` 32.16–32.17; `inbox/coder.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `1629a8f8`: lote anterior, **Lote A (A1–A6)**, **`T1+A1+A2`** (`10e9c77`) e desenho `32.16` (`S1+H1`); próxima revisão: diff de `S1+H1`, depois itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 32.17 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | `PD2-E5-T1/A1/A2` (`10e9c77`) aprovados (`32.17`); `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) entregues (`32.18`), aguardando revisão do diff e medição Windows | revisor, depois usuário (Windows) | `draw-path-plan.md` 32.16–32.18; `inbox/reviewer.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `1629a8f8`: lote anterior, **Lote A (A1–A6)**, **`T1+A1+A2`** (`10e9c77`) e desenho `32.16` (`S1+H1`); na fila agora: diff de `S1+H1` (`66cbd7a..127f916`), depois itens V (`speed-round.md` I) | revisor | `inbox/reviewer.md`; `draw-path-plan.md` 32.18 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); aguarda compilação MSVC e partida normal no Windows | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -28,9 +28,9 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | implementar `PD2-E5-S1` (stream sem lock) e `PD2-E5-H1` (`HandleCapture` arena + zero-copy R) | `inbox/coder.md`; `draw-path-plan.md` 32.16–32.17 |
-| Revisor | caixa vazia (aguarda diff de `S1` e `H1`) | `inbox/reviewer.md` |
-| Usuário (Windows) | build MSVC do Lote A + `T1/A1/A2` (`10e9c77`+); C-00 sem stats no Zelda (base e combo); A/Bs isolados de `pin` e `inline`; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight com `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 32.10, 32.17 |
+| Codador | caixa vazia | `inbox/coder.md` |
+| Revisor | diff de `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.18 |
+| Usuário (Windows) | build MSVC de Lote A + `T1/A1/A2/S1/H1` (`127f916`+); C-00 sem stats no Zelda (base e combo) + 1 partida com stats (ACR + `R busy`); A/Bs isolados de `pin` e `inline`; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight com `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 32.10, 32.18 |
 
 Sem pedido nem dono: `backlog.md`.
 
