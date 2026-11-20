@@ -1,14 +1,14 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `5bbd9bdc`.
+Atualizado em 2026-11-20 sobre `954f3059`.
 
 ## 1. Agora
 
-- Lote 1 aprovado (32.23, delta de 32.22); circuit breaker: recomendado build só com C3-E1, C3-E2 e D1, com M1/B5 retidos até medir o front.
+- Diff do Lote 1 aprovado (32.25, 5 [D]); desenho aprovado em 32.23 (circuit breaker: medir o front antes de M1/B5 é decisão do usuário).
 - Diff de S1/H1 aprovado (`draw-path-plan.md` 32.19, 3 [D]); antes, T1/A1/A2 e o desenho de S1/H1 (32.17).
 - Diff do Lote A (A1–A6, `db6007d..153f33f`) aprovado (`architecture-plan.md` 14.7, 0 [B], 4 [D]). Antes: desenho do
   Lote A (14.5), capture_compat (`measurement.md` 5.1), C3-B3 (`draw-path-plan.md` 30.11), PD2-E4e-B1 (31.5), PD2-E5 (32.9).
-- Próximo passo: usuário decide o escopo do build (32.23); planejador libera ao codador e decide os [D] de 32.21 e 32.23; Windows compila e mede Lote A, T1/A1/A2 e S1/H1 (`R busy` contra `10e9c77`).
+- Próximo passo: Windows compila e mede o Lote 1 (critério de pronto em 32.20, com `verify` e `Unlanded` = 0); planejador decide os [D] de 32.25; Windows compila e mede Lote A, T1/A1/A2 e S1/H1 (`R busy` contra `10e9c77`).
 
 ## 2. Aguardando validação
 

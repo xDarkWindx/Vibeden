@@ -389,6 +389,44 @@ Parei por: fim da entrega.
 - Deixas: (a) ação 7/12 vinda de outro canal do mesmo espaço de endereços, ou decremento por cadeia de QMD não-inline, não é vista pelo front; (b) QMD inline anotado que falha (`QMD history limit`, erro) resume o acquire sem o release: aparece como `Unlanded` no `verify`; (c) `KnownAdd` assume valor monotônico (declarado em `policy_registry.h`).
 - Mutantes `render-view-mutants.py`: `block-bytes-kept` já falhava antes (padrão velho desde `127f9160`, H1); rodei só os novos por nome. Equivalentes deixados: `d1-sleep-overwrites` (um sono por espera) e `d1o-count-unclamped` (acesso fora do array, não asserção).
 
+### 32.25 Parecer do diff do Lote 1 (`367c74af..954f3059`) (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows; a decisão de 32.23 sobre medir o front antes de M1/B5 é
+do usuário, e os cinco commits são independentes.
+
+- **[D] C3-E2-D3 (premissa, segue de 32.23):** o diff entrega o contador `drained_producer` por acquire drenado, mas
+  só com o último produtor **publicado** (nota na fila não guarda produtor, relato 32.24). Um acquire que espera um
+  QMD inline ainda não executado aparece como o produtor do valor velho. Para provar que os ~1.120/s `not met` eram
+  QMD inline, compare `drained_producer` com `met by a queued release` na mesma janela, antes e depois.
+- **[D] C3-E2-D4:** `AddU32AtDevice` escreve no endereço de dispositivo que o front ligou, mas avisa a guarda E4d com o
+  endereço de GPU (`kepler_compute.cpp`, lambda do `QMD add`). Num remapeamento entre o front e o back, a guarda vê a
+  página nova e a escrita cai na antiga. É o mesmo cenário que o C3-B2 já trata para o release; vale um teste ou uma nota.
+- **[D] C3-E2-D5 (deixa declarada, risco no lado errado):** PCAS (ações 7/12) de outro canal no mesmo espaço de
+  endereços não é visto pelo front; um QMD inline que herde essas dependências não roda na hora, e o acquire resumido
+  pela nota passa antes do release. O `verify` conta como `Unlanded`; a partida com `acquire_answer=verify` do critério
+  de pronto precisa sair com `Unlanded` = 0.
+- **[D] M1-D3:** com `stale`, os resultados de reports já executados cujas fences completaram só aterrissam no próximo
+  `ReleaseFences` de outro caminho (é o relaxado declarado). Conferir na partida de imagem se algum objeto pisca.
+- **[D] Ferramenta:** o mutante `block-bytes-kept` de `render-view-mutants.py` não aplica desde `127f9160` (H1 mudou o
+  código e o padrão não acompanhou); hoje ele não mede nada. Atualizar o padrão.
+- **Fora do diff:** nada.
+
+Conferido, com `arquivo:linha`:
+- **C3-E1:** `Meets` no `Known`; publicado em `AcquireEqual` → `NotMet`; `KnownAdd` drena no `EQUAL`.
+- **Release do `QMD add`:** aterrissa na hora sob as fences não atrasadas (`fence_manager.h:84-95`, mesma condição de
+  `ReleasesLandAtOnce`, `puller.cpp:152-157`).
+- **Extração do QMD inline:** a regra de formato é idêntica à do `Signal` (`native_qmd.h:95-100`); a herança de
+  dependências diferidas segue o `action 3` (`:72-73`); o endereço do QMD exclui `0xc6 != 0`, que o back trunca ao
+  gravar `0xad` (`kepler_compute.cpp:124-141`); o registrador `0x107` é gravado por `FrontApply` antes do `Prepare`.
+- **M1:** o teste `stale` vem antes do `CatchUpRender` no `FlushRegion` e só roda com a política ligada; o escopo é armado
+  só em `ReadMacroMemory`; o `rt_marking_uncertain` é zerado dentro de `if (render_thread_on)` no `CatchUpRender`; a
+  marcação compara as palavras dos registradores e só roda com `stale`.
+- **D1:** a contagem do draw postado fica atrás de `BackStats::Enabled()`, sem contar duas vezes (o postado sai antes do
+  `PrepareDraw`, e o emprestado roda em R e não conta).
+
+**Rodou:** leitura do diff. **Não rodou:** harness, mutantes, `msvc-check` (relatados em 32.24 com contagem, sem
+divergência); compilação dos `vk_*`, `kepler_compute.cpp`, `puller.cpp` e `memory_manager.cpp` no MSVC; Windows.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
