@@ -512,3 +512,32 @@ submit 17408; com a ferramenta ligada o quadro tem 55,38 ms).
 Sem marcadores de depuração no Vulkan, o Nsight não diz quem gravou cada coisa; se o item 2 não bastar, o próximo passo
 é um diagnóstico com rótulos (`vkCmdBeginDebugUtilsLabelEXT`) por motivo de quebra de render pass e de barreira, só
 com uma chave de diagnóstico.
+
+---
+
+## Revisor (Rodada 9), 2026-11-20: o motor da GPU está faminto — limitado pela CPU, afinal
+
+Fonte: aba `GPU Idle` da mesma captura Nsight (quadro de 55,38 ms com a ferramenta): `Engine Active 3D 32,7%`, `Sync
+Compute 8,7%`, `Sync Copy 2,1%`, `Async Copy < 0,1%`.
+
+- **Medido:** em ~67% do quadro o motor 3D não tem trabalho para executar. Barreiras dentro do fluxo deixariam o motor
+  "ativo e parado"; não é o caso. A GPU espera a CPU enviar comandos.
+- **Retiradas:** Rodada 5 ("o gargalo é a GPU") e Rodada 6 ("custo fixo por comando na GPU"). O `MsGPUBusy` do
+  PresentMon conta pacotes na fila da GPU, inclusive parados; o Nsight mede o motor. A insensibilidade à resolução
+  vem de o quadro ser limitado pela CPU.
+- **Releitura dos `diag_skip` (Rodada 7) como caminho de CPU:** base 43,2 ms → sem `vkCmdDraw` 41,3 (execução dos draws
+  ~2 ms) → sem draws inteiros 29,3 (**preparo dos draws na CPU ~12 ms**) → sem draws nem dispatches ~20,7 (**caminho
+  do compute ~8,5 ms**). O preparo bate com o perfil da base (`PrepareDraw` 50% do E ≈ 17,8 ms, ~6 µs por draw).
+- **O piso surpreende:** sem nenhum draw nem dispatch o quadro leva ~20,7 ms, acima do Fritchii inteiro (18,1 ms). Os
+  acquires de semáforo e os drains front⇄back (~3,5k/s) não dependem dos draws; hipótese: o piso é o pingue-pongue da
+  Rodada 4. Isso devolve peso ao C3-E3 (notas de report 3D), que ataca esses drains.
+- **Pingue-pongue CPU↔GPU também medido:** `Finish` no E ~179/s (72 ms/s) e `Wait(tick)` em outras threads ~371/s
+  (312 ms/s, as fences do front segundo o GW, `draw-path-plan.md` 13): a CPU para esperando a GPU, a GPU para esperando a
+  CPU.
+
+### Próxima medida (decide entre piso e preparo)
+
+1. `diag_skip=draws-dispatches` **com** `EDEN_BACK_THREAD_STATS=1`: o que enche os ~20,7 ms sem draw (drains do front,
+   acquires, `Finish`, front ocupado).
+2. Com isso, a ordem: se o piso for drains, o C3-E3 (já aprovado em 32.29) vem primeiro; o preparo por draw (~6 µs contra
+   ~3 µs estimados no Fritchii) vem depois, com o perfil da base que já temos.
