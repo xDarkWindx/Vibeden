@@ -330,13 +330,19 @@ QWidget* StyleApplier::BackgroundLayerWidget() const {
     return background_layer.data();
 }
 
+// background_layer only ever holds a BackgroundLayer (ApplyUi creates it), and QPointer clears it when
+// the widget dies. A static_cast needs no RTTI: the build compiles with /GR-, where dynamic_cast is undefined.
+static const BackgroundLayer* AsBackgroundLayer(const QWidget* widget) {
+    return static_cast<const BackgroundLayer*>(widget);
+}
+
 int StyleApplier::BackgroundRenders() const {
-    const auto* layer = dynamic_cast<const BackgroundLayer*>(background_layer.data());
+    const auto* layer = AsBackgroundLayer(background_layer.data());
     return layer != nullptr ? layer->renders : 0;
 }
 
 QSize StyleApplier::BackgroundDeviceSize() const {
-    const auto* layer = dynamic_cast<const BackgroundLayer*>(background_layer.data());
+    const auto* layer = AsBackgroundLayer(background_layer.data());
     return layer != nullptr ? layer->DeviceSize() : QSize();
 }
 

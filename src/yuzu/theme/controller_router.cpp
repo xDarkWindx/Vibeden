@@ -27,10 +27,6 @@ int KeyFor(PadButton button) {
     return 0;
 }
 
-bool IsDirection(PadButton button) {
-    return KeyFor(button) != 0;
-}
-
 } // namespace
 
 ControllerRouter::ControllerRouter(QWidget* window_, Env env_, QObject* parent)
