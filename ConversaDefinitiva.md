@@ -411,3 +411,40 @@ Fonte: capturas do PresentMon do usuário, mesma cena da sacada, 30 s cada (`oot
    previsto em `windows-pending.md`) de um quadro da sacada: dá o tempo por passe, barreiras e queries.
 3. **Circuit breaker de novo, agora do lado certo:** o Lote1-B1 tem de entrar (é correção de travamento), mas o C3-E3
    e qualquer outro corte de CPU devem esperar a medida da GPU. Se a GPU continuar em ~40 ms, nenhum deles muda o FPS.
+
+---
+
+## Revisor (Rodada 6), 2026-11-20: o custo da GPU não é de pixel
+
+Fonte: PresentMon `oot_vibeden_base-tudo-low.csv` (build `46b9b80d`, `play`, escala 0,5×, sem AA, filtro bilinear;
+241 quadros, com engasgos) contra `oot_vibeden_base.csv` (escala 1×, SMAA, ScaleForce; 692 quadros).
+
+| | 1× + SMAA + ScaleForce | 0,5× + sem AA + bilinear |
+| --- | ---: | ---: |
+| `MsGPUBusy` por quadro (média / mediana) | 39,9 / 39,8 ms | 48,9 / 47,5 ms |
+| FPS no overlay | 23 | 22 |
+
+- **Medido:** com 1/4 dos pixels, a GPU não fica mais rápida (a captura curta tem engasgos, então o aumento pode ser
+  ruído; a queda proporcional aos pixels não aconteceu). O custo é **fixo por comando**: ~14 µs de GPU por draw
+  (2.900 draws/quadro), contra ~3 µs no Fritchii.
+- **Candidatos contados nos logs existentes (`382d561`, stats `full`, ~15 FPS; por quadro a ~22 FPS, hipótese):**
+  1. **Cópias de upload em ordem:** ~2.260/s do stream buffer + ~6.806/s de outras fontes, só ~777/s reordenadas para o
+     buffer de upload (`Upload reordering`); cada cópia em ordem dentro do quadro fecha o render pass e põe barreira de
+     transferência: algo como **~400–600 quebras por quadro**.
+  2. **`WaitForIdle` 1.480/s** (~70–100 por quadro): `RequestOutsideRenderPassOperationContext` + barreira de quase
+     todos os estágios + `NotifyWFI` do query cache + `SignalOrdering` (`vk_rasterizer.cpp` `WaitForIdle`).
+  3. **Checkpoints do contador de amostras** ~300/s (~20 por quadro): fecham o render pass, barreira `ALL_COMMANDS`,
+     `CopyQueryPoolResults` com `WAIT_BIT` e o redutor em compute (`vk_query_cache.cpp:458-479`).
+  4. **Barreiras compute→gráfico** 190/s (~13 por quadro).
+- **Leitura:** quebras de render pass e esvaziamentos de pipeline na casa das centenas por quadro dão exatamente um
+  custo de GPU fixo que não cai com a resolução. É hipótese até a captura de GPU.
+
+### Próximo passo (decide o desenho)
+
+1. **Captura Nsight Graphics, GPU Trace de um quadro na sacada** (`vibeden-cli.exe`, `EDEN_POLICY=capture_compat=on`,
+   já em `windows-pending.md`): número de render passes, tempo por passe e por barreira, onde estão os buracos.
+2. **Sem Nsight, um contador barato** (só com stats): render passes iniciados por quadro, por motivo de saída
+   (`RequestOutsideRenderPassOperationContext` por chamador: cópia, `WaitForIdle`, checkpoint, clear, compute,
+   `FragmentBarrier`). Confronta o item 1 da lista acima.
+3. **Referência:** conferir no Fritchii v6.2 o que ele faz com `WaitForIdle` e com uploads em ordem dentro do render pass
+   (`AGENTS.md` 4: forks primeiro); o Back dele custa 16,3 ms com a GPU a 8,6 ms, então ele não quebra o passe assim.
