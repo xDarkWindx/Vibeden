@@ -11,9 +11,9 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | `BC-U1-R` (`8bc18b2`), `PD2-E5-G1` (`e066978`) e `PD2-E5-I2` (`2791d66`) entregues; **`BC-S1` corrigido (`288` slots, sem `Clear()`, `32.44`) + `LW-2` passo (a) (aprovado em `32.43`)** na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.40–32.44; `inbox/coder.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `48ad1f1`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`), diff `46b9b80d..af5076fb`, diff do **Lote 2** (`32.34`), desenho do **Lote 3** (`32.39`/`32.41`) e desenho de **`LW-2` passo (a)** (`32.43`); próxima revisão: diff do Lote 3 + `LW-2` | codador → revisor | `draw-path-plan.md` 32.40–32.44; `inbox/coder.md` |
-| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; **desenho de `LW-2` passo (a) aprovado em `32.43` (`48ad1f1`, 0 `[B]`, `LW2-D3..D5` aceitas em `32.44`)** e despachado na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.42–32.44; `inbox/coder.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | **Lote 3 completo entregue (`BC-U1-R` `8bc18b2`, `PD2-E5-G1` `e066978`, `PD2-E5-I2` `2791d66`, `BC-S1` `c67ef78`) + núcleo puro de `LW-2` (`b53bc46`)** na caixa do revisor; conserto de `cache_hooks.cpp` + integração de `LW-2` passo (a) na caixa do codador | revisor / codador → usuário | `draw-path-plan.md` 32.40–32.44; `inbox/reviewer.md`; `inbox/coder.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `48ad1f1`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`), diff `46b9b80d..af5076fb`, diff do **Lote 2** (`32.34`), desenho do **Lote 3** (`32.39`/`32.41`) e desenho de **`LW-2` passo (a)** (`32.43`); próxima revisão: diff `48ad1f1..b53bc46` (Lote 3 + núcleo `LW-2`) em `inbox/reviewer.md` | revisor → codador | `draw-path-plan.md` 32.40–32.44; `inbox/reviewer.md` |
+| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; **núcleo puro `list_page_copies.h` entregue (`b53bc46`)**; conserto de `cache_hooks.cpp` + integração (`BufferCache`/Vulkan/`DmaPusher`/`BackStats`) na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.42–32.44; `inbox/coder.md` |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `382d561`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
@@ -28,7 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **`BC-S1` (288 slots, sem `Clear()`, `32.44`) + `LW-2` passo (a) (`32.42`–`32.44`, aprovado em `32.43`)** | `inbox/coder.md`; `draw-path-plan.md` 32.40–32.44 |
+| Revisor | **Diff do Lote 3 (`BC-U1-R`, `PD2-E5-G1`, `PD2-E5-I2`, `BC-S1`) + núcleo puro de `LW-2`** (`48ad1f1..b53bc46`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.40–32.44 |
+| Codador | **Conserto de `gpu-written-lists-harness/cache_hooks.cpp` + integração de `LW-2` passo (a)** | `inbox/coder.md`; `draw-path-plan.md` 32.42–32.44 |
 | Usuário (Windows) | spans do `E` lado a lado nos logs `112520` vs `112720` (sem build); 1 rebuild após Lote 3 + `LW-2` | `windows-pending.md`; `draw-path-plan.md` 32.44 |
 
 Sem pedido nem dono: `backlog.md`.
