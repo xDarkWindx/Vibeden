@@ -130,6 +130,21 @@ MUTATIONS = {
     "front-drain-ignores-r-behind": ("            if (done >= posted && playing.load(std::memory_order_relaxed) == 0) {",
                                      "            (void)done; (void)posted; if (true) {"),
     "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
+    # PD2-E5-S1: RouteStagingRequest and SharedGuard::OnStreamOwner.
+    "s1-route-ignores-owner": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                               "    (void)shared;\n    (void)on_stream_owner;\n    if (!deferred && is_upload && size <= region_size) {"),
+    "s1-route-allows-deferred": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                 "    (void)deferred;\n    if (is_upload && size <= region_size && (!shared || on_stream_owner)) {"),
+    "s1-route-allows-non-upload": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                   "    (void)is_upload;\n    if (!deferred && size <= region_size && (!shared || on_stream_owner)) {"),
+    "s1-route-allows-oversized": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                  "    (void)size;\n    (void)region_size;\n    if (!deferred && is_upload && (!shared || on_stream_owner)) {"),
+    "s1-route-strict-lt-region": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
+                                  "    if (!deferred && is_upload && size < region_size && (!shared || on_stream_owner)) {"),
+    "s1-guard-owner-always-true": ("        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));",
+                                   "        return true;"),
+    "s1-guard-owner-ignores-unshared": ("        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));",
+                                        "        return is_stream_owner != nullptr && is_stream_owner(owner_context);"),
 }
 
 

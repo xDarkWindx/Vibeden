@@ -105,11 +105,16 @@ StagingBufferPool::~StagingBufferPool() = default;
 
 StagingBufferRef StagingBufferPool::Request(size_t size, MemoryUsage usage, bool deferred) {
     DRAW_SIDE_BACK_ONLY(Staging, Request(size, usage, deferred));
-    const auto shared_lock = guard.Lock(); // PD2-E4-B1: E and the render thread under render_thread=on
     VideoCommon::DrawSides::PoolUse(); // docs/draw-path-plan.md 24 (PD-0): both caches take from this pool
-    if (!deferred && usage == MemoryUsage::Upload && size <= region_size) {
-        return GetStreamBuffer(size);
+    if (VideoCommon::RenderThread::RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), deferred,
+                                                       usage == MemoryUsage::Upload, size,
+                                                       static_cast<size_t>(region_size)) ==
+        VideoCommon::RenderThread::StagingRoute::StreamNoLock) {
+        if (const std::optional<StagingBufferRef> ref = TryGetStreamBuffer(size)) {
+            return *ref;
+        }
     }
+    const auto shared_lock = guard.Lock(); // PD2-E4-B1 / PD2-E5-S1: R, 3rd thread, fallback, or non-stream
     return GetStagingBuffer(size, usage, deferred);
 }
 
@@ -207,12 +212,11 @@ size_t StagingBufferPool::ReleaseIdleBuffers() {
     return released;
 }
 
-StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
-    VideoCommon::DrawSides::PoolUse();
+std::optional<StagingBufferRef> StagingBufferPool::TryGetStreamBuffer(size_t size) {
     if (AreRegionsActive(Region(free_iterator) + 1,
                          (std::min)(Region(iterator + size) + 1, NUM_SYNCS))) {
         // Avoid waiting for the previous usages to be free
-        return GetStagingBuffer(size, MemoryUsage::Upload);
+        return std::nullopt;
     }
     const u64 current_tick = scheduler.CurrentTick();
     std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + Region(iterator),
@@ -229,7 +233,7 @@ StagingBufferRef StagingBufferPool::GetStreamBuffer(size_t size) {
 
         if (AreRegionsActive(0, Region(size) + 1)) {
             // Avoid waiting for the previous usages to be free
-            return GetStagingBuffer(size, MemoryUsage::Upload);
+            return std::nullopt;
         }
     }
     const size_t offset = iterator;

@@ -570,15 +570,39 @@ private:
     std::thread thread;
 };
 
+/// PD2-E5-S1: staging request routing for StagingBufferPool. Under render_thread=on (shared), only the current E
+/// thread (Channel::OnLender) may take the lock-free stream buffer path; R, any third thread, fallback, deferred,
+/// non-upload or oversized requests take the pool mutex in Request().
+enum class StagingRoute : std::uint8_t { StreamNoLock, CacheLocked };
+
+[[nodiscard]] constexpr StagingRoute RouteStagingRequest(bool shared, bool on_stream_owner, bool deferred,
+                                                         bool is_upload, std::size_t size,
+                                                         std::size_t region_size) noexcept {
+    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {
+        return StagingRoute::StreamNoLock;
+    }
+    return StagingRoute::CacheLocked;
+}
+
 /// PD2-E4-B1: a mutex taken only once an object is shared by E and the render thread (render_thread=on: Share() before
 /// either thread uses it); with every other mode Lock() takes nothing (one test of a bool, set before any use).
 class SharedGuard {
 public:
     void Share() noexcept {
+        is_stream_owner = nullptr;
+        owner_context = nullptr;
+        shared = true;
+    }
+    void Share(bool (*on_owner)(const void*) noexcept, const void* context) noexcept {
+        is_stream_owner = on_owner;
+        owner_context = context;
         shared = true;
     }
     [[nodiscard]] bool Shared() const noexcept {
         return shared;
+    }
+    [[nodiscard]] bool OnStreamOwner() const noexcept {
+        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));
     }
     [[nodiscard]] std::unique_lock<std::mutex> Lock() {
         return shared ? std::unique_lock<std::mutex>{mutex} : std::unique_lock<std::mutex>{};
@@ -586,6 +610,8 @@ public:
 
 private:
     bool shared{};
+    bool (*is_stream_owner)(const void*) noexcept {};
+    const void* owner_context{};
     std::mutex mutex;
 };
 

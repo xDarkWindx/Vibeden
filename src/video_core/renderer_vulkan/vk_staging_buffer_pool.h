@@ -69,11 +69,12 @@ public:
     /// deferred ones (tick == max) stay. Returns how many were freed. Never waits for the GPU.
     size_t ReleaseIdleBuffers();
 
-    /// docs/draw-path-plan.md 29.7 (PD2-E4-B1, render_thread=on): E's buffer uploads and the render thread's texture
-    /// uploads request from this pool at the same time; from here on Request, FreeDeferred and TickFrame take the
-    /// pool's own mutex (with every other mode they take nothing).
-    void Share() noexcept {
-        guard.Share();
+    /// docs/draw-path-plan.md 29.7 (PD2-E4-B1, render_thread=on) and 32.16 (PD2-E5-S1): E's buffer uploads and the
+    /// render thread's texture uploads share this pool. When on_owner is supplied, the stream buffer (disjoint from
+    /// the three caches) stays lock-free for that owner thread; R, any other thread, fallback and cache methods take
+    /// the pool's mutex.
+    void Share(bool (*on_owner)(const void*) noexcept = nullptr, const void* context = nullptr) noexcept {
+        guard.Share(on_owner, context);
     }
 
 private:
@@ -117,7 +118,7 @@ private:
     static constexpr size_t NUM_LEVELS = sizeof(size_t) * CHAR_BIT;
     using StagingBuffersCache = std::array<StagingBuffers, NUM_LEVELS>;
 
-    StagingBufferRef GetStreamBuffer(size_t size);
+    std::optional<StagingBufferRef> TryGetStreamBuffer(size_t size);
 
     bool AreRegionsActive(size_t region_begin, size_t region_end) const;
 

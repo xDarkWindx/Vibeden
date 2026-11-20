@@ -1163,3 +1163,135 @@ TEST_CASE("render thread third-thread alarm: accepts the split front inside a fu
     CHECK(after_leave_alarm);
     CHECK(counters.owner_third.load() == 5);
 }
+
+TEST_CASE("render thread PD2-E5-S1: RouteStagingRequest and SharedGuard::OnStreamOwner", "[render-thread]") {
+    // Unshared: every upload <= region_size, non-deferred takes StreamNoLock without lock.
+    CHECK(R::RouteStagingRequest(false, false, false, true, 256, 4096) == R::StagingRoute::StreamNoLock);
+    CHECK(R::RouteStagingRequest(false, false, false, true, 4096, 4096) == R::StagingRoute::StreamNoLock);
+    // Shared: only the stream owner takes StreamNoLock; R / third thread / non-upload / deferred / oversized take CacheLocked.
+    CHECK(R::RouteStagingRequest(true, true, false, true, 256, 4096) == R::StagingRoute::StreamNoLock);
+    CHECK(R::RouteStagingRequest(true, true, false, true, 4096, 4096) == R::StagingRoute::StreamNoLock);
+    CHECK(R::RouteStagingRequest(true, false, false, true, 256, 4096) == R::StagingRoute::CacheLocked);
+    CHECK(R::RouteStagingRequest(true, true, true, true, 256, 4096) == R::StagingRoute::CacheLocked);
+    CHECK(R::RouteStagingRequest(true, true, false, false, 256, 4096) == R::StagingRoute::CacheLocked);
+    CHECK(R::RouteStagingRequest(true, true, false, true, 4097, 4096) == R::StagingRoute::CacheLocked);
+
+    // Unshared guard: OnStreamOwner is true, Lock returns unlocked.
+    R::SharedGuard unshared;
+    CHECK_FALSE(unshared.Shared());
+    CHECK(unshared.OnStreamOwner());
+    CHECK_FALSE(unshared.Lock().owns_lock());
+
+    // Share() without predicate is conservative: OnStreamOwner() is false.
+    R::SharedGuard conservative;
+    conservative.Share();
+    CHECK(conservative.Shared());
+    CHECK_FALSE(conservative.OnStreamOwner());
+    {
+        auto lk = conservative.Lock();
+        CHECK(lk.owns_lock());
+    }
+
+    // Share(predicate, ctx) reflects the predicate only when shared.
+    bool is_owner = false;
+    R::SharedGuard predicated;
+    predicated.Share([](const void* ctx) noexcept { return *static_cast<const bool*>(ctx); }, &is_owner);
+    CHECK(predicated.Shared());
+    CHECK_FALSE(predicated.OnStreamOwner());
+    is_owner = true;
+    CHECK(predicated.OnStreamOwner());
+}
+
+TEST_CASE("render thread PD2-E5-S1: E StreamNoLock + fallback vs R and third thread in CacheLocked",
+          "[render-thread]") {
+    R::Counters counters;
+    R::Channel<> channel{counters};
+    R::SharedGuard guard;
+    guard.Share(
+        [](const void* ch) noexcept { return static_cast<const R::Channel<>*>(ch)->OnLender(); },
+        &channel);
+
+    // Disjoint state: plain non-atomic stream state (only E touches it) vs mutex-protected cache state.
+    std::uint64_t stream_iterator = 0;
+    std::uint64_t stream_sum = 0;
+    std::uint64_t cache_ops = 0;
+    std::uint64_t cache_sum = 0;
+    std::atomic<bool> stop{false};
+
+    std::uint64_t e_stream_count = 0;
+    std::uint64_t e_fallback_count = 0;
+    bool r_saw_stream = false;
+    bool third_saw_stream = false;
+
+    struct RContext {
+        R::SharedGuard* guard;
+        std::uint64_t* cache_ops;
+        std::uint64_t* cache_sum;
+        bool* r_saw_stream;
+    };
+    RContext r_ctx{&guard, &cache_ops, &cache_sum, &r_saw_stream};
+
+    channel.Start();
+
+    std::thread third{[&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            if (R::RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), false, true, 64, 4096) ==
+                R::StagingRoute::StreamNoLock) {
+                third_saw_stream = true;
+            }
+            const auto lk = guard.Lock();
+            ++cache_ops;
+            cache_sum += 2;
+        }
+    }};
+
+    std::thread e_thread{[&] {
+        channel.AdoptLender();
+        for (int i = 0; i < 4000; ++i) {
+            if ((i % 32) == 0) {
+                channel.Post(
+                    [](void* raw) {
+                        auto* ctx = static_cast<RContext*>(raw);
+                        for (int k = 0; k < 16; ++k) {
+                            if (R::RouteStagingRequest(ctx->guard->Shared(), ctx->guard->OnStreamOwner(), false, true,
+                                                       64, 4096) == R::StagingRoute::StreamNoLock) {
+                                *ctx->r_saw_stream = true;
+                            }
+                            const auto lk = ctx->guard->Lock();
+                            ++(*ctx->cache_ops);
+                            *ctx->cache_sum += 1;
+                        }
+                    },
+                    &r_ctx);
+            }
+            const auto route = R::RouteStagingRequest(guard.Shared(), guard.OnStreamOwner(), false, true, 64, 4096);
+            if (route == R::StagingRoute::StreamNoLock && (i % 16) != 0) {
+                // Lock-free stream path: plain writes without guard.Lock().
+                stream_iterator = (stream_iterator + 64) & 4095;
+                stream_sum += stream_iterator;
+                ++e_stream_count;
+            } else {
+                // Periodic TryGetStreamBuffer fallback: takes guard.Lock().
+                const auto lk = guard.Lock();
+                ++cache_ops;
+                cache_sum += 3;
+                ++e_fallback_count;
+            }
+        }
+        (void)channel.WaitForAllPosted();
+    }};
+
+    e_thread.join();
+    stop.store(true, std::memory_order_release);
+    third.join();
+    channel.Stop();
+
+    CHECK_FALSE(r_saw_stream);
+    CHECK_FALSE(third_saw_stream);
+    CHECK(e_stream_count == 3750);
+    CHECK(e_fallback_count == 250);
+    CHECK(cache_ops >= 2250);
+    CHECK(cache_sum > 0);
+    CHECK(stream_sum > 0);
+}
+

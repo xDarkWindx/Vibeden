@@ -638,8 +638,13 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     &capped_ticks,
                     [](void* self) { static_cast<RasterizerVulkan*>(self)->ProgressCap(); },
                     this);
-                // PD2-E4-B1: E's buffer uploads and the render thread's texture uploads share the staging pool.
-                staging_pool.Share();
+                // PD2-E4-B1 / PD2-E5-S1: E's buffer uploads and the render thread's texture uploads share the staging pool;
+                // the stream buffer stays lock-free for the current E thread (OnLender).
+                staging_pool.Share(
+                    [](const void* channel) noexcept {
+                        return static_cast<const RT::Channel<>*>(channel)->OnLender();
+                    },
+                    render_thread.get());
                 scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->GateOnEngine(); }, this);
                 LOG_INFO(Render_Vulkan,
                          "[RenderThread] render_thread=on (relaxed, declared; docs/draw-path-plan.md 29.4): plain draws are "
