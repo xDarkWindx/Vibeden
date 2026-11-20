@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <limits>
 #include <span>
@@ -22,6 +23,11 @@
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
+
+/// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the source of the managers' dirty generations. One process-wide counter,
+/// so every raise gives a manager a value no manager had: a sum over a fixed set of managers only grows when one of them
+/// is raised, and a manager made again never repeats an older value. Relaxed: it orders nothing.
+inline std::atomic<u64> next_dirty_generation{1};
 
 constexpr u64 PAGES_PER_WORD = 64;
 constexpr u64 BYTES_PER_PAGE = Core::DEVICE_PAGESIZE;
@@ -157,9 +163,11 @@ struct WordManager {
         // These are the two types whose enable sets bits in the CPU or Untracked words (see cpu_hint).
         if (enable && type == Type::CPU) {
             cpu_hint = true;
+            RaiseDirtyGeneration();
         }
         if (enable && type == Type::CachedCPU) {
             cpu_hint = true;
+            RaiseDirtyGeneration();
         }
         std::vector<std::pair<VAddr, u64>> ranges;
         // Quiet pages leave their state when CPU is disabled or a cached write is enabled or disabled (CachedCPU enable sets
@@ -343,6 +351,7 @@ struct WordManager {
 
     void FlushCachedWrites() noexcept {
         cpu_hint = true; // the cached bits move into the CPU and Untracked words below
+        RaiseDirtyGeneration();
         auto const cached_words = Span(Type::CachedCPU);
         auto const untracked_words = Span(Type::Untracked);
         auto const cpu_words = Span(Type::CPU);
@@ -430,6 +439,12 @@ struct WordManager {
     /// FlushCachedWrites), lowered only at the end of ForEachModifiedRange(CPU, clear), which is also its only reader.
     /// Same synchronisation as the words. docs/gpu-contract-inventory.md, 7.9.11 (E1-A).
     bool cpu_hint = true;
+    /// BC-G1: raised (from next_dirty_generation) at the three sites that raise cpu_hint, i.e. wherever a CPU or Untracked
+    /// bit can be set; never lowered. Equal values at two moments mean no such bit was set between them.
+    u64 dirty_gen = next_dirty_generation.fetch_add(1, std::memory_order_relaxed);
+    void RaiseDirtyGeneration() noexcept {
+        dirty_gen = next_dirty_generation.fetch_add(1, std::memory_order_relaxed);
+    }
     /// The held-write mirror (docs/draw-path-plan.md 11), or null. Set by MemoryTrackerBase::SetHeldMirror; written
     /// under the same synchronisation as the words.
     HeldWriteMirror* mirror = nullptr;

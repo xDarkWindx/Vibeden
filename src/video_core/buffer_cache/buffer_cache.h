@@ -90,6 +90,18 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                          : "");
         }
     }
+    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, read once and said.
+    geometry_memo_mode = static_cast<VideoCommon::GeometryBindingMemo::Mode>(Core::Policy::Session().geometry_bind_memo);
+    if (geometry_memo_mode != VideoCommon::GeometryBindingMemo::Mode::Off) {
+        LOG_INFO(HW_GPU,
+                 "[GeometryBindMemo] geometry_bind_memo={}: a vertex or index binding is kept for the same registers, "
+                 "mapping and buffers, and a range left clean is not synchronized again until a CPU bit is set in its "
+                 "pages (not with GPU accuracy high){} (docs/draw-path-plan.md 32.30)",
+                 geometry_memo_mode == VideoCommon::GeometryBindingMemo::Mode::Verify ? "verify" : "on",
+                 geometry_memo_mode == VideoCommon::GeometryBindingMemo::Mode::Verify
+                     ? "; verify computes as off and counts where on would differ (must be 0)"
+                     : "");
+    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1083,7 +1095,8 @@ void BufferCache<P>::BindHostIndexBuffer() {
         }
     }
     if (draw_state.inline_index_draw_indexes.empty()) {
-        SynchronizeBuffer(buffer, channel_state->index_buffer.device_addr, size);
+        SynchronizeGeometry(VideoCommon::GeometryBindingMemo::IndexSlot, buffer, channel_state->index_buffer.buffer_id,
+                            channel_state->index_buffer.device_addr, size);
     } else {
         if constexpr (USE_MEMORY_MAPS_FOR_UPLOADS) {
             auto upload_staging = runtime.UploadStagingBuffer(size);
@@ -1168,7 +1181,7 @@ void BufferCache<P>::BindHostVertexBuffers() {
             const Binding& binding = VertexBufferSlot(index);
             Buffer& buffer = slot_buffers[binding.buffer_id];
             TouchBuffer(buffer, binding.buffer_id);
-            SynchronizeBuffer(buffer, binding.device_addr, binding.size);
+            SynchronizeGeometry(index, buffer, binding.buffer_id, binding.device_addr, binding.size);
             // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: every enabled vertex buffer, each draw.
             NoteUnifiedMemoryBinding(VideoCommon::UnifiedMemory::Kind::Vertex, binding.buffer_id != NULL_BUFFER_ID,
                                      binding.device_addr, binding.size);
@@ -2054,19 +2067,30 @@ void BufferCache<P>::UpdateIndexBuffer() {
 
     const GPUVAddr gpu_addr_begin = index_buffer_ref.StartAddress();
     const GPUVAddr gpu_addr_end = index_buffer_ref.EndAddress();
-    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
-    const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
     const u32 draw_size = (index_buffer_ref.count + index_buffer_ref.first) * u32(index_buffer_ref.FormatSizeInBytes());
-    const u32 size = (std::min)(address_size, draw_size);
-    if (size == 0 || !device_addr) {
-        channel_state->index_buffer = NULL_BINDING;
-        return;
-    }
-    channel_state->index_buffer = Binding{
-        .device_addr = *device_addr,
-        .size = size,
-        .buffer_id = FindBuffer(*device_addr, size, false),
+    // BC-G1: every input of the binding below is in the key (the mapping, read before the translation, and the buffers).
+    const VideoCommon::GeometryBindingMemo::UpdateKey key{
+        .binding_epoch = binding_epoch,
+        .map_generation = gpu_memory->CommandMapGeneration(),
+        .address_space = gpu_memory->GetID(),
+        .gpu_begin = gpu_addr_begin,
+        .gpu_end = gpu_addr_end,
+        .size = draw_size,
+        .enable = true,
     };
+    channel_state->index_buffer = GeometryBinding(VideoCommon::GeometryBindingMemo::IndexSlot, key, [&]() -> Binding {
+        const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
+        const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
+        const u32 size = (std::min)(address_size, draw_size);
+        if (size == 0 || !device_addr) {
+            return NULL_BINDING;
+        }
+        return Binding{
+            .device_addr = *device_addr,
+            .size = size,
+            .buffer_id = FindBuffer(*device_addr, size, false),
+        };
+    });
 }
 
 template <class P>
@@ -2096,25 +2120,135 @@ void BufferCache<P>::UpdateVertexBuffer(u32 index) {
         throw std::runtime_error("Native vertex stream exceeds supported 32-bit buffer size");
     }
     const GPUVAddr gpu_addr_end = native ? gpu_addr_begin + native_size : limit.Address() + 1;
-    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
-    const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
-    u32 size = address_size; // TODO: Analyze stride and number of vertices
-    if (array.enable == 0 || size == 0 || !device_addr) {
+    if (array.enable == 0) {
+        // A disabled stream binds nothing whatever its address: no translation (BC-G1, as the reference).
         channel_state->vertex_buffers[index] = NULL_BINDING;
         UpdateVertexBufferSlot(index, NULL_BINDING);
         return;
     }
-    if (!gpu_memory->IsWithinGPUAddressRange(gpu_addr_end) || size >= 64_MiB) {
-        size = static_cast<u32>(gpu_memory->MaxContinuousRange(gpu_addr_begin, size));
-    }
-    const BufferId buffer_id = FindBuffer(*device_addr, size, false);
-    const Binding binding{
-        .device_addr = *device_addr,
-        .size = size,
-        .buffer_id = buffer_id,
+    const u32 address_size = static_cast<u32>(gpu_addr_end - gpu_addr_begin);
+    // BC-G1: every input of the binding below is in the key.
+    const VideoCommon::GeometryBindingMemo::UpdateKey key{
+        .binding_epoch = binding_epoch,
+        .map_generation = gpu_memory->CommandMapGeneration(),
+        .address_space = gpu_memory->GetID(),
+        .gpu_begin = gpu_addr_begin,
+        .gpu_end = gpu_addr_end,
+        .size = address_size,
+        .enable = true,
     };
+    const Binding binding = GeometryBinding(index, key, [&]() -> Binding {
+        const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr_begin);
+        u32 size = address_size; // TODO: Analyze stride and number of vertices
+        if (size == 0 || !device_addr) {
+            return NULL_BINDING;
+        }
+        if (!gpu_memory->IsWithinGPUAddressRange(gpu_addr_end) || size >= 64_MiB) {
+            size = static_cast<u32>(gpu_memory->MaxContinuousRange(gpu_addr_begin, size));
+        }
+        return Binding{
+            .device_addr = *device_addr,
+            .size = size,
+            .buffer_id = FindBuffer(*device_addr, size, false),
+        };
+    });
     channel_state->vertex_buffers[index] = binding;
     UpdateVertexBufferSlot(index, binding);
+}
+
+template <class P>
+template <class Compute>
+Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key,
+                                        Compute&& compute) {
+    namespace G = VideoCommon::GeometryBindingMemo;
+    namespace BackStats = VideoCommon::BackStats;
+    if (geometry_memo_mode == G::Mode::Off) {
+        return compute();
+    }
+    auto& counters = BackStats::shared.geometry_bind_memo;
+    const bool stats = BackStats::Enabled();
+    const Binding* const kept = geometry_update_memo.Find(slot, key);
+    if (kept != nullptr && geometry_memo_mode == G::Mode::On) {
+        if (stats) {
+            BackStats::Add(counters.update_hits, 1);
+        }
+        return *kept;
+    }
+    const Binding computed = compute();
+    if (kept != nullptr) { // verify: what on would have given
+        if (kept->device_addr != computed.device_addr || kept->size != computed.size ||
+            kept->buffer_id != computed.buffer_id) {
+            BackStats::Add(counters.verify_mismatches, 1);
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[GeometryBindMemo] verify: slot {} kept {:#x}+{:#x} (buffer {}) but computed {:#x}+{:#x} "
+                          "(buffer {}); {} in this session",
+                          slot, kept->device_addr, kept->size, kept->buffer_id.index, computed.device_addr,
+                          computed.size, computed.buffer_id.index, note.total);
+            }
+        }
+    } else if (stats) {
+        BackStats::Add(counters.update_misses, 1);
+    }
+    // Kept for the buffer set as it is now (the computation may have made a buffer), and only when no mapping change
+    // overlapped the translation.
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (G::TranslationStable(key.map_generation, gpu_memory->CommandMapGeneration())) {
+        key.binding_epoch = binding_epoch;
+        geometry_update_memo.Store(slot, key, computed);
+    }
+    return computed;
+}
+
+template <class P>
+void BufferCache<P>::SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size) {
+    namespace G = VideoCommon::GeometryBindingMemo;
+    namespace BackStats = VideoCommon::BackStats;
+    // Not with GPU accuracy high, where synchronizations follow stricter rules (32.30).
+    if (geometry_memo_mode == G::Mode::Off || Settings::IsGPULevelHigh()) {
+        SynchronizeBuffer(buffer, device_addr, size);
+        return;
+    }
+    auto& counters = BackStats::shared.geometry_bind_memo;
+    const bool stats = BackStats::Enabled();
+    u64 before = 0;
+    const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
+    G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,
+                   .size = size, .dirty_sum = before};
+    if (have_before && geometry_sync_memo.Clean(slot, key)) {
+        if (geometry_memo_mode == G::Mode::On) {
+            if (stats) {
+                BackStats::Add(counters.sync_hits, 1);
+            }
+            return;
+        }
+        // Verify: the sync on would skip must upload nothing.
+        if (!SynchronizeBuffer(buffer, device_addr, size)) {
+            BackStats::Add(counters.verify_mismatches, 1);
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[GeometryBindMemo] verify: slot {} would have skipped the sync of {:#x}+{:#x} (buffer {}), "
+                          "which uploaded; {} in this session",
+                          slot, device_addr, size, buffer_id.index, note.total);
+            }
+        }
+        return;
+    }
+    SynchronizeBuffer(buffer, device_addr, size);
+    if (stats) {
+        BackStats::Add(counters.sync_misses, 1);
+    }
+    // The sync leaves the range without CPU bits; kept when none was set while it ran.
+    u64 after = 0;
+    const bool have_after = memory_tracker.DirtyGenerationSum(device_addr, size, after);
+    if (G::AfterSync(have_before, before, have_after, after) == G::SyncStep::Store) {
+        key.dirty_sum = after;
+        geometry_sync_memo.Store(slot, key);
+    } else {
+        geometry_sync_memo.Forget(slot);
+    }
 }
 
 template <class P>
@@ -2556,6 +2690,7 @@ void BufferCache<P>::JoinOverlap(BufferId new_buffer_id, BufferId overlap_id,
 template <class P>
 BufferId BufferCache<P>::CreateBuffer(DAddr device_addr, u32 wanted_size,
                                       bool sparse_compatible) {
+    ++binding_epoch; // BC-G1: a slot gets a range (and overlapped ones may be joined and deleted)
     const auto requested = VideoCommon::AlignedCacheBufferRange(device_addr, wanted_size, CACHING_PAGESIZE);
     const OverlapResult overlap = ResolveOverlaps(requested.begin, requested.size);
     u32 size;
@@ -3023,6 +3158,7 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
 
 template <class P>
 void BufferCache<P>::DeleteBuffer(BufferId buffer_id, bool do_not_mark) {
+    ++binding_epoch; // BC-G1: a slot loses its range
     if (buffer_id == inline_buffer_id) {
         // The garbage collector can delete the inline index buffer; recreate it on next use.
         inline_buffer_id = NULL_BUFFER_ID;

@@ -1173,6 +1173,55 @@ TEST_CASE("MemoryTracker quiet pages: the policy off leaves the bits and the epo
     CHECK(pages.Epoch() == 0);
 }
 
+// BC-G1 (docs/draw-path-plan.md 32.30 item 2): the dirty generation sum of the managers of a range rises at every site
+// that can set a CPU or Untracked bit, and at no other; no manager is created to answer.
+TEST_CASE("MemoryTracker: the dirty generation sum moves only where a CPU bit can be set", "[video_core]") {
+    RasterizerInterface rasterizer;
+    std::optional<MemoryTracker> memory_track(rasterizer);
+    u64 sum = 0;
+    CHECK_FALSE(memory_track->DirtyGenerationSum(c, PAGE, sum)); // no manager yet
+    CHECK_FALSE(memory_track->DirtyGenerationSum(c, PAGE, sum));  // and asking did not create one
+    memory_track->UnmarkRegionAsCpuModified(c, WORD);             // creates the manager (clean range)
+    REQUIRE(memory_track->DirtyGenerationSum(c, PAGE, sum));
+    const u64 clean = sum;
+    CHECK_FALSE(memory_track->DirtyGenerationSum(c, 0, sum));
+    {   // Larger than 64 MiB: refused even with every manager there.
+        std::optional<MemoryTracker> wide(rasterizer);
+        wide->UnmarkRegionAsCpuModified(c, (u64{64} << 20) + HIGH_PAGE_SIZE);
+        u64 wide_sum = 0;
+        CHECK(wide->DirtyGenerationSum(c, u64{64} << 20, wide_sum));
+        CHECK_FALSE(wide->DirtyGenerationSum(c, (u64{64} << 20) + 1, wide_sum));
+    }
+    // A range across two managers needs both.
+    CHECK_FALSE(memory_track->DirtyGenerationSum(c + HIGH_PAGE_SIZE - PAGE, 2 * PAGE, sum));
+    // What does not set a CPU bit does not move it: a GPU mark, an upload walk that clears, a query.
+    memory_track->MarkRegionAsGpuModified(c + PAGE, PAGE);
+    memory_track->ForEachUploadRange(c, WORD, [](u64, u64) {});
+    (void)memory_track->IsRegionCpuModified(c, WORD);
+    REQUIRE(memory_track->DirtyGenerationSum(c, PAGE, sum));
+    CHECK(sum == clean);
+    // A CPU mark moves it, and the next query sees the new value only.
+    memory_track->MarkRegionAsCpuModified(c + 2 * PAGE, PAGE);
+    REQUIRE(memory_track->DirtyGenerationSum(c, PAGE, sum));
+    const u64 after_cpu = sum;
+    CHECK(after_cpu > clean);
+    // A cached CPU write moves it, and so does flushing the cached writes.
+    memory_track->CachedCpuWrite(c + 3 * PAGE, PAGE);
+    REQUIRE(memory_track->DirtyGenerationSum(c, PAGE, sum));
+    const u64 after_cached = sum;
+    CHECK(after_cached > after_cpu);
+    memory_track->FlushCachedWrites(c, WORD);
+    REQUIRE(memory_track->DirtyGenerationSum(c, PAGE, sum));
+    CHECK(sum > after_cached);
+    // Two managers: the sum is of both, and a raise in either moves it.
+    memory_track->UnmarkRegionAsCpuModified(c + HIGH_PAGE_SIZE, PAGE);
+    REQUIRE(memory_track->DirtyGenerationSum(c + HIGH_PAGE_SIZE - PAGE, 2 * PAGE, sum));
+    const u64 both = sum;
+    memory_track->MarkRegionAsCpuModified(c + HIGH_PAGE_SIZE, PAGE);
+    REQUIRE(memory_track->DirtyGenerationSum(c + HIGH_PAGE_SIZE - PAGE, 2 * PAGE, sum));
+    CHECK(sum > both);
+}
+
 TEST_CASE("DeviceMemoryManager: UpdatePagesCachedBatch basic") {
     Core::DeviceMemory device_memory;
     Tegra::MaxwellDeviceMemoryManager manager(device_memory);

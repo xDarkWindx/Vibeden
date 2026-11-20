@@ -28,6 +28,14 @@ MUTATIONS = {
     # E1-A (docs/gpu-contract-inventory.md, 7.9.11), the hint of a manager with nothing dirty. "Exit without looking at
     # clear" is not here: it is an equivalent mutant (with no CPU bit there is no range to emit).
     "hint-not-raised-cpu": ("if (enable && type == Type::CPU) {", "if (false) {"),
+    # BC-G1 (docs/draw-path-plan.md 32.30 item 2): the dirty generation.
+    "gen-not-raised-cpu": ("            cpu_hint = true;\n            RaiseDirtyGeneration();\n        }\n        if (enable && type == Type::CachedCPU) {",
+                           "            cpu_hint = true;\n        }\n        if (enable && type == Type::CachedCPU) {"),
+    "gen-not-raised-cached": ("        if (enable && type == Type::CachedCPU) {\n            cpu_hint = true;\n            RaiseDirtyGeneration();",
+                              "        if (enable && type == Type::CachedCPU) {\n            cpu_hint = true;"),
+    "gen-not-raised-flush": ("        cpu_hint = true; // the cached bits move into the CPU and Untracked words below\n        RaiseDirtyGeneration();",
+                             "        cpu_hint = true; // the cached bits move into the CPU and Untracked words below"),
+    "gen-raise-keeps": ("        dirty_gen = next_dirty_generation.fetch_add(1, std::memory_order_relaxed);", "        (void)next_dirty_generation;"),
     "hint-not-raised-cached": ("if (enable && type == Type::CachedCPU) {", "if (false) {"),
     "hint-not-raised-flush": ("        cpu_hint = true; // the cached bits move", "        // the cached bits move"),
     "hint-lowered-without-untracked": ("                any |= untracked_words[index];", ""),
@@ -81,6 +89,16 @@ MIRROR_MUTATIONS = {
     "note-not-gpu-modified-noop": ("        held.UnmarkWord(word, mask);", ""),
 }
 
+TRACKER_REL = "video_core/buffer_cache/memory_tracker_base.h"
+# BC-G1: the sum of the dirty generations of a range (memory_tracker_base.h).
+TRACKER_MUTATIONS = {
+    "sum-missing-ignored": ("            if (page_index >= top_tier.size() || top_tier[page_index] == nullptr) {\n                missing = true;\n                break;\n            }",
+                            "            if (page_index >= top_tier.size() || top_tier[page_index] == nullptr) {\n                continue;\n            }"),
+    "sum-first-manager-only": ("        for (; page_index <= last_index; ++page_index) {", "        for (; page_index <= last_index; page_index = last_index + 1) {"),
+    "sum-size-unbounded": ("if (query_size == 0 || query_size > (u64{64} << 20)) {", "if (query_size == 0) {"),
+    "sum-zero-size-accepted": ("if (query_size == 0 || query_size > (u64{64} << 20)) {", "if (query_size > (u64{64} << 20)) {"),
+}
+
 if __name__ == "__main__":
     GEN.mkdir(parents=True, exist_ok=True)
     test = GEN / "tracker_cases.cpp"
@@ -90,7 +108,9 @@ if __name__ == "__main__":
     for header_rel, mutations, label, tag in ((HEADER_REL, MUTATIONS, "memory-tracker mutants", "*"),
                                               (MIRROR_REL, MIRROR_MUTATIONS, "memory-tracker mutants (held-write mirror)", "*"),
                                               (HEADER_REL, QUIET_MUTATIONS, "memory-tracker mutants (quiet pages)",
-                                               "[quiet-pages-tracker]")):
+                                               "[quiet-pages-tracker]"),
+                                              (TRACKER_REL, TRACKER_MUTATIONS, "memory-tracker mutants (dirty generation sum)",
+                                               "*")):
         mine = [name for name in requested if name in mutations]
         if requested and not mine and requested != ["--controls"]:
             continue

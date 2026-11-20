@@ -312,6 +312,10 @@ MUTATIONS = [
     ("usr-verify-as-on", REGISTRY, r'resolution\.selected\[35\]\.mode == 2 \? UniformStreamReuse::Verify', 'resolution.selected[35].mode == 2 ? UniformStreamReuse::On'),
     ("usr-projection-reads-macro-query", REGISTRY, r'resolution\.selected\[35\]\.mode == 1   \? UniformStreamReuse::On', 'resolution.selected[34].mode == 1   ? UniformStreamReuse::On'),
     ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "new default, exact: a small uniform', '{"on", "compat",\n     "new default, exact: a small uniform'),
+    # geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1), the registry entry and the projection.
+    ("gbm-default-off", REGISTRY, r'kGeometryBindMemoModes, 1,', 'kGeometryBindMemoModes, 0,'),
+    ("gbm-verify-as-on", REGISTRY, r'resolution\.selected\[36\]\.mode == 2 \? GeometryBindMemo::Verify', 'resolution.selected[36].mode == 2 ? GeometryBindMemo::On'),
+    ("gbm-projection-reads-uniform", REGISTRY, r'resolution\.selected\[36\]\.mode == 1   \? GeometryBindMemo::On', 'resolution.selected[35].mode == 1   ? GeometryBindMemo::On'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
     ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),

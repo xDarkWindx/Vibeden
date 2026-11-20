@@ -43,6 +43,7 @@
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
+#include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -727,6 +728,17 @@ private:
     std::unique_ptr<StreamUniformTable> uniform_reuse;
     VideoCommon::UniformStreamReuse::Mode uniform_reuse_mode{VideoCommon::UniformStreamReuse::Mode::Off};
     std::array<u8, VideoCommon::UniformStreamReuse::MaxBytes> uniform_reuse_scratch{};
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos (policy geometry_bind_memo, read once), and the
+    /// epoch of the buffer set: every CreateBuffer and DeleteBuffer moves it, the only places a slot changes its range.
+    VideoCommon::GeometryBindingMemo::Mode geometry_memo_mode{VideoCommon::GeometryBindingMemo::Mode::Off};
+    VideoCommon::GeometryBindingMemo::UpdateMemo<Binding> geometry_update_memo;
+    VideoCommon::GeometryBindingMemo::SyncMemo geometry_sync_memo;
+    u64 binding_epoch{1};
+    /// BC-G1: the geometry binding of `slot` from the memo, or computed by `compute` (kept when the mapping held still).
+    template <class Compute>
+    Binding GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key, Compute&& compute);
+    /// BC-G1: SynchronizeBuffer for a geometry binding, skipped when the range was left clean and no CPU bit was set since.
+    void SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size);
     /// BC-U1: binds the fast uniform from the reused copies; false when the table did not take the bind (the caller binds
     /// as before). Verify compares what a hit would bind and returns false.
     bool BindStreamUniformReused(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size);

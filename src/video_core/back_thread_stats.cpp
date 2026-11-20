@@ -1166,6 +1166,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
                    UniformStreamReuse::Format(reuse, seconds, reuse_mode));
     }
+    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, while the policy is not off.
+    if (const auto memo_mode = static_cast<GeometryBindingMemo::Mode>(Core::Policy::Session().geometry_bind_memo);
+        memo_mode != GeometryBindingMemo::Mode::Off) {
+        const GeometryBindingMemo::Totals memo = GeometryBindingMemo::Take(shared.geometry_bind_memo);
+        STATS_LINE(Perf, Basic, memo.verify_mismatches != 0, "{}", GeometryBindingMemo::Format(memo, seconds, memo_mode));
+    }
     // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
     STATS_LINE(Held, Full, false, "{}",
                RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),

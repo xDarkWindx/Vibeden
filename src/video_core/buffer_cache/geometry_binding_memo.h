@@ -1,0 +1,141 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+#include <string>
+
+#include "video_core/map_generation.h"
+
+// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): exact memos of the geometry bindings of the
+// buffer cache, after xFritchx's KeepGeometryBinding and SynchronizeGeometry (buffer_cache.h), our own design: members of
+// BufferCache<P> under its mutex, every input of the result in the key.
+//  - Update: the binding (device address, size, buffer) UpdateIndexBuffer and UpdateVertexBuffer compute from the
+//    registers. Key: the buffer set's epoch (any CreateBuffer or DeleteBuffer moves it), the mapping generation read
+//    before the translation and found again after it (C3-B3), the address space, the GPU range and the enable bit.
+//  - Sync: the SynchronizeBuffer of a bound range found nothing to upload. Key: the buffer and the epoch, the range and the
+//    sum of the dirty generations of its tracker managers (word_manager.h: raised wherever a CPU bit can be set). An equal
+//    sum means no CPU bit was set in those managers since: the range is still clean and the sync would upload nothing.
+// Pure: no buffer cache, no Vulkan.
+namespace VideoCommon::GeometryBindingMemo {
+
+/// The policy's modes, in the order of Core::Policy::GeometryBindMemo.
+enum class Mode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+
+/// 32 vertex streams and the index buffer.
+inline constexpr std::size_t NumSlots = 33;
+inline constexpr std::size_t IndexSlot = 32;
+
+struct UpdateKey {
+    std::uint64_t binding_epoch{};
+    std::uint64_t map_generation{};
+    std::uint64_t address_space{};
+    std::uint64_t gpu_begin{};
+    std::uint64_t gpu_end{};
+    std::uint64_t size{}; ///< what the range is cut to before the translation (the draw size of an index buffer)
+    bool enable{};
+    bool operator==(const UpdateKey&) const = default;
+};
+
+/// Whether a computation translated between `before` and `after` can be kept or answered from the memo: no mapping
+/// change in progress at the first read, and none completed by the second (MapGeneration's reader protocol).
+[[nodiscard]] constexpr bool TranslationStable(std::uint64_t before, std::uint64_t after) noexcept {
+    return MapGeneration::Stable(before) && after == before;
+}
+
+template <class Binding>
+class UpdateMemo {
+public:
+    [[nodiscard]] const Binding* Find(std::size_t slot, const UpdateKey& key) const {
+        const Entry& entry = entries[slot];
+        return entry.valid && entry.key == key ? &entry.binding : nullptr;
+    }
+    void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
+        entries[slot] = {key, binding, true};
+    }
+    void Clear() {
+        for (Entry& entry : entries) {
+            entry.valid = false;
+        }
+    }
+
+private:
+    struct Entry {
+        UpdateKey key{};
+        Binding binding{};
+        bool valid{};
+    };
+    std::array<Entry, NumSlots> entries{};
+};
+
+struct SyncKey {
+    std::uint64_t buffer_id{};
+    std::uint64_t binding_epoch{};
+    std::uint64_t device_addr{};
+    std::uint64_t size{};
+    std::uint64_t dirty_sum{};
+    bool operator==(const SyncKey&) const = default;
+};
+
+class SyncMemo {
+public:
+    /// Whether the range was left clean at this key (the sync can be skipped).
+    [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key) const {
+        return valid[slot] && keys[slot] == key;
+    }
+    void Store(std::size_t slot, const SyncKey& key) {
+        keys[slot] = key;
+        valid[slot] = true;
+    }
+    void Forget(std::size_t slot) {
+        valid[slot] = false;
+    }
+    void Clear() {
+        valid.fill(false);
+    }
+
+private:
+    std::array<SyncKey, NumSlots> keys{};
+    std::array<bool, NumSlots> valid{};
+};
+
+/// What a sync does with the memo: skip it (Hit), run it and store the key when the sum did not move during it (Store),
+/// or run it and keep nothing (Run).
+enum class SyncStep : std::uint8_t { Hit, Store, Run };
+/// `have_before`: the sum could be taken before the sync; `have_after`, `after`: after it.
+[[nodiscard]] constexpr SyncStep AfterSync(bool have_before, std::uint64_t before, bool have_after,
+                                           std::uint64_t after) noexcept {
+    return have_before && have_after && before == after ? SyncStep::Store : SyncStep::Run;
+}
+
+/// The counters of the "Geometry bind memo" line (relaxed; the binding threads write under the buffer cache mutex).
+struct Counters {
+    std::atomic<std::uint64_t> update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
+};
+struct Totals {
+    std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
+};
+[[nodiscard]] inline Totals Take(Counters& c) {
+    const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+    return {take(c.update_hits), take(c.update_misses), take(c.sync_hits), take(c.sync_misses),
+            take(c.verify_mismatches)};
+}
+[[nodiscard]] inline std::string Format(const Totals& t, double seconds, Mode mode) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(0);
+    const auto rate = [&](std::uint64_t value) { return seconds > 0 ? static_cast<double>(value) / seconds : 0.0; };
+    out << "Geometry bind memo (BC-G1, draw-path-plan 32.30): geometry_bind_memo="
+        << (mode == Mode::Verify ? "verify" : mode == Mode::On ? "on" : "off") << "; bindings kept " << rate(t.update_hits)
+        << "/s, computed " << rate(t.update_misses) << "/s; syncs skipped " << rate(t.sync_hits) << "/s, run "
+        << rate(t.sync_misses) << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
+    return out.str();
+}
+
+} // namespace VideoCommon::GeometryBindingMemo

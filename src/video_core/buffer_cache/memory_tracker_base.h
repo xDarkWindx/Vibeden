@@ -156,6 +156,31 @@ public:
         cached_pages.clear();
     }
 
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the sum of the dirty generations of the managers that cover
+    /// [query_cpu_addr, query_cpu_addr + query_size), without creating any. False (nothing to compare) when a part of the
+    /// range has no manager, the range is empty or larger than 64 MiB.
+    [[nodiscard]] bool DirtyGenerationSum(VAddr query_cpu_addr, u64 query_size, u64& out_sum) {
+        if (query_size == 0 || query_size > (u64{64} << 20)) {
+            return false;
+        }
+        u64 sum = 0;
+        bool missing = false;
+        std::size_t page_index{query_cpu_addr >> HIGHER_PAGE_BITS};
+        const std::size_t last_index{(query_cpu_addr + query_size - 1) >> HIGHER_PAGE_BITS};
+        for (; page_index <= last_index; ++page_index) {
+            if (page_index >= top_tier.size() || top_tier[page_index] == nullptr) {
+                missing = true;
+                break;
+            }
+            sum += top_tier[page_index]->dirty_gen;
+        }
+        if (missing) {
+            return false;
+        }
+        out_sum = sum;
+        return true;
+    }
+
     /// Call 'func' for each CPU modified range and unmark those pages as CPU modified
     template <typename Func>
     void ForEachUploadRange(VAddr query_cpu_range, u64 query_size, Func&& func) {
@@ -271,6 +296,7 @@ private:
         Manager* new_manager = free_managers.front();
         new_manager->cpu_addr = base_cpu_address;
         new_manager->mirror = held_mirror;
+        new_manager->RaiseDirtyGeneration(); // BC-G1: a manager given a new region never repeats a generation it had
         free_managers.pop_front();
         return new_manager;
     }
