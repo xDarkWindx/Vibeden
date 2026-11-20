@@ -260,54 +260,76 @@ No Fritchii ([`xFritchx/src/video_core/buffer_cache/buffer_cache.h:3288-3420`](f
 
 ---
 
-### Item C4 (`RT-M1` + `TM-1`): Postar Mesh Draws para a Render Thread (`render_thread=on`) e Throttle no `TurboMode`
+### Item C4 (`RT-M1` + `PD2-E5-G1/I2/S2` + `TM-1`): Destravar `render_thread=on` (`E ‖ R` Sem Overhead de 11,6 ms/f) e Throttle no `TurboMode`
 
-#### 1. Problema Verificado no Código
-1. **Mesh draws emprestados (`1.258/s` = `~55 por quadro`, `1,39 ms/f` de `Park` em `E`):** em [`RasterizerVulkan::ForecastDraw` / `TryPostDraw` (`vk_rasterizer.cpp:1780-1850, 2063`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L2063), todo pipeline com `IsMeshPipeline() == true` é recusado por `TryPostDraw` (`LendReason::Mesh`) e cai em `LendDraw`, forçando `CatchUpRender(CatchUpSite::LendDraw)` (que para `E` até `R` esvaziar a fila inteira e executar o mesh draw).
-   - Porém, como [`vk_graphics_pipeline.cpp:1608`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp#L1608) já mostra (`const bool geometry{!is_mesh_pipeline};`), um mesh draw usa **exatamente o mesmo `ConfigureSplitImpl`** (apenas pulando vertex/index buffers porque `geometry == false`) e no fim grava `cmdbuf.DrawMeshTasksEXT(groups, 1, 1)` em vez de `cmdbuf.Draw`! No Fritchii v6.2 (`vk_one_follower_draw.cpp:74`), `PlayableKinds` já inclui `Mesh`!
-2. **`TurboMode::Run` sem `sleep_for` ([`src/video_core/renderer_vulkan/vk_turbo_mode.cpp:196-233`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_turbo_mode.cpp#L196-L233)):** quando `force_max_clock=true` está ativo na configuração do usuário, a thread do `TurboMode` roda um loop infinito sem pausa (`FillBuffer(2 MiB)` + `Dispatch(64,64,1)` + `QueueSubmit` + `fence.Wait()`), gastando ~20% de um núcleo físico e ~140 submits/quadro no WDDM.
+#### 1. Problema Verificado no Código (Cruzado com [`docs/draw-path-plan.md` 32.35–32.36](file:///home/antigravity/xDarkWindx/Vibeden/docs/draw-path-plan.md#L392-L481))
+Na medição de `32.32` / `32.35` (`20261120-112520`), sob `render_thread=on`, `R` assume `13,7 ms/f` (e fica `65,4%` ocioso), mas `E` só cai de `32,6 ms` para `30,5 ms/f` porque o caminho `render_thread=on` injeta **`~11,6 ms/quadro` de overhead e esperas em `E`** por quatro causas exatas no código, além do `TurboMode`:
+1. **`stream writes: ahead of R 381.066/s` (`15.200/quadro`, `0/s` colisões) em [`RasterizerVulkan::GuardStreamWrite` (`vk_rasterizer.cpp:1456-1508`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1456-L1508):** cada escrita de 4–64 bytes em constant buffer faz **duas traduções `GpuToCpuAddress`** (uma no `for_each_range` de `hit` e outra no `for_each_range` de `StampWrite`) e chama `pipeline_cache.AnyEntryOnPages(range)` mesmo quando a página já tem o bit `QuietPages::AllQuiet`!
+2. **`memory invalidate 1.920/s` (`11,4 ms/s` de `park sleep`, 78% do total) em [`RasterizerVulkan::InvalidateGPUCache` (`vk_rasterizer.cpp:3278-3281`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L3278-L3281):** chama `CatchUpRender(CatchUpSite::MemoryInvalidate)` incondicionalmente na entrada, mesmo quando `cached_writes.empty()` em `GPU::Impl::InvalidateGPUCache()` (`gpu.cpp:221`).
+3. **`run on E for samples room 1.769/s` (`query 1.761/s`, `3,0 ms/s` de `park sleep`) em [`SamplesPostBudget::TryReserveQuery` (`render_view.h:1045-1052`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/render_view.h#L1045-L1052):** decrementa `--room.packets` em **todo report** (esgotando `MaxPackets = 64` a cada 63 reports, quando na verdade um packet só é consumido quando o `tail` de `MaxReports = 256` ou `MaxSlices = 256` enche e sela!).
+4. **Mesh draws emprestados (`1.258/s` = `~55 por quadro`, `1,39 ms/f` de `Park` em `E`) em [`RasterizerVulkan::TryPostDraw` (`vk_rasterizer.cpp:1578, 1962`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1578):** todo pipeline com `IsMeshPipeline() == true` é recusado por `TryPostDraw` (`LendReason::Mesh`) e cai em `LendDraw`, forçando `CatchUpRender(CatchUpSite::LendDraw)`. Porém, `ConfigureSplitImpl` ([`vk_graphics_pipeline.cpp:1608`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp#L1608)) já trata `const bool geometry{!is_mesh_pipeline};`, e `PlayDraw` ([`vk_rasterizer.cpp:1962-1972`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1962-L1972)) só precisa chamar `cmdbuf.DrawMeshTasksEXT(groups, 1, 1)` quando o slot for mesh!
+5. **`TurboMode::Run` sem `sleep_for` ([`src/video_core/renderer_vulkan/vk_turbo_mode.cpp:196-233`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_turbo_mode.cpp#L196-L233)):** quando `force_max_clock=true` está ativo, roda um loop infinito sem pausa (`FillBuffer(2 MiB)` + `Dispatch(64,64,1)` + `QueueSubmit` + `fence.Wait()`), gastando ~20% de um núcleo físico e ~140 submits/quadro no WDDM.
 
 #### 2. Especificação Exata para o Codador
 * **Arquivos a editar:**
-  - [`src/video_core/renderer_vulkan/vk_rasterizer.cpp`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp) (`PostedSlot`, `TryPostDraw`, `PlayPostedDraw`)
-  - [`src/video_core/render_view.h`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/render_view.h) (`ClassifyKind`)
+  - [`src/video_core/renderer_vulkan/vk_rasterizer.cpp`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp) (`GuardStreamWrite`, `InvalidateGPUCache`, `PostedSlot`, `TryPostDraw`, `PlayDraw`)
+  - [`src/video_core/gpu.cpp`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/gpu.cpp) (`GPU::Impl::InvalidateGPUCache`)
+  - [`src/video_core/render_view.h`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/render_view.h) (`SamplesPostBudget`, `Classify`)
   - [`src/video_core/renderer_vulkan/vk_turbo_mode.cpp`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_turbo_mode.cpp)
-* **Mudança 1 — Postar Mesh Draws em `TryPostDraw` (`RT-M1`):**
+* **Mudança 1 — Fast-path de 1 Página + `QuietPages` em `GuardStreamWrite` (`PD2-E5-G1` de `draw-path-plan.md` 32.36):**
+  - Em [`RasterizerVulkan::GuardStreamWrite` (`vk_rasterizer.cpp:1456-1508`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1456-L1508), quando `(address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE` (99,9% das escritas):
+    1. Ler `generation_before = memory.CommandMapGeneration()`, chamar `posted.RefreshPools(memory)` e traduzir `device_address = memory.GpuToCpuAddress(address)` **uma única vez**. Se `!device_address`, retornar.
+    2. Testar `bool hit = posted.marks.AnyPostedUse(*device_address, size);`.
+    3. Se `!hit`, só consultar `pipeline_cache.AnyEntryOnPages` se `quiet_pages == nullptr || !quiet_pages->AllQuiet(*device_address, size) || pipeline_cache.HasPendingRemovals()` (página `AllQuiet` sem remoção pendente já garante zero shader entry nela!).
+    4. Conferir `RP::GuardStable(generation_before, memory.CommandMapGeneration())`; se estável e `!hit`, chamar `posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1)` direto com o `*device_address` já traduzido (elimina a 2ª tradução e o lookup de `pipeline_cache` nas 381k/s chamadas!).
+* **Mudança 2 — `InvalidateGPUCache` Sem `CatchUpRender` Vazio (`PD2-E5-I2` de `draw-path-plan.md` 32.36):**
+  - Remover `CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);` da entrada de [`RasterizerVulkan::InvalidateGPUCache()` (`vk_rasterizer.cpp:3279`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L3279) e fazer `CatchUpRender(CatchUpSite::MemoryInvalidate)` dentro de `OnCacheInvalidationBatch` / `InnerInvalidation` apenas quando `cached_writes` não está vazio (`!sequences.empty()`).
+* **Mudança 3 — `SamplesPostBudget` com Rollover de `tail` (`PD2-E5-S2` de `draw-path-plan.md` 32.36):**
+  - Em [`SamplesPostBudget` (`render_view.h:1026-1075`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/render_view.h#L1026-L1075):
+    - `TryReserveQuery()` consome apenas `room.reports` enquanto `room.reports > Margin`; quando `room.reports <= Margin` (rollover do tail), consome `1` de `room.packets` (se `room.packets > Margin`) e reabastece `room.slices = MaxSlices`, `room.reports = MaxReports - 1`.
+    - `TryReserveStep()` e `TryReserveReset()` consomem `room.slices` (e `bank_slots` em `Step`); quando `room.slices <= Margin`, consomem `1` de `room.packets` (se `room.packets > Margin`) e reabastecem `room.slices = MaxSlices - 1`, `room.reports = MaxReports`.
+* **Mudança 4 — Postar Mesh Draws em `TryPostDraw` e `PlayDraw` (`RT-M1`):**
   - Em `RasterizerVulkan::PostedSlot` ([`vk_rasterizer.cpp:476-496`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L476-L496)): adicionar `bool is_mesh{false}; u32 mesh_groups{0};`.
-  - Em `TryPostDraw`: quando `pipeline->IsMeshPipeline()` for verdadeiro:
-    - Calcular `mesh_launch = VideoCommon::MeshDraw::LaunchOf(...)` e `CheckDraw(device.MeshLimits(), mesh_draw)` em `E` (exatamente como nas [`linhas 1128-1160`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1128-L1160)). Se recusado, retornar `true` (draw descartado e contado em `E`, como hoje).
-    - Caso aceito: **não emprestar (`LendDraw`)!** Executar a metade `EHalf` de `ConfigureSplitImpl` normalmente (que já respeita `const bool geometry{!is_mesh_pipeline}`), preencher `slot.is_mesh = true; slot.mesh_groups = mesh_launch.groups;` e postar o slot para `R`!
-    - Na metade `RHalf` (`PlayPostedDraw` em `R`): após `ConfigureSplitImpl` (metade `RHalf`), `UpdateDynamicStates` e `query_cache`, se `slot.is_mesh`, gravar `scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(groups, 1, 1); });`!
-* **Mudança 2 — Throttle no `TurboMode::Run` (`TM-1`):**
+  - Em [`RenderView::Classify` (`render_view.h`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/render_view.h): permitir `facts.mesh == true` em draws postados (`LendReason::Posted`).
+  - Em `TryPostDraw` ([`vk_rasterizer.cpp:1577-1642`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1577-L1642)): quando `pipeline->IsMeshPipeline()` for verdadeiro:
+    - Calcular `mesh_launch = VideoCommon::MeshDraw::LaunchOf(...)` e `CheckDraw(device.MeshLimits(), mesh_draw)` em `E` (como nas [`linhas 1128-1160`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1128-L1160)). Se recusado, registrar recusa e retornar `true`.
+    - Caso aceito: preencher `slot.is_mesh = true; slot.mesh_groups = mesh_launch.groups;` (e não chamar `MakeDrawParams`), rodar a metade `EHalf` de `ConfigureSplitImpl` e postar o slot para `R`!
+  - Em `PlayDraw` ([`vk_rasterizer.cpp:1962-1972`](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_rasterizer.cpp#L1962-L1972)): se `slot.is_mesh`, gravar `scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(groups, 1, 1); });`!
+* **Mudança 5 — Throttle no `TurboMode::Run` (`TM-1`):**
   - Em [`TurboMode::Run` (`src/video_core/renderer_vulkan/vk_turbo_mode.cpp:226-233`)](file:///home/antigravity/xDarkWindx/Vibeden/src/video_core/renderer_vulkan/vk_turbo_mode.cpp#L226-L233):
-    - Reduzir o dispatch de `cmdbuf.Dispatch(64, 64, 1)` + `FillBuffer(2 MiB)` para um `FillBuffer` de `4096` bytes e adicionar `std::this_thread::sleep_for(std::chrono::milliseconds{2});` ao final de cada iteração do loop (ou aguardar no `stop_token` com condition_variable por 2 ms), reduzindo os submits espúrios de ~3.500/s para ~500/s e o uso de CPU de ~20% de um núcleo para `< 0,2%`.
+    - Reduzir o trabalho por iteração e adicionar `std::this_thread::sleep_for(std::chrono::milliseconds{2});` ao final de cada iteração do loop, reduzindo os submits espúrios de ~3.500/s para ~500/s e o uso de CPU de ~20% de um núcleo para `< 0,2%`.
 
 ---
 
-## 5. Verificação Exigida do Codador (Nuvem e Windows)
+## 5. Relação com o Desenho `32.36` (`docs/draw-path-plan.md`) e Verificação Exigida do Codador
+
+* **Como este desenho se integra ao `32.36`:**
+  - Os itens `PD2-E5-G1`, `PD2-E5-I2` e `PD2-E5-S2` de [`docs/draw-path-plan.md` 32.36](file:///home/antigravity/xDarkWindx/Vibeden/docs/draw-path-plan.md#L407-L481) estão **integralmente preservados e incorporados no Item C4** acima.
+  - Em vez de apenas desligar o `BC-U1` (`BC-U1-R` em `32.36`), o **Item A1 (`BC-U1-Fix`) + Item A2 (`BC-NB1`)** corrige a causa raiz da regressão de `+1,90 ms/f` (o estouro de L2 de 2,46 MiB da tabela 2-way `NumHashed`, a leitura de `scratch` antes de testar `IsBypassed`, o reset prematuro de `miss_streak` e os `2,31 binds/draw` de `64 KiB` / bone palettes de `7–13 KiB`), transformando a regressão de `+1,90 ms/f` num ganho líquido de **`-2,5 a -3,5 ms/f`** já na Base!
 
 ### 5.1. Na Nuvem (Antes de Cada Push)
 1. **Harnesses unitários (`tools/README.md`):**
-   - `test_uniform_stream_reuse` (com mutação temporária provando que o teste de histerese de `miss_streak`, bypass `IsBypassed` e `UBO_KEEP` por `dirty_sum` falha sem o código novo).
+   - `frame-stats-harness` / `test_uniform_stream_reuse` (com mutação temporária provando que o teste de histerese de `miss_streak`, fast-path `IsBypassed` antes da leitura e `UBO_KEEP` por `dirty_sum` falha sem o código novo).
    - `test_geometry_binding_memo` (cobrindo `StorageSyncMemo` e `UniformSyncMemo`).
    - `test_texture_descriptor_memo` (novo harness puro cobrindo Hit, Miss, invalidação por `BankGeneration`, `LayoutGeneration`, mudança de `(tic, tsc)` e `Verify`).
-   - `test_ring_shortcuts` / `test_render_view` (cobrindo `Kind::Pairs`, deduplicação de registradores planos de compute e classificação de mesh draw como `Posted`).
+   - `frame-stats-harness` para `NeedShaderPageCheck`, rollover de `SamplesPostBudget`, `Kind::Pairs`, deduplicação de registradores planos de compute e classificação de mesh draw como `Posted`.
 2. **Verificadores obrigatórios:**
    - `sh tools/msvc-check/run.sh <base>` com `0` achados.
    - `python3 -I tools/docs-check/docs_check.py --check` e `--commits <base>..HEAD` com `0` problemas.
-   - `python3 -I tools/code-index/code_index.py --check` com `0` problemas.
+   - `python3 -I tools/code-index/code_index.py --check` com `0` problemas (atualizando `docs/code-index.md` no commit que criar `texture_descriptor_memo.h`).
 
 ### 5.2. Critérios de Aceitação no Windows (Sacada do Ocarina, `0400486024DEC000`)
 1. **Após o Lote A (`BC-U1-Fix` + `BC-NB1` + `BC-S1`):**
-   - `verify_mismatches == 0` em `Uniform stream reuse` e `Geometry/Stage bind memo`.
-   - Span `stage buffers` + `storage bind` em `EDEN_BACK_THREAD_STATS=1` caindo de **`6,48 ms/f` (Lote 2) / `4,78 ms/f` (Base) para `< 1,5 ms/f`**.
+   - `verify_mismatches == 0` em `Uniform stream reuse` (sem ler memória Write-Combined no `verify`: comparar com a cópia em RAM da tabela!) e `Geometry/Stage bind memo`.
+   - Span `stage buffers` + `storage bind` em `EDEN_BACK_THREAD_STATS=1` caindo de **`6,48 ms/f` (Lote 2) / `4,78 ms/f` (Base) para `< 1,8 ms/f`**.
    - `GPUBack busy` na Base+`pin` caindo de **`32,6 ms` para `~27–28 ms/f` (~28–30 FPS na Base)**.
 2. **Após o Lote B (`TC-M1` Scalar Texture Descriptor Memo):**
    - `verify_mismatches == 0` em `texture_descriptor_memo=verify`.
    - Hit rate de `texture_descriptor_memo` na sacada **`>= 65%`** (alvo esperado: `70%–82%`).
    - Soma dos spans `handles + resolve + push images` caindo de **`6,78 ms/f` para `< 2,5 ms/f`**.
    - `GPUBack busy` na Base+`pin` caindo para **`~22–23 ms/f` (~35–38 FPS na Base)**.
-3. **Após o Lote C (`RING-P1` + `KC-U1` + `LW-C1` + `RT-M1` + `TM-1`):**
+3. **Após o Lote C (`RING-P1` + `KC-U1` + `LW-C1` + `RT-M1` + `PD2-E5-G1/I2/S2` + `TM-1`):**
    - `other busy` na `GPUBack` caindo de **`10,7–11,4 ms/f` para `< 6,0 ms/f`**.
    - `Finish` na linha `Back thread waits` caindo de **`~180/s` (`~70–80 ms/s`) para `< 20/s`**.
-   - Sob `render_thread=on`: `lent by reason: mesh` caindo a **`0/s`**, `E caught R up` total **`< 1.000/s`**, e FPS na sacada atingindo **`42–52+ FPS`** com imagem idêntica à referência.
+   - Sob `render_thread=on`: `lent by reason: mesh` caindo a **`0/s`**, `memory invalidate` `< 200/s`, `run on E for samples room` `< 200/s`, `E caught R up` total **`< 800/s`**, e FPS na sacada atingindo **`42–52+ FPS`** com imagem idêntica à referência.
+
