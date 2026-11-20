@@ -1782,7 +1782,7 @@ void BufferCache<P>::BindHostGraphicsStorageBuffers(size_t stage) {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeAndMarkStorageBinding(buffer, binding, is_written, false);
+        SynchronizeAndMarkStorageBinding(stage * NUM_STORAGE_BUFFERS + index, buffer, binding, is_written, false);
         const u32 offset = buffer.Offset(binding.device_addr);
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -1934,7 +1934,8 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
         Buffer& buffer = slot_buffers[binding.buffer_id];
         TouchBuffer(buffer, binding.buffer_id);
         const u32 size = binding.size;
-        SynchronizeAndMarkStorageBinding(buffer, binding, is_written, true);
+        SynchronizeAndMarkStorageBinding(VideoCommon::GeometryBindingMemo::ComputeStorageSlotBase + index, buffer,
+                                         binding, is_written, true);
         const u32 offset = buffer.Offset(binding.device_addr);
 
         if constexpr (NEEDS_BIND_STORAGE_INDEX) {
@@ -2203,6 +2204,14 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
 
 template <class P>
 void BufferCache<P>::SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size) {
+    SynchronizeMemoized(geometry_sync_memo, slot, buffer, buffer_id, device_addr, size);
+}
+
+// BC-G1 and BC-S1: one protocol for the geometry bindings and the storage bindings, over the memo of each.
+template <class P>
+template <class Memo>
+void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& buffer, BufferId buffer_id,
+                                         DAddr device_addr, u32 size) {
     namespace G = VideoCommon::GeometryBindingMemo;
     namespace BackStats = VideoCommon::BackStats;
     // Not with GPU accuracy high, where synchronizations follow stricter rules (32.30).
@@ -2216,7 +2225,7 @@ void BufferCache<P>::SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId b
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,
                    .size = size, .dirty_sum = before};
-    if (have_before && geometry_sync_memo.Clean(slot, key)) {
+    if (have_before && sync_memo.Clean(slot, key)) {
         if (geometry_memo_mode == G::Mode::On) {
             if (stats) {
                 BackStats::Add(counters.sync_hits, 1);
@@ -2245,9 +2254,9 @@ void BufferCache<P>::SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId b
     const bool have_after = memory_tracker.DirtyGenerationSum(device_addr, size, after);
     if (G::AfterSync(have_before, before, have_after, after) == G::SyncStep::Store) {
         key.dirty_sum = after;
-        geometry_sync_memo.Store(slot, key);
+        sync_memo.Store(slot, key);
     } else {
-        geometry_sync_memo.Forget(slot);
+        sync_memo.Forget(slot);
     }
 }
 
@@ -2775,8 +2784,9 @@ void BufferCache<P>::TouchBuffer(Buffer& buffer, BufferId buffer_id) noexcept {
 }
 
 template <class P>
-VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(Buffer& buffer, const Binding& binding,
-                                                                                bool is_written, bool needs_sync) {
+VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer,
+                                                                                const Binding& binding, bool is_written,
+                                                                                bool needs_sync) {
     // Inventory 7.9.19: what a native binding binds past its window is synchronized on its first use of each frame.
     // Until then the shader reads CPU data there as of that synchronization: at most one frame late. The decision
     // (marks, windows, the once-per-frame claim) is VideoCommon::PlanNativeStorageUse, tested in 7.9.25. The use and the
@@ -2784,16 +2794,22 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(B
     const VideoCommon::NativeStorageUse use = VideoCommon::PlanNativeStorageUse(
         binding.size, binding.mark_size, binding.sync_size, buffer.Offset(binding.device_addr), frame_tick,
         buffer.far_sync, is_written);
-    SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);
     if (use.sync_rest_size != 0) {
+        // The window and the rest are two syncs: no memo for this slot, and the one it holds is stale (BC-S1-D1).
+        SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);
+        storage_sync_memo.Forget(storage_slot);
         SynchronizeBuffer(buffer, binding.device_addr + use.sync_now, use.sync_rest_size);
         if (VideoCommon::BackStats::Enabled()) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
         }
-    } else if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {
-        // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes, binding.size - use.sync_now);
+    } else {
+        SynchronizeMemoized(storage_sync_memo, storage_slot, buffer, binding.buffer_id, binding.device_addr, use.sync_now);
+        if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {
+            // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes,
+                                        binding.size - use.sync_now);
+        }
     }
     if (use.sync_for_mark != 0 && VideoCommon::BackStats::Enabled()) {
         // docs/gpu-produced-data-plan.md 15.25 item 2: the walk this rule adds.

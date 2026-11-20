@@ -87,6 +87,10 @@ static_assert(NUM_STORAGE_BUFFERS == Shader::Info::MAX_GRAPHICS_SSBOS,
               "the graphics storage buffers the translator gives are the ones the cache binds");
 static_assert(NUM_COMPUTE_STORAGE_BUFFERS == ComputeStorageMask::BITS, "the compute masks hold every position");
 static_assert(NUM_COMPUTE_STORAGE_BUFFERS >= NUM_STORAGE_BUFFERS);
+// BC-S1: the storage slots of the sync memo are laid out by the numbers above.
+static_assert(VideoCommon::GeometryBindingMemo::NumGraphicsStorageStages == NUM_STAGES);
+static_assert(VideoCommon::GeometryBindingMemo::GraphicsStorageSlotsPerStage == NUM_STORAGE_BUFFERS);
+static_assert(VideoCommon::GeometryBindingMemo::ComputeStorageSlots == NUM_COMPUTE_STORAGE_BUFFERS);
 
 using UniformBufferSizes = std::array<std::array<u32, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>;
 using ComputeUniformBufferSizes = std::array<u32, NUM_COMPUTE_UNIFORM_BUFFERS>;
@@ -610,8 +614,8 @@ private:
 
     /// Synchronizes a storage binding before a use: all of it, or for a native binding with a window that window
     /// now and the rest once per frame (inventory 7.9.19).
-    VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(Buffer& buffer, const Binding& binding, bool is_written,
-                                                                   bool needs_sync);
+    VideoCommon::NativeStorageUse SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding,
+                                                                   bool is_written, bool needs_sync);
 
     void UploadMemory(Buffer& buffer, u64 total_size_bytes, u64 largest_copy,
                       std::span<BufferCopy> copies);
@@ -732,7 +736,12 @@ private:
     /// the cache's existing `binding_epoch` below (bumped on CreateBuffer, ChangeRegister and DeleteBuffer).
     VideoCommon::GeometryBindingMemo::Mode geometry_memo_mode{VideoCommon::GeometryBindingMemo::Mode::Off};
     VideoCommon::GeometryBindingMemo::UpdateMemo<Binding> geometry_update_memo;
-    VideoCommon::GeometryBindingMemo::SyncMemo geometry_sync_memo;
+    VideoCommon::GeometryBindingMemo::SyncMemo<> geometry_sync_memo;
+    /// BC-S1: the same for the storage bindings, one slot per (stage, index) and the compute positions after them.
+    VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> storage_sync_memo;
+    /// BC-G1 and BC-S1: SynchronizeBuffer through the memo `sync_memo` at `slot` (modes and Verify as geometry_bind_memo).
+    template <class Memo>
+    void SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size);
     /// BC-G1: the geometry binding of `slot` from the memo, or computed by `compute` (kept when the mapping held still).
     template <class Compute>
     Binding GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key, Compute&& compute);

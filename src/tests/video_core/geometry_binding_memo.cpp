@@ -57,9 +57,39 @@ TEST_CASE("geometry binding memo: a translation is kept only when the mapping ge
     CHECK_FALSE(G::TranslationStable(8, 8)); // a change in progress (an even generation)
 }
 
+TEST_CASE("geometry binding memo BC-S1: the storage slots are laid out by stage and compute, and a slot out of range is never clean",
+          "[geometry-memo]") {
+    CHECK(G::NumStorageSlots == 288);
+    CHECK(G::ComputeStorageSlotBase == 160);
+    G::SyncMemo<G::NumStorageSlots> memo;
+    const G::SyncKey key{.buffer_id = 5, .binding_epoch = 2, .device_addr = 0x4000, .size = 0x100, .dirty_sum = 77};
+    const std::size_t last_graphics = 4 * G::GraphicsStorageSlotsPerStage + 31; // stage 4, index 31
+    const std::size_t first_compute = G::ComputeStorageSlotBase;
+    const std::size_t last_compute = G::ComputeStorageSlotBase + G::ComputeStorageSlots - 1;
+    memo.Store(last_graphics, key);
+    CHECK(memo.Clean(last_graphics, key));
+    CHECK_FALSE(memo.Clean(first_compute, key)); // the neighbour slot is its own
+    memo.Store(last_compute, key);
+    CHECK(memo.Clean(last_compute, key));
+    memo.Forget(last_compute);
+    CHECK_FALSE(memo.Clean(last_compute, key));
+    CHECK(memo.Clean(last_graphics, key));
+    // Out of range: nothing stored, nothing clean, no write past the arrays (the sanitizers watch this one).
+    memo.Store(G::NumStorageSlots, key);
+    memo.Store(G::NumStorageSlots + 1000, key);
+    CHECK_FALSE(memo.Clean(G::NumStorageSlots, key));
+    CHECK_FALSE(memo.Clean(G::NumStorageSlots + 1000, key));
+    CHECK_FALSE(memo.Clean(0, key)); // no wrapped write
+    memo.Store(0, key);               // and no wrapped read
+    CHECK_FALSE(memo.Clean(G::NumStorageSlots, key));
+    memo.Forget(G::NumStorageSlots);
+    CHECK(memo.Clean(last_graphics, key));
+    CHECK(memo.Clean(0, key));
+}
+
 TEST_CASE("geometry binding memo: a sync is skipped only for the same buffer, epoch, range and dirty sum",
           "[geometry-memo]") {
-    G::SyncMemo memo;
+    G::SyncMemo<> memo;
     const G::SyncKey key{.buffer_id = 5, .binding_epoch = 2, .device_addr = 0x4000, .size = 0x100, .dirty_sum = 77};
     CHECK_FALSE(memo.Clean(3, key));
     memo.Store(3, key);

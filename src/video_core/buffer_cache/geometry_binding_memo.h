@@ -32,6 +32,15 @@ enum class Mode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 inline constexpr std::size_t NumSlots = 33;
 inline constexpr std::size_t IndexSlot = 32;
 
+/// BC-S1 (draw-path-plan.md 32.44): the storage bindings of a draw. 5 graphics stages of 32 positions (slot =
+/// stage * 32 + index), then the compute positions after them (slot = ComputeStorageSlotBase + index). The buffer cache
+/// ties these to NUM_STAGES, NUM_STORAGE_BUFFERS and NUM_COMPUTE_STORAGE_BUFFERS with static_asserts.
+inline constexpr std::size_t NumGraphicsStorageStages = 5;
+inline constexpr std::size_t GraphicsStorageSlotsPerStage = 32;
+inline constexpr std::size_t ComputeStorageSlots = 128;
+inline constexpr std::size_t ComputeStorageSlotBase = NumGraphicsStorageStages * GraphicsStorageSlotsPerStage;
+inline constexpr std::size_t NumStorageSlots = ComputeStorageSlotBase + ComputeStorageSlots;
+
 struct UpdateKey {
     std::uint64_t binding_epoch{};
     std::uint64_t map_generation{};
@@ -83,17 +92,24 @@ struct SyncKey {
     bool operator==(const SyncKey&) const = default;
 };
 
+template <std::size_t N = NumSlots>
 class SyncMemo {
 public:
     /// Whether the range was left clean at this key (the sync can be skipped).
     [[nodiscard]] bool Clean(std::size_t slot, const SyncKey& key) const {
-        return valid[slot] && keys[slot] == key;
+        return slot < N && valid[slot] && keys[slot] == key; // a slot out of range is never clean
     }
     void Store(std::size_t slot, const SyncKey& key) {
+        if (slot >= N) {
+            return;
+        }
         keys[slot] = key;
         valid[slot] = true;
     }
     void Forget(std::size_t slot) {
+        if (slot >= N) {
+            return;
+        }
         valid[slot] = false;
     }
     void Clear() {
@@ -101,8 +117,8 @@ public:
     }
 
 private:
-    std::array<SyncKey, NumSlots> keys{};
-    std::array<bool, NumSlots> valid{};
+    std::array<SyncKey, N> keys{};
+    std::array<bool, N> valid{};
 };
 
 /// What a sync does with the memo: skip it (Hit), run it and store the key when the sum did not move during it (Store),
