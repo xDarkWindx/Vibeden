@@ -1,10 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `954f3059`.
+Atualizado em 2026-11-20 sobre `3a2919ee`.
 
 ## 1. Agora
 
-- [B] tardio Lote1-B1: causa achada (32.27): poll de `AcquireEqual` não pode esperar a válvula; C3-E2 não ataca este jogo (drains vêm de report 3D).
+- Desenho 32.28 aprovado (32.29, 3 [D]): Lote1-B1 (sem `Wait` em `EQUAL`) e C3-E3 (notas de report 3D); próxima peça: o diff.
 - Diff do Lote 1 aprovado (32.25, 5 [D]); desenho aprovado em 32.23 (circuit breaker: medir o front antes de M1/B5 é decisão do usuário).
 - Diff de S1/H1 aprovado (`draw-path-plan.md` 32.19, 3 [D]); antes, T1/A1/A2 e o desenho de S1/H1 (32.17).
 - Diff do Lote A (A1–A6, `db6007d..153f33f`) aprovado (`architecture-plan.md` 14.7, 0 [B], 4 [D]). Antes: desenho do

@@ -482,6 +482,36 @@ Dois commits independentes, nesta ordem:
 4. Só após (1)–(3) limpos, medir `base` sem stats e `combo` (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`)
    com e sem stats (inclusive `occl-lean candidates/s` e `park sleep` do `D1`).
 
+### 32.29 Parecer do desenho `32.28` (`Lote1-B1`, `C3-E3`) sobre `3a2919ee` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Os dois commits podem ir ao codador.
+
+- **[D] C3-E3-D1 (premissa medida só em parte):** que os ~1.650/s `fresh not met` sejam acquires de igualdade sobre
+  palavras de report 3D vem das linhas do `verify` (as 16 primeiras e as potências de 2, todas em `0x2913ed1000`,
+  `producer 3`). O contador `drained_producer` do D1 só conta `Answer::Drain`, não `NotMet`. Alternativa barata no mesmo
+  commit: contar `NotMet` (fresco e poll) pelo produtor da nota ou publicação, para a rodada provar o alvo.
+- **[D] C3-E3-D2 (de onde vem o ganho):** a nota só responde se o back ainda não consumiu o report quando o acquire
+  chega (`cell.position > consumed`); se consumiu, o publicado não responde `EQUAL` (C3-E1-B1) e o acquire drena. Com
+  ~3,5k drains/s, o back fica em dia logo depois de cada drain. Contar, por `NotMet` de igualdade, os casos em que a
+  palavra tinha nota `Known` já consumida com valor igual ao pedido: se forem a maioria, o ganho pede outra peça, por
+  exemplo invalidar `PublishedWords` quando a CPU do jogo escreve na página do semáforo (tornaria o publicado
+  confiável para `EQUAL`).
+- **[D] Lote1-B1-D1:** com `EQUAL` sempre drenando no poll, os ~885 polls/s voltam a drenar como antes do Lote 1; o
+  critério "queda dos 3.571 drains/s" depende só do C3-E3.
+- **Fora do diff:** nada.
+
+Conferido no código:
+- **Front vê o report:** `report_semaphore` (endereço, payload, query) não é escrevível por macro no back
+  (`macro_back_writable.h:23-24` e `Of`, faixa `report`), então a escrita da `query` passa pelo front, que já anota
+  esses reports para o MD (comentário do mesmo arquivo).
+- **O report aterrissa na hora:** `ProcessQueryGet` (`maxwell_3d.cpp`) põe `IsAFence` no curto e `HasTimeout` no
+  longo; o curto `Payload` cai em `SignalFenceCoalesced` imediato sob fences não atrasadas (`fence_manager.h:84-95`), o
+  longo em `PublishEarly` (`query_cache.h`), coerente com `ReleasesLandAtOnce`.
+- **Lote1-B1:** `OnPoll` com `op` e sem `Wait` para `AcquireEqual` fecha o mecanismo de 32.27; o acquire fresco já
+  drena e lê.
+
+**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
