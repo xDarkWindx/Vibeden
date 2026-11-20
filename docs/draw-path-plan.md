@@ -409,6 +409,42 @@ Três commits independentes, nesta ordem (todos sem `if` por jogo; cada memo tem
 - Se `LendDraw` (`1,39 ms/f`) ou `ResetCounter` (`0,59 ms/f`) continuarem no topo de `Park`: fechá-los (ex.: ampliar/postar o motivo real de `LendReason`).
 - Se `E` ainda estiver >17 ms após Lote 2 + `OCCL_LEAN`: `CaptureHandles` memo (`HANDLE_PROG_KEEP`, `1,76 ms/f`), `KeyKeep` (`0,72 ms/f`), `StorageSyncMemo` (`0,63 ms/f`), e por fim `C3-E3` (plugagem 3D) + `LW-2` se `Finish` virar gargalo.
 
+### 32.31 Parecer do desenho `32.30` (Lote 2) e do diff `46b9b80d..af5076fb` sobre `3093cd4d` (revisor, 2026-11-20)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Com a recomendação do primeiro [D] sobre o `PD2-E5-I1`.
+
+**Medidas novas que pesam no lote** (Windows, `46b9b80d`, logs `20261120-112315/112520/112720` e print do Fritchii):
+- Combo com M1 e B5 (stats): ~25 FPS (39,6 ms), contra 20,5 do combo antigo e 24,06 da base com `pin`; `E caught R up`
+  caiu de 28,9k/s para 5,6k/s, `macro_query_reads=stale` responde 29,9k leituras/s. A espera migrou: os catch-ups agora
+  são `memory invalidate` 1.940/s (11,4 ms/s dormindo), `query` 1.758/s (3,2 ms/s), `lend draw` 461/s; `blit or copy`
+  só 101/s.
+- Fritchii v6.2 sem thread de render (`FRITCHII_ONEF=0`, `ONEF_LEAN=0`): 41 FPS (24,4 ms), Back 23,0, Front 24,2,
+  "Limited by front". O back dele faz o preparo inteiro em ~23 ms contra ~32,6 ms aqui (base com `pin`): os dois
+  caminhos da Rodada 11 valem (~10 ms de preparo mais barato, e 41 → 55 FPS pela thread de render).
+
+- **[D] PD2-E5-I1-D1 (alvo envelhecido):** o alvo (~1,4 ms/quadro de `Park` em `AccelerateInlineToMemory`) vem do perfil
+  de antes do M1. Depois dele, `blit or copy` tem 101 catch-ups/s e não aparece no sono por site; o maior bloco é
+  `memory invalidate` (1.940/s, 11,4 ms/s). Recomendo trocar o I1 por um item sobre o `MemoryInvalidate` (quem chama:
+  `OnCPUWrite`, `UnmapMemory`, `ModifyGPUMemory`, `InvalidateRegion`) antes de codar; codado como está, o ganho tende a
+  zero.
+- **[D] BC-G1-D1 (ganho menor que o previsto):** o `WordManager` já pula a varredura quando o gerenciador inteiro está
+  limpo (`cpu_hint`, `word_manager.h:217`). O `SyncMemo` só ganha quando o gerenciador tem bits sujos fora da faixa do
+  binding. O teto de 1,4–2,0 ms/quadro vale como hipótese; os contadores `sync_hits`/`update_hits` decidem.
+- **[D] BC-U1-D1:** o reuso entra no ramo que hoje lê o guest e copia para o stream (`buffer_cache.h:1302-1334`), que já
+  lê a memória do guest em todos os casos; comparar e reaproveitar é equivalente. Fora do diff: com
+  `needs_alignment_stream`, esse ramo copia do guest mesmo com a faixa modificada pela GPU (dado velho), preexistente.
+  O caminho das tabelas raiz nativas (`IsBank`, `:1252-1281`) copia toda vez também e cabe no mesmo reuso.
+- **[D] BC-U1-D2:** `StreamEpoch = CurrentTick()` está certo pelo carimbo preguiçoso do stream buffer (a região de um tick
+  é marcada com o tick atual ou um posterior, `vk_staging_buffer_pool.cpp` `TryGetStreamBuffer`); conservador.
+- **Diff `46b9b80d..af5076fb`:** `OnPoll` com `op` e sem `Wait` para `AcquireEqual` está como 32.28 pediu e já rodou no
+  Windows sem travar; a parte pura do C3-E3 não é chamada no fluxo (plugagem pausada). Nada a apontar.
+
+Conferido: `BindHostGraphicsUniformBuffer` (`buffer_cache.h:1250-1335`); os únicos pontos que acendem bits de CPU no
+`WordManager` são `ChangeRegionState` (`:158-162`) e `FlushCachedWrites` (`:345`), e `ForEachModifiedRange` só apaga
+(`:213-250`); no Fritchii, `UniformStreamReuseEnabled` vem ligado por padrão (`uniform_stream_reuse.h:39-44`).
+**Rodou:** leitura do desenho, do código e dos 3 logs novos. **Não rodou:** harness, mutantes, `msvc-check` (desenho sem
+diff; o diff opcional foi relatado com contagem pelo codador).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
