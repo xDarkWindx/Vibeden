@@ -213,129 +213,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.27 Causa do `Lote1-B1` e premissa do `C3-E2` derrubada (revisor, 2026-11-20; logs `20261120-083545_Main_custom_ff92267`, `acquire_answer=verify`)
-
-- **Isolamento (medido):** `acquire_answer=drain` roda; `base; EDEN_POLICY=acquire_answer=verify` roda o jogo inteiro
-  (21,96 FPS, `verify: late 1332, unlanded 0, wrong 0, decreased 0`). O release ligado do back (C3-E2) está inocente;
-  nenhuma decisão resume cedo.
-- **Causa (verificada no log e no código):** os `late` são todos acquires de **igualdade** em `0x2913ed1000`, um
-  contador escrito por report 3D (`producer 3`) que sobe 1, 2, 3… 0x2b; o valor publicado já era o pedido e a palavra
-  drenada também. Pelo `C3-E1-B1`, o publicado não responde `EQUAL` → `NotMet` → no poll, `OnPoll` devolve `Wait` até a
-  válvula de 1 ms (`acquire_answer.h` `OnPoll`; 885 esperas/s). Se o contador passa de N para N+1 durante a espera, o
-  `== N` nunca mais é verdade e o canal fica suspenso para sempre: é o travamento de `20261120-083003` (canais 2 e 3
-  pedindo 2 com o contador já adiante). A premissa de 32.20 item 1 ("esperar só atrasa") vale para `GEQUAL`, não para
-  `EQUAL`. O `verify` não trava porque drena e lê a cada poll.
-- **Fecha quando:** um poll de `AcquireEqual` nunca devolve `Wait` (drena e lê na hora, como antes do Lote 1), com teste
-  "contador passa do alvo durante a espera" e mutante que reintroduz o `Wait`. Com isso o `C3-E1` para `EQUAL` só
-  aproveita a nota `Known` na fila; o corte dos polls de igualdade some. Retirada: "o `C3-E1` corta os ~985 polls/s"
-  (32.20 item 1).
-- **Premissa do `C3-E2` derrubada (medido, mesmo log):** `met by a queued release 0/s`; acquires drenados por produtor
-  publicado: QMD 3/s, `none` 43/s; os ~1.650/s `fresh not met` são acquires de igualdade sobre palavras escritas por
-  **report 3D**, não por QMD. As notas de QMD inline não atacam o drain deste jogo. O alvo real é anotar no front o
-  release do report de semáforo do 3D (payload conhecido no registro), como já se faz com o do puller; desenho novo,
-  com a mesma regra de igualdade acima.
-- **Desempenho na janela (verify, que drena como `drain`):** front esperando o back 48,8%, igual ao `382d561`. O Lote 1,
-  como entregue, não mexe no teto.
-
-### 32.28 Desenho fechado — `Lote1-B1` (`AcquireEqual` sem `Wait`) + `C3-E3` (anotar report 3D no front) (planejador, 2026-11-20; sobre `0cca793f`; classe: contrato)
-
-**Contexto medido (`20261120-083545_Main_custom_ff92267`, `acquire_answer=verify`):**
-- O `D1` fechou o mistério do tempo de `E` fora da CPU: `back idle 20.606/s (10,9 us), slept 1% (169,4 ms/s asleep)` —
-  ~7,7 ms/quadro eram `BackLoopImpl` dormindo à espera do front preso em `3.571 drains/s` (`49,1%` do segundo).
-- Nos acquires (`fresh 2.655/s`, `polls 1.105/s`): `QMD 513/s + QMD add 445/s` já passam por `PublishedWords`; o muro
-  são os **`1.650/s` `fresh not met`** (`AcquireEqual` sobre palavras escritas por **report 3D**) e os **`885/s` polls
-  de igualdade** que travavam no `Wait` de 1 ms (`32.27`). `C3-E2` (QMD inline) permanece por ser inofensivo e verificado
-  (`unlanded 0, wrong 0`), mas sem expectativa de ganho neste jogo.
-
-Dois commits independentes, nesta ordem:
-
-1. **`Lote1-B1` — poll de `AcquireEqual` nunca devolve `Wait` (`acquire_answer.h`, `puller.cpp`):**
-   - **Regra:** `OnPoll(std::uint32_t op, const Decision& decision, bool idle, bool valve_open)` recebe `op`.
-     - `MetByQueued` / `MetByPublished` → `{PollStep::Resume, DrainCause::None}`.
-     - Se `op == OpAcquireEqual`: qualquer outra resposta (`NotMet` ou `Drain`) devolve `{PollStep::Drain, DrainCause::Reason}`
-       (nunca `PollStep::Wait`, nem com `!idle && !valve_open`). Um contador que passa de `N` para `N+1` durante uma espera
-       não pode mais ser perdido.
-     - Para `OpAcquireGequal`, o comportamento não muda (`Idle`, `Valve`, `Wait`).
-   - **Chamador (`puller.cpp`):** passa `native_acquire->operation` para `AA::OnPoll`; `poll_equal_waits` / `valve` /
-     `idle` passam a registrar `0/s` no log (confirmando o contrato em execução).
-   - **Testes + mutante (`frame-stats-harness`):** caso explícito "contador passa do alvo durante a espera" (`AcquireEqual`
-     em `NotMet` de `Known` curto, `NotMet` de `published`, e `Drain(NoQueuedRelease)` com `idle=false, valve_open=false`
-     → sempre `PollStep::Drain`), mais mutante que reintroduz `PollStep::Wait` para `AcquireEqual`.
-
-2. **`C3-E3` — anotar `ReportSemaphore` do 3D no front (`maxwell_3d.h`, `maxwell_3d.cpp`, `acquire_answer.h`, `gpu_split.h`):**
-   - **Caminho no código (verificado):** `ProcessQueryGet` (`maxwell_3d.cpp:749-788`) só roda em
-     `MAXWELL3D_REG_INDEX(report_semaphore.query)` (`ShouldExecute` true; não há `reduction_enable` no 3D). Os quatro
-     registradores `report_semaphore` (`0x1B00..0x1B03`) ficam em `fs.regs` no front e não são `MacroBackWritable`
-     (acrescentar `static_assert(!MacroBackWritable::Of(..., false))` para `payload` e `query`, além de `address_high/low`).
-     Sob `ReleasesLandAtOnce`, tanto `short_query != 0` (4 B, `IsAFence` → `SignalFenceCoalesced`) quanto `short_query == 0`
-     (16 B, `HasTimeout` → `PublishEarly`) aterrissam na hora para `QueryType::Payload` (`query_cache.h:356-380`).
-   - **Decodificação pura:** cabeçalho puro (ou helper em `acquire_answer.h`) recebe `report_semaphore.query` bruto e
-     devolve a ação de nota: `KnownRelease(bytes)` (`Operation::Release` && `Report::Payload`, `bytes = short_query ? 4 : 16`),
-     `UnknownWrite(bytes)` (`Operation::Release` com `report != Payload`, ou `Operation::ReportOnly`), ou `None`
-     (`Acquire` / `Trap`).
-   - **Front (`Maxwell3D::FrontWrite` e `FrontCallMultiMethod`):**
-     - Em `FrontCallMultiMethod`, quando `method == MAXWELL3D_REG_INDEX(report_semaphore.query)` e `split.ReleaseNotes() != nullptr`,
-       despachar palavra por palavra via `FrontWrite(..., false)` para manter um único caminho (1:1 com `ProcessQueryGet`).
-     - Em `FrontWrite` (`method == report_semaphore.query`, `sent == Outcome::ExecutableSent`), se
-       `split.ReleaseNotes() != nullptr && split.Active()`:
-       - Lê `translation = {memory_manager.GetID(), memory_manager.CommandMapGeneration()}` antes de traduzir `address`
-         (`C3-B2`, protocolo `map_generation.h`).
-       - Se `KnownRelease(bytes)` e `address` traduz para `device`: enfileira
-         `split.Defer([this, target] { pending_query_target = target; })` **antes** do `split.Method`/`split.MacroWrite`;
-         **depois** do envio (posição após a entrada), chama `split.NoteRelease(device, payload, bytes, translation)`
-         (mesma regra do puller: 4 B → word 0 `Known`; 16 B → word 0 `payload` `Known`, word 1 `0` `Known`, words 2–3 `Unknown`).
-       - Se `UnknownWrite(bytes)` e `address` traduz para `device`: **depois** do envio, anota `Unknown` nas `bytes/4`
-         palavras (`NoteUnknown` / `Note(..., false)`), invalidando eventual nota `Known` antiga no endereço; sem `Defer`.
-   - **Back (`Maxwell3D::ProcessQueryGet` e `LeaveFront`):**
-     - `const auto target = std::exchange(pending_query_target, {});` no início de `ProcessQueryGet` (e reset em `LeaveFront`).
-     - No `case Operation::Release:`: publica via `AA::Publish(target, QueryAtDevice, Query)` (com `LogBudget` em erro de
-       `QueryAtDevice`, igual a `Puller::PublishRelease`).
-   - **Limite declarado (honesto):** se o report 3D já foi consumido pelo back quando o `AcquireEqual` chega
-     (`cell.position <= consumed`), `C3-E1-B1` continua impedindo resposta por `PublishedWords` e o acquire drena com
-     segurança. Em `noted` (sem o drain artificial do `verify`), o front abre folga à frente do back e os `AcquireEqual`
-     encontram a nota `Known` na fila (`MetByQueued`).
-   - **Testes + mutantes (`frame-stats-harness`):** decodificação dos 4 casos de `ReportSemaphore::query` (short/long,
-     Payload vs outro report, ReportOnly, Acquire/Trap), `NoteUnknown` de 4 B e 16 B invalidando nota `Known` anterior,
-     e `AcquireEqual` acertando `MetByQueued` após `NoteRelease` de 4 B e 16 B; mutantes correspondentes.
-
-**Critério de pronto (Windows, 1 rebuild):**
-1. `play` (`acquire_answer=noted`, padrão) entra no jogo, passa da sacada e roda sem travar (`Lote1-B1` fechado).
-2. `base; EDEN_POLICY=acquire_answer=verify` sai com `unlanded 0`, `wrong 0`, `decreased 0` e `poll_equal_waits 0/s`.
-3. `base` com stats (`noted`) mostra `met by a queued release > 0/s` e queda medida dos `3.571 drains/s` e de
-   `front waiting on the back` (`49,1%`).
-4. Só após (1)–(3) limpos, medir `base` sem stats e `combo` (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`)
-   com e sem stats (inclusive `occl-lean candidates/s` e `park sleep` do `D1`).
-
-### 32.29 Parecer do desenho `32.28` (`Lote1-B1`, `C3-E3`) sobre `3a2919ee` (revisor, 2026-11-20)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Os dois commits podem ir ao codador.
-
-- **[D] C3-E3-D1 (premissa medida só em parte):** que os ~1.650/s `fresh not met` sejam acquires de igualdade sobre
-  palavras de report 3D vem das linhas do `verify` (as 16 primeiras e as potências de 2, todas em `0x2913ed1000`,
-  `producer 3`). O contador `drained_producer` do D1 só conta `Answer::Drain`, não `NotMet`. Alternativa barata no mesmo
-  commit: contar `NotMet` (fresco e poll) pelo produtor da nota ou publicação, para a rodada provar o alvo.
-- **[D] C3-E3-D2 (de onde vem o ganho):** a nota só responde se o back ainda não consumiu o report quando o acquire
-  chega (`cell.position > consumed`); se consumiu, o publicado não responde `EQUAL` (C3-E1-B1) e o acquire drena. Com
-  ~3,5k drains/s, o back fica em dia logo depois de cada drain. Contar, por `NotMet` de igualdade, os casos em que a
-  palavra tinha nota `Known` já consumida com valor igual ao pedido: se forem a maioria, o ganho pede outra peça, por
-  exemplo invalidar `PublishedWords` quando a CPU do jogo escreve na página do semáforo (tornaria o publicado
-  confiável para `EQUAL`).
-- **[D] Lote1-B1-D1:** com `EQUAL` sempre drenando no poll, os ~885 polls/s voltam a drenar como antes do Lote 1; o
-  critério "queda dos 3.571 drains/s" depende só do C3-E3.
-- **Fora do diff:** nada.
-
-Conferido no código:
-- **Front vê o report:** `report_semaphore` (endereço, payload, query) não é escrevível por macro no back
-  (`macro_back_writable.h:23-24` e `Of`, faixa `report`), então a escrita da `query` passa pelo front, que já anota
-  esses reports para o MD (comentário do mesmo arquivo).
-- **O report aterrissa na hora:** `ProcessQueryGet` (`maxwell_3d.cpp`) põe `IsAFence` no curto e `HasTimeout` no
-  longo; o curto `Payload` cai em `SignalFenceCoalesced` imediato sob fences não atrasadas (`fence_manager.h:84-95`), o
-  longo em `PublishEarly` (`query_cache.h`), coerente com `ReleasesLandAtOnce`.
-- **Lote1-B1:** `OnPoll` com `op` e sem `Wait` para `AcquireEqual` fecha o mecanismo de 32.27; o acquire fresco já
-  drena e lê.
-
-**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
-
 ### 32.30 Desenho fechado — Lote 2 (`BC-U1`, `BC-G1`, `PD2-E5-I1`) rumo a 45–55+ FPS (planejador, 2026-11-20; sobre `99d3fd00`; classe: contrato)
 
 **Contexto medido e unificado (`ConversaDefinitiva.md` Rodadas 5–12):**
@@ -511,6 +388,96 @@ Conferido no código:
 
 **Rodou:** leitura do diff. **Não rodou:** harness, mutantes, `msvc-check` (relatados em 32.33 com contagem, sem
 divergência); compilação MSVC dos templates e do runtime Vulkan; Windows.
+
+### 32.35 Resultado medido do Lote 2 (`2736e86b`, 2026-11-20; `vibeden-logs-20261120-132547.zip`)
+
+Partidas na mesma cena (Ocarina, sacada, 1×, SMAA, ScaleForce, `force_max_clock=false`):
+- **`verify` (`20261120-132000`):** `verify_mismatches = 0` em ambos (`BC-U1` e `BC-G1`). O `verify` do `BC-U1` caiu para
+  `2,4 FPS` (`stage buffers 93,3%`, `375 µs/draw`) porque `buffer_cache.h:1456` faz `memcmp` em `ref.mapped` (memória
+  Write-Combined na PCIe).
+- **Base + `gpu_thread_placement=pin` (`20261120-132540` vs `46b9b80d` `20261120-112720`):**
+  - `BC-G1` (`geometry_bind_memo=on`) **ganhou**: `bindings kept 50.250/s` (48%), `syncs skipped 114.797/s` (67,6%),
+    span `buffers` caiu **`6,2% → 5,3%` (`-0,37 ms/f`)**.
+  - `BC-U1` (`uniform_stream_reuse=on`) **regrediu `+1,90 ms/f`**: span `stage buffers` subiu **`7,8% → 12,3%`**
+    (`3,24 → 5,14 ms/f`), levando `Back busy` de `32,6 → 33,2 ms` (`11,10 → 11,43 µs/draw`) e o combo sem stats de
+    `25 → 24 FPS` (`39,9 → 41,5 ms`). Causa (verificada em `buffer_cache.h:1440-1480`): tabela de `2,46 MiB` estoura o
+    L2 de 512 KiB comparando `153 MB/s`, e lê `scratch` antes de checar `Kind::Direct` (`129k/s` cópias duplas).
+- **Decisão:** reverter o padrão de `uniform_stream_reuse` para **`off`** no `dev` (`BC-U1-R`); manter `geometry_bind_memo=on`.
+
+### 32.36 Desenho fechado — Lote 3: cortar os ~11 ms/quadro de overhead do `render_thread=on` em `E` (`BC-U1-R`, `PD2-E5-G1`, `PD2-E5-I2`, `PD2-E5-S2`) (planejador, 2026-11-20; sobre `2736e86b`; classe: contrato)
+
+**Diagnóstico medido no próprio Vibeden (`20261120-112520` vs `20261120-112720`):**
+- Na Base+`pin`, `E` trabalha `32,6 ms/f`. No Combo+`M1+B5`, `R` assume **`13,7 ms/f`** (e fica `65,4%` ocioso), mas
+  `E` só cai para `30,5 ms/f` (`-2,1 ms`) — ou seja, o caminho `render_thread=on` ainda injeta **`~11,6 ms/quadro` de
+  overhead próprio em `E`**. Os três maiores culpados medidos no log `20261120-112520` (`[87.820096]`):
+  1. **`stream writes: ahead of R 381.066/s` (`15.200/quadro`!)** com `0/s` colisões (`GuardStreamWrite` faz 2
+     traduções `GpuToCpuAddress` + `pipeline_cache.AnyEntryOnPages` a cada escrita de CB!).
+  2. **`memory invalidate 1.920/s` (`11,4 ms/s` de `park sleep`, 78% do total):** `RasterizerVulkan::InvalidateGPUCache`
+     (`vk_rasterizer.cpp:3279`) chama `CatchUpRender` incondicionalmente mesmo quando `cached_writes.empty()` (`gpu.cpp:221`).
+  3. **`run on E for samples room 1.769/s` (`query 1.761/s`, `3,0 ms/s` de `park sleep`):** `SamplesPostBudget::TryReserveQuery`
+     (`render_view.h:1049`) decrementa `room.packets` a cada report (esgota `MaxPackets=64` a cada 63 reports em vez de
+     modelar a selagem de `tail` a cada 256 slices/reports).
+
+Quatro commits independentes, nesta ordem:
+
+1. **`BC-U1-R` — reverter padrão de `uniform_stream_reuse` para `off` no `dev` (`policy_registry.h`, `policy.cpp`, `policy-harness/mutants.py`, `env-switches.md`):**
+   - `default_mode = 0` (`off`); `on` e `verify` seguem selecionáveis (nenhum código do `BC-U1` precisa ser apagado agora).
+   - Remove imediatamente a regressão medida de `+1,90 ms/f`.
+
+2. **`PD2-E5-G1` — fast-path de 1 página e `QuietPages` em `GuardStreamWrite` (`vk_rasterizer.cpp`, `render_pages.h`):**
+   - **Alvo medido:** `381.066/s` chamadas (`15.200/quadro`) em `vk_rasterizer.cpp:1456-1508` com `caught R up 0/s`.
+   - **Mecanismo (exato, sem relaxamento):**
+     - Quando `(address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE` (99,9% das escritas de 4–64 B):
+       1. Lê `generation_before = memory.CommandMapGeneration()`, chama `posted.RefreshPools(memory)` e traduz
+          `device_address = memory.GpuToCpuAddress(address)` **uma única vez**. Se `!device_address`, retorna.
+       2. Testa `posted.marks.AnyPostedUse(*device_address, size)`.
+       3. Se não bateu em `AnyPostedUse`: só chama `pipeline_cache.AnyEntryOnPages(...)` se
+          `quiet_pages == nullptr || !quiet_pages->AllQuiet(*device_address, size)` (página `AllQuiet` já garante zero
+          shader entry nela, mesma invariante de `QuietCommandWrite` `vk_rasterizer.cpp:3064` — verificar também
+          `!pipeline_cache.HasPendingRemovals()`).
+       4. Confere `RP::GuardStable(generation_before, memory.CommandMapGeneration())`; se estável e sem hit, chama
+          `posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1)` direto com o `device_address` já
+          traduzido (elimina a 2ª tradução e o lock/lookup de `pipeline_cache` nas `381k/s` chamadas!).
+     - Faixas multi-página mantêm o loop existente (também aproveitando `AllQuiet` antes de `AnyEntryOnPages`).
+   - **Testes + mutantes (`frame-stats-harness`):** helper puro `NeedShaderPageCheck(all_quiet, has_pending_removals)` +
+     mutantes garantindo que `!all_quiet` ou `has_pending_removals` obriga a consulta ao `pipeline_cache`.
+
+3. **`PD2-E5-I2` — `InvalidateGPUCache` sem `CatchUpRender` quando `cached_writes` está vazio (`vk_rasterizer.cpp`, `gpu.cpp`):**
+   - **Alvo medido:** `memory invalidate 1.920/s` (`11,4 ms/s` de `park sleep`, 78% do total).
+   - **Mecanismo (100% exato):**
+     - Remover `CatchUpRender(CatchUpSite::MemoryInvalidate)` da entrada de `RasterizerVulkan::InvalidateGPUCache()`
+       (`vk_rasterizer.cpp:3279`).
+     - Em `GPU::Impl::InvalidateGPUCache()` (`gpu.cpp:221`), quando `cached_writes.empty()`, retorna sem tocar `R`.
+     - Quando `cached_writes` não está vazio, `gpu.InvalidateGPUCache()` chama `rasterizer->OnCacheInvalidationBatch(cached_writes)`
+       (ou `OnCacheInvalidation` por faixa): garantir que `OnCacheInvalidationBatch` (e `OnCacheInvalidation` se chamado
+       fora de `OnCPUWrite`) chama `CatchUpRender(CatchUpSite::MemoryInvalidate)` **uma única vez antes do lote** quando
+       `render_thread_on` e `!ranges.empty()` (conferir todos os chamadores de `gpu.InvalidateGPUCache()` em `gpu.cpp`).
+   - **Segurança:** `owner checks == 0` e `read ahead == 0` continuam obrigatórios.
+
+4. **`PD2-E5-S2` — `SamplesPostBudget` modelando selagem de `tail` em `R` (`render_view.h`, `vk_query_cache.cpp`):**
+   - **Alvo medido:** `run on E for samples room 1.769/s` (`query 1.761/s`, `3,0 ms/s` de `park sleep`).
+   - **Mecanismo (exato, sem mexer em `MaxSlices` nem shaders):**
+     - Em `SamplesPostBudget` (`render_view.h:1026-1075`):
+       - `TryReserveQuery()` **não** consome `room.packets` em todo report; consome apenas `room.reports`. Quando
+         `room.reports == 0` (o tail encheu), consome `1` de `room.packets` (se `room.packets > Margin`) e reabastece
+         `room.slices = MaxSlices`, `room.reports = MaxReports - 1` (conservador: cada selagem de tail por report ou
+         step gasta 1 packet).
+       - `TryReserveStep()` (`Draw`/`Clear`, consome `slices` e `bank_slots`) e `TryReserveReset()` (consome `slices`):
+         quando `room.slices == 0`, consome `1` de `room.packets` (se `room.packets > Margin`) e reabastece
+         `room.slices = MaxSlices - 1`, `room.reports = MaxReports`.
+       - Só recusa (`return false`) quando `room.packets <= Margin` ou (em `Draw`/`Clear`) `room.bank_slots <= Margin`.
+       - **Guarda conservadora para `Seal` por `Query` cruzando `bank_slots`:** manter `bank_slots` reservado em `Draw`/`Clear`
+         (onde `PrepareCounter` abre slice no bank) e `packets > Margin` em todos os 4 métodos; se `R` selar por
+         `Checkpoint` em `Query`, nunca abre novo bank slot. Prova em execução: `samples drains in a posted packet (must be 0) == 0`.
+   - **Testes + mutantes (`frame-stats-harness`):** testar rollover de `slices` e `reports` consumindo `packets` em
+     `SamplesPostBudget` até esgotar `packets` ou `bank_slots`, mais mutantes.
+
+**Critério de pronto (Windows, 1 rebuild):**
+1. Base + `pin` (padrão `uniform_stream_reuse=off, geometry_bind_memo=on`): volta a bater ou superar `46b9b80d` (`≤ 32,2 ms` `Back busy`, `≤ 11,0 µs/draw`).
+2. Combo (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`) com stats:
+   - `samples drains in a posted packet == 0`, `read ahead == 0`, `owner checks == 0`.
+   - `memory invalidate` catch-ups cai drasticamente (abaixo de `500/s`), `run on E for samples room` cai de `1.769/s` para `< 200/s`.
+   - `E` cai de `30,5 ms/f` e o Combo **passa com folga os 25 FPS** (sem stats).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
