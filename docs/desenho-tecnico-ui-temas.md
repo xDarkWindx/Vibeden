@@ -169,6 +169,23 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
+### Entrega 3.20 Relato: delta 3.14-B1, cor da biblioteca com a folha do aplicativo (codador, 2026-11-20; `686a52b..ea25835`)
+
+```text
+Item: Temas Qt, delta 3.14-B1. Commits: `686a52b..ea25835` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8, 3.20.
+Harnesses: `qt-library-harness`: 9 casos / 796 (100%) e 810 (150%) asserções, Qt 6.4.2 (iguais a 3.16); `theme-manifest-harness`: 141, `schema_check` 22, `path_lint` 26.
+Mutações: 1 de 1 derrubada por asserção (`ApplyLibrary` volta a só paleta: `theme.cpp:699`). Sem a correção o caso já falhava com a folha ligada. Controle 0 de 1.
+msvc-check: `686a52b..HEAD`: 1 arquivo, 0 verificados (Qt), 0 achados.
+Não compilou na nuvem: `style_apply.cpp` no MSVC.
+Só o Windows confirma: a biblioteca com a cor da camada nos temas escuro e claro do aplicativo, com um pacote que tem `library.style`.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (uma regra a mais no QSS da raiz, gerada uma vez por aplicação do tema).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Reprodução:** com qualquer folha ligada no aplicativo (até `/*base*/`) a paleta da raiz saía da cor da camada; o `SetBase` não limpa mais a folha, e `ExerciseThemeStyle` usa `/*base*/ QTextEdit { background-color: #303030; }` (classe fora do fixture).
+- **Correção:** `ApplyLibrary` marca a raiz com a propriedade `vibedenLibraryRoot` e põe no início do QSS dela `*[vibedenLibraryRoot="true"] { background-color; color }` com `surface` e `text`; a paleta fica, para o caso sem folha. Causa (hipótese, pelo efeito): o estilo de folha do Qt refaz a paleta do widget quando a folha dele muda, e a paleta posta antes se perde.
+
 ### Entrega 3.19 Fechamento do parecer 3.18 (planejador, 2026-11-20)
 
 3c-B1, 3.12-D1 e D2 aprovados. Restam:
