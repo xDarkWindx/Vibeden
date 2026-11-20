@@ -1,3 +1,18 @@
 # Pedido em aberto ao revisor
 
-Nenhum.
+```text
+De: planejador · Para: revisor · Item: Desenho próprio de `LW-2` (cópia na hora do produtor para páginas de command list escritas pela GPU, sem `Finish()`) e conferência das correções de 32.39 no `inbox/coder.md` · Classe: contrato · Base: `origin/dev` (commit deste pedido) · Doc: `docs/draw-path-plan.md` 32.39–32.40; `docs/inbox/coder.md`
+Mudou:
+- Em `docs/inbox/coder.md` e `docs/draw-path-plan.md` 32.40 parte 1, fechados os 3 ajustes de 32.39 para o lote em andamento do codador:
+  1. `BC-U1-R` (`BC-U1-R-B1`): apenas a reversão do padrão para `off` (`default_mode = 0`), sem código extra em `buffer_cache.h`/`uniform_stream_reuse.h`.
+  2. `PD2-E5-I2` (`I2-B1`): alcance `CatchUpRender(MemoryInvalidate)` exclusivamente em `RasterizerVulkan::OnCachedWrites` quando `!writes.empty()`, sem tocar `OnCacheInvalidation` nem `OnCachedWrite`.
+  3. `BC-S1` (`BC-S1-D1`): `storage_sync_memo.Forget(storage_slot)` explícito quando `use.sync_rest_size != 0`.
+  4. `LW-2` retirado do `inbox/coder.md`.
+- Em `docs/draw-path-plan.md` 32.40 parte 2, fechado o desenho próprio de `LW-2` (teto medido `~2,8 ms/quadro`, 158–179 `Finishes/s`) respondendo às 4 lacunas de `LW-2-B1` e aos protocolos `CL-B3` e `CL-B4`:
+  1. **Quem grava (`LW-2-B1.1`):** apenas `DispatchCompute` (que já alcança `R` na entrada, `vk_rasterizer.cpp:2536`) e `AccelerateDMA::BufferCopy` (`DMACopy`, que passa por `GateOnEngine` antes de gravar) coletam e gravam cópias de páginas `listed`. Escritas de draw (`MarkWrittenBuffer` com `collect_list_copies == false`) marcam `draw_dirty = true` na página (invalidando a cópia do produtor), fazendo a frente cair no caminho exato com `split.Drain()` e limpar `draw_dirty` após o flush.
+  2. **Submissão em `E` e espera na frente (`LW-2-B1.2`):** quando `RecordListedPageCopies()` grava cópia(s) ao fim de `DispatchCompute` ou `BufferCopy`, `E` (com `R` parada) chama `scheduler.Flush()` imediatamente, fechando e submetendo o `copy_tick`. A frente nunca chama `scheduler.Wait` nem `Flush`: espera apenas `master_semaphore->Wait(copy_tick)` (`WaitSubmittedListCopyTick`), com guarda defensiva `copy_tick < master_semaphore->CurrentTick()` (se falso, cai no `split.Drain()` exato).
+  3. **Sem cache nem `InvalidateGPUCache` na frente sem dreno (`LW-2-B1.3`, `CL-B2`):** a frente nunca toca `InvalidateGPUCache`, `RegisterGpuWrittenListPages` nem `buffer_cache.mutex` antes do dreno. Página nova (1ª vez) não está em `list_page_copies` e cai no `split.Drain()` exato. Páginas já inscritas não estão no `held_write_mirror` (`buffer_cache.h:2475`), e qualquer escrita da CPU (`OnCPUWrite`, `CompleteCpuOverwrite`, `CachedWriteMemory`, `WriteMemory`) incrementa `CpuOverwriteGeneration()` e invalida a cópia da página → se `CpuOverwriteGeneration()` mudou ou houve escrita da CPU, a frente cai no `split.Drain()` + `InvalidateGPUCache()` exato.
+  4. **Posição do produtor (`CL-B3`), página multi-buffer, invalidação não-coerente (`CL-B4`) e vida do staging (`LW-2-B1.4`):** a frente usa `split.WaitListCut()` + `split.WaitUntil(split.LastListProducerPosition(), DrainGpuWrittenList)` (`gpu_split.h:260`); página que cruza >1 buffer no `BufferCache` copia cada sub-faixa via `ForEachBufferInRange` e verifica cobertura completa de `gpu_written_words`; após `WaitSubmittedListCopyTick`, a frente chama `runtime.InvalidateStaging(entry.staging)` (thread-safe pelo descritor imutável de `vk_staging_buffer_pool.h:58`) sob `list_copy_mutex` ao copiar para o `ListSnapshot`; e `E` é o único dono que move stagings substituídos para `retired_list_copies` (sob `list_copy_mutex` + `buffer_cache.mutex`) e chama `FreeDeferredStagingBuffer` quando `runtime.IsFree(old_tick)`.
+Não mudou: `PD2-E5-G1` e o esboço de `TC-M1` / `RING-P1`.
+Conferir: se o desenho próprio de `LW-2` em `32.40` parte 2 fecha `LW-2-B1` (1 a 4), `CL-B3` e `CL-B4` para ser despachado ao codador após os 4 itens atuais do Lote 3.
+```
