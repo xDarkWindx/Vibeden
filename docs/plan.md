@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-11-19 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
+Atualizado: 2026-11-20 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
 
 ## 1. Ordem agora
 
@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Lote 1 (`32.20` + `32.22`, 5 itens) **entregue** no `dev` (`367c74af..954f3059`, relato `32.24`); falta revisão do diff e build Windows (medir front e combo) | revisor, depois usuário | `draw-path-plan.md` 32.20–32.24 |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `cd64ca7f`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`** e desenho completo do **Lote 1** (`32.23`); próxima revisão: diff do Lote 1 (`inbox/reviewer.md`), depois itens V (`speed-round.md` I) | codador → revisor | `inbox/coder.md`; `draw-path-plan.md` 32.23 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Diff do Lote 1 aprovado (`32.25`), mas `[B]` tardio `Lote1-B1` (hang no boot em `AcquireEqual`) + premissa `C3-E2` derrubada (`32.27`); desenho **`32.28`** (`Lote1-B1` + `C3-E3` report 3D no front) fechado e na caixa do revisor | revisor → codador → usuário | `draw-path-plan.md` 32.25–32.28 |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `ff922671` (com `Lote1-B1` aberto): lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`); próxima revisão: desenho `32.28` (`inbox/reviewer.md`), depois itens V (`speed-round.md` I) | revisor → codador | `inbox/reviewer.md`; `draw-path-plan.md` 32.28 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; falta `gpu_list_reads=verify` limpo nos jogos com listas antes do `main` | usuário (Windows) | `gpu-produced-data-plan.md` 15.58–15.65 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `382d561`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -28,9 +28,9 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | caixa vazia | `inbox/coder.md` |
-| Revisor | diff do Lote 1 (`367c74af..954f3059`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.24 |
-| Usuário (Windows) | Fritchii v6.2 sem patches de título (referência de teto); próximo build só depois do Lote 1 completo; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight `capture_compat=on` | `windows-pending.md`; `ConversaDefinitiva.md` |
+| Codador | caixa vazia (aguarda aprovação do desenho `32.28`) | `inbox/coder.md` |
+| Revisor | desenho `32.28` (`Lote1-B1` + `C3-E3` report 3D no front) | `inbox/reviewer.md`; `draw-path-plan.md` 32.28 |
+| Usuário (Windows) | rebuild após `Lote1-B1` + `C3-E3` (critério em `32.28`); Fritchii v6.2 sem patches de título; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight `capture_compat=on` | `windows-pending.md`; `draw-path-plan.md` 32.28 |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -62,3 +62,4 @@ Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-
 | "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |
 | "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
 | "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
+| "`C3-E1` corta ~985 polls/s de `AcquireEqual` via válvula e `C3-E2` (QMD inline) corta os ~1.650/s `fresh not met` no Ocarina" | `Wait` de 1 ms em `AcquireEqual` perde contador `N→N+1` e trava o boot (`Lote1-B1`); os ~1.650/s `fresh not met` vêm de **report 3D**, não de QMD (`draw-path-plan.md` 32.27) |

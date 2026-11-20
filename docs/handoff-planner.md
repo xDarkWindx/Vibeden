@@ -1,23 +1,23 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-19 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-20 · `dev` no commit deste handoff · todas as frentes fora de UI (UI `ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Em curso: **Lote 1 completo** entregue pelo codador (`367c74af..f72a7618`, 5 commits: `C3-E1`, `C3-E2`, `PD2-E5-M1`, `PD2-E5-B5`, `PD2-E5-D1`; relato `32.24`, 432 casos O2/ASan/TSan, 173/173 mutantes mortos, `msvc-check` 0 achados) e já na caixa do revisor (`inbox/reviewer.md`).
-- Próximo passo: revisão do diff do Lote 1 pelo revisor + build e rodada Windows (base sem stats, base `acquire_answer=verify`, combo `render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale` sem stats e com stats) para conferir drains `< 1.000/s`, `memory flush + ReleaseFences < 3k/s`, `Park < 12%`, imagem e contadores que decidem o Bloco 3.
-- Bloqueio: nenhum.
+- Em curso: diff do **Lote 1** aprovado (`32.25`), mas `[B]` tardio `Lote1-B1` (hang no boot: `OnPoll` devolvia `Wait` para `AcquireEqual`) e premissa `C3-E2` derrubada (`32.27`: os ~1.650/s drains são `AcquireEqual` de **report 3D**; `D1` provou `BackLoopImpl` dormindo `169,4 ms/s` esperando o front).
+- Fechado desenho **`32.28`** (`Lote1-B1` + `C3-E3` anotar `ReportSemaphore` 3D no front) e enviado ao revisor (`inbox/reviewer.md`).
+- Próximo passo: parecer do revisor sobre `32.28` → implementação pelo codador → 1 rebuild Windows (`play`, `verify`, `base` e `combo` com/sem stats).
+- Bloqueio: `Lote1-B1` aberto no `dev` até `32.28` entrar.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.20–32.24: desenho aprovado, deltas, parecer e relato de entrega do Lote 1.
-- `inbox/reviewer.md`: pedido aberto de revisão do diff do Lote 1 (`367c74af..954f3059`).
-- `ConversaDefinitiva.md`: linha do tempo medida de E (`382d561`), Rodada 4 e critério de pronto do Lote 1.
+- `draw-path-plan.md` 32.25–32.28: parecer do Lote 1, causa do `Lote1-B1`, retirada da premissa do `C3-E2`, e desenho `32.28`.
+- `inbox/reviewer.md`: pedido aberto de revisão do desenho `32.28` (`Lote1-B1` + `C3-E3`).
 
 ## 3. Aguardando validação
-`windows-pending.md`: build e rodada Windows do Lote 1 (`f72a7618`+); Fritchii v6.2 sem patches de título (referência de teto); FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
+`windows-pending.md`: rebuild Windows após `Lote1-B1` + `C3-E3` (`32.28`); Fritchii v6.2 sem patches de título; FE `acquire_answer=verify`; Bananza; PGO MSVC; Nsight (`vibeden-cli.exe` + `EDEN_POLICY=capture_compat=on`).
 
 ## 4. Passagens em aberto
 - Para codador: caixa vazia (`inbox/coder.md`).
-- Para revisor: diff do **Lote 1** (`367c74af..954f3059`) · `inbox/reviewer.md`.
+- Para revisor: desenho **`32.28`** (`Lote1-B1` + `C3-E3`) · `inbox/reviewer.md`.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).

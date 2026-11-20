@@ -196,25 +196,6 @@ consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base;
 E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
 código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
-## 31. PD-2 E4e: tabelas de handle postadas em `render_thread=on` — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
-
-- **Problema (verificado):** em `vk_graphics_pipeline.cpp`, `GraphicsPipeline::CaptureHandles` recusa `desc.buffer_source.enabled || desc.index_program != ~0U || desc.count >= 16`. Na partida de 29.18, isso causou **11.500 empréstimos/s** (`handle_tables`, >90% dos empréstimos), reduzindo o avanço de E sobre R para ~2 draws.
-- **Mecanismo:**
-  1. Em `src/video_core/render_view.h` (puro): estender `HandleCapture` (ou tipo irmão no mesmo header) para guardar, além das palavras soltas, capturas de **blocos de tabela** (para `Kind::CbufArray` e `Kind::Table`, indexados por `(stage, desc_index)` ou chave determinística de ordem no `for_each_stage`: `bytes`, `base`, `past_bound_bytes`, `valid`) e **registros únicos** (para `Kind::Record`: `outcome`, `tic`, `tsc`, `unbound`, `unbound_bank`, `unbound_source`, `index`, `base`, `size`). Adicionar novo `LendReason::HandleTableGpuModified` (antes de `HandleTables` ou no lugar quando o motivo é página modificada pela GPU) e seu nome em `LendReasonName`.
-  2. Em `vk_graphics_pipeline.cpp` (`CaptureHandles`) e `vk_rasterizer.cpp` (`TryPostDraw`, em E **sem segurar mutex de cache** e antes de `BeginPrepare`):
-     - `Kind::CbufArray` (`!buffer_source.enabled && count >= 16`): E valida limites/wrap e `!OverlapsSyncpointShim` (mesmas regras de `cbuf_handles`), lê o bloco com `CbufArrayRead::ReadBlock` para `slot.capture` e segue. Se não couber/overlaps shim, retorna `HandleTables` (empresta).
-     - `Kind::Table` (`buffer_source.enabled && count > 0`): E valida `table_base` (`base`, `size`, `IsFullyMappedRange`); consulta sob `buffer_cache.mutex` (somente leitura, sem `DownloadMemory` nem `scheduler`) se algum subsegmento de `[base, base+source.size)` é `IsRegionGpuModified`. **Se limpo:** copia `span` bytes de `gpu_memory` para `slot.capture` e posta. **Se GPU-modified:** retorna `HandleTableGpuModified` (empresta pelo caminho seguro já existente — zero `DownloadMemory` em `TryPostDraw`, zero risco de `PD2-E4-B2`).
-     - `Kind::Record` (`index_program != ~0U`): E avalia `index_program` pelos cbufs, lê `base`/`size` da raiz e resolve o registro único sem download; se a faixa do registro está mapeada e **não é GPU-modified** (`IsRegionGpuModified` sob `buffer_cache.mutex`), captura o resultado em `slot.capture` e posta; se for GPU-modified, empresta com `HandleTableGpuModified`.
-  3. Em `ConfigureSplitImpl` (`RHalf`, em R): quando `RenderView::active_capture.capture` tem a entrada capturada para `Kind::CbufArray`, `Kind::Table` ou `Kind::Record`:
-     - Em `CaptureUse::Read` (`render_thread=on`): R **não chama `download_table` nem lê `gpu_memory`**; consome os bytes/registro direto da captura, alimentando `buffer_texture_handles` e `single_record_handles` normalmente (exclusivos de R) e preservando todos os logs/contadores de elemento excluído/nulo.
-     - Em `CaptureUse::Compare` (`render_thread=verify`): R compara os bytes/registro capturados contra a memória/resolução normal e conta qualquer diferença em `handle_diffs` ou ausência em `handle_misses` (ambos têm de ser 0).
-- **Dono, thread e lifetime:** `slot.capture` vive em `PostedSlot` (reusado só após `WaitPlayed`); E escreve antes de `Post`, R só lê durante `PlayDraw`. `buffer_texture_handles` e `single_record_handles` do `GraphicsPipeline` são tocados só por R (tanto em `PlayDraw` quanto em `LendDraw`). `buffer_cache.mutex` é tomado em E **antes** de `BeginPrepare` e nunca em R.
-- **Não muda:** caminho `render_thread=off` e `lent`; `DownloadMemory` de tabelas modificadas pela GPU (fica no caminho emprestado); invariantes `PD2-E4-B1..B8`.
-- **Testes:** novos casos em `src/tests/video_core/render_view.cpp` (captura/leitura/comparação de `CbufArray`, `Table` e `Record`, hit/miss/diff, `HandleTableGpuModified` em `ClassifyKind`/`LendReasonName`) + mutantes correspondentes no script de mutantes de `render_view.h`; `frame-stats-harness` em O2/ASan/TSan; `msvc-check`.
-- **Medidas e validação:** Windows Zelda sacada (`render_thread=verify`: `handle_misses == 0`, `handle_diffs == 0`; depois `render_thread=on`: `handle_tables` cai de ~11.500/s para perto de 0, e `HandleTableGpuModified` mostra se há tabelas dinâmicas na GPU).
-- **Deixas do revisor:** nenhuma específica; preserva todas as guardas de E4.
-- **Pare se:** algum caminho de `ConfigureSplitImpl` para tabela/record precisar de `buffer_cache` em R, ou se `IsRegionGpuModified` em `TryPostDraw` puder disparar `CatchUpRender` sob trava (`PD2-E4-B2`).
-
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
 - **Problema (verificado):** em 29.18, com `render_thread=on`, E alcançou R **23.000 vezes/s** (~1.500/quadro: ~830 empréstimos + ~660 entradas fora de draw que chamam `CatchUpRender()` em `vk_rasterizer.cpp`, linhas 2302–3184). Mesmo zerando `handle_tables` (seção 31), ~660 catch-ups/quadro continuam barrando a sobreposição E/R.
@@ -333,20 +314,6 @@ Baseado no acordo fechado em `ConversaDefinitiva.md` (Rodadas 1–4, perfis `382
 - **Combo (`render_thread=on, gpu_thread_placement=pin, guest_counter_read=inline, macro_query_reads=stale`):** drains do `Front` `< 1.000/s`, `memory flush + ReleaseFences < 3k/s` (sem migração), `Park` total de E `< 12%` (hoje 22,1%), imagem idêntica ao `exact`, FPS ≥ base.
 - **Decisão destravada para o Bloco 3:** contagem real de `occl-lean candidates/s` e repartição dos ms dormidos em `Park` vs `BackLoop` vs `Finish`.
 
-### 32.22 Fechamento dos deltas `C3-E1-B1` e `PD2-E5-M1-B1` (planejador, 2026-11-19; sobre `13a7230b`)
-
-Só os dois `[B]` de 32.21 (vale este texto sobre os pontos correspondentes de 32.20 itens 1 e 3):
-
-1. **`C3-E1-B1` (fechado):** em `AcquireAnswer::Decide` (`src/video_core/engines/acquire_answer.h`):
-   - `QueuedKind::Known`: continua usando `Meets(in.op, in.queued.payload, in.value)` para `AcquireGequal` e `AcquireEqual` (`MetByQueued`, ordenado pelo Back na fila como o hardware).
-   - `in.published.found` (sem nota em fila): **somente `OpAcquireGequal`** pode retornar `Answer::MetByPublished`. Para **`OpAcquireEqual`**, qualquer `in.published.found` (inclusive quando `in.published.value == in.value`, onde a CPU do guest pode ter zerado a palavra depois da publicação) retorna **`Answer::NotMet`** — no fresh acquire drena e lê a memória; no **poll** cai na válvula de 1 ms de `OnPoll` (em vez de drenar todo poll).
-   - **Teste e mutante obrigatórios (`src/tests/video_core/acquire_answer.cpp`):** caso explícito `AcquireEqual` com `published.found == true && published.value == in.value` comprovando `Answer::NotMet` (fresh drena; poll com válvula fechada retorna `PollStep::Wait`, válvula aberta/idle retorna `PollStep::Drain`), com mutante que derruba qualquer retorno `MetByPublished` em `AcquireEqual`.
-2. **`PD2-E5-M1-B1` (fechado):**
-   - **Portão pela política:** `NoteRenderTargets` **só** roda em `TryPostDraw` e `TryPostClear` quando `macro_query_reads_stale` está ativo (com o padrão `exact`, zero chamadas e zero custo no caminho por draw).
-   - **Tradução por faixa contígua:** em vez de iterar página a página de 4 KiB, `NoteRenderTargets` chama `memory.GetSubmappedRange(gpu_addr, guest_size)` (`src/video_core/memory_manager.cpp:901`, que já percorre `big_page_table_dev` e agrupa em segmentos contíguos de `DAddr`). Para cada segmento `(seg_gpu, seg_size)`, faz **uma** chamada `memory.GpuToCpuAddress(seg_gpu)` e chama `marks.MarkRenderTarget(*dev, seg_size)` (bits de 4 KiB em memória, sem tocar a tabela de páginas). Se `seg_gpu != expected || seg_size == 0 || !dev`, ou ao fim `expected != gpu_addr + guest_size`, ou `!GuardStable(before, after)`, marca `rt_marking_uncertain = true`.
-   - **Diagnóstico (só com `BackStats::Enabled()`):** `CheckCounters`/`CheckSnapshot` adicionam `rt_mark_calls` e `rt_mark_segments` (contando execuções de marcação e segmentos traduzidos), impressos na linha `Render thread` quando `macro_query_reads=stale`.
-3. **`[D]` de 32.21 decididos:** `C3-E1-D1` (aceito: `poll_waits`/`poll_valve`/`poll_idle` já saem na linha `Acquire answer`, e o codador acrescenta a separação `equal` vs `gequal` nos 3 contadores de poll ou no relato); `C3-E2-D1`/`D2` (declarar a suposição monotônica de `KnownAdd` em `policy_registry.h` e `env-switches.md`, e relatar `Unlanded` do `verify`); `M1-D2` (coberto pelo contador `macro_query_reads_stale`).
-
 ### 32.24 Relato: Lote 1 completo (codador, 2026-11-20; `367c74af..954f3059`)
 
 ```text
@@ -445,6 +412,75 @@ divergência); compilação dos `vk_*`, `kepler_compute.cpp`, `puller.cpp` e `me
   com a mesma regra de igualdade acima.
 - **Desempenho na janela (verify, que drena como `drain`):** front esperando o back 48,8%, igual ao `382d561`. O Lote 1,
   como entregue, não mexe no teto.
+
+### 32.28 Desenho fechado — `Lote1-B1` (`AcquireEqual` sem `Wait`) + `C3-E3` (anotar report 3D no front) (planejador, 2026-11-20; sobre `0cca793f`; classe: contrato)
+
+**Contexto medido (`20261120-083545_Main_custom_ff92267`, `acquire_answer=verify`):**
+- O `D1` fechou o mistério do tempo de `E` fora da CPU: `back idle 20.606/s (10,9 us), slept 1% (169,4 ms/s asleep)` —
+  ~7,7 ms/quadro eram `BackLoopImpl` dormindo à espera do front preso em `3.571 drains/s` (`49,1%` do segundo).
+- Nos acquires (`fresh 2.655/s`, `polls 1.105/s`): `QMD 513/s + QMD add 445/s` já passam por `PublishedWords`; o muro
+  são os **`1.650/s` `fresh not met`** (`AcquireEqual` sobre palavras escritas por **report 3D**) e os **`885/s` polls
+  de igualdade** que travavam no `Wait` de 1 ms (`32.27`). `C3-E2` (QMD inline) permanece por ser inofensivo e verificado
+  (`unlanded 0, wrong 0`), mas sem expectativa de ganho neste jogo.
+
+Dois commits independentes, nesta ordem:
+
+1. **`Lote1-B1` — poll de `AcquireEqual` nunca devolve `Wait` (`acquire_answer.h`, `puller.cpp`):**
+   - **Regra:** `OnPoll(std::uint32_t op, const Decision& decision, bool idle, bool valve_open)` recebe `op`.
+     - `MetByQueued` / `MetByPublished` → `{PollStep::Resume, DrainCause::None}`.
+     - Se `op == OpAcquireEqual`: qualquer outra resposta (`NotMet` ou `Drain`) devolve `{PollStep::Drain, DrainCause::Reason}`
+       (nunca `PollStep::Wait`, nem com `!idle && !valve_open`). Um contador que passa de `N` para `N+1` durante uma espera
+       não pode mais ser perdido.
+     - Para `OpAcquireGequal`, o comportamento não muda (`Idle`, `Valve`, `Wait`).
+   - **Chamador (`puller.cpp`):** passa `native_acquire->operation` para `AA::OnPoll`; `poll_equal_waits` / `valve` /
+     `idle` passam a registrar `0/s` no log (confirmando o contrato em execução).
+   - **Testes + mutante (`frame-stats-harness`):** caso explícito "contador passa do alvo durante a espera" (`AcquireEqual`
+     em `NotMet` de `Known` curto, `NotMet` de `published`, e `Drain(NoQueuedRelease)` com `idle=false, valve_open=false`
+     → sempre `PollStep::Drain`), mais mutante que reintroduz `PollStep::Wait` para `AcquireEqual`.
+
+2. **`C3-E3` — anotar `ReportSemaphore` do 3D no front (`maxwell_3d.h`, `maxwell_3d.cpp`, `acquire_answer.h`, `gpu_split.h`):**
+   - **Caminho no código (verificado):** `ProcessQueryGet` (`maxwell_3d.cpp:749-788`) só roda em
+     `MAXWELL3D_REG_INDEX(report_semaphore.query)` (`ShouldExecute` true; não há `reduction_enable` no 3D). Os quatro
+     registradores `report_semaphore` (`0x1B00..0x1B03`) ficam em `fs.regs` no front e não são `MacroBackWritable`
+     (acrescentar `static_assert(!MacroBackWritable::Of(..., false))` para `payload` e `query`, além de `address_high/low`).
+     Sob `ReleasesLandAtOnce`, tanto `short_query != 0` (4 B, `IsAFence` → `SignalFenceCoalesced`) quanto `short_query == 0`
+     (16 B, `HasTimeout` → `PublishEarly`) aterrissam na hora para `QueryType::Payload` (`query_cache.h:356-380`).
+   - **Decodificação pura:** cabeçalho puro (ou helper em `acquire_answer.h`) recebe `report_semaphore.query` bruto e
+     devolve a ação de nota: `KnownRelease(bytes)` (`Operation::Release` && `Report::Payload`, `bytes = short_query ? 4 : 16`),
+     `UnknownWrite(bytes)` (`Operation::Release` com `report != Payload`, ou `Operation::ReportOnly`), ou `None`
+     (`Acquire` / `Trap`).
+   - **Front (`Maxwell3D::FrontWrite` e `FrontCallMultiMethod`):**
+     - Em `FrontCallMultiMethod`, quando `method == MAXWELL3D_REG_INDEX(report_semaphore.query)` e `split.ReleaseNotes() != nullptr`,
+       despachar palavra por palavra via `FrontWrite(..., false)` para manter um único caminho (1:1 com `ProcessQueryGet`).
+     - Em `FrontWrite` (`method == report_semaphore.query`, `sent == Outcome::ExecutableSent`), se
+       `split.ReleaseNotes() != nullptr && split.Active()`:
+       - Lê `translation = {memory_manager.GetID(), memory_manager.CommandMapGeneration()}` antes de traduzir `address`
+         (`C3-B2`, protocolo `map_generation.h`).
+       - Se `KnownRelease(bytes)` e `address` traduz para `device`: enfileira
+         `split.Defer([this, target] { pending_query_target = target; })` **antes** do `split.Method`/`split.MacroWrite`;
+         **depois** do envio (posição após a entrada), chama `split.NoteRelease(device, payload, bytes, translation)`
+         (mesma regra do puller: 4 B → word 0 `Known`; 16 B → word 0 `payload` `Known`, word 1 `0` `Known`, words 2–3 `Unknown`).
+       - Se `UnknownWrite(bytes)` e `address` traduz para `device`: **depois** do envio, anota `Unknown` nas `bytes/4`
+         palavras (`NoteUnknown` / `Note(..., false)`), invalidando eventual nota `Known` antiga no endereço; sem `Defer`.
+   - **Back (`Maxwell3D::ProcessQueryGet` e `LeaveFront`):**
+     - `const auto target = std::exchange(pending_query_target, {});` no início de `ProcessQueryGet` (e reset em `LeaveFront`).
+     - No `case Operation::Release:`: publica via `AA::Publish(target, QueryAtDevice, Query)` (com `LogBudget` em erro de
+       `QueryAtDevice`, igual a `Puller::PublishRelease`).
+   - **Limite declarado (honesto):** se o report 3D já foi consumido pelo back quando o `AcquireEqual` chega
+     (`cell.position <= consumed`), `C3-E1-B1` continua impedindo resposta por `PublishedWords` e o acquire drena com
+     segurança. Em `noted` (sem o drain artificial do `verify`), o front abre folga à frente do back e os `AcquireEqual`
+     encontram a nota `Known` na fila (`MetByQueued`).
+   - **Testes + mutantes (`frame-stats-harness`):** decodificação dos 4 casos de `ReportSemaphore::query` (short/long,
+     Payload vs outro report, ReportOnly, Acquire/Trap), `NoteUnknown` de 4 B e 16 B invalidando nota `Known` anterior,
+     e `AcquireEqual` acertando `MetByQueued` após `NoteRelease` de 4 B e 16 B; mutantes correspondentes.
+
+**Critério de pronto (Windows, 1 rebuild):**
+1. `play` (`acquire_answer=noted`, padrão) entra no jogo, passa da sacada e roda sem travar (`Lote1-B1` fechado).
+2. `base; EDEN_POLICY=acquire_answer=verify` sai com `unlanded 0`, `wrong 0`, `decreased 0` e `poll_equal_waits 0/s`.
+3. `base` com stats (`noted`) mostra `met by a queued release > 0/s` e queda medida dos `3.571 drains/s` e de
+   `front waiting on the back` (`49,1%`).
+4. Só após (1)–(3) limpos, medir `base` sem stats e `combo` (`render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline,macro_query_reads=stale`)
+   com e sem stats (inclusive `occl-lean candidates/s` e `park sleep` do `D1`).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
