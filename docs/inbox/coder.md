@@ -9,14 +9,8 @@ Leia:
 - `src/video_core/buffer_cache/list_page_copies.h`, `src/video_core/buffer_cache/buffer_cache_base.h`, `src/video_core/buffer_cache/buffer_cache.h`.
 - `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/video_core/renderer_vulkan/vk_buffer_cache.h`, `src/video_core/renderer_vulkan/vk_buffer_cache.cpp`, `src/video_core/dma_pusher.cpp`, `src/video_core/back_thread_stats.h`.
 Nota sobre `8bc18b28` (`BC-U1-R`, assunto de 190 chars): não fazer force-push no `dev`; usar `7ab233a0..HEAD` no `docs_check.py --commits`.
-Faça (3 commits independentes, compiláveis, um efeito cada, nesta ordem):
-1. Consertar `tools/gpu-written-lists-harness/cache_hooks.cpp` (`LW3-D4`, antes da integração de `LW-2`):
-   - Fornecer `VideoCommon::RenderView::CatchUpSite`, `VideoCommon::RenderThread::CacheLockMark` (via includes puros ou stubs em `cache_hooks.cpp`) e `void CatchUpRender(VideoCommon::RenderView::CatchUpSite) {}` em `HookRasterizer` para os ganchos extraídos de `vk_rasterizer.cpp:2791-2845`.
-   - Verificar que `sh tools/gpu-written-lists-harness/run.sh` compila e passa **100%** (casos puros + `[gpu-written-hooks]`, em `-O2` e ASan+UBSan).
-2. Deixas `LW3-D1` + `LW3-D2` (`BC-S1` observabilidade e doc):
-   - Separar os contadores de `storage_sync_memo` (`storage_sync_hits`, `storage_sync_misses`) dos de geometria em `GeometryBindingMemo::Counters` / `Format` (`geometry_binding_memo.h`) e `SynchronizeMemoized` (`buffer_cache.h`), com teste em `geometry_binding_memo.cpp`.
-   - Atualizar a descrição de `geometry_bind_memo` em `src/core/policy_registry.h` e a linha em `docs/env-switches.md` para dizer que a política governa geometria e storage (`BC-S1`).
-3. Integração de `LW-2` passo (a) (ligar `list_page_copies.h` entregue em `b53bc46`):
+Faça (itens 1 e 2 do pedido, `LW3-D4` e `LW3-D1/D2`, entregues em `d46b9d7` e no commit seguinte; resta a integração de `LW-2`; commits independentes, compiláveis, um efeito cada, nesta ordem):
+1. Integração de `LW-2` passo (a) (ligar `list_page_copies.h` entregue em `b53bc46`):
    - Ponto único `NoteListPageBufferMutation` em `BufferCache<P>` (`if constexpr (USE_MEMORY_MAPS && !IS_OPENGL)`) cobrindo todos os escritores de `32.42` (`MarkWrittenBuffer`, `DMACopy` sobre todo o destino, `DMAClear`, `InlineMemoryImplementation`, `UploadMemory`, `DiscardWrite`, `WriteMemory`/`NoteCpuWriteApplied`, `DeleteBuffer`/`Clear`).
    - **`LW3-D3` (obrigatório):** no `Clear` e no destrutor de `BufferCache<P>`, devolver ao pool (`runtime.FreeDeferredStagingBuffer`) todos os stagings vivos em `list_page_copies` e os que sobrarem em `retired` (o `Table` puro não libera sozinho).
    - `RecordListedPageCopies()` em `RasterizerVulkan::DispatchCompute` e `AccelerateDMA::BufferCopy` retornando `bool needs_flush`, com `scheduler.Flush()` chamado **imediatamente após soltar `buffer_cache.mutex`** (fora de `CacheLockMark`, `PD2-E4-B2`).

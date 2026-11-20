@@ -2204,14 +2204,16 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
 
 template <class P>
 void BufferCache<P>::SynchronizeGeometry(size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size) {
-    SynchronizeMemoized(geometry_sync_memo, slot, buffer, buffer_id, device_addr, size);
+    auto& counters = VideoCommon::BackStats::shared.geometry_bind_memo;
+    SynchronizeMemoized(geometry_sync_memo, counters.sync_hits, counters.sync_misses, slot, buffer, buffer_id, device_addr,
+                        size);
 }
 
 // BC-G1 and BC-S1: one protocol for the geometry bindings and the storage bindings, over the memo of each.
 template <class P>
 template <class Memo>
-void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& buffer, BufferId buffer_id,
-                                         DAddr device_addr, u32 size) {
+void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits, std::atomic<u64>& misses, size_t slot,
+                                         Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size) {
     namespace G = VideoCommon::GeometryBindingMemo;
     namespace BackStats = VideoCommon::BackStats;
     // Not with GPU accuracy high, where synchronizations follow stricter rules (32.30).
@@ -2228,7 +2230,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& b
     if (have_before && sync_memo.Clean(slot, key)) {
         if (geometry_memo_mode == G::Mode::On) {
             if (stats) {
-                BackStats::Add(counters.sync_hits, 1);
+                BackStats::Add(hits, 1);
             }
             return;
         }
@@ -2247,7 +2249,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& b
     }
     SynchronizeBuffer(buffer, device_addr, size);
     if (stats) {
-        BackStats::Add(counters.sync_misses, 1);
+        BackStats::Add(misses, 1);
     }
     // The sync leaves the range without CPU bits; kept when none was set while it ran.
     u64 after = 0;
@@ -2803,7 +2805,9 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(s
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
         }
     } else {
-        SynchronizeMemoized(storage_sync_memo, storage_slot, buffer, binding.buffer_id, binding.device_addr, use.sync_now);
+        auto& memo_counters = VideoCommon::BackStats::shared.geometry_bind_memo;
+        SynchronizeMemoized(storage_sync_memo, memo_counters.storage_sync_hits, memo_counters.storage_sync_misses, storage_slot,
+                            buffer, binding.buffer_id, binding.device_addr, use.sync_now);
         if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {
             // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);

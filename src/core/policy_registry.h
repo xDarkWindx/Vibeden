@@ -474,7 +474,8 @@ inline constexpr std::array<Machine::Mode, 3> kUniformStreamReuseModes{{
     {"verify", "experimental", "diagnostic: binds as off and compares what on would reuse with the guest's bytes"},
 }};
 // geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1; video_core/buffer_cache/geometry_binding_memo.h): the
-// vertex and index bindings of the buffer cache. "off" computes and synchronizes them at every draw, as before. "on" (the
+// vertex and index bindings of the buffer cache, and (BC-S1) the synchronization of a storage binding's window. "off"
+// computes and synchronizes them at every draw, as before. "on" (the
 // default on the dev, exact: every input is in the key) keeps the binding computed for the same registers, mapping and
 // buffer set, and skips the synchronization of a range left clean while no CPU bit was set in its tracker managers (not
 // with GPU accuracy high). "verify" computes and synchronizes as off and counts where on would have differed (must be 0).
@@ -483,7 +484,8 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "new default, exact: a vertex or index binding is kept for the same registers, mapping and buffers, and a clean "
-     "range is not synchronized again until a CPU bit is set; counted; A/B against off owed before main"},
+     "range (vertex, index or storage window) is not synchronized again until a CPU bit is set; counted; A/B against "
+     "off owed before main"},
     {"verify", "experimental", "diagnostic: computes as off and compares what on would keep or skip"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word

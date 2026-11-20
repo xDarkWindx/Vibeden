@@ -72,8 +72,8 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The thirty-seventh (docs/draw-path-plan.md 32.30 item 2, geometry_bind_memo) at its default (on) is the last.
 const std::string geometry_bind_memo_on_text =
     "experimental: new default, exact: a vertex or index binding is kept for the same registers, mapping and buffers, "
-    "and a clean range is not synchronized again until a CPU bit is set; counted; A/B against off owed before main; "
-    "boundary: process)";
+    "and a clean range (vertex, index or storage window) is not synchronized again until a CPU bit is set; counted; A/B "
+    "against off owed before main; boundary: process)";
 const std::string geometry_bind_memo_default = ", geometry_bind_memo=on (origin: default; " + geometry_bind_memo_on_text;
 // The thirty-sixth (docs/draw-path-plan.md 32.30 item 1, uniform_stream_reuse) at its default (off, BC-U1-R) comes before it.
 const std::string uniform_stream_reuse_on_text =

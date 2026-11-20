@@ -740,8 +740,10 @@ private:
     /// BC-S1: the same for the storage bindings, one slot per (stage, index) and the compute positions after them.
     VideoCommon::GeometryBindingMemo::SyncMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> storage_sync_memo;
     /// BC-G1 and BC-S1: SynchronizeBuffer through the memo `sync_memo` at `slot` (modes and Verify as geometry_bind_memo).
+    /// `hits` and `misses` are the counters of the memo's kind (geometry or storage).
     template <class Memo>
-    void SynchronizeMemoized(Memo& sync_memo, size_t slot, Buffer& buffer, BufferId buffer_id, DAddr device_addr, u32 size);
+    void SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits, std::atomic<u64>& misses, size_t slot, Buffer& buffer,
+                             BufferId buffer_id, DAddr device_addr, u32 size);
     /// BC-G1: the geometry binding of `slot` from the memo, or computed by `compute` (kept when the mapping held still).
     template <class Compute>
     Binding GeometryBinding(size_t slot, VideoCommon::GeometryBindingMemo::UpdateKey key, Compute&& compute);

@@ -133,14 +133,17 @@ enum class SyncStep : std::uint8_t { Hit, Store, Run };
 /// The counters of the "Geometry bind memo" line (relaxed; the binding threads write under the buffer cache mutex).
 struct Counters {
     std::atomic<std::uint64_t> update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
+    /// BC-S1: the storage bindings' syncs, apart from the geometry ones (verify mismatches of both are in one count).
+    std::atomic<std::uint64_t> storage_sync_hits{}, storage_sync_misses{};
 };
 struct Totals {
     std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
+    std::uint64_t storage_sync_hits{}, storage_sync_misses{};
 };
 [[nodiscard]] inline Totals Take(Counters& c) {
     const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
     return {take(c.update_hits), take(c.update_misses), take(c.sync_hits), take(c.sync_misses),
-            take(c.verify_mismatches)};
+            take(c.verify_mismatches), take(c.storage_sync_hits), take(c.storage_sync_misses)};
 }
 [[nodiscard]] inline std::string Format(const Totals& t, double seconds, Mode mode) {
     std::ostringstream out;
@@ -150,7 +153,8 @@ struct Totals {
     out << "Geometry bind memo (BC-G1, draw-path-plan 32.30): geometry_bind_memo="
         << (mode == Mode::Verify ? "verify" : mode == Mode::On ? "on" : "off") << "; bindings kept " << rate(t.update_hits)
         << "/s, computed " << rate(t.update_misses) << "/s; syncs skipped " << rate(t.sync_hits) << "/s, run "
-        << rate(t.sync_misses) << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
+        << rate(t.sync_misses) << "/s; storage syncs skipped " << rate(t.storage_sync_hits) << "/s, run "
+        << rate(t.storage_sync_misses) << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
     return out.str();
 }
 
