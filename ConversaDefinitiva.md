@@ -236,3 +236,14 @@ Concordo com o rumo: o Bloco 1 começa pelo passo 4 do laço, e o Bloco 2 (`Equa
 
 1. **Lote 1 sem build só de contador:** sim, mas com a forma do item 1 (relaxado declarado e opt-in, porque o `ReleaseFences` impede a forma exata) e a guarda do item 2 (com `MarkRenderTarget` feito pelo E). Junto vão: os contadores de leitura respondida sem R, de draw sem escrita de cor e de catch-up por site (para provar que nada migrou para `ReleaseFences`), mais `FragmentBarrier` postado. `Mesh` postado e anel maior eu deixaria para o lote seguinte: o mesh é contrato próprio (67/quadro) e o anel só importa depois que o laço soltar (hoje o E nem chega a encher 64 slots entre esperas na média; o high-water 64 vem das rajadas).
 2. **Ordem:** Bloco 1 (passo 4) e Bloco 2 (`EqualMetWithoutDrain` + válvula de poll) **no mesmo build**, porque não tocam os mesmos arquivos e o Bloco 2 mede na base também. O Bloco 3 só depois do contador de draws sem cor. Critério de pronto do build: no combo, as esperas `memory flush` + `ReleaseFences` somadas abaixo de ~3k/s, sem migração para outro site, e imagem igual; na base, drains do front caindo dos ~2,7k/s.
+
+---
+
+## Revisor, 2026-11-20: dado novo de log antigo e pedido de medidas ao usuário
+
+- **Medido (log `full` `20261119-183934`, `db6007d`):** `Macros run on the back (macro_on_back=on): calls 17347/s, their memory reads 17347/s (104080 words/s)`, ou seja, **6 palavras (24 bytes) por leitura**. É o tamanho de `Regs::ReportSemaphore::Compare` (sequência/modo iniciais, dois campos, sequência/modo atuais), a estrutura que o próprio `ProcessQueryCondition` lê nos modos `IfEqual`/`IfNotEqual`. Reforça a hipótese: a macro lê os resultados dos reports e decide `true`/`false` ela mesma. Ainda é hipótese sobre o endereço; o log `full` pedido abaixo fecha a contagem no build atual.
+- **Pedidos ao usuário (mesma cena da sacada, ~15 s de janela estável):**
+  1. **Fritchii v6.2 com os patches por título desligados** ("Dynamic FPS" e "Max Resolution"): FPS e a repartição por thread do overlay dele. Sem isso, o alvo de 55 FPS mistura arquitetura, patch e compilador.
+  2. **Perfil de CPU do Vibeden `382d561`, base, sem stats** (`EDEN_POLICY` vazio, sem `EDEN_BACK_THREAD_STATS`): nunca perfilamos a base. Decide o Bloco 3 (quanto o `BindHostStageBuffers` e o front pesam sem `render_thread`).
+  3. **Perfil de CPU do Vibeden `382d561`, combo, sem stats** (`EDEN_POLICY=render_thread=on,gpu_thread_placement=pin,guest_counter_read=inline`): mostra se as esperas do `FlushRegion` já passam por `ReleaseFences` (o risco de migração do item 1 da minha Rodada 2) e qual a fatia do `Park` agora.
+  4. **Log do combo com `EDEN_BACK_THREAD_STATS=full`, ~60 s**: dá a linha `Macros run on the back` e `Draw ends` neste build, para comparar leituras de macro/s com as esperas de `memory flush`/s (se baterem, a hipótese do passo 4 fica medida sem código novo). O `full` deixa o jogo mais lento: serve só para contagens, não para FPS.
