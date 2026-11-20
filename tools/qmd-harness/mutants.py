@@ -27,6 +27,25 @@ MUTATIONS = {
                            "            auto& state = states[request.address];\n            if (states.size() > max_states) return \"QMD history limit\";"),
     # A signal on a completed state is dropped instead of accumulating in deferred.
     "deferred-dropped": ("{ state.deferred += delta; continue; }", "{ state.deferred = 0; continue; }"),
+    # C3-E2: ExtractInlineQmdReleases (the front's reading of an inline QMD's releases; docs/draw-path-plan.md 32.20).
+    "extract-version-ignored": ("    if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) {\n        return out;",
+                                "    if (false) {\n        return out;"),
+    "extract-queue-ignored": ("    if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) {\n        return out;",
+                              "    if ((qmd[18] & 0xff) != 0x30) {\n        return out;"),
+    "extract-deps-ignored": ("    if (((qmd[4] >> 14) & 0xffff) != 0 || (qmd[16] & 1)) {", "    if ((qmd[16] & 1)) {"),
+    "extract-chain-ignored": ("    if (((qmd[4] >> 14) & 0xffff) != 0 || (qmd[16] & 1)) {", "    if (((qmd[4] >> 14) & 0xffff) != 0) {"),
+    "extract-format-ignored": ("        if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {\n            return out;",
+                               "        if (false) {\n            return out;"),
+    "extract-reserved-bits-ignored": ("if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {\n            return out;",
+                                      "if ((flags >> 30) != 1 || (add && (flags & (7U << 20)))) {\n            return out;"),
+    "extract-width-ignored": ("if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {\n            return out;",
+                              "if ((flags & (0x3bU << 24)) || (add && (flags & (7U << 20)))) {\n            return out;"),
+    "extract-add-type-ignored": ("if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {\n            return out;",
+                                 "if ((flags & (0x3bU << 24)) || (flags >> 30) != 1) {\n            return out;"),
+    "extract-disabled-slot-taken": ("        if (!(flags & (1U << 23))) {\n            continue;", "        if (false) {\n            continue;"),
+    "extract-add-flag-dropped": ("qmd[base + 2], add};", "qmd[base + 2], false};"),
+    "extract-high-address-dropped": ("(NativeQmdScheduler::Address{flags & 0xff} << 32) | qmd[base], qmd[base + 2]", "qmd[base], qmd[base + 2]"),
+    "extract-not-eligible": ("    out.eligible = true;", "    out.eligible = false;"),
 }
 
 if __name__ == "__main__":

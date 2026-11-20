@@ -3,7 +3,9 @@
 #pragma once
 #include <cstdlib>
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
@@ -138,4 +140,45 @@ private:
     std::size_t max_states;
     std::unordered_map<Address, State> states;
 };
+
+/// docs/draw-path-plan.md 32.20 item 2 (C3-E2): the releases of an inline QMD (method 0x107), from its 64 words alone,
+/// by the rule NativeQmdScheduler::Signal applies when it runs the QMD, so the split's front can note them without
+/// reading guest memory (the words are the front's own registers). `eligible` only for a QMD Signal would run at once
+/// and release with no dependency or chain in the way: version 3.0, no queue bit, no dependencies, no dependent QMD, and
+/// every enabled release of a format Signal accepts. The slots are the enabled releases in the order Signal runs them.
+struct InlineQmdRelease {
+    NativeQmdScheduler::Address destination{}; ///< the GPU address the release writes
+    NativeQmdScheduler::Word payload{};
+    bool is_add{}; ///< a reduction (add) of `payload` into the word, not a store
+};
+struct InlineQmdReleases {
+    std::array<InlineQmdRelease, 3> slots{};
+    std::size_t count{};
+    bool eligible{};
+};
+[[nodiscard]] inline InlineQmdReleases ExtractInlineQmdReleases(
+    std::span<const NativeQmdScheduler::Word, 64> qmd) noexcept {
+    using Word = NativeQmdScheduler::Word;
+    InlineQmdReleases out;
+    if ((qmd[18] & 0xff) != 0x30 || (qmd[4] & 0x100)) {
+        return out;
+    }
+    if (((qmd[4] >> 14) & 0xffff) != 0 || (qmd[16] & 1)) {
+        return out;
+    }
+    for (const Word base : NativeQmdScheduler::ReleaseWords) {
+        const Word flags = qmd[base + 1];
+        if (!(flags & (1U << 23))) {
+            continue;
+        }
+        const bool add = (flags & (1U << 26)) != 0;
+        if ((flags & (0x3bU << 24)) || (flags >> 30) != 1 || (add && (flags & (7U << 20)))) {
+            return out; // Signal would refuse the format after dispatching: nothing is noted
+        }
+        out.slots[out.count++] = {(NativeQmdScheduler::Address{flags & 0xff} << 32) | qmd[base], qmd[base + 2], add};
+    }
+    out.eligible = true;
+    return out;
+}
+
 } // namespace Tegra

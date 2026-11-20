@@ -197,6 +197,14 @@ public:
             release_notes->NoteRelease(device_address, payload, bytes, write_position, translation);
         }
     }
+    /// C3-E2: a QMD reduction (add) of `delta` into the word at `device_address` was just sent (see
+    /// ReleaseNotes::NoteAdd). Reads what the back published at the word now. Front only.
+    void NoteReleaseAdd(u64 device_address, u32 delta, Tegra::Engines::AcquireAnswer::Translation translation) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteAdd(device_address, delta, write_position, translation, ConsumedNow(),
+                                   Tegra::Engines::AcquireAnswer::SessionPublishedWords().At(device_address));
+        }
+    }
     /// C-3 relaxed: an acquire was met by a release still queued at `position`: what the front reads after the acquire
     /// (the next command list entry, WaitListCut) waits for the back to run the work sent before that release, as the
     /// drain it replaces did (the reference's NoteSync(release)). The cut epoch and the MD snapshots do not move: the

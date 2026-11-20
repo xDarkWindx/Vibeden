@@ -275,6 +275,29 @@ private:
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
     void FrontModeChanged(bool context_changed);
     void LeaveFront();
+    /// C3-E2 (docs/draw-path-plan.md 32.20 item 2): the front's notes of an inline QMD's releases. `Prepare` runs before
+    /// the 0x107 write is sent (it queues the bound device targets for the back, ahead of it) and `Commit` right after:
+    /// the releases are noted at the position after the entry. Nothing happens without the notes, or for a QMD the
+    /// scheduler would not run and release at once.
+    struct InlineQmdTargets {
+        std::array<u64, 3> gpu_address{}; ///< the release's GPU address, as the scheduler names it
+        std::array<u64, 3> device{};      ///< the device address the front translated it to
+        u32 count{};
+    };
+    struct InlineQmdPlan {
+        InlineQmdTargets targets;
+        std::array<u32, 3> payload{};
+        std::array<bool, 3> is_add{};
+        u64 space{};
+        u64 generation{};
+        bool active{};
+    };
+    [[nodiscard]] InlineQmdPlan FrontPrepareInlineQmd(VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontCommitInlineQmd(VideoCommon::GpuSplit& split, const InlineQmdPlan& plan);
+    /// The targets the front bound for the 0x107 write the back runs next (set by a deferred call, taken by
+    /// ProcessNativeMethod at 0x107), and the ones in force while that QMD's releases run. Back thread only.
+    InlineQmdTargets next_inline_qmd_targets{};
+    InlineQmdTargets inline_release_targets{};
     std::unique_ptr<FrontState> front;
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
 

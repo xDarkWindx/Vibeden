@@ -395,7 +395,13 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
 // semaphore acquire. "noted" is the default on the dev since draw-path-plan.md 30.7 (round 71204fc); "drain" (the exact one, selectable) drains the back before reading the word, as before; "noted" (relaxed,
 // declared; the Lichii's rule, xLichx build-341 9c9a1dfa) answers a gequal or equal acquire without the drain from the
 // last release the front sent to the word (an equal acquire only by that; C3-E1, draw-path-plan 32.22, since the guest CPU
-// resets equality semaphores and the published table does not see it), or a gequal one from the word the back published, and lets a busy poll of a suspended acquire drain at
+// resets equality semaphores and the published table does not see it), or a gequal one from the word the back published,
+// and notes the releases of an inline compute QMD (C3-E2): a store as Known, an add (reduction) as KnownAdd, the sum on
+// the word the back published. DECLARED ASSUMPTION of KnownAdd, as of the published table: the word's value does not
+// drop between that publication and the add (a release the front did not note, from a non-inline QMD, or the guest CPU,
+// that zeroes the word first breaks the sum; verify counts it as unlanded or decreased). An equal acquire never uses it.
+// A noted release whose QMD then fails or is deferred (native_execution_failed, the scheduler's history limit) resumes an
+// acquire without the word landing: verify counts it as unlanded. And lets a busy poll of a suspended acquire drain at
 // most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
 // indices (drain 0, noted 1, verify 2). Read once by the Puller and the split. No alias.
 inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{

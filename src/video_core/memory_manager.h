@@ -81,6 +81,11 @@ public:
     template <typename T>
     void Write(GPUVAddr addr, T data);
 
+    /// docs/draw-path-plan.md 32.20 item 2 (C3-E2): adds `delta` to the u32 at the device address and returns the new value
+    /// (a QMD reduction the split's front bound to the device word it noted, so no second GPU translation can name
+    /// another page). Back thread, where the GPU's writes happen. The caller's render-thread guard note is its own.
+    u32 AddU32AtDevice(DAddr device_addr, u32 delta);
+
     [[nodiscard]] u8* GetPointer(GPUVAddr addr);
 
     /// Whether [addr, addr + size) overlaps the native syncpoint shim, whose words Read<u32> returns

@@ -693,3 +693,147 @@ TEST_CASE("AcquireAnswer equal: verify compares by equality; the poll counters s
     CHECK(line.find("(waits without a drain 2/s, valve drains 2/s, idle-turn drains 1/s; of them the equal acquires: "
                     "waits 1/s, valve drains 2/s, idle-turn drains 0/s)") != std::string::npos);
 }
+
+// C3-E2 (draw-path-plan 32.20 item 2): a QMD reduction (add) noted by the front.
+TEST_CASE("AcquireAnswer add notes: an add on a published word, chained on a queued note, drains when it cannot be told",
+          "[acquire-answer]") {
+    const A::PublishedWords::Seen seen{true, 10, 50, A::Producer::Qmd};
+    const A::PublishedWords::Seen none{};
+    {
+        // Nothing queued, a published base: KnownAdd of base + delta at the add's position.
+        A::ReleaseNotes notes;
+        notes.NoteAdd(0x1000, 3, 100, T, 0, seen);
+        const A::Queued q = notes.At(0x1000, 99);
+        CHECK(q.kind == A::QueuedKind::KnownAdd);
+        CHECK(q.payload == 13);
+        CHECK(q.position == 100);
+        CHECK(q.translation.generation == T.generation);
+        // An add chained on it: the sum grows, the kind stays, the position moves to the newest add.
+        notes.NoteAdd(0x1000, 4, 120, T, 99, seen);
+        const A::Queued chained = notes.At(0x1000, 99);
+        CHECK(chained.kind == A::QueuedKind::KnownAdd);
+        CHECK(chained.payload == 17);
+        CHECK(chained.position == 120);
+    }
+    {
+        // A store queued first: the add is exact on it (the kind stays Known: an equal acquire may use it).
+        A::ReleaseNotes notes;
+        notes.NoteRelease(0x1000, 5, 4, 100, T);
+        notes.NoteAdd(0x1000, 2, 110, T, 0, seen);
+        const A::Queued q = notes.At(0x1000, 0);
+        CHECK(q.kind == A::QueuedKind::Known);
+        CHECK(q.payload == 7);
+        CHECK(q.position == 110);
+    }
+    {
+        // The base ran already (the note's position is at or below consumed): the published value is the base again.
+        A::ReleaseNotes notes;
+        notes.NoteRelease(0x1000, 5, 4, 100, T);
+        notes.NoteAdd(0x1000, 2, 150, T, 100, seen);
+        const A::Queued q = notes.At(0x1000, 100);
+        CHECK(q.kind == A::QueuedKind::KnownAdd);
+        CHECK(q.payload == 12);
+    }
+    const auto unknown = [&](A::ReleaseNotes& notes, std::uint64_t address, std::uint64_t consumed) {
+        const A::Queued q = notes.At(address, consumed);
+        CHECK(q.kind == A::QueuedKind::Unknown);
+    };
+    {   // Nothing published and nothing queued: Unknown, so the acquire drains rather than read a stale word.
+        A::ReleaseNotes notes;
+        notes.NoteAdd(0x1000, 1, 100, T, 0, none);
+        unknown(notes, 0x1000, 0);
+    }
+    {   // An unknown note queued: it stays unknown.
+        A::ReleaseNotes notes;
+        notes.Note(0x1000, 0, false, 100, T);
+        notes.NoteAdd(0x1000, 1, 110, T, 0, seen);
+        unknown(notes, 0x1000, 0);
+    }
+    {   // A note from another translation: the add does not join it.
+        A::ReleaseNotes notes;
+        notes.NoteRelease(0x1000, 5, 4, 100, T);
+        notes.NoteAdd(0x1000, 1, 110, {T.space, T.generation + 2}, 0, seen);
+        unknown(notes, 0x1000, 0);
+        A::ReleaseNotes other_space;
+        other_space.NoteRelease(0x1000, 5, 4, 100, T);
+        other_space.NoteAdd(0x1000, 1, 110, {T.space + 1, T.generation}, 0, seen);
+        unknown(other_space, 0x1000, 0);
+    }
+    {   // Another word's queued note in the slot (a collision): ours is Unknown, never the other word's value.
+        A::ReleaseNotes notes;
+        const std::uint64_t other = 0x1000 + (std::uint64_t{1} << (A::ReleaseNotes::SlotBits + 2));
+        // Find a word in the same slot as 0x1000 by search, so the test does not depend on the fold.
+        std::uint64_t collider = 0;
+        for (std::uint64_t word = 0x2000; word < 0x2000 + (std::uint64_t{1} << 20); word += 4) {
+            A::ReleaseNotes probe;
+            probe.Note(0x1000, 1, true, 10, T);
+            probe.Note(word, 2, true, 11, T);
+            if (probe.At(0x1000, 0).kind == A::QueuedKind::Evicted) {
+                collider = word;
+                break;
+            }
+        }
+        (void)other;
+        REQUIRE(collider != 0);
+        notes.Note(collider, 2, true, 100, T);
+        notes.NoteAdd(0x1000, 1, 110, T, 0, seen);
+        unknown(notes, 0x1000, 0);
+    }
+    {   // u32 overflow of the sum: of a base, and of a chained note.
+        A::ReleaseNotes notes;
+        notes.NoteAdd(0x1000, 5, 100, T, 0, {true, 0xfffffffeU, 50, A::Producer::Qmd});
+        unknown(notes, 0x1000, 0);
+        A::ReleaseNotes chained;
+        chained.NoteAdd(0x1000, 1, 100, T, 0, {true, 0xfffffffeU, 50, A::Producer::Qmd});
+        CHECK(chained.At(0x1000, 0).payload == 0xffffffffU); // exactly the maximum: still fine
+        chained.NoteAdd(0x1000, 1, 110, T, 0, seen);
+        unknown(chained, 0x1000, 0);
+    }
+    {   // An unaligned address writes part of two words: both unknown.
+        A::ReleaseNotes notes;
+        notes.NoteAdd(0x1002, 1, 100, T, 0, seen);
+        unknown(notes, 0x1000, 0);
+        unknown(notes, 0x1004, 0);
+    }
+}
+
+TEST_CASE("AcquireAnswer add notes: the decision by a KnownAdd note answers gequal and drains an equal acquire",
+          "[acquire-answer]") {
+    A::Inputs in = Ready(12);
+    in.queued = Q(A::QueuedKind::KnownAdd, 13, 100);
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::MetByQueued);
+        CHECK(d.release_position == 100);
+        CHECK(d.producer == A::Producer::QmdAdd);
+        CHECK(d.value == 13);
+        CHECK(A::PassesWithoutDrain(A::Mode::Noted, d));
+    }
+    in.value = 13;
+    CHECK(A::Decide(in).answer == A::Answer::MetByQueued);
+    in.value = 14; // falls short: the sum will not meet it
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::NotMet);
+        CHECK(d.producer == A::Producer::QmdAdd);
+        CHECK(A::OnPoll(d, false, false).step == A::PollStep::Wait);
+    }
+    // Equal: the sum rests on a published base the CPU may have reset, so it drains, even for an exact match.
+    in.op = A::OpAcquireEqual;
+    in.value = 13;
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::Drain);
+        CHECK(d.reason == A::Reason::QueuedUnknown);
+    }
+    // The translation checks apply to it as to a store.
+    in = Ready(12);
+    in.queued = {A::QueuedKind::KnownAdd, 13, 100, {T.space, T.generation + 2}};
+    CHECK(A::Decide(in).reason == A::Reason::MappingMoved);
+    in.queued = {A::QueuedKind::KnownAdd, 13, 100, {T.space + 1, T.generation}};
+    CHECK(A::Decide(in).reason == A::Reason::OtherSpace);
+    // Verify: a noted add that did not land is unlanded; one that did is not a disagreement.
+    const A::Decision met{A::Answer::MetByQueued, A::Reason::None, 100, A::Producer::QmdAdd, 13};
+    CHECK(A::Compare(met, true, 13) == A::Disagreement::None);
+    CHECK(A::Compare(met, false, 9) == A::Disagreement::Unlanded);
+}

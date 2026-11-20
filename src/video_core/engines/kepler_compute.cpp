@@ -7,6 +7,8 @@
 #include <atomic>
 #include <bitset>
 #include <cstdlib>
+#include <unordered_set>
+#include <utility>
 #include "common/assert.h"
 #include "common/logging.h"
 #include "shader_recompiler/exception.h"
@@ -16,7 +18,10 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_written_pages.h"
 #include "video_core/memory_manager.h"
+#include "video_core/native_qmd.h"
+#include "video_core/render_pages.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/textures/decoders.h"
 #ifdef ARCHITECTURE_x86_64
@@ -36,6 +41,10 @@ struct KeplerCompute::FrontState {
     bool compute_uploaded{};
     u32 bind_pointer{};
     MacroEngine* macro{}; ///< Without a native context: the one macro engine
+    /// C3-E2: the QMD addresses that got a PCAS increment or decrement (action 12 or 7) the scheduler keeps as deferred
+    /// dependencies of a QMD not loaded yet. An inline QMD written there inherits them, so its releases are not noted;
+    /// the inline QMD that loads it takes them over, which erases the entry (the front sees this engine's writes only).
+    std::unordered_set<GPUVAddr> deferred_dep_addresses;
 };
 
 KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
@@ -122,6 +131,8 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
     }
     native_registers[method] = argument;
     if (method == 0x107) {
+        // C3-E2: the targets the front bound for this write (never kept past it, whatever it does).
+        const InlineQmdTargets bound_targets = std::exchange(next_inline_qmd_targets, InlineQmdTargets{});
         const GPUVAddr address = ((GPUVAddr{native_registers[0xc6]} << 32) |
             native_registers[0xc7]) << 8;
         const u32 control = native_registers[0xa7];
@@ -135,7 +146,9 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         if ((control & (1U << 24)) || !(native_registers[0xcc] & (1U << 12))) {
             const u32 previous = native_registers[0xad];
             native_registers[0xad] = static_cast<u32>(address >> 8);
+            inline_release_targets = bound_targets;
             ProcessNativeMethod(system, 0xb0, 3, true);
+            inline_release_targets = {};
             native_registers[0xad] = previous;
         }
         return true;
@@ -168,10 +181,25 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             [&](u64 address, u32 payload, u32 flags) {
                 if (!memory_manager.IsFullyMappedRange(address, sizeof(payload))) return false;
                 namespace AA = Tegra::Engines::AcquireAnswer;
+                // C3-E2 / C3-B2: a release the front noted is bound to the device word it translated, so a remap
+                // before the back runs it cannot send it to another page than the word a note names.
+                AA::ReleaseTarget target{};
+                for (u32 slot = 0; slot < inline_release_targets.count; ++slot) {
+                    if (inline_release_targets.gpu_address[slot] == address) {
+                        target = {inline_release_targets.device[slot], true};
+                        break;
+                    }
+                }
                 if (flags & (1U << 26)) {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmdAdd);
                     const AA::PublishScope publish{AA::Producer::QmdAdd}; // docs/draw-path-plan.md 27, the QMD feed
-                    rasterizer->SignalFenceCoalesced([this, address, payload] {
+                    rasterizer->SignalFenceCoalesced([this, address, payload, target] {
+                        if (target.bound) {
+                            VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
+                            const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);
+                            AA::PublishLanded(target.device, bound_value);
+                            return;
+                        }
                         // The generation around both translations (the write's and ours): the word published is the
                         // word written, or nothing is published (a remap in between).
                         const u64 generation = memory_manager.CommandMapGeneration();
@@ -188,8 +216,16 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 } else {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmd);
                     const AA::PublishScope publish{AA::Producer::Qmd};
-                    rasterizer->Query(address, VideoCommon::QueryType::Payload,
-                        VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
+                    AA::Publish(
+                        target,
+                        [&](u64 device) {
+                            return rasterizer->QueryAtDevice(device, VideoCommon::QueryType::Payload,
+                                                             VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
+                        },
+                        [&] {
+                            rasterizer->Query(address, VideoCommon::QueryType::Payload,
+                                              VideoCommon::QueryPropertiesFlags::IsAFence, payload, 0);
+                        });
                 }
                 return true;
             }, [&](const auto& descriptor) { return DispatchNativeCompute(descriptor); });
@@ -418,6 +454,12 @@ void KeplerCompute::FrontApply(FrontState& fs, u32 method, u32 argument) {
         fs.compute_uploaded = true;
     }
     fs.registers[method] = argument;
+    if ((method == 0xb0 && ((argument & 15) == 12 || (argument & 15) == 7)) ||
+        (method == 0xaf && (argument & 2) && (argument & 15) == 7)) {
+        // C3-E2: a PCAS dependency count change (ProcessNativeMethod runs 0xaf with bit 1 and 0xb0 alike); for a QMD not
+        // loaded it is kept as a deferred dependency.
+        fs.deferred_dep_addresses.insert(GPUVAddr{fs.registers[0xad]} << 8);
+    }
     switch (method) {
     case 0x45:
         FrontMacroEngine(fs).ClearCode(argument);
@@ -480,6 +522,12 @@ void KeplerCompute::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit&
         return;
     }
     FrontApply(fs, method, argument);
+    if (method == 0x107) {
+        const InlineQmdPlan plan = FrontPrepareInlineQmd(split, fs);
+        split.Method(this, method, argument, is_last_call, segment);
+        FrontCommitInlineQmd(split, plan);
+        return;
+    }
     split.Method(this, method, argument, is_last_call, segment);
 }
 
@@ -493,12 +541,102 @@ void KeplerCompute::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuS
         }
         return;
     }
+    if (method == 0x107 && split.ReleaseNotes() != nullptr) {
+        // C3-E2: each word may launch an inline QMD whose releases the front notes, one entry per word.
+        for (u32 i = 0; i < amount; ++i) {
+            FrontCallMethod(system, split, method, base_start[i], methods_pending - i <= 1, segment);
+        }
+        return;
+    }
     if (method < fs.registers.size()) {
         for (u32 i = 0; i < amount; ++i) {
             FrontApply(fs, method, base_start[i]);
         }
     }
     split.MultiMethod(this, method, base_start, amount, methods_pending, segment);
+}
+
+KeplerCompute::InlineQmdPlan KeplerCompute::FrontPrepareInlineQmd(VideoCommon::GpuSplit& split, FrontState& fs) {
+    InlineQmdPlan plan;
+    if (split.ReleaseNotes() == nullptr) {
+        return plan;
+    }
+    // The condition the back launches the QMD by (ProcessNativeMethod, method 0x107): otherwise nothing is released.
+    if (!((fs.registers[0xa7] & (1U << 24)) || !(fs.registers[0xcc] & (1U << 12)))) {
+        return plan;
+    }
+    // The back signals the address as a 32-bit page number shifted by 8: a higher one is not the one the registers say.
+    if (fs.registers[0xc6] != 0) {
+        return plan;
+    }
+    const GPUVAddr qmd_address = GPUVAddr{fs.registers[0xc7]} << 8;
+    const std::span<const u32, 64> words{fs.registers.data() + 0xc8, 64};
+    // The 64 words are this engine's own registers: no guest memory is read (C3-B1).
+    const auto releases = ExtractInlineQmdReleases(words);
+    if (!releases.eligible) {
+        // A dependent QMD chained from here may decrement the dependencies of another word the front cannot follow: an
+        // inline QMD written at that address later is not noted.
+        if ((words[16] & 1) != 0) {
+            fs.deferred_dep_addresses.insert(GPUVAddr{words[15]} << 8);
+        }
+        return plan;
+    }
+    auto& memory = memory_manager;
+    const u64 before = memory.CommandMapGeneration();
+    // The scheduler reads the whole 256-byte descriptor from memory; the back refuses an unmapped one before it loads it
+    // or releases anything.
+    if (!memory.IsFullyMappedRange(qmd_address, 256)) {
+        return plan;
+    }
+    // Dependencies deferred by PCAS the scheduler adds to this QMD's own when it loads it (action 3): the back takes them
+    // over now, so the entry is gone after this write; this one's releases wait for them, so they are not noted.
+    const bool inherits_deferred = fs.deferred_dep_addresses.erase(qmd_address) != 0;
+    if (releases.count == 0 || inherits_deferred) {
+        return plan;
+    }
+    InlineQmdPlan found;
+    for (std::size_t i = 0; i < releases.count; ++i) {
+        const auto& slot = releases.slots[i];
+        const auto device = (slot.destination & 3) == 0 ? memory.GpuToCpuAddress(slot.destination) : std::nullopt;
+        // An unaligned word, one that does not translate, the syncpoint shim (read from the syncpoint manager) or one the
+        // buffer cache may hold newer: no note for this QMD; an acquire there drains as before.
+        if (!device || memory.OverlapsSyncpointShim(slot.destination, sizeof(u32)) ||
+            VideoCommon::SessionGpuWrittenPages().Test(*device)) {
+            return plan;
+        }
+        found.targets.gpu_address[i] = slot.destination;
+        found.targets.device[i] = *device;
+        found.payload[i] = slot.payload;
+        found.is_add[i] = slot.is_add;
+    }
+    found.targets.count = static_cast<u32>(releases.count);
+    // C3-B3: the generation again after the lookups; a change in progress or since `before` drops the whole QMD.
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const u64 after = memory.CommandMapGeneration();
+    if (!VideoCommon::MapGeneration::Stable(before) || after != before) {
+        return plan;
+    }
+    found.space = memory.GetID();
+    found.generation = before;
+    found.active = true;
+    // The back binds the releases to these device words when it runs the write; sent right before it, in order.
+    const InlineQmdTargets targets = found.targets;
+    split.DeferClassified([this, targets] { next_inline_qmd_targets = targets; });
+    return found;
+}
+
+void KeplerCompute::FrontCommitInlineQmd(VideoCommon::GpuSplit& split, const InlineQmdPlan& plan) {
+    if (!plan.active) {
+        return;
+    }
+    const AcquireAnswer::Translation translation{plan.space, plan.generation};
+    for (u32 i = 0; i < plan.targets.count; ++i) {
+        if (plan.is_add[i]) {
+            split.NoteReleaseAdd(plan.targets.device[i], plan.payload[i], translation);
+        } else {
+            split.NoteRelease(plan.targets.device[i], plan.payload[i], sizeof(u32), translation);
+        }
+    }
 }
 
 void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
@@ -519,6 +657,12 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
             return false;
         }
         FrontApply(fs, address, value);
+        if (address == 0x107) {
+            const InlineQmdPlan plan = FrontPrepareInlineQmd(split, fs);
+            split.MacroWrite(this, address, value);
+            FrontCommitInlineQmd(split, plan);
+            return true;
+        }
         split.MacroWrite(this, address, value);
         return true;
     };

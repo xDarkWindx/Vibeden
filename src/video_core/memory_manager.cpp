@@ -372,6 +372,12 @@ void MemoryManager::Write(GPUVAddr addr, T data) {
     ASSERT(false);
 }
 
+u32 MemoryManager::AddU32AtDevice(DAddr device_addr, u32 delta) {
+    const u32 value = memory.Read<u32>(device_addr) + delta;
+    memory.Write<u32>(device_addr, value);
+    return value;
+}
+
 template std::optional<u8> MemoryManager::TryRead<u8>(GPUVAddr addr) const;
 template std::optional<u16> MemoryManager::TryRead<u16>(GPUVAddr addr) const;
 template std::optional<u32> MemoryManager::TryRead<u32>(GPUVAddr addr) const;

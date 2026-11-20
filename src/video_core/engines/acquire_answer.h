@@ -50,6 +50,8 @@ inline constexpr std::uint64_t ValveNanoseconds = 1'000'000;
 enum class QueuedKind : std::uint8_t {
     None,    ///< nothing noted to the word is still queued: memory would decide, so the acquire drains
     Known,   ///< the last write noted to the word is queued and writes `payload`
+    KnownAdd, ///< the last write noted is a QMD reduction (add): the word will hold `payload`, a value summed on what the
+              ///< back had published (C3-E2: right only while the word's value does not drop, as PublishedWords)
     Unknown, ///< the last write noted to the word is queued and writes a value the front cannot tell
     Evicted, ///< the word's slot holds another word's queued note: a queued write to ours may hide under it
 };
@@ -86,80 +88,6 @@ void Publish(const ReleaseTarget& target, AtDevice&& at_device, AtGpu&& at_gpu) 
     }
     at_gpu();
 }
-
-/// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
-/// allocation, one cell per slot). Front thread only: written when a release is sent, read when an acquire is decided.
-/// Why an evicted note is never missed: notes come in the order of their positions, which only grow, and a note
-/// replaces its slot's cell; so every note a cell ever held has a position at or below the cell's. If the cell's
-/// position is at or below `consumed`, every note it replaced ran too; if it is above and of another word, ours may be
-/// queued: Evicted. A stale (lower) `consumed` only turns None into Known, Unknown or Evicted, never the reverse.
-class ReleaseNotes {
-public:
-    static constexpr std::size_t SlotBits = 12;
-    static constexpr std::size_t Slots = std::size_t{1} << SlotBits;
-
-    /// A write of `payload` to the word at `device_address`, sent at `position` (the ring position after its entry).
-    /// `known` false: a value the front cannot tell. An unaligned address writes part of two words, neither of which
-    /// then holds a value the front names: both are noted unknown.
-    /// `translation`: where `device_address` came from.
-    void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position,
-              Translation translation) {
-        if ((device_address & 3) != 0) {
-            const std::uint64_t word = device_address & ~std::uint64_t{3};
-            NoteWord(word, 0, false, position, translation);
-            NoteWord(word + 4, 0, false, position, translation);
-            return;
-        }
-        NoteWord(device_address, payload, known, position, translation);
-    }
-    /// A puller semaphore release of `bytes` bytes (4: the payload alone; 16: the payload as 64 bits, then a timestamp
-    /// the front cannot tell; query_cache.h FinishCounterReport and the early payload write).
-    void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position,
-                     Translation translation) {
-        Note(device_address, payload, true, position, translation);
-        if (bytes > 4) {
-            Note(device_address + 4, 0, true, position, translation);
-            for (std::uint64_t offset = 8; offset < bytes; offset += 4) {
-                Note(device_address + offset, 0, false, position, translation);
-            }
-        }
-    }
-    /// What the notes say about the aligned word at `device_address`, the back having run everything below `consumed`.
-    [[nodiscard]] Queued At(std::uint64_t device_address, std::uint64_t consumed) const {
-        const std::uint64_t key = device_address >> 2;
-        const Cell& cell = cells[Slot(key)];
-        if (cell.kind == QueuedKind::None || cell.position <= consumed) {
-            return {};
-        }
-        if (cell.key != key) {
-            return {QueuedKind::Evicted, 0, cell.position, {}};
-        }
-        return {cell.kind, cell.payload, cell.position, cell.translation};
-    }
-    /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
-    void Reset() {
-        cells.fill(Cell{});
-    }
-
-private:
-    struct Cell {
-        std::uint64_t key{};
-        std::uint64_t position{};
-        Translation translation{};
-        std::uint32_t payload{};
-        QueuedKind kind{QueuedKind::None}; ///< None (empty), Known or Unknown
-    };
-    [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
-        // Semaphores are packed in a few pages: the low bits spread them; the fold keeps far words from aliasing.
-        return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
-    }
-    void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position,
-                  Translation translation) {
-        const std::uint64_t key = address >> 2;
-        cells[Slot(key)] = {key, position, translation, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
-    }
-    std::array<Cell, Slots> cells{};
-};
 
 /// Who published a semaphore word (the back's producers), for the statistics and the published table.
 enum class Producer : std::uint8_t { Puller, Qmd, QmdAdd, Report3D, Dma, Other, Count };
@@ -240,6 +168,110 @@ private:
     };
     [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
         return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
+    }
+    std::array<Cell, Slots> cells{};
+};
+
+/// The releases the front sent, by 4-byte device word: the last one of each word, in a direct-mapped table (no
+/// allocation, one cell per slot). Front thread only: written when a release is sent, read when an acquire is decided.
+/// Why an evicted note is never missed: notes come in the order of their positions, which only grow, and a note
+/// replaces its slot's cell; so every note a cell ever held has a position at or below the cell's. If the cell's
+/// position is at or below `consumed`, every note it replaced ran too; if it is above and of another word, ours may be
+/// queued: Evicted. A stale (lower) `consumed` only turns None into Known, Unknown or Evicted, never the reverse.
+class ReleaseNotes {
+public:
+    static constexpr std::size_t SlotBits = 12;
+    static constexpr std::size_t Slots = std::size_t{1} << SlotBits;
+
+    /// A write of `payload` to the word at `device_address`, sent at `position` (the ring position after its entry).
+    /// `known` false: a value the front cannot tell. An unaligned address writes part of two words, neither of which
+    /// then holds a value the front names: both are noted unknown.
+    /// `translation`: where `device_address` came from.
+    void Note(std::uint64_t device_address, std::uint32_t payload, bool known, std::uint64_t position,
+              Translation translation) {
+        if ((device_address & 3) != 0) {
+            const std::uint64_t word = device_address & ~std::uint64_t{3};
+            NoteWord(word, 0, false, position, translation);
+            NoteWord(word + 4, 0, false, position, translation);
+            return;
+        }
+        NoteWord(device_address, payload, known, position, translation);
+    }
+    /// A puller semaphore release of `bytes` bytes (4: the payload alone; 16: the payload as 64 bits, then a timestamp
+    /// the front cannot tell; query_cache.h FinishCounterReport and the early payload write).
+    void NoteRelease(std::uint64_t device_address, std::uint32_t payload, std::uint64_t bytes, std::uint64_t position,
+                     Translation translation) {
+        Note(device_address, payload, true, position, translation);
+        if (bytes > 4) {
+            Note(device_address + 4, 0, true, position, translation);
+            for (std::uint64_t offset = 8; offset < bytes; offset += 4) {
+                Note(device_address + offset, 0, false, position, translation);
+            }
+        }
+    }
+    /// A QMD reduction of `delta` into the word at `device_address` was sent at `position` (C3-E2). `consumed` and
+    /// `published` (what the back published at the word, PublishedWords::At) are read by the caller now.
+    ///  - A queued Known or KnownAdd note of this word, from this translation, takes the delta (the kind stays: a store
+    ///    plus an add is exact; an add on an add is as exact as its base), unless the sum overflows u32.
+    ///  - Nothing queued at the word and a published value: KnownAdd of published + delta (the monotone assumption of
+    ///    PublishedWords: no write the front cannot see lowered the word since).
+    ///  - Anything else (unaligned, a colliding note, an unknown one, an overflow, nothing published): Unknown, so an
+    ///    acquire drains and reads the word rather than a stale published value.
+    void NoteAdd(std::uint64_t device_address, std::uint32_t delta, std::uint64_t position, Translation translation,
+                 std::uint64_t consumed, const PublishedWords::Seen& published) {
+        constexpr std::uint32_t Max = 0xffffffffU;
+        if ((device_address & 3) == 0) {
+            const std::uint64_t key = device_address >> 2;
+            Cell& cell = cells[Slot(key)];
+            const bool queued = cell.kind != QueuedKind::None && cell.position > consumed;
+            if (queued) {
+                if (cell.key == key && cell.translation.space == translation.space &&
+                    cell.translation.generation == translation.generation &&
+                    (cell.kind == QueuedKind::Known || cell.kind == QueuedKind::KnownAdd) && cell.payload <= Max - delta) {
+                    cell.payload += delta;
+                    cell.position = position;
+                    return;
+                }
+            } else if (published.found && published.value <= Max - delta) {
+                cell = {key, position, translation, published.value + delta, QueuedKind::KnownAdd};
+                return;
+            }
+        }
+        Note(device_address, 0, false, position, translation);
+    }
+    /// What the notes say about the aligned word at `device_address`, the back having run everything below `consumed`.
+    [[nodiscard]] Queued At(std::uint64_t device_address, std::uint64_t consumed) const {
+        const std::uint64_t key = device_address >> 2;
+        const Cell& cell = cells[Slot(key)];
+        if (cell.kind == QueuedKind::None || cell.position <= consumed) {
+            return {};
+        }
+        if (cell.key != key) {
+            return {QueuedKind::Evicted, 0, cell.position, {}};
+        }
+        return {cell.kind, cell.payload, cell.position, cell.translation};
+    }
+    /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
+    void Reset() {
+        cells.fill(Cell{});
+    }
+
+private:
+    struct Cell {
+        std::uint64_t key{};
+        std::uint64_t position{};
+        Translation translation{};
+        std::uint32_t payload{};
+        QueuedKind kind{QueuedKind::None}; ///< None (empty), Known, KnownAdd or Unknown
+    };
+    [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
+        // Semaphores are packed in a few pages: the low bits spread them; the fold keeps far words from aliasing.
+        return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
+    }
+    void NoteWord(std::uint64_t address, std::uint32_t payload, bool known, std::uint64_t position,
+                  Translation translation) {
+        const std::uint64_t key = address >> 2;
+        cells[Slot(key)] = {key, position, translation, payload, known ? QueuedKind::Known : QueuedKind::Unknown};
     }
     std::array<Cell, Slots> cells{};
 };
@@ -405,7 +437,8 @@ struct Decision {
         in.translation_after != in.translation.generation) {
         return drain(Reason::MappingMoved);
     }
-    if (in.queued.kind == QueuedKind::Known || in.queued.kind == QueuedKind::Unknown) {
+    if (in.queued.kind == QueuedKind::Known || in.queued.kind == QueuedKind::KnownAdd ||
+        in.queued.kind == QueuedKind::Unknown) {
         // C3-B2: the back translates the release's GPU address again when it runs it. The note names this word only if
         // the page table did not change since the note (the acquire's own translation is stable, C3-B3 above); with
         // another address space the two generations cannot be compared.
@@ -423,6 +456,16 @@ struct Decision {
         }
         // The word will hold the payload, which does not meet it; waiting without a drain never passes it early.
         return {Answer::NotMet, Reason::None, 0, Producer::Puller, in.queued.payload};
+    case QueuedKind::KnownAdd:
+        // C3-E2: a sum on a published base holds only for a value that does not drop: an equal acquire (a CPU reset
+        // is what it waits for) drains.
+        if (in.op != OpAcquireGequal) {
+            return drain(Reason::QueuedUnknown);
+        }
+        if (in.queued.payload >= in.value) {
+            return {Answer::MetByQueued, Reason::None, in.queued.position, Producer::QmdAdd, in.queued.payload};
+        }
+        return {Answer::NotMet, Reason::None, 0, Producer::QmdAdd, in.queued.payload};
     case QueuedKind::Unknown:
         return drain(Reason::QueuedUnknown);
     case QueuedKind::Evicted:
