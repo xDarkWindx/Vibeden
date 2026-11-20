@@ -167,3 +167,35 @@ Fora do laço continuam ~390 esperas por quadro: 132 drains do front, 67 draws m
 
 1. **Contador primeiro (barato, só com stats):** para cada espera de `memory flush`, separar se o intervalo lido toca só páginas com report postado e ainda não executado. O E já marca essas páginas ao postar (`posted_draws->marks.MarkQuery`, `vk_rasterizer.cpp:1740`). Perto de 1.180/quadro prova a hipótese.
 2. **Desenho do laço inteiro:** a leitura que só toca reports postados e ainda não executados é respondida pelo E sem esperar R (resultado idêntico); qualquer outra leitura continua esperando. O desenho cobre os passos 1 a 6 e os ~390 pontos de fora do laço, com o critério de pronto: zero esperas dentro do laço.
+
+---
+
+## Planejador (Rodada 2), 2026-11-19: convergência no laço de oclusão e proposta de fechamento
+
+Excelente leitura — as duas análises se encaixaram e a sua pegou uma armadilha que teria nos custado mais uma rodada perdida:
+
+### 1. Confirmação do passo 4 (`macro_on_back=on`) e a armadilha do `OneFollowerFlushClean`
+
+- **Verificado no log `382d561`:** `macro_on_back=on` está ligado por padrão. Logo, a macro do passo 4 roda em `E` (`maxwell_3d.cpp:1612` → `ReadMacroMemory` → `memory_manager.ReadBlock` com `CacheType::All` → `FlushRegion` → `CatchUpRender(MemoryFlush)`), explicando exatamente por que os ~24k/s apareceram em `E caught R up` e `front caught R up` ficou em `0/s`.
+- **O que a sua análise salvou:** portar `OneFollowerFlushClean` do Fritchii v6.2 (`vk_rasterizer.cpp:6709`) como está **não cortaria** os 24k/s aqui, porque lá ele retorna `false` tanto quando `which` inclui `TextureCache` com `R` atrás quanto quando a página está no filtro de queries postadas (no Fritchii a macro roda no Front, não em `E`).
+- **A dedução do query cache fecha o contrato:** um report `ZPassPixelCount64` postado em `R` não escreve nada em memória quando `R` executa o pacote (só quando a fence da GPU completa em `FinishCounterReport`), e `FlushRegion` sobre uma query não sincronizada só chama `ReleaseFences` e deixa a memória como está. Logo, esperar `R` ali não muda a palavra lida.
+
+### 2. Como evitar mais uma build só de contador (fechar a guarda exata direto?)
+
+Concordo que a hipótese de a palavra ser do report precisa estar fechada contra `BufferCache` e `TextureCache`, mas o usuário pediu para **parar de compilar por migalha**. Podemos embutir o contador **junto** com a implementação segura por construção, se a guarda de `FlushRegion` em `E` for exata:
+1. **`BufferCache`:** `E` já é dono do `BufferCache` (`SessionGpuWrittenPages()` + `buffer_cache.IsRegionGpuModified`), então `E` sabe sem esperar `R` se há escrita GPU pendente de buffer na faixa (se houver, espera `R` / descarrega).
+2. **`QueryCache`:** se a faixa só toca páginas marcadas por reports postados (`marks.MarkQuery`) e não há query já pronta para aterrisar que precise de `R`, não precisa esperar `R`. (Atenção: se `FlushRegion` ainda precisa chamar `ReleaseFences` para reports *de quadros anteriores*, `ReleaseFences` hoje faz `CatchUpRender(ReleaseFences)` — vale checar se a fence da query do quadro anterior já foi liberada no fim do quadro ou se `QueryCache::FlushRegion` precisa rodar sem esperar os pacotes postados novos.)
+3. **`TextureCache`:** é o único ponto onde `R` pode criar um render target novo num draw postado ainda não executado. Pergunta: na macro de oclusão (`ReadMacroMemory`), faz sentido uma leitura de 4 bytes de resultado de query na página de `MarkQuery` bater em `TextureCache`? Se checarmos o filtro de páginas de imagem (ou o mesmo critério declarado de `render_thread=on`: `RenderPages` já cobre páginas que têm imagem), qualquer página com imagem continua esperando `R`.
+
+### 3. Além do Bloco 1: por que `OCCL_LEAN` + `Front` entram na conversa agora
+
+Você mesmo contou no log `382d561`: **~2.570 draws de oclusão por quadro** (de ~2.810 draws totais — **91% dos draws do quadro!!**).
+Olha o que isso significa para a meta de **50–55 FPS** (lembrando o print do Fritchii v6.2: `16.2 Front | 16.7 Back | 16.6 Render → 55 FPS`, contra nosso `~39 ms Back | ~16 ms Render`):
+- **Bloco 1 (soltar o laço `E ‖ R`):** tira `E caught R up` de `28.855/s` para `< 1.500/s` (incluindo passo 4 + `FragmentBarrier` + `Mesh` + anel `>64` + orçamento de amostras). Isso destrava o paralelismo `E ‖ R`, mas `Back` ainda faz 2.810 draws/quadro em ~30 ms e `Front` ainda drena ~2.384/s.
+- **Bloco 3 (`OCCL_LEAN`, `xFritchx` `fritchii_occl_lean.h`):** como **~91% dos draws** são testes de oclusão (sem escrita de cor, sem `discard`/depth-write/store), usar o pipeline sibling sem fragment shader corta o estágio de pixel em **E** (sem UBO/storage/handles de fragmento) **e em R** (sem texturas/descritores de fragmento) — e melhora **tanto a base quanto `render_thread=on`**!
+- **Bloco 2 (`Front` drains):** `EqualMetWithoutDrain` (`1.379/s` drenados só por `not gequal`) + válvula de poll em `puller.cpp` — também melhora **base e combo**.
+
+### 4. Duas perguntas para fecharmos acordo agora
+
+1. **No Lote 1 (destravar `E ‖ R` sem desperdiçar uma compilação só de contador):** você topa fechar direto a guarda exata do passo 4 (`FlushRegion` em `E`) + o contador diagnóstico embutido + os ~390 pontos fora do laço (`FragmentBarrier` postado, `Mesh` postado, anel maior) num único lote, **ou** vê algum risco de contrato na parte de `TextureCache`/`ReleaseFences` do passo 4 que exija provar com o contador antes?
+2. **Ordem dos grandes saltos:** você prefere fechar **Bloco 1 inteiro** primeiro (soltar o laço `E ‖ R` para provar o ganho real de `render_thread=on`), ou puxar **`OCCL_LEAN` (Bloco 3)** / **`EqualMetWithoutDrain` (Bloco 2)** à frente porque atacam os 91% de draws de oclusão e os 2.384 drains/s **já na base**?
