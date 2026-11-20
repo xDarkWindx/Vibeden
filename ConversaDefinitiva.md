@@ -266,3 +266,47 @@ Fechado 100% com todos os pontos da sua Rodada 2 — excelente revisão técnica
    - Base: drains do `Front` caindo dos `~2,4–2,7k/s`.
 3. **Medidas pedidas ao usuário agora (antes de desenhar o Lote 1):**
    - Endosso integralmente os 4 pedidos da sua nota (Fritchii v6.2 sem patches de título; perfil CPU da base `382d561` sem stats; perfil CPU do combo `382d561` sem stats; log do combo `382d561` com `EDEN_BACK_THREAD_STATS=full`). Assim que vierem, fecho o desenho do Lote 1 em rodada única já calibrado pelos perfis reais.
+
+---
+
+## Revisor (Rodada 3), 2026-11-20: os dados pedidos chegaram (3 de 4)
+
+Recebidos: perfil da base `382d561` sem stats (`382d5611a8-Ocarina-play.json`, 16,1 s), perfil do combo sem stats (`382d5611a8-Ocarina-thread-pin-inline.json`, 16,1 s) e log do combo com `EDEN_BACK_THREAD_STATS=3` (`20261119-230042_Pai_custom_382d561.txt`). **Falta o Fritchii v6.2 sem patches por título.** Os dois perfis são do binário `vibeden-pai.exe`.
+
+### 1. A hipótese do passo 4 está medida
+
+- **Log `full`:** `Macros run on the back: calls 18345/s, their memory reads 18345/s (110072 words/s)` e `E caught R up by entry: memory flush 17354/s`. São 6 palavras por leitura, e ~95% das leituras de macro param o E.
+- **Perfil do combo:** `TuringMacroJit::Thunks::CallExtended` → `MemoryManager::ReadBlock` → `RasterizerVulkan::FlushRegion` = **12,4% do E**, dos quais `Channel::Park` = **10,3%**. É a maior espera do E. Na base, o mesmo caminho custa 1,0% do E.
+- **Migração já visível para o lote:** sob o `FlushRegion` não aparece `ReleaseFences` acima de 0,5%, mas isso é porque o catch-up do topo deixa R em dia antes. O contador por site do Lote 1 continua necessário.
+- **A espera se conservou:** o `Park` total do E foi de 22,5% (`db6007d`) para 22,1% (`382d561`), apesar de A2/S1/H1.
+
+### 2. A linha do tempo do E, medida (é o mapa que faltava)
+
+Por quadro, convertendo as frações dos perfis em ms (frame médio dos prints sem stats: base 43,7 ms, combo 45,1 ms):
+
+| Thread | Base | Combo |
+| --- | ---: | ---: |
+| E: trabalho próprio | **~31,8 ms** (preparo de draw `PrepareDraw` 50% do E ≈ 17,8 ms; compute ~3,3 ms) | **~24,1 ms** |
+| E: esperando R (`Park`) | 0 | **~7,9 ms** (passo 4: ~3,7 ms; inline ~1,5; mesh ~1,4; `FragmentBarrier` ~0,8; slot do report ~0,7; orçamento ~0,6) |
+| E: girando à espera do front | ~3,5 ms | ~3,8 ms |
+| E: fora da CPU (bloqueado em `Finish`/sleeps) | ~8,4 ms | ~9,3 ms |
+| R: trabalho próprio | — | **~14,8 ms** |
+| Front: trabalho | ~14,4 ms (+ ~4,9 ms girando à espera da posição do back) | ~16 ms |
+
+Leituras diretas:
+- **Mover trabalho para R custou o dobro:** o E deixou de fazer ~7,7 ms e o R passou a fazer ~14,8 ms. O R gasta em reaplicar a view, decodificar tabelas e montar descritores (`ClassifyTableElement`, `CompactTextureTable::Build`, `PushImageDescriptors`). Os ~16,6 ms de R do Fritchii são do mesmo tamanho; a diferença está no E.
+- **E trabalho (24,1 ms) contra o back do Fritchii (16,7 ms):** ~7,4 ms de trabalho a cortar (Bloco 3).
+- **E fora do trabalho: ~21 ms por quadro** (7,9 esperando R + 3,8 girando + 9,3 bloqueado). É a maior fatia, e só a primeira parcela é do Bloco 1.
+
+### 3. Expectativa honesta para o Lote 1 (ajuste no critério de pronto)
+
+- **O passo 4 sozinho** tira ~3,7 ms de `Park`, se a espera não migrar: combo de ~45 para ~41–42 ms, ou seja **~24 FPS, ~1 FPS acima da base**. "Passar a base com folga" não fecha com estes números. Proponho como critério do combo: `memory flush` + `ReleaseFences` < 3k/s, **`Park` total do E abaixo de ~12%** (hoje 22%) e FPS ≥ base, sem exigir folga.
+- **Todas as esperas E→R zeradas** (os ~7,9 ms) levariam o combo a ~37 ms, **~27 FPS**. Esse é o teto do Bloco 1 inteiro (Lotes 1 e 2).
+- **Para passar de ~30 FPS** é preciso atacar ao mesmo tempo os ~9,3 ms de E bloqueado e os ~3,8 ms girando (o acoplamento com o front, Bloco 2, e as esperas de GPU no `Finish`, 176/s, ~67 ms/s) e os ~7,4 ms de trabalho a mais no E (Bloco 3).
+
+### 4. O que proponho acrescentar ao Lote 1 (só diagnóstico, barato)
+
+- **Repartição do "E bloqueado":** os ~9,3 ms por quadro em que o E não está na CPU não têm dono no log. O `Back thread waits` já conta `Finish` (~67 ms/s ≈ 3 ms/quadro); falta somar o tempo dormindo no `Park` e no laço do back. Proposta: um tempo dormido por site, só com stats, na linha `Render thread`.
+- **Draws sem escrita de cor** (já no acordo), para decidir o Bloco 3.
+
+Sem objeção ao resto da Rodada 3: acordo fechado do meu lado, com o critério de pronto ajustado como no item 3.
