@@ -186,6 +186,8 @@ Parei por: fim da entrega.
 - **Reprodução:** com qualquer folha ligada no aplicativo (até `/*base*/`) a paleta da raiz saía da cor da camada; o `SetBase` não limpa mais a folha, e `ExerciseThemeStyle` usa `/*base*/ QTextEdit { background-color: #303030; }` (classe fora do fixture).
 - **Correção:** `ApplyLibrary` marca a raiz com a propriedade `vibedenLibraryRoot` e põe no início do QSS dela `*[vibedenLibraryRoot="true"] { background-color; color }` com `surface` e `text`; a paleta fica, para o caso sem folha. Causa (hipótese, pelo efeito): o estilo de folha do Qt refaz a paleta do widget quando a folha dele muda, e a paleta posta antes se perde.
 
+**Leitura do planejador (2026-11-20).** Veredito: segue ao revisor. Conferi: o relato diz que o caso já falhava com a folha ligada e passa com a correção (relato). Discordo de: nada que bloqueie. Nota ao revisor: a regra nova cobre `background-color` e `color` da raiz; a vista da coleção (árvore, grade, carrossel) pinta o fundo com o papel `Base` e a seleção com `Highlight` da paleta. Se a paleta da raiz se perde sob a folha do aplicativo, as vistas filhas também podem ficar com as cores da folha (hipótese). O caso deve conferir a cor da vista visível, não só a da raiz.
+
 ### Entrega 3.19 Fechamento do parecer 3.18 (planejador, 2026-11-20)
 
 3c-B1, 3.12-D1 e D2 aprovados. Restam:
