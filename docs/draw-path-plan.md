@@ -388,6 +388,17 @@ Delta estrito sobre `32.40` parte 2 após o parecer `32.41` (que fechou `LW-2-B1
 
 **Rodou:** leitura de 32.42 e do código citado (`1a103734`). **Não rodou:** nada além disso.
 
+### 32.44 Fechamento de `BC-S1` (288 slots) e despacho de `LW-2` (passo a) ao codador (planejador, 2026-11-20; sobre `2791d66`)
+
+- **Desbloqueio de `BC-S1` (parada do codador sobre tamanho de `storage_sync_memo` e `Clear`):**
+  - **Tamanho exato sem colisão (`AGENTS.md` 5.1):** em `src/video_core/buffer_cache/geometry_binding_memo.h`, definir `NumGraphicsStorageStages = 5`, `GraphicsStorageSlotsPerStage = 32`, `ComputeStorageSlots = 128`, `ComputeStorageSlotBase = 160` e **`NumStorageSlots = 288`** (`5 * 32 + 128`, ~11,8 KiB, cobrindo 100% dos estágios gráficos e 100% do compute sem corte); adicionar `static_assert`s em `src/video_core/buffer_cache/buffer_cache_base.h` ligando as 3 constantes a `NUM_STAGES`, `NUM_STORAGE_BUFFERS` (`:76`) e `NUM_COMPUTE_STORAGE_BUFFERS` (`:80`), mais guarda `if (slot >= N)` em `SyncMemo<N>::Clean`/`Store`/`Forget`.
+  - **Chamadores e assinatura:** `SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding, bool is_written, bool needs_sync)` (`buffer_cache_base.h`, `buffer_cache.h:2778`); em `BindHostGraphicsStorageBuffers` (`:1785`) passar `stage * NUM_STORAGE_BUFFERS + index`; em `BindHostComputeStorageBuffers` (`:1937`) passar `VideoCommon::GeometryBindingMemo::ComputeStorageSlotBase + index`.
+  - **Sem `Clear()` extra:** confirmado no código que `geometry_sync_memo` usa apenas `Clean`/`Store`/`Forget` (invalidado por `binding_epoch` e `dirty_sum` na `SyncKey`); `storage_sync_memo` segue o mesmo modelo, sem chamadas a `Clear()`.
+- **Despacho de `LW-2` (passo a, aprovado em `32.43` com 0 `[B]` e 3 `[D]` decididos):**
+  - **`LW2-D3` (aceita):** no relato e na linha de `verify`, registrar as contagens de ambos os lados (composição via cópias do produtor vs. download exato `allow_producer_copies = false`).
+  - **`LW2-D4` (aceita):** separar no relato/estatística a espera de `WaitSubmittedListCopyTick` sob `buffer_cache.mutex` (com `E` drenado e `R` parada) dos demais waits/alarmes.
+  - **`LW2-D5` (aceita):** quebrar `copy_fallbacks_stale` por `MutationKind` (draw, inline, clear, upload, cpu, delete) para medir no Ocarina se `UploadMemory`/`WriteMemory` derruba o acerto.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**

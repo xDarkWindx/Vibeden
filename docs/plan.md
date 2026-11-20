@@ -11,9 +11,9 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | Parecer `32.39` incorporado; **Lote 3 corrigido em `32.40` parte 1 (`BC-U1-R` só reversão `off` + `PD2-E5-G1` `GuardStreamWrite` 381k/s + `PD2-E5-I2` só `OnCachedWrites` + `BC-S1` storage sync memo com `Forget`)** na caixa do codador; delta de **`LW-2`** (`32.42`, fecha `LW2-B1`/`LW2-B2`) na caixa do revisor | codador / revisor → usuário | `draw-path-plan.md` 32.39–32.42; `inbox/coder.md`; `inbox/reviewer.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `7e0e5d8e`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`), diff `46b9b80d..af5076fb`, diff do **Lote 2** (`32.34`) e 4 itens do **Lote 3** (`32.39`/`32.41`); próxima revisão: delta de **`LW-2`** (`32.42`, `inbox/reviewer.md`) e diff do Lote 3 | revisor → codador | `draw-path-plan.md` 32.39–32.42; `inbox/reviewer.md` |
-| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; parecer `32.41` fechou `LW-2-B1` 1–4 e abriu `LW2-B1`/`LW2-B2`; **delta `32.42` (ponto único `NoteListPageBufferMutation` + saída (a) mantendo `split.Drain()` e trocando só `DownloadMemory`+`Finish`)** na caixa do revisor | revisor → codador → usuário | `draw-path-plan.md` 32.41–32.42; `inbox/reviewer.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (PD-2, afinidade, relógio JIT e políticas)** | `BC-U1-R` (`8bc18b2`), `PD2-E5-G1` (`e066978`) e `PD2-E5-I2` (`2791d66`) entregues; **`BC-S1` corrigido (`288` slots, sem `Clear()`, `32.44`) + `LW-2` passo (a) (aprovado em `32.43`)** na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.40–32.44; `inbox/coder.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `48ad1f1`: lote anterior, **Lote A**, **`T1/A1/A2/S1/H1`**, diff do **Lote 1** (`32.25`), diff `46b9b80d..af5076fb`, diff do **Lote 2** (`32.34`), desenho do **Lote 3** (`32.39`/`32.41`) e desenho de **`LW-2` passo (a)** (`32.43`); próxima revisão: diff do Lote 3 + `LW-2` | codador → revisor | `draw-path-plan.md` 32.40–32.44; `inbox/coder.md` |
+| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2`)** | Padrão `cut` + `gpu_list_reads=auto` (LW-1c) entregues; **desenho de `LW-2` passo (a) aprovado em `32.43` (`48ad1f1`, 0 `[B]`, `LW2-D3..D5` aceitas em `32.44`)** e despachado na caixa do codador | codador → revisor → usuário | `draw-path-plan.md` 32.42–32.44; `inbox/coder.md` |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `382d561`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
@@ -28,9 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **Lote 3 corrigido (`32.40` parte 1):** `BC-U1-R` (só reversão `off`), `PD2-E5-G1`, `PD2-E5-I2` (só `OnCachedWrites`), `BC-S1` (4 commits) | `inbox/coder.md`; `draw-path-plan.md` 32.40 |
-| Revisor | **Delta do desenho próprio de `LW-2`** (`32.42`: fecha `LW2-B1` e `LW2-B2`, incorpora `LW2-D1` e `LW2-D2`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.41–32.42 |
-| Usuário (Windows) | spans do `E` lado a lado nos logs `112520` vs `112720` (sem build); 1 rebuild após o Lote 3 | `windows-pending.md`; `draw-path-plan.md` 32.37 |
+| Codador | **`BC-S1` (288 slots, sem `Clear()`, `32.44`) + `LW-2` passo (a) (`32.42`–`32.44`, aprovado em `32.43`)** | `inbox/coder.md`; `draw-path-plan.md` 32.40–32.44 |
+| Usuário (Windows) | spans do `E` lado a lado nos logs `112520` vs `112720` (sem build); 1 rebuild após Lote 3 + `LW-2` | `windows-pending.md`; `draw-path-plan.md` 32.44 |
 
 Sem pedido nem dono: `backlog.md`.
 

@@ -1,33 +1,27 @@
 # Pedido em aberto ao codador
 
 ```text
-De: planejador · Para: codador · Item: Lote 3 corrigido após 32.39 (`BC-U1-R`, `PD2-E5-G1`, `PD2-E5-I2`, `BC-S1`) · Classe: contrato (aprovado em 32.37 e 32.39, fechado em 32.40 parte 1) · Base: `origin/dev` (commit deste pedido) · Doc: `docs/draw-path-plan.md` 32.37, 32.39 e 32.40 parte 1
+De: planejador · Para: codador · Item: Fechamento do Lote 3 (`BC-S1`, corrigido em `32.44`) + `LW-2` passo (a) (aprovado em `32.43`, deixas decididas em `32.44`) · Classe: contrato · Base: `origin/dev` (`2791d66`, commit deste pedido) · Doc: `docs/draw-path-plan.md` 32.40, 32.42, 32.43 e 32.44
 Leia:
-- `docs/draw-path-plan.md` 32.37, 32.39 e 32.40 parte 1 (especificação fechada dos 4 commits, na ordem abaixo; `LW-2` saiu deste lote e foi para revisão própria).
-- `src/core/policy.h`, `src/core/policy_registry.h`, `src/core/policy.cpp`, `tools/policy-harness/mutants.py`, `docs/env-switches.md`.
-- `src/video_core/render_pages.h`, `src/tests/video_core/render_pages.cpp`, `tools/frame-stats-harness/render-pages-mutants.py`.
-- `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/video_core/gpu.cpp`.
+- `docs/draw-path-plan.md` 32.40 parte 1 item 4, 32.42, 32.43 e 32.44 (`BC-U1-R`, `PD2-E5-G1` e `PD2-E5-I2` já entregues em `8bc18b2`, `e066978`, `2791d66`).
 - `src/video_core/buffer_cache/geometry_binding_memo.h`, `src/video_core/buffer_cache/buffer_cache_base.h`, `src/video_core/buffer_cache/buffer_cache.h`, `src/tests/video_core/geometry_binding_memo.cpp`, `tools/frame-stats-harness/geometry-binding-memo-mutants.py`.
-Faça (4 commits independentes, compiláveis, um efeito cada, nesta ordem exata):
-1. `BC-U1-R` (`draw-path-plan.md` 32.40 parte 1 item 1; fecha `BC-U1-R-B1`):
-   - Reverter **apenas** o padrão de `uniform_stream_reuse` para `off` (`default_mode = 0`) em `src/core/policy_registry.h`, `src/core/policy.cpp`, `tools/policy-harness/mutants.py` e `docs/env-switches.md`.
-   - **Não tocar** `buffer_cache.h` nem `uniform_stream_reuse.h` neste commit (um efeito só: a volta do padrão para `off`).
-2. `PD2-E5-G1` (`draw-path-plan.md` 32.40 parte 1 item 2):
-   - Em `src/video_core/render_pages.h`, adicionar o helper puro `NeedShaderPageCheck(bool all_quiet, bool has_pending_removals) noexcept` (retorna `!all_quiet || has_pending_removals`).
-   - Em `RasterizerVulkan::GuardStreamWrite` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:1456-1508`), adicionar o fast-path para escrita contida em 1 página de 4 KiB (`(address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE`): uma única tradução `memory.GpuToCpuAddress(address)`, `posted.marks.AnyPostedUse(*device_address, size)`, e só consultar `pipeline_cache.AnyEntryOnPages` quando `NeedShaderPageCheck(quiet_pages != nullptr && quiet_pages->AllQuiet(*device_address, size), pipeline_cache.HasPendingRemovals())` for `true` (aplicar a mesma guarda `NeedShaderPageCheck` no loop multi-página); se `RP::GuardStable(generation_before, memory.CommandMapGeneration())` e `!hit`, chamar `posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1)` reutilizando `*device_address`.
-3. `PD2-E5-I2` (`draw-path-plan.md` 32.40 parte 1 item 3; fecha `I2-B1`):
-   - Remover `CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate)` da entrada de `RasterizerVulkan::InvalidateGPUCache()` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:3279`).
-   - Em `RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes)` (`vk_rasterizer.cpp:3111-3112`), se `writes.empty()` retornar de imediato, e caso contrário chamar `CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate)` no lugar de `CatchUpRenderUnlessGuarded()`.
-   - **Não tocar** `OnCacheInvalidation` (`:3215`) nem `OnCachedWrite` (`:3239`).
-4. `BC-S1` (`draw-path-plan.md` 32.40 parte 1 item 4; fecha `BC-S1-D1`):
-   - Em `src/video_core/buffer_cache/geometry_binding_memo.h`, parametrizar `SyncMemo<std::size_t N = NumSlots>` e definir `inline constexpr std::size_t NumStorageSlots = 6 * 16;` (96 slots: 5 estágios gráficos + 1 compute × 16).
-   - Em `BufferCache<P>` (`buffer_cache_base.h`, `buffer_cache.h`), adicionar `GeometryBindingMemo::SyncMemo<GeometryBindingMemo::NumStorageSlots> storage_sync_memo;`, limpo nos mesmos sítios de `geometry_sync_memo` (`BindChannel`, `Clear`).
-   - Em `BufferCache<P>::SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding, bool is_written, bool needs_sync)` (`buffer_cache.h:2778`, recebendo `storage_slot = stage * 16 + index`, com `stage = 5` no compute): manter `PlanNativeStorageUse`, `buffer.MarkUsage`, `MarkWrittenBuffer` e `NoteGpuReach` sempre ativos; quando `use.sync_rest_size != 0`, rodar ambos os `SynchronizeBuffer` e chamar **`storage_sync_memo.Forget(storage_slot)`** (`BC-S1-D1`); quando `use.sync_rest_size == 0`, passar `SynchronizeBuffer(buffer, binding.device_addr, use.sync_now)` pelo `storage_sync_memo` no slot `storage_slot` sob `geometry_memo_mode != Mode::Off && !Settings::IsGPULevelHigh()`, com suporte completo a `Mode::Verify`.
+- Para `LW-2`: `src/video_core/renderer_vulkan/vk_rasterizer.cpp`, `src/video_core/renderer_vulkan/vk_buffer_cache.h`, `src/video_core/renderer_vulkan/vk_buffer_cache.cpp`, `src/video_core/dma_pusher.cpp`, `src/video_core/back_thread_stats.h`, `src/tests/video_core/gpu_written_list.cpp`, `tools/gpu-written-lists-harness/`.
+Faça (commits independentes, compiláveis, um efeito cada, nesta ordem):
+1. `BC-S1` (fecha o Lote 3; `draw-path-plan.md` 32.40 parte 1 item 4 + correção `32.44`):
+   - Em `src/video_core/buffer_cache/geometry_binding_memo.h`, parametrizar `SyncMemo<std::size_t N = NumSlots>` com guarda `if (slot >= N)` em `Clean`/`Store`/`Forget`, e definir `NumGraphicsStorageStages = 5`, `GraphicsStorageSlotsPerStage = 32`, `ComputeStorageSlots = 128`, `ComputeStorageSlotBase = 160` e **`NumStorageSlots = 288`**.
+   - Em `src/video_core/buffer_cache/buffer_cache_base.h`, adicionar `static_assert`s ligando essas 3 constantes a `NUM_STAGES`, `NUM_STORAGE_BUFFERS` (`:76`) e `NUM_COMPUTE_STORAGE_BUFFERS` (`:80`), e adicionar o membro `GeometryBindingMemo::SyncMemo<GeometryBindingMemo::NumStorageSlots> storage_sync_memo;` (sem `Clear()` extra — mesmo modelo de `geometry_sync_memo`, invalidado por `binding_epoch` e `dirty_sum`).
+   - Atualizar a assinatura de `SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding, bool is_written, bool needs_sync)` (`buffer_cache_base.h`, `buffer_cache.h:2778`) e os dois chamadores: `BindHostGraphicsStorageBuffers` (`:1785`) com `stage * NUM_STORAGE_BUFFERS + index`, e `BindHostComputeStorageBuffers` (`:1937`) com `VideoCommon::GeometryBindingMemo::ComputeStorageSlotBase + index`.
+   - Dentro de `SynchronizeAndMarkStorageBinding`: manter `PlanNativeStorageUse`, `buffer.MarkUsage`, `MarkWrittenBuffer` e `NoteGpuReach` sempre ativos; quando `use.sync_rest_size != 0`, rodar ambos os `SynchronizeBuffer` e chamar `storage_sync_memo.Forget(storage_slot)`; quando `use.sync_rest_size == 0`, passar `SynchronizeBuffer(buffer, binding.device_addr, use.sync_now)` pelo `storage_sync_memo` no slot `storage_slot` sob `geometry_memo_mode != Mode::Off && !Settings::IsGPULevelHigh()`, com suporte completo a `Mode::Verify`.
+2. `LW-2` passo (a) (aprovado em `32.43`, especificações em `32.40` parte 2 + delta `32.42` + deixas `32.44` — pode dividir em 2 commits: núcleo puro + harness/mutantes, depois integração em `BufferCache`/Vulkan/`DmaPusher`/`BackStats`):
+   - Núcleo puro sem Vulkan `src/video_core/buffer_cache/list_page_copies.h` (tabela `page_addr → Entry`, `pending_pages`, `retired`, `NoteMutation`, `RecordCopy`, `CanUseCopy`, `CollectRetireable`) + testes no `gpu-written-lists-harness` com **1 teste por caminho de mutação (`LW2-B1`)**, cobertura parcial/2 buffers, `InvalidateStaging` não-coerente, guarda `tick >= CurrentTick()` e aposentadoria só quando `IsFree(old_tick)`, mais mutantes com 0 sobreviventes.
+   - Ponto único `NoteListPageBufferMutation` em `BufferCache<P>` (`if constexpr (USE_MEMORY_MAPS && !IS_OPENGL)`) cobrindo todos os escritores de `32.42` (`MarkWrittenBuffer`, `DMACopy` sobre todo o destino, `DMAClear`, `InlineMemoryImplementation`, `UploadMemory`, `DiscardWrite`, `WriteMemory`/`NoteCpuWriteApplied`, `DeleteBuffer`/`Clear`); `RecordListedPageCopies()` em `DispatchCompute` e `AccelerateDMA::BufferCopy` com `scheduler.Flush()` **fora** de `buffer_cache.mutex` (`PD2-E4-B2`).
+   - Manter `split.Drain()` em `dma_pusher.cpp:510` (`LW2-B2` saída a); em `SnapshotGpuWrittenLists` / `ReadGpuWrittenList` trocar só `DownloadMemory` + `Finish()` por `list_page_copies` + `WaitSubmittedListCopyTick` (`MasterSemaphore::Wait`, guarda `tick < CurrentTick()`) + `InvalidateStaging`, lendo `staging.mapped_span` sem mexer em `gpu_modified_ranges`; `gpu_list_reads=verify` passando `allow_producer_copies = false` no ramo de referência (`LW2-D3`).
+   - Contadores em `BackStats::shared.gpu_lists` (`LW2-D1`, `LW2-D4`, `LW2-D5`): `copy_flushes`, `copy_pages`, `copy_hits`, `copy_fallbacks_new`, `copy_fallbacks_incomplete`, `copy_fallbacks_stale` quebrado por `MutationKind`, e `copy_wait_ticks`.
 Verifique:
-- `policy-harness` e `frame-stats-harness` (-O2 e sanitizers), com testes novos que falham sem a correção (mutação temporária desfeita e relatada).
-- Mutantes dos scripts cobrindo o código tocado (`policy-harness/mutants.py`, `render-pages-mutants.py`, `geometry-binding-memo-mutants.py`).
-- `sh tools/msvc-check/run.sh origin/dev` (incluindo passo de macros Qt `-Dslots= -Dsignals=public -Demit=`) com 0 findings.
+- `frame-stats-harness` e `gpu-written-lists-harness` (-O2 e sanitizers), com testes novos que falham sem a correção (mutação temporária desfeita e relatada).
+- Mutantes cobrindo o código tocado (`geometry-binding-memo-mutants.py` e mutantes de `gpu-written-lists-harness`).
+- `sh tools/msvc-check/run.sh 2791d66` (incluindo passo de macros Qt `-Dslots= -Dsignals=public -Demit=`) com 0 findings.
 - `python3 -I tools/docs-check/docs_check.py --check`, `--commits` e `python3 -I tools/code-index/code_index.py --check` com 0 problems, mais linha em `docs/history/validation-log.md`.
-Não toque: `src/yuzu/`, docs de UI, `texture_cache.h`, nem arquivos de `LW-2`.
-Pare se: encontrar qualquer conflito de contrato nos 4 itens acima.
+Não toque: `src/yuzu/`, docs de UI, `texture_cache.h`.
+Pare se: encontrar qualquer lacuna de contrato ou conflito com `PD2-E4-B2`/`CL-B4`.
 ```
