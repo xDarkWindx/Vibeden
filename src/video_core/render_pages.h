@@ -145,6 +145,13 @@ private:
     return before == after && MapGeneration::Stable(before);
 }
 
+/// PD2-E5-G1: whether E's stream-write guard must still ask the pipeline cache about the write's pages. A page whose
+/// quiet bit is set holds no shader entry (docs/draw-path-plan.md 20.1), unless an entry waits for its removal: the
+/// bits cannot see those. Without the quiet map (`all_quiet` false) the cache is asked, as before.
+[[nodiscard]] constexpr bool NeedShaderPageCheck(bool all_quiet, bool has_pending_removals) noexcept {
+    return !all_quiet || has_pending_removals;
+}
+
 /// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.
 inline std::atomic<Marks*> session{nullptr};
 /// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).

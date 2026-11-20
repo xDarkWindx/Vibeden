@@ -34,6 +34,8 @@ MUTATIONS = {
     "pools-same-twice": ("            if (kept[i] == params) {\n                return;", "            if (false && kept[i] == params) {\n                return;"),
     "guard-stable-ignores-move": ("    return before == after && MapGeneration::Stable(before);",
                                   "    return static_cast<void>(after), MapGeneration::Stable(before);"),
+    "g1-skip-ignores-pending": ("    return !all_quiet || has_pending_removals;", "    return !all_quiet || (has_pending_removals && !has_pending_removals);"),
+    "g1-skip-ignores-quiet": ("    return !all_quiet || has_pending_removals;", "    return has_pending_removals || (all_quiet && !all_quiet);"),
     "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
     # PD2-E5-B1: a posted counter report's pages.

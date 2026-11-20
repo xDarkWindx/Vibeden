@@ -1155,6 +1155,15 @@ TEST_CASE("render pages PD2-E4-B5: a remap between the pool refresh and the writ
     CHECK(marks.AnyPool(0xB000, 4));
 }
 
+TEST_CASE("render view PD2-E5-G1: the guard asks the pipeline cache unless the pages are quiet and nothing waits for removal",
+          "[render-view][render-pages-g1]") {
+    namespace P = VideoCommon::RenderPages;
+    CHECK_FALSE(P::NeedShaderPageCheck(true, false)); // the only case that skips the cache
+    CHECK(P::NeedShaderPageCheck(false, false));      // no quiet map or a page without its bit
+    CHECK(P::NeedShaderPageCheck(true, true));        // an entry waits for its removal: the bits cannot see it
+    CHECK(P::NeedShaderPageCheck(false, true));
+}
+
 TEST_CASE("render view PD2-E4-B2: a draw whose buffer side would wait for buffer writes is lent before E's half",
           "[render-view][render-lend-b2]") {
     // Accurate fences: FindBuffer waits for an existing buffer's write tick (SynchronizeBufferWrites) under the buffer

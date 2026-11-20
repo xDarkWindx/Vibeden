@@ -1464,6 +1464,49 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     // page already mapped) leaves the marks behind, so E catches R up before writing.
     const u64 generation_before = memory.CommandMapGeneration();
     posted.RefreshPools(memory);
+    // PD2-E5-G1: quiet pages hold no shader entry (draw-path-plan.md 20.1); with no entry waiting for removal the pipeline
+    // cache is not asked. The map is null with the policy off: the cache is asked, as before.
+    VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
+    const auto shader_hit = [&](DAddr device_address, u64 length) {
+        if (!RP::NeedShaderPageCheck(quiet_pages != nullptr && quiet_pages->AllQuiet(device_address, length),
+                                     pipeline_cache.HasPendingRemovals())) {
+            return false;
+        }
+        const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
+        return pipeline_cache.AnyEntryOnPages(range);
+    };
+    const auto note_run_ahead = [&] { RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed); };
+    const auto remap_retry = [&] {
+        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
+        NoteWaitInsideHalf();
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+    };
+    const auto catch_up = [&] {
+        // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
+        NoteWaitInsideHalf();
+        RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+    };
+    if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+        // Contained in one device page (the common stream write): one translation, reused for the stamp.
+        const auto device_address = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
+        // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
+        const bool hit = device_address &&
+                         (posted.marks.AnyPostedUse(*device_address, size) || shader_hit(*device_address, size));
+        if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
+            remap_retry();
+            return;
+        }
+        if (hit) {
+            catch_up();
+            return;
+        }
+        note_run_ahead();
+        if (device_address) {
+            posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1);
+        }
+        return;
+    }
     const GPUVAddr end = address + size;
     // The write's device ranges, page by page (an unmapped page is skipped: no cache holds it).
     const auto for_each_range = [&](auto&& visit) {
@@ -1479,27 +1522,17 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         return false;
     };
     const bool hit = for_each_range([&](DAddr device_address, u64 length) {
-                         // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
-                         if (posted.marks.AnyPostedUse(device_address, length)) {
-                             return true;
-                         }
-                         const std::array<std::pair<DAddr, std::size_t>, 1> range{{{device_address, length}}};
-                         return pipeline_cache.AnyEntryOnPages(range);
-                     });
+        return posted.marks.AnyPostedUse(device_address, length) || shader_hit(device_address, length);
+    });
     if (!RP::GuardStable(generation_before, memory.CommandMapGeneration())) [[unlikely]] {
-        VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
-        NoteWaitInsideHalf();
-        (void)render_thread->WaitPlayed(render_thread->Posted());
+        remap_retry();
         return;
     }
     if (hit) {
-        // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
-        NoteWaitInsideHalf();
-        RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
-        (void)render_thread->WaitPlayed(render_thread->Posted());
+        catch_up();
         return;
     }
-    RP::counters.run_ahead_writes.fetch_add(1, std::memory_order_relaxed);
+    note_run_ahead();
     const std::uint64_t first_after = render_thread->Posted() + 1;
     (void)for_each_range([&](DAddr device_address, u64 length) {
         posted.marks.StampWrite(device_address, length, first_after);
