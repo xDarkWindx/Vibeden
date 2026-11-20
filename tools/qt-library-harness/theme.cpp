@@ -1203,6 +1203,20 @@ void ExerciseControllerRouter() {
         router.Press(PadButton::Left, false);
         CHECK(inside->keys.size() == 1);
         dialog.setProperty("capturesController", false);
+        // 3c-B1: the input page marks itself, a child of the modal dialog, not the dialog.
+        auto* page = new QWidget(&dialog);
+        auto* mapping = new KeyLog(QStringLiteral("mapping"), page);
+        page->setProperty("capturesController", true);
+        mapping->show();
+        mapping->setFocus();
+        CHECK(router.Target() == mapping);
+        router.Press(PadButton::Right, true);
+        router.Press(PadButton::Right, false);
+        CHECK(mapping->keys.empty() && !router.Repeating());
+        page->setProperty("capturesController", false);
+        router.Press(PadButton::Right, true);
+        router.Press(PadButton::Right, false);
+        CHECK(mapping->keys.size() == 1);
     }
     probe.keys.clear();
     QTest::qWait(100); // let the dialog's deactivation settle before the window is activated again

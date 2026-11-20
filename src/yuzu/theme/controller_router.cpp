@@ -61,9 +61,18 @@ bool ControllerRouter::Blocked() const {
     if (env.game_owns_input && env.game_owns_input()) {
         return true;
     }
-    // A dialog that is waiting for a controller button to map owns the controller.
-    if (const auto* modal = QApplication::activeModalWidget();
-        modal != nullptr && modal->property("capturesController").toBool()) {
+    // A widget that is waiting for a controller button to map owns the controller. It may be a child
+    // of the modal dialog (the input page marks itself, not the dialog), so look from the widget that
+    // would get the key up to its top-level window, and at the modal dialog itself.
+    const auto captures = [](const QWidget* widget) {
+        for (; widget != nullptr; widget = widget->parentWidget()) {
+            if (widget->property("capturesController").toBool()) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (captures(Target())) {
         return true;
     }
     return false;
