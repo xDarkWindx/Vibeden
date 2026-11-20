@@ -1311,7 +1311,11 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
                 VideoCommon::RenderView::checks.catch_up_sites[static_cast<std::size_t>(site)], 1);
         }
         NoteWaitInsideHalf();
-        (void)render_thread->WaitPlayed(render_thread->Posted());
+        const std::uint64_t slept = render_thread->WaitPlayedSlept(render_thread->Posted());
+        if (slept != 0 && render_thread_on) { // PD2-E5-D1: the ticks the wait slept (the statistics clock only)
+            VideoCommon::RenderView::CheckCounters::Add(
+                VideoCommon::RenderView::checks.catch_up_sleep_ticks[static_cast<std::size_t>(site)], slept);
+        }
     }
     if (render_thread_on) {
         // PD2-E5-M1: R played every packet posted so far, so no posted draw has an unmarked target any more.
@@ -1557,7 +1561,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
         NoteWaitInsideHalf();
-        (void)render_thread->WaitPlayed(number - posted.slots.size());
+        if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
+            RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, slept); // PD2-E5-D1
+        }
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
@@ -1585,6 +1591,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     }
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
+        NoteOcclLeanCandidate(*pipeline); // PD2-E5-D1: a posted draw is counted here, by E
     }
     // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
     // queue's slice overflow is the one wait in it that is known in advance: R is caught up before the half instead
@@ -1731,7 +1738,9 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
         NoteWaitInsideHalf();
-        (void)render_thread->WaitPlayed(number - posted.slots.size());
+        if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
+            VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.slot_wait_sleep_ticks, slept);
+        }
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     slot.rasterizer = this;
@@ -2114,6 +2123,12 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         const u32 num_instances{instance_count};
         const DrawParams draw_params{MakeDrawParams(draw_state, num_instances, is_indexed)};
+        // PD2-E5-D1: counted by the thread that prepares the draw (a draw lent to R is not: R does not own the counters).
+        if (VideoCommon::BackStats::Enabled() && (!render_thread || !render_thread->OnRender())) [[unlikely]] {
+            if (const GraphicsPipeline* const current = pipeline_cache.CurrentGraphicsPipeline()) {
+                NoteOcclLeanCandidate(*current);
+            }
+        }
 
         scheduler.Record([draw_params](vk::CommandBuffer cmdbuf) {
             if (draw_params.is_indexed) {
@@ -2696,6 +2711,26 @@ void Vulkan::RasterizerVulkan::DisableGraphicsUniformBuffer(size_t stage, u32 in
 }
 
 void RasterizerVulkan::FlushAll() {}
+
+void RasterizerVulkan::NoteOcclLeanCandidate(const GraphicsPipeline& pipeline) {
+    // Statistics only (BackStats::Enabled() at the callers): whether the draw meets the OCCL_LEAN condition.
+    const auto& regs = maxwell3d->regs;
+    std::array<bool, 8> active{};
+    std::array<std::uint8_t, 8> masks{};
+    static_assert(Maxwell::NumRenderTargets == 8);
+    for (std::size_t i = 0; i < 8; ++i) {
+        active[i] = regs.rt[i].Address() != 0 && regs.rt[i].format != Tegra::RenderTargetFormat::NONE;
+        const auto& mask = regs.color_mask[i];
+        masks[i] = static_cast<std::uint8_t>(mask.R.Value() | (mask.G.Value() << 1) | (mask.B.Value() << 2) |
+                                             (mask.A.Value() << 3));
+    }
+    if (VideoCommon::RenderView::IsOcclLeanDraw(pipeline.IsFragmentOcclLeanEligible(),
+                                                regs.anti_alias_alpha_control.alpha_to_coverage != 0,
+                                                regs.alpha_test_enabled != 0, regs.color_mask_common != 0,
+                                                regs.rt_control.count, active, masks)) {
+        ++VideoCommon::BackStats::draw_thread.draw_end.occl_lean_candidates;
+    }
+}
 
 bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     namespace RV = VideoCommon::RenderView;

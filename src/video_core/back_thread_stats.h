@@ -152,6 +152,7 @@ struct DrawThread {
     bool back_loop{}; ///< BackLoop ran in this window
     u64 back_idle_episodes{}; ///< Times BackLoop found the ring empty
     u64 back_slept{};         ///< ... and went to sleep after spinning
+    u64 back_sleep_ticks{};   ///< PD2-E5-D1: ticks spent inside that sleep (the wait on the ring's wake word)
     u64 back_wake{};          ///< From the front's wake-up call to the back running again
     u64 back_wake_count{};
     // Descriptors of graphics draws.

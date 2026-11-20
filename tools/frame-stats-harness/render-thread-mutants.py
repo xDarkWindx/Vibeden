@@ -25,6 +25,14 @@ TEST = ROOT / "src/tests/video_core/render_thread.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    # PD2-E5-D1: E's sleep ticks.
+    "d1-sleep-not-added": ("                if (slept != 0) {\n                    Detail::Add(counters.e_sleep_ticks, slept);\n                }\n", ""),
+    "d1-sleep-not-returned": ("                return slept;\n            }\n            if (round < spins)", "                return 0;\n            }\n            if (round < spins)"),
+    "d1-sleep-start-after": ("                    const std::uint64_t start = clock();\n                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t end = clock();",
+                             "                    e_wake.wait(seen, std::memory_order_seq_cst);\n                    const std::uint64_t start = clock();\n                    const std::uint64_t end = clock();"),
+    "d1-slept-wait-uncounted": ("        Detail::Add(counters.catch_up_waits, 1);\n        return Park(number);", "        return Park(number);"),
+    "d1-take-keeps": ("s.e_sleep_ticks = take(e_sleep_ticks);", "s.e_sleep_ticks = e_sleep_ticks.load(std::memory_order_relaxed);"),
+    "d1-line-ms-wrong": ("static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds", "static_cast<double>(ticks) / ticks_per_us / seconds"),
     # The ring.
     "ring-full-unchecked": ("if (at - head.load(std::memory_order_acquire) == Capacity) {",
                             "if (at - head.load(std::memory_order_acquire) == Capacity + 1) {"),

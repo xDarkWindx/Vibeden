@@ -414,6 +414,11 @@ GraphicsPipeline::GraphicsPipeline(
     fragment_has_color0_output = stage_infos[NUM_STAGES - 1].stores_frag_color[0];
     if (infos[NUM_STAGES - 1]) {
         const auto& frag{stage_infos[NUM_STAGES - 1]};
+        // PD2-E5-D1: what must be false for a fragment stage that has no effect but its color outputs.
+        fragment_occl_lean_eligible = !frag.uses_demote_to_helper_invocation && !frag.stores_frag_depth &&
+                                      !frag.stores_sample_mask && !frag.uses_global_memory &&
+                                      frag.storage_buffers_descriptors.empty() && frag.image_descriptors.empty() &&
+                                      frag.image_buffer_descriptors.empty();
         fragment_store_mask = 0;
         for (size_t rt = 0; rt < frag.stores_frag_color.size(); ++rt) {
             fragment_store_mask |= frag.stores_frag_color[rt] ? 1u << rt : 0u;

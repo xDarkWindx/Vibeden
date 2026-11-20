@@ -200,6 +200,16 @@ MUTATIONS = {
                                        "    (void)captured_bytes;\n    (void)bytes;\n    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes;"),
     "h1-compare-block-ignores-base": ("    const bool same = captured->base == base && captured->past_bound_bytes == past_bound_bytes &&",
                                       "    (void)base;\n    const bool same = captured->past_bound_bytes == past_bound_bytes &&"),
+    # PD2-E5-D1: OCCL_LEAN candidate and the sleep by site.
+    "d1o-ignores-eligible": ("if (!fragment_eligible || alpha_to_coverage || alpha_test) {", "(void)fragment_eligible; if (alpha_to_coverage || alpha_test) {"),
+    "d1o-ignores-a2c": ("if (!fragment_eligible || alpha_to_coverage || alpha_test) {", "(void)alpha_to_coverage; if (!fragment_eligible || alpha_test) {"),
+    "d1o-ignores-alpha-test": ("if (!fragment_eligible || alpha_to_coverage || alpha_test) {", "(void)alpha_test; if (!fragment_eligible || alpha_to_coverage) {"),
+    "d1o-ignores-inactive": ("        if (!rt_active[i]) {\n            continue;\n        }", "        (void)rt_active;\n"),
+    "d1o-common-ignored": ("(color_mask_common ? color_masks[0] : color_masks[i]) != 0", "(void)color_mask_common, color_masks[i] != 0"),
+    "d1o-count-ignored": ("const std::uint32_t count = rt_count < 8 ? rt_count : 8;", "const std::uint32_t count = 8; (void)rt_count;"),
+    "d1o-sleep-site-wrong": ("ms_per_second(c.catch_up_sleep_ticks[i]);", "ms_per_second(c.catch_up_sleep_ticks[0]);"),
+    "d1o-slot-dropped": ("        if (c.slot_wait_sleep_ticks != 0) {", "        if (false) {"),
+    "d1o-sleep-take-dropped": ("s.slot_wait_sleep_ticks = take(slot_wait_sleep_ticks);", "s.slot_wait_sleep_ticks = slot_wait_sleep_ticks.load(std::memory_order_relaxed);"),
     # PD2-E5-B5: the posted fragment barrier's counter and line.
     "b5-take-keeps": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", "s.posted_fragment_barriers = posted_fragment_barriers.load(std::memory_order_relaxed);"),
     "b5-take-dropped": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", ""),

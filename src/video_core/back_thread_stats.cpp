@@ -302,7 +302,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                    RenderPages::counters.read_ahead.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_unmapped.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_evicted.load(std::memory_order_relaxed),
-                                                   seconds)
+                                                   seconds, ticks_per_us)
                        : std::string{},
                    RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
@@ -1120,7 +1120,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Perf, Basic, false,
              "Split handoffs: front slept {:.2f} times per drain, woke {:.1f} us after the back's call; "
              "drain end to next publish {:.1f} us; back idle {:.0f} times/s ({:.1f} us each), slept "
-             "{:.0f}% of them, woke {:.1f} us after the front's call; front waiting for guest "
+             "{:.0f}% of them ({:.1f} ms/s asleep), woke {:.1f} us after the front's call; front waiting for guest "
              "submissions {:.0f} times/s, {:.0f} us/s, sleeping on suspended channels {:.0f} us/s; "
              "front otherwise busy {}; publishes {:.0f}/s ({:.1f} words each): batch {:.0f}/s, back idle {:.0f}/s, "
              "explicit {:.0f}/s",
@@ -1130,6 +1130,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              d.back_idle_episodes != 0 ? static_cast<double>(d.back_slept) * 100.0 /
                                              static_cast<double>(d.back_idle_episodes)
                                        : 0.0,
+             us_per_s(d.back_sleep_ticks) / 1000.0,
              avg_us(d.back_wake, d.back_wake_count), per_s(front_guest_waits),
              us_per_s(front_guest_wait), us_per_s(front_pending_sleep), front_busy,
              per_s(publishes_batch + publishes_idle + publishes_explicit),

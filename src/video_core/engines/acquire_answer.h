@@ -395,6 +395,9 @@ struct Decision {
     std::uint64_t release_position{}; ///< MetByQueued, MetByPublished: the position the back runs the release by
     Producer producer{Producer::Puller}; ///< MetByQueued, MetByPublished, and NotMet: who wrote what decided
     std::uint32_t value{};               ///< MetByPublished and NotMet by a published value: the value
+    /// Drain only (PD2-E5-D1, draw-path-plan 32.23 [D]): who published the word last, for the statistics: a Producer, or
+    /// ProducerCount for none known (nothing published, or the inputs that carry it were not read before the reason).
+    std::uint8_t last_producer{static_cast<std::uint8_t>(ProducerCount)};
 };
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
@@ -425,7 +428,11 @@ struct Decision {
 
 /// The answer, from the inputs and the notes alone: no guest memory is read for it.
 [[nodiscard]] constexpr Decision Decide(const Inputs& in) {
-    const auto drain = [](Reason reason) { return Decision{Answer::Drain, reason, 0, Producer::Other, 0}; };
+    const std::uint8_t last = in.published.found ? static_cast<std::uint8_t>(in.published.producer)
+                                                 : static_cast<std::uint8_t>(ProducerCount);
+    const auto drain = [last](Reason reason) {
+        return Decision{Answer::Drain, reason, 0, Producer::Other, 0, last};
+    };
     if (const Reason before = ReasonBeforeNotes(in); before != Reason::None) {
         return drain(before);
     }
@@ -602,6 +609,8 @@ struct Counters {
         std::array<std::atomic<std::uint64_t>, ProducerCount> by_published{}; ///< by the producer of the value
         std::atomic<std::uint64_t> not_met{};
         std::array<std::atomic<std::uint64_t>, ReasonCount> drained{}; ///< by Reason; [None] unused
+        /// PD2-E5-D1: the drained ones by the last producer known at the word, [ProducerCount]: none.
+        std::array<std::atomic<std::uint64_t>, ProducerCount + 1> drained_producer{};
     };
     Site fresh;
     Site poll;
@@ -625,6 +634,7 @@ struct Totals {
         std::array<std::uint64_t, ProducerCount> by_published{};
         std::uint64_t not_met{};
         std::array<std::uint64_t, ReasonCount> drained{};
+        std::array<std::uint64_t, ProducerCount + 1> drained_producer{};
     };
     Site fresh;
     Site poll;
@@ -657,6 +667,7 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         break;
     case Answer::Drain:
         Add(site.drained[static_cast<std::size_t>(decision.reason)]);
+        Add(site.drained_producer[decision.last_producer <= ProducerCount ? decision.last_producer : ProducerCount]);
         break;
     }
 }
@@ -673,6 +684,9 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         out.not_met = take(site.not_met);
         for (std::size_t reason = 0; reason < ReasonCount; ++reason) {
             out.drained[reason] = take(site.drained[reason]);
+        }
+        for (std::size_t producer = 0; producer <= ProducerCount; ++producer) {
+            out.drained_producer[producer] = take(site.drained_producer[producer]);
         }
         return out;
     };
@@ -726,6 +740,11 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
                ", QMD add " + p(Producer::QmdAdd) + ", 3D report " + p(Producer::Report3D) + ", DMA " +
                p(Producer::Dma) + ", other " + p(Producer::Other);
     };
+    const auto by_producer = [&](const Totals::Site& site) {
+        const auto p = [&](std::size_t producer) { return rate(site.drained_producer[producer]); };
+        return "puller " + p(0) + ", QMD " + p(1) + ", QMD add " + p(2) + ", 3D report " + p(3) + ", DMA " + p(4) +
+               ", other " + p(5) + ", none " + p(ProducerCount);
+    };
     const auto d = [&](Disagreement kind) { return t.disagreements[static_cast<std::size_t>(kind)]; };
     std::string line = "Acquire answer (C-3 relaxed, draw-path-plan 27): acquire_answer=";
     line += ModeName(mode);
@@ -743,6 +762,8 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
             rate(t.poll_valve) + ", idle-turn drains " + rate(t.poll_idle) + "; of them the equal acquires: waits " +
             rate(t.poll_equal_waits) + ", valve drains " + rate(t.poll_equal_valve) + ", idle-turn drains " +
             rate(t.poll_equal_idle) + "); drained because " + reasons(t.poll);
+    line += "; drained acquires by the last producer published at the word: fresh " + by_producer(t.fresh) +
+            "; polls " + by_producer(t.poll);
     line += "; verify: late " + std::to_string(d(Disagreement::Late)) + ", unlanded (an error) " +
             std::to_string(d(Disagreement::Unlanded)) + ", wrong (an error) " + std::to_string(d(Disagreement::Wrong)) +
             ", decreased (the monotone assumption broke) " + std::to_string(d(Disagreement::Decreased)) +

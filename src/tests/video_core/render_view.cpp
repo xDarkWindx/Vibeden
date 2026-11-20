@@ -1021,7 +1021,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
                   "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, samples drains in a posted packet (must be 0, "
                   "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
-                  "up by entry: query 7/s, lend draw 1/s; stream "
+                  "up by entry: query 7/s, lend draw 1/s; E park sleep by site (ms/s): none; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
                   "a storage scatter 0/s; E waited for R holding a cache lock (must be 0, process) 0, waits that could not "
                   "move the cap (process) 0; storage retirements deferred 0/s; posted draws not drawn 0/s; read "
@@ -1383,4 +1383,49 @@ TEST_CASE("RenderView macro_query_reads counters: the window takes them and the 
     // Taken: the next window starts at zero.
     const V::CheckSnapshot next = counters.Take();
     CHECK(next.macro_query_reads_stale + next.rt_mark_calls + next.rt_mark_segments + next.rt_mark_uncertain == 0);
+}
+
+// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5).
+TEST_CASE("render view posting line: E's park sleep by site and for a packet slot, in ms per second", "[render-view]") {
+    V::CheckCounters counters;
+    counters.catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryFlush)] = 8000;
+    counters.catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::Other)] = 2000;
+    counters.slot_wait_sleep_ticks = 4000;
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.slot_wait_sleep_ticks == 4000);
+    // ticks_per_us 1, 2 s: 8000 ticks = 8 ms over 2 s = 4.0 ms/s.
+    const std::string line = V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0, 1.0);
+    CHECK(line.find("; E park sleep by site (ms/s): memory flush 4.0, other 1.0, slot wait 2.0; stream writes") !=
+          std::string::npos);
+    CHECK(counters.Take().slot_wait_sleep_ticks == 0); // a window count
+    CHECK(counters.Take().catch_up_sleep_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryFlush)] == 0);
+    CHECK(V::FormatPosting(counters.Take(), 0, 0, 0, 0, 0, 2.0, 1.0).find("E park sleep by site (ms/s): none;") !=
+          std::string::npos);
+}
+
+TEST_CASE("OCCL_LEAN candidate: a fragment stage with no effect and no color write", "[render-view]") {
+    std::array<bool, 8> active{};
+    std::array<std::uint8_t, 8> masks{};
+    active[0] = active[1] = true;
+    const auto lean = [&](bool eligible, bool a2c, bool alpha_test, bool common, std::uint32_t count) {
+        return V::IsOcclLeanDraw(eligible, a2c, alpha_test, common, count, active, masks);
+    };
+    CHECK(lean(true, false, false, false, 2)); // nothing written
+    CHECK_FALSE(lean(false, false, false, false, 2));
+    CHECK_FALSE(lean(true, true, false, false, 2));
+    CHECK_FALSE(lean(true, false, true, false, 2));
+    masks[1] = 0x8; // a write on the second target
+    CHECK_FALSE(lean(true, false, false, false, 2));
+    CHECK(lean(true, false, false, false, 1)); // past the count
+    CHECK(lean(true, false, false, true, 2));  // common: target 0's mask (zero) applies to all
+    masks[0] = 0x1;
+    CHECK_FALSE(lean(true, false, false, true, 2));
+    masks = {};
+    masks[2] = 0xf; // a target past the count, and a target not bound
+    CHECK(lean(true, false, false, false, 8) == true);
+    active[2] = true;
+    CHECK_FALSE(lean(true, false, false, false, 8));
+    CHECK(lean(true, false, false, false, 2));
+    CHECK(lean(true, false, false, false, 0)); // no targets at all: a depth-only pass
+    CHECK_FALSE(V::IsOcclLeanDraw(true, false, false, false, 100, active, masks)); // the count is clamped to 8
 }

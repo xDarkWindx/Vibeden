@@ -656,8 +656,10 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 const u32 seen = wake.load(std::memory_order_seq_cst);
                 available = published.load(std::memory_order_seq_cst);
                 if (available == read_position && !stop_token.stop_requested()) {
+                    const u64 sleep_start = idle_start != 0 ? BackStats::Stamp() : 0;
                     wake.wait(seen, std::memory_order_seq_cst);
                     if (idle_start != 0) {
+                        BackStats::draw_thread.back_sleep_ticks += BackStats::Stamp() - sleep_start;
                         ++BackStats::draw_thread.back_slept;
                         if (const u64 stamp = publish_notify_stamp.exchange(0, std::memory_order_relaxed)) {
                             BackStats::draw_thread.back_wake += BackStats::Stamp() - stamp;

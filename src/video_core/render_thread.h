@@ -143,6 +143,7 @@ struct Counters {
     std::atomic<std::uint64_t> r_idle{};            ///< ticks R waited for packets
     std::atomic<std::uint64_t> r_slept{};           ///< R's waits that ended in a sleep
     std::atomic<std::uint64_t> e_slept{};           ///< E's parks that ended in a sleep
+    std::atomic<std::uint64_t> e_sleep_ticks{};     ///< PD2-E5-D1: ticks E spent inside the sleep (stats clock only)
     std::atomic<std::uint64_t> high_water{};        ///< most packets in the ring at a post, this window
     std::atomic<std::uint64_t> ring_full{};         ///< posts that waited for R to take a packet (the ring was full)
     std::atomic<std::uint64_t> catch_up_waits{};    ///< WaitPlayed calls that found R behind (E waited for R)
@@ -157,7 +158,7 @@ struct Counters {
     struct Snapshot {
         Mode mode{Mode::Off};
         bool refused_parallel{};
-        std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{},
+        std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{}, e_sleep_ticks{},
             high_water{}, ring_full{}, catch_up_waits{}, errors{}, errors_dropped{};
         std::uint64_t owner_on_e{}, owner_on_r{}, owner_third{}, draws_off_render{};
         [[nodiscard]] std::uint64_t OwnerProblems() const {
@@ -180,6 +181,7 @@ struct Counters {
         s.r_idle = take(r_idle);
         s.r_slept = take(r_slept);
         s.e_slept = take(e_slept);
+        s.e_sleep_ticks = take(e_sleep_ticks);
         s.high_water = take(high_water);
         s.ring_full = take(ring_full);
         s.catch_up_waits = take(catch_up_waits);
@@ -372,6 +374,15 @@ public:
         Park(number);
         return true;
     }
+    /// PD2-E5-D1: WaitPlayed, returning the ticks E slept inside it (0 when it did not wait, spun only, or the statistics
+    /// clock is off), for the caller to charge to its site.
+    std::uint64_t WaitPlayedSlept(std::uint64_t number) {
+        if (number == 0 || !Running() || played.load(std::memory_order_acquire) >= number) {
+            return 0;
+        }
+        Detail::Add(counters.catch_up_waits, 1);
+        return Park(number);
+    }
     /// Whether R played everything E posted (E only).
     [[nodiscard]] bool CaughtUp() const {
         return played.load(std::memory_order_acquire) >= next_number;
@@ -445,11 +456,16 @@ private:
         return number;
     }
 
-    /// E: waits until `played` reaches `number`.
-    void Park(std::uint64_t number) {
+    /// E: waits until `played` reaches `number`. Returns the ticks spent asleep (stats clock on; else 0), also added to
+    /// `counters.e_sleep_ticks`. With the clock off the only extra work is the null test.
+    std::uint64_t Park(std::uint64_t number) {
+        std::uint64_t slept = 0;
         for (std::uint32_t round = 0;; ++round) {
             if (played.load(std::memory_order_acquire) >= number) {
-                return;
+                if (slept != 0) {
+                    Detail::Add(counters.e_sleep_ticks, slept);
+                }
+                return slept;
             }
             if (round < spins) {
                 DrawSideWorker::Detail::Relax();
@@ -460,8 +476,13 @@ private:
             if (played.load(std::memory_order_seq_cst) < number) {
                 if (clock != nullptr) {
                     Detail::Add(counters.e_slept, 1);
+                    const std::uint64_t start = clock();
+                    e_wake.wait(seen, std::memory_order_seq_cst);
+                    const std::uint64_t end = clock();
+                    slept += end > start ? end - start : 0;
+                } else {
+                    e_wake.wait(seen, std::memory_order_seq_cst);
                 }
-                e_wake.wait(seen, std::memory_order_seq_cst);
             }
             e_sleeping.store(false, std::memory_order_relaxed);
             round = 0;
@@ -1006,6 +1027,11 @@ private:
                          : 0.0,
                      2);
     };
+    const auto ms_per_second = [&](std::uint64_t ticks) {
+        return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                         : 0.0,
+                     1);
+    };
     const auto percent = [&](std::uint64_t ticks) {
         return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? 100.0 * static_cast<double>(ticks) / ticks_per_us /
                                                                (seconds * 1e6)
@@ -1018,7 +1044,7 @@ private:
            per_second(s.lent) + ", posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
            "; us per lent draw: post to R start " + us_per_lent(s.hop_in) + ", R running " + us_per_lent(s.play) +
            ", R end to E resumed " + us_per_lent(s.hop_out) + "; R busy " + percent(s.r_busy) + ", idle " +
-           percent(s.r_idle) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) +
+           percent(s.r_idle) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) + " (" + ms_per_second(s.e_sleep_ticks) + " ms/s)" +
            "; ring high-water " + std::to_string(s.high_water) + " of " + std::to_string(capacity) + ", full " +
            per_second(s.ring_full) + ", E caught R up " + per_second(s.catch_up_waits) +
            "; exceptions rethrown on E " + std::to_string(s.errors) + ", dropped " + std::to_string(s.errors_dropped) +

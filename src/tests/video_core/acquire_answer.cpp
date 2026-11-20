@@ -837,3 +837,39 @@ TEST_CASE("AcquireAnswer add notes: the decision by a KnownAdd note answers gequ
     CHECK(A::Compare(met, true, 13) == A::Disagreement::None);
     CHECK(A::Compare(met, false, 9) == A::Disagreement::Unlanded);
 }
+
+// PD2-E5-D1 (draw-path-plan 32.23 [D]): the last producer published at the word of a drained acquire.
+TEST_CASE("AcquireAnswer drained acquires carry the last producer published at the word", "[acquire-answer]") {
+    A::Inputs in = Ready(5);
+    in.lists_fed = false; // a drain for a reason before the notes
+    in.published = {true, 3, 10, A::Producer::Dma};
+    {
+        const A::Decision d = A::Decide(in);
+        CHECK(d.answer == A::Answer::Drain);
+        CHECK(d.last_producer == static_cast<std::uint8_t>(A::Producer::Dma));
+    }
+    in.published = {};
+    CHECK(A::Decide(in).last_producer == A::ProducerCount); // none
+    // A drain on the notes (an unknown one) names it as well.
+    in = Ready(5);
+    in.queued = Q(A::QueuedKind::Unknown, 0, 9);
+    in.published = {true, 3, 10, A::Producer::QmdAdd};
+    CHECK(A::Decide(in).last_producer == static_cast<std::uint8_t>(A::Producer::QmdAdd));
+
+    A::Counters counters;
+    in = Ready(5);
+    in.lists_fed = false;
+    in.published = {true, 3, 10, A::Producer::Report3D};
+    A::CountDecision(counters.fresh, A::Decide(in));
+    A::CountDecision(counters.fresh, A::Decide(in));
+    A::CountDecision(counters.poll, A::Decide(Ready(5) /* ready: no published, no queued -> drains */));
+    const A::Totals t = A::Take(counters);
+    CHECK(t.fresh.drained_producer[static_cast<std::size_t>(A::Producer::Report3D)] == 2);
+    CHECK(t.poll.drained_producer[A::ProducerCount] == 1);
+    CHECK(t.fresh.drained_producer[A::ProducerCount] == 0);
+    const std::string line = A::Format(t, 1.0, A::Mode::Noted);
+    CHECK(line.find("; drained acquires by the last producer published at the word: fresh puller 0/s, QMD 0/s, QMD add "
+                    "0/s, 3D report 2/s, DMA 0/s, other 0/s, none 0/s; polls puller 0/s, QMD 0/s, QMD add 0/s, 3D "
+                    "report 0/s, DMA 0/s, other 0/s, none 1/s; verify: late") != std::string::npos);
+    CHECK(A::Take(counters).fresh.drained_producer[static_cast<std::size_t>(A::Producer::Report3D)] == 0);
+}

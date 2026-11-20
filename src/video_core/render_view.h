@@ -981,6 +981,30 @@ struct MacroQueryReadInputs {
     return stale ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
 }
 
+/// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
+/// writes no color and whose fragment stage has no other effect (the pipeline's IsFragmentOcclLeanEligible): an occlusion
+/// pass. `rt_active[i]`: target i is bound and has a format; `color_masks[i]`: its R, G, B, A write bits (bit 0..3); with
+/// `color_mask_common` target 0's mask applies to all. No alpha-to-coverage and no alpha test, which read the shader's
+/// alpha. Counted to decide whether a lean variant is worth building; no behavior depends on it.
+[[nodiscard]] constexpr bool IsOcclLeanDraw(bool fragment_eligible, bool alpha_to_coverage, bool alpha_test,
+                                            bool color_mask_common, std::uint32_t rt_count,
+                                            const std::array<bool, 8>& rt_active,
+                                            const std::array<std::uint8_t, 8>& color_masks) noexcept {
+    if (!fragment_eligible || alpha_to_coverage || alpha_test) {
+        return false;
+    }
+    const std::uint32_t count = rt_count < 8 ? rt_count : 8;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (!rt_active[i]) {
+            continue;
+        }
+        if ((color_mask_common ? color_masks[0] : color_masks[i]) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the samples counter's room as E saw it with R caught up (the Vulkan query
 /// cache's SamplesStreamer: its ledger and its banks). Its Drain signals a fence, which commits on the buffer cache: that
 /// stays E's, with R stopped. Room left before each limit the counter drains at.
@@ -1149,6 +1173,10 @@ struct CheckSnapshot {
     std::uint64_t posted_queries{};      ///< E5: counter reports posted
     std::uint64_t posted_resets{};       ///< E5: counter resets posted
     std::uint64_t posted_fragment_barriers{}; ///< PD2-E5-B5: fragment barriers posted instead of catching R up
+    /// PD2-E5-D1 (only with BackStats::Enabled()): ticks E slept inside the catch-up that `catch_up_sites` counts, by entry,
+    /// and inside the wait for a free packet slot.
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
+    std::uint64_t slot_wait_sleep_ticks{};
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
     // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
@@ -1178,6 +1206,8 @@ struct CheckCounters {
     std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
+    std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1227,6 +1257,10 @@ struct CheckCounters {
         s.acr_compare_values = take(acr_compare_values);
         s.acr_fast_posted = take(acr_fast_posted);
         s.acr_fast_skipped = take(acr_fast_skipped);
+        for (std::size_t i = 0; i < catch_up_sleep_ticks.size(); ++i) {
+            s.catch_up_sleep_ticks[i] = take(catch_up_sleep_ticks[i]);
+        }
+        s.slot_wait_sleep_ticks = take(slot_wait_sleep_ticks);
         s.macro_query_reads_stale = take(macro_query_reads_stale);
         s.rt_mark_calls = take(rt_mark_calls);
         s.rt_mark_segments = take(rt_mark_segments);
@@ -1263,7 +1297,7 @@ inline CheckCounters checks;
 [[nodiscard]] inline std::string FormatPosting(const CheckSnapshot& c, std::uint64_t guard_catch_ups,
                                                std::uint64_t run_ahead_writes, std::uint64_t read_ahead,
                                                std::uint64_t pool_unmapped, std::uint64_t pool_evicted,
-                                               double seconds) {
+                                               double seconds, double ticks_per_us = 0.0) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
@@ -1297,6 +1331,30 @@ inline CheckCounters checks;
     }
     if (!any) {
         line += " none";
+    }
+    // PD2-E5-D1: where E slept inside those waits (only sites with a sleep; empty without the statistics clock).
+    {
+        const auto ms_per_second = [&](std::uint64_t ticks) {
+            return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                             : 0.0,
+                         1);
+        };
+        line += "; E park sleep by site (ms/s):";
+        any = false;
+        for (std::size_t i = 0; i < c.catch_up_sleep_ticks.size(); ++i) {
+            if (c.catch_up_sleep_ticks[i] != 0) {
+                line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                        ms_per_second(c.catch_up_sleep_ticks[i]);
+                any = true;
+            }
+        }
+        if (c.slot_wait_sleep_ticks != 0) {
+            line += std::string{any ? ", " : " "} + "slot wait " + ms_per_second(c.slot_wait_sleep_ticks);
+            any = true;
+        }
+        if (!any) {
+            line += " none";
+        }
     }
     line += "; stream writes: caught R up " + per_second(guard_catch_ups) + ", ahead of R " + per_second(run_ahead_writes) +
             ", guard retried after a remap " + per_second(c.guard_remap_retries) +

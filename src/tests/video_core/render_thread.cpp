@@ -474,7 +474,7 @@ TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     const std::string line = R::FormatLine(counters.Take(), 64, 1.0, 2.0);
     CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): draws lent 2000/s, posted 0/s, run in "
                   "place 0/s; us per lent draw: post to R start 2.00, R running 10.00, R end to E resumed 3.00; R busy "
-                  "20.0%, idle 30.0%, R slept 0/s, E slept 0/s; ring high-water 1 of 64, full 0/s, E caught R up 0/s; "
+                  "20.0%, idle 30.0%, R slept 0/s, E slept 0/s (0.0 ms/s); ring high-water 1 of 64, full 0/s, E caught R up 0/s; "
                   "exceptions rethrown on E 0, "
                   "dropped 0; owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0");
     counters.refused_parallel.store(true);
@@ -1295,3 +1295,56 @@ TEST_CASE("render thread PD2-E5-S1: E StreamNoLock + fallback vs R and third thr
     CHECK(stream_sum > 0);
 }
 
+
+// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5): the time E sleeps in a park, by the statistics clock.
+namespace {
+// Nanoseconds: a park held 80 ms must report most of it as sleep.
+std::uint64_t FakeClock() {
+    return static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+} // namespace
+
+TEST_CASE("render thread: E's sleep ticks are counted with the statistics clock and returned to the caller",
+          "[render-thread]") {
+    for (const bool with_clock : {true, false}) {
+        INFO("with clock " << with_clock);
+        R::Counters counters;
+        std::atomic<int> gate{0};
+        const auto blocked = [](void* p) {
+            auto* g = static_cast<std::atomic<int>*>(p);
+            while (g->load(std::memory_order_acquire) == 0) {
+                std::this_thread::yield();
+            }
+        };
+        R::Channel<4> channel{counters, with_clock ? &FakeClock : nullptr, 4};
+        channel.Start();
+        channel.Post(blocked, &gate);
+        std::thread releaser([&gate] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(80));
+            gate.store(1, std::memory_order_release);
+        });
+        const std::uint64_t slept = channel.WaitPlayedSlept(channel.Posted());
+        releaser.join();
+        CHECK(channel.CaughtUp());
+        const R::Counters::Snapshot s = counters.Take();
+        if (with_clock) {
+            CHECK(slept >= 40'000'000); // most of the 80 ms the packet held R was asleep, not spun
+            CHECK(slept <= 5'000'000'000ULL);
+            CHECK(s.e_sleep_ticks == slept);
+            CHECK(s.e_slept >= 1);
+        } else {
+            CHECK(slept == 0);
+            CHECK(s.e_sleep_ticks == 0);
+        }
+        CHECK(s.catch_up_waits == 1);
+        // Already played: no wait, no ticks, not counted again.
+        CHECK(channel.WaitPlayedSlept(channel.Posted()) == 0);
+        CHECK(counters.Take().catch_up_waits == 0);
+        channel.Drain();
+    }
+    R::Counters counters;
+    counters.e_sleep_ticks.store(8000);
+    CHECK(R::FormatLine(counters.Take(), 64, 1.0, 2.0).find("E slept 0/s (4.0 ms/s)") != std::string::npos);
+    CHECK(counters.Take().e_sleep_ticks == 0); // a window count: taken
+}

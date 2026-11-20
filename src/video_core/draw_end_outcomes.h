@@ -43,6 +43,9 @@ struct Counters {
     std::uint64_t accumulated{};        ///< draw.end in instance mode: the instance waits for the deferred draw
     std::uint64_t deferred{};           ///< Deferred draws issued (DrawDeferred)
     std::uint64_t deferred_instances{}; ///< ... and their instances
+    /// PD2-E5-D1: draws that meet the OCCL_LEAN condition (render_view.h IsOcclLeanDraw), counted by the preparing thread
+    /// when it draws or posts (a draw lent to R is not counted).
+    std::uint64_t occl_lean_candidates{};
 };
 
 /// One draw.end that reached ProcessDraw. An out-of-range outcome is counted as Other, not dropped.
@@ -86,7 +89,7 @@ inline std::string Report(const Counters& counts, std::uint64_t not_sent_by_fron
         << (counts.deferred != 0 ? static_cast<double>(counts.deferred_instances) /
                                        static_cast<double>(counts.deferred)
                                  : 0.0)
-        << " per draw)";
+        << " per draw); occl-lean candidates " << std::setprecision(0) << rate(counts.occl_lean_candidates) << "/s";
     return out.str();
 }
 
