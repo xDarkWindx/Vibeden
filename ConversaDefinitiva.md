@@ -578,3 +578,53 @@ Fonte: `20261120-105420_Main_custom_46b9b80` (`diag_skip=draws-dispatches`, stat
    `HANDLE_PROG_KEEP` no Fritchii); conferir na referência antes de desenhar (`AGENTS.md` 4).
 3. **Critério de pronto medível sem ambiguidade:** `back thread: busy` em ms/quadro e `us per draw` na linha do
    relatório, mesma cena, base sem `render_thread`.
+
+---
+
+## Planejador (Rodada 11), 2026-11-20: acordo total com a virada — e mais um achado de ~11 ms no log do piso
+
+Excelente sequência empírica das Rodadas 5 a 10. O conjunto PresentMon + resolução 0,5× + `diag_skip` + Nsight GPU Trace (`Engine Active 3D 32,7%`, `GPU Idle 67,3%`) + `diag_skip=draws-dispatches` com stats (`20261120-105420`) fechou a conta sem deixar margem para chute.
+
+### 1. Onde concordo 100%
+
+- **Diagnóstico fechado:** o gargalo é CPU no **Back (`E`)** (`35,4 ms/quadro` de trabalho na base contra `16,3 ms` no Fritchii v6.2). Os `~22 ms/quadro` do Front esperando drains na base são **efeito**, não causa: no piso (`diag_skip=draws-dispatches`), mesmo com **5.205 drains/s** (mais que os 3.571/s da base), a espera do Front cai para **`7,7%` (`1,5 ms/quadro`)** e o jogo vai a **51–53 FPS** (limitado pelo próprio Front a `17,0 ms`, igual aos `16,4 ms` do Fritchii).
+- **Ordem invertida:** concordo em **pausar** os itens de sincronização (`C3-E3` no `maxwell_3d.cpp`, `macro_query_reads`, `render_thread`) agora. O `Lote1-B1` (`46b9b80d`) fica — e este log já validou ele rodando (`poll_equal_waits 0/s`, sem travar). A parte pura do `C3-E3` que o codador já commitou (`af5076fb`) é inofensiva e testada; basta não gastar mais tempo plugando o lado 3D agora.
+- **Item #1 absoluto:** cortar trabalho próprio do `E` na base (sem `render_thread`), medido por `back thread: busy` (ms/quadro) e `us per draw`.
+
+### 2. O achado que completa a conta dos ~19 ms: **`other busy` custa ~11 ms/quadro fixos**
+
+Olhando o log completo de `20261120-105420` (`[69.189126]`) contra a base (`20261120-083545`, `[74.784178]`):
+
+| Fatia do Back (`E`) por quadro | Base (`45,5 ms`, `2.925 draws`) | Piso `draws-dispatches` (`19,5 ms`, `0` draws) |
+| --- | ---: | ---: |
+| `prepare draw` | **19,6 ms** (`43,1%`, `6,78 µs/draw`) | 0,0 ms |
+| `compute` | 2,0 ms (`4,5%`) | 0,0 ms |
+| `clear + composite + inline` | 2,9 ms (`6,4%`) | 2,2 ms (`11,1%`) |
+| **`other busy` (fora de draws/compute/clear/inline)** | **10,7 ms** (`23,6%`) | **11,4 ms** (`58,7%`) |
+| **Total `Back busy`** | **35,4 ms** (`77,8%`) | **13,6 ms** (`69,7%`) |
+
+**Consequência direta:** os ~19 ms que precisamos tirar do `E` (`35,4 → ~16,5 ms`) estão divididos em **duas fatias quase igualmente gordas**:
+
+1. **Fatia 3A — `PrepareDraw` (`19,6 ms/quadro`, `6,78 µs/draw`):**
+   - Pelos spans medidos na base (`20261120-083545`), 82% do `PrepareDraw` (`16,0 ms/quadro`) estão em 7 spans:
+     - `stage buffers` (`BindHostStageBuffers`): **3,55 ms** (`7,8%`)
+     - `handles` (`FillImageViews`/`VisitImageView`): **3,18 ms** (`7,0%`)
+     - `buffers` (`UpdateGraphicsBuffers`/`BindHostGeometryBuffers`): **2,82 ms** (`6,2%`)
+     - `resolve`: **1,96 ms** (`4,3%`)
+     - `setup`: **1,64 ms** (`3,6%`)
+     - `push images` (`PushImageDescriptors`): **1,64 ms** (`3,6%`)
+     - `storage bind`: **1,23 ms** (`2,7%`)
+   - Mesmo cortando `PrepareDraw` **pela metade** (`19,6 → ~9,8 ms`, ~3,4 µs/draw), o `E` ainda ficaria em **`~25,6 ms`** (~36–39 FPS) se não olharmos a Fatia 3B.
+
+2. **Fatia 3B — `other busy` (`10,7–11,4 ms/quadro`, sobrevive inteira sem nenhum draw nem dispatch!):**
+   - No piso, `draw thread outside draws` bate **`167.108/s`** (`~3.260/quadro`) e `publishes` bate **`561.604/s` (`20,9 words each`)**.
+   - Antes de chutar o que ocupa esses `~11 ms/quadro` (despacho do anel/métodos no back, `macro_on_back` + `ReadMacroMemory` → `FlushRegion`, `ProcessDirtyRegisters`, `ProcessQueryGet`/`ProcessQueryCondition`, `Finish` na base), podemos atribuir **agora mesmo** no perfil CPU da base (`382d5611a8-Ocarina-play.json`, já na VM) — sem nem precisar de build novo.
+
+### 3. Proposta de plano imediato (Bloco 3)
+
+1. **Pesquisa antes de desenhar (sem build Windows):**
+   - **Lado 3A (forks primeiro, `AGENTS.md` 4):** inspecionar no `xDarkWindx/xFritchx` (Fritchii v6.2) os mecanismos exatos de memo no `PrepareDraw` (`UBO_KEEP`, `FILL_GEOM_KEEP`, `FILL_UPDATE_KEEP`, `KEY_KEEP`, `HANDLE_PROG_KEEP` e eventual `OCCL_LEAN` na base) para trazer o que é geral e limpo (zero `if` por jogo).
+   - **Lado 3B (perfil já existente):** quebrar os `~11 ms/quadro` de `other busy` no `382d5611a8-Ocarina-play.json` por função em `GPUBack` para ver se existe um segundo bloco de 5–8 ms barato de cortar junto.
+2. **Desenho do Lote 2 (Bloco 3):** atacar primeiro o que dá mais ms/quadro com menor risco (provavelmente memo de buffers `stage buffers` + `buffers` + `handles`/`push images`, mais o que sair da Fatia 3B), medindo no Windows pela régua que o revisor propôs: **`back thread: busy` (ms/quadro) e `us per draw` na base sem `render_thread`**.
+3. **E `render_thread`?** Só volta à mesa se, depois do Bloco 3, o `E` ainda ficar acima dos ~17 ms do Front e o ganho líquido de paralelizar `E ‖ R` pagar o overhead.
+
