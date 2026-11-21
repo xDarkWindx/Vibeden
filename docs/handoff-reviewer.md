@@ -1,10 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-21 sobre `1786bd36`.
+Atualizado em 2026-11-21 sobre `81a5bcf9`.
 
 ## 1. Agora
 
-- Planejador fora: o usuário pediu o desenho ao revisor. Perfil lido (32.48); Lote 4 desenhado (32.49: L4-0, L4-1), falta revisão por outro agente antes do codador.
+- Parecer do desenho do Lote 4 em 32.50: **bloqueado por `L4-B1`** (mutante do `Refresh` em dia sem teste: mover a decisão para `SamplesPostBudget`), 9 [D]. Falta o planejador (ou o autor do desenho) fechar `L4-B1` e mandar o delta; `inbox/coder.md` segue travado e `inbox/reviewer.md` é tirado por ele (`inbox/README.md`). Decidir `L4-D9`: `L4-0` sozinho primeiro, ou a exceção a `plan.md` 4 (<3 ms).
+- Planejador fora: o usuário pediu o desenho ao revisor. Perfil lido (32.48); Lote 4 desenhado (32.49: L4-0, L4-1).
 - Integração LW-2 (a) + LW3-D1..D4 aprovada (32.47, 3 [D]). Windows: Lote 3 + LW-2 com `gpu_list_reads=verify` primeiro.
 - Diff do Lote 3 + núcleo LW-2 aprovado (32.45, 4 [D]). Próximo: diff da integração LW-2 + `cache_hooks.cpp`; Windows mede o Lote 3.
 - Delta 32.42 do LW-2 aprovado (32.43, 3 [D]): vai ao codador depois do lote de 4 (BC-U1-R, G1, I2, BC-S1).
