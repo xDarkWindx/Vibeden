@@ -1,9 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-20 sobre `a9bcbbd4`.
+Atualizado em 2026-11-21 sobre `1786bd36`.
 
 ## 1. Agora
 
+- Planejador fora: o usuário pediu o desenho ao revisor. Perfil lido (32.48); Lote 4 desenhado (32.49: L4-0, L4-1), falta revisão por outro agente antes do codador.
 - Integração LW-2 (a) + LW3-D1..D4 aprovada (32.47, 3 [D]). Windows: Lote 3 + LW-2 com `gpu_list_reads=verify` primeiro.
 - Diff do Lote 3 + núcleo LW-2 aprovado (32.45, 4 [D]). Próximo: diff da integração LW-2 + `cache_hooks.cpp`; Windows mede o Lote 3.
 - Delta 32.42 do LW-2 aprovado (32.43, 3 [D]): vai ao codador depois do lote de 4 (BC-U1-R, G1, I2, BC-S1).
