@@ -40,6 +40,11 @@ enum class Verdict : std::uint8_t { Hit, FallbackNew, FallbackIncomplete, Fallba
     return tick < current_tick;
 }
 
+// AUD-D2 (docs/draw-path-plan.md 32.52, 32.53): the front keeps a pointer into a copy's staging
+// (`list_copy_served`, BufferCache::ServeListPagesFromCopies) while it builds the snapshot. That is valid only because a
+// copy retired meanwhile (a DeleteBuffer: Retire) only moves its staging to the retired list; the staging is freed by
+// CollectRetireable (BufferCache::FreeListPageCopies, at the frame tick), never here. A retirement that freed at once
+// would leave the front reading memory given back to the pool.
 template <class Staging>
 class Table {
 public:

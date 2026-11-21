@@ -296,6 +296,7 @@ struct GpuWrittenListCounters {
     // docs/draw-path-plan.md 32.42 (LW-2 step a, LW2-D1, D4, D5): the producer copies of the list pages.
     std::atomic<u64> copy_flushes{};              ///< Producers (compute, DMA) that recorded copies and flushed
     std::atomic<u64> copy_pages{};                ///< ... the pages they copied
+    std::atomic<u64> copy_skipped_unordered{};    ///< AUD-D1: producers inside a posted packet or a draw scope (no copy)
     std::atomic<u64> copy_hits{};                 ///< Snapshot pages read from a copy (no download)
     std::atomic<u64> copy_fallbacks_new{};        ///< ... downloaded: no copy of the page yet
     std::atomic<u64> copy_fallbacks_incomplete{}; ///< ... downloaded: the copy does not hold every GPU word

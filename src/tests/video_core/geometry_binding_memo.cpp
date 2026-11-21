@@ -27,6 +27,7 @@ TEST_CASE("geometry binding memo: an update is answered only for an equal key, f
     G::UpdateMemo<Binding> memo;
     const Binding binding{0x8000, 0x2000, 3};
     CHECK(memo.Find(0, Key()) == nullptr);
+    CHECK(memo.Find(0, G::UpdateKey{}) == nullptr); // an empty entry does not answer even the all-zero key
     memo.Store(0, Key(), binding);
     REQUIRE(memo.Find(0, Key()) != nullptr);
     CHECK(*memo.Find(0, Key()) == binding);
@@ -44,10 +45,15 @@ TEST_CASE("geometry binding memo: an update is answered only for an equal key, f
     CHECK(differs([](G::UpdateKey& k) { k.gpu_end += 4; }));
     CHECK(differs([](G::UpdateKey& k) { k.size -= 4; }));
     CHECK(differs([](G::UpdateKey& k) { k.enable = false; }));
-    memo.Store(G::IndexSlot, Key(), binding);
-    memo.Clear();
+    // The index slot is its own; a newer store replaces an older one of the slot.
+    memo.Store(G::IndexSlot, Key(), Binding{0x9000, 0x100, 4});
+    CHECK(memo.Find(G::IndexSlot, Key())->buffer_id == 4);
+    CHECK(memo.Find(0, Key())->buffer_id == 3);
+    G::UpdateKey newer = Key();
+    ++newer.binding_epoch;
+    memo.Store(0, newer, Binding{0x8000, 0x2000, 7});
     CHECK(memo.Find(0, Key()) == nullptr);
-    CHECK(memo.Find(G::IndexSlot, Key()) == nullptr);
+    CHECK(memo.Find(0, newer)->buffer_id == 7);
 }
 
 TEST_CASE("geometry binding memo: a translation is kept only when the mapping generation was stable and did not move",
@@ -74,15 +80,13 @@ TEST_CASE("geometry binding memo BC-S1: the storage slots are laid out by stage 
     memo.Forget(last_compute);
     CHECK_FALSE(memo.Clean(last_compute, key));
     CHECK(memo.Clean(last_graphics, key));
-    // Out of range: nothing stored, nothing clean, no write past the arrays (the sanitizers watch this one).
-    memo.Store(G::NumStorageSlots, key);
-    memo.Store(G::NumStorageSlots + 1000, key);
+    // Out of range: never clean, and no wrapped read. Store and Forget out of range are a bug the static_asserts of
+    // buffer_cache_base.h rule out; they assert (AUD-D7), which a Catch2 case cannot assert on.
     CHECK_FALSE(memo.Clean(G::NumStorageSlots, key));
     CHECK_FALSE(memo.Clean(G::NumStorageSlots + 1000, key));
-    CHECK_FALSE(memo.Clean(0, key)); // no wrapped write
-    memo.Store(0, key);               // and no wrapped read
+    CHECK_FALSE(memo.Clean(0, key));
+    memo.Store(0, key);
     CHECK_FALSE(memo.Clean(G::NumStorageSlots, key));
-    memo.Forget(G::NumStorageSlots);
     CHECK(memo.Clean(last_graphics, key));
     CHECK(memo.Clean(0, key));
 }
@@ -114,9 +118,9 @@ TEST_CASE("geometry binding memo: a sync is skipped only for the same buffer, ep
     CHECK_FALSE(memo.Clean(3, key));
     memo.Store(3, key);
     memo.Store(G::IndexSlot, key);
-    memo.Clear();
+    memo.Forget(3); // one slot forgotten, the other kept
     CHECK_FALSE(memo.Clean(3, key));
-    CHECK_FALSE(memo.Clean(G::IndexSlot, key));
+    CHECK(memo.Clean(G::IndexSlot, key));
     // Stored only when both sums were taken and did not move during the sync.
     CHECK(G::AfterSync(true, 5, true, 5) == G::SyncStep::Store);
     CHECK(G::AfterSync(true, 5, true, 6) == G::SyncStep::Run);

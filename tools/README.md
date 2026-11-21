@@ -87,6 +87,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   registro, `RECORD_REVISION` (apaga os caches); só a tradução a partir dele, `TRANSLATION_REVISION`
   (`shader_recompiler/translation_revision.h`; na dúvida, a primeira); só um backend, o `CACHE_VERSION_BASE` dele.
 - `sh tools/msvc-check/run.sh <base>` sobre toda entrega de código: 0 achados.
+- **Mudança de padrão** (o modo padrão de uma política, ou o que um relatório imprime) roda o `back-stats-harness`, que afirma a tabela do relatório; mudança em header que a nuvem não compila (templates do `buffer_cache.h`, `vk_*`) pede o build do Windows antes do item seguinte (AUD-D6, `docs/draw-path-plan.md` 32.52).
 - Os casos `[!shouldfail]` documentam defeitos conhecidos: não os apague.
 - Harness novo entra na tabela de `tools/README.md` e em `docs/code-index.md` no commit que o cria.
 - Dependências numa sessão nova: `apt-get install -y catch2 libboost-dev libfmt-dev` (mais `libvulkan-dev` para o

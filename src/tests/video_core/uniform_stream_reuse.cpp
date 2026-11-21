@@ -127,7 +127,7 @@ TEST_CASE("uniform stream reuse: eight misses in a row bypass the table for 64 b
     }
 }
 
-TEST_CASE("uniform stream reuse: sizes the table does not take, out-of-range slots and Clear", "[uniform-stream-reuse]") {
+TEST_CASE("uniform stream reuse: sizes the table does not take and out-of-range slots", "[uniform-stream-reuse]") {
     T table;
     std::uint32_t next = 1;
     CHECK(DoBind(table, 0, 0, 0x1000, Bytes(1, U::MaxBytes), 1, next).kind == T::Verdict::Kind::Miss);
@@ -136,8 +136,8 @@ TEST_CASE("uniform stream reuse: sizes the table does not take, out-of-range slo
     CHECK(DoBind(table, 0, 0, 0x1000, Bytes(1, 0), 1, next).kind == T::Verdict::Kind::Direct);
     CHECK(DoBind(table, U::NumStages, 0, 0x1000, Bytes(1, 16), 1, next).kind == T::Verdict::Kind::Direct);
     CHECK(DoBind(table, 0, U::NumSlots, 0x1000, Bytes(1, 16), 1, next).kind == T::Verdict::Kind::Direct);
-    table.Clear();
-    CHECK(DoBind(table, 0, 0, 0x1000, Bytes(1, U::MaxBytes), 1, next).kind == T::Verdict::Kind::Miss);
+    // Nothing empties the table: an entry answers only for its own tick.
+    CHECK(DoBind(table, 0, 0, 0x1000, Bytes(1, U::MaxBytes), 2, next).kind == T::Verdict::Kind::Miss);
 }
 
 TEST_CASE("uniform stream reuse: the hit is decided by the bytes, so a reused ref is never of other bytes (verify's rule)",

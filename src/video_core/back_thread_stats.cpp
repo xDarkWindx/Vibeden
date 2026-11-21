@@ -1041,7 +1041,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "{:.0f}/s, with different bytes {:.0f}/s; auto (15.65): n_hat {:.1f} entries per cut, S {:.2f} us, "
                    "E {:.2f} us, C {:.2f} us, b {:.1f}; cuts bought at the first entry {:.0f}/s, bought mid-cut "
                    "{:.0f}/s, rented only {:.0f}/s, refreshes {:.0f}/s, retakes {:.0f}/s; producer copies (LW-2, "
-                   "draw-path-plan 32.42): producers that copied {:.0f}/s ({:.0f} pages/s), snapshot pages read from a "
+                   "draw-path-plan 32.42): producers that copied {:.0f}/s ({:.0f} pages/s), skipped inside a posted packet "
+                   "or a draw scope (must be 0) {:.0f}/s, snapshot pages read from a "
                    "copy {:.0f}/s, downloaded instead: no copy {:.0f}/s, copy short of the GPU words {:.0f}/s, changed "
                    "since the producer {:.0f}/s (draw {:.0f}/s, inline {:.0f}/s, clear {:.0f}/s, upload {:.0f}/s, CPU "
                    "{:.0f}/s, delete {:.0f}/s), tick not submitted (an error) {:.0f}/s; waits for copy ticks with the "
@@ -1064,7 +1065,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    gauge(lists.auto_break_even), per_s(Take(lists.auto_bought_first)),
                    per_s(Take(lists.auto_bought_mid)), per_s(Take(lists.auto_rented_only)),
                    per_s(Take(lists.auto_refreshes)), per_s(Take(lists.auto_retakes)), per_s(Take(lists.copy_flushes)),
-                   per_s(Take(lists.copy_pages)), per_s(Take(lists.copy_hits)), per_s(Take(lists.copy_fallbacks_new)),
+                   per_s(Take(lists.copy_pages)), per_s(Take(lists.copy_skipped_unordered)), per_s(Take(lists.copy_hits)), per_s(Take(lists.copy_fallbacks_new)),
                    per_s(Take(lists.copy_fallbacks_incomplete)), per_s(stale_total), per_s(stale[1]), per_s(stale[2]),
                    per_s(stale[3]), per_s(stale[4]), per_s(stale[5]), per_s(stale[6]),
                    per_s(Take(lists.copy_fallbacks_tick)), us_per_s(Take(lists.copy_wait_ticks)));

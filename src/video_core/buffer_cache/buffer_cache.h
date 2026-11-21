@@ -27,6 +27,7 @@
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_sides.h"
+#include "video_core/render_pages.h"
 #include "video_core/draw_split.h"
 #include "video_core/texture_cache/discard_watch.h"
 #include "video_core/download_staging.h"
@@ -88,7 +89,9 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify ? "verify" : "on",
                      VideoCommon::UniformStreamReuse::MaxBytes,
                      uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify
-                         ? "; verify binds as off and counts a reused copy that differs (must be 0)"
+                         ? "; verify binds as off and counts a reused copy that differs (must be 0); its interference: it reads "
+                           "the reused copy back from mapped (write-combined) GPU memory, hundreds of microseconds per "
+                           "draw, so times measured under verify are not the mode's"
                          : "");
         }
     }
@@ -2728,10 +2731,25 @@ bool BufferCache<P>::RecordListedPageCopies() {
         if (pages.empty()) {
             return false;
         }
+        // AUD-D1 (docs/draw-path-plan.md 32.52, 32.53): a copy is the page's content only because its command enters the
+        // scheduler after the producer's write. Inside a draw scope (commands go to a packet) or while the render thread
+        // plays a posted packet that order does not hold: no copy is recorded (the front downloads), counted.
+        bool unordered = VideoCommon::RenderPages::playing_packet != 0;
+        if constexpr (requires { runtime.CommandsOpen(); }) {
+            unordered = unordered || runtime.CommandsOpen();
+        }
+        if (unordered) {
+            namespace BackStats = VideoCommon::BackStats;
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.gpu_lists.copy_skipped_unordered, 1);
+            }
+            return false;
+        }
         struct Recorded {
             u64 page;
             ListCopyStaging staging;
             C::WordSet covered;
+            u64 bytes{}; ///< AUD-D3: the bytes of the page the buffers' pieces hold (complete when all of it)
         };
         boost::container::small_vector<Recorded, 8> recorded;
         for (const u64 page : pages) {
@@ -2751,6 +2769,7 @@ bool BufferCache<P>::RecordListedPageCopies() {
                 }};
                 buffer.MarkUsage(copies[0].src_offset, copies[0].size);
                 runtime.CopyBuffer(copy.staging.buffer, buffer, copies, true);
+                copy.bytes += end - begin;
                 for (u64 word = (begin - page_addr + 3) / 4; word < (end - page_addr) / 4; ++word) {
                     copy.covered.set(static_cast<size_t>(word));
                 }
@@ -2761,7 +2780,8 @@ bool BufferCache<P>::RecordListedPageCopies() {
         const u64 tick = runtime.CurrentTick();
         u64 kept = 0;
         for (Recorded& copy : recorded) {
-            if (list_page_copies.RecordCopy(copy.page, tick, copy.covered, true, copy.staging)) {
+            // AUD-D3: a page with a piece on no buffer is incomplete (its words there are not in `covered` either).
+            if (list_page_copies.RecordCopy(copy.page, tick, copy.covered, copy.bytes == C::PageSize, copy.staging)) {
                 ++kept;
             } else {
                 runtime.FreeDeferredStagingBuffer(copy.staging); // not queued by a producer: never expected

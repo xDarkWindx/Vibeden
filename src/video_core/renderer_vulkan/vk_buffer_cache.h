@@ -319,6 +319,11 @@ public:
         }
         return false;
     }
+    /// AUD-D1 (docs/draw-path-plan.md 32.52, 32.53): whether a draw scope is open, i.e. buffer commands go to a packet the
+    /// render thread records later, not to the scheduler now.
+    [[nodiscard]] bool CommandsOpen() const noexcept {
+        return command_stager.Open();
+    }
     /// Whether a staged packet waits for its replay (the render thread's gate on E flushes it after a catch-up).
     [[nodiscard]] bool CommandsPending() const noexcept {
         return command_stager.Pending();

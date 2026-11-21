@@ -3,7 +3,10 @@
 """Mutation check for docs/draw-path-plan.md 32.30 item 1 (BC-U1, policy uniform_stream_reuse): the pure table of
 src/video_core/buffer_cache/uniform_stream_reuse.h. Mutates a COPY of the header, builds
 src/tests/video_core/uniform_stream_reuse.cpp against it and runs every [uniform-stream-reuse] case alone through the
-shared Catch2 executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure kills a mutant."""
+shared Catch2 executor (tools/common/header_mutants.py). Only a normal CHECK/REQUIRE failure kills a mutant.
+
+Left out on purpose: ignoring `valid` in the lookup. With no Clear (AUD-D4) an entry is invalid only while it is empty
+(size 0, which no bind asks for) or between a Miss and its Commit, and the caller always commits: equivalent."""
 import os
 from pathlib import Path
 import sys
@@ -26,7 +29,6 @@ MUTATIONS = {
     "bytes-compare-short": ("std::memcmp(candidate->data, current, size) == 0", "std::memcmp(candidate->data, current, size - 1) == 0"),
     "address-ignored": ("candidate->tick == epoch && candidate->address == address && candidate->size == size &&", "candidate->tick == epoch && candidate->size == size &&"),
     "size-ignored": ("candidate->address == address && candidate->size == size &&", "candidate->address == address && size > 0 &&"),
-    "valid-ignored": ("if (candidate->valid && candidate->tick", "if (candidate->tick"),
     "hit-keeps-streak": ("                miss_streak[index] = 0;\n                return {Verdict::Kind::Hit", "                return {Verdict::Kind::Hit"),
     "streak-limit-off-by-one": ("if (++miss_streak[index] >= MissStreakLimit) {", "if (++miss_streak[index] > MissStreakLimit) {"),
     "no-bypass": ("            direct = BypassBinds;", "            direct = 0;"),
@@ -37,7 +39,6 @@ MUTATIONS = {
     "too-large-accepted": ("if (size == 0 || size > MaxBytes ||", "if (size == 0 ||"),
     "zero-accepted": ("if (size == 0 || size > MaxBytes ||", "if (size > MaxBytes ||"),
     "stage-unchecked": ("stage >= NumStages || slot >= NumSlots) {", "slot >= NumSlots) {"),
-    "clear-keeps": ("        for (Copy& copy : copies) {\n            copy.valid = false;\n        }", "        (void)copies;"),
     "commit-tick-dropped": ("        entry.tick = epoch;\n", "        (void)epoch;\n"),
     "commit-ref-dropped": ("        entry.ref = ref;\n", "        (void)ref;\n"),
     "take-keeps": ("return {take(counters.hits),", "return {counters.hits.load(std::memory_order_relaxed),"),

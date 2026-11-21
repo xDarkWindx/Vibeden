@@ -18,7 +18,8 @@
 // streams to the GPU, kept so that the next bind of the same guest bytes in the same stream epoch (a scheduler tick, whose
 // stream region is not recycled while it is current) binds the copy it already has instead of requesting and filling a new
 // one. Our own design after xFritchx uniform_stream_reuse.h: a member of the buffer cache (no global state), serialized
-// by its mutex, exact (the bytes are compared, never assumed), with a miss streak guard.
+// by its mutex, exact (the bytes are compared, never assumed), with a miss streak guard. No Clear (AUD-D4): an entry
+// answers only for its own tick, address, size and bytes, so nothing needs emptying.
 //
 // Pure: no Vulkan, no guest memory. `Ref` is the runtime's stream reference (buffer, address, offset). The caller gives the
 // bytes it reads from the guest (`current`); the table owns one copy per entry, which is what the caller writes to the
@@ -138,15 +139,6 @@ public:
         entry.size = size;
         entry.tick = epoch;
         entry.valid = true;
-    }
-
-    /// A new buffer cache state (a channel bind, a device loss): nothing kept means anything.
-    void Clear() {
-        for (Copy& copy : copies) {
-            copy.valid = false;
-        }
-        miss_streak.fill(0);
-        direct_left.fill(0);
     }
 
 private:

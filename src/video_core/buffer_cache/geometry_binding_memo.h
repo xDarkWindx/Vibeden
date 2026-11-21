@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
@@ -22,6 +23,8 @@
 //  - Sync: the SynchronizeBuffer of a bound range found nothing to upload. Key: the buffer and the epoch, the range and the
 //    sum of the dirty generations of its tracker managers (word_manager.h: raised wherever a CPU bit can be set). An equal
 //    sum means no CPU bit was set in those managers since: the range is still clean and the sync would upload nothing.
+// No Clear (AUD-D4, docs/draw-path-plan.md 32.52): nothing ever empties the memos; every key validates itself (the
+// binding epoch, the mapping generation, the dirty sum), so an entry of another state never matches.
 // Pure: no buffer cache, no Vulkan.
 namespace VideoCommon::GeometryBindingMemo {
 
@@ -68,11 +71,6 @@ public:
     void Store(std::size_t slot, const UpdateKey& key, const Binding& binding) {
         entries[slot] = {key, binding, true};
     }
-    void Clear() {
-        for (Entry& entry : entries) {
-            entry.valid = false;
-        }
-    }
 
 private:
     struct Entry {
@@ -108,20 +106,14 @@ public:
         return slot < N && valid[slot] && keys[slot] == key; // a slot out of range is never clean
     }
     void Store(std::size_t slot, const SyncKey& key) {
-        if (slot >= N) {
-            return;
-        }
+        // AUD-D7: the slot layout is tied to N by the static_asserts of buffer_cache_base.h; out of range is a bug.
+        assert(slot < N && "SyncMemo slot out of range");
         keys[slot] = key;
         valid[slot] = true;
     }
     void Forget(std::size_t slot) {
-        if (slot >= N) {
-            return;
-        }
+        assert(slot < N && "SyncMemo slot out of range");
         valid[slot] = false;
-    }
-    void Clear() {
-        valid.fill(false);
     }
 
 private:
