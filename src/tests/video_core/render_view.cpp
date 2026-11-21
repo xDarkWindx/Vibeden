@@ -1500,6 +1500,8 @@ TEST_CASE("render view waits: the line says each site and the total in ms per se
         only.other_wait_ticks[i] = 1000;
         CHECK(V::FormatWaits(only, 1.0, 1.0, false).find(std::string{V::OtherWaitNames[i]} + " 1.0") != std::string::npos);
     }
+    // BC1-0 (L4-D19): the engine gate keeps its slot under the new name.
+    CHECK(std::string{V::OtherWaitNames[static_cast<std::size_t>(V::OtherWait::EngineGate)]} == "engine gate");
 }
 
 // L4-1 (docs/draw-path-plan.md 32.49, 32.53, 32.57): the samples budget against the real Ledger.

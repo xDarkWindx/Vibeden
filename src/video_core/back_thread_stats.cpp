@@ -298,9 +298,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
         // L4-1: a samples seal on R other than a crossing breaks the budget's contract (must be 0): the line's alarm.
-        const bool seal_alarm = view.samples_seals_posted[1] + view.samples_seals_posted[2] + view.samples_seals_posted[3] +
-                                    view.samples_seals_posted[4] !=
-                                0;
+        bool seal_alarm = false;
+        for (std::size_t i = 0; i < static_cast<std::size_t>(RenderView::SealCause::Count); ++i) {
+            seal_alarm = seal_alarm || (RenderView::SealOnRenderIsDefect(static_cast<RenderView::SealCause>(i)) &&
+                                        view.samples_seals_posted[i] != 0);
+        }
         STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm, "{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
