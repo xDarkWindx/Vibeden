@@ -1,9 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-21 sobre `8987fd6`.
+Atualizado em 2026-11-21 sobre `e9b1349d`.
 
 ## 1. Agora
 
+- **Delta do Lote 4 revisado (32.54, rodada única):** `L4-0`/`L4-1` **aprovados**, item 2 do codador liberado. Resta 1 [B], `AUD-B1-B1`: o teste que 32.53 manda para o `AUD-B1` não tem harness (nenhum compila `buffer_cache.h`), e o commit A do item 1 já está liberado — ele precisa do delta curto antes de entrar. 4 [D] (`L4-D10`..`L4-D13`), sendo a mais útil a quinta causa `other` no contador de selos.
 - **Auditoria de rotina do código de ontem (32.52, a pedido do usuário):** 1 [B] `AUD-B1` (BC-G1: o memo de binding perde o `SynchronizeBufferWrites` dos fences `Accurate`, invisível ao `verify`; está no `dev` com padrão `on`) e 7 [D]. Precisa de dono: é código já aprovado, então o planejador abre item (ou manda o delta ao codador) e decide a ordem. `AUD-D1` vale antes de postar compute ou mesh.
 - Parecer do desenho do Lote 4 (32.50, **2ª leitura**; a 1ª foi ao registro): **bloqueado por `L4-B1`, `L4-B2`, `L4-B3`**, 9 [D]. O que mais importa: `L4-B3` (o desenho reverte a invariante de 32.7 — nenhum selo no R — e a prova que cita está no `Drain`, não no `Checkpoint`) e `L4-D1` (o contrato de `B4'` já não se sustenta: selo duplo do `PrepareCounter` superestima `packets` em 2; sem caso em jogo). Falta o fechamento do delta; `inbox/coder.md` segue travado e as duas caixas são tiradas pelo planejador (`inbox/README.md`). `L4-D9`: `L4-0` primeiro, e o `L4-1` entra como correção, não pela régua dos 3 ms.
 - Planejador fora: o usuário pediu o desenho ao revisor. Perfil lido (32.48); Lote 4 desenhado (32.49: L4-0, L4-1).
