@@ -179,30 +179,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.69 Relato: Bloco Crítico 1 implementado e verificado (codador, 2026-11-21; `666d4d1..cd3d735`)
-
-```text
-Item: BC1 (BC1-0, PD2-SYNC-DIRTY, PD2-RT-MEMO, PD2-CARRY). Commits: `666d4d1..cd3d735` (5 commits: os 4 do pedido e `a5a8a4e`, só testes). Relato: `draw-path-plan.md` 32.69.
-Harnesses: frame-stats-harness 468 casos / 1.293.248 asserções em `O2`, `TSan` e `ASan/UBSan` (os 3 verdes; 1 falha isolada em `ring_publish.cpp:181` no primeiro `ASan`, passou na repetição, ver abaixo); back-stats-harness 38 casos / 1.104 asserções (6 execuções); query-segments-harness `run.sh` 36 casos / 1.412.666 asserções e 13 casos de progresso / 96 asserções, nas 3 builds (ledger não tocado).
-Mutações: 101 mutantes de `render_view.h` e `render_pages.h`, todos derrubados por asserção (controle 0 de 47..56 casos): BC1-0 sem mutante próprio (1 CHECK novo do nome); SYNC-DIRTY 65 (`budget-*`, `l41-*`, `sd-*`); RT-MEMO 14 (`rt-memo-*`; 11 em `render-pages-mutants.py`); CARRY 20 + 2 dos existentes (`packet-end-merged`, `b5-kind-aliased`, com a enumeração nova). Varredura final dos 68 de `budget-*`/`l41-*`/`sd-*`/`rt-memo-*` de `render-view-mutants.py` sobre o HEAD, depois de todos os commits de código: 68 de 68.
-msvc-check: `208caa3`: 13 arquivos, 13 verificados, 0 parciais, 0 não verificados, 0 achados.
-Não compilou na nuvem: nenhum no `msvc-check` (checa por sintaxe); o link e a execução de `vk_rasterizer.cpp`, `vk_query_cache.cpp`, `back_thread_stats.cpp`, `buffer_cache.h` e `gpu_split.cpp` são do Windows. `cloud_compile.sh` não rodou.
-Só o Windows confirma: `samples drains in a posted packet` = 0, `reports without packet`, `sync view skipped`, `carried ops ...` na linha `Render thread`; que a Frente não trava em `WaitRenderAtFrontDrain`; o `Park` de `query` (42 ms/s) cai; `rt_mark_range_*`; Ocarina na sacada e os 3 outros jogos de referência (FE, Pokopia, Bananza) sem regressão.
-Custo esperado: por draw/clear: 1 `load` relaxado (`UnbudgetedLedgerMutations`) por reserva e `view_epoch` (+1) por método; por report/reset: nenhum pacote; por catch-up: `SyncViewEngine` e `SamplesPressure` só sob demanda. Nenhum A/B medido (nuvem não roda o jogo); orçamento de `perf-ledger.md` não lançado.
-Lacunas locais decididas: abaixo (6).
-Parei por: fim da entrega.
-```
-
-- **Desvios de 32.65/32.67 (e o motivo):**
-  - `CarriedQueryArgs` guarda `type` e `flags` como `uint32_t` (o header puro não conhece `QueryType`); o rasterizador converte (`RunCarried`).
-  - `has_pending_carried` desce **depois** do `Post` (pacote com as ops) e **depois** do dreno em `E` (`DrainCarriedOnEngine`, também com exceção), não "logo após o `TakeAll`": a Frente não pode passar com `E` ainda executando nem com o pacote ainda não postado. `WaitRenderAtFrontDrain` lê o flag **antes** de `WaitForAllPosted()` e repete até ver o flag baixo.
-  - `CatchUpSteps` (template puro em `render_view.h`) fixa a ordem espera → dreno → sync → marca, para o mutante de `BC1-B1` existir; `CatchUpRender` o usa.
-- **Lacunas locais decididas:** (1) `GateOnEngine` e `FlushCarriedOnBack` não drenam com `CacheLockMark::Held()` (E dentro da metade de um draw): a lista espera a próxima entrada; (2) `CanPostPacket()` é consultado antes de reservar (`TryPostReset`/`TryPostQuery` não passam mais por `BeginPostedPacket`); (3) a Frente espera as carregadas com `yield` e depois `sleep` de 50 µs, sem limite, com `LOG_ERROR` após 2 s; (4) `StoreConsumed` só chama o dreno com `front_waiting` ou `front_asks_carried`; (5) `PacketKind::Query`/`ResetCounter` e seus casos em `PlayOutsideDraw` ficam sem emissor (remover pede outro commit); (6) o texto `"progress cap"` não era afirmado por nenhum teste (o caso itera `OtherWaitNames`): acrescentei 1 CHECK do nome novo.
-- **Sobreviventes achados e corrigidos antes de entregar:** `sd-needs-refresh-ignored`, `sd-query-tail-not-set`, `sd-reset-no-read-when-failing`, `sd-skipped-not-taken`, `sd-no-packet-not-printed`, `rt-memo-lookup-ignores-size`, `rt-memo-empty-inserted`; `sd-foreign-ignored` só morria no teste unitário e o diferencial de `BC1-B3` foi reforçado (R termina sozinho; relatos estrangeiros duplos) até derrubá-lo; 6 mutantes novos não compilavam (parâmetro sem uso) e foram refeitos.
-- **Surpresa:** `ring_publish.cpp:181` (`idle_publishes > 0`, modelo de tempo isolado, não toca o código mudado) falhou 1 vez no `ASan` com a máquina carregada; a repetição e a rodada seguinte passaram (hipótese: sensível a carga).
-- **Hipótese a medir:** `view_epoch` sobe em todo `CallMethod`, então `SyncViewEngine` só é pulado entre dois catch-ups sem nenhum método; a taxa de `sync view skipped` pode ser baixa em jogo com muito método (conferir no Windows antes de contar o ganho).
-- **Não testado:** `SamplesStreamer::Pressure` (dedução de regiões, `L4-D15`) e o `NoteUnbudgetedMutation` dos 5 sítios (`vk_query_cache.cpp`) não compilam na nuvem; o modelo do teste os imita, e o `msvc-check` só os confere por sintaxe. As hooks de `gpu_split.cpp` (`StoreConsumed`, fim de anel) também.
-
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 ### 32.72 Fechamento corrigido do Bloco Crítico 2 (`RT-M1` e `PD2-WFI`) — delta sobre `BC2-B1`..`BC2-B5` e `BC2-D1` (planejador, 2026-11-21; sobre `434431e`, substitui `32.70` no registro)
 
@@ -389,72 +365,6 @@ modelada, controle e delta. Controle 3/4 WFIs aceitos, três débitos e um selo.
 selo. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão de desenho. Jogo e A/B no Windows
 pendem da implementação.
 
-### 32.83 Parecer do diff do Bloco Crítico 1 (32.69) sobre `666d4d1..cd3d735` (revisor, 2026-11-21)
-
-**Veredito** — lote bloqueado. [B] abertos — `BC1-B4` e `BC1-B5`. BC1-0 e PD2-SYNC-DIRTY conferidos no
-escopo deste diff. As duas correções abaixo são de PD2-RT-MEMO e PD2-CARRY.
-
-- **[B] `BC1-B4` (PD2-RT-MEMO)** — a identidade do memo é o endereço do `MemoryManager`. O cache vive no
-  rasterizador, `Prepare` só limpa quando muda a geração, e `BindChannel` limpa apenas `rt_marked_memory`
-  (`render_pages.h:156–224`, `vk_rasterizer.cpp:578–600,613–618,5226–5229`). A geração começa em 1 em cada
-  espaço (`map_generation.h`), e `MemoryManager` já tem um identificador de instância (`memory_manager.cpp:38–45`).
-  Após reciclar o endereço da instância, o primeiro draw no espaço novo pode pular a tradução do mesmo
-  endereço GPU e deixar de marcar páginas físicas diferentes. Com `macro_query_reads=stale`, essa marca
-  participa da decisão de ler um report sem alcançar R (`vk_rasterizer.cpp:3143–3159`). A sonda reproduziu
-  o hit com o cache real, duas instâncias lógicas no mesmo armazenamento e a mesma geração. Fecha quando
-  a troca de instância impedir esse hit. Testar reutilização do endereço do objeto com nova identidade,
-  mesma geração e tradução distinta, e preservar hit entre draws do mesmo espaço.
-- **[B] `BC1-B5` (PD2-CARRY)** — uma exceção no primeiro carry aborta o restante do trailer e o corpo do
-  pacote (`vk_rasterizer.cpp:2080–2085,2157–2163,2298–2306`). `Channel::Loop` guarda a exceção, avança
-  `played` e toca o próximo pacote. `WaitRenderAtFrontDrain` só espera `WaitForAllPosted`, que não observa
-  a falha (`render_thread.h:304–321,525–550`, `vk_rasterizer.cpp:2104–2135`). No caminho de E, uma falha
-  também pode deixar parte da fila local sem executar e o sinal de pendência descer no desenrolamento
-  (`render_view.h:1006–1028`, `vk_rasterizer.cpp:2058–2077`). São novos pontos de perda de trabalho já
-  aceito na mesma unidade, mesmo com a exceção do canal tratada em um empréstimo futuro. Fecha com
-  protocolo que preserve a ordem de todo trabalho aceito ou interrompa explicitamente os consumidores
-  dependentes em E, R e na Frente. Injetar falha no primeiro de dois carries em R, com draw no mesmo
-  pacote, pacote seguinte enfileirado e dreno da Frente. Cobrir também a falha durante o dreno em E.
-- **[D] `BC1-D11` (estudo 7.1)** — `front_waiting` também sinaliza `WaitForSpace`, que só precisa de
-  vaga no anel da Frente. `StoreConsumed` pode esperar slot em R ao postar `CarriedOnly` antes de avisar
-  a Frente que já há vaga em E (`gpu_split.cpp:248–305`, `vk_rasterizer.cpp:1930–1951,2035–2055`).
-  Separar espera por espaço do pedido de drenar carry. Medir pacotes avulsos por motivo (fila cheia,
-  ociosidade ou dreno), além de ops avulsas: `carried_alone` soma `slot.carried.Size()`, e a meta <500/s
-  do estudo é de pacotes. Conferir `StoreConsumed` sem dreno sob pressão do anel e o dreno já em dia.
-- **[D] `BC1-D12` (estudo 7.3–7.5)** — confirmar custo com stats desligadas. `CarryOp` publica
-  `has_pending_carried=true` a cada aceite, inclusive dentro de um trailer já pendente
-  (`vk_rasterizer.cpp:1997–2019`). `CallMultiMethod` incrementa o epoch na entrada e volta a incrementá-lo
-  em cada `CallMethod` do ramo genérico (`maxwell_3d.cpp:641–707`). Preservar publicação por transição
-  e conferir as entradas que se delegam ao mesmo funil. O contador de mutações cobre os cinco sítios
-  do ledger e `Pressure(true)` fica sob demanda. Medir releituras por motivo, recusas de samples e
-  `sync_view_skipped`, porque uma queda de `Park` sozinha não comprova queda do custo de E.
-- **A/B do Bloco 1.** Comparar Combo antes e depois do lote na mesma cena e política, pelo método de
-  `measurement.md`. Conferir queda de trabalho de E mais `Park`, com `query`, `packet slot`, `draw slot`,
-  taxa de pacotes e drenos/espera por espaço da Frente discriminados. Usar as metas do estudo 4, 6 e 7
-  como referências, com imagem, cauda e zero alarmes de correção. WFI e Mesh são alvos do Bloco 2.
-  Publicar o custo medido antes de atribuir ao lote o ganho de FPS.
-
-**Rodou** — leitura dos cinco commits e do estudo, duas sondas C++ com os helpers de produção: hit após
-reciclar o endereço e avanço do canal após falha injetada no carry. As sondas não executam o rasterizador.
-**Não rodou** — harnesses, mutantes e `msvc-check` já relatados em 32.69. Build/jogo no Windows e A/B pendentes.
-
-### 32.87 Parecer do micro-delta de BC1-B5 (32.86) sobre `53a880fd` (revisor, 2026-11-21)
-
-**Veredito** — BC1-B5 fechado e diff do Bloco Crítico 1 aprovado. [B] abertos — nenhum.
-Validação em jogo e A/B pendentes (32.83).
-
-- **BC1-B5.** `MacroQueryReadIsStale` inclui o halt no predicado. Se E observa o halt na decisão,
-  `FlushRegion` segue para `CatchUpRender` e lança. Se a decisão já aceitou o hit, a checagem antes
-  do retorno intercepta o halt publicado entre as duas leituras. Isso impede o retorno ao
-  `ReadBlockImpl` para a cópia do report nos dois casos
-  (`render_view.h:1114–1134`, `vk_rasterizer.cpp:1399–1420,3147–3180`, `memory_manager.cpp:488–508`).
-  Com o halt desligado, o hit elegível acrescenta duas leituras acquire e nenhuma espera por R.
-- **Cobertura e medição.** O teste modela a borda da cópia nos três casos e a sonda de 32.86 exercitou
-  o trecho de produção, inclusive o mutante da checagem final. Permanecem os critérios de 32.83 para
-  `E + Park`, `CarriedOnly` por motivo, espera da Frente, imagem e cauda.
-
-**Rodou** — leitura do diff de `53a880fd`, do teste e do relato 32.86, sem repetir as suítes, os mutantes
-e o `msvc-check` já relatados. **Não rodou** — build completo, jogo e A/B no Windows.
-
 ### 32.89 Desenho do Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`) — desbloqueio de `F ↔ E` e `UBO_KEEP` (planejador, 2026-11-21; sobre `f79e495`, rótulo `32.88` reservado ao relato do Bloco Crítico 2)
 
 **Objetivo (medido em `critical-path-study.md` 2, 4 e 6):** atacar os gargalos medidos de **`F ↔ E / GPU Host`** e do **trabalho de `E` nos uniformes** (ganho simultâneo na Base+`pin` e no Combo, alvo conjunto de **−5,5 a −8,0 ms/quadro**), sem tocar em nenhuma thread fora do caminho crítico e preservando integralmente todas as invariantes dos Blocos 1 e 2 (`32.65`–`32.87`).
@@ -515,72 +425,6 @@ e o `msvc-check` já relatados. **Não rodou** — build completo, jogo e A/B no
   1. `LW-2b`: primeiro `gpu_list_reads=verify` (`0` divergências); depois `cut` normal medindo queda de `FallbackStale(Cpu)` (`1.572–1.885/s`), `Finish()/s` (`127–159/s`), `front time on GPU-written lists` e `back idle`.
   2. `FM-1`: queda de `FrontRunMacro` / `drain end to next publish` (`61–65 µs`) sem estatísticas.
   3. `BC-U2`: primeiro `uniform_stream_reuse=keep-verify` (`verify_mismatches == 0` e taxa de `provable/s`); depois `keep` vs `off` medindo queda no tempo útil de **`E`** (e total `E + Park` no Combo), imagem e cauda. Só vira padrão após A/B positivo.
-
-### 32.90 Parecer do desenho do Bloco Crítico 3 (32.89) sobre `8f8d0ce` (revisor, 2026-11-21)
-
-**Veredito:** bloqueado. [B] abertos: BC3-B1, BC3-B2, BC3-B3, BC3-B4. A retirada de `C3-E4` está confirmada
-(`maxwell_3d.cpp:773–777`, `acquire_answer.h:536–540,599–618`). Nenhuma armadilha de `critical-path-study.md` 7 é
-tocada. `LW-2b` está exato nos quatro casos, e conferi `list_page_copies.h:65–132`, `gpu_written_list.h:240–275` e
-`buffer_cache.h:2467–2490,2623–2720`. Os [B] estão em `FM-1` (vida e alcance) e em `BC-U2`, que repete a forma de `BC-U1`.
-
-- **[B] BC3-B1 (`FM-1`, vida da view):** `MemoryRead` é o alias de quatro sítios que fazem
-  `const MemoryRead memory_read = [&]...`: `maxwell_3d.cpp:1396,1618,1785` e `macro.cpp:1357`. Com uma view não-dona, a
-  view guarda o endereço de um lambda temporário, que morre ao fim da declaração. A view fica pendurada no hit de
-  memória da macro. O desenho cita `kepler_compute.cpp`, que não constrói `MemoryRead`, e omite `macro.cpp`. Fecha
-  quando: o construtor a partir de rvalue é `= delete`. Os quatro sítios passam a usar lambda nomeado + view.
-  `macro.cpp` entra na lista de arquivos. Um `static_assert(!std::is_constructible_v<MemoryReadView, L&&>)` entra no teste.
-- **[B] BC3-B2 (`FM-1`, span 1-shot):** `FrontRunMacro` lê `fs.parameters` também depois da execução.
-  `consumed` (`maxwell_3d.cpp:1424`), a rota `macro_on_back` (`MOB::Decide`, `:1519`), `DeferWords` (`:1560`),
-  `FrontVerifyAfter` (`:1565`) e `clear` (`:1567`) dependem dele. Se um deles ficar em `fs.parameters` com o span direto,
-  a macro vai ao back sem parâmetros e a imagem sai errada, sem erro. Fecha quando: o desenho diz que `FrontRunMacro`
-  recebe `std::span<const u32>` e lista todo uso acima como lido dele. O teste cobre o 1-shot com
-  `macro_on_back=on` e `verify`.
-- **[B] BC3-B3 (`BC-U2`, cobertura não fechada):** o caminho rápido de hoje lê a memória do jogo a cada bind
-  (`buffer_cache.h:1394–1396`). Por isso ele é imune a escritas que o rastreador não vê. `keep` troca essa base pela
-  confiança no rastreador, mas a lista de escritores termina em "ex.:". Há escritores fora dela sem
-  `MarkRegionAsCpuModified`. O download de buffer do cache de texturas usa `WriteBlockUnsafe`
-  (`texture_cache.h:1355`). O preenchimento `remap_const` de 1 ou 2 bytes em `maxwell_dma.cpp:107` escreve sem aviso
-  algum. Sem um inventário fechado, a afirmação "Cobertura completa" fica como hipótese (5.4). Um escritor esquecido gera
-  uniforme velho sem contador (5.1). Fecha quando: há um inventário fechado das escritas na memória do jogo em
-  `src/video_core` e nos serviços (`WriteBlockUnsafe`, `Write<T>`, `device_memory.Write*`). Cada escritor sobe a geração
-  ou tem prova e contador de que não cai em página de UBO, com um teste por subida nova. A alternativa é declarar `keep`
-  como mitigação relaxada (4.1), que só é selecionável enquanto o inventário não fecha.
-- **[B] BC3-B4 (`BC-U2`, a armadilha de `BC-U1`, `32.35`):** `keep` acrescenta `IsRegionCpuModified` +
-  `DirtyGenerationSum` em cada bind (~15 mil por quadro: 2.902 draws × 5,34 UBOs). O hit exige `tracked`. Toda página de
-  UBO que o motor escreve por CB data vira `CpuModified`, pelo caminho `WriteBlockCached(Memo)` → `FlushCaching` →
-  `WriteMemory`, e o caminho rápido nunca a limpa, porque não chama `SynchronizeBuffer` (`buffer_cache.h:1376–1396`).
-  A taxa de hit é então uma premissa não medida, num custo por draw em `E`. É a forma exata que regrediu em `BC-U1`. A
-  estrutura ampliada já tem `MissStreakLimit`/`BypassBinds` (`uniform_stream_reuse.h:28–30`), mas o desenho não os leva
-  para `keep`. Fecha quando: `keep` e `keep-verify` usam o bypass por sequência de misses e não tocam a tabela de 2,46 MiB.
-  `keep-verify` conta as recusas por causa (`untracked`, geração, tick, endereço/tamanho). A rodada no Windows tem uma
-  condição de parada escrita: com `provable/s` abaixo do limiar que o planejador fixar, não há A/B de `keep`.
-- **[D] BC3-D1 (`LW-2b`, premissa do ganho):** `Finish()` é por corte. Uma única página do corte que caia por `Upload`,
-  `Clear` ou `Inline` (~200/s) ou por `Incomplete` mantém o `Finish`. `stale_kind` guarda a última mutação, então a
-  página `Cpu` que depois recebe `Upload` continua stale. Alternativa: na rodada, contar os cortes cujo único motivo de
-  queda era `Cpu`, e acompanhar `FallbackIncomplete` e `Upload` depois de `LW-2b`.
-- **[D] BC3-D2 (`LW-2b`):** mais hits geram mais espera de tick de cópia com o mutex preso
-  (`ServeListPagesFromCopies`, hoje 42–70 ms/s). O ganho é `Finish` menos essa espera. Medir `copy_wait_ticks` junto.
-- **[D] BC3-D3 (metas):** os −2,5 a −3,5 ms de `LW-2b` no estudo (`critical-path-study.md` 4, 1.1 ii) incluíam cortar o
-  `split.Drain()`, que o desenho preserva. A meta conjunta de −5,5 a −8,0 ms fica, portanto, otimista. Com a saída de
-  `C3-E4`, o maior item de `F ↔ E` (1.2, acquires `equal`, 686 + 1.052/s) fica sem dono. Alternativa: registrá-lo em
-  `plan.md` ou `backlog.md`.
-- **[D] BC3-D4 (`FM-1`, diagnóstico):** o estudo atribui o `new`/`free` a `std::vector`, mas `fs.parameters` usa
-  `clear()` e mantém a capacidade (`maxwell_3d.cpp:1425`). A causa via `std::function` é plausível, mas é hipótese. O SBO
-  do `std::function` do MSVC x64 é de 56 B, não de 32 B (hipótese, não conferida aqui), e com 9 refs (72 B) a alocação
-  continua. Pare se: o perfil depois de `FM-1` ainda mostrar `operator new` sob `FrontRunMacro`. O contador de alocações
-  do teste fica num TU próprio.
-- **[D] BC3-D5 (`FM-1`, Fenômeno 2):** cortar tempo de `F` só rende se `E` espera `F`. Medir o `back not busy` e o
-  `drain end to next publish`, não só a fatia de `FrontRunMacro`.
-- **[D] BC3-D6 (`BC-U2`):** `StreamEpoch()` é `scheduler.CurrentTick()` (`vk_buffer_cache.cpp:1289`), lido em `E`. Com
-  `render_thread=on`, R grava o draw postado depois. Rodar `keep-verify` também no Combo. O `FlushCaching` antes de todo
-  bind (`vk_rasterizer.cpp:1173,1770,2228`) é o que torna a escrita de CB data visível ao rastreador. Escrever isso como
-  invariante, com teste.
-- **[D] BC3-D7 (circuit breaker):** `LW-2b` é a 3ª tentativa nas listas e `BC-U2` é a 2ª nos UBOs. As duas miram causas
-  medidas, então não recomendo parar. Cada uma ganha um "Pare se" no desenho fechado.
-- **Fora do diff:** nada.
-
-**Rodou:** só leitura (desenho, estudo e código citado). **Não rodou:** harnesses e mutantes (desenho, sem código);
-logs `103726`/`103343` não estão no repositório, e os números do estudo foram aceitos como relatados.
 
 ### 32.91 Complemento do parecer 32.90: o Bloco Crítico 3 contra os Blocos 1 e 2 (revisor, 2026-11-21, sobre `08dbb74`)
 
@@ -701,3 +545,24 @@ BC3-B5. Os [D] de 32.90 e 32.91 foram incorporados.
   Combo até que isso seja corrigido.
 
 **Rodou:** só leitura (32.92 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
+
+### 32.94 Delta final do Bloco Crítico 3 (`BC3-B5`, `BC3-B6`, `BC3-D15`, `BC3-D16`) sobre `407e84c` (planejador, 2026-11-21)
+
+Fecha os dois `[B]` restantes de `32.93` (`LW-2b` e `BC3-B1`/`B2`/`B4` já fechados) e incorpora `BC3-D15` e `BC3-D16`:
+
+1. **`BC3-B5` (subidas de geração sob `buffer_cache.mutex`, thread por sítio e teste sob TSan):**
+   - **Entrada única sob trava no `BufferCache`:** `BufferCache::NoteGuestWrite(DAddr device_addr, u64 size)` — pré-condição: `buffer_cache.mutex` já tomado; chama `memory_tracker.RaiseDirtyGenerationRange(device_addr, size)`.
+   - **Sítio 1 — `maxwell_dma.cpp:107` (`remap_const` de 1–2 B, roda em `E` — ou na Frente sem split):** chama novo método `RasterizerInterface::NoteDirectGuestWrite(DAddr addr, u64 size)` (no-op em null/OpenGL; em `RasterizerVulkan`, toma `std::scoped_lock lock{buffer_cache.mutex}` + `VideoCommon::RenderThread::CacheLockMark` (`PD2-E4-B2`) e chama `buffer_cache.NoteGuestWrite(addr, size)`).
+   - **Sítio 2 — download de buffer do cache de texturas (`texture_cache.h:1355`, roda na thread de fences dentro de `FenceManager::PopAsyncFlushes`, `fence_manager.h:327–332`, onde `buffer_cache.mutex` e `texture_cache.mutex` já estão tomados):** sem acoplamento direto entre os caches — `FenceManager::PopAsyncFlushes` passa a `TextureCache::PopAsyncFlushes` um gancho de escrita (ex.: `[this](DAddr addr, u64 size) { buffer_cache.NoteGuestWrite(addr, size); }`), invocado para cada faixa escrita por `WriteBlockUnsafe` sob o `buffer_cache.mutex` já mantido pelo `FenceManager`.
+   - **Sítios internos do `BufferCache`** (`InlineMemory`, `CachedWriteMemory` ramo de upload, `DownloadMemory`, `ClearBuffer`, `CopyBuffer`): rodam em `E`/`R` já sob `buffer_cache.mutex` e chamam `NoteGuestWrite(addr, size)`.
+   - **Teste obrigatório sob TSan (`frame-stats-harness`):** duas threads concorrentes compartilhando `buffer_cache.mutex` (uma simulando `E`/`R` fazendo lookup/miss de `UniformKeepTable` + `DirtyGenerationSum`, outra simulando a thread de fences / `MaxwellDMA` chamando `NoteGuestWrite`), confirmando `0` data races sob TSan e invalidação imediata do hit após `NoteGuestWrite`.
+
+2. **`BC3-B6` (obrigações de 4.1 da mitigação `keep` + linha de log efetiva):**
+   - **Linha de log efetiva (`buffer_cache.h:79–96`):** substituir o ternário `Verify ? "verify" : "on"` por switch exaustivo nos 5 modos (`off`, `on`, `verify`, `keep`, `keep-verify`). Para `keep` e `keep-verify`, o log imprime explicitamente `uniform_stream_reuse=keep` ou `uniform_stream_reuse=keep-verify`, declara que é **mitigação relaxada** e aponta para `docs/draw-path-plan.md 32.92/32.94` (`AGENTS.md` 5.6).
+   - **Declaração completa de 4.1 (`planner.md` 5):**
+     - *O que fica relaxado e para quem:* para qualquer jogo com `uniform_stream_reuse=keep` selecionado manualmente (padrão `off`), bytes de UBO em página limpa podem ficar velhos caso um escritor fora do inventário atual (`WriteBlockUnsafe`/`Write<T>` em serviços ou caminhos ainda não auditados) modifique a página sem subir `dirty_gen`.
+     - *Evidência de que cabe:* o caminho exato (`off`) copia ~16 KiB/draw de uniformes (`5,34 UBOs × 3 KiB`) e custa ~2,0–2,5 ms/quadro em `stage buffers` no Ocarina (`critical-path-study.md` 4, `draw-path-plan.md` 32.35), enquanto `keep` opera em ~4,3 KiB no L1 com bypass `8/64` e `keep-verify` em RAM para auditar `verify_mismatches == 0` antes de qualquer promoção.
+
+3. **`BC3-D15` e `BC3-D16`:**
+   - Em `MemoryReadView` (`src/video_core/macro_turing.h`), restringir o construtor `template <class F> MemoryReadView(F&)` com `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)` para preservar o construtor de cópia trivial em lvalues não-`const` (`BC3-D15`).
+   - Confirmado (`BC3-D16`): a marcação de `GpuModified` em `E` nos destinos do WFI pertence ao Bloco 2 (`32.88`), e `keep` não entra no Combo até isso estar verificado na revisão do diff do Bloco 2.
