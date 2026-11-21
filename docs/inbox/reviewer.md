@@ -1,12 +1,6 @@
 # Pedido em aberto ao revisor
 
-Delta final fechando **`BC2-B2` e `BC2-B5`** de `PD2-WFI` em `docs/draw-path-plan.md` 32.78 (sobre `b488739`; `RT-M1` e `BC2-B3` já fechados):
-- `BC2-B2`: em vez de tentar `MarkRegionAsCpuModified` e retomar pelo legado, qualquer exceção após o ponto sem retorno (abertura de `DrawCommandsScope`) encerra explicitamente o caminho — `SCOPE_EXIT` dá `DetachDrawCommands` sem replay em `E` sob a trava, levanta o mesmo `wfi_fatal_halt` terminal (impedindo `R` e Frente de avançar), descarta o slot não postado, libera trava/`PrepareScope` e **relança (`throw;`)** a exceção sem retomar o stream (igual ao `WaitForIdle` legado, que também propaga exceção de alocação).
-- `BC2-B5`: `front_drain_hook` (`WaitForRenderAtDrain()`, chamado em `GpuSplit::Drain`, `WaitUntil` e `WaitListCutSlow`) checa `wfi_fatal_halt.load(acquire)` logo após `WaitForAllPosted()` e lança `std::runtime_error` **antes** de `GpuSplit::Drain` retornar ou chamar `EnterFrontDrain()`, impedindo a Frente (mesmo com `E` ociosa) de ler semáforo com valor antigo, sem deadlock. Teste injetando miss com `E` ociosa + Frente esperando o dreno, além de `R` e `DrawIndirect`.
-
-
-
-
-
-
-
+Delta final fechando o único `[B]` restante (**`BC2-B5`**) de `PD2-WFI` e incorporando todos os pontos da auditoria `32.80` em `docs/draw-path-plan.md` 32.81 (sobre `62a3a5d`; `RT-M1` e `BC2-B2`/`B3`/`B4` já fechados):
+- **`BC2-B5` nos três ramos do corte de command lists + preservação da Frente/carry:** `RenderThread::ThrowIfFatalHalt()` (1 load atômico `acquire` de `wfi_fatal_halt`; zero espera por `R`, zero consulta a caches e zero carry quando `false`) chamado no retorno rápido de `GpuSplit::WaitListCut()` (`gpu_split.h:284–288`) e no retorno cedo de `GpuSplit::WaitListCutSlow()` (`gpu_split.cpp:405–408`); no ramo que espera, removido o destrutor `noexcept` `RenderToo` e chamado `WaitForRenderAtDrain()` explicitamente fora de destrutor após `WaitForBack`, propagando `std::runtime_error` sem `std::terminate`. Testes nos 3 ramos com halt (entrada não lida/processada) e sem halt (0 esperas por `R` e 0 `CarriedOnly` nos retornos rápidos).
+- **`BC2-D1` (reserva pós-sonda `32.80`):** `TryReserveWfi()` debita `--room.packets` **e limpa `room.tail_has_report = false`** ao aceitar WFI (em FIFO o `Presync` sela o tail; WFIs consecutivos sem novo report não debitam de novo; limites inferiores de slices/bank_slots/reports preservados); `TryReserveQuery` volta a marcar `room.tail_has_report = true`. Diferencial inclui o caso dirigido da sonda (4 vagas, margem 1, 1 report + 4 WFIs → 1 selo real, 4 aceitos, 0 recusas falsas).
+- **Custo por report, replay e lookup (`32.80`):** deduplicação de página distinta por janela em `NoteSamplesSyncRange` (cobrindo 2 páginas em cruzamento de borda; `DrainCarriedOnEngine` sem duplicar nem gastar limite); janela vazia pula `BufferOperations`/pinagem em `E` e replay sem `wfi_targets`/junções retidas não varre nem toma `retention_mutex` em `R`; em `RT-M1`, zero lookup duplo de `CurrentGraphicsPipeline()` ao cair no legado + contador diagnóstico de `raw_index_conversion`; protocolo de A/B Windows (Bloco 1 vs Blocos 1+2, medindo total `E + Park`).
