@@ -557,6 +557,31 @@ buffer vivo; o codador não precisa parar nisso.
 `geometry_binding_memo.cpp`, `tools/*/run.sh`, `extract_hooks.py` (lista de corpos). **Não rodou:** harness, mutantes,
 `msvc-check` (não há código no delta); Windows. Nada medido.
 
+### 32.57 Delta sobre 32.54: teste do `AUD-B1` e `L4-D10`..`D13` (revisor no lugar do planejador, 2026-11-21; sobre `f0859f64`)
+
+Conferido: nenhum harness compila `BufferCache<P>::GeometryBinding`; o `extract_hooks.py` só leva os ganchos de
+escrita da CPU (`NAMES`, :18). `AUD-B1-B1` procede.
+
+- **`AUD-B1-B1`, saída (a):** em `geometry_binding_memo.h`, predicado puro
+  `[[nodiscard]] constexpr bool NeedsWriteSync(bool accurate_fences, bool has_buffer) noexcept`
+  (`accurate_fences && has_buffer`). O acerto de `GeometryBinding` faz
+  `if (G::NeedsWriteSync(Settings::IsGPUFenceBehaviorAccurate(), static_cast<bool>(kept->buffer_id))) SynchronizeBufferWrites(slot_buffers[kept->buffer_id]);`.
+  Caso e mutantes em `geometry_binding_memo.cpp` / `geometry-binding-memo-mutants.py`: as quatro combinações, mais os
+  mutantes "sempre falso" e "ignora `has_buffer`".
+  - **Resíduo declarado:** a chamada em `buffer_cache.h` fica sem teste que a derrube. Quem a prova é o `msvc-check`
+    (compila) e a leitura do diff.
+  - **Pare se da 32.53, respondido em 32.54:** acerto do memo implica buffer vivo. O codador não precisa parar nisso.
+- **`L4-D10`:** quinta causa `other` no contador `samples seals in a posted packet`, por site (`Presync`, ramo de
+  banco), e o orçamento de log do `Drain` nas causas que valem 0 (`full`, `slices`, `reset`, `other`). `cross` não
+  loga.
+- **`L4-D11`:** `Pressure()` e `QueryCacheRuntime::SamplesPressure()` deixam de ser `const`, por causa do `Retire()`.
+- **`L4-D12`:** as regiões só são copiadas no `RefreshIfCaughtUp` chamado por `TryReserveQuery` (parâmetro
+  `with_regions`). Os outros `TryReserve*` refrescam só os contadores; com isso o superconjunto marca "regiões
+  desconhecidas", e o próximo report recarrega antes de reservar se o R estiver em dia, ou gasta 1 pacote se não
+  estiver.
+- **`L4-D13`:** nome do balde `post entry` em `DRAW_NAMES` no mesmo commit, mais
+  `static_assert(std::ranges::none_of(DRAW_NAMES, [](const char* n) { return n == nullptr; }))`.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
