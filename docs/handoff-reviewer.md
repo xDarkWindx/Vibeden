@@ -3,6 +3,7 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
+- **2ª revisão independente dos diffs de hoje (32.59):** concordo com o `aprovado` de 32.58. 3 [D] novos, e o que mais vale: `L4-D17` — a alternativa que `L4-D14` sugere (preservar o superconjunto quando a contagem de reports não subiu) **não é segura**; o seguro é carregar as regiões em todo `Refresh`, que custa ~0,02 ms/quadro. Sem isso, a medida não distingue "não ajuda" de "quase nunca armado".
 - Em curso: nenhum.
 - Próximo passo: planejador lê o parecer `32.58`, limpa `inbox/reviewer.md` e fecha o desenho do Bloco Crítico 1 (`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) · quem: planejador · pronto quando: novo desenho ou diff na caixa do revisor.
 - Bloqueio: nenhum (0 `[B]` abertos nos diffs de 2026-11-21).

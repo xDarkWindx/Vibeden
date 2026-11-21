@@ -477,27 +477,6 @@ escrita da CPU (`NAMES`, :18). `AUD-B1-B1` procede.
 - **`L4-D13`:** nome do balde `post entry` em `DRAW_NAMES` no mesmo commit, mais
   `static_assert(std::ranges::none_of(DRAW_NAMES, [](const char* n) { return n == nullptr; }))`.
 
-### 32.55 Relato: `AUD-B1` e `AUD-D1`..`D7` (codador, 2026-11-21; `f7bf60af..9ccd881e`)
-
-```text
-Item: AUD-B1, AUD-D1..D7 (32.52, 32.53, 32.57). Commits: `138fc340` (AUD-B1), `9ccd881e` (AUD-D, mecânico). Relato: `draw-path-plan.md` 32.55.
-Harnesses: frame-stats-harness: 449 casos / 661634 asserções, O2 + TSan + ASan/UBSan; back-stats-harness: 37 casos.
-Mutações: geometry-binding-memo 16 de 16 (com `aud-b1-always-false`, `-ignores-has-buffer`, `-ignores-accurate`); uniform-stream-reuse 20 de 20; controle 0 de N.
-msvc-check: 9 arquivos, 9 checados, 0 achados (sobre `origin/dev`).
-Não compilou na nuvem: buffer_cache.h (templates), vk_buffer_cache.h, back_thread_stats.cpp fora do harness.
-Só o Windows confirma: a espera do acerto com fences `Accurate`; o contador `skipped inside a posted packet or a draw scope` em 0.
-Custo esperado: nenhum no padrão (fences não `Accurate`); um teste de bool por acerto do memo de binding.
-Lacunas locais decididas: ver abaixo.
-Parei por: fim da entrega.
-```
-
-- `AUD-B1`: predicado puro `GeometryBindingMemo::NeedsWriteSync` (32.57 saída a). **Resíduo declarado:** a chamada em `buffer_cache.h` não tem teste que derrube sua remoção; prova-a o `msvc-check` e a leitura do diff.
-- `AUD-D1`: a guarda usa `runtime.CommandsOpen()` (novo acessor do `command_stager`) ou `RenderPages::playing_packet != 0`; conta em `gpu_lists.copy_skipped_unordered`, impresso na linha das listas ("must be 0"). A frase da premissa está no comentário de `RecordListedPageCopies`.
-- `AUD-D3`: `complete` é `bytes cobertos == PageSize`.
-- `AUD-D4`: `Clear()` saiu de `UpdateMemo`, `SyncMemo` e `UniformStreamReuse::Table`; os testes que o usavam passam a mostrar que a chave se autovalida. O mutante `valid-ignored` do BC-U1 virou equivalente (declarado no script).
-- `AUD-D7`: `assert` (`<cassert>`; o header é puro, sem `common/assert.h`); o caso que afirmava o descarte silencioso fora da faixa foi trocado, e o mutante `storage-store-no-bound` saiu.
-- Surpresa: uma rodada O2 do `frame-stats-harness` falhou um caso uma vez e passou nas seguintes (não reproduzi; o candidato é o caso de sono de `render_thread.cpp`, que mede tempo real).
-
 ### 32.56 Relato: Lote 4, `L4-0` e `L4-1` (codador, 2026-11-21; `4cba9f81..648b357c`: L4-0 `15f27518`, L4-1 `648b357c`)
 
 ```text
@@ -535,6 +514,56 @@ Parei por: fim da entrega.
 - **Fora do diff:** nada.
 
 **Rodou:** só leitura dos 4 diffs (`138fc34`, `9ccd881`, `15f2751`, `648b357`) e do código ao redor (`buffer_cache.h`, `list_page_copies.h`, `geometry_binding_memo.h`, `uniform_stream_reuse.h`, `vk_buffer_cache.h`, `render_view.h`, `render_thread.h`, `sample_segments.h`, `vk_query_cache.cpp/h`, `vk_rasterizer.cpp/h`, `back_thread_stats.cpp/h`, `src/tests/video_core/render_view.cpp`). **Não rodou:** harnesses, mutantes e `msvc-check` (já rodados e relatados pelo codador em `32.55` e `32.56`, sem alteração de código); Windows (`824fb44` já rodou para `L4-0`/`L4-1`/`AUD-D1`, falta partida com fences `Accurate` para `AUD-B1`).
+### 32.59 Segunda revisão independente dos diffs de 2026-11-21 (revisor adicional, 2026-11-21; sobre `4e54748`)
+
+Releitura dos quatro diffs (`138fc34`, `9ccd881`, `15f2751`, `648b357`) feita sem partir do 32.58, a pedido do usuário.
+**Veredito: concordo com o `aprovado` de 32.58** — reconferi as premissas que decidem e nenhuma caiu. Aqui fica só o
+que 32.58 não tem; o que coincide está lá (um fato, um lugar), inclusive a interação de `L4-D12` que os dois acharem
+por caminhos diferentes.
+
+**Conferido por conta própria (verificado, não repete 32.58):** a aritmética que mantém a invariante de 32.7 fecha com
+os números do código — exigir `reports > Margin` e `slices > Margin` deixa o tail real em `MaxReports - reports_now` e
+`MaxSlices - slices_now`, logo `ReportsFull` e `Slices() == MaxSlices` são inalcançáveis no R e só o cruzamento sela
+lá; o `report_width` passado em `TryPostQuery` é o `ReportWidth(HasTimeout)` que o `CounterReportAt` usa, 8 ou 4, não
+os 16 da marca; o `playing_packet` é `thread_local` (`render_pages.h:158`), então a guarda do `AUD-D1` no E só vê o
+`CommandsOpen()`, como pretendido; e o `NULL_BUFFER_ID{0}` é **verdadeiro** em `operator bool`
+(`common/slot_vector.h:31`), então o `!= NULL_BUFFER_ID` do `AUD-B1` corrige o `static_cast<bool>` que 32.57 pedia —
+fica dito para ninguém "consertar" de volta, já que o predicado puro recebe um `bool` e o teste não distingue.
+
+**[D] `L4-D17` (a alternativa de `L4-D14` não é segura como está).** 32.58 sugere "preservar o superconjunto em
+`Refresh(false)` quando o número de reports do tail não subiu". Não serve: um selo no E esvazia o tail e `n` reports
+novos o devolvem à mesma contagem com **outras** regiões, e aí o superconjunto velho perde região que o tail real tem
+— o cruzamento real deixa de ser cobrado, que é exatamente o que o limite superior existe para impedir. Saídas sãs:
+(a) carregar as regiões em **todo** `Refresh` (o desenho original de 32.49); ou (b) o `Ledger` ganhar uma geração de
+tail, subida em `AddReport` e em `Seal`, na chave do que foi preservado. Recomendo (a), e o custo é o argumento: o
+`SamplesPressure` tem o `std::array<SampleRegion, 64>` por valor, então `Pressure(false)` já zera e copia ~1 KiB a
+cada chamada e só poupa o laço de preenchimento — pelo meu teto de 32.50 (registro), ~0,02 ms/quadro contra os
+0,8–1,2 ms que o item persegue. Com `cross 0/s` medido em `824fb44`, hoje não se distingue "o superconjunto não
+ajuda" de "o superconjunto quase nunca está armado"; pedir também `reports sem pacote / reports` na linha.
+
+**[D] `L4-D18` (`L4-0`, o sítio `progress cap` não é o `ProgressCap`).** O `TimedWait` está na espera de
+`RasterizerVulkan::GateOnEngine` (`vk_rasterizer.cpp:1413`); o `ProgressCap` (`:1425`) não tem `WaitPlayed` próprio —
+ele alcança por `CatchUpRender(Other)`, que a linha já conta em `catch_up_wait_ticks`. O enumerador, o comentário e o
+nome impresso dizem `progress cap`, então a linha que vai escolher o próximo desenho aponta para a função errada. O
+tempo medido está certo; é o rótulo. Pedir `engine gate`. **Retirada:** a origem é minha — o `L4-D7` de 32.50
+(registro) citou `:1396` como `ProgressCap`, e era o `GateOnEngine`.
+
+**[D] `L4-D19` (arranjos dimensionados por literal e alarme por índice).** `other_wait_ticks` e
+`samples_seals_posted` são `std::array<..., 5>` no `CheckSnapshot` e no `CheckCounters` (`render_view.h:1253`, `:1255`,
+`:1288`, `:1289`), e `OtherWaitNames`/`SealCauseNames` também usam o literal 5 — os `static_assert` comparam os nomes
+com o `Count`, então acrescentar um enumerador **e** o nome passa pelos dois e transborda os contadores (escrita fora
+da faixa, em silêncio). Os `enum` estão declarados depois das duas estruturas, que é o que forçou o literal: mover os
+`enum` para cima e dimensionar tudo por `Count` fecha. No mesmo espírito, o `seal_alarm`
+(`back_thread_stats.cpp:301`) soma os índices 1 a 4 em vez de usar o `SealOnRenderIsDefect`, então reordenar o `enum`
+inverte o alarme sem avisar.
+
+**Fora do diff:** nada além do que 32.58 lista. O quadro do topo fica como está (`aprovado` por 32.58); esta seção não
+muda estado.
+
+**Rodou:** só leitura dos quatro diffs e do código ao redor, mais os `run.sh` dos harnesses e a lista de corpos do
+`extract_hooks.py`. **Não rodou:** harnesses, mutantes e `msvc-check` (rodados e relatados em 32.55 e 32.56, sem
+mudança de código desde); Windows. Nada medido; os números de `824fb44` que cito são os de 32.58 e do
+`critical-path-study.md`.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
