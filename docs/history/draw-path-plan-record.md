@@ -4941,3 +4941,82 @@ alcançar (3,4%, como `ONEF_POST_IDLE` do Fritchii); (3) mesh postado (`RT-M1`, 
 (~4,8%). Depois disso, as esperas do front (`WaitForPosition` 23,8% do front), pelos sites de dreno da linha `Front`.
 Antes de (2)–(4), corrigir o relógio dos spans no `TryPostDraw` (`findings.md`), para o Windows ver cada ganho.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.49 Desenho fechado — Lote 4: menos alcances do E ao R (`L4-0`, `L4-1`) (revisor no lugar do planejador, 2026-11-21; sobre `1786bd36`)
+
+**Base medida (32.48, perfil de CPU, 1 captura):** o E gira ~15% do próprio tempo (~4,6 ms/quadro) em `Channel::Park`,
+esperando o R nos alcances (6.326/s). O `Park` inclusivo por site: `LendDraw` (mesh) 4,7%; `WaitForIdle` 3,4%;
+`ResetCounter` 2,5%; `BeginPostedPacket` (anel de pacotes cheio) 2,3%. No log `190058`, o E rodou 1.885 operações
+por segundo sozinho por falta de espaço de amostras (`run on E for samples room`), e houve 1.964 alcances/s no site
+`query`.
+
+**Fora deste lote, com o motivo:**
+- `CatchUpRender` em dia sem `SyncViewEngine`: o teto real é ≤0,8 ms (o `Fill` do upload inline), e pular a
+  sincronização só é exato se nenhum código alcançado ler registradores pela vista. Isso pede prova site a site.
+- `WaitForIdle` postado: o `NotifyWFI` lê o tail de amostras (do R) e o `SyncWrites` escreve no buffer cache (do E,
+  `vk_query_cache.cpp:376-399`). O Fritchii só posta com os alvos resolvidos no E (`OneFollowerPostIdle`, "16.2"), e a
+  versão com o R atrasado escureceu a imagem lá. Pede desenho próprio.
+- Mesh postado (`RT-M1`) e o tamanho do anel de pacotes: desenhos próprios. O anel muda quanto o R fica para trás, e
+  com isso quanto dura cada alcance, então só com A/B.
+
+**`L4-0` — medir a espera do E pelo que ela custa (diagnóstico; classe localizada; um commit):**
+1. `RasterizerVulkan::TryPostDraw` (`vk_rasterizer.cpp:1551`): com `BackStats::Enabled()`, logo na entrada,
+   `BackStats::draw_thread.last = BackStats::Stamp();`, como faz o `PrepareDraw` (:1046). Assim o `setup` dos draws
+   postados mede só o setup, e o tempo entre draws volta para `other busy`.
+2. Tempo de espera por site com o giro incluído (hoje só o sono é contado: `catch_up_sleep_ticks`): com
+   `BackStats::Enabled()`, um `Stamp()` antes e outro depois do `WaitPlayedSlept` em `CatchUpRender` (:1314, por
+   `site`), em `BeginPostedPacket` (espera de vaga, :1775) e no `Park` do `Lend` (`LendDraw`), somados em contadores
+   novos `catch_up_wait_ticks[site]`, `slot_wait_ticks` e `lend_wait_ticks`. Impressos na linha `Render thread`
+   como `E waited for R (spin + sleep, ms/s) by site`.
+   - **Interferência declarada:** dois `Stamp()` por espera, só com stats.
+   - **Teste:** `back-stats-harness`, um caso da linha nova.
+   - **Mutante:** tirar o `Stamp()` de depois zera a linha.
+
+**`L4-1` — orçamento de amostras com limite superior que não desalinha (classe contrato; um commit + testes):**
+- **Problema:** `SamplesPostBudget::TryReserveQuery` (`render_view.h`) gasta um pacote a cada report. Com 64
+  pacotes, o E fica sem espaço depois de ~62 reports desde o último alcance. Mas um report só sela o tail em dois
+  casos (`sample_segments.h:365-374`): o tail está cheio (`ReportsFull`) ou o report cruza, sem ser idêntico, a
+  região de outro report do tail (`TailCrosses`). Espelhar o tail exatamente no E é frágil: um passo contado a mais
+  desalinha o espelho depois de um selo, e aí o E subestima o próximo selo.
+- **Regra (sólida, só limites que crescem):** no `Refresh` (R parado), o E guarda `slices0 = Slices()`,
+  `reports0 = TailReports()`, `packets` e `bank_slots` como hoje, e as **regiões** dos reports do tail. Para isso, o
+  `Pressure()` (`vk_query_cache.cpp:218`) ganha a cópia das regiões, até `MaxReports`. Desde o `Refresh`, o E soma
+  `steps` (draw, clear e reset contam 1 cada) e `reports`, e junta as regiões que posta a um **superconjunto**
+  (as do `Refresh` mais as postadas), sem tirar nada num selo previsto.
+  - **Report `(address, Samples::ReportWidth(has_timestamp))`:** pode selar se cruza, sem ser idêntico, alguma
+    região do superconjunto, ou se `reports0 + reports ≥ MaxReports`. Se pode, gasta 1 pacote. Depois
+    `++reports` e a região entra no superconjunto. Com mais de 64 regiões, todo report passa a gastar 1 pacote, o
+    que limita o custo da busca.
+  - **Draw, clear e reset:** podem selar se `slices0 + steps ≥ MaxSlices`; se podem, gastam 1 pacote. Depois
+    `++steps`; draw e clear também gastam `bank_slots`, como hoje.
+  - Toda operação exige `packets > Margin`, como hoje (o anel nunca fica cheio no R). Recusa: o chamador alcança o
+    R, como hoje.
+  - **Por que é sólido:** cruzar com o tail real implica cruzar com o superconjunto; o tail real nunca tem mais
+    reports nem slices que `reports0 + reports` e `slices0 + steps`, porque um selo real só os zera. Logo todo selo
+    real foi cobrado. O ponto fraco do espelho exato (zerar no selo previsto) não existe aqui.
+- **Refresh também quando o R está em dia:** em cada `TryReserve*`, se `render_thread->CaughtUp()`, o
+  `RasterizerVulkan` faz `Refresh(query_cache_runtime.SamplesPressure())` antes de reservar (lê o ledger com o R
+  ocioso, como o `CatchUpRender` já faz). Isso cobre também o selo de sincronização que o E faz depois do alcance
+  (`NotifyWFI`, fence), que hoje deixa o espaço superestimado em 1 até o próximo alcance.
+- **Testes:** em `frame-stats-harness`, contra o `Ledger` real de `sample_segments.h`. Sequências aleatórias
+  (seeds fixas) de report (endereços repetidos, vizinhos A/A+4 e distintos), draw, clear e reset, a partir de tails
+  iniciais aleatórios. Propriedade: se o orçamento aceitou a operação, o `Ledger` não precisou drenar
+  (`InFlight() == MaxPackets` em `PrepareReport` ou `Prepare`). Também casos fixos de cruzamento, tail cheio e
+  slices no limite.
+- **Mutantes:** ignorar o cruzamento; ignorar `reports0`; ignorar `slices0`; tirar a região do superconjunto num
+  selo previsto; tirar o `Refresh` quando em dia.
+- **Prova em jogo:** `samples drains in a posted packet (must be 0)` continua 0, e `run on E for samples room` e o
+  site `query` caem.
+- **Teto:** o `Park` de `ResetCounter` (2,5%) mais a parte de `query` que é recusa de espaço, ~0,8–1,2 ms/quadro do
+  E. Cada alcance a menos também tira uma serialização E↔R.
+
+**Critério de pronto (Windows, combo com `stale`, ASTC em GPU):** sem stats, FPS e `1% low` contra `a9bcbbd`; com
+stats, as linhas novas do L4-0 e as do L4-1 (acima). A ordem dos próximos desenhos (WFI postado, mesh, anel) sai da
+linha `E waited for R by site`.
+
+**Revisão:** desenho de contrato escrito pelo revisor a pedido do usuário (planejador fora). Precisa de uma revisão
+de outro agente antes do codador; até lá fica fora da caixa dele.
+
+

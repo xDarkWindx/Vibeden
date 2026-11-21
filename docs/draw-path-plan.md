@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 (contagem, clear, relatório, reset e draw sob folga de amostras) `aprovado` (B1 32.5; B3/B4' 32.9; Windows pendente)** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 (`L4-0`/`L4-1`) `aprovado` (32.58; L4 validado em `824fb44`, falta `Accurate` no Windows)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -212,82 +212,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Medidas e validação:** Windows Zelda sacada com `render_thread=on` (`EDEN_BACK_THREAD_STATS=1`): conferir que `CatchUpSite` cai drasticamente, todos os alarmes ficam em 0 (`owner_third`, `e_wait_holding_lock`, `waits_without_cap`, `two_threads`) e medir FPS contra `render_thread=off` no mesmo build.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
-
-### 32.49 Desenho fechado — Lote 4: menos alcances do E ao R (`L4-0`, `L4-1`) (revisor no lugar do planejador, 2026-11-21; sobre `1786bd36`)
-
-**Base medida (32.48, perfil de CPU, 1 captura):** o E gira ~15% do próprio tempo (~4,6 ms/quadro) em `Channel::Park`,
-esperando o R nos alcances (6.326/s). O `Park` inclusivo por site: `LendDraw` (mesh) 4,7%; `WaitForIdle` 3,4%;
-`ResetCounter` 2,5%; `BeginPostedPacket` (anel de pacotes cheio) 2,3%. No log `190058`, o E rodou 1.885 operações
-por segundo sozinho por falta de espaço de amostras (`run on E for samples room`), e houve 1.964 alcances/s no site
-`query`.
-
-**Fora deste lote, com o motivo:**
-- `CatchUpRender` em dia sem `SyncViewEngine`: o teto real é ≤0,8 ms (o `Fill` do upload inline), e pular a
-  sincronização só é exato se nenhum código alcançado ler registradores pela vista. Isso pede prova site a site.
-- `WaitForIdle` postado: o `NotifyWFI` lê o tail de amostras (do R) e o `SyncWrites` escreve no buffer cache (do E,
-  `vk_query_cache.cpp:376-399`). O Fritchii só posta com os alvos resolvidos no E (`OneFollowerPostIdle`, "16.2"), e a
-  versão com o R atrasado escureceu a imagem lá. Pede desenho próprio.
-- Mesh postado (`RT-M1`) e o tamanho do anel de pacotes: desenhos próprios. O anel muda quanto o R fica para trás, e
-  com isso quanto dura cada alcance, então só com A/B.
-
-**`L4-0` — medir a espera do E pelo que ela custa (diagnóstico; classe localizada; um commit):**
-1. `RasterizerVulkan::TryPostDraw` (`vk_rasterizer.cpp:1551`): com `BackStats::Enabled()`, logo na entrada,
-   `BackStats::draw_thread.last = BackStats::Stamp();`, como faz o `PrepareDraw` (:1046). Assim o `setup` dos draws
-   postados mede só o setup, e o tempo entre draws volta para `other busy`.
-2. Tempo de espera por site com o giro incluído (hoje só o sono é contado: `catch_up_sleep_ticks`): com
-   `BackStats::Enabled()`, um `Stamp()` antes e outro depois do `WaitPlayedSlept` em `CatchUpRender` (:1314, por
-   `site`), em `BeginPostedPacket` (espera de vaga, :1775) e no `Park` do `Lend` (`LendDraw`), somados em contadores
-   novos `catch_up_wait_ticks[site]`, `slot_wait_ticks` e `lend_wait_ticks`. Impressos na linha `Render thread`
-   como `E waited for R (spin + sleep, ms/s) by site`.
-   - **Interferência declarada:** dois `Stamp()` por espera, só com stats.
-   - **Teste:** `back-stats-harness`, um caso da linha nova.
-   - **Mutante:** tirar o `Stamp()` de depois zera a linha.
-
-**`L4-1` — orçamento de amostras com limite superior que não desalinha (classe contrato; um commit + testes):**
-- **Problema:** `SamplesPostBudget::TryReserveQuery` (`render_view.h`) gasta um pacote a cada report. Com 64
-  pacotes, o E fica sem espaço depois de ~62 reports desde o último alcance. Mas um report só sela o tail em dois
-  casos (`sample_segments.h:365-374`): o tail está cheio (`ReportsFull`) ou o report cruza, sem ser idêntico, a
-  região de outro report do tail (`TailCrosses`). Espelhar o tail exatamente no E é frágil: um passo contado a mais
-  desalinha o espelho depois de um selo, e aí o E subestima o próximo selo.
-- **Regra (sólida, só limites que crescem):** no `Refresh` (R parado), o E guarda `slices0 = Slices()`,
-  `reports0 = TailReports()`, `packets` e `bank_slots` como hoje, e as **regiões** dos reports do tail. Para isso, o
-  `Pressure()` (`vk_query_cache.cpp:218`) ganha a cópia das regiões, até `MaxReports`. Desde o `Refresh`, o E soma
-  `steps` (draw, clear e reset contam 1 cada) e `reports`, e junta as regiões que posta a um **superconjunto**
-  (as do `Refresh` mais as postadas), sem tirar nada num selo previsto.
-  - **Report `(address, Samples::ReportWidth(has_timestamp))`:** pode selar se cruza, sem ser idêntico, alguma
-    região do superconjunto, ou se `reports0 + reports ≥ MaxReports`. Se pode, gasta 1 pacote. Depois
-    `++reports` e a região entra no superconjunto. Com mais de 64 regiões, todo report passa a gastar 1 pacote, o
-    que limita o custo da busca.
-  - **Draw, clear e reset:** podem selar se `slices0 + steps ≥ MaxSlices`; se podem, gastam 1 pacote. Depois
-    `++steps`; draw e clear também gastam `bank_slots`, como hoje.
-  - Toda operação exige `packets > Margin`, como hoje (o anel nunca fica cheio no R). Recusa: o chamador alcança o
-    R, como hoje.
-  - **Por que é sólido:** cruzar com o tail real implica cruzar com o superconjunto; o tail real nunca tem mais
-    reports nem slices que `reports0 + reports` e `slices0 + steps`, porque um selo real só os zera. Logo todo selo
-    real foi cobrado. O ponto fraco do espelho exato (zerar no selo previsto) não existe aqui.
-- **Refresh também quando o R está em dia:** em cada `TryReserve*`, se `render_thread->CaughtUp()`, o
-  `RasterizerVulkan` faz `Refresh(query_cache_runtime.SamplesPressure())` antes de reservar (lê o ledger com o R
-  ocioso, como o `CatchUpRender` já faz). Isso cobre também o selo de sincronização que o E faz depois do alcance
-  (`NotifyWFI`, fence), que hoje deixa o espaço superestimado em 1 até o próximo alcance.
-- **Testes:** em `frame-stats-harness`, contra o `Ledger` real de `sample_segments.h`. Sequências aleatórias
-  (seeds fixas) de report (endereços repetidos, vizinhos A/A+4 e distintos), draw, clear e reset, a partir de tails
-  iniciais aleatórios. Propriedade: se o orçamento aceitou a operação, o `Ledger` não precisou drenar
-  (`InFlight() == MaxPackets` em `PrepareReport` ou `Prepare`). Também casos fixos de cruzamento, tail cheio e
-  slices no limite.
-- **Mutantes:** ignorar o cruzamento; ignorar `reports0`; ignorar `slices0`; tirar a região do superconjunto num
-  selo previsto; tirar o `Refresh` quando em dia.
-- **Prova em jogo:** `samples drains in a posted packet (must be 0)` continua 0, e `run on E for samples room` e o
-  site `query` caem.
-- **Teto:** o `Park` de `ResetCounter` (2,5%) mais a parte de `query` que é recusa de espaço, ~0,8–1,2 ms/quadro do
-  E. Cada alcance a menos também tira uma serialização E↔R.
-
-**Critério de pronto (Windows, combo com `stale`, ASTC em GPU):** sem stats, FPS e `1% low` contra `a9bcbbd`; com
-stats, as linhas novas do L4-0 e as do L4-1 (acima). A ordem dos próximos desenhos (WFI postado, mesh, anel) sai da
-linha `E waited for R by site`.
-
-**Revisão:** desenho de contrato escrito pelo revisor a pedido do usuário (planejador fora). Precisa de uma revisão
-de outro agente antes do codador; até lá fica fora da caixa dele.
-
 
 ### 32.52 Auditoria de rotina do código de 2026-11-20 (`8174258..a9bcbbd`) (revisor, 2026-11-21)
 
@@ -594,6 +518,23 @@ Parei por: fim da entrega.
 - O teste diferencial roda o `Ledger` real com o lado do R como o streamer o usa, sem GPU (nada retira salvo quando o teste manda): 40 seeds × 3.000 operações, anel inicial com 2 a 6 vagas, tails de até 70 regiões; nenhum drain e `InFlight() < MaxPackets` após cada operação aceita; mais de 1.000 reports aceitos sem gastar pacote.
 - Falha de forma: o assunto de `648b357c` tem 153 caracteres (limite 150; `docs_check --commits` acusa); já publicado, não reescrito.
 - Surpresa: `ring_publish.cpp:181` (`idle_publishes > 0`, modo `back-idle`) falhou uma vez no build ASan e passou em duas repetições; depende do agendamento das threads, preexistente.
+
+### 32.58 Parecer dos diffs de 2026-11-21: `AUD-B1`, `AUD-D1`..`D7`, `L4-0` e `L4-1` sobre `648b357` (revisor, 2026-11-21)
+
+**Veredito:** `aprovado` (Item 1: `138fc34`, `9ccd881`; Item 2: `15f2751`, `648b357`). [B] abertos: nenhum.
+
+- **Conferido (verificado no código):**
+  - `AUD-B1` (`138fc34`): `GeometryBindingMemo::NeedsWriteSync` e a chamada em `BufferCache::GeometryBinding` (`buffer_cache.h`) batem com `FindBuffer`/`SynchronizeBufferWrites` (`buffer_cache.h`, `32.53` opção b e `32.57` saída a); resíduo declarado da chamada sem teste automático aceito conforme `32.57`.
+  - `AUD-D1`..`D7` (`9ccd881`): todas as sete notas de `32.52`/`32.53` aplicadas; em `RecordListedPageCopies`, pular sob `unordered` após `TakePending()` mantém `entry.writes` adiantado em `ListPageCopies::Table` (`list_page_copies.h`), então `CanUseCopy` devolve `FallbackStale`/`FallbackNew` e nunca serve bytes antigos.
+  - `L4-0` (`15f2751`): todos os pontos de espera de E por R em `render_thread=on` cobertos (`LendDraw`, `CatchUpRender`, `GateOnEngine`, `GuardStreamWrite`, `TryPostDraw`, `BeginPostedPacket`); `WaitSpan` não lê o relógio sem contador; `PostEntry` em `DRAW_NAMES` com `static_assert` (`L4-D13`).
+  - `L4-1` (`648b357`): invariante de `32.7` preservada; `SamplesPostBudget::MayCross` e `ReportWidth` coincidem com `Ledger::TailCrosses` e `PrepareReport` (`sample_segments.h`, `vk_query_cache.cpp`); `RenderThread::CaughtUp()` usa `memory_order_acquire` (`render_thread.h`), garantindo visibilidade segura do `ledger` e do `Retire()` em `Pressure()`; todos os 5 sítios de `Checkpoint()` passam por `CheckpointFor` com log e alarme nas causas de defeito (`L4-D10`); teste diferencial cobre 40 seeds × 3.000 operações contra o `Ledger` real. A rodada Windows `824fb44` (`critical-path-study.md` 1, medido) confirmou `samples seals in a posted packet` com `full 0, slices 0, reset 0, other 0`, `skipped inside a posted packet or a draw scope` em `0/s` e queda de 57% em `run on E for samples room`.
+- **[D] `L4-D14` (`L4-1`, interação de `L4-D12` com o padrão `Draw → Report`):** `TryReserveDraw`/`Clear`/`Reset` com R em dia chamam `RefreshIfCaughtUp(true, pressure, false)`, o que zera `regions_known` (`render_view.h`). Quando E posta o draw e o `CounterReport` chega em seguida com R ainda executando esse draw (`caught_up == false`), `TryReserveQuery` encontra `regions_known == false` e gasta 1 pacote conservadoramente mesmo sem cruzamento (verificado no código; hipótese de que explique parte dos ~800/s `run on E for samples room` que restaram em `824fb44` com `cross 0/s`). Alternativa: preservar o superconjunto em `Refresh(false)` quando o número de reports do tail não subiu, ou aguardar `PD2-CARRY`.
+- **[D] `L4-D15` (`L4-1`, duplicatas em `room.regions`):** `TryReserveQuery` (`render_view.h`) e `Pressure(true)` (`vk_query_cache.cpp`) inserem `{address, width}` sem deduplicar; 65 reports repetidos no mesmo endereço marcam `regions_overflow = true` e fazem cada report seguinte gastar 1 pacote (conservador, sem risco de correção; verificado). Alternativa: ignorar `{address, width}` já presente em `regions[0..region_count)`.
+- **[D] `AUD-D8` (`AUD-D1`, `copy_skipped_unordered` sem alarme fora de stats):** `RecordListedPageCopies` só conta `copy_skipped_unordered` com `BackStats::Enabled()` e sem `LOG_ERROR` nem alarme na `STATS_LINE` (`buffer_cache.h`, `back_thread_stats.cpp`). Hoje é 0 (`824fb44`/`103534`, medido); se compute ou mesh forem postados no futuro, um `LOG_ERROR` com orçamento ou alarme na linha evita que passe despercebido sem stats.
+- **[D] `L4-D16` (forma):** o assunto de `648b357` tem 153 caracteres (limite 150; já registrado em `32.56`).
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura dos 4 diffs (`138fc34`, `9ccd881`, `15f2751`, `648b357`) e do código ao redor (`buffer_cache.h`, `list_page_copies.h`, `geometry_binding_memo.h`, `uniform_stream_reuse.h`, `vk_buffer_cache.h`, `render_view.h`, `render_thread.h`, `sample_segments.h`, `vk_query_cache.cpp/h`, `vk_rasterizer.cpp/h`, `back_thread_stats.cpp/h`, `src/tests/video_core/render_view.cpp`). **Não rodou:** harnesses, mutantes e `msvc-check` (já rodados e relatados pelo codador em `32.55` e `32.56`, sem alteração de código); Windows (`824fb44` já rodou para `L4-0`/`L4-1`/`AUD-D1`, falta partida com fences `Accurate` para `AUD-B1`).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
