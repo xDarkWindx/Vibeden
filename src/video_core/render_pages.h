@@ -153,7 +153,7 @@ private:
 }
 
 /// PD2-RT-MEMO (docs/draw-path-plan.md 32.65 2.3, BC1-D6): the render target ranges E already translated and marked in the
-/// current mapping generation. The marks are sticky, so a (memory, GPU address, size) tuple marked in generation g needs no
+/// current mapping generation. The marks are sticky, so a (memory ID, GPU address, size) tuple marked in generation g needs no
 /// second GetSubmappedRange and MarkRenderTarget until the generation moves: Prepare drops every entry then. Direct mapped,
 /// 64 entries of 24 bytes (1.5 KiB); an entry with size 0 is empty (E never marks an empty range). E's only.
 class MarkedRangeCache {
@@ -175,19 +175,20 @@ public:
         current_generation = generation;
         return true;
     }
-    [[nodiscard]] LookupOutcome Lookup(const void* memory, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
-        const Entry& entry = entries[SlotOf(memory, gpu_addr, size)];
+    [[nodiscard]] LookupOutcome Lookup(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) const noexcept {
+        const Entry& entry = entries[SlotOf(memory_id, gpu_addr, size)];
         if (entry.size == 0) {
             return LookupOutcome::MissCold;
         }
-        return entry.memory == memory && entry.gpu_addr == gpu_addr && entry.size == size ? LookupOutcome::Hit
-                                                                                         : LookupOutcome::MissCollision;
+        return entry.memory_id == memory_id && entry.gpu_addr == gpu_addr && entry.size == size
+                   ? LookupOutcome::Hit
+                   : LookupOutcome::MissCollision;
     }
-    void Insert(const void* memory, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+    void Insert(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
         if (size == 0) {
             return;
         }
-        entries[SlotOf(memory, gpu_addr, size)] = Entry{memory, gpu_addr, size};
+        entries[SlotOf(memory_id, gpu_addr, size)] = Entry{memory_id, gpu_addr, size};
     }
     struct Range {
         std::uint64_t gpu_addr{};
@@ -196,24 +197,24 @@ public:
     /// The ranges one marking named in full, inserted only when it named every page (`certain`) and the mapping generation
     /// read after the translations (`after`) is the one before them and names no change in progress (GuardStable): an
     /// uncertain or unstable marking inserts nothing, so a later one translates again.
-    void InsertStable(const void* memory, const Range* ranges, std::size_t count, bool certain, std::uint64_t before,
+    void InsertStable(std::uint64_t memory_id, const Range* ranges, std::size_t count, bool certain, std::uint64_t before,
                       std::uint64_t after) noexcept {
         if (!certain || !GuardStable(before, after)) {
             return;
         }
         for (std::size_t i = 0; i < count; ++i) {
-            Insert(memory, ranges[i].gpu_addr, ranges[i].size);
+            Insert(memory_id, ranges[i].gpu_addr, ranges[i].size);
         }
     }
 
 private:
     struct Entry {
-        const void* memory{};
+        std::uint64_t memory_id{};
         std::uint64_t gpu_addr{};
         std::uint64_t size{};
     };
-    [[nodiscard]] static std::size_t SlotOf(const void* memory, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
-        std::uint64_t hash = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(memory)) >> 4;
+    [[nodiscard]] static std::size_t SlotOf(std::uint64_t memory_id, std::uint64_t gpu_addr, std::uint64_t size) noexcept {
+        std::uint64_t hash = memory_id;
         hash = hash * 0x9E3779B97F4A7C15ull + (gpu_addr >> 8);
         hash = hash * 0x9E3779B97F4A7C15ull + (size >> 4);
         hash ^= hash >> 29;

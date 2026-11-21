@@ -578,7 +578,7 @@ struct RasterizerVulkan::PostedDraws {
     /// PD2-RT-MEMO: the target ranges already marked in the current mapping generation (a change of one target does not
     /// translate the others again).
     VideoCommon::RenderPages::MarkedRangeCache rt_cache;
-    const Tegra::MemoryManager* rt_marked_memory{}; ///< the address space the last marking was made in (null: none)
+    std::optional<std::uint64_t> rt_marked_memory_id; ///< the address space the last marking was made in
     std::uint64_t rt_marked_generation{};           ///< its mapping generation
     /// A target of a posted packet whose pages could not all be named: macro reads are exact until R is caught up (every
     /// posted packet then played), when it clears.
@@ -587,9 +587,10 @@ struct RasterizerVulkan::PostedDraws {
     void NoteRenderTargets(Tegra::MemoryManager& memory, const Maxwell& regs) {
         namespace RV = VideoCommon::RenderView;
         namespace RP = VideoCommon::RenderPages;
+        const std::uint64_t memory_id = memory.GetID();
         const std::uint64_t generation = memory.CommandMapGeneration();
         // The fast path of every draw: the same targets in the same mapping, all of them named.
-        if (rt_marked_memory == &memory && rt_marked_generation == generation && !rt_marking_uncertain &&
+        if (rt_marked_memory_id == memory_id && rt_marked_generation == generation && !rt_marking_uncertain &&
             rt_key.Matches(regs)) {
             return;
         }
@@ -610,7 +611,7 @@ struct RasterizerVulkan::PostedDraws {
                 uncertain = true;
                 return;
             }
-            switch (rt_cache.Lookup(&memory, gpu_addr, size)) {
+            switch (rt_cache.Lookup(memory_id, gpu_addr, size)) {
             case RP::MarkedRangeCache::LookupOutcome::Hit:
                 if (counting) {
                     RV::CheckCounters::Add(RV::checks.rt_mark_range_hits, 1);
@@ -662,7 +663,7 @@ struct RasterizerVulkan::PostedDraws {
             uncertain = true;
         }
         // PD2-RT-MEMO: only a marking that named every page in a stable generation feeds the cache.
-        rt_cache.InsertStable(&memory, pending_ranges.data(), pending_count, !uncertain, generation, generation_after);
+        rt_cache.InsertStable(memory_id, pending_ranges.data(), pending_count, !uncertain, generation, generation_after);
         if (VideoCommon::BackStats::Enabled()) {
             RV::CheckCounters::Add(RV::checks.rt_mark_calls, 1);
             RV::CheckCounters::Add(RV::checks.rt_mark_segments, segments);
@@ -674,7 +675,7 @@ struct RasterizerVulkan::PostedDraws {
             rt_marking_uncertain = true; // retried at the next post, which does not take the fast path meanwhile
             return;
         }
-        rt_marked_memory = &memory;
+        rt_marked_memory_id = memory_id;
         rt_marked_generation = generation;
         rt_key.Take(regs);
     }
@@ -5225,7 +5226,7 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     state_tracker.InvalidateState();
     if (render_thread_on) {
         AttachViewEngine(channel);
-        posted_draws->rt_marked_memory = nullptr; // PD2-E5-M1: the next post marks the targets again
+        posted_draws->rt_marked_memory_id.reset(); // PD2-E5-M1: the next post marks the targets again
     }
 }
 

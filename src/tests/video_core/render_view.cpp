@@ -2392,23 +2392,23 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
           "[render-view][render-pages]") {
     using Cache = VideoCommon::RenderPages::MarkedRangeCache;
     using Outcome = Cache::LookupOutcome;
-    int memory_a = 0;
-    int memory_b = 0;
+    constexpr std::uint64_t memory_a = 1;
+    constexpr std::uint64_t memory_b = 2;
     Cache cache;
     // The first generation is a reset (nothing was prepared), the same one again is not.
     CHECK(cache.Prepare(1));
     CHECK_FALSE(cache.Prepare(1));
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCold);
-    cache.Insert(&memory_a, 0x10000, 0x4000);
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    cache.Insert(memory_a, 0x10000, 0x4000);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
     // Another address space, address or size is not a hit.
-    CHECK(cache.Lookup(&memory_b, 0x10000, 0x4000) != Outcome::Hit);
-    CHECK(cache.Lookup(&memory_a, 0x20000, 0x4000) != Outcome::Hit);
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x8000) != Outcome::Hit);
+    CHECK(cache.Lookup(memory_b, 0x10000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x20000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x8000) != Outcome::Hit);
     // Two tuples of one slot: the second is a collision until it replaces the first, which then collides.
     std::uint64_t other = 0;
     for (std::uint64_t address = 0x20000; address < 0x20000 + 0x100000 * 256; address += 0x1000) {
-        if (cache.Lookup(&memory_a, address, 0x4000) == Outcome::MissCollision) {
+        if (cache.Lookup(memory_a, address, 0x4000) == Outcome::MissCollision) {
             other = address;
             break;
         }
@@ -2417,69 +2417,110 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
     // The same address space and address with another size, in the same slot: a collision, never a hit.
     std::uint64_t other_size = 0;
     for (std::uint64_t size = 0x1000; size < 0x1000 * 4096; size += 0x1000) {
-        if (cache.Lookup(&memory_a, 0x10000, size) == Outcome::MissCollision) {
+        if (cache.Lookup(memory_a, 0x10000, size) == Outcome::MissCollision) {
             other_size = size;
             break;
         }
     }
     REQUIRE(other_size != 0);
-    CHECK(cache.Lookup(&memory_a, 0x10000, other_size) != Outcome::Hit);
-    cache.Insert(&memory_a, other, 0x4000);
-    CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::Hit);
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
+    CHECK(cache.Lookup(memory_a, 0x10000, other_size) != Outcome::Hit);
+    cache.Insert(memory_a, other, 0x4000);
+    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
     // A mapping change drops every entry, and says so once.
     CHECK(cache.Prepare(3));
-    CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::MissCold);
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(memory_a, other, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::MissCold);
     CHECK_FALSE(cache.Prepare(3));
     // An empty range is never kept, and never evicts a range that sits in its slot.
-    cache.Insert(&memory_a, 0x30000, 0);
-    CHECK(cache.Lookup(&memory_a, 0x30000, 0) == Outcome::MissCold);
-    cache.Insert(&memory_a, 0x10000, 0x4000);
+    cache.Insert(memory_a, 0x30000, 0);
+    CHECK(cache.Lookup(memory_a, 0x30000, 0) == Outcome::MissCold);
+    cache.Insert(memory_a, 0x10000, 0x4000);
     std::uint64_t empty_at = 0;
     for (std::uint64_t address = 0x1000; address < 0x1000 * 8192; address += 0x1000) {
-        if (cache.Lookup(&memory_a, address, 0) == Outcome::MissCollision) {
+        if (cache.Lookup(memory_a, address, 0) == Outcome::MissCollision) {
             empty_at = address;
             break;
         }
     }
     REQUIRE(empty_at != 0);
-    cache.Insert(&memory_a, empty_at, 0);
-    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    cache.Insert(memory_a, empty_at, 0);
+    CHECK(cache.Lookup(memory_a, 0x10000, 0x4000) == Outcome::Hit);
 }
 
 TEST_CASE("render pages PD2-RT-MEMO: a marking feeds the cache only when it named every page in a stable generation",
           "[render-view][render-pages]") {
     using Cache = VideoCommon::RenderPages::MarkedRangeCache;
     using Outcome = Cache::LookupOutcome;
-    int memory = 0;
+    constexpr std::uint64_t memory_id = 1;
     const std::array<Cache::Range, 2> ranges{{{0x10000, 0x4000}, {0x80000, 0x2000}}};
     const auto holds = [&](Cache& cache) {
-        return cache.Lookup(&memory, 0x10000, 0x4000) == Outcome::Hit ||
-               cache.Lookup(&memory, 0x80000, 0x2000) == Outcome::Hit;
+        return cache.Lookup(memory_id, 0x10000, 0x4000) == Outcome::Hit ||
+               cache.Lookup(memory_id, 0x80000, 0x2000) == Outcome::Hit;
     };
     constexpr std::uint64_t quiet = 1; // a quiet table is odd (MapGeneration::Stable)
     {
         Cache cache;
-        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet, quiet);
-        CHECK(cache.Lookup(&memory, 0x10000, 0x4000) == Outcome::Hit);
-        CHECK(cache.Lookup(&memory, 0x80000, 0x2000) == Outcome::Hit);
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet, quiet);
+        CHECK(cache.Lookup(memory_id, 0x10000, 0x4000) == Outcome::Hit);
+        CHECK(cache.Lookup(memory_id, 0x80000, 0x2000) == Outcome::Hit);
     }
     {
         Cache cache; // not every page named
-        cache.InsertStable(&memory, ranges.data(), ranges.size(), false, quiet, quiet);
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), false, quiet, quiet);
         CHECK_FALSE(holds(cache));
     }
     {
         Cache cache; // the generation moved during the translations
-        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet, quiet + 2);
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet, quiet + 2);
         CHECK_FALSE(holds(cache));
     }
     {
         Cache cache; // a change in progress (the other parity)
-        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet + 1, quiet + 1);
+        cache.InsertStable(memory_id, ranges.data(), ranges.size(), true, quiet + 1, quiet + 1);
         CHECK_FALSE(holds(cache));
     }
+}
+
+
+TEST_CASE("render pages BC1-B4: a recycled address space translates again in generation one",
+          "[render-view][render-pages][bc1-b4]") {
+    namespace RP = VideoCommon::RenderPages;
+    using Outcome = RP::MarkedRangeCache::LookupOutcome;
+    struct AddressSpace {
+        std::uint64_t id;
+        std::uint64_t device_address;
+    };
+    constexpr std::uint64_t generation = 1;
+    constexpr RP::MarkedRangeCache::Range range{0x10000, 0x1000};
+    RP::MarkedRangeCache cache;
+    RP::Marks marks{16};
+    std::optional<AddressSpace> storage{AddressSpace{1, 2 * range.size}};
+    const void* const address = &*storage;
+    const auto mark = [&] {
+        const auto outcome = cache.Lookup(storage->id, range.gpu_addr, range.size);
+        if (outcome != Outcome::Hit) {
+            marks.MarkRenderTarget(storage->device_address, range.size);
+            cache.InsertStable(storage->id, &range, 1, true, generation, generation);
+        }
+        return outcome;
+    };
+    CHECK(cache.Prepare(generation));
+    CHECK(mark() == Outcome::MissCold);
+    CHECK(mark() == Outcome::Hit);
+
+    // Find a new ID in the same slot, so the equality check has to distinguish the instances.
+    std::uint64_t new_id = 1 + (std::uint64_t{1} << 32);
+    for (std::size_t i = 0; i < 4096 &&
+                            cache.Lookup(new_id, range.gpu_addr, range.size) == Outcome::MissCold; ++i) {
+        new_id += std::uint64_t{1} << 32;
+    }
+    storage.emplace(AddressSpace{new_id, 3 * range.size});
+    CHECK(&*storage == address);
+    CHECK_FALSE(cache.Prepare(generation));
+    CHECK(mark() == Outcome::MissCollision);
+    CHECK(marks.AnyRenderTarget(storage->device_address, range.size));
+    CHECK(mark() == Outcome::Hit);
 }
 
 TEST_CASE("PD2-SYNC-DIRTY: ShouldSyncView skips only when every input says nothing moved", "[render-view]") {
