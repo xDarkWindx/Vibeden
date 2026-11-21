@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1:** `BC1-0`, `PD2-SYNC-DIRTY`, `BC1-B4`, `BC1-D11`/`D12` fechados (`32.85`); micro-delta final de **`BC1-B5`** (`FlushRegion` com `macro_query_reads=stale`) com o codador (`inbox/coder.md`). **Bloco Crítico 2** (`RT-M1` 32.73, `PD2-WFI` 32.82) **aprovado**, na fila logo após fechar `BC1-B5` | codador | `draw-path-plan.md` 32.65–32.85; `critical-path-study.md` 1–7; `inbox/coder.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1:** `BC1-0`, `PD2-SYNC-DIRTY`, `BC1-B4`, `BC1-D11`/`D12` fechados (`32.85`); micro-delta de **`BC1-B5`** entregue para revisão (32.86). **Bloco Crítico 2** (`RT-M1` 32.73, `PD2-WFI` 32.82) **aprovado**, na fila logo após fechar `BC1-B5` | revisor | `draw-path-plan.md` 32.65–32.86; `critical-path-study.md` 1–7 |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`); diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) aprovados em duas revisões independentes; `[D]` fechados em `32.65` | planejador | `draw-path-plan.md` 32.58–32.85 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; 47–63% das páginas (`1.572–1.885/s`) caem em fallback para `DownloadMemory` porque escrita da CPU na mesma página de 4 KiB marca a cópia das palavras da GPU como `stale` → entra no **Bloco Crítico 3 (`LW-2b`)** | planejador | `critical-path-study.md` 2, 4 (Gargalo 1); `gpu-produced-data-plan.md` 15.59 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -28,8 +28,8 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **Micro-delta final de `BC1-B5`** (1 commit: `FlushRegion` / `DecideMacroQueryRead` sob `macro_query_reads=stale`, `32.85`); **Bloco Crítico 2** (`RT-M1` + `PD2-WFI`, `32.73`/`32.82`) na fila logo após | `inbox/coder.md`; `draw-path-plan.md` 32.85 |
-| Revisor | Nenhum pedido em aberto até o codador entregar o micro-delta de `BC1-B5` | `inbox/reviewer.md` |
+| Codador | **Bloco Crítico 2** (`RT-M1` + `PD2-WFI`) na fila após a revisão de `BC1-B5` | `draw-path-plan.md` 32.73, 32.82 e 32.86 |
+| Revisor | Micro-delta de `BC1-B5` entregue, aguardando revisão do diff | `draw-path-plan.md` 32.86 |
 | Usuário (Windows) | A/B do **Bloco Crítico 1** na sacada assim que `BC1-B5` fechar; pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
