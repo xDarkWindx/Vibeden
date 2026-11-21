@@ -581,3 +581,46 @@ tocada. `LW-2b` está exato nos quatro casos, e conferi `list_page_copies.h:65�
 
 **Rodou:** só leitura (desenho, estudo e código citado). **Não rodou:** harnesses e mutantes (desenho, sem código);
 logs `103726`/`103343` não estão no repositório, e os números do estudo foram aceitos como relatados.
+
+### 32.91 Complemento do parecer 32.90: o Bloco Crítico 3 contra os Blocos 1 e 2 (revisor, 2026-11-21, sobre `08dbb74`)
+
+**Veredito:** continua bloqueado por BC3-B1–B4. Nenhum [B] novo. O cruzamento foi feito com o Bloco 1 entregue
+(`52015f3`, `63d6a6c`, `cd3d735`, `c61e87b`, `53a880f`) e com o desenho fechado do Bloco 2 (`32.72`, `32.76`, `32.78`,
+`32.81`), que ainda está em implementação.
+
+- **[D] BC3-D8 (`BC-U2`, thread):** "roda inteiramente em `E`" (32.89, 3.4) é falso. Nos corpos emprestados, R roda o
+  draw inteiro: `LendDraw`, `vk_rasterizer.cpp:1337–1356`, para `DrawIndirect`, `DrawTexture` e o que o `RT-M1` ainda
+  devolve ao legado. O bind de UBO roda então em R, sob `buffer_cache.mutex`. A tabela fica serializada pelo mutex, mas o
+  contrato tem de dizer "E ou R, sob o mutex", sem assert de thread. O `keep-verify` também roda em R.
+- **[D] BC3-D9 (`BC-U2`, vida da região reusada):** o hit com `slot.tick == StreamEpoch()` é seguro sob
+  `render_thread=on` por causa do `CappedTicks` do Bloco 1 (`PD2-E4-B3`, `render_thread.h:832–872`,
+  `vk_scheduler.h:249–256`). `Free(T)` exige um cap `C > T` completo. Quando um cap desses é publicado, o tick aberto já é
+  maior que `T`, e o reuso seguinte erra o tick. Logo, todo reuso com tick `T` é gravado num tick que esse cap cobre. A
+  prova depende de `StreamEpoch()` e do cap lerem a mesma fonte (`master_semaphore->CurrentTick()`,
+  `vk_buffer_cache.cpp:1289`). Alternativa: o desenho fechado cita essa dependência no lugar de "já validados em `BC-U1`".
+  Um teste prova que o reuso depois da publicação de um cap maior que `T` dá miss.
+- **[D] BC3-D10 (`BC-U2`, `keep-verify`):** a comparação contra `slot.ref.mapped` lê memória de GPU write-combined. Foi
+  isso que tornou lento o `verify` de `BC-U1` (registro, `ARGON-D1`). Ela distorce o tempo da rodada de `provable/s` e
+  também roda em R (D8). Alternativa: só em `keep-verify`, guardar por slot um hash dos bytes em RAM no miss e comparar o
+  hash dos bytes do jogo no hit.
+- **[D] BC3-D11 (`BC-U2` com `PD2-WFI`):** com o WFI postado, R copia os valores de query para destinos que E obteve.
+  O hit do `keep` (e o caminho rápido de hoje) só fica certo se E marcar esses destinos como `GpuModified` na obtenção,
+  antes do próximo bind, e não quando R toca. Alternativa: o desenho fechado do Bloco 3 cita isso como dependência do
+  Bloco 2, e o `keep-verify` roda no Combo com o WFI postado.
+- **[D] BC3-D12 (`LW-2b` no Combo):** a cópia do produtor não é gravada com pacote em jogo ou comandos abertos (AUD-D1,
+  `RecordListedPageCopies`, contador `copy_skipped_unordered`, log em `c204388`). Um tick não submetido também recusa
+  (`copy_fallbacks_tick`). O `RT-M1` e o `PD2-WFI` aumentam o trabalho postado. O ganho de `LW-2b` no Combo fica limitado
+  por esses dois contadores, que entram na rodada ao lado de `FallbackStale(Cpu)`. A preservação do `split.Drain()` e do
+  `ThrowIfFatalHalt` nos três ramos de `WaitListCut` (32.81) não muda: `ServeListPagesFromCopies` roda depois.
+- **[D] BC3-D13 (`FM-1` com o Bloco 1):** não há conflito. O `++view_epoch` de `PD2-SYNC-DIRTY` fica no `CallMultiMethod`
+  e no `ProcessMacro` do lado de trás (`c61e87b`). O `FrontCallMultiMethod` não o toca, e o corpo do lambda de leitura,
+  incluindo o caminho do halt de `BC1-B5` via `FlushRegion`, só passa a ser chamado pela view. O sítio de
+  `maxwell_3d.cpp:1618` roda em E (`macro_on_back`), então o `FM-1` também tira alocação de E, desde que BC3-B1 feche.
+  Tanto `task` quanto `mesh` (`RT-M1`) ocupam os slots de estágio de vértice e de tesselação (`vk_graphics_pipeline.cpp:165`). Os misses
+  entre draws de mesh e de vértice são esperados e corretos, porque a chave tem endereço, tamanho e geração.
+- **[D] BC3-D14 (ordem):** o Bloco 2 edita `buffer_cache.h` (gancho de `RetainCommandBuffer` em `DeleteBuffer`) e o
+  `BufferOperations` do WFI, e o Bloco 3 edita o mesmo arquivo (`BC-U2`, as subidas de geração e `LW-2b`). Por
+  `AGENTS.md` 2, o Bloco 3 só vai ao codador depois que o relato 32.88 entrar no `dev`, e sobre ele.
+
+**Rodou:** só leitura (os commits do Bloco 1 citados, o código e as seções do Bloco 2). **Não rodou:** o código do
+Bloco 2, que não está no `dev`; harnesses e mutantes (desenho).

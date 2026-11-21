@@ -4,7 +4,7 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
 - **Bloco Crítico 3 bloqueado no desenho** (32.90 sobre `8f8d0ce`): BC3-B1/B2 em `FM-1` (vida da view,
-  usos de `fs.parameters`), BC3-B3/B4 em `BC-U2` (inventário de escritores, bypass e parada). `LW-2b` sem [B]. Próximo: delta.
+  usos de `fs.parameters`), BC3-B3/B4 em `BC-U2` (inventário de escritores, bypass e parada). `LW-2b` sem [B]. Cruzado com Blocos 1–2 em 32.91 (só [D]). Próximo: delta.
 - **Bloco Crítico 2 aprovado para o codador.** RT-M1 em 32.73 e PD2-WFI em 32.82, sobre `8ff7262`.
   `BC2-B5` fechado e nenhum `[B]` aberto no desenho. Próxima revisão é do diff.
 - **Bloco Crítico 1 aprovado na revisão do diff** (32.87, micro-delta `53a880fd`, relato 32.86).
