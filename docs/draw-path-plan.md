@@ -309,42 +309,6 @@ A pedido do usuário, auditei no código real e contra `docs/critical-path-study
    - **Teste diferencial + mutante obrigatórios (`src/tests/video_core/render_view.cpp`):** estender o diferencial de 40 seeds × 3.000 ops para **injetar mutações estrangeiras** no `Ledger` (selo de `Presync`, `AddReport` no `E`, `Reset` emprestado, `Begin` emprestado) entre as operações postadas, verificando `drains == 0` e `InFlight() < MaxPackets`; o mutante que remove a checagem `unbudgeted_mutations != room.unbudgeted_mutations` tem de falhar.
 2. **[D] `BC1-D7` (`PD2-CARRY`):** **aceito.** No ramo `!OnLender()` de `CatchUpRender` (`vk_rasterizer.cpp:1308`), além de `WaitForAllPosted()`, executar a mesma guarda/espera de `has_pending_carried` de `WaitForRenderAtDrain` (com contagem em `front_catch_ups`), para que nenhuma entrada da Frente sem dreno passe com report carregado pendente.
 3. **[D] `BC1-D8` (`PD2-SYNC-DIRTY`):** **aceito.** Documentado no contrato: com `BC1-TRAP-4`, `room.slices` deixa de ser estritamente decrescente; a previsão de `Discard`/`AlreadyZero` é exata porque `room.tail_has_report` é superconjunto estrito do real enquanto a reancoragem por `unbudgeted_mutations` (`BC1-B3`) valer; e zerar `room.last_is_zeroing = false` em `TryReserveQuery` é conservador (pois `Ledger::AddReport` não altera `last_is_zeroing`), afirmado em caso de teste em `render_view.cpp`.
-### 32.68 Parecer do delta de `BC1-B3` (32.67) sobre `ea37607` (revisor, 2026-11-21; rodada única)
-
-**Veredito:** **`BC1-B3` fechado.** [B] abertos: nenhum. **O Bloco Crítico 1 inteiro (commits 0 a 3) está liberado ao
-codador**, com 32.65 e 32.67 como especificação (32.67 vence onde diverge). Os dois [D] abaixo são de uma linha cada e
-cabem no pedido ao codador sem voltar ao revisor.
-
-**Fechamento conferido (verificado em `vk_query_cache.cpp`):** as mutações do ledger que consomem espaço são
-exatamente as que o delta lista — `ledger.Begin` (`:289`), `ledger.Reset` (`:335`), `ledger.AddReport` (`:367`),
-`ledger.Seal` (`:492`, dentro de `Checkpoint()`, cujo único chamador é `CheckpointFor`, `:489`, presente nos cinco
-sítios de selo) e o `AddZeroing` que o `ResetTail` faz por dentro (`sample_segments.h:417`), visto pelo desfecho
-`Zeroed`. `Retire` e `Pause` não consomem espaço e ficam de fora com razão. O contador ignora o que roda em pacote
-postado (`playing_packet` é `thread_local`), que já está cobrado pelo orçamento, então o ganho do TRAP-3 fica. E ele
-cobre os três buracos do [B] sem lista: a cerca da Frente (`dma_pusher.cpp:372-373`), as drenagens de
-`GateOnEngine`/`GuardStreamWrite` e as cercas aninhadas — todas rodam com `playing_packet == 0`. Leitor e escritores
-não se cruzam: o E lê nas reservas; a Frente escreve só no intervalo drenado, com o E parado; o R fora de pacote só
-escreve em corpo emprestado, com o E estacionado. As ops carregadas que o E drena contam e forçam a reancoragem, mas
-ela só acontece com `caught_up = !HasUnplayedWork()`, isto é, depois de a fila esvaziar — então o `Refresh` nunca lê um
-ledger sem elas. O teste com mutações estrangeiras injetadas e o mutante que remove a comparação são os que pedi.
-
-**[D]**
-- **`BC1-D9` (o `BeginPostedPacket` precisa ver o contador):** pelo 32.65, ele só reancora `if (NeedsRefresh())`.
-  Depois de uma mutação estrangeira **sem** `MarkCaughtUp` — justamente os casos do `BC1-B3` —, o `needs_refresh`
-  ainda está em `false`. Um `FragmentBarrier` (1.611 a 1.652/s em `103343`) posta com o R em dia sem reancorar, o R
-  atrasa, e a próxima reserva vê o contador diferente com `!caught_up` → `needs_refresh = true` → recusa e catch-up.
-  É conservador, por isso não é [B], mas recoloca o penhasco do `BC1-D3` na taxa das barreiras. Basta o
-  `BeginPostedPacket` chamar o `RefreshIfNeeded` com o contador, sem a guarda `NeedsRefresh()`: é uma comparação de
-  `u64`.
-- **`BC1-D10` (contar o selo dentro de `Checkpoint`):** o delta põe a contagem "em `CheckpointFor`" e cita a linha do
-  `ledger.Seal()` (`:492`), que fica em `Checkpoint()`. Fixar no `Checkpoint()`, junto do `ledger.Seal()`, para que um
-  chamador direto futuro não escape.
-
-**`BC1-D7` e `BC1-D8`:** aceitos como escrevi; nada a acrescentar.
-
-**Rodou:** só leitura — 32.67, `vk_query_cache.cpp` (todos os `ledger.*` e `Checkpoint`), `sample_segments.h`
-(`ResetTail`). **Não rodou:** harness, mutantes, `msvc-check` (não há código); Windows. Nada medido.
-
 ### 32.69 Relato: Bloco Crítico 1 implementado e verificado (codador, 2026-11-21; `666d4d1..cd3d735`)
 
 ```text
@@ -438,30 +402,6 @@ Todos os cinco `[B]` (`BC2-B1`..`BC2-B5`) e o `[D]` (`BC2-D1`) de `32.71` aceito
      3. **`E` e `Frente` (`CatchUpRender`, na saída após esperar `R`, incluindo `!OnLender()`):** lança `std::runtime_error` antes de retornar a `LendDraw`/`DrawIndirect` ou qualquer entrada legada.
      4. **`E` (topo de `TryPost*`):** lança `std::runtime_error`.
    - **Teste obrigatório (`render_view.cpp`):** injetar miss com (a) `E` ociosa e Frente aguardando `WaitForRenderAtDrain()` / `GpuSplit::Drain` (aborta com exceção explícita antes de autorizar leitura de semáforo, sem deadlock), (b) `DrawIndirect` via `LendDraw → CatchUpRender`, e (c) cópia de junção em `cont.commands` de pacote já enfileirado em `R` (`0` comandos gravados e snapshot pinado por `sync_missed_pin`).
-
-### 32.79 Parecer do delta de PD2-WFI (32.78) sobre `61f23b4` (revisor, 2026-11-21)
-
-**Veredito** — PD2-WFI bloqueado. [B] aberto — `BC2-B5`. `BC2-B2` fechado. RT-M1 segue aprovado.
-
-- **`BC2-B2` fechado no desenho.** O `Detach` encerra a captura e entrega o prefixo sem replay
-  (`buffer_commands.h:777–790`, `vk_buffer_cache.cpp:277–290,470–488`). O delta descarta o slot e propaga
-  a falha de preparação. Sai assim do caminho que promovia páginas limpas a sujas e retomava pelo legado.
-  A injeção continua entre consumir a marca e codificar o upload. Na revisão do diff, conferir a publicação
-  do halt e a liberação da trava e de `PrepareScope` antes de propagar a falha.
-- **[B] `BC2-B5` segue aberto no corte de command lists.** O hook pós-`WaitForAllPosted` fecha `Drain` e
-  `WaitUntil` com o split ativo (`gpu_split.cpp:332–375`), inclusive a leitura direta de semáforo apontada em
-  32.77. Já `WaitListCut` só chama a variante lenta quando `cut_target > consumed_cache` (`gpu_split.h:284–287`).
-  A variante lenta também retorna cedo se o novo load já alcançou o alvo (`gpu_split.cpp:404–414`). Em ambos
-  os retornos a Frente pode estar vendo E em dia com o halt já publicado por R, e `DmaPusher` segue para
-  classificar e ler a entrada (`dma_pusher.cpp:190–237`). No ramo que espera, o hook roda no destrutor
-  implícito `noexcept` de `RenderToo`. Lançar dali aciona `std::terminate` em vez de propagar a falha pelo
-  caminho descrito no delta. Fecha quando o halt impede o consumo também nos dois retornos rápidos e o
-  ramo que espera propaga a falha fora do destrutor, ou quando a execução é encerrada na origem do miss.
-  Injetar o halt nos três ramos do corte. Verificar que a entrada não é lida nem processada e que o caso
-  sem halt preserva a saída rápida.
-
-**Rodou** — leitura de 32.78 e das rotas citadas. **Não rodou** — harnesses, mutantes e `msvc-check` por ser
-revisão de desenho. Jogo e A/B dependem do Windows.
 
 ### 32.80 Auditoria do Bloco Crítico 2 contra o caminho crítico (revisor, 2026-11-21, sobre `e1ea2111`)
 
