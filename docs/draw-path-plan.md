@@ -441,6 +441,52 @@ reconferi.
   - `:1677`, `:1828` (`capped_ticks.Arm`): **mantêm `render_thread->CaughtUp()` cru** (ops carregadas não carimbam ticks no scheduler).
 - **Fronteira `E → Front` (`BC1-D1`):** `RenderThread::flush_carried_hook` em `render_thread.h` (mesmo padrão de `front_drain_hook`), chamado em `GpuSplit::StoreConsumed` (`gpu_split.cpp:292`) **antes** de `consumed.store(position, std::memory_order_seq_cst)`. Se `pending_carried.Empty()`, 1 ramo e sai; se `render_thread->CaughtUp()`, chama `DrainCarriedOnEngine()` + `samples_budget.MarkCaughtUp()` (zero pacote); senão posta `PacketKind::CarriedOnly` para `R`.
 - **Testes + mutantes (`render_view.cpp`):** `CarriedQueue` FIFO/cheio/limpeza, `HasUnplayedWork` impedindo `RefreshIfCaughtUp`, **teste de `BC1-B1`** (op carregada aceita com `R` em dia + `LendDraw`/catch-up → op executa antes do corpo e próximo `TryReserve*` aceita, com mutante movendo a drenagem para dentro de `if (!was_caught_up)`), teste diferencial do `Ledger` com ops carregadas + drenagem em `E` + `CarriedOnly`.
+### 32.63 Parecer do delta de `BC1-B1` (32.62) sobre `bb3a10c` (revisor, 2026-11-21; rodada única)
+
+**Veredito:** **`BC1-B1` fechado.** Mas o próprio mecanismo que o fecha abre um [B] novo no mesmo item, achado nesta
+leitura: **`BC1-B2`** (tardio, mesmo ciclo de delta). **Liberados ao codador agora: commits 0, 1 e 2** (`BC1-0`,
+`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`), aprovados em 32.61 e inalterados no fechamento, com os `[D]` incorporados.
+**Commit 3 (`PD2-CARRY`) espera um delta de uma linha.** [B] abertos: `BC1-B2`.
+
+**`BC1-B1`: fechado.** As duas coisas que pedi estão lá, nos dois lugares (seção 1 e 2.4): a drenagem roda
+incondicionalmente dentro do `if (render_thread_on)`, fora do `if (!CaughtUp())`, antes do `MarkCaughtUp()` e do
+`capped_ticks.Advance(...)`; e o teste cobre as duas consequências que motivaram o [B] — a op executa antes do corpo
+emprestado e o `TryReserve*` seguinte aceita —, com o mutante que move a drenagem para dentro do ramo da espera. A
+ordem escolhida (drenar **antes** do `MarkCaughtUp`) é a certa, e não só aceitável: a drenagem mexe no ledger, então o
+`needs_refresh` tem de ser levantado depois dela. O `GateOnEngine` recebeu a mesma forma incondicional, que eu não
+havia pedido e é coerente.
+
+**[B] `BC1-B2` (tardio): `DrainCarriedOnEngine()` é reentrante, e como está executaria a mesma op duas vezes.**
+Tornar a drenagem incondicional em `CatchUpRender` fecha o `BC1-B1` e, ao mesmo tempo, põe a drenagem no caminho de
+volta de toda op carregada. A cadeia, verificada no código:
+- `DrainCarriedOnEngine()` → `CounterReportAt` → `impl->rasterizer.SyncOperation(...)` (`query_cache.h:385`) →
+  `RasterizerVulkan::SyncOperation` (`vk_rasterizer.cpp:3419-3420`) → `CatchUpRender(SignalFence)` → **drenagem de
+  novo**. Em `CatchUpRender` nada barra a reentrada: no E, `OnLender()` é verdadeiro e `CaughtUp()` também (estamos num
+  alcance), então o fluxo cai direto no `if (render_thread_on)`.
+- O mesmo por outro caminho quando o anel está cheio: `PrepareReport`/`ResetTail` → `Drain()` →
+  `rasterizer->SignalFence([]{})` (`vk_query_cache.cpp:600`) → `RasterizerVulkan::SignalFence` (`:3404`) →
+  `CatchUpRender(SignalFence)`.
+Não é canto raro: **todo** `CounterReport` carregado passa pelo `SyncOperation` no fim do `CounterReportAt`, e o
+`CounterReset` passa quando drena. Se a op ainda estiver na fila quando a reentrada acontece, ela executa outra vez —
+dois `query id` para um report do jogo, um report a mais no tail (`AddReport`), e o valor que o jogo lê sai errado; no
+limite, recursão sem fundo. O desenho não diz nada sobre isso: "`PlayCarried`/`DrainCarriedOnEngine` executa em FIFO"
+não fixa se a op sai da fila antes ou depois de executar.
+**Fecha quando o desenho disser as duas coisas:** (1) a drenagem **retira a op da fila antes de executá-la**
+(`pop`-então-executa, não iterar e limpar no fim); e (2) uma drenagem aninhada é no-op explícito — uma guarda
+(`bool draining_carried`, do E) que faz a chamada interna sair sem executar nada, contada sob `BackStats` (nunca em
+silêncio, `AGENTS.md` 5.1). Com as duas, a reentrada encontra a fila sem a op em curso e sai. **Teste + mutante:** uma
+op carregada cuja execução reentra em `CatchUpRender` (basta o `SyncOperation` do caminho real, ou um `rasterizer`
+substituto no harness que chame a drenagem de volta) executa **exatamente uma vez**; mutantes "limpa a fila só no fim"
+e "sem a guarda de aninhamento" têm de falhar. Grau: verificado no código (as duas cadeias), sem caso em jogo porque
+o código não existe ainda.
+
+**Fora do delta:** nada. Não reconferi o resto de 32.62 — seções 1 (os seis `[D]`) e 2.1 a 2.3 foram aprovadas em
+32.61 e o fechamento as transcreve; a `BC1-D1` manda a mesma drenagem para o gancho do `StoreConsumed`, então a guarda
+do `BC1-B2` vale lá também.
+
+**Rodou:** só leitura — 32.62, `query_cache.h` (`CounterReportAt`), `vk_query_cache.cpp` (`Drain`), `vk_rasterizer.cpp`
+(`CatchUpRender`, `SyncOperation`, `SignalFence`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
+Windows. Nada medido.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

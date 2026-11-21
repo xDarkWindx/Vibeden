@@ -3,7 +3,7 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
-- **Bloco Crítico 1 revisado (32.61, rodada única):** `BC1-0`, `PD2-SYNC-DIRTY` e `PD2-RT-MEMO` **aprovados**; `PD2-CARRY` **bloqueado** por `BC1-B1` (drenar a fila carregada no bloco `render_thread_on` do `CatchUpRender`, com ou sem espera). 6 [D]; os que valem antes de codar: `BC1-D1` (o gancho do `StoreConsumed` posta um pacote por lote: drenar no E quando o R está em dia) e `BC1-D3` (o `needs_refresh` recusa tudo depois de um pacote de ACR End ou barreira, que postam sem reservar).
+- **Delta de `BC1-B1` conferido (32.63): fechado.** Commits 0, 1 e 2 do Bloco Crítico 1 **liberados ao codador**; o commit 3 (`PD2-CARRY`) espera um delta de uma linha pelo **[B] `BC1-B2`**: a drenagem da fila carregada é reentrante (o `CounterReportAt` chama `SyncOperation` → `CatchUpRender`, e o `Drain` chama `SignalFence` → `CatchUpRender`), então precisa de `pop` antes de executar e de guarda de aninhamento contada. Vale também para o gancho do `StoreConsumed` (`BC1-D1`).
 - **2ª revisão independente dos diffs de hoje (32.59):** concordo com o `aprovado` de 32.58. 3 [D] novos, e o que mais vale: `L4-D17` — a alternativa que `L4-D14` sugere (preservar o superconjunto quando a contagem de reports não subiu) **não é segura**; o seguro é carregar as regiões em todo `Refresh`, que custa ~0,02 ms/quadro. Sem isso, a medida não distingue "não ajuda" de "quase nunca armado".
 - Em curso: nenhum.
 - Próximo passo: planejador lê o parecer `32.58`, limpa `inbox/reviewer.md` e fecha o desenho do Bloco Crítico 1 (`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) · quem: planejador · pronto quando: novo desenho ou diff na caixa do revisor.
