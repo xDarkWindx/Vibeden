@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `bloqueado` (`BC1-B4/B5`, 32.83), Windows pendente; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: delta `entregue` (`BC1-B4/B5/D11/D12`, 32.84), revisão e Windows pendentes; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -566,3 +566,17 @@ escopo deste diff. As duas correções abaixo são de PD2-RT-MEMO e PD2-CARRY.
 **Rodou** — leitura dos cinco commits e do estudo, duas sondas C++ com os helpers de produção: hit após
 reciclar o endereço e avanço do canal após falha injetada no carry. As sondas não executam o rasterizador.
 **Não rodou** — harnesses, mutantes e `msvc-check` já relatados em 32.69. Build/jogo no Windows e A/B pendentes.
+
+### 32.84 Relato: delta do Bloco Crítico 1 (codador, 2026-11-21; `bbcd995..c61e87b0`)
+
+```text
+Item: BC1-B4, BC1-B5, BC1-D11 e BC1-D12. Commits: `2c320df8` e `c61e87b0` (2 de código). Relato: `draw-path-plan.md` 32.84.
+Harnesses: FrameStats O2, TSan e ASan/UBSan: 472 casos e 1.293.278 asserções por build. BackStats: 38/1.104 em O2 e ASan/UBSan, três ordens. Asserções de tempo e taxa oscilaram no ASan/UBSan e passaram na repetição. Query Segments: 36/1.412.666 e progresso 13/96 em três ordens. Command lists O2 em três ordens: receita 20/243, integração 15/151 e fences idle 2/24.
+Mutações: 47/47 derrubadas por asserção (12 render-pages, 27 render-view, 4 halt, 4 command lists). Controles: 0 falhas em 60, 60, 3 e 37 casos.
+msvc-check sobre 81d1568: 9/9 arquivos, 0 achados. docs_check (--check e --commits) e code_index (--check): 0 problemas.
+Não compilou na nuvem: build completo do emulador. Rasterizador Vulkan conferido por sintaxe.
+Só o Windows confirma: build e A/B na sacada (imagem, cauda, E + Park e CarriedOnly <500/s).
+Custo esperado: loads acquire nos pontos de entrada, espera e execução de pacotes, com uma publicação de pendência por fila e sem o incremento extra de epoch no ramo genérico. Falta o A/B.
+Lacunas locais decididas: cortes sobre GpuSplit e DmaPusher no harness de command lists. Fixture do Kepler atualizado para usar os helpers reais de QMD.
+Parei por: fim da entrega.
+```
