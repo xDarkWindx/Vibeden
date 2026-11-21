@@ -46,8 +46,8 @@ MUTATIONS = {
     "rt-memo-lookup-ignores-size": ("return entry.memory == memory && entry.gpu_addr == gpu_addr && entry.size == size ? LookupOutcome::Hit", "return entry.memory == memory && entry.gpu_addr == gpu_addr ? LookupOutcome::Hit"),
     "rt-memo-cold-as-collision": ("        if (entry.size == 0) {\n            return LookupOutcome::MissCold;", "        if (false) {\n            return LookupOutcome::MissCold;"),
     "rt-memo-empty-inserted": ("        if (size == 0) {\n            return;\n        }\n        entries[SlotOf", "        entries[SlotOf"),
-    "rt-memo-unstable-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (!certain) {"),
-    "rt-memo-uncertain-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (!GuardStable(before, after)) {"),
+    "rt-memo-unstable-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (!certain || ((void)before, (void)after, false)) {"),
+    "rt-memo-uncertain-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (((void)certain, false) || !GuardStable(before, after)) {"),
     "rt-memo-insert-first-only": ("        for (std::size_t i = 0; i < count; ++i) {\n            Insert(memory, ranges[i].gpu_addr, ranges[i].size);", "        for (std::size_t i = 0; i < count && i < 1; ++i) {\n            Insert(memory, ranges[i].gpu_addr, ranges[i].size);"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
     # PD2-E5-B1: a posted counter report's pages.

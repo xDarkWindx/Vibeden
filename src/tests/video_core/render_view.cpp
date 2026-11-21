@@ -2050,6 +2050,16 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
         }
     }
     REQUIRE(other != 0);
+    // The same address space and address with another size, in the same slot: a collision, never a hit.
+    std::uint64_t other_size = 0;
+    for (std::uint64_t size = 0x1000; size < 0x1000 * 4096; size += 0x1000) {
+        if (cache.Lookup(&memory_a, 0x10000, size) == Outcome::MissCollision) {
+            other_size = size;
+            break;
+        }
+    }
+    REQUIRE(other_size != 0);
+    CHECK(cache.Lookup(&memory_a, 0x10000, other_size) != Outcome::Hit);
     cache.Insert(&memory_a, other, 0x4000);
     CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::Hit);
     CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
@@ -2058,9 +2068,20 @@ TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and 
     CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::MissCold);
     CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCold);
     CHECK_FALSE(cache.Prepare(3));
-    // An empty range is never kept.
+    // An empty range is never kept, and never evicts a range that sits in its slot.
     cache.Insert(&memory_a, 0x30000, 0);
     CHECK(cache.Lookup(&memory_a, 0x30000, 0) == Outcome::MissCold);
+    cache.Insert(&memory_a, 0x10000, 0x4000);
+    std::uint64_t empty_at = 0;
+    for (std::uint64_t address = 0x1000; address < 0x1000 * 8192; address += 0x1000) {
+        if (cache.Lookup(&memory_a, address, 0) == Outcome::MissCollision) {
+            empty_at = address;
+            break;
+        }
+    }
+    REQUIRE(empty_at != 0);
+    cache.Insert(&memory_a, empty_at, 0);
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::Hit);
 }
 
 TEST_CASE("render pages PD2-RT-MEMO: a marking feeds the cache only when it named every page in a stable generation",
