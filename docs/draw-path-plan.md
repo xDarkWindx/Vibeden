@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 e PD2-WFI delta `BC2-B1`..`BC2-B5` no revisor (32.72)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado`; PD2-WFI `bloqueado` (`BC2-B2`, `BC2-B3`, `BC2-B5`, 32.73)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -419,4 +419,41 @@ Todos os cinco `[B]` (`BC2-B1`..`BC2-B5`) e o `[D]` (`BC2-D1`) de `32.71` aceito
   - **Testes:** mistura de report postado + legado (`Query` e `QueryAtDevice`), report de 4/8 B cruzando borda de página de 4 KiB, e miss injetado preservando `IsHostSynced == false` e o valor pendente.
 - **Orçamento e `SealCause::Sync` (`BC2-D1`):** aceito — `TryReserveWfi` usa `!HasUnplayedWork()` e `UnbudgetedLedgerMutations()` (`32.67`), descontando `--room.packets` quando `room.tail_has_report`; `SealCause::Sync` é aceito em pacote postado **exclusivamente** no `Presync` do WFI postado; diferencial de 40 seeds estendido para cobrar selo real após carry + WFIs consecutivos no limite; contadores de recusas de reserva e páginas excedentes por report para o A/B Windows pós-Bloco 1.
 
+### 32.73 Parecer do delta de `BC2-B1` a `BC2-B5` (32.72) sobre `3ae999d` (revisor, 2026-11-21)
 
+**Veredito** — `RT-M1` aprovado para o codador. `PD2-WFI` bloqueado. [B] abertos — `BC2-B2`, `BC2-B3`, `BC2-B5`.
+
+- **`BC2-B1` fechado.** As duas etapas em `TryPostDraw` preservam a recusa de vértices e deixam Mesh chegar a
+  `LaunchOf` e `CheckDraw` com a contagem original. O teste e o mutante devem passar pela classificação de produção
+  nas duas etapas, como pede 32.71 (`vk_rasterizer.cpp:1614–1656`, `mesh_draw.h:219–244`).
+- **[B] `BC2-B2` segue aberto pela recuperação após preparar.** Slot, `Detach` e `Played::Done()` foram endereçados.
+  `FullSynchronize` consome a marca de CPU suja para gravar o upload (`buffer_cache.h:3125–3161`,
+  `memory_tracker_base.h:185–189`), e `CreateBuffer` registra o novo dono após encadear clear e junção
+  (`buffer_cache.h:3010–3020`). Descartar comandos depois dessas mutações deixa o caminho legado com um cache que
+  já se considera atualizado. Antes do `Detach`, o destrutor do escopo ainda pode tentar replay em E
+  (`vk_buffer_cache.cpp:483–490`). Fecha definindo o ponto sem retorno da preparação e o caminho de erro que
+  preserva ou restaura os efeitos antes de continuar. Injetar falha após consumir a marca suja e antes de `Post`,
+  incluindo antes de `Detach`. Conferir bytes, replay único e ausência de espera por R sob a trava.
+- **[B] `BC2-B3` segue aberto pelo último uso do buffer.** Limpar os alvos por tentativa fecha o retry. Para a junção
+  posterior, N pode gravar WFI e submeter antes de N+1 ser postado (`vk_rasterizer.cpp:1765–1785`). N+1 grava
+  `CopyBuffer(B1 → B2)` em outro tick e retira B1 do cache (`buffer_cache.h:2968–2988`). Liberar B1 quando terminar
+  só o tick de N pode destruí-lo enquanto a GPU ainda precisa lê-lo no tick de N+1. Fecha quando a retenção inclui o
+  tick real da cópia de junção e todos os WFIs que ainda referenciam a alocação. Testar N e N+1 em submissões
+  distintas, conclusão apenas da primeira, e dois WFIs compartilhando o mesmo handle.
+- **`BC2-B4` fechado no desenho.** `NotifyWFISamplesOnly` elimina a travessia de `pending_sync` de TFB em R. A
+  guarda de atividade cobre o outro caminho, `EndRenderPass → CounterClose(StreamingByteCount)`
+  (`vk_scheduler.cpp:585–596`). O teste da transição deve executar esse fechamento com a view defasada e verificar
+  que o WFI usa o legado após sincronizá-la. Canal válido deve ser confirmado antes de ler seus registradores.
+- **[B] `BC2-B5` segue aberto pela ordem do miss.** O funil e a faixa de 4/8 B fecham a cobertura das admissões.
+  Recolocar o report na fila e gravar a barreira permite que o consumidor seguinte em R leia bytes antigos antes
+  da próxima sincronização em E. Guardar `shared_ptr<Packet>` também não reserva o slot do snapshot. `Ledger::Retire`
+  devolve o índice quando `cpu_done`, `gpu_done` e `published` são verdadeiros (`sample_segments.h:92–94,215–220`),
+  e `Checkpoint` reescreve o snapshot desse índice (`vk_query_cache.cpp:491–515`). Fecha com recusa antes da
+  publicação quando a cobertura é incerta e tratamento do miss inesperado que impede o avanço com valor antigo.
+  Se houver recuperação, preservar snapshot e ordem até concluir o WFI. Injetar miss com consumidor já enfileirado
+  e tentativa de reúso do slot. Conferir o valor observado ou interrupção explícita antes do consumidor.
+
+`BC2-D1` incorporado no desenho. A conferência do diferencial e dos contadores fica para a revisão do diff e o A/B.
+
+**Rodou** — leitura do delta e dos caminhos citados. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão
+de desenho. Jogo e A/B dependem do Windows.
