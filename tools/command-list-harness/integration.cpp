@@ -33,6 +33,7 @@ void Puller::CallEngineMultiMethod(DmaPusher&,u32,u32,const u32*,u32,u32) { thro
 namespace Tegra {
 struct CommandListDiagnosticHarness {
     static bool Step(DmaPusher& p) { return p.Step(); }
+    static void EnableListCuts(DmaPusher& p) { p.lists_cut = true; }
     static void Acquire(DmaPusher& p,u64 address,u32 value) {
         p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
     }
@@ -59,11 +60,20 @@ namespace VideoCommon {
 struct CommandListDiagnosticHarness {
     static void Init(GpuSplit& s,Core::System& sys,bool front=false) {
         s.active=true; s.front_macros=front; s.system=&sys; s.ring=std::make_unique<u64[]>(s.RingWords);
-        s.write_position=s.published_local=s.consumed_cache=0;
+        s.write_position=s.published_local=s.consumed_cache=s.cut_target=0;
         s.consumed=0; s.published=0; s.front_engine=s.back_engine=nullptr;
     }
     static void Start(GpuSplit& s) { s.back_thread=std::jthread([&s](std::stop_token token) { s.BackLoop(token); }); }
     static void End(GpuSplit& s) { if (s.back_thread.joinable()) { s.Stop(false); return; } s.active=false; s.ring.reset(); s.front_engine=s.back_engine=nullptr; }
+    static void CutPosition(GpuSplit& split, u64 target, u64 consumed) {
+        split.write_position = split.cut_target = target;
+        split.consumed.store(consumed, std::memory_order_relaxed);
+    }
+    static void StoreConsumed(GpuSplit& split, u64 position) { split.StoreConsumed(position); }
+    static void WaitFlags(GpuSplit& split, bool space, bool drain) {
+        split.front_waiting.store(space, std::memory_order_relaxed);
+        split.front_waiting_drain.store(drain, std::memory_order_relaxed);
+    }
     static void Full(GpuSplit& s) { s.write_position=s.RingWords; s.consumed=0; }
     static void NearWrap(GpuSplit& s) { s.write_position=s.RingWords-1; s.consumed=s.RingWords-1; }
     static u64 Published(GpuSplit& s) { return s.published.load(); }
@@ -366,4 +376,126 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the 
     CHECK(b.forced==2);
     CHECK(f.p.CanResumeNativeAcquire(true)); // the later release is read again too
     CHECK(b.released==1);
+}
+
+namespace {
+namespace RT = VideoCommon::RenderThread;
+using SplitHarness = VideoCommon::CommandListDiagnosticHarness;
+
+struct CutHooks {
+    unsigned waits{};
+    unsigned flushes{};
+    RT::CarriedFlush reason{};
+    std::atomic<bool> pending{};
+
+    CutHooks() {
+        RT::front_drain_hook.context.store(this, std::memory_order_relaxed);
+        RT::front_drain_hook.function.store([](void* context) {
+            auto& hooks = *static_cast<CutHooks*>(context);
+            ++hooks.waits;
+            return RT::WaitForPostedAndCarried(hooks.pending, [] { return false; }, [](auto) {});
+        }, std::memory_order_release);
+        RT::flush_carried_hook.context.store(this, std::memory_order_relaxed);
+        RT::flush_carried_hook.function.store([](void* context, RT::CarriedFlush reason) {
+            auto& hooks = *static_cast<CutHooks*>(context);
+            if (hooks.pending.exchange(false, std::memory_order_acq_rel)) {
+                ++hooks.flushes;
+                hooks.reason = reason;
+            }
+        }, std::memory_order_release);
+    }
+    ~CutHooks() {
+        RT::front_drain_hook.function.store(nullptr, std::memory_order_release);
+        RT::flush_carried_hook.function.store(nullptr, std::memory_order_release);
+        RT::front_asks_carried.store(false, std::memory_order_release);
+        RT::fatal_halt.store(false, std::memory_order_relaxed);
+    }
+};
+} // namespace
+
+TEST_CASE("BC1-B5: the three command-list cut paths observe a render halt before reading",
+          "[cmd-integration][bc1-b5]") {
+    Fixture fixture;
+    CutHooks hooks;
+    Cancel(true);
+    ReferenceBackend backend;
+    fixture.p.BindRasterizer(&backend);
+    Engine engine;
+    fixture.p.BindSubchannel(&engine, 0, Tegra::Engines::EngineTypes::Fermi2D);
+    Tegra::CommandListDiagnosticHarness::EnableListCuts(fixture.p);
+    Push(fixture, Increasing(), false);
+
+    const auto check_cut = [&](bool waits, bool halted) {
+        auto& reads = fixture.channel->memory_manager_owner->guest_reads;
+        if (halted) {
+            CHECK_THROWS_AS(Tegra::CommandListDiagnosticHarness::Step(fixture.p), std::runtime_error);
+            CHECK(reads == 0);
+        } else {
+            CHECK(Tegra::CommandListDiagnosticHarness::Step(fixture.p));
+            CHECK(reads == 1);
+        }
+        CHECK(hooks.waits == (waits ? 1u : 0u));
+        CHECK(hooks.flushes == 0);
+    };
+    for (const bool halted : {false, true}) {
+        DYNAMIC_SECTION("cached cut, halt " << halted) {
+            if (halted) {
+                RT::PublishFatalHalt();
+            }
+            SplitHarness::CutPosition(fixture.split, 0, 0);
+            check_cut(false, halted);
+        }
+        DYNAMIC_SECTION("already consumed when the slow path loads, halt " << halted) {
+            if (halted) {
+                RT::PublishFatalHalt();
+            }
+            SplitHarness::CutPosition(fixture.split, 1, 1);
+            check_cut(false, halted);
+        }
+        DYNAMIC_SECTION("waits for E and R, halt " << halted) {
+            SplitHarness::CutPosition(fixture.split, 1, 0);
+            std::jthread back{[&] {
+                while (SplitHarness::Published(fixture.split) == 0) {
+                    std::this_thread::yield();
+                }
+                if (halted) {
+                    RT::PublishFatalHalt();
+                }
+                // This cut may ask E to flush once it starts waiting. No carry is pending.
+                SplitHarness::StoreConsumed(fixture.split, 1);
+            }};
+            check_cut(true, halted);
+            back.join();
+        }
+    }
+}
+
+TEST_CASE("BC1-D11: handing back GPU ring space flushes carry only for a drain",
+          "[cmd-integration][bc1-d11]") {
+    Fixture fixture;
+    CutHooks hooks;
+    hooks.pending.store(true, std::memory_order_relaxed);
+
+    SplitHarness::WaitFlags(fixture.split, true, false);
+    SplitHarness::StoreConsumed(fixture.split, 1);
+    CHECK(hooks.flushes == 0);
+    CHECK(hooks.pending.load(std::memory_order_acquire));
+
+    SplitHarness::WaitFlags(fixture.split, false, true);
+    SplitHarness::StoreConsumed(fixture.split, 2);
+    CHECK(hooks.flushes == 1);
+    CHECK(hooks.reason == RT::CarriedFlush::Drain);
+    CHECK_FALSE(hooks.pending.load(std::memory_order_acquire));
+
+    SplitHarness::WaitFlags(fixture.split, false, false);
+    SplitHarness::CutPosition(fixture.split, 2, 2);
+    CHECK_FALSE(fixture.split.Drain());
+    CHECK(hooks.waits == 1);
+    CHECK(hooks.flushes == 1);
+
+    RT::front_asks_carried.store(true, std::memory_order_release);
+    hooks.pending.store(true, std::memory_order_relaxed);
+    SplitHarness::StoreConsumed(fixture.split, 3);
+    CHECK(hooks.flushes == 2);
+    CHECK_FALSE(hooks.pending.load(std::memory_order_acquire));
 }

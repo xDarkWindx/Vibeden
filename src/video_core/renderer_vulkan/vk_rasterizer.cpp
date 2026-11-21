@@ -765,6 +765,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     }
     // docs/draw-path-plan.md 29 (PD-2 E2): the render thread. Off: no thread, and a draw entry tests one null pointer.
     namespace RT = VideoCommon::RenderThread;
+    RT::fatal_halt.store(false, std::memory_order_relaxed);
     if (const auto mode = static_cast<RT::Mode>(Core::Policy::Session().render_thread); mode != RT::Mode::Off) {
         RT::stats.mode.store(static_cast<u8>(mode), std::memory_order_relaxed);
         // E4 (render_thread=on): the reference keeps its one follower off on AMD's proprietary driver after a device
@@ -813,7 +814,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     std::memory_order_release);
                 RT::flush_carried_hook.context.store(this, std::memory_order_relaxed);
                 RT::flush_carried_hook.function.store(
-                    [](void* self) { static_cast<RasterizerVulkan*>(self)->FlushCarriedOnBack(); },
+                    [](void* self, RT::CarriedFlush reason) {
+                        static_cast<RasterizerVulkan*>(self)->FlushCarriedOnBack(reason);
+                    },
                     std::memory_order_release);
                 buffer_cache.runtime.StartPosting();
                 // PD2-E4-B3: completion is capped at the last caught-up tick once E's first post arms the cap (TryPostDraw);
@@ -1019,6 +1022,7 @@ RasterizerVulkan::~RasterizerVulkan() {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }
     }
+    VideoCommon::RenderThread::fatal_halt.store(false, std::memory_order_relaxed);
     scheduler.WaitWorker();
     scheduler.Finish();
     if (command_capture) {
@@ -1395,6 +1399,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         return;
     }
     const bool was_caught_up = render_thread->CaughtUp(); // PD2-SYNC-DIRTY: before the wait below
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     const auto wait = [&] {
         // Without posted draws (lent, verify) R is never behind here (must be 0). With render_thread=on this is the
         // catch-up every entry below needs before E touches what R owns (counted as E caught R up).
@@ -1410,6 +1415,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
             render_thread_on ? WaitCounter(RV::checks.catch_up_wait_ticks[static_cast<std::size_t>(site)]) : nullptr,
             &VideoCommon::BackStats::Stamp};
         const std::uint64_t slept = render_thread->WaitPlayedSlept(render_thread->Posted());
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
         if (slept != 0 && render_thread_on) { // PD2-E5-D1: the ticks the wait slept (the statistics clock only)
             RV::CheckCounters::Add(RV::checks.catch_up_sleep_ticks[static_cast<std::size_t>(site)], slept);
         }
@@ -1525,6 +1531,7 @@ void RasterizerVulkan::GateOnEngine() {
                               &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     // PD2-CARRY (BC1-B1): R is idle here, so E runs what it accepted for R first, whatever R's state was (not from inside
     // E's half, which holds a cache lock the drain's synchronization may need; the pending list waits for the next entry).
     if (render_thread_on && !posted_draws->pending_carried.Empty() && !VideoCommon::RenderThread::CacheLockMark::Held()) {
@@ -1618,6 +1625,7 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
                               &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
         if (!posted.pending_carried.Empty()) { // PD2-E5-B1 (PD2-CARRY): the carried reports register before the write lands
             DrainCarriedOnEngine();
         }
@@ -1629,6 +1637,7 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
                               &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
         if (!posted.pending_carried.Empty()) { // PD2-CARRY: the carried reports register before the write lands
             DrainCarriedOnEngine();
         }
@@ -1694,6 +1703,7 @@ void RasterizerVulkan::TakeNativeFailures() {
 }
 
 bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
     TakeNativeFailures();
@@ -1749,6 +1759,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
             RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, slept); // PD2-E5-D1
         }
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
@@ -1928,6 +1939,7 @@ void RasterizerVulkan::PlayPosted(void* slot) {
 }
 
 RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     // Only E posts, with R's view attached (a channel bound): elsewhere the caller catches R up as before.
     if (!render_thread->OnLender() || render_thread->OnRender() || render_view->engine == nullptr ||
         maxwell3d == nullptr) {
@@ -1947,6 +1959,7 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
         if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.slot_wait_sleep_ticks, slept);
         }
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
     slot.rasterizer = this;
@@ -2001,8 +2014,9 @@ void RasterizerVulkan::CarryOp(const VideoCommon::RenderView::CarriedOp& op) {
     auto& posted = *posted_draws;
     if (posted.pending_carried.Full()) {
         // Eight are waiting: they leave as a packet of their own (the one case a carried operation costs a packet).
-        (void)FlushPendingCarriedAsPacket();
+        (void)FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush::Full);
     }
+    const bool was_empty = posted.pending_carried.Empty();
     const bool pushed = posted.pending_carried.TryPush(op);
     if (!pushed) [[unlikely]] {
         // CanPostPacket held when the operation was accepted and a flush always empties the list: unreachable. Run it on
@@ -2013,10 +2027,13 @@ void RasterizerVulkan::CarryOp(const VideoCommon::RenderView::CarriedOp& op) {
                       count);
         }
         (void)render_thread->WaitPlayed(render_thread->Posted());
-        RunCarried(op);
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
+        VideoCommon::RenderThread::PublishHaltOnFailure([&] { RunCarried(op); });
         return;
     }
-    posted.has_pending_carried.store(true, std::memory_order_release);
+    if (was_empty) {
+        posted.has_pending_carried.store(true, std::memory_order_release);
+    }
 }
 
 void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) {
@@ -2033,7 +2050,7 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
     }
 }
 
-bool RasterizerVulkan::FlushPendingCarriedAsPacket() {
+bool RasterizerVulkan::FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush reason) {
     namespace RV = VideoCommon::RenderView;
     auto& posted = *posted_draws;
     if (posted.pending_carried.Empty()) {
@@ -2052,6 +2069,9 @@ bool RasterizerVulkan::FlushPendingCarriedAsPacket() {
     posted.pending_carried.TakeAll(slot->carried);
     RV::CheckCounters::Add(RV::checks.carried_alone, slot->carried.Size());
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+    if (VideoCommon::BackStats::Enabled()) {
+        RV::CheckCounters::Add(RV::checks.carried_packets[static_cast<std::size_t>(reason)], 1);
+    }
     posted.has_pending_carried.store(false, std::memory_order_release); // after the post (see TryPostDraw)
     return true;
 }
@@ -2059,34 +2079,25 @@ bool RasterizerVulkan::FlushPendingCarriedAsPacket() {
 void RasterizerVulkan::DrainCarriedOnEngine() {
     namespace RV = VideoCommon::RenderView;
     auto& posted = *posted_draws;
-    // BC1-B2: the queue leaves for a local copy before the first operation runs (an operation's synchronization catches R
-    // up again, which finds `draining_carried` and does nothing). The flag the split's front reads stays up until the last
-    // operation ran, an exception included: the front must not pass while E is still executing them (deviation from 32.65,
-    // which cleared it after the TakeAll). A nested call (guard still up) leaves it alone.
-    struct PendingFlag {
-        PostedDraws& posted;
-        ~PendingFlag() {
-            if (!posted.draining_carried && posted.pending_carried.Empty()) {
-                posted.has_pending_carried.store(false, std::memory_order_release);
-            }
-        }
-    } flag{posted};
-    const std::size_t ran = posted.pending_carried.Drain(posted.draining_carried, RV::checks.carried_drain_reentries,
-                                                         [this](const RV::CarriedOp& op) { RunCarried(op); });
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
+    const std::size_t ran = RV::DrainPendingCarried(posted.pending_carried, posted.draining_carried,
+                                                   posted.has_pending_carried, RV::checks.carried_drain_reentries,
+                                                   [this](const RV::CarriedOp& op) { RunCarried(op); });
     if (ran != 0) {
         RV::CheckCounters::Add(RV::checks.carried_drained_on_e, ran);
     }
 }
 
 void RasterizerVulkan::PlayCarried(PostedSlot& slot) {
-    namespace RV = VideoCommon::RenderView;
-    for (std::size_t i = 0; i < slot.carried.Size(); ++i) {
-        RunCarried(slot.carried.At(i));
-    }
+    VideoCommon::RenderThread::PublishHaltOnFailure([&] {
+        for (std::size_t i = 0; i < slot.carried.Size(); ++i) {
+            RunCarried(slot.carried.At(i));
+        }
+    });
     slot.carried.Clear();
 }
 
-void RasterizerVulkan::FlushCarriedOnBack() {
+void RasterizerVulkan::FlushCarriedOnBack(VideoCommon::RenderThread::CarriedFlush reason) {
     if (!render_thread_on || posted_draws->pending_carried.Empty() || !render_thread->OnLender() ||
         render_thread->OnRender() || posted_draws->draining_carried || VideoCommon::RenderThread::CacheLockMark::Held()) {
         return;
@@ -2095,7 +2106,7 @@ void RasterizerVulkan::FlushCarriedOnBack() {
         // R idle: E runs them (no packet), and the budget re-reads the counter before the next reservation.
         DrainCarriedOnEngine();
         samples_budget.MarkCaughtUp();
-    } else if (!FlushPendingCarriedAsPacket()) {
+    } else if (!FlushPendingCarriedAsPacket(reason)) {
         (void)render_thread->WaitPlayed(render_thread->Posted());
         DrainCarriedOnEngine();
         samples_budget.MarkCaughtUp();
@@ -2103,37 +2114,26 @@ void RasterizerVulkan::FlushCarriedOnBack() {
 }
 
 bool RasterizerVulkan::WaitRenderAtFrontDrain() {
-    auto& posted = *posted_draws;
-    bool waited = false;
-    for (;;) {
-        // The flag first, then R: E clears it after the post of the packet that took the operations, so a front that saw it
-        // down waits (just below) for that packet too.
-        const bool pending = posted.has_pending_carried.load(std::memory_order_acquire);
-        waited = render_thread->WaitForAllPosted() || waited;
-        if (!pending) {
-            return waited;
-        }
-        // E holds carried operations that no packet has: it flushes them when its ring runs dry, or at its next hand-back
-        // of ring space when asked (GpuSplit::StoreConsumed). The front does not go on before they are gone and played.
-        waited = true;
-        const auto start = std::chrono::steady_clock::now();
-        bool logged = false;
-        for (u32 spins = 0; posted.has_pending_carried.load(std::memory_order_acquire); ++spins) {
-            VideoCommon::RenderThread::front_asks_carried.store(true, std::memory_order_release);
+    std::chrono::steady_clock::time_point start;
+    bool logged = false;
+    return VideoCommon::RenderThread::WaitForPostedAndCarried(
+        posted_draws->has_pending_carried, [this] { return render_thread->WaitForAllPosted(); },
+        [&](u32 spins) {
+            if (spins == 0) {
+                start = std::chrono::steady_clock::now();
+            }
             if (spins < 2048) {
                 std::this_thread::yield();
-            } else {
-                std::this_thread::sleep_for(std::chrono::microseconds(50));
-                if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
-                    logged = true;
-                    LOG_ERROR(Render_Vulkan,
-                              "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
-                              "counter operations (still waiting)");
-                }
+                return;
             }
-        }
-        VideoCommon::RenderThread::front_asks_carried.store(false, std::memory_order_release);
-    }
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+                logged = true;
+                LOG_ERROR(Render_Vulkan,
+                          "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
+                          "counter operations (still waiting)");
+            }
+        });
 }
 
 void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
@@ -2155,10 +2155,10 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     // it (a samples drain, PrepareCounter's Finish) may publish the cap when nothing was posted after it.
     VideoCommon::RenderThread::RenderCap::Played played;
     played.Done();
+    PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this packet, in order
     SCOPE_EXIT {
         MaybeSubmitAfterPlay(slot.number);
     };
-    PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this packet, in order
     switch (slot.kind) {
     case RV::PacketKind::CarriedOnly:
         break; // nothing of its own
@@ -2187,6 +2187,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
 }
 
 bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     // docs/draw-path-plan.md 32.3: the samples counter's reset (its zeroing step) touches neither the buffer cache nor
     // guest memory; with strict room it never seals and drains on R (PD2-E5-B2).
@@ -2212,6 +2213,7 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
 }
 
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
     if (!samples_budget.TryReserveClear(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(),
                                        SamplesPressureSource())) {
@@ -2236,6 +2238,7 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
 
 bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType type,
                                     VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     // The fence manager delays a fence with this setting (its SignalFence* read the same one).
     const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
@@ -2296,10 +2299,10 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     VideoCommon::RenderThread::RenderCap::Played played;
     // PD2-E4-B3: the periodic submission comes after this draw's commands, E's replayed ones included (MaybeSubmit at the
     // end), never before them.
+    PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this draw, in order
     SCOPE_EXIT {
         MaybeSubmitAfterPlay(slot.number);
     };
-    PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this draw, in order
     {
         const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);

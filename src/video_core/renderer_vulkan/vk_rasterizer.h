@@ -274,7 +274,7 @@ private:
     /// PD2-CARRY, E: puts an operation the budget accepted in the pending list (a full list leaves first as a packet of its own).
     void CarryOp(const VideoCommon::RenderView::CarriedOp& op);
     /// PD2-CARRY, E: the pending operations as a packet of their own (PacketKind::CarriedOnly); false when E cannot post.
-    bool FlushPendingCarriedAsPacket();
+    bool FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush reason);
     /// PD2-CARRY, E with R caught up: runs the pending operations on E, in order (BC1-B1, BC1-B2).
     void DrainCarriedOnEngine();
     /// PD2-CARRY: runs one carried operation (E drained, or R playing a packet).
@@ -282,7 +282,7 @@ private:
     /// PD2-CARRY, R at the start of a packet: plays the packet's carried operations in order.
     void PlayCarried(PostedSlot& slot);
     /// PD2-CARRY (BC1-TRAP-1), E, from the split's back: pending operations leave when its ring runs dry, or when the front waits.
-    void FlushCarriedOnBack();
+    void FlushCarriedOnBack(VideoCommon::RenderThread::CarriedFlush reason);
     /// PD2-CARRY (BC1-D7), the split's front at a drain or a rasterizer entry: R plays every posted packet, and E's pending
     /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
     bool WaitRenderAtFrontDrain();

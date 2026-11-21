@@ -284,6 +284,8 @@ public:
     void WaitListCut() {
         if (cut_target > consumed_cache) [[unlikely]] {
             WaitListCutSlow();
+        } else {
+            RenderThread::ThrowIfFatalHalt();
         }
     }
 
@@ -395,7 +397,7 @@ private:
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until
     /// done() (which reads consumed_cache) holds.
     template <typename Done>
-    void WaitForBack(u32 spin_limit, Done&& done);
+    void WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& done);
     /// Back: publishes its read position and wakes the front if it sleeps on it.
     void StoreConsumed(u64 position);
     void SelectEngine(Tegra::Engines::EngineInterface* engine) {
@@ -456,8 +458,9 @@ private:
     /// waits). Back stores it (relaxed) when it runs dry; the front loads it (relaxed) only in PublishAfterCommit. A
     /// hint for when to publish: the wake-up protocol is Publish's and the back's, unchanged (ring_publish.h).
     alignas(64) std::atomic<u64> back_idle_at{RingPublish::NotIdle};
-    // The front sleeps on `consumed` once Drain/WaitForSpace have spun a while; the back wakes it.
+    // Both wait on `consumed`; only a position wait needs E's carried operations.
     alignas(64) std::atomic<bool> front_waiting{};
+    std::atomic<bool> front_waiting_drain{};
     // Statistics (EDEN_BACK_THREAD_STATS): when each side last called the other awake.
     std::atomic<u64> consumed_notify_stamp{};
     std::atomic<u64> publish_notify_stamp{};

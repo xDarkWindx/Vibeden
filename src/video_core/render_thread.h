@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <exception>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <tuple>
@@ -35,7 +36,7 @@
 //  - Channel::Lend: post, wake R if it sleeps, spin, then sleep until R's `played` reaches the packet's number. An exception
 //    the function throws on R is kept and rethrown on E, after the park (as draw_side_worker.h Join does).
 //  - R: plays packets in order; between packets it spins for a while, then sleeps on an atomic wait.
-//  - Stop: R plays every packet already posted, then exits (nothing posted is lost). A Lend with no running R (before
+//  - Stop: R retires every packet already posted, then exits. A Lend with no running R (before
 //    Start, after Stop, or on R itself) runs the function in place, counted.
 //  - Owner checks (render_thread=verify; must be 0): CheckOwner in an entry R and E share counts a call from R outside a lent
 //    packet ("owner on R"), from the lending thread while R plays one ("owner on E", E is meant to be parked), and from any
@@ -218,6 +219,29 @@ inline constexpr std::uint32_t DefaultSpins = 8192;
 /// The emulator's ring: E2 holds at most one packet; E4's run-ahead window will be bounded by it.
 inline constexpr std::size_t RingCapacity = 64;
 
+/// BC1-B5: a failed carry leaves no valid continuation of the accepted stream.
+inline std::atomic<bool> fatal_halt{false};
+
+inline void PublishFatalHalt() noexcept {
+    fatal_halt.store(true, std::memory_order_release);
+}
+
+inline void ThrowIfFatalHalt() {
+    if (fatal_halt.load(std::memory_order_acquire)) [[unlikely]] {
+        throw std::runtime_error("Render thread: fatal halt published");
+    }
+}
+
+template <class Operation>
+decltype(auto) PublishHaltOnFailure(Operation&& operation) {
+    try {
+        return operation();
+    } catch (...) {
+        PublishFatalHalt();
+        throw;
+    }
+}
+
 [[nodiscard]] inline bool OnFrontDrained() noexcept;
 
 template <std::size_t Capacity = RingCapacity>
@@ -249,7 +273,7 @@ public:
         running.store(true, std::memory_order_release);
     }
 
-    /// Owner: R plays every packet already posted, then exits. Idempotent. A kept exception of a posted packet is dropped
+    /// Owner: R retires every packet already posted, then exits. Idempotent. A kept exception of a posted packet is dropped
     /// (counted: nobody is left to rethrow it).
     void Stop() {
         if (!thread.joinable()) {
@@ -299,7 +323,7 @@ public:
     [[nodiscard]] std::uint64_t PostedPublished() const {
         return posted_published.load(std::memory_order_acquire);
     }
-    /// Any thread but R (the split's front at a drain, E4e): waits until R played every packet posted before the call.
+    /// Any thread but R (the split's front at a drain, E4e): waits until R retired every packet posted before the call.
     /// Returns whether it waited. A no-op without a running R.
     bool WaitForAllPosted() {
         const std::uint64_t target = PostedPublished();
@@ -322,6 +346,7 @@ public:
     /// E: runs `function(argument)` on R and returns when it ran; rethrows what it threw. In place (counted) when R does not
     /// run or the caller is R.
     void Lend(void (*function)(void*), void* argument) {
+        ThrowIfFatalHalt();
         if (!Running() || OnRender()) [[unlikely]] {
             Detail::Add(counters.in_place, 1);
             function(argument);
@@ -341,6 +366,7 @@ public:
             Detail::Add(counters.hop_out, now > end ? now - end : 0);
         }
         RethrowKept();
+        ThrowIfFatalHalt();
     }
     /// E: Lend with a callable that lives until it returns.
     template <class F>
@@ -394,6 +420,7 @@ public:
             Park(next_number);
         }
         RethrowKept();
+        ThrowIfFatalHalt();
     }
 
     /// An entry R and E share (render_thread=verify): counts a call that breaks the hand-off. See the header comment.
@@ -521,6 +548,11 @@ private:
                 WaitForPacket();
                 continue;
             }
+            if (fatal_halt.load(std::memory_order_acquire)) [[unlikely]] {
+                // Retire skipped packets as well, so E and the front can leave their waits.
+                Retire(packet.number);
+                continue;
+            }
             const std::uint64_t start = clock != nullptr ? clock() : 0;
             if (clock != nullptr) {
                 Detail::Add(counters.r_idle, start - idle_start);
@@ -545,10 +577,14 @@ private:
                 last_end.store(end, std::memory_order_relaxed);
                 idle_start = end;
             }
-            played.store(packet.number, std::memory_order_seq_cst);
-            played.notify_all(); // a thread in WaitForAllPosted (the split's front at a drain)
-            WakeEngine();
+            Retire(packet.number);
         }
+    }
+
+    void Retire(std::uint64_t number) {
+        played.store(number, std::memory_order_seq_cst);
+        played.notify_all(); // a thread in WaitForAllPosted (the split's front at a drain)
+        WakeEngine();
     }
 
     /// R: spins, then sleeps until a packet or Stop.
@@ -942,21 +978,51 @@ struct DrawThreadHook {
     std::atomic<void*> context{};
 };
 inline DrawThreadHook draw_thread_hook;
-/// PD2-CARRY (BC1-TRAP-1): the split's back (E) flushes the counter operations it carries: the rasterizer installs the function
-/// while posted draws are on; null otherwise (one relaxed load). The back calls it when its ring runs dry (before it spins or
-/// sleeps) and at a hand-back of ring space only while the front waits or asks (`front_asks_carried`), never at every one:
-/// a packet per hand-back is what carrying exists to avoid.
+/// Why E would post pending carry in a packet of its own.
+enum class CarriedFlush : std::uint8_t { Full, Idle, Drain, Count };
+
+/// The split's back flushes pending carry when it runs dry or the front requests a drain.
 struct FlushCarriedHook {
-    std::atomic<void (*)(void*)> function{};
+    std::atomic<void (*)(void*, CarriedFlush)> function{};
     std::atomic<void*> context{};
 };
 inline FlushCarriedHook flush_carried_hook;
-/// The split's front, waiting for E's carried operations to leave (RasterizerVulkan::WaitRenderAtFrontDrain): the back flushes
-/// at its next hand-back of ring space.
 inline std::atomic<bool> front_asks_carried{false};
-inline void FlushCarriedOnBack() {
+inline void FlushCarriedOnBack(CarriedFlush reason) {
     if (const auto function = flush_carried_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        function(flush_carried_hook.context.load(std::memory_order_relaxed));
+        function(flush_carried_hook.context.load(std::memory_order_relaxed), reason);
+    }
+}
+
+/// Front: sample E's pending flag before waiting for R. E only clears it after posting or finishing the carry.
+template <class WaitPosted, class Pause>
+bool WaitForPostedAndCarried(const std::atomic<bool>& pending_carried, WaitPosted&& wait_posted, Pause&& pause) {
+    struct ClearRequest {
+        bool active{};
+        ~ClearRequest() {
+            if (active) {
+                front_asks_carried.store(false, std::memory_order_release);
+            }
+        }
+    };
+    bool waited = false;
+    for (;;) {
+        const bool pending = pending_carried.load(std::memory_order_acquire);
+        waited = wait_posted() || waited;
+        ThrowIfFatalHalt();
+        if (!pending) {
+            return waited;
+        }
+        waited = true;
+        ClearRequest request;
+        for (std::uint32_t spins = 0; pending_carried.load(std::memory_order_acquire); ++spins) {
+            ThrowIfFatalHalt();
+            if (spins == 0) {
+                front_asks_carried.store(true, std::memory_order_release);
+                request.active = true;
+            }
+            pause(spins);
+        }
     }
 }
 
@@ -972,6 +1038,7 @@ inline bool WaitForRenderAtDrain() {
     if (const auto function = front_drain_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
         return function(front_drain_hook.context.load(std::memory_order_relaxed));
     }
+    ThrowIfFatalHalt();
     return false;
 }
 

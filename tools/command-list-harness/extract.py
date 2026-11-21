@@ -65,6 +65,9 @@ for engine, filename in [('Maxwell3D','maxwell_3d'), ('KeplerCompute','kepler_co
     s=read(f'video_core/engines/{filename}.cpp')
     for method in ['FrontCallMethod', 'FrontCallMultiMethod', 'FrontRunMacro']:
         front.append(function(f'void {engine}::{method}('))
+    if engine == 'KeplerCompute':
+        front.append(function('KeplerCompute::InlineQmdPlan KeplerCompute::FrontPrepareInlineQmd('))
+        front.append(function('void KeplerCompute::FrontCommitInlineQmd('))
     s=read(f'video_core/engines/{filename}.h')
     if engine == 'Maxwell3D':
         body=function('[[nodiscard]] bool FrontRunsMacros()')
@@ -76,6 +79,7 @@ with Path(sys.argv[1]).open('a') as output:
     output.write('''
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/native_qmd.h"
 namespace Tegra::Engines::FrontSimNote {
 // MD-0: the fixture's Maxwell3D has no register layout; the real front_sim_note.h is tested by tools/cq-harness.
 inline void NoteSentMethod(VideoCommon::MacroReadSim::Simulation&, const u32*, u32, u32, u64) {}

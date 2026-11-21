@@ -307,6 +307,12 @@ MUTATIONS = {
     "carry-catchup-wait-ignored": ('    if (!r_was_caught_up) {\n        wait();\n    }\n    if (carried_pending)', '    if (false && !r_was_caught_up) {\n        wait();\n    }\n    if (carried_pending)'),
     "carry-unplayed-ignores-carried": ('    return !r_caught_up || !carried_pending_empty;', '    return !r_caught_up || ((void)carried_pending_empty, false);'),
     "carry-unplayed-ignores-r": ('    return !r_caught_up || !carried_pending_empty;', '    return ((void)r_caught_up, false) || !carried_pending_empty;'),
+    "bc1-d11-packets-not-taken": (
+        "            s.carried_packets[i] = take(carried_packets[i]);",
+        "            s.carried_packets[i] = carried_packets[i].load(std::memory_order_relaxed);"),
+    "bc1-d11-drain-packets-as-idle": (
+        '", drain " + carried_packets(RenderThread::CarriedFlush::Drain)',
+        '", drain " + carried_packets(RenderThread::CarriedFlush::Idle)'),
     "carry-alone-not-taken": ('s.carried_alone = take(carried_alone);', 's.carried_alone = carried_alone.load(std::memory_order_relaxed);'),
     "carry-in-draws-not-taken": ('s.carried_in_draws = take(carried_in_draws);', 's.carried_in_draws = carried_in_draws.load(std::memory_order_relaxed);'),
     "carry-drained-lost": ('s.carried_drained_on_e = take(carried_drained_on_e);', '(void)take(carried_drained_on_e);'),
@@ -316,6 +322,29 @@ MUTATIONS = {
     "sd-no-packet-not-printed": ('"; reports without packet " +\n           Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";', '"";'),}
 
 
+RT_HEADER = ROOT / "src/video_core/render_thread.h"
+RT_MUTATIONS = {
+    "bc1-b5-no-halt-on-carry-failure": ("        PublishFatalHalt();\n        throw;", "        throw;"),
+    "bc1-b5-plays-after-halt": (
+        "            if (fatal_halt.load(std::memory_order_acquire)) [[unlikely]] {",
+        "            if (false) {"),
+    "bc1-b5-front-ignores-halt-after-posted": (
+        "        waited = wait_posted() || waited;\n        ThrowIfFatalHalt();",
+        "        waited = wait_posted() || waited;"),
+    "bc1-b5-front-ignores-halt-during-pending": (
+        "            ThrowIfFatalHalt();\n            if (spins == 0)",
+        "            if (spins == 0)"),
+}
+
 if __name__ == "__main__":
-    sys.exit(header_mutants.main(ROOT, HEADER, "video_core/render_view.h", TEST, "[render-view]", MUTATIONS,
-                                 OUT, "render-view mutants", sys.argv[1:]))
+    names = sys.argv[1:]
+    rt_names = [name for name in names if name in RT_MUTATIONS]
+    view_names = [name for name in names if name not in RT_MUTATIONS]
+    status = 0
+    if not names or view_names:
+        status = header_mutants.main(ROOT, HEADER, "video_core/render_view.h", TEST, "[render-view]", MUTATIONS,
+                                     OUT, "render-view mutants", view_names)
+    if status == 0 and (not names or rt_names):
+        status = header_mutants.main(ROOT, RT_HEADER, "video_core/render_thread.h", TEST, "[bc1-b5]", RT_MUTATIONS,
+                                     OUT.parent / (OUT.name + "-halt"), "render-thread halt mutants", rt_names)
+    sys.exit(status)

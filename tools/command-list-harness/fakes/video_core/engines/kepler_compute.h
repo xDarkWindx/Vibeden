@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <unordered_set>
+
 #include "video_core/engines/front_macro_fixture.h"
+#include "video_core/memory_manager.h"
 namespace Tegra::Engines {
 class KeplerCompute : public EngineInterface {
 public:
@@ -20,7 +23,25 @@ public:
         std::array<u32,0x1000> registers{};
         std::optional<u32> executing_macro;
         std::vector<u32> parameters;
+        std::unordered_set<GPUVAddr> deferred_dep_addresses;
     } state;
+    struct InlineQmdTargets {
+        std::array<u64, 3> gpu_address{};
+        std::array<u64, 3> device{};
+        u32 count{};
+    };
+    struct InlineQmdPlan {
+        InlineQmdTargets targets;
+        std::array<u32, 3> payload{};
+        std::array<bool, 3> is_add{};
+        u64 space{};
+        u64 generation{};
+        bool active{};
+    };
+    InlineQmdPlan FrontPrepareInlineQmd(VideoCommon::GpuSplit&, FrontState&);
+    void FrontCommitInlineQmd(VideoCommon::GpuSplit&, const InlineQmdPlan&);
+    InlineQmdTargets next_inline_qmd_targets{};
+    Tegra::MemoryManager memory_manager;
     bool native_mode{true};
     bool IsNativeMode() const { return native_mode; }
     bool FrontRunsMacros() const;

@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
@@ -1030,7 +1031,8 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
-                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, carried ops in draws 0/s, in clears 0/s, in other packets 0/s, alone 0/s, run on E 0/s, drain re-entries 0/s, samples drains in a posted packet (must be 0, "
+                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, carried ops in draws 0/s, in clears 0/s, in other packets 0/s, alone 0/s, run on E 0/s, drain re-entries 0/s, "
+                  "CarriedOnly packets full 0/s, idle 0/s, drain 0/s, samples drains in a posted packet (must be 0, "
                   "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; E park sleep by site (ms/s): none; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
@@ -1927,6 +1929,9 @@ TEST_CASE("PD2-CARRY counters: the window takes the carried counts and the posti
     V::CheckCounters::Add(counters.carried_in_clears, 8);
     V::CheckCounters::Add(counters.carried_in_other, 6);
     V::CheckCounters::Add(counters.carried_alone, 4);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Full)], 2);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Idle)], 4);
+    V::CheckCounters::Add(counters.carried_packets[static_cast<std::size_t>(R::CarriedFlush::Drain)], 6);
     V::CheckCounters::Add(counters.carried_drained_on_e, 10);
     V::CheckCounters::Add(counters.carried_drain_reentries, 2);
     const V::CheckSnapshot window = counters.Take();
@@ -1939,7 +1944,9 @@ TEST_CASE("PD2-CARRY counters: the window takes the carried counts and the posti
     const std::string line = V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0);
     CHECK(line.find(", carried ops in draws 20/s, in clears 4/s, in other packets 3/s, alone 2/s, run on E 5/s, drain "
                     "re-entries 1/s,") != std::string::npos);
+    CHECK(line.find(", CarriedOnly packets full 1/s, idle 2/s, drain 3/s,") != std::string::npos);
     const V::CheckSnapshot next = counters.Take();
+    CHECK(next.carried_packets == decltype(next.carried_packets){});
     CHECK(next.carried_in_draws + next.carried_in_clears + next.carried_in_other + next.carried_alone +
               next.carried_drained_on_e + next.carried_drain_reentries ==
           0);
@@ -2606,4 +2613,108 @@ TEST_CASE("samples seals L4-1: by cause on R, only a crossing is not a defect, a
     full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Full)] = 1;
     full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Slices)] = 4;
     CHECK(V::FormatSamplesSeals(full, 1.0, false).find("full 1, slices 4") != std::string::npos);
+}
+
+namespace {
+struct ResetFatalHalt {
+    ~ResetFatalHalt() {
+        R::fatal_halt.store(false, std::memory_order_relaxed);
+    }
+};
+} // namespace
+
+TEST_CASE("PD2-CARRY BC1-B5: a failure on R retires queued packets without playing them", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    struct Playback {
+        V::CarriedQueue<> carries;
+        std::atomic<bool> ready{};
+        unsigned carried{};
+        unsigned draws{};
+    } playback;
+    REQUIRE(playback.carries.TryPush(QueryOp(0x1000)));
+    REQUIRE(playback.carries.TryPush(QueryOp(0x2000)));
+    R::Counters counters;
+    R::Channel<4> channel{counters};
+    channel.Start();
+    channel.Post([](void* context) {
+        auto& state = *static_cast<Playback*>(context);
+        state.ready.wait(false, std::memory_order_acquire);
+        R::PublishHaltOnFailure([&] {
+            for (std::size_t i = 0; i < state.carries.Size(); ++i) {
+                ++state.carried;
+                if (state.carries.At(i).query.address == 0x1000) {
+                    throw std::runtime_error("injected failure on R");
+                }
+            }
+        });
+        ++state.draws;
+    }, &playback);
+    const auto last = channel.Post([](void* context) { ++static_cast<Playback*>(context)->draws; }, &playback);
+    playback.ready.store(true, std::memory_order_release);
+    playback.ready.notify_one();
+
+    const std::atomic<bool> pending{};
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [&] { return channel.WaitForAllPosted(); }, [](auto) {});
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(channel.Played() == last);
+    CHECK(playback.carried == 1);
+    CHECK(playback.draws == 0);
+    CHECK_THROWS_WITH(channel.Drain(), "injected failure on R");
+}
+
+TEST_CASE("PD2-CARRY BC1-B5: a failure on E clears pending carry and aborts the front drain", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    V::CarriedQueue<> queue;
+    REQUIRE(queue.TryPush(QueryOp(0x1000)));
+    REQUIRE(queue.TryPush(QueryOp(0x2000)));
+    std::atomic<bool> pending{true};
+    std::atomic<std::uint64_t> reentries{};
+    bool draining = false;
+    unsigned ran = 0;
+    std::string error;
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [] { return false; }, [&](auto) {
+            // Fail on E after the front reached the pending wait.
+            std::jthread engine{[&] {
+                try {
+                    V::DrainPendingCarried(queue, draining, pending, reentries, [&](const auto& op) {
+                        ++ran;
+                        if (op.query.address == 0x1000) {
+                            throw std::runtime_error("injected failure on E");
+                        }
+                    });
+                } catch (const std::runtime_error& e) {
+                    error = e.what();
+                }
+            }};
+        });
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(error == "injected failure on E");
+    CHECK(ran == 1);
+    CHECK_FALSE(pending.load(std::memory_order_acquire));
+    CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire));
+    CHECK_FALSE(draining);
+    CHECK(queue.Empty());
+}
+
+TEST_CASE("PD2-CARRY BC1-B5: the front notices a halt while E still holds carry", "[render-view][bc1-b5]") {
+    const ResetFatalHalt reset;
+    std::atomic<bool> pending{true};
+    unsigned pauses = 0;
+    const auto front_drain = [&] {
+        return R::WaitForPostedAndCarried(pending, [] { return false; }, [&](auto) {
+            if (++pauses == 1) {
+                R::PublishFatalHalt();
+            } else {
+                pending.store(false, std::memory_order_release);
+            }
+        });
+    };
+    CHECK_THROWS_AS(front_drain(), std::runtime_error);
+    CHECK(pauses == 1);
+    CHECK(pending.load(std::memory_order_acquire));
+    CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire));
 }

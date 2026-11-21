@@ -251,16 +251,16 @@ void GpuSplit::WaitForSpace(size_t words) {
     }
     Publish();
     const VideoCommon::BackStats::ScopedSharedTime space_time{VideoCommon::BackStats::shared.space_ticks};
-    WaitForBack(4096, [&] { return write_position + words - consumed_cache <= RingWords; });
+    WaitForBack(4096, front_waiting, [&] { return write_position + words - consumed_cache <= RingWords; });
 }
 
 template <typename Done>
-void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
+void GpuSplit::WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& done) {
     // Spin briefly (the back often catches up within microseconds), then sleep on `consumed`
     // until the back moves it. Yield-spinning here kept a host thread busy for as long as the back
     // took, often on the same physical core as the back thread itself, which is the bottleneck
-    // in draw-heavy scenes. front_waiting/consumed form a Dekker pair with the back's
-    // consumed-store/front_waiting-load (all seq_cst), so a wake-up is never missed.
+    // in draw-heavy scenes. The waiting flag and consumed form a Dekker pair with the back's
+    // consumed store and waiting flag load (all seq_cst), so a wake-up is never missed.
     for (u32 spins = 0;; ++spins) {
         consumed_cache = consumed.load(std::memory_order_acquire);
         if (done()) {
@@ -272,7 +272,7 @@ void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
         }
         // Statistics: a stamp left by a call this front did not sleep through is not this sleep's.
         consumed_notify_stamp.store(0, std::memory_order_relaxed);
-        front_waiting.store(true, std::memory_order_seq_cst);
+        waiting.store(true, std::memory_order_seq_cst);
         consumed_cache = consumed.load(std::memory_order_seq_cst);
         if (!done()) {
             consumed.wait(consumed_cache, std::memory_order_acquire);
@@ -285,24 +285,22 @@ void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
                 }
             }
         }
-        front_waiting.store(false, std::memory_order_relaxed);
+        waiting.store(false, std::memory_order_relaxed);
     }
 }
 
 void GpuSplit::StoreConsumed(u64 position) {
     consumed.store(position, std::memory_order_seq_cst);
-    if (front_waiting.load(std::memory_order_seq_cst)) {
-        // PD2-CARRY (BC1-TRAP-1): the front is about to run: the carried counter operations E holds leave first, so its
-        // wake-up finds none (a flush only here and when the ring runs dry: never at every hand-back, which would turn each
-        // one into a packet).
-        RenderThread::FlushCarriedOnBack();
+    const bool drain = front_waiting_drain.load(std::memory_order_seq_cst);
+    if (drain || front_waiting.load(std::memory_order_seq_cst)) {
         if (VideoCommon::BackStats::Enabled()) {
             consumed_notify_stamp.store(VideoCommon::BackStats::Stamp(), std::memory_order_relaxed);
         }
         consumed.notify_one();
-    } else if (RenderThread::front_asks_carried.load(std::memory_order_acquire)) {
-        // The front is past the position it waited for but not past E's carried operations (WaitRenderAtFrontDrain).
-        RenderThread::FlushCarriedOnBack();
+    }
+    // The front can use the freed ring space immediately. A drain also waits for pending carry before proceeding.
+    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {
+        RenderThread::FlushCarriedOnBack(RenderThread::CarriedFlush::Drain);
     }
 }
 
@@ -390,7 +388,7 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
     const u64 sleeps_before = front_sleeps;
     // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry), always at entry boundaries:
     // waiting past `target` only costs time.
-    WaitForBack(16384, [&] { return consumed_cache >= target; });
+    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= target; });
     if (wait_start != 0) {
         // Only this wait's own sleeps (WaitForSpace sleeps in WaitForBack too).
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
@@ -411,14 +409,9 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
 void GpuSplit::WaitListCutSlow() {
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (!active || consumed_cache >= cut_target) {
+        RenderThread::ThrowIfFatalHalt();
         return;
     }
-    // E4e: after the back's wait below, the render thread's too.
-    struct RenderToo {
-        ~RenderToo() {
-            (void)RenderThread::WaitForRenderAtDrain();
-        }
-    } render_too;
     // The back may be asleep with the cut's work unpublished.
     Publish();
     namespace BackStats = VideoCommon::BackStats;
@@ -426,7 +419,7 @@ void GpuSplit::WaitListCutSlow() {
     const u64 sleeps_before = front_sleeps;
     // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry): waiting past the cut only
     // costs time.
-    WaitForBack(16384, [&] { return consumed_cache >= cut_target; });
+    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });
     if (wait_start != 0) {
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
         const u64 ticks = BackStats::Stamp() - wait_start;
@@ -436,6 +429,8 @@ void GpuSplit::WaitListCutSlow() {
         BackStats::Add(BackStats::shared.gpu_lists.cut_waits, 1);
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
+    // The drain can throw a fatal halt to the caller before it reads the list.
+    (void)RenderThread::WaitForRenderAtDrain();
 }
 
 void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
@@ -645,7 +640,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
         if (available == read_position) {
             // PD2-CARRY (BC1-TRAP-1): the ring ran dry: the carried counter operations E holds leave now, before E spins or
             // sleeps (a no-op without posted draws or without any).
-            RenderThread::FlushCarriedOnBack();
+            RenderThread::FlushCarriedOnBack(RenderThread::CarriedFlush::Idle);
             // front_publish=back-idle: the front publishes what it holds once it holds a few words more.
             if (idle_hint) {
                 back_idle_at.store(read_position, std::memory_order_relaxed);

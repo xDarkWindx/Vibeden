@@ -20,6 +20,7 @@
 
 #include "video_core/map_generation.h"
 #include "video_core/query_cache/sample_segments.h"
+#include "video_core/render_thread.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E3, policy render_thread=verify): the render thread's own view of the 3D engine's
@@ -1034,6 +1035,25 @@ private:
 };
 
 
+/// E keeps the pending signal up until the drain completes or the terminal failure is visible to the front.
+template <std::size_t Capacity, class Execute>
+std::size_t DrainPendingCarried(CarriedQueue<Capacity>& queue, bool& draining, std::atomic<bool>& pending,
+                                std::atomic<std::uint64_t>& reentries, Execute&& execute) {
+    struct PendingFlag {
+        CarriedQueue<Capacity>& queue;
+        bool& draining;
+        std::atomic<bool>& pending;
+        ~PendingFlag() {
+            if (!draining && queue.Empty()) {
+                pending.store(false, std::memory_order_release);
+            }
+        }
+    } flag{queue, draining, pending};
+    return RenderThread::PublishHaltOnFailure([&] {
+        return queue.Drain(draining, reentries, std::forward<Execute>(execute));
+    });
+}
+
 /// PD2-CARRY (BC1-D2): whether E has work R has not seen: a posted packet R has not played, or a carried operation no packet
 /// has yet. Every `caught_up` the samples budget and the stream-write guard are given is `!HasUnplayedWork`.
 [[nodiscard]] constexpr bool HasUnplayedWork(bool r_caught_up, bool carried_pending_empty) noexcept {
@@ -1522,6 +1542,7 @@ struct CheckSnapshot {
     /// drains a catch-up skipped because one was running.
     std::uint64_t carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{}, carried_drained_on_e{},
         carried_drain_reentries{};
+    std::array<std::uint64_t, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
     std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
     std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
 };
@@ -1545,6 +1566,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
     std::atomic<std::uint64_t> carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{},
         carried_drained_on_e{}, carried_drain_reentries{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
     std::atomic<std::uint64_t> rt_mark_range_hits{}, rt_mark_range_collisions{}, rt_mark_range_gen_resets{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
@@ -1624,6 +1646,9 @@ struct CheckCounters {
         s.carried_in_clears = take(carried_in_clears);
         s.carried_in_other = take(carried_in_other);
         s.carried_alone = take(carried_alone);
+        for (std::size_t i = 0; i < carried_packets.size(); ++i) {
+            s.carried_packets[i] = take(carried_packets[i]);
+        }
         s.carried_drained_on_e = take(carried_drained_on_e);
         s.carried_drain_reentries = take(carried_drain_reentries);
         s.sync_view_skipped = take(sync_view_skipped);
@@ -1665,6 +1690,9 @@ inline CheckCounters checks;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
     };
+    const auto carried_packets = [&](RenderThread::CarriedFlush reason) {
+        return per_second(c.carried_packets[static_cast<std::size_t>(reason)]);
+    };
     std::string line = "; posting (E4): draws posted " + per_second(c.posted) + ", clears posted " +
                        per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
                        ", counter resets posted " + per_second(c.posted_resets) + ", fragment barriers posted " +
@@ -1674,6 +1702,9 @@ inline CheckCounters checks;
                        per_second(c.carried_in_clears) + ", in other packets " + per_second(c.carried_in_other) +
                        ", alone " + per_second(c.carried_alone) + ", run on E " + per_second(c.carried_drained_on_e) +
                        ", drain re-entries " + per_second(c.carried_drain_reentries) +
+                       ", CarriedOnly packets full " + carried_packets(RenderThread::CarriedFlush::Full) +
+                       ", idle " + carried_packets(RenderThread::CarriedFlush::Idle) +
+                       ", drain " + carried_packets(RenderThread::CarriedFlush::Drain) +
                        ", samples drains in a posted packet (must be 0, process) " +
                        std::to_string(c.samples_drains_posted) + ", lent by reason:";
     bool any = false;

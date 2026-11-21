@@ -660,10 +660,10 @@ void Maxwell3D::CallMethod(Core::System& system, u32 method, u32 method_argument
 }
 
 void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
-    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     // Methods after 0xE00 are special, they're actually triggers for some microcode that was
     // uploaded to the GPU during initialization.
     if (method >= MacroRegistersStart) {
+        ++view_epoch;
         ProcessMacro(system, method, base_start, amount, amount == methods_pending);
         return;
     }
@@ -688,10 +688,12 @@ void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* bas
     case MAXWELL3D_REG_INDEX(const_buffer.buffer) + 13:
     case MAXWELL3D_REG_INDEX(const_buffer.buffer) + 14:
     case MAXWELL3D_REG_INDEX(const_buffer.buffer) + 15:
+        ++view_epoch;
         ProcessCBMultiData(base_start, amount);
         break;
     case MAXWELL3D_REG_INDEX(inline_data): {
         ASSERT(methods_pending == amount);
+        ++view_epoch;
         upload_state.ProcessData(base_start, amount);
         return;
     }
@@ -699,6 +701,7 @@ void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* bas
     case MAXWELL3D_REG_INDEX(inline_index_2x16.even):
     case MAXWELL3D_REG_INDEX(inline_index_4x8.index0):
         if (shadow_state.shadow_ram_control != Regs::ShadowRamControl::Replay) {
+            ++view_epoch;
             ProcessInlineIndexMultiData(method, base_start, amount);
             break;
         }

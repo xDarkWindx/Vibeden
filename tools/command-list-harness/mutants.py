@@ -63,6 +63,19 @@ MUTANTS={
  'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
  'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
  'acquire-forced-wait-releases':('engines/puller.cpp','dma_pusher.rasterizer->ReleaseFences(true);\n        word','dma_pusher.rasterizer->ReleaseFences(false);\n        word'),
+ 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow();
+        } else {
+            RenderThread::ThrowIfFatalHalt();
+        }''','''            WaitListCutSlow();
+        }'''),
+ 'bc1-b5-slow-early-cut-ignores-halt':('gpu_split.cpp','''    if (!active || consumed_cache >= cut_target) {
+        RenderThread::ThrowIfFatalHalt();
+        return;''','''    if (!active || consumed_cache >= cut_target) {
+        return;'''),
+ 'bc1-b5-waiting-cut-skips-render':('gpu_split.cpp','    (void)RenderThread::WaitForRenderAtDrain();','    (void)0;'),
+ 'bc1-d11-space-flushes-carry':('gpu_split.cpp','    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {',
+                                '    if (drain || front_waiting.load(std::memory_order_seq_cst) || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {'),
+
 }
 def build(directory,mutation=None):
     directory.mkdir(parents=True,exist_ok=True)
@@ -79,7 +92,7 @@ def build(directory,mutation=None):
     binary=directory/'tests'
     binary.unlink(missing_ok=True)
     source=lambda rel: str(target if target and target.name==Path(rel).name and target.suffix=='.cpp' else ROOT/rel)
-    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections',*os.environ.get('CMD_DIAG_INCLUDES','').split(),'-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
+    args=[CXX,'-std=c++20','-O2','-pthread','-DFMT_HEADER_ONLY','-ffunction-sections','-fdata-sections',*os.environ.get('CMD_DIAG_INCLUDES','').split(),'-I',str(directory),'-I',str(HERE/'fakes'),'-I',str(ROOT/'src'),source('src/video_core/dma_pusher.cpp'),source('src/video_core/gpu_split.cpp'),str(ROOT/'src/video_core/gpu_thread_placement.cpp'),str(directory/'puller.cpp'),str(HERE/'integration.cpp'),str(ROOT/'src/tests/video_core/command_list_diag.cpp'),'-Wl,--gc-sections','-lCatch2Main','-lCatch2','-o',str(binary)]
     with (directory/'build.log').open('w') as log: subprocess.run(args,check=True,stdout=log,stderr=subprocess.STDOUT)
     return binary
 

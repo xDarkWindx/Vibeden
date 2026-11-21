@@ -11,6 +11,7 @@ class MemoryManager { public:
     std::vector<u8> data = std::vector<u8>(65536);
     std::shared_mutex mutex;
     u64 generation{1};
+    unsigned guest_reads{};
     bool IsShuttingDown() const { return false; }
     std::optional<DAddr> GpuToCpuAddress(u64 a) const { return a; }
     u64 GetID() const { return 1; }
