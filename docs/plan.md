@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1 (`32.62`):** `BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO` fechados (aprovados em `32.61`, `[D]` incorporados); delta único de **`BC1-B1`** (`PD2-CARRY`) na caixa do revisor antes de despachar os 4 commits ao codador | revisor | `draw-path-plan.md` 32.61–32.62; `critical-path-study.md` 1–6; `inbox/reviewer.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1 (`32.62`–`32.64`):** `BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO` liberados (`32.63`); `BC1-B1` fechado; delta único de **`BC1-B2`** (reentrada de `DrainCarriedOnEngine`) na caixa do revisor em `32.64` para liberar `PD2-CARRY` junto no lote | revisor | `draw-path-plan.md` 32.62–32.64; `critical-path-study.md` 1–6; `inbox/reviewer.md` |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`); diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) aprovados em duas revisões independentes; `[D]` fechados em `32.62` | planejador | `draw-path-plan.md` 32.58–32.62 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; 47–63% das páginas (`1.572–1.885/s`) caem em fallback para `DownloadMemory` porque escrita da CPU na mesma página de 4 KiB marca a cópia das palavras da GPU como `stale` → entra no **Bloco Crítico 3 (`LW-2b`)** | planejador | `critical-path-study.md` 2, 4 (Gargalo 1); `gpu-produced-data-plan.md` 15.59 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -22,13 +22,13 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-Nenhum desenho em aberto aqui hoje (fechamento + delta de `BC1-B1` do **Bloco Crítico 1** em `draw-path-plan.md` 32.62).
+Nenhum desenho em aberto aqui hoje (fechamento do **Bloco Crítico 1** em `draw-path-plan.md` 32.62 e delta `BC1-B2` em `32.64`).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | **Delta de `BC1-B1` (`PD2-CARRY`)** sobre `32.61` em `draw-path-plan.md` 32.62 (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO` já fechados) | `inbox/reviewer.md`; `draw-path-plan.md` 32.62 |
+| Revisor | **Delta de `BC1-B2` (`PD2-CARRY`)** sobre `32.63` em `draw-path-plan.md` 32.64 (commits 0–2 já liberados) | `inbox/reviewer.md`; `draw-path-plan.md` 32.64 |
 | Usuário (Windows) | Nada de novo no Ocarina até o **Bloco Crítico 1** entrar; pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.

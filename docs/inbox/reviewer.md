@@ -1,7 +1,8 @@
 # Pedido em aberto ao revisor
 
-Delta único sobre **`BC1-B1`** (`PD2-CARRY`, bloqueante de `32.61`) em `docs/draw-path-plan.md` 32.62 (seção 1 e 2.4):
-- Drenagem `DrainCarriedOnEngine()` movida para rodar **incondicionalmente** no bloco `if (render_thread_on)` de `CatchUpRender` (fora de `if (!render_thread->CaughtUp())`), antes de `samples_budget.MarkCaughtUp()` e de `capped_ticks.Advance(...)`, com teste + mutante dedicados; `BC1-D1`..`BC1-D6` todos aceitos e incorporados no fechamento (inclusive taxas de `103343` para `BC1-D3`: `fragment barriers posted 1.611–1.652/s`, `fast end posted 0/s`).
-- Confirmar fechamento de `BC1-B1` para liberar o lote inteiro (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) ao codador.
+Delta único sobre **`BC1-B2`** (`PD2-CARRY`, bloqueante de `32.63`) em `docs/draw-path-plan.md` 32.64:
+- `DrainCarriedOnEngine()` (usado por `CatchUpRender`, `GateOnEngine`, `GuardStreamWrite` e `FlushCarriedBeforeConsumed`) agora: (1) tem guarda de reentrada `bool draining_carried` (no-op explícito na chamada aninhada, contado em `carried_drain_reentries` sob `BackStats`); (2) retira/move a fila inteira para uma cópia local **antes** de executar as ops em FIFO; (3) exige teste de reentrada com ≥2 ops executando exatamente uma vez e os dois mutantes ("limpa a fila só no fim" e "sem a guarda `draining_carried`").
+- Confirmar fechamento de `BC1-B2` para liberar `PD2-CARRY` junto com os commits 0–2 ao codador.
+
 
 

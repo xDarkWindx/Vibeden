@@ -5406,3 +5406,27 @@ Otimizações já documentadas para esta área (`perf-ledger.md` 6, `findings.md
   6. **Contadores (`Render thread` line):** `carried ops` (`in draws`, `in clears`, `in other`, `alone`, `drained on E`) sob `BackStats::Enabled()`.
 - **Testes e mutantes:** `render_view.cpp` (`CarriedQueue` FIFO/cheio/limpeza, `HasUnplayedWork` impedindo `RefreshIfCaughtUp` prematuro, teste diferencial estendido do `Ledger` com ops carregadas + drenagem em `E` + `CarriedOnly`), `msvc-check`.
 - **Só o Windows confirma:** queda de `E waited for R` (`packet slot` + `draw slot` de `32,3 ms/s` → ~`0`), queda de `rt_mark_calls` (`2.403/s` → ~`0/s` em regime), `sync_view_skipped > 0`, `samples seals` com `full/slices/reset/other == 0`, e ganho líquido de FPS no Combo (`render_thread=on`) na sacada do Ocarina.
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.56 Relato: Lote 4, `L4-0` e `L4-1` (codador, 2026-11-21; `4cba9f81..648b357c`: L4-0 `15f27518`, L4-1 `648b357c`)
+
+```text
+Item: L4-0, L4-1 (32.49 com os deltas 32.53 e 32.57, L4-D10..D13). Commits: 2 de código (L4-0, L4-1). Relato: `draw-path-plan.md` 32.56.
+Harnesses: frame-stats-harness: 455 casos / 899664 asserções, O2 + TSan + ASan/UBSan; back-stats-harness: 38 casos; query-segments-harness: 36 + 13 casos (sample_segments.h).
+Mutações: render-view l40 6 de 6, l41 15 de 15 (com "cruzamento ignorado", "refresh removido", "caught_up fixo em false", "consulta sem regiões"), budget antigos 6 de 6; controle 0 de N.
+msvc-check: 9 arquivos, 7 checados, 2 não checados (vk_rasterizer.{cpp,h}: libavcodec), 0 achados.
+Não compilou na nuvem: vk_rasterizer.{cpp,h} (revisados à mão: aliases e ordem de declaração), vk_query_cache.cpp só por sintaxe, back_thread_stats.cpp fora do harness.
+Só o Windows confirma: a linha `E waited for R (spin + sleep, ms/s) by site` e o balde `post entry`; `samples seals in a posted packet` com só `cross` acima de 0; a queda de `run on E for samples room` e do site `query`.
+Custo esperado: L4-0 só com stats (dois `Stamp()` por espera); L4-1 por report postado (busca em até 64 regiões) e um refresh dos contadores quando o R está em dia (a cópia das regiões só no report, L4-D12).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- `L4-0`: os sites "outros" são `packet slot` (`BeginPostedPacket`), `draw slot` (`TryPostDraw`), `progress cap`, `stream guard` (as duas esperas do `GuardStreamWrite`) e `parked for lent body` (`LendDraw`, o corpo incluído). O tempo é medido por `RenderView::WaitSpan`, puro, testado com relógio de teste. A linha sai pela `FormatWaits` (frame-stats); o `back-stats-harness` ganhou o caso do balde `post entry` na linha de spans e o `static_assert` de nome não nulo (L4-D13).
+- `L4-1`: os `TryReserve*` recebem `caught_up` e a fonte; o `CatchUpRender` refresca sem regiões (L4-D12), e o primeiro report com o R em dia recarrega com elas. Regiões desconhecidas ou transbordo: todo report gasta pacote, como antes. A linha `Refresh` que zerava `region_count` sem regiões saiu (código morto: a pressão sem regiões já traz 0); mutante equivalente descartado.
+- Seles no R por causa (L4-D10): `CheckpointFor` nos 5 sítios (`Prepare` → `slices`, banco → `other`, `ResetTail` → `reset`, `PrepareReport` → `full` ou `cross`, `Presync` → `other`); log de até 8 nas causas que valem 0; alarme da linha `Render thread` se alguma delas passar de 0.
+- O teste diferencial roda o `Ledger` real com o lado do R como o streamer o usa, sem GPU (nada retira salvo quando o teste manda): 40 seeds × 3.000 operações, anel inicial com 2 a 6 vagas, tails de até 70 regiões; nenhum drain e `InFlight() < MaxPackets` após cada operação aceita; mais de 1.000 reports aceitos sem gastar pacote.
+- Falha de forma: o assunto de `648b357c` tem 153 caracteres (limite 150; `docs_check --commits` acusa); já publicado, não reescrito.
+- Surpresa: `ring_publish.cpp:181` (`idle_publishes > 0`, modo `back-idle`) falhou uma vez no build ASan e passou em duas repetições; depende do agendamento das threads, preexistente.
+

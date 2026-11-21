@@ -3,22 +3,20 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Parecer `32.61` (`19944ab`) **aprovou** `BC1-0`, `PD2-SYNC-DIRTY` e `PD2-RT-MEMO` e bloqueou `PD2-CARRY` por 1 `[B]` (`BC1-B1`: drenagem em `CatchUpRender` precisa ser incondicional no bloco `if (render_thread_on)`, fora de `if (!CaughtUp())`) + 6 `[D]` (`BC1-D1`..`BC1-D6`).
-- Rascunho `32.60` arquivado em `history/draw-path-plan-record.md` e substituído pelo **desenho fechado + delta de `BC1-B1`** em **`docs/draw-path-plan.md` 32.62**:
-  - `BC1-B1` fechado: `DrainCarriedOnEngine()` incondicional em `CatchUpRender` antes de `MarkCaughtUp()`/`capped_ticks.Advance`, com teste + mutante exigidos.
-  - Todos os `[D]` (`BC1-D1`..`BC1-D6`) aceitos e fechados, incluindo taxas de `103343` para `BC1-D3` (`fragment barriers posted 1.611–1.652/s`, `fast end posted 0/s` → `BeginPostedPacket` refresca `samples_budget` se `NeedsRefresh()`), tabela dos 9 leitores de `CaughtUp()` (`BC1-D2`), drenagem no `E` em `FlushCarriedBeforeConsumed` quando `CaughtUp()` (`BC1-D1`) e contadores de colisão/geração no `MarkedRangeCache` (`BC1-D6`).
-- Próximo passo: assim que o revisor confirmar `BC1-B1` fechado em `32.62`, enviar pedido curto dos 4 commits (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) ao codador.
-- Bloqueio: nenhum (aguardando confirmação do delta `BC1-B1`).
+- Parecer `32.63` (`54eafaf`) **fechou `BC1-B1`**, liberou os commits 0–2 (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`) e levantou 1 `[B]` tardio em `PD2-CARRY`: **`BC1-B2`** (`DrainCarriedOnEngine() → CounterReportAt → SyncOperation → CatchUpRender(SignalFence) → DrainCarriedOnEngine()` é reentrante).
+- Delta de `BC1-B2` publicado em **`docs/draw-path-plan.md` 32.64** (`32.56` arquivada): `DrainCarriedOnEngine()` retira/move a fila antes de executar, adiciona guarda `bool draining_carried` (no-op explícito contado em `carried_drain_reentries` sob `BackStats`) e exige teste de reentrada + os 2 mutantes ("limpa só no fim" e "sem guarda").
+- Próximo passo: assim que o revisor confirmar `BC1-B2` fechado em `32.64`, enviar pedido curto dos 4 commits (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) ao codador em `inbox/coder.md`.
+- Bloqueio: nenhum (aguardando confirmação do delta `BC1-B2`).
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.61–32.62 e `inbox/reviewer.md`.
+- `draw-path-plan.md` 32.62–32.64 e `inbox/reviewer.md`.
 - `critical-path-study.md` 4 e 6 (árvore de Gargalos 1 → 4 e Protocolo Anti-Ciclo).
 
 ## 3. Aguardando validação
 `windows-pending.md`: nada novo no Ocarina até o Bloco Crítico 1 entrar; pendentes antigos: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para revisor: **Delta de `BC1-B1` (`PD2-CARRY`, `draw-path-plan.md` 32.62)** · `inbox/reviewer.md`.
+- Para revisor: **Delta de `BC1-B2` (`PD2-CARRY`, `draw-path-plan.md` 32.64)** · `inbox/reviewer.md`.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
