@@ -536,20 +536,41 @@ struct RasterizerVulkan::PostedDraws {
             static_assert(std::is_trivially_copyable_v<T>);
             return std::memcmp(&a, &b, sizeof(T)) == 0;
         }
+        /// PD2-RT-MEMO: only what NoteRenderTargets reads. The control words first (they say how many targets count and
+        /// whether the zeta does), then the active targets, then the zeta only when it is enabled.
+        [[nodiscard]] static std::size_t ActiveColors(const Maxwell::RtControl& control) noexcept {
+            return (std::min<std::size_t>)(control.count, Maxwell::NumRenderTargets);
+        }
         [[nodiscard]] bool Matches(const Maxwell& regs) const noexcept {
-            return Same(rt, regs.rt) && Same(rt_control, regs.rt_control) && Same(zeta, regs.zeta) &&
-                   Same(zeta_size, regs.zeta_size) && zeta_enable == regs.zeta_enable &&
-                   msaa == regs.anti_alias_samples_mode;
+            if (!Same(rt_control, regs.rt_control) || zeta_enable != regs.zeta_enable ||
+                msaa != regs.anti_alias_samples_mode) {
+                return false;
+            }
+            const std::size_t colors = ActiveColors(regs.rt_control);
+            for (std::size_t index = 0; index < colors; ++index) {
+                if (!Same(rt[index], regs.rt[index])) {
+                    return false;
+                }
+            }
+            return zeta_enable == 0 || (Same(zeta, regs.zeta) && Same(zeta_size, regs.zeta_size));
         }
         void Take(const Maxwell& regs) noexcept {
-            rt = regs.rt;
             rt_control = regs.rt_control;
-            zeta = regs.zeta;
-            zeta_size = regs.zeta_size;
             zeta_enable = regs.zeta_enable;
             msaa = regs.anti_alias_samples_mode;
+            const std::size_t colors = ActiveColors(regs.rt_control);
+            for (std::size_t index = 0; index < colors; ++index) {
+                rt[index] = regs.rt[index];
+            }
+            if (zeta_enable != 0) {
+                zeta = regs.zeta;
+                zeta_size = regs.zeta_size;
+            }
         }
     } rt_key;
+    /// PD2-RT-MEMO: the target ranges already marked in the current mapping generation (a change of one target does not
+    /// translate the others again).
+    VideoCommon::RenderPages::MarkedRangeCache rt_cache;
     const Tegra::MemoryManager* rt_marked_memory{}; ///< the address space the last marking was made in (null: none)
     std::uint64_t rt_marked_generation{};           ///< its mapping generation
     /// A target of a posted packet whose pages could not all be named: macro reads are exact until R is caught up (every
@@ -567,12 +588,34 @@ struct RasterizerVulkan::PostedDraws {
         }
         bool uncertain = false;
         std::uint64_t segments = 0;
+        const bool counting = VideoCommon::BackStats::Enabled();
+        if (rt_cache.Prepare(generation) && counting) {
+            RV::CheckCounters::Add(RV::checks.rt_mark_range_gen_resets, 1);
+        }
+        // The ranges named in full this time, inserted into the cache only once the translation proved stable.
+        std::array<RP::MarkedRangeCache::Range, Maxwell::NumRenderTargets + 1> pending_ranges;
+        std::size_t pending_count = 0;
         // One GetSubmappedRange per target (the memory manager walks its big pages and joins what continues in device
-        // space) and one translation per segment, instead of one per 4 KiB page.
+        // space) and one translation per segment, instead of one per 4 KiB page. A range marked before in this generation
+        // is not translated again (the marks are sticky).
         const auto mark = [&](GPUVAddr gpu_addr, std::uint64_t size) {
             if (size == 0) {
                 uncertain = true;
                 return;
+            }
+            switch (rt_cache.Lookup(&memory, gpu_addr, size)) {
+            case RP::MarkedRangeCache::LookupOutcome::Hit:
+                if (counting) {
+                    RV::CheckCounters::Add(RV::checks.rt_mark_range_hits, 1);
+                }
+                return;
+            case RP::MarkedRangeCache::LookupOutcome::MissCollision:
+                if (counting) {
+                    RV::CheckCounters::Add(RV::checks.rt_mark_range_collisions, 1);
+                }
+                break;
+            case RP::MarkedRangeCache::LookupOutcome::MissCold:
+                break;
             }
             GPUVAddr expected = gpu_addr;
             for (const auto& [segment_gpu, segment_size] : memory.GetSubmappedRange(gpu_addr, size)) {
@@ -587,7 +630,9 @@ struct RasterizerVulkan::PostedDraws {
             }
             if (expected != gpu_addr + size) {
                 uncertain = true; // a hole or an unmapped tail
+                return;
             }
+            pending_ranges[pending_count++] = {gpu_addr, size};
         };
         const std::size_t colors = (std::min<std::size_t>)(regs.rt_control.count, Maxwell::NumRenderTargets);
         for (std::size_t index = 0; index < colors && !uncertain; ++index) {
@@ -605,9 +650,12 @@ struct RasterizerVulkan::PostedDraws {
         // The generation again after the translations (the guard's rule): a change in progress or since `generation`
         // makes what was marked uncertain.
         std::atomic_thread_fence(std::memory_order_acquire);
-        if (!RP::GuardStable(generation, memory.CommandMapGeneration())) {
+        const std::uint64_t generation_after = memory.CommandMapGeneration();
+        if (!RP::GuardStable(generation, generation_after)) {
             uncertain = true;
         }
+        // PD2-RT-MEMO: only a marking that named every page in a stable generation feeds the cache.
+        rt_cache.InsertStable(&memory, pending_ranges.data(), pending_count, !uncertain, generation, generation_after);
         if (VideoCommon::BackStats::Enabled()) {
             RV::CheckCounters::Add(RV::checks.rt_mark_calls, 1);
             RV::CheckCounters::Add(RV::checks.rt_mark_segments, segments);

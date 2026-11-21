@@ -1404,6 +1404,9 @@ struct CheckSnapshot {
     std::uint64_t rt_mark_calls{};           ///< render target markings run (a changed target or generation)
     std::uint64_t rt_mark_segments{};        ///< contiguous device segments translated by those markings
     std::uint64_t rt_mark_uncertain{};       ///< markings that could not name every page (macro reads then catch R up)
+    std::uint64_t rt_mark_range_hits{};      ///< PD2-RT-MEMO: target ranges already marked in this generation (not translated again)
+    std::uint64_t rt_mark_range_collisions{}; ///< PD2-RT-MEMO: ranges whose cache slot held another range (calibrates the 64 entries)
+    std::uint64_t rt_mark_range_gen_resets{}; ///< PD2-RT-MEMO: the cache dropped its entries for a new mapping generation
     std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
     std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
 };
@@ -1425,6 +1428,7 @@ struct CheckCounters {
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> rt_mark_range_hits{}, rt_mark_range_collisions{}, rt_mark_range_gen_resets{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
@@ -1496,6 +1500,9 @@ struct CheckCounters {
         s.rt_mark_calls = take(rt_mark_calls);
         s.rt_mark_segments = take(rt_mark_segments);
         s.rt_mark_uncertain = take(rt_mark_uncertain);
+        s.rt_mark_range_hits = take(rt_mark_range_hits);
+        s.rt_mark_range_collisions = take(rt_mark_range_collisions);
+        s.rt_mark_range_gen_resets = take(rt_mark_range_gen_resets);
         s.sync_view_skipped = take(sync_view_skipped);
         s.samples_reports_no_packet = take(samples_reports_no_packet);
         return s;
@@ -1621,7 +1628,9 @@ inline CheckCounters checks;
     };
     return "; macro_query_reads=stale: reads answered without catching R up " + per_second(c.macro_query_reads_stale) +
            ", render target markings " + per_second(c.rt_mark_calls) + " (segments translated " +
-           per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + ")";
+           per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + "; ranges already marked " +
+           per_second(c.rt_mark_range_hits) + ", cache collisions " + per_second(c.rt_mark_range_collisions) +
+           ", generation resets " + per_second(c.rt_mark_range_gen_resets) + ")";
 }
 
 /// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
