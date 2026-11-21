@@ -5,14 +5,14 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff
 ## 1. Agora
 - **Bloco Crítico 2 aprovado para o codador.** RT-M1 em 32.73 e PD2-WFI em 32.82, sobre `8ff7262`.
   `BC2-B5` fechado e nenhum `[B]` aberto no desenho. Próxima revisão é do diff.
-- **Bloco Crítico 1 bloqueado no delta** (`81d1568..c61e87b0`, parecer 32.85, relato 32.84).
-  `BC1-B4` fechado. Falta `BC1-B5` no retorno de `FlushRegion` para a leitura relaxada de macro. Windows e A/B pendentes.
+- **Bloco Crítico 1 aprovado na revisão do diff** (32.87, micro-delta `53a880fd`, relato 32.86).
+  `BC1-B4` e `BC1-B5` fechados. Windows e A/B pendentes.
 
 ## 2. Leia antes de agir
 - `draw-path-plan.md` 32.81–32.82 para o delta e parecer de PD2-WFI. 32.65/32.67 para o orçamento e o carry do Bloco 1.
 - `draw-path-plan.md` 32.80 para a auditoria do caminho comum e o A/B do lote contra a base com o Bloco 1.
 - `draw-path-plan.md` 32.83 para os testes dirigidos e o A/B do Bloco 1.
-- `draw-path-plan.md` 32.84–32.85 para o estado do último delta.
+- `draw-path-plan.md` 32.84–32.87 para os deltas e o fechamento do Bloco 1.
 - `critical-path-study.md` 4–7 para os números da sacada e as armadilhas do carry, orçamento e view.
 
 ## 3. Aguardando validação
@@ -20,9 +20,9 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 4. Passagens em aberto
 - O planejador retira o pedido respondido da caixa ao ler 32.82 e despacha o Bloco 2.
-- O planejador lê 32.85 e encaminha o delta de `BC1-B5`.
+- O planejador lê 32.87 e usa 32.83 para a validação do Bloco 1 no Windows.
 
 ## 5. Armadilhas desta tarefa
 - Conferir o teste dos dois retornos rápidos e a exceção do ramo lento no código de produção.
 - A previsão do tail após WFI depende da publicação. Uma reserva marcada `needs_refresh` ainda recusa.
-- `FlushRegion` pode retornar no `StaleHit` antes de `CatchUpRender`. O contador `carried_alone` ainda soma ops.
+- O hit relaxado da macro tem duas leituras acquire e nenhuma espera nova. `carried_alone` soma ops.
