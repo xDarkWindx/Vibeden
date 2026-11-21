@@ -944,7 +944,117 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly };
+
+/// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
+/// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
+/// raw ones of the engine's types (this header knows none of them): `type` is VideoCommon::QueryType, `flags`
+/// VideoCommon::QueryPropertiesFlags.
+enum class CarriedKind : std::uint8_t { ResetCounter, Query };
+struct CarriedQueryArgs {
+    std::uint64_t address{};
+    std::uint32_t type{};
+    std::uint32_t flags{};
+    std::uint32_t payload{};
+    std::uint32_t subreport{};
+};
+struct CarriedOp {
+    CarriedKind kind{CarriedKind::ResetCounter};
+    CarriedQueryArgs query{};
+};
+
+/// The carried operations of one packet, or of E's pending list (BC1-D5: 8 of 32 bytes, 256 B plus the count). E's only
+/// before it is moved into a slot; R's afterwards (the packet's release order makes the move visible).
+template <std::size_t Capacity = 8>
+class CarriedQueue {
+public:
+    [[nodiscard]] bool Empty() const noexcept {
+        return count == 0;
+    }
+    [[nodiscard]] bool Full() const noexcept {
+        return count == Capacity;
+    }
+    [[nodiscard]] std::size_t Size() const noexcept {
+        return count;
+    }
+    [[nodiscard]] bool TryPush(const CarriedOp& op) noexcept {
+        if (Full()) {
+            return false;
+        }
+        ops[count++] = op;
+        return true;
+    }
+    [[nodiscard]] const CarriedOp& At(std::size_t index) const noexcept {
+        return ops[index];
+    }
+    /// Moves the operations to `out` (replacing what it held) and empties this queue before returning.
+    void TakeAll(CarriedQueue& out) noexcept {
+        out.count = count;
+        for (std::size_t i = 0; i < count; ++i) {
+            out.ops[i] = ops[i];
+        }
+        count = 0;
+    }
+    void Clear() noexcept {
+        count = 0;
+    }
+    /// BC1-B2, BC1-TRAP-2: runs every operation in order through `execute(op)`. An operation runs exactly once even when it
+    /// re-enters this function (a report's synchronization catches R up, which drains): the whole queue leaves for a local
+    /// copy before the first runs, and `draining_guard` makes a nested call return 0 at once (counted in `reentry_counter`).
+    /// Returns how many operations this call ran.
+    template <class Execute>
+    std::size_t Drain(bool& draining_guard, std::atomic<std::uint64_t>& reentry_counter, Execute&& execute) {
+        if (draining_guard) {
+            reentry_counter.fetch_add(1, std::memory_order_relaxed);
+            return 0;
+        }
+        if (Empty()) {
+            return 0;
+        }
+        struct Guard {
+            bool& flag;
+            explicit Guard(bool& f) : flag{f} {
+                flag = true;
+            }
+            ~Guard() {
+                flag = false;
+            }
+        } guard{draining_guard};
+        CarriedQueue local;
+        TakeAll(local);
+        for (std::size_t i = 0; i < local.count; ++i) {
+            execute(local.ops[i]);
+        }
+        return local.count;
+    }
+
+private:
+    std::array<CarriedOp, Capacity> ops{};
+    std::size_t count{};
+};
+
+
+/// PD2-CARRY (BC1-D2): whether E has work R has not seen: a posted packet R has not played, or a carried operation no packet
+/// has yet. Every `caught_up` the samples budget and the stream-write guard are given is `!HasUnplayedWork`.
+[[nodiscard]] constexpr bool HasUnplayedWork(bool r_caught_up, bool carried_pending_empty) noexcept {
+    return !r_caught_up || !carried_pending_empty;
+}
+
+/// PD2-CARRY (BC1-B1): what a catch-up entry of E does with render_thread=on, in order: waits for R when it was behind, then
+/// runs the carried operations (whatever R's state was: they are E's, a caught-up R never saw them), then syncs the view,
+/// then marks the budget for a re-read. The drain is not inside the wait: with R already caught up and a carried report
+/// pending, a caller that skipped it would reserve against a counter the report has not reached.
+template <class Wait, class Drain, class Sync, class Mark>
+void CatchUpSteps(bool r_was_caught_up, bool carried_pending, Wait&& wait, Drain&& drain, Sync&& sync, Mark&& mark) {
+    if (!r_was_caught_up) {
+        wait();
+    }
+    if (carried_pending) {
+        drain();
+    }
+    sync();
+    mark();
+}
 
 /// E5: whether E posts a counter report to R instead of catching R up. Only the samples counter: its streamer takes no
 /// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
@@ -1407,6 +1517,11 @@ struct CheckSnapshot {
     std::uint64_t rt_mark_range_hits{};      ///< PD2-RT-MEMO: target ranges already marked in this generation (not translated again)
     std::uint64_t rt_mark_range_collisions{}; ///< PD2-RT-MEMO: ranges whose cache slot held another range (calibrates the 64 entries)
     std::uint64_t rt_mark_range_gen_resets{}; ///< PD2-RT-MEMO: the cache dropped its entries for a new mapping generation
+    /// PD2-CARRY (only with BackStats::Enabled(), except the drains and the alone packets): the carried operations by where they
+    /// went (the draw, the clear, any other packet that took them; a packet of their own; run on E by a drain), and the
+    /// drains a catch-up skipped because one was running.
+    std::uint64_t carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{}, carried_drained_on_e{},
+        carried_drain_reentries{};
     std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
     std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
 };
@@ -1428,6 +1543,8 @@ struct CheckCounters {
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{},
+        carried_drained_on_e{}, carried_drain_reentries{};
     std::atomic<std::uint64_t> rt_mark_range_hits{}, rt_mark_range_collisions{}, rt_mark_range_gen_resets{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
@@ -1503,6 +1620,12 @@ struct CheckCounters {
         s.rt_mark_range_hits = take(rt_mark_range_hits);
         s.rt_mark_range_collisions = take(rt_mark_range_collisions);
         s.rt_mark_range_gen_resets = take(rt_mark_range_gen_resets);
+        s.carried_in_draws = take(carried_in_draws);
+        s.carried_in_clears = take(carried_in_clears);
+        s.carried_in_other = take(carried_in_other);
+        s.carried_alone = take(carried_alone);
+        s.carried_drained_on_e = take(carried_drained_on_e);
+        s.carried_drain_reentries = take(carried_drain_reentries);
         s.sync_view_skipped = take(sync_view_skipped);
         s.samples_reports_no_packet = take(samples_reports_no_packet);
         return s;
@@ -1547,6 +1670,10 @@ inline CheckCounters checks;
                        ", counter resets posted " + per_second(c.posted_resets) + ", fragment barriers posted " +
                        per_second(c.posted_fragment_barriers) + ", run on E for samples room " +
                        per_second(c.samples_budget_refused) + ", sync view skipped " + per_second(c.sync_view_skipped) +
+                       ", carried ops in draws " + per_second(c.carried_in_draws) + ", in clears " +
+                       per_second(c.carried_in_clears) + ", in other packets " + per_second(c.carried_in_other) +
+                       ", alone " + per_second(c.carried_alone) + ", run on E " + per_second(c.carried_drained_on_e) +
+                       ", drain re-entries " + per_second(c.carried_drain_reentries) +
                        ", samples drains in a posted packet (must be 0, process) " +
                        std::to_string(c.samples_drains_posted) + ", lent by reason:";
     bool any = false;

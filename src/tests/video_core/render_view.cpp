@@ -1030,7 +1030,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
-                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, samples drains in a posted packet (must be 0, "
+                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, carried ops in draws 0/s, in clears 0/s, in other packets 0/s, alone 0/s, run on E 0/s, drain re-entries 0/s, samples drains in a posted packet (must be 0, "
                   "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; E park sleep by site (ms/s): none; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
@@ -1535,8 +1535,16 @@ struct LedgerModel {
     std::size_t query{};
     std::size_t drains{};
     std::uint64_t unbudgeted{}; ///< the streamer's NoteUnbudgetedMutation count (BC1-B3)
+    /// PD2-CARRY: operations run on E (outside a posted packet): each ledger mutation counts, as NoteUnbudgetedMutation does.
+    bool engine_side{false};
+    void Note() {
+        if (engine_side) {
+            ++unbudgeted;
+        }
+    }
     void Seal() {
         (void)ledger.Seal();
+        Note();
     }
     // Mutations of the ledger made outside a posted packet (E, the front under a fence, a lent body): each one counts, as
     // the streamer's NoteUnbudgetedMutation does. None may drain here (E may, in the emulator; the test keeps the ring).
@@ -1612,15 +1620,21 @@ struct LedgerModel {
         S::Prepare(ledger, [] {}, [this] { Seal(); }, [this] { ++drains; });
         ledger.Begin(0, 1, slot++);
         ledger.Pause();
+        Note();
     }
     void Report(std::uint64_t address, std::size_t width) {
         S::PrepareReport(ledger, address, width, [] {}, [this] { Seal(); }, [this] { ++drains; });
         ledger.AddReport(query++, address, width);
+        Note();
     }
     void Reset() {
         const S::ResetOutcome outcome = S::ResetTail(ledger, [] {}, [this] { Seal(); }, [this] { ++drains; });
+        if (outcome == S::ResetOutcome::Zeroed) {
+            Note();
+        }
         if (outcome == S::ResetOutcome::Discard || outcome == S::ResetOutcome::Sealed) {
             ledger.Reset();
+            Note();
         }
     }
 };
@@ -1756,6 +1770,356 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
     CHECK(accepted_reports > 10000);
     CHECK(reports_without_packet > 1000); // the new rule did let reports go without a packet
     CHECK(foreign_moves > 200);           // BC1-B3: the ledger was moved behind the budget's back, and nothing drained
+}
+
+// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): the carried operations.
+namespace {
+V::CarriedOp ResetOp() {
+    V::CarriedOp op;
+    op.kind = V::CarriedKind::ResetCounter;
+    return op;
+}
+V::CarriedOp QueryOp(std::uint64_t address, std::uint32_t payload = 0) {
+    V::CarriedOp op;
+    op.kind = V::CarriedKind::Query;
+    op.query.address = address;
+    op.query.payload = payload;
+    return op;
+}
+} // namespace
+
+TEST_CASE("PD2-CARRY: CarriedQueue keeps order, holds eight and moves everything out with TakeAll", "[render-view]") {
+    V::CarriedQueue<> queue;
+    CHECK(queue.Empty());
+    CHECK_FALSE(queue.Full());
+    CHECK(sizeof(V::CarriedQueue<>) <= 264); // BC1-D5: 8 operations of 32 bytes and the count
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        CHECK_FALSE(queue.Full());
+        REQUIRE(queue.TryPush(QueryOp(0x1000 + i * 8, i)));
+        CHECK(queue.Size() == i + 1);
+    }
+    CHECK(queue.Full());
+    CHECK_FALSE(queue.TryPush(ResetOp())); // the ninth does not fit, and nothing changed
+    CHECK(queue.Size() == 8);
+    V::CarriedQueue<> out;
+    REQUIRE(out.TryPush(ResetOp())); // what `out` held is replaced
+    queue.TakeAll(out);
+    CHECK(queue.Empty());
+    REQUIRE(out.Size() == 8);
+    for (std::uint32_t i = 0; i < 8; ++i) {
+        CHECK(out.At(i).kind == V::CarriedKind::Query);
+        CHECK(out.At(i).query.payload == i); // first in, first out
+        CHECK(out.At(i).query.address == 0x1000 + i * 8);
+    }
+    // A partly filled one moves too, and the emptied one takes new operations.
+    REQUIRE(queue.TryPush(ResetOp()));
+    REQUIRE(queue.TryPush(QueryOp(0x2000)));
+    V::CarriedQueue<> second;
+    queue.TakeAll(second);
+    CHECK(queue.Empty());
+    CHECK(second.Size() == 2);
+    CHECK(second.At(0).kind == V::CarriedKind::ResetCounter);
+    CHECK(second.At(1).query.address == 0x2000);
+    CHECK(queue.TryPush(ResetOp()));
+}
+
+TEST_CASE("PD2-CARRY BC1-B2/TRAP-2: a drain whose operations re-enter it runs each operation exactly once, in order",
+          "[render-view]") {
+    V::CarriedQueue<> queue;
+    bool draining = false;
+    std::atomic<std::uint64_t> reentries{0};
+    for (std::uint32_t i = 0; i < 5; ++i) {
+        REQUIRE(queue.TryPush(QueryOp(0x1000 + i * 8, i)));
+    }
+    std::vector<std::uint32_t> ran;
+    std::size_t nested_ran = 99;
+    const std::size_t ran_count = queue.Drain(draining, reentries, [&](const V::CarriedOp& op) {
+        // The whole list left before the first operation: the queue is empty from here on, and a drain started by this
+        // operation's own synchronization (CounterReportAt -> SyncOperation -> CatchUpRender) finds the guard.
+        CHECK(queue.Empty());
+        CHECK(draining);
+        ran.push_back(op.query.payload);
+        nested_ran = queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(1000); });
+        CHECK(nested_ran == 0);
+    });
+    CHECK(ran_count == 5);
+    CHECK(ran == std::vector<std::uint32_t>{0, 1, 2, 3, 4});
+    CHECK(reentries.load() == 5); // each nested attempt was counted
+    CHECK_FALSE(draining);        // and the guard came back down
+    // Drained: nothing runs, nothing is counted.
+    CHECK(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(2000); }) == 0);
+    CHECK(reentries.load() == 5);
+    // The guard goes down also when an operation throws (the exception is the caller's: nothing runs twice later).
+    REQUIRE(queue.TryPush(ResetOp()));
+    REQUIRE(queue.TryPush(ResetOp()));
+    CHECK_THROWS(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { throw std::runtime_error("op"); }));
+    CHECK_FALSE(draining);
+    CHECK(queue.Empty());
+    // A nested guard seen from outside: a drain asked while one runs does nothing, even with operations queued.
+    draining = true;
+    REQUIRE(queue.TryPush(ResetOp()));
+    CHECK(queue.Drain(draining, reentries, [&](const V::CarriedOp&) { ran.push_back(3000); }) == 0);
+    CHECK(queue.Size() == 1);
+    CHECK(reentries.load() == 6);
+    draining = false;
+}
+
+TEST_CASE("PD2-CARRY BC1-B1: a catch-up with R already caught up still drains the carried operations first, before the view sync",
+          "[render-view]") {
+    // The order of a catch-up entry (CatchUpRender): wait only when R was behind, then the carried operations, then the
+    // view sync, then the budget mark.
+    for (const bool caught_up : {true, false}) {
+        INFO("R was caught up: " << caught_up);
+        std::vector<std::string> steps;
+        V::CatchUpSteps(
+            caught_up, true, [&] { steps.push_back("wait"); }, [&] { steps.push_back("drain"); },
+            [&] { steps.push_back("sync"); }, [&] { steps.push_back("mark"); });
+        if (caught_up) {
+            CHECK(steps == std::vector<std::string>{"drain", "sync", "mark"});
+        } else {
+            CHECK(steps == std::vector<std::string>{"wait", "drain", "sync", "mark"});
+        }
+    }
+    std::vector<std::string> none;
+    V::CatchUpSteps(
+        true, false, [&] { none.push_back("wait"); }, [&] { none.push_back("drain"); }, [&] { none.push_back("sync"); },
+        [&] { none.push_back("mark"); });
+    CHECK(none == std::vector<std::string>{"sync", "mark"}); // nothing carried: no drain
+    // A report accepted with R caught up (carried, not run), then a catch-up without wait (an entry that lends a body):
+    // the report runs on E and the next reservation is accepted.
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    V::CarriedQueue<> pending;
+    bool draining = false;
+    std::atomic<std::uint64_t> reentries{0};
+    CHECK_FALSE(V::HasUnplayedWork(true, pending.Empty()));
+    REQUIRE(budget.TryReserveQuery(0x4000, 8, !V::HasUnplayedWork(true, pending.Empty()), model.unbudgeted,
+                                   [&](bool with_regions) { return model.Pressure(with_regions); }));
+    REQUIRE(pending.TryPush(QueryOp(0x4000)));
+    CHECK(V::HasUnplayedWork(true, pending.Empty())); // R is caught up and there is still work R has not seen
+    V::CatchUpSteps(
+        true, !pending.Empty(), [] {},
+        [&] {
+            model.engine_side = true;
+            pending.Drain(draining, reentries, [&](const V::CarriedOp& op) { model.Report(op.query.address, 8); });
+            model.engine_side = false;
+        },
+        [] {}, [&] { budget.MarkCaughtUp(); });
+    CHECK(pending.Empty());
+    CHECK(model.ledger.TailReports() == 1);
+    CHECK_FALSE(V::HasUnplayedWork(true, pending.Empty()));
+    CHECK(budget.TryReserveDraw(!V::HasUnplayedWork(true, pending.Empty()), model.unbudgeted,
+                                [&](bool with_regions) { return model.Pressure(with_regions); }));
+}
+
+TEST_CASE("PD2-CARRY BC1-D2: unplayed work is a packet R has not played or a carried operation no packet has", "[render-view]") {
+    CHECK_FALSE(V::HasUnplayedWork(true, true));
+    CHECK(V::HasUnplayedWork(false, true));
+    CHECK(V::HasUnplayedWork(true, false));
+    CHECK(V::HasUnplayedWork(false, false));
+}
+
+TEST_CASE("PD2-CARRY counters: the window takes the carried counts and the posting line says them", "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.carried_in_draws, 40);
+    V::CheckCounters::Add(counters.carried_in_clears, 8);
+    V::CheckCounters::Add(counters.carried_in_other, 6);
+    V::CheckCounters::Add(counters.carried_alone, 4);
+    V::CheckCounters::Add(counters.carried_drained_on_e, 10);
+    V::CheckCounters::Add(counters.carried_drain_reentries, 2);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.carried_in_draws == 40);
+    CHECK(window.carried_in_clears == 8);
+    CHECK(window.carried_in_other == 6);
+    CHECK(window.carried_alone == 4);
+    CHECK(window.carried_drained_on_e == 10);
+    CHECK(window.carried_drain_reentries == 2);
+    const std::string line = V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0);
+    CHECK(line.find(", carried ops in draws 20/s, in clears 4/s, in other packets 3/s, alone 2/s, run on E 5/s, drain "
+                    "re-entries 1/s,") != std::string::npos);
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.carried_in_draws + next.carried_in_clears + next.carried_in_other + next.carried_alone +
+              next.carried_drained_on_e + next.carried_drain_reentries ==
+          0);
+}
+
+namespace {
+struct CarriedPacket {
+    std::vector<V::CarriedOp> carried; ///< played first, in order
+    bool has_own{false};
+    Op own{Op::Draw};
+};
+} // namespace
+
+TEST_CASE("PD2-CARRY: with reports and resets carried, drained on E and flushed as packets of their own, nothing drains on R "
+          "and the room stays a lower bound",
+          "[render-view]") {
+    std::uint64_t carried_in_packets = 0, drained_on_e = 0, alone = 0, foreign_moves = 0, refusals = 0;
+    for (std::uint32_t seed = 1; seed <= 40; ++seed) {
+        INFO("seed " << seed);
+        std::mt19937 rng{seed * 7919};
+        const auto pick = [&rng](std::uint32_t bound) { return static_cast<std::uint32_t>(rng() % bound); };
+        LedgerModel model;
+        model.FillRing(2 + pick(5));
+        V::SamplesPostBudget budget;
+        budget.Refresh(model.Pressure(true));
+        std::vector<CarriedPacket> queue; // posted by E, not played by R yet
+        V::CarriedQueue<> pending;        // accepted by E, in no packet yet
+        bool draining = false;
+        std::atomic<std::uint64_t> reentries{0};
+        const auto run_carried = [&](const V::CarriedOp& op) {
+            if (op.kind == V::CarriedKind::Query) {
+                model.Report(op.query.address, op.query.payload != 0 ? 8 : 4);
+            } else {
+                model.Reset();
+            }
+        };
+        const auto play = [&] { // R plays what was posted: each packet's carried operations first
+            for (const CarriedPacket& packet : queue) {
+                for (const V::CarriedOp& op : packet.carried) {
+                    run_carried(op);
+                    REQUIRE(model.drains == 0);
+                    REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+                }
+                if (packet.has_own) {
+                    switch (packet.own) {
+                    case Op::Draw:
+                    case Op::Clear:
+                        model.Step();
+                        break;
+                    case Op::Report:
+                    case Op::Reset:
+                        FAIL("reports and resets are carried, never a packet of their own kind");
+                    }
+                    REQUIRE(model.drains == 0);
+                    REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+                }
+            }
+            queue.clear();
+        };
+        const auto drain_on_engine = [&] { // E, R caught up: DrainCarriedOnEngine (outside a posted packet)
+            model.engine_side = true;
+            drained_on_e += pending.Drain(draining, reentries, run_carried);
+            model.engine_side = false;
+            REQUIRE(model.drains == 0); // reserved by the budget: no drain on E either
+            REQUIRE(model.ledger.InFlight() < S::MaxPackets);
+        };
+        const auto flush_as_packet = [&] { // FlushPendingCarriedAsPacket
+            if (pending.Empty()) {
+                return;
+            }
+            CarriedPacket packet;
+            V::CarriedQueue<> taken;
+            pending.TakeAll(taken);
+            for (std::size_t i = 0; i < taken.Size(); ++i) {
+                packet.carried.push_back(taken.At(i));
+            }
+            ++alone;
+            queue.push_back(std::move(packet));
+        };
+        const auto pressure = [&model](bool with_regions) { return model.Pressure(with_regions); };
+        for (int step = 0; step < 3000; ++step) {
+            // R finishes what it was given on its own; E flushes what it carries when it goes idle (BC1-TRAP-1).
+            if (!queue.empty() && pick(4) == 0) {
+                play();
+            }
+            if (!pending.Empty() && pick(10) == 0) {
+                if (queue.empty()) {
+                    drain_on_engine();
+                    budget.MarkCaughtUp();
+                } else {
+                    flush_as_packet();
+                }
+            }
+            const bool unplayed = V::HasUnplayedWork(queue.empty(), pending.Empty());
+            // BC1-B3 with R and E's list idle: foreign mutations count.
+            if (!unplayed && model.ForeignHasRoom() && pick(3) == 0) {
+                const std::size_t saved_drains = model.drains;
+                switch (pick(4)) {
+                case 0:
+                    model.ForeignSeal();
+                    break;
+                case 1:
+                    model.ForeignReport(0x8000 + std::uint64_t{pick(24)} * 4, pick(2) != 0 ? 8 : 4);
+                    break;
+                case 2:
+                    model.ForeignReset();
+                    break;
+                default:
+                    model.ForeignBegin();
+                    break;
+                }
+                model.drains = saved_drains;
+                ++foreign_moves;
+            }
+            if (!unplayed) {
+                const V::SamplesPressure& room = budget.Room();
+                if (!(budget.NeedsRefresh() || room.unbudgeted_mutations != model.unbudgeted)) {
+                    REQUIRE(room.packets <= S::MaxPackets - model.ledger.InFlight());
+                    REQUIRE(room.slices <= S::MaxSlices - model.ledger.Slices());
+                    REQUIRE(room.reports <= S::MaxReports - model.ledger.TailReports());
+                    REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
+                }
+            }
+            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(4));
+            const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
+            const std::size_t width = pick(2) != 0 ? 8 : 4;
+            const bool caught_up = !V::HasUnplayedWork(queue.empty(), pending.Empty());
+            bool ok = false;
+            switch (op) {
+            case Op::Draw:
+                ok = budget.TryReserveDraw(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Clear:
+                ok = budget.TryReserveClear(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Report:
+                ok = budget.TryReserveQuery(address, width, caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Reset:
+                ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
+                break;
+            }
+            if (!ok) {
+                // Refused: E catches R up (R plays everything), runs what it carries, and the GPU sometimes finishes what
+                // was sealed; the next reservation re-reads the counter (MarkCaughtUp).
+                ++refusals;
+                play();
+                drain_on_engine();
+                if (pick(3) == 0 || budget.Room().packets <= V::SamplesPostBudget::Margin + 1) {
+                    model.RetireAll();
+                }
+                budget.MarkCaughtUp();
+                continue;
+            }
+            if (op == Op::Report || op == Op::Reset) {
+                if (pending.Full()) {
+                    flush_as_packet(); // eight wait: they leave as a packet of their own
+                }
+                REQUIRE(pending.TryPush(op == Op::Report ? QueryOp(address, width == 8 ? 1u : 0u) : ResetOp()));
+            } else {
+                CarriedPacket packet;
+                carried_in_packets += pending.Size();
+                V::CarriedQueue<> taken;
+                pending.TakeAll(taken);
+                for (std::size_t i = 0; i < taken.Size(); ++i) {
+                    packet.carried.push_back(taken.At(i));
+                }
+                packet.has_own = true;
+                packet.own = op;
+                queue.push_back(std::move(packet));
+            }
+        }
+        play();
+        drain_on_engine();
+    }
+    CHECK(carried_in_packets > 5000); // operations did ride in draws and clears
+    CHECK(drained_on_e > 1000);       // and were run on E by a drain
+    CHECK(alone > 20);                // a full list left as a packet of its own
+    CHECK(foreign_moves > 200);
+    CHECK(refusals > 100);
 }
 
 TEST_CASE("samples budget L4-1: with room and no crossing the whole sequence passes; a crossing, unknown regions or an "
