@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI delta `BC2-B2/B3/B5` no revisor (32.76)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI `bloqueado` (`BC2-B2/B5`, 32.77)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -533,3 +533,31 @@ simulado, 2 cenários (controle com 1 cópia, falha antes de gravar com 0). **N�
      - Em **`E` (na saída de `CatchUpRender` após `WaitPlayedSlept` — o que cobre `DrawIndirect` via `LendDraw → CatchUpRender` e toda entrada legada — e no topo de `TryPost*`):** se `wfi_sync_miss_halt.load(acquire)` for `true`, lança exceção/interrupção terminal explícita (`std::runtime_error("[RenderThread] PD2-WFI sync target miss: halted before consumer")`) antes de devolver controle a qualquer consumidor (`DrawIndirect`, `LendDraw`, `TryPostDraw`, etc.).
    - **Teste obrigatório:** injetar miss com `DrawIndirect` emprestado (`LendDraw → CatchUpRender`) **e** com cópia de junção da faixa afetada em `cont.commands` de pacote já enfileirado: verificar que o snapshot fica pinado (`sync_missed_pin`), `R` grava **0** comandos (nem `cont.commands` nem o draw), e `CatchUpRender` dispara a interrupção terminal explícita antes de o `DrawIndirect` executar.
 
+### 32.77 Parecer do delta de PD2-WFI (32.76) sobre `6d25a7c` (revisor, 2026-11-21)
+
+**Veredito** — PD2-WFI bloqueado. [B] abertos — `BC2-B2` e `BC2-B5`. `BC2-B3` fechado. RT-M1 segue aprovado.
+
+- **[B] `BC2-B2` segue aberto pelo alcance da restauração.** `MarkRegionAsCpuModified` marca todas as páginas do
+  intervalo (`memory_tracker_base.h:93–98`), inclusive as que já estavam limpas. Contraexemplo por leitura: um
+  WFI anterior gravou A no buffer Vulkan. A publicação de A na memória do jogo ainda depende da cerca, e o report
+  já saiu de `pending_sync` (`vk_query_cache.cpp:393–417,424–435`). Uma segunda preparação para B na mesma página
+  falha e marca a página inteira. O legado pode subir os bytes antigos de A junto com os de B. A cópia de query usa
+  `ObtainCPUBuffer(..., DoNothing)` e grava direto (`vk_query_cache.cpp:1680–1690,1727–1731`), portanto A pode estar
+  fora de `gpu_modified_ranges`, a proteção do upload (`buffer_cache.h:3148–3155`). Fecha restaurando apenas a
+  sujeira realmente consumida e ainda sem cópia, com teste de A já sincronizado na GPU e B pendente, ou encerrando
+  explicitamente o caminho na falha inesperada antes de retomar o stream.
+- **`BC2-B3` fechado no desenho.** A entrada fica viva mesmo com zero refs enquanto o tick for pendente. A
+  consulta e a transferência no apagamento compartilham a trava com a atualização do tick em R. A condição tem
+  como fonte a presença da entrada até a coleta. `pending_delete_packet` também impede a coleta até a gravação
+  da junção, quando o tick máximo é atualizado. Conferir no diff o caso em que N já gravou e a GPU ainda o executa
+  quando E prepara N+1 (`buffer_cache.h:2968–2988,3535–3546`, `vk_scheduler.h:249–257`).
+- **[B] `BC2-B5` segue aberto pela Frente.** O teste no topo de `PlayPosted` fecha o replay de R e a checagem
+  após o catch-up de E fecha o empréstimo de `DrawIndirect`. A Frente, porém, pode sair de `GpuSplit::Drain`
+  após `WaitForRenderAtDrain` e ler o semáforo diretamente (`gpu_split.cpp:332–351`, `puller.cpp:540–549`).
+  A espera observa pacotes retirados, inclusive os que `PlayPosted` descartou. Essa leitura pode acontecer
+  enquanto E está ociosa, sem passar por `CatchUpRender` nem `TryPost*`. Fecha quando a falha terminal também
+  impede que esse dreno autorize o consumo, ou quando a execução é interrompida na origem do miss.
+  Injetar o miss com E ociosa e a Frente esperando pelo dreno, além dos casos de R e `DrawIndirect`.
+
+**Rodou** — leitura de 32.76 e das rotas citadas. **Não rodou** — harnesses, mutantes e `msvc-check` por ser
+revisão de desenho. Jogo e A/B dependem do Windows.
