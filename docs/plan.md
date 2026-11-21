@@ -22,7 +22,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`):** `LW-2b` aprovado (`32.90`); delta `32.92` (`BC3-B1`..`B4`) na caixa do revisor (`inbox/reviewer.md`).
+- **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`):** `LW-2b` aprovado (`32.90`); delta `32.92` bloqueado em `32.93` (BC3-B5 trava das subidas de geração, BC3-B6 obrigações de 4.1 do `keep`).
 
 ## 3. Esperando
 

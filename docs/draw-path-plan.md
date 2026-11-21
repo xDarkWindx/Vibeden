@@ -661,3 +661,43 @@ Fecha os quatro `[B]` de `32.90` e incorpora os `[D]` de `32.90`/`32.91` (`LW-2b
      - **`LW-2b`:** medir `Finish()/s`, `copy_wait_ticks`, `FallbackStale(Cpu)`, `FallbackIncomplete`, `Upload`, `copy_skipped_unordered`, `copy_fallbacks_tick` e cortes cujo único motivo de queda era `Cpu`. **Pare se:** `(Finish + copy_wait_ticks)` cair `< 0,5 ms/quadro` ou `gpu_list_reads=verify` acusar `> 0` divergências.
      - **`FM-1`:** medir `drain end to next publish`, `back not busy` e perfil sem stats. **Pare se:** o perfil pós-`FM-1` ainda mostrar `operator new` sob `FrontRunMacro`.
      - **Metas revistas (`BC3-D3`):** meta conjunta sem corte de `split.Drain()` e sem `C3-E4` revista para **−3,0 a −5,5 ms/quadro** (medida no Windows); acquires `OpAcquireEqual` (686 + 1.052/s) ficam como item aberto sem dono seguro em `backlog.md`.
+
+### 32.93 Parecer do delta do Bloco Crítico 3 (32.92) sobre `8ca18eb` (revisor, 2026-11-21)
+
+**Veredito:** bloqueado. [B] abertos: BC3-B5 e BC3-B6, os dois nascidos no delta. BC3-B1, BC3-B2 e BC3-B4 estão
+fechados. BC3-B3 fecha na parte da declaração e da cobertura nomeada, mas a forma das duas subidas novas abre o
+BC3-B5. Os [D] de 32.90 e 32.91 foram incorporados.
+
+- **BC3-B1, fechado.** O overload `const F&&` deletado pega o rvalue. O lambda nomeado nos quatro sítios cobre a vida da
+  view durante `Execute`/`ExecuteDecoded`, que são síncronos.
+- **BC3-B2, fechado.** Todo uso listado (`maxwell_3d.cpp:1417–1425,1519–1567`) lê de `params`. O chamador por palavra
+  (`:1159–1161`) passa `std::span{fs.parameters}`, e a troca de assinatura obriga isso na compilação.
+- **BC3-B4, fechado.** O bypass vem antes das consultas ao rastreador, a arena de `BC-U1` não é instanciada, o verify usa
+  hash em RAM, as recusas são contadas por causa e há um "Pare se" para cada item.
+- **[B] BC3-B5 (subidas de geração fora do buffer cache, sem trava):** `dirty_gen` e `top_tier` são estado do buffer
+  cache sem atomicidade de leitura e escrita (`word_manager.h:445–447`, `memory_tracker_base.h:162–181`). Eles só são
+  coerentes sob `buffer_cache.mutex`. O `remap_const` de `maxwell_dma.cpp:107` roda em E sem trava nenhuma. O download
+  de `texture_cache.h:1355` roda em `PopAsyncFlushes`, na thread de fences, com as duas travas
+  (`fence_manager.h:327–332`), mas o cache de texturas não alcança o rastreador do buffer cache. "Chamar
+  `MemoryTracker::RaiseDirtyGenerationRange`" nesses dois sítios vira corrida de dados (`AGENTS.md` 5.2) ou acoplamento
+  novo entre os caches. Fecha quando: o desenho diz por qual entrada cada sítio sobe a geração. Por exemplo, um
+  `BufferCache::NoteGuestWrite(addr, size)` que exige a trava, chamado em `maxwell_dma` por um método do rasterizador que
+  toma `buffer_cache.mutex` com `CacheLockMark` (`PD2-E4-B2`), e no download do cache de texturas por um gancho chamado
+  dentro do `PopAsyncFlushes` do `fence_manager`, onde a trava já está tomada. Fecha também quando o desenho diz que
+  thread chama cada um e tem um teste sob TSan no `frame-stats-harness`.
+- **[B] BC3-B6 (obrigações de 4.1 da mitigação `keep`, `planner.md` 5):** a linha do log com o valor efetivo falta.
+  Hoje o construtor imprime `verify` para `Verify` e `on` para qualquer outro modo diferente de `Off`
+  (`buffer_cache.h:79–96`), então `keep` sairia no log como `on` (`AGENTS.md` 5.6). Faltam também, escritos na
+  declaração, o que fica relaxado e para quem e a evidência de que cabe. Por exemplo: "bytes de UBO podem ficar velhos
+  se um escritor não inventariado tocar a página; o exato (`off`) custa os ~2 ms/f medidos em `stage buffers`" (32.35).
+  Fecha quando: a linha do log nomeia `keep` e `keep-verify`, diz que é relaxado e aponta para 32.92, e a declaração em
+  32.92 traz esses dois itens.
+- **[D] BC3-D15 (`FM-1`):** `template <class F> MemoryReadView(F&)` também vence o construtor de cópia quando a origem é
+  uma view lvalue não-const, porque `F` é deduzido como `MemoryReadView`. A view passa a apontar para outra view local.
+  Hoje ainda funciona, porque o uso é síncrono, mas é um nível de indireção a mais e fica frágil. Alternativa: restringir
+  com `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)`.
+- **[D] BC3-D16 (`BC3-D11`):** marcar os destinos do WFI como `GpuModified` em E é uma obrigação do código do Bloco 2,
+  não do Bloco 3. Eu confiro na revisão do diff do Bloco 2 (32.88). Se o código só marcar em R, o `keep` não entra no
+  Combo até que isso seja corrigido.
+
+**Rodou:** só leitura (32.92 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
