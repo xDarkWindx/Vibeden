@@ -4,17 +4,16 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **Bloco Crítico 1** (`32.65`–`32.68`) segue com o codador (`inbox/coder.md`; relato reservado em `32.69`).
-- Parecer `32.71` (`434431e`) bloqueou o Bloco Crítico 2 por 5 `[B]` (`BC2-B1`..`BC2-B5`) + 1 `[D]` (`BC2-D1`). Todos foram aceitos e fechados no delta **`docs/draw-path-plan.md` 32.72** (`32.70` arquivada no registro) enviado ao revisor (`inbox/reviewer.md`):
-  - `BC2-B1` (`RT-M1`): classificação em 2 etapas (`index_conversion` só pós-lookup de pipeline para não-Mesh).
-  - `BC2-B2` (`PD2-WFI`): `BeginPostedPacket()` antes de preparar, `DetachDrawCommands` explícito, `played.Done()` só após replay + cópias + barreira.
-  - `BC2-B3` (`PD2-WFI`): `wfi_targets.clear()` no topo de `BufferOperations` + `WfiTargetRetention` via `RetainCommandBuffer` (`buffer_cache.h:3538`) retendo buffers até `scheduler.IsFree(gpu_tick)`.
-  - `BC2-B4` (`PD2-WFI`): `NotifyWFISamplesOnly()` em `R` (nunca toca `TFB`/`Payload`/`Primitives`) + recusa em `E` se `transform_feedback_enabled != 0 || tfb_active_since_wfi`.
-  - `BC2-B5` + `BC2-D1`: funil único `NoteSamplesSyncRange(addr, width)` (4/8 B inclusive cruzando borda de 4 KiB) + checagem antes de `IsHostSynced` (zero perda silenciosa).
-- Próximo passo: receber parecer do revisor sobre `32.72` e a entrega do codador sobre o Bloco Crítico 1 (`32.69`).
+- Parecer `32.73` (`416872f`) **aprovou `RT-M1`** (`BC2-B1`, `BC2-B4` e `BC2-D1` fechados) e manteve 3 `[B]` em `PD2-WFI` (`BC2-B2`, `BC2-B3`, `BC2-B5`).
+- Delta final de `PD2-WFI` publicado em **`docs/draw-path-plan.md` 32.74** e enviado ao revisor (`inbox/reviewer.md`):
+  - `BC2-B2`: `SCOPE_EXIT` dentro de `DrawCommandsScope` sempre dá `DetachDrawCommands`; em exceção, posta `slot.wfi_prepared = false` para `R` repetir `cont.commands` em ordem única, sem esperar `R` sob a trava, e `E` cai no WFI legado destravado.
+  - `BC2-B3`: `WfiTargetRetention` com `{ active_wfi_refs, pending_delete_packet, max_gpu_tick, deleted_buffer }` retém o buffer até o tick de todos os WFIs **e** do pacote `N+1` que fez a junção concluírem na GPU.
+  - `BC2-B5`: `wfi_sync_pages_uncertain` recusa antes de postar; em miss inesperado, `sync_missed_pin` bloqueia `Ledger::Retire` de reciclar o snapshot e `wfi_sync_miss_halt` interrompe consumidores enfileirados em `R` até `E` rodar `NotifyWFI` legado com o snapshot intacto.
+- Próximo passo: receber parecer do revisor sobre `32.74` e a entrega do codador sobre o Bloco Crítico 1 (`32.69`).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.65–32.72, `inbox/coder.md` e `inbox/reviewer.md`.
+- `draw-path-plan.md` 32.65–32.74, `inbox/coder.md` e `inbox/reviewer.md`.
 - `critical-path-study.md` 4, 6 e 7.
 
 ## 3. Aguardando validação
@@ -22,7 +21,7 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 4. Passagens em aberto
 - Para codador: **Bloco Crítico 1 (4 commits)** · `inbox/coder.md`.
-- Para revisor: **Delta de `BC2-B1`..`BC2-B5` + `BC2-D1` (Bloco Crítico 2, `draw-path-plan.md` 32.72)** · `inbox/reviewer.md`.
+- Para revisor: **Delta final de `PD2-WFI` (`BC2-B2`, `BC2-B3`, `BC2-B5`, `draw-path-plan.md` 32.74)** · `inbox/reviewer.md`.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).

@@ -1,11 +1,10 @@
 # Pedido em aberto ao revisor
 
-Delta único fechando **`BC2-B1`..`BC2-B5`** e aceitando **`BC2-D1`** do **Bloco Crítico 2 (`RT-M1`, `PD2-WFI`)** em `docs/draw-path-plan.md` 32.72 (sobre `434431e`, substitui `32.70` no registro):
-- `BC2-B1` (`RT-M1`): classificação em 2 etapas (`facts.index_conversion = false` antes do lookup de pipeline; `facts.index_conversion = !mesh && raw_index_conversion` após `CurrentGraphicsPipeline()`), `LaunchOf`/`CheckDraw`, `ClassifyTwoStage` + mutante.
-- `BC2-B2` (`PD2-WFI`): `BeginPostedPacket()` antes de `BeginPrepare()`/`DrawCommandsScope`; `DetachDrawCommands(slot.cont.commands)` explícito com descarte seguro; `played.Done()` só após `PlayCarried` + `ReplayDetached` + `NotifyWFISamplesOnly` + barreira WFI.
-- `BC2-B3` (`PD2-WFI`): `slot.wfi_targets.clear()` no topo de `BufferOperations`; `WfiTargetRetention` via `RetainCommandBuffer` (`buffer_cache.h:3538`) retendo buffers apagados/juntados até `scheduler.IsFree(gpu_tick)` (não por contagem de quadros), com `CopyBuffer` do pacote `N+1` repetindo após `SyncValues` do pacote `N`.
-- `BC2-B4` (`PD2-WFI`): `NotifyWFISamplesOnly()` em `R` (nunca entra em `TFB`/`Payload`/`Primitives`); `TryPostWaitForIdle` recusa se `transform_feedback_enabled != 0 || tfb_active_since_wfi`.
-- `BC2-B5` + `BC2-D1` (`PD2-WFI`): funil único `NoteSamplesSyncRange(addr, width)` (cobre `TryPostQuery`, `Query`, `QueryAtDevice`, `DrainCarriedOnEngine` e 4/8 B cruzando borda de 4 KiB); miss verificado **antes** de marcar `IsHostSynced` (sem perda silenciosa do valor); `SealCause::Sync` restrito ao `Presync` do WFI postado e diferencial de 40 seeds com carry + WFIs consecutivos.
+Delta final fechando **`BC2-B2`, `BC2-B3` e `BC2-B5`** de `PD2-WFI` em `docs/draw-path-plan.md` 32.74 (sobre `416872f`; `RT-M1`, `BC2-B1`, `BC2-B4` e `BC2-D1` já fechados em `32.73`):
+- `BC2-B2`: ponto sem retorno ao abrir `DrawCommandsScope`; `SCOPE_EXIT` dentro do escopo chama `DetachDrawCommands` (nunca `EndDrawCommands` em `E`); em exceção, `slot.wfi_prepared = false` ainda é postado para `R` repetir `slot.cont.commands` em ordem única sem esperar `R` sob a trava, seguido de `CatchUpRender` + legado em `E`.
+- `BC2-B3`: `WfiTargetRetention` com `{ active_wfi_refs, pending_delete_packet, max_gpu_tick, deleted_buffer }` — atualiza `max_gpu_tick` após `SyncValues` de cada WFI **e** após `ReplayDetached` do pacote `M` (`N+1`) que apagou/juntou o buffer; só destrói quando `active_wfi_refs == 0 && pending_delete_packet == 0 && scheduler.IsFree(max_gpu_tick)`.
+- `BC2-B5`: `wfi_sync_pages_uncertain` recusa antes de postar; em miss inesperado em `R`, não marca `IsHostSynced`, pinagem `sync_missed_pin` bloqueia `Ledger::Retire` de reciclar o snapshot, `wfi_sync_miss_halt` interrompe consumidores já enfileirados em `R` (só repete `cont.commands`) e força `E` a drenar e rodar `NotifyWFI` legado com o snapshot intacto.
+
 
 
 
