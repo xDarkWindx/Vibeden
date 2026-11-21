@@ -582,6 +582,27 @@ escrita da CPU (`NAMES`, :18). `AUD-B1-B1` procede.
 - **`L4-D13`:** nome do balde `post entry` em `DRAW_NAMES` no mesmo commit, mais
   `static_assert(std::ranges::none_of(DRAW_NAMES, [](const char* n) { return n == nullptr; }))`.
 
+### 32.55 Relato: `AUD-B1` e `AUD-D1`..`D7` (codador, 2026-11-21; `f7bf60af..9ccd881e`)
+
+```text
+Item: AUD-B1, AUD-D1..D7 (32.52, 32.53, 32.57). Commits: `138fc340` (AUD-B1), `9ccd881e` (AUD-D, mecânico). Relato: `draw-path-plan.md` 32.55.
+Harnesses: frame-stats-harness: 449 casos / 661634 asserções, O2 + TSan + ASan/UBSan; back-stats-harness: 37 casos.
+Mutações: geometry-binding-memo 16 de 16 (com `aud-b1-always-false`, `-ignores-has-buffer`, `-ignores-accurate`); uniform-stream-reuse 20 de 20; controle 0 de N.
+msvc-check: 9 arquivos, 9 checados, 0 achados (sobre `origin/dev`).
+Não compilou na nuvem: buffer_cache.h (templates), vk_buffer_cache.h, back_thread_stats.cpp fora do harness.
+Só o Windows confirma: a espera do acerto com fences `Accurate`; o contador `skipped inside a posted packet or a draw scope` em 0.
+Custo esperado: nenhum no padrão (fences não `Accurate`); um teste de bool por acerto do memo de binding.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- `AUD-B1`: predicado puro `GeometryBindingMemo::NeedsWriteSync` (32.57 saída a). **Resíduo declarado:** a chamada em `buffer_cache.h` não tem teste que derrube sua remoção; prova-a o `msvc-check` e a leitura do diff.
+- `AUD-D1`: a guarda usa `runtime.CommandsOpen()` (novo acessor do `command_stager`) ou `RenderPages::playing_packet != 0`; conta em `gpu_lists.copy_skipped_unordered`, impresso na linha das listas ("must be 0"). A frase da premissa está no comentário de `RecordListedPageCopies`.
+- `AUD-D3`: `complete` é `bytes cobertos == PageSize`.
+- `AUD-D4`: `Clear()` saiu de `UpdateMemo`, `SyncMemo` e `UniformStreamReuse::Table`; os testes que o usavam passam a mostrar que a chave se autovalida. O mutante `valid-ignored` do BC-U1 virou equivalente (declarado no script).
+- `AUD-D7`: `assert` (`<cassert>`; o header é puro, sem `common/assert.h`); o caso que afirmava o descarte silencioso fora da faixa foi trocado, e o mutante `storage-store-no-bound` saiu.
+- Surpresa: uma rodada O2 do `frame-stats-harness` falhou um caso uma vez e passou nas seguintes (não reproduzi; o candidato é o caso de sono de `render_thread.cpp`, que mede tempo real).
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
