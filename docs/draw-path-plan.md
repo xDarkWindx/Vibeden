@@ -5,7 +5,8 @@ custos fixos por draw. A ordem entre este e os outros itens está em `plan.md`; 
 `speed-round.md` V10.1 a V10.6. Estado: **rascunho para o usuário e para o revisor**; nada daqui foi ao codador além
 da medida (DP0). Revisão arquitetural de 2026-11-14: separação de responsabilidades, Regra da Dependência e camadas
 concêntricas (3.1 a 3.3). São requisitos propostos para o desenho fechado; não há ganho nem integração demonstrados.
-As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenho) e 12 (DT), estão em `history/draw-path-plan-record.md`.
+As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenho), 12 (DT) e 29 (desenho inicial de PD-2),
+estão em `history/draw-path-plan-record.md`.
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
@@ -25,7 +26,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); Bloco Crítico 2 (`RT-M1`, `PD2-WFI`) `em desenho` (32.70, no revisor)** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 e PD2-WFI `bloqueado` (32.71)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -160,41 +161,6 @@ Medida só de estatística, `entregue`: a linha `GPU waits off the back thread b
 depois de `Back thread waits`) separa as esperas de `Wait(tick)` fora da trás por origem (fence, apresentação, runtime
 do cache de buffers, outras) e as threads do jogo em `WaitForSyncOperation` por núcleo. A especificação e o relato do
 codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatísticas, no rótulo 7.4.
-
-## 29. PD-2 pela fronteira do Fritchii v6: uma thread de render alimentada por draw (planejador, 2026-11-18; desenho por etapas; classe contrato)
-
-**Evidência.** Mesma máquina, sacada: Fritchii `v6.0` 50 FPS com três threads de GPU sobrepostas (frente 18,8 ms, trás
-19,3, render 19,3 por quadro); nós 22 a 24 com duas que se revezam (`performance-roadmap.md` 1). Levantamento por
-subagente no `xFritchx` `fritchii-v6` (`c36d853`), lido e não rodado; relato em `.git/fritchii-v6-survey.md`, não
-versionado. As estimativas de ganho abaixo saem do perfil do v5.8.4 (26.3) e são **hipótese**.
-
-**O que o v6 fez (`one_follower.*`, `vk_one_follower_draw.*`, `vk_mem_stage.*`).** Um estágio novo, `GPURender`, entre a
-trás e o worker do Vulkan (que não mudou). **Um pacote por draw** num anel de um produtor e um consumidor; **a trás
-corre à frente sem junta por draw**. A trás fica com `FlushCaching`, a busca do pipeline, o lado dos buffers (binds,
-uploads e cópias gravados **por valor** num segundo anel) e as palavras de handle de textura. A de render roda o lado
-das texturas, o `Configure` (descritores), alvos de render, estado dinâmico, queries e todo `scheduler.Record`, sobre
-uma cópia própria dos registradores, conferida contra a engine real. Quando a trás precisa de algo que é da de
-render (leitura de volta, invalidação de textura, fence), ela "empresta": estaciona, a de render alcança e roda o
-código da trás. Geral, sem teste de título. **Por que PD-1b deu ~1 ms (26.2):** juntava a cada draw.
-
-**Etapas, cada uma desligável e com portão.**
-
-| Etapa | O que entra | Portão |
-| --- | --- | --- |
-| E1 | lado dos buffers **por valor**, ainda na mesma thread: os `scheduler.Record` do `vk_buffer_cache.cpp` viram comandos num pacote, reproduzidos em ordem logo depois | neutro: imagem igual e quadro dentro de ±1 ms; conferência do pacote contra o caminho direto |
-| E2 | a thread de render, com **todo** draw emprestado | mede o preço do salto; nenhum ganho esperado |
-| E3 | cópia de registradores da de render, deltas por pacote, conferências que têm de dar 0 | 0 diferenças nos quatro jogos |
-| E4 | draws indexados e de arrays deixam de ser emprestados; a trás corre à frente | ganho: 8 a 11 ms da trás (hipótese); se < 3 ms, parar e ler os contadores de empréstimo |
-| E5 | clear, query, fence, `wait_for_idle` e dispatch como operações postadas | 2 a 5 ms (hipótese) |
-
-**Contratos.** Produtor único do scheduler (a de render, a partir de E2); dono dos caches: buffers na trás, texturas,
-pipelines e queries na de render; W1 por gerenciador, com as invalidações de textura emprestadas até existir carimbo
-de página; vida dos buffers presa ao tick do pacote que os usou, não só aos 8 quadros; a frente continua sem
-consultar cache. `draw_sides=split` (24.3) já separa os dois lados e é a base; `parallel` (26) sai quando E4 entrar.
-
-**Não se porta:** o remendo "sombras em degraus" (código do jogo, por título). **À parte, exatos e pequenos, depois de
-E1:** download da corrida inteira escrita pela GPU numa leitura do jogo (`EXP112`), leitura do relógio sem sair do
-código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 
 ## 32. PD-2 E5: contagem de `CatchUpRender` e operações fora de draw postadas — desenho fechado (planejador, 2026-11-19; sobre `71204fc`)
 
@@ -431,4 +397,47 @@ ledger sem elas. O teste com mutações estrangeiras injetadas e o mutante que r
      - Grava `RequestOutsideRenderPassOperationContext()` + barreira WFI (`SetEvent`/`WaitEvents` ou `PipelineBarrier`), chama `played.Done()` e `MaybeSubmitAfterPlay(slot.number)`. Não chama `SignalOrdering()` (já feito em `E`).
 - **Testes e mutantes (`render_view.cpp`):** `CoalesceSyncPages` (contíguo, sobreposto, separado, fora de ordem), `TryReserveWfi` (recusa sem pacote livre; desconta 1 pacote quando `tail_has_report`; aceita sem descontar quando `!tail_has_report`; diferencial de 40 seeds com `WFI` intercalado), `SealOnRenderIsDefect` com `SealCause::Sync`, busca em `PreResolvedSyncTargets` (acerto, sub-faixa contida, miss contado).
 - **Só o Windows confirma:** `wait for idle` em `E waited for R` caindo de `31,6 ms/s` → ~`0`, `parked for lent body` (Mesh) caindo de `30,2 ms/s` → ~`0`, `wfi_sync_target_misses == 0`, imagem limpa no Ocarina (sem flash escuro) e ganho líquido de FPS no Combo.
+
+### 32.71 Parecer do desenho do Bloco Crítico 2 (32.70) sobre `08483bd` (revisor, 2026-11-21)
+
+**Veredito** — `RT-M1` e `PD2-WFI` bloqueados. [B] abertos — `BC2-B1` a `BC2-B5`.
+
+- **[B] `BC2-B1` (`RT-M1`)** — a primeira chamada a `Classify` em `TryPostDraw` (`vk_rasterizer.cpp:1614–1623`)
+  recusa quads e índices de 8 bits antes de descobrir se o pipeline é Mesh (`:1640–1643`). O teste isolado de
+  `Classify` pode passar com esse desvio ainda ativo. Fecha com a classificação em duas etapas cobrindo arrays com
+  quads e índices de 8 bits em Mesh, o empréstimo correspondente para vértices e os limites de Task/Mesh. O teste
+  deve falhar se a recusa antecipada voltar e conferir o número de grupos original, sem conversão.
+- **[B] `BC2-B2` (`PD2-WFI`)** — falta destacar os comandos para o slot. O destrutor de `DrawCommandsScope`
+  chama `EndDrawCommands` (`vk_buffer_cache.cpp:465–488`), e `PlayOutsideDraw` hoje chama `Played::Done()` antes do
+  switch (`vk_rasterizer.cpp:1836–1857`). Fecha com slot livre e canal válido antes de preparar, `Detach` explícito,
+  descarte seguro na recusa e `Done()` só após replay, cópias e barreira do WFI. Testar slot reciclado e upload
+  necessário no WFI, com mutante sem `Detach` e mutante que publica o teto antes da gravação.
+- **[B] `BC2-B3` (`PD2-WFI`)** — `ObtainCPUBuffer` entrega a alocação corrente (`buffer_cache.h:472–501`). Uma
+  resolução posterior do mesmo WFI pode juntar outra faixa, copiar o buffer antigo e trocar o dono antes de
+  `SyncValues`. `BufferOperations` repete a resolução quando há remoção (`buffer_cache_base.h:485–489`), e
+  `SyncValues` legado limpa a lista a cada tentativa (`vk_query_cache.cpp:1682–1690`). Fecha publicando só os
+  destinos da tentativa estável, preservando ordem e offsets numa junção posterior e garantindo retenção até a
+  conclusão Vulkan do uso. `SubmitGate` e `RenderCap` guardam o tick, e a fila de destruição avança por quadro.
+  Testar junção na preparação, junção no pacote seguinte e conclusão atrasada.
+- **[B] `BC2-B4` (`PD2-WFI`)** — `NotifyWFI` percorre todos os streamers (`query_cache.h:443–454`). Com só
+  samples pendentes, `TFBCounterStreamer::SyncWrites` ainda chama `CloseCounter` e limpa `pending_sync`
+  (`vk_query_cache.cpp:758–799`). O próximo WFI pode consultar esse vetor em E enquanto R roda o anterior.
+  `CloseCounter` lê `transform_feedback_enabled` da view, também ao fechar o render pass (`vk_scheduler.cpp:585–596`).
+  Fecha com protocolo sem acesso concorrente ao vetor e estado TFB do ponto certo do stream, inclusive quando
+  E muda o registrador entre o último draw e o WFI. Testar dois WFIs com R atrasada e a transição de TFB.
+- **[B] `BC2-B5` (`PD2-WFI`)** — a trilha de páginas proposta cobre `Query` legado, mas a outra entrada
+  `QueryAtDevice` também chama `CounterReportAt` na recusa (`vk_rasterizer.cpp:2785–2792`). Os chamadores atuais
+  dessa entrada passam `Payload`. O contrato deve cobrir toda admissão de samples, inclusive carry drenado em E,
+  e a faixa inteira da cópia de 4 ou 8 B (`sample_segments.h:50`). Fecha com cobertura demonstrada antes de postar
+  ou caminho legado para a faixa incerta. O miss proposto pula a cópia depois de marcar o report `IsHostSynced`
+  (`vk_query_cache.cpp:404–415`). O contador sozinho deixa o consumidor ver o valor velho. Testar mistura de
+  report postado e legado, faixa na borda da página e miss injetado sem perda silenciosa do valor.
+- **[D] `BC2-D1` (`PD2-WFI`)** — a reserva de um pacote é conservadora se `tail_has_report` continua
+  superconjunto e a reancoragem de 32.67 usa `!HasUnplayedWork()`. No diferencial, cobrar o selo real após carry,
+  incluindo WFIs consecutivos junto ao limite, e restringir `SealCause::Sync` ao `Presync` do WFI postado.
+  Medir recusas de reserva e custo das páginas excedentes por report, além de `Park`, imagem, misses e FPS no
+  A/B do Combo contra a base com o Bloco 1. Os números de 32.70 são da rodada anterior ao Bloco 1.
+
+**Rodou** — leitura de 32.70, 32.65/32.67 e dos caminhos citados. **Não rodou** — harnesses, mutantes e
+`msvc-check` por ser revisão de desenho. Medida e imagem em jogo dependem do Windows.
 
