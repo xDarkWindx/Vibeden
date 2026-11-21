@@ -574,7 +574,7 @@ Parei por: fim da entrega.
 - `AUD-D7`: `assert` (`<cassert>`; o header é puro, sem `common/assert.h`); o caso que afirmava o descarte silencioso fora da faixa foi trocado, e o mutante `storage-store-no-bound` saiu.
 - Surpresa: uma rodada O2 do `frame-stats-harness` falhou um caso uma vez e passou nas seguintes (não reproduzi; o candidato é o caso de sono de `render_thread.cpp`, que mede tempo real).
 
-### 32.56 Relato: Lote 4, `L4-0` e `L4-1` (codador, 2026-11-21; `4cba9f81..` L4-0 `15f27518`, L4-1 a seguir)
+### 32.56 Relato: Lote 4, `L4-0` e `L4-1` (codador, 2026-11-21; `4cba9f81..648b357c`: L4-0 `15f27518`, L4-1 `648b357c`)
 
 ```text
 Item: L4-0, L4-1 (32.49 com os deltas 32.53 e 32.57, L4-D10..D13). Commits: 2 de código (L4-0, L4-1). Relato: `draw-path-plan.md` 32.56.
@@ -592,6 +592,7 @@ Parei por: fim da entrega.
 - `L4-1`: os `TryReserve*` recebem `caught_up` e a fonte; o `CatchUpRender` refresca sem regiões (L4-D12), e o primeiro report com o R em dia recarrega com elas. Regiões desconhecidas ou transbordo: todo report gasta pacote, como antes. A linha `Refresh` que zerava `region_count` sem regiões saiu (código morto: a pressão sem regiões já traz 0); mutante equivalente descartado.
 - Seles no R por causa (L4-D10): `CheckpointFor` nos 5 sítios (`Prepare` → `slices`, banco → `other`, `ResetTail` → `reset`, `PrepareReport` → `full` ou `cross`, `Presync` → `other`); log de até 8 nas causas que valem 0; alarme da linha `Render thread` se alguma delas passar de 0.
 - O teste diferencial roda o `Ledger` real com o lado do R como o streamer o usa, sem GPU (nada retira salvo quando o teste manda): 40 seeds × 3.000 operações, anel inicial com 2 a 6 vagas, tails de até 70 regiões; nenhum drain e `InFlight() < MaxPackets` após cada operação aceita; mais de 1.000 reports aceitos sem gastar pacote.
+- Falha de forma: o assunto de `648b357c` tem 153 caracteres (limite 150; `docs_check --commits` acusa); já publicado, não reescrito.
 - Surpresa: `ring_publish.cpp:181` (`idle_publishes > 0`, modo `back-idle`) falhou uma vez no build ASan e passou em duas repetições; depende do agendamento das threads, preexistente.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
