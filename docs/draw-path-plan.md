@@ -361,6 +361,35 @@ Parei por: fim da entrega.
 relato: 70 + 16 casos, 37 do `back-stats`, 448 do `frame-stats`), `msvc-check` (relato: 5 arquivos, 0 achados); MSVC
 e Vulkan; Windows.
 
+### 32.48 Leitura do perfil de CPU do combo (`a9bcbbd`, 30,7 s na sacada; `20261121-004216`) (revisor, no lugar do planejador, 2026-11-21)
+
+Combo `render_thread=on,pin,inline,stale`, sem stats. O E (`GPUBack`) usa 74,4% de um núcleo, o que bate com o `busy`
+de 78% dos stats. Ninguém chega a 100%: o front usa 51%, o R 58% e o E 74%. Cada 1% do E vale ~0,31 ms/quadro.
+
+| Thread | Esperando outra thread, girando (função própria) | Trabalho |
+| --- | --- | --- |
+| Front (`GPU`) | 23,8% em `GpuSplit::WaitForPosition` (o E: drenos, cortes de lista, acquires) | `FrontWrite` 12,8%, `DmaPusher` |
+| E (`GPUBack`) | 14,9% em `Channel::Park` (o R, nos alcances) + 11,9% em `BackLoopImpl` (o front; o laço gira até 8.192 voltas antes de dormir) | `TryPostDraw` 34% incl., compute 13% |
+| R (`GPURender`) | 40,4% em `Channel::Loop` (o E) | descritores, `VisitImageView`, tabelas |
+
+- **O quadro não é limitado pelo trabalho de uma thread, e sim pelas esperas entre elas.** No E: ~4,6 ms/quadro
+  girando à espera do R e ~3,7 ms à espera do front, contra ~23 ms de trabalho. É por isso que cada lote cortou
+  trabalho e o quadro não andou.
+- **`Park` por site (inclusivo no E):** `LendDraw` (mesh, 1.537/s) 4,7%; `WaitForIdle` (1.953/s) 3,4%;
+  `ResetCounter` 2,5%; pacote de query (`BeginPostedPacket`) 2,3%.
+- **`CatchUpRender` em dia não sai barato:** mesmo com o R em dia, ele roda `SyncViewEngine` +
+  `samples_budget.Refresh` (`vk_rasterizer.cpp:1320-1332`). No upload inline (~3.000/s, site `BlitCopy`) isso dá 3,9%
+  do E, dos quais 2,5% são `RenderViewState::Fill`. No total, `Fill` + `Pack` têm 4,4% de tempo próprio no E (~1,4 ms).
+- **Retirada (32.37, "sono não é busy"):** o `Park` gira antes de dormir. A linha `E park sleep by site` conta só o
+  sono e subestima a espera, enquanto o giro entra como `busy`. Os tetos de I2/S2 tirados do sono estavam baixos
+  demais como medida da espera, embora o I2 e o S2 continuem pequenos perto dos sites acima.
+
+**Ordem que proponho (cada item com teto medido aqui):** (1) `CatchUpRender` em dia sem `SyncViewEngine`/`Refresh`
+quando nada foi postado desde o último alcance (≤1,4 ms, exato, localizado); (2) `WaitForIdle` postado ao R em vez de
+alcançar (3,4%, como `ONEF_POST_IDLE` do Fritchii); (3) mesh postado (`RT-M1`, 4,7%); (4) reset e query sem alcance
+(~4,8%). Depois disso, as esperas do front (`WaitForPosition` 23,8% do front), pelos sites de dreno da linha `Front`.
+Antes de (2)–(4), corrigir o relógio dos spans no `TryPostDraw` (`findings.md`), para o Windows ver cada ganho.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
 - **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
