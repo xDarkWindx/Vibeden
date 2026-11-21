@@ -318,105 +318,6 @@ linha `E waited for R by site`.
 de outro agente antes do codador; até lá fica fora da caixa dele.
 
 
-### 32.50 Parecer do desenho do Lote 4 (`L4-0`, `L4-1`) sobre `81a5bcf` (revisor, 2026-11-21; 2ª leitura, substitui a 1ª)
-
-**Veredito:** bloqueado. [B] abertos: `L4-B1`, `L4-B2`, `L4-B3`. O núcleo de `L4-1` (limite superior por superconjunto)
-é sólido e **corrige um furo do contrato de `B3`/`B4'`** (ver `L4-D1`), mas o desenho reverte uma invariante fechada em
-32.7 sem dizer, e a prova que oferece não vê o que ele muda. `inbox/coder.md` fica travado até o delta.
-
-- **[B] L4-B1:** o mutante "tirar o `Refresh` quando em dia" não tem onde cair. A decisão (`CaughtUp()` →
-  `Refresh(SamplesPressure())` antes de cada `TryReserve*`) mora em `vk_rasterizer.cpp`, que nenhum harness compila
-  (`frame-stats-harness/run.sh` lista só `src/tests/video_core/*.cpp`), e o teste diferencial fala com o orçamento já
-  refrescado. Sem a linha, tudo passa igual — e é a parte nova (`AGENTS.md` 5.3). Fecha quando: a decisão vira chamada
-  do `SamplesPostBudget` (`RefreshIfCaughtUp(bool caught_up, Fn&& pressure)`, ou `TryReserve*` recebendo `caught_up` e
-  a fonte), o rasterizer só repassa `render_thread->CaughtUp()`, e um caso com o R em dia e o ledger mexido por fora
-  (um selo do E, `L4-D1`) falha com a chamada removida e com `caught_up` fixo em `false`.
-- **[B] L4-B2 (`L4-0`, afirmação que decide medida):** "Assim o `setup` dos draws postados mede só o setup" é falso. O
-  primeiro `Mark` depois da entrada de `TryPostDraw` (`vk_rasterizer.cpp:1551`) é o `Setup` de
-  `vk_graphics_pipeline.cpp:1420`, e entre os dois rodam a espera de vaga (`:1595-1600`), o
-  `CatchUpRender(DescriptorRoom)` (`:1635`), `CurrentGraphicsPipeline`, `CaptureHandles` e a trava do buffer cache.
-  Pior: essas duas esperas passam a ser contadas **duas vezes** — dentro do `setup` e na linha nova por sítio —, então
-  somar as linhas do relatório superestima o quadro, e é essa medida que ordena os itens (2)–(4) de 32.48. Fecha
-  quando: o desenho troca a afirmação pelo que a mudança faz (o tempo entre draws sai do `setup` e volta para
-  `other busy`), declara a dupla contagem como interferência (`AGENTS.md` 5.9) ou põe um `Mark` antes da metade do E,
-  e diz que `prepare draw` segue errado (`PrepareDraw` soma `last - prepare_start`, `:1073`; `TryPostDraw` não).
-- **[B] L4-B3 (`L4-1` reverte a invariante de `B4'` e a prova não vê):** 32.7 fechou `PD2-E5-B4'` com a invariante
-  "`room.slices` nunca chega a 0 em pacote postado, logo `PrepareCounter` nunca sela" e declarou o alarme
-  `samples drains in a posted packet` **0 por contrato para todos os pacotes postados**. `L4-1` passa a **permitir o
-  selo no R** em draw, clear e reset (`slices0 + steps ≥ MaxSlices` → cobra 1 pacote), sem dizer que substitui aquela
-  invariante nem o que o selo no R custa. E o alarme citado como prova está no `Drain` (`vk_query_cache.cpp:555-568`),
-  não no `Checkpoint` (`:458`): ele continua 0 com o R selando a cada 256 passos. Evidência do que o selo no R faz:
-  `Checkpoint` → `reducer->Run` → `queue.Acquire(scheduler, 3)` e `descriptor_allocator.Commit()` sobre o
-  **`ComputePassDescriptorQueue` e o `DescriptorPool` compartilhados** (`vk_compute_pass.cpp:486-522`;
-  `UpdateDescriptorQueue` tem um cursor só e o `Acquire` pode esperar o worker e realocar o payload) — a mesma classe
-  de objeto por que `PD2-E4-B1` empresta a conversão de índice — e `pending_sync`/`pending_flush` sem trava (`:504`).
-  Hoje só o cruzamento de regiões sela no R (`ReportsFull` e `Slices()==MaxSlices` são impossíveis pela margem), então
-  é raro; `L4-1` torna rotina. Fecha quando o desenho: (a) diz que substitui a invariante de 32.7 e por quê;
-  (b) acrescenta contador de selo dentro de pacote postado por causa (draw/clear/reset/report) no `Checkpoint`, como o
-  `playing_packet != 0` do `Drain`, e troca a prova "alarme 0" por ele (esperado > 0); (c) escreve que o selo no R usa
-  a fila de descritores de compute compartilhada e por que isso não corre com o E (todo caminho do E que usa essa fila
-  passa por `CatchUpRender` antes — conferido, mas não declarado), ou empresta o selo.
-
-**Premissas conferidas (verificado, `arquivo:linha`)**
-- **Todo selo real é cobrado, no máximo um por operação:** no R selam só `Prepare` (`sample_segments.h:420-427`,
-  `Slices()==MaxSlices`), `PrepareReport` (`:364-378`, `ReportsFull` ou `TailCrosses`), `ResetTail` (`:405-417`, com
-  256 passos) e o ramo de banco de `PrepareCounter` (`vk_query_cache.cpp:250-258`), que a folga de `bank_slots` já
-  impede. `slices0 + steps` e `reports0 + reports` só crescem e um selo real só os zera; o tail real é subconjunto do
-  superconjunto, então todo cruzamento real é visto. `steps` cobra 1 por draw/clear/reset mesmo quando `StartCounter`
-  volta sem abrir fatia: excesso, não falta. Largura entra na região (`ReportWidth`), então 4 B vs 8 B no mesmo
-  endereço cruza, como no `Ledger`.
-- **O anel não enche no R:** com `packets > Margin` em toda operação e cobrança ≥ selos reais, `InFlight()` fica
-  ≤ `MaxPackets - 1`, o que também sustenta 7.5-B7 (tail com report ⇒ vaga), hoje garantida por outro caminho (o
-  dreno do `WriteCounter`). Isso não está escrito no desenho: `L4-D2`.
-- **`Refresh` com `CaughtUp()` é leitura segura:** `played` sai com `seq_cst` depois do pacote
-  (`render_thread.h:548`, e o `MaybeSubmitAfterPlay` roda dentro dele), `Lend` é síncrono, e o que a thread de fence
-  toca do caminho é atômico (`references`, `bank_base.h:18`; `cpu_done`/`gpu_done`/`published`). `current_slot` e o
-  deque de pacotes são do produtor. **Não** é preciso trava nova.
-
-**[D]**
-- **L4-D1 (o motivo mais forte do `L4-1` está fora do desenho; resíduo teórico hoje):** o contrato de 32.7 já não se
-  sustenta sem o `Refresh` por operação. Um `PrepareCounter` do E (ou de um draw emprestado) sela **duas vezes** numa
-  só chamada (`vk_query_cache.cpp:242` no `Prepare` e `:254` no ramo de banco) depois do `Refresh` do alcance, e o
-  orçamento fica com `packets` **superestimado em 2**; com `packets == 2` na próxima operação postada, o
-  `PrepareCounter` do R acha o anel cheio e **drena** — o alarme dispara. Precisa do anel a 2 de `MaxPackets` (64), e
-  não houve caso em jogo: é deixa declarada (`AGENTS.md` 4), não bloqueia. Mas o desenho só cita a superestimação "em
-  1" do `NotifyWFI`; escreva as duas e diga que `L4-1` é também correção, não só velocidade (muda `L4-D9`).
-- **L4-D2 (invariante 7.5-B7):** escrever em 32.49 a prova acima e acrescentar ao teste a propriedade "depois de cada
-  operação aceita, `InFlight() < MaxPackets`" (equivale a `Presync` não lançar, `sample_segments.h:320-327`).
-- **L4-D3 (o teste diferencial pode ser vazio):** "se aceitou, o `Ledger` não precisou drenar" passa com um orçamento
-  que recusa tudo, e os mutantes só morrem se a sequência chegar a gastar o anel. Pedir: anel inicial com 2 a 6 vagas,
-  sequências longas, tails iniciais com 60+ regiões e outros em 256 passos ou 257 reports, e uma asserção de aceitação
-  mínima (com folga e sem cruzamento, a sequência inteira passa).
-- **L4-D4 (a porta `valid` some):** `valid=false` é o portão do começo e do bind de canal (`render_view.h:1030-1037`;
-  `Invalidate()` não tem chamador hoje). Com o `Refresh` dentro do `TryReserve*`, o primeiro post antes de qualquer
-  alcance passa a ser aceito (`Posted()==0` ⇒ `CaughtUp()`). Refrescar por ali só com `valid` já verdadeiro.
-- **L4-D5 (cópia das regiões e o teto que se contradiz):** o desenho diz "a cópia das regiões, até `MaxReports`" e
-  depois "com mais de 64 regiões, todo report gasta 1 pacote". São 257 vs 64: o fechamento tem de dizer um número (64,
-  pela segunda frase) e o que acontece acima dele, senão é lacuna de contrato para o codador. Com 64, são ~1 KiB por
-  `Refresh`, e o `Refresh` agora vem por operação: copiar `min(n, 64)` mais uma marca de transbordo. O `Ledger`
-  precisa de acessor das regiões do tail (hoje só `TailReports()`).
-- **L4-D6 (`Pressure()` não retira):** `InFlight()` conta pacotes já retiráveis até o próximo `Retire`, que só roda
-  dentro de `Prepare*`/`Presync`. Com o R parado o E pode chamar `Retire()` antes de ler (o `Presync` já faz) e
-  devolver vagas; sem isso o caso "superconjunto > 64" recusa antes do necessário.
-- **L4-D7 (`E waited for R` não fecha com o `Park` do perfil):** faltam sítios com o mesmo `WaitPlayed`: a vaga do
-  draw em `TryPostDraw:1595-1600` (o desenho só cita `BeginPostedPacket`), `ProgressCap` (`:1396`) e
-  `GuardStreamWrite` (`:1483`, `:1489`). O `lend` mede também o corpo que o R executa, que é trabalho dele e não
-  espera: rotular "parked for lent body". Pedir um total ao lado dos sítios, para conferir contra os ~15% do perfil.
-- **L4-D8 (`samples_budget` vazado na recusa):** `TryPostClear`/`TryPostQuery`/`TryPostReset` reservam antes de
-  `BeginPostedPacket`, que pode voltar `nullptr` (`vk_rasterizer.cpp:1764-1769`) com a reserva gasta. Preexistente e
-  conservador (só perde folga até o próximo `Refresh`), e o `Refresh` por operação o apaga.
-- **L4-D9 (ordem; circuit breaker):** `plan.md` 4 não inicia corte abaixo de 3 ms/quadro e o teto do `L4-1` é
-  0,8–1,2 ms; desde o Lote 1 cada lote cortou trabalho sem mover o quadro (32.48). Mas `L4-D1` faz do `L4-1`
-  correção de contrato, que não compete por essa régua. Recomendo: `L4-0` primeiro ao Windows (diagnóstico, barato),
-  `L4-1` em seguida pelo `L4-D1`, e a decisão de ordem é do planejador.
-
-**Fora do diff:** `L4-D1` é defeito preexistente e independente (o contrato de 32.7 é mais forte do que o código
-garante). Sem caso em jogo: o planejador abre item e ordena pelo efeito, ou o fecha junto com `L4-1`.
-
-**Rodou:** só leitura — 32.48, 32.49, o registro de 32.7–32.9, `render_view.h`, `sample_segments.h`,
-`vk_query_cache.cpp`, `vk_rasterizer.cpp`, `render_thread.h`, `fence_manager.h`, `query_cache.h`, `vk_compute_pass.cpp`,
-`vk_update_descriptor.h`, `bank_base.h`. **Não rodou:** harness, mutantes, `msvc-check` (não há código); MSVC, Vulkan,
-Windows. A corrida E×R da fila de descritores de compute foi conferida por leitura dos chamadores, não exercitada.
 ### 32.52 Auditoria de rotina do código de 2026-11-20 (`8174258..a9bcbbd`) (revisor, 2026-11-21)
 
 Releitura, a pedido do usuário, dos 11 commits de código de ontem — Lote 2 (`691d52f` BC-U1, `2beb9d2` BC-G1,
@@ -585,6 +486,76 @@ aceitas como escritas, salvo onde está dito.
 
 **Revisão:** o delta de `L4-0`/`L4-1` volta ao revisor (32.50) em rodada única. O AUD-B1 e o lote mecânico das
 `AUD-D` vão já ao codador (classe localizada/mecânica: revisão do diff).
+### 32.54 Parecer do delta do Lote 4 (32.53) sobre `e9b1349` (revisor, 2026-11-21; rodada única)
+
+**Veredito:** `L4-0` e `L4-1` **aprovados** — os três [B] de 32.50 (registro) estão fechados, e o item 2 de
+`inbox/coder.md` fica liberado. [B] abertos: **`AUD-B1-B1`**, no fechamento do `AUD-B1`, que já está liberado no item 1
+da mesma caixa: aquele commit não deve entrar antes do delta curto abaixo; o Lote 4 não espera por ele.
+
+**Fechados**
+- **`L4-B1`:** a decisão passa a ser `SamplesPostBudget::RefreshIfCaughtUp(caught_up, pressure)`, em `render_view.h`,
+  que o `frame-stats-harness` compila (`src/tests/video_core/render_view.cpp`). Os dois mutantes (tirar a chamada;
+  `caught_up` fixo em `false`) agora têm onde cair, e o caso com o R em dia e o ledger mexido por fora os mata, porque
+  a pressão entra por um invocável que o teste controla. O que sobra em `vk_rasterizer.cpp` é repasse de um `bool` e de
+  um lambda.
+- **`L4-B2`:** o balde `post entry` antes do `Configure` torna verdadeira a frase de 32.49: entre ele e o
+  `Mark(Setup)` (`vk_graphics_pipeline.cpp:1420`) só fica o começo do `ConfigureImpl`, e a espera de vaga, o
+  `CatchUpRender(DescriptorRoom)`, o `CurrentGraphicsPipeline`, o `CaptureHandles` e a trava passam a ter dono. A
+  contagem dupla com a linha por site está declarada, e o `prepare draw` está dito como segue.
+- **`L4-B3`:** melhor do que as três saídas que eu pedi — a invariante de 32.7 não é mais tocada. Conferi a aritmética
+  da nova regra e ela se sustenta: com `reports > Margin` e `slices > Margin` exigidos e descontados como hoje, o tail
+  real fica em `MaxReports - reports_now ≤ MaxReports - 1` e `MaxSlices - slices_now ≤ MaxSlices - 1`, logo
+  `ReportsFull` e `Slices() == MaxSlices` são **inalcançáveis no R** (`sample_segments.h:364-378`, `:405-417`,
+  `:419-427`): draw, clear e reset nunca selam lá, e o "tail cheio" sai com razão. Sobra o cruzamento, que é o único
+  selo que o R já faz hoje — então o `Checkpoint` no R, com a fila de descritores de compute compartilhada
+  (`vk_compute_pass.cpp:486-509`), não ganha caso novo, como o delta diz. E todo cruzamento real é cobrado, porque o
+  tail real é subconjunto do superconjunto. O contador por causa substitui a prova que não enxergava nada.
+
+**[B] AUD-B1-B1 — o teste do `AUD-B1` não tem onde cair (mesma classe do `L4-B1`).** O delta manda
+"caso no `frame-stats-harness` (acerto em modo `Accurate` conta a espera)", mas o acerto mora em
+`BufferCache<P>::GeometryBinding` (`buffer_cache.h:2180-2206`), e **nenhum harness compila `buffer_cache.h`**: o
+`frame-stats-harness` compila só o header puro `geometry_binding_memo.h` (`src/tests/video_core/geometry_binding_memo.cpp:10`),
+que não conhece `FindBuffer`, a configuração de fences nem a espera; o único caminho que leva corpo real de
+`buffer_cache.h` a um teste é o `extract_hooks.py` do `gpu-written-lists-harness`, e ele extrai seis corpos nomeados,
+nenhum deles este (`tools/README.md`, linha do harness). Como está, o codador para por lacuna de contrato ou escreve um
+teste do memo puro que **passa com e sem a correção** — a ressalva que `roles/reviewer.md` 2 manda rotular [B]. Fecha
+com uma destas, dita no doc: (a) a decisão vira predicado puro em `geometry_binding_memo.h` (por exemplo
+`NeedsWriteSync(bool accurate_fences, bool has_buffer)`, ou o `Find` devolvendo um veredito que a carrega), com caso e
+mutante em `geometry_binding_memo.cpp`; (b) o corpo do `GeometryBinding` entra no `extract_hooks.py` com um
+`SynchronizeBufferWrites` substituto que conta; ou (c) o delta diz que a correção fica **sem teste automático**, por
+quê, e o que a partida no Windows tem de mostrar no lugar. Recomendo (a), pela simetria com o `L4-B1`.
+
+**[D]**
+- **`L4-D10` (o contador novo não cobre todo `Checkpoint`):** as quatro causas (`cross`, `full`, `slices`, `reset`)
+  deixam de fora os outros dois chamadores — o `Presync` (`vk_query_cache.cpp:364-367`) e o ramo de banco
+  (`:250-258`) —, então a frase "os outros três são 0 por contrato" não cobre tudo o que pode selar. Os dois são
+  inalcançáveis no R hoje (o `PostsQuery` recusa postar report de fence com fences atrasados, e a folga de
+  `bank_slots` impede o ramo de banco), mas é exatamente o ponto do `L4-B3`: a prova tem de ver todos os sítios. Peço
+  uma quinta causa `other` por sítio, e o orçamento de log do `Drain` (`:557-564`) nas causas que valem 0 — `cross`
+  não loga, que é o esperado.
+- **`L4-D11` (`Pressure()` deixa de ser `const`):** o `Retire()` que o `L4-D6` pede torna `Pressure()`
+  (`vk_query_cache.cpp:219`) e `QueryCacheRuntime::SamplesPressure()` (`vk_query_cache.h:63`) não-`const`; é mecânico,
+  e fica dito aqui para o codador não parar nisso. `Retire()` a partir do E com o R parado é seguro (já é feito no
+  `Prepare` e no `Presync`, e o que a thread de fence toca do caminho é atômico).
+- **`L4-D12` (regiões copiadas onde não servem):** só o caminho do report usa o superconjunto, mas o
+  `RefreshIfCaughtUp` dentro de `TryReserveDraw`/`Clear`/`Reset` copia as 64 regiões igual. Custo pequeno
+  (~1 KiB por operação, ~0,02 ms/quadro na taxa de 32.48), mas é desperdício puro: copiar as regiões só quando o
+  chamador for o report, ou guardá-las por referência ao ledger com o R parado.
+- **`L4-D13` (o balde novo pede o nome no mesmo commit):** `DRAW_NAMES` (`back_thread_stats.cpp:57`) é
+  `std::array<const char*, DrawCount>`, então um enumerador novo sem a string deixa um `nullptr` que o
+  `fmt::format` da linha (`:233`) consome — e, ao contrário do `DRAIN_NAMES` (`:71`), não há `static_assert`. Com a
+  regra que o próprio 32.53 registra para o `AUD-D6`, o `back-stats-harness` pega; um `static_assert` de nenhum nome
+  nulo fecha de vez.
+
+**Fora do diff:** o "Pare se" do item 1 (`slot_buffers[kept->buffer_id]` apagado com o mesmo `binding_epoch`) já está
+respondido: o único `slot_buffers.erase` é o do `DeleteBuffer` (`buffer_cache.h:3521`), que faz `++binding_epoch` na
+entrada (`:3451`), e todos os caminhos de apagamento passam por ele (`:153`, `:2073`, `:2963`). Acerto do memo implica
+buffer vivo; o codador não precisa parar nisso.
+
+**Rodou:** só leitura — 32.53, 32.49, o registro de 32.50 e 32.7, `render_view.h`, `sample_segments.h`,
+`vk_query_cache.cpp/h`, `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `back_thread_stats.cpp/h`, `buffer_cache.h`,
+`geometry_binding_memo.cpp`, `tools/*/run.sh`, `extract_hooks.py` (lista de corpos). **Não rodou:** harness, mutantes,
+`msvc-check` (não há código no delta); Windows. Nada medido.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
