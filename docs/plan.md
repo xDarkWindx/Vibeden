@@ -11,9 +11,9 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1** **aprovado** (`5e54ce3`, `32.87`, 0 `[B]` → pronto para A/B Windows na sacada); **Bloco Crítico 2** (`RT-M1` `32.73` + `PD2-WFI` `32.82`) **despachado ao codador** (`inbox/coder.md`, 2 commits) | codador / usuário (Windows) | `draw-path-plan.md` 32.69–32.87; `critical-path-study.md` 1–7; `inbox/coder.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Bloco Crítico 1** (`32.87`) | planejador | `draw-path-plan.md` 32.58–32.87 |
-| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; 47–63% das páginas (`1.572–1.885/s`) caem em fallback para `DownloadMemory` porque escrita da CPU na mesma página de 4 KiB marca a cópia das palavras da GPU como `stale` → entra no **Bloco Crítico 3 (`LW-2b`)** | planejador | `critical-path-study.md` 2, 4 (Gargalo 1); `gpu-produced-data-plan.md` 15.59 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1** **aprovado** (`5e54ce3`, `32.87` → A/B Windows); **Bloco Crítico 2** (`RT-M1` + `PD2-WFI`, `32.73`/`32.82`) em implementação com o codador (`inbox/coder.md`); **Bloco Crítico 3** (`LW-2b`, `FM-1`, `BC-U2`, `32.89`) em revisão de desenho (`inbox/reviewer.md`) | codador / revisor / usuário (Windows) | `draw-path-plan.md` 32.69–32.89; `critical-path-study.md` 1–7; `inbox/` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Bloco Crítico 1** (`32.87`) | planejador | `draw-path-plan.md` 32.58–32.89 |
+| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` (limpeza por palavra em `MutationKind::Cpu`) desenhado no **Bloco Crítico 3** (`draw-path-plan.md` `32.89`) em revisão | revisor | `draw-path-plan.md` 32.89; `critical-path-study.md` 2, 4 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
@@ -22,14 +22,14 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-Nenhum desenho em aberto aqui hoje.
+- **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`):** desenho em `draw-path-plan.md` `32.89` na caixa do revisor (`inbox/reviewer.md`).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **Bloco Crítico 2** (2 commits: `RT-M1` e `PD2-WFI`, aprovados em `32.73`/`32.82`) | `inbox/coder.md`; `draw-path-plan.md` 32.72–32.82 |
-| Revisor | Nenhum pedido em aberto até o codador entregar o Bloco Crítico 2 (`32.88`) | `inbox/reviewer.md` |
+| Codador | **Bloco Crítico 2** (2 commits: `RT-M1` e `PD2-WFI`, aprovados em `32.73`/`32.82`, relato reservado em `32.88`) | `inbox/coder.md`; `draw-path-plan.md` 32.72–32.82 |
+| Revisor | **Desenho do Bloco Crítico 3** (`LW-2b`, `FM-1`, `BC-U2`) em `draw-path-plan.md` `32.89` | `inbox/reviewer.md`; `draw-path-plan.md` 32.89 |
 | Usuário (Windows) | A/B do **Bloco Crítico 1** na sacada (`53a880fd`, `32.83`/`32.87`, ou em 2 braços separados junto com o Bloco 2); pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
@@ -63,3 +63,4 @@ Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-
 | "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
 | "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
 | "`C3-E1` corta ~985 polls/s de `AcquireEqual` via válvula e `C3-E2` (QMD inline) corta os ~1.650/s `fresh not met` no Ocarina" | `Wait` de 1 ms em `AcquireEqual` perde contador `N→N+1` e trava o boot (`Lote1-B1`); os ~1.650/s `fresh not met` vêm de **report 3D**, não de QMD (`draw-path-plan.md` 32.27) |
+| "`C3-E4` no Bloco Crítico 3 publica `Report3D` e reativa a válvula para `AcquireGequal`" | `ProcessQueryGet` já publica `Report3D` e `OnPoll` já usa a válvula em `AcquireGequal`; os `1.052 polls/s` em `103726` são `OpAcquireEqual`, proibido por `C3-E1-B1`/`Lote1-B1` (`draw-path-plan.md` 32.89) |

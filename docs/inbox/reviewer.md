@@ -1,5 +1,7 @@
 # Pedido em aberto ao revisor
 
-Nenhum pedido em aberto no momento.
-- Bloco Crítico 1 aprovado em `docs/draw-path-plan.md` `32.87` (`5e54ce3`).
-- Bloco Crítico 2 (`RT-M1` + `PD2-WFI`, aprovado em `32.73`/`32.82`) em implementação com o codador (`docs/inbox/coder.md`).
+Revisão de desenho em rodada única do **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`)** em `docs/draw-path-plan.md` **`32.89`** (sobre `f79e495`; `32.88` reservado ao relato do Bloco Crítico 2 em implementação com o codador):
+- **Retirada prévia de `C3-E4`:** verificado no código (`maxwell_3d.cpp:775`, `query_cache.h:377`, `acquire_answer.h:536,599–618`) e no log `103726` que `Report3D` já publica e `AcquireGequal` já usa a válvula de 1 ms; os `1.052 polls/s` restantes são `OpAcquireEqual` (proibido por `C3-E1-B1`/`Lote1-B1`). Substituído por `FM-1` (Gargalo 1.3).
+- **`LW-2b` (`list_page_copies.h`, contrato):** `MutationKind::Cpu` limpa apenas as palavras tocadas (arredondadas para fora) em `entry.covered` (e `cpu_cleared_since_producer` se `RecordCopy` pendente), em vez de marcar a página toda `stale`; preserva `split.Drain()` e `gpu_list_reads=verify`.
+- **`FM-1` (`macro_turing.h`, `macro_turing_jit.h`, `maxwell_3d.cpp`, `kepler_compute.cpp`, localizada):** troca `std::function MemoryRead` (> SBO, 8% da Frente em `new`/`free`) por `MemoryReadView` (16 B, trivialmente copiável, 0 heap) + span direto em `FrontCallMultiMethod` quando 1-shot.
+- **`BC-U2` (`uniform_stream_reuse.h`, `memory_tracker_base.h`, `buffer_cache.h`, `policy_registry.h`, contrato):** amplia `uniform_stream_reuse` com `keep`/`keep-verify` (padrão `off`); 90 slots (~4,3 KiB em L1, sem tabela 2,46 MiB nem `memcmp`/`ReadBlockUnsafe` no hit), validado por `!IsRegionCpuModified && !IsRegionGpuModified && dirty_gen_sum && tick == StreamEpoch()` + `RaiseDirtyGenerationRange` nos escritores de motor/cache.
