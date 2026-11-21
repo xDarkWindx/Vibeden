@@ -6510,3 +6510,134 @@ tocada. `LW-2b` está exato nos quatro casos, e conferi `list_page_copies.h:65�
 **Rodou:** só leitura (desenho, estudo e código citado). **Não rodou:** harnesses e mutantes (desenho, sem código);
 logs `103726`/`103343` não estão no repositório, e os números do estudo foram aceitos como relatados.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.80 Auditoria do Bloco Crítico 2 contra o caminho crítico (revisor, 2026-11-21, sobre `e1ea2111`)
+
+RT-M1 segue aprovado. PD2-WFI segue bloqueado por `BC2-B5` (32.79). A queda de espera é meta a medir no
+Combo com o Bloco 1 implementado. As condições a seguir preservam o mecanismo de 32.65 e 32.67.
+
+- **Frente e carry (estudo 4, 7.1 e 7.2).** Fechar `BC2-B5` com uma checagem do estado fatal nos retornos
+  rápidos de corte, sem introduzir espera por R, consulta aos caches ou envio de carry nesses retornos.
+  O ramo que já espera verifica o halt fora do destrutor. Preservar o pedido de carry e a verificação final
+  no dreno que já espera, inclusive se o carry for publicado após a primeira espera. WFI aceito leva o carry
+  no próprio slot em FIFO, sem `Fill`/`ApplyViewUpdate`. O caminho comum de `StoreConsumed` continua sem
+  publicar pacote. A recusa legada drena o carry uma vez e preserva a guarda de reentrada antes de sincronizar
+  a view. Testar lote comum, dreno e corte em dia, com e sem halt, contando esperas e pacotes `CarriedOnly`.
+- **[D] `BC2-D1`, reserva (estudo 7.3 e 7.4).** Em 32.72, debitar pelo superconjunto `tail_has_report`
+  sem atualizar a previsão após WFI aceito pode recolocar `query` e `wait for idle` em `Park`. Na sonda
+  com o `Ledger` real, início com quatro vagas, margem de uma, um report e quatro WFIs sem report novo,
+  houve um selo real. Aplicar literalmente só o débito de 32.72 deixou a previsão em uma vaga contra três
+  reais e recusou o quarto WFI. Após aceitar, o orçamento pode marcar a previsão do tail sem report para a
+  próxima operação em FIFO. Preservar os limites inferiores de slices e reports quando não houver prova
+  para devolvê-los. Manter o contador de mutações e `!HasUnplayedWork()` de 32.67 e reancorar só sob demanda.
+  O diferencial deve conferir também a recusa falsa desse caso e o reset após WFI, além de impedir estouro.
+- **[D] Custo por report, replay e lookup (estudo 3.3, 4 e 7.5).** Medir o custo com stats desligadas.
+  Registrar cada página distinta uma vez por janela de sincronização, cobrindo as duas páginas quando um
+  report cruza a borda. A drenagem de carry não deve repetir a inserção nem consumir o limite por duplicata.
+  Concentrar coalescência, resolução e pinagem nos WFIs que têm destinos. No replay de pacote sem alvos nem
+  junções retidas, evitar varrer a tabela ou tomar `retention_mutex` só para descobrir que não há trabalho.
+  Em RT-M1, contar os casos que antes recusavam conversão de índice antes do lookup (32.72). A classificação
+  em duas etapas pode mover custo de volta para E se consultar ou construir um pipeline duas vezes no legado.
+- **A/B do lote na sacada (estudo 2, 4 e 6).** Comparar Combo com Bloco 1 contra Combo com Blocos 1+2, mesma
+  política, cena e dia, pelo método de `measurement.md`. A meta histórica é tirar até ~2,9 ms/quadro de
+  `Park` em WFI e Mesh. Conferir que cai o total de trabalho de E mais `Park`, sem deslocar espera para
+  `query`, `packet slot`, `draw slot` ou drenos da Frente. Ler `CarriedOnly`, taxa de pacotes, recusas por
+  causa, selos cobrados e reais, páginas distintas/excedentes e alarmes de correção. Conferir imagem, tempo
+  de quadro e cauda. Comparar perfis também sem estatísticas quando a atribuição do custo for ambígua. Se
+  cai uma espera e o custo reaparece em outra, localizar o sítio antes de considerar o ganho atingido.
+
+**Rodou** — leitura do desenho, do estudo e do código. Sonda C++ de `Samples::Presync` com quatro WFIs e
+um selo real, comparada ao débito descrito em 32.72. **Não rodou** — harnesses, mutantes e `msvc-check`
+(revisão de desenho). O A/B depende da implementação e do Windows.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.91 Complemento do parecer 32.90: o Bloco Crítico 3 contra os Blocos 1 e 2 (revisor, 2026-11-21, sobre `08dbb74`)
+
+**Veredito:** continua bloqueado por BC3-B1–B4. Nenhum [B] novo. O cruzamento foi feito com o Bloco 1 entregue
+(`52015f3`, `63d6a6c`, `cd3d735`, `c61e87b`, `53a880f`) e com o desenho fechado do Bloco 2 (`32.72`, `32.76`, `32.78`,
+`32.81`), que ainda está em implementação.
+
+- **[D] BC3-D8 (`BC-U2`, thread):** "roda inteiramente em `E`" (32.89, 3.4) é falso. Nos corpos emprestados, R roda o
+  draw inteiro: `LendDraw`, `vk_rasterizer.cpp:1337–1356`, para `DrawIndirect`, `DrawTexture` e o que o `RT-M1` ainda
+  devolve ao legado. O bind de UBO roda então em R, sob `buffer_cache.mutex`. A tabela fica serializada pelo mutex, mas o
+  contrato tem de dizer "E ou R, sob o mutex", sem assert de thread. O `keep-verify` também roda em R.
+- **[D] BC3-D9 (`BC-U2`, vida da região reusada):** o hit com `slot.tick == StreamEpoch()` é seguro sob
+  `render_thread=on` por causa do `CappedTicks` do Bloco 1 (`PD2-E4-B3`, `render_thread.h:832–872`,
+  `vk_scheduler.h:249–256`). `Free(T)` exige um cap `C > T` completo. Quando um cap desses é publicado, o tick aberto já é
+  maior que `T`, e o reuso seguinte erra o tick. Logo, todo reuso com tick `T` é gravado num tick que esse cap cobre. A
+  prova depende de `StreamEpoch()` e do cap lerem a mesma fonte (`master_semaphore->CurrentTick()`,
+  `vk_buffer_cache.cpp:1289`). Alternativa: o desenho fechado cita essa dependência no lugar de "já validados em `BC-U1`".
+  Um teste prova que o reuso depois da publicação de um cap maior que `T` dá miss.
+- **[D] BC3-D10 (`BC-U2`, `keep-verify`):** a comparação contra `slot.ref.mapped` lê memória de GPU write-combined. Foi
+  isso que tornou lento o `verify` de `BC-U1` (registro, `ARGON-D1`). Ela distorce o tempo da rodada de `provable/s` e
+  também roda em R (D8). Alternativa: só em `keep-verify`, guardar por slot um hash dos bytes em RAM no miss e comparar o
+  hash dos bytes do jogo no hit.
+- **[D] BC3-D11 (`BC-U2` com `PD2-WFI`):** com o WFI postado, R copia os valores de query para destinos que E obteve.
+  O hit do `keep` (e o caminho rápido de hoje) só fica certo se E marcar esses destinos como `GpuModified` na obtenção,
+  antes do próximo bind, e não quando R toca. Alternativa: o desenho fechado do Bloco 3 cita isso como dependência do
+  Bloco 2, e o `keep-verify` roda no Combo com o WFI postado.
+- **[D] BC3-D12 (`LW-2b` no Combo):** a cópia do produtor não é gravada com pacote em jogo ou comandos abertos (AUD-D1,
+  `RecordListedPageCopies`, contador `copy_skipped_unordered`, log em `c204388`). Um tick não submetido também recusa
+  (`copy_fallbacks_tick`). O `RT-M1` e o `PD2-WFI` aumentam o trabalho postado. O ganho de `LW-2b` no Combo fica limitado
+  por esses dois contadores, que entram na rodada ao lado de `FallbackStale(Cpu)`. A preservação do `split.Drain()` e do
+  `ThrowIfFatalHalt` nos três ramos de `WaitListCut` (32.81) não muda: `ServeListPagesFromCopies` roda depois.
+- **[D] BC3-D13 (`FM-1` com o Bloco 1):** não há conflito. O `++view_epoch` de `PD2-SYNC-DIRTY` fica no `CallMultiMethod`
+  e no `ProcessMacro` do lado de trás (`c61e87b`). O `FrontCallMultiMethod` não o toca, e o corpo do lambda de leitura,
+  incluindo o caminho do halt de `BC1-B5` via `FlushRegion`, só passa a ser chamado pela view. O sítio de
+  `maxwell_3d.cpp:1618` roda em E (`macro_on_back`), então o `FM-1` também tira alocação de E, desde que BC3-B1 feche.
+  Tanto `task` quanto `mesh` (`RT-M1`) ocupam os slots de estágio de vértice e de tesselação (`vk_graphics_pipeline.cpp:165`). Os misses
+  entre draws de mesh e de vértice são esperados e corretos, porque a chave tem endereço, tamanho e geração.
+- **[D] BC3-D14 (ordem):** o Bloco 2 edita `buffer_cache.h` (gancho de `RetainCommandBuffer` em `DeleteBuffer`) e o
+  `BufferOperations` do WFI, e o Bloco 3 edita o mesmo arquivo (`BC-U2`, as subidas de geração e `LW-2b`). Por
+  `AGENTS.md` 2, o Bloco 3 só vai ao codador depois que o relato 32.88 entrar no `dev`, e sobre ele.
+
+**Rodou:** só leitura (os commits do Bloco 1 citados, o código e as seções do Bloco 2). **Não rodou:** o código do
+Bloco 2, que não está no `dev`; harnesses e mutantes (desenho).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.93 Parecer do delta do Bloco Crítico 3 (32.92) sobre `8ca18eb` (revisor, 2026-11-21)
+
+**Veredito:** bloqueado. [B] abertos: BC3-B5 e BC3-B6, os dois nascidos no delta. BC3-B1, BC3-B2 e BC3-B4 estão
+fechados. BC3-B3 fecha na parte da declaração e da cobertura nomeada, mas a forma das duas subidas novas abre o
+BC3-B5. Os [D] de 32.90 e 32.91 foram incorporados.
+
+- **BC3-B1, fechado.** O overload `const F&&` deletado pega o rvalue. O lambda nomeado nos quatro sítios cobre a vida da
+  view durante `Execute`/`ExecuteDecoded`, que são síncronos.
+- **BC3-B2, fechado.** Todo uso listado (`maxwell_3d.cpp:1417–1425,1519–1567`) lê de `params`. O chamador por palavra
+  (`:1159–1161`) passa `std::span{fs.parameters}`, e a troca de assinatura obriga isso na compilação.
+- **BC3-B4, fechado.** O bypass vem antes das consultas ao rastreador, a arena de `BC-U1` não é instanciada, o verify usa
+  hash em RAM, as recusas são contadas por causa e há um "Pare se" para cada item.
+- **[B] BC3-B5 (subidas de geração fora do buffer cache, sem trava):** `dirty_gen` e `top_tier` são estado do buffer
+  cache sem atomicidade de leitura e escrita (`word_manager.h:445–447`, `memory_tracker_base.h:162–181`). Eles só são
+  coerentes sob `buffer_cache.mutex`. O `remap_const` de `maxwell_dma.cpp:107` roda em E sem trava nenhuma. O download
+  de `texture_cache.h:1355` roda em `PopAsyncFlushes`, na thread de fences, com as duas travas
+  (`fence_manager.h:327–332`), mas o cache de texturas não alcança o rastreador do buffer cache. "Chamar
+  `MemoryTracker::RaiseDirtyGenerationRange`" nesses dois sítios vira corrida de dados (`AGENTS.md` 5.2) ou acoplamento
+  novo entre os caches. Fecha quando: o desenho diz por qual entrada cada sítio sobe a geração. Por exemplo, um
+  `BufferCache::NoteGuestWrite(addr, size)` que exige a trava, chamado em `maxwell_dma` por um método do rasterizador que
+  toma `buffer_cache.mutex` com `CacheLockMark` (`PD2-E4-B2`), e no download do cache de texturas por um gancho chamado
+  dentro do `PopAsyncFlushes` do `fence_manager`, onde a trava já está tomada. Fecha também quando o desenho diz que
+  thread chama cada um e tem um teste sob TSan no `frame-stats-harness`.
+- **[B] BC3-B6 (obrigações de 4.1 da mitigação `keep`, `planner.md` 5):** a linha do log com o valor efetivo falta.
+  Hoje o construtor imprime `verify` para `Verify` e `on` para qualquer outro modo diferente de `Off`
+  (`buffer_cache.h:79–96`), então `keep` sairia no log como `on` (`AGENTS.md` 5.6). Faltam também, escritos na
+  declaração, o que fica relaxado e para quem e a evidência de que cabe. Por exemplo: "bytes de UBO podem ficar velhos
+  se um escritor não inventariado tocar a página; o exato (`off`) custa os ~2 ms/f medidos em `stage buffers`" (32.35).
+  Fecha quando: a linha do log nomeia `keep` e `keep-verify`, diz que é relaxado e aponta para 32.92, e a declaração em
+  32.92 traz esses dois itens.
+- **[D] BC3-D15 (`FM-1`):** `template <class F> MemoryReadView(F&)` também vence o construtor de cópia quando a origem é
+  uma view lvalue não-const, porque `F` é deduzido como `MemoryReadView`. A view passa a apontar para outra view local.
+  Hoje ainda funciona, porque o uso é síncrono, mas é um nível de indireção a mais e fica frágil. Alternativa: restringir
+  com `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)`.
+- **[D] BC3-D16 (`BC3-D11`):** marcar os destinos do WFI como `GpuModified` em E é uma obrigação do código do Bloco 2,
+  não do Bloco 3. Eu confiro na revisão do diff do Bloco 2 (32.88). Se o código só marcar em R, o `keep` não entra no
+  Combo até que isso seja corrigido.
+
+**Rodou:** só leitura (32.92 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
+

@@ -1,5 +1,11 @@
 # Pedido em aberto ao revisor
 
-Nenhum pedido em aberto no momento.
-- Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`) aprovado no desenho em `docs/draw-path-plan.md` `32.95` (`2250ff3`).
-- Aguarda a entrega do Bloco Crítico 2 (`32.88`) pelo codador.
+Revisão de desenho em rodada única do **Bloco Crítico 4 (`QC-1` + `TC-M1`)** em `docs/draw-path-plan.md` **`32.96`** (sobre `8f53535`; entra no codador **após** o Bloco Crítico 3 porque `QC-1` toca `fence_manager.h`; `PD2-COMPUTE` fica deliberadamente fora até o A/B dos Blocos 1–3 mostrar se `E` segue mais lento que `R`):
+- **`QC-1` (`query_cache.h`, `fence_manager.h`, contrato):** elimina os `2,08%` de `R` em `operator new` sob `CounterReportAt` (perfil `103343`):
+  1. `ReportOperation` nomeada de **48 B** (`<= 48 B` SBO do MSVC x64, `is_nothrow_move_constructible`, `is_trivially_copyable`), dropando apenas `streamer` (lido de `impl->streamers[stream_id]`, imutável após o construtor em `query_cache.h:132`, mantendo `pointer`/`pointer_timestamp`/`query_base` na thread produtora); construção movida para **depois** do retorno rápido de `Payload`.
+  2. `FenceManager::OperationList = std::vector<std::function<void()>>` + pool reciclado `spare_operations` (`kMaxSpareLists=16`, `kMaxRetainedCapacity=4096`), com `clear()` fora de `guard` e devolução dentro do lock já existente em `ReleaseThreadFunc` (`0` travas novas).
+- **`TC-M1` (`handle_table_cache.h`, `buffer_texture_record.h`, `compact_texture_table.h`, `vk_graphics_pipeline.h/.cpp`, `pipeline_helper.h`, localizada/contrato):** ataca os `8,36%` + parcela de `5,91%` de `R` (perfil `103343`):
+  1. Corrige `cacheable` falso quando `source.size < desc.count * stride + max(offset, stride) + 8` usando `element_end` exato com soma saturada.
+  2. `HandleTableCache<4>` (4 vias LRU por `&desc`, pré-filtro `CityHash64` antes de `memcmp`, cap `64 KiB` para multi-via, atualização in-place preservando `descriptor_cache` para `PatchCompactElements`, sem vetores mortos `handles`/`excluded` por slot, `thread_local` scratch seguro contra exceção em `InvalidExclusion`).
+  3. `PrepareTableLayout` + `DecodeTableElementsFromBytes` içando validação de exclusões e `in_bounds_count` para fora do laço + leitura direta do span.
+  4. `SlotMemo` compacto de `8 B`/entrada em `CompactTextureTable::Build` (`25 KiB` totais em L1d vs `91 KiB` hoje, fallback para `>= 32.768` elementos, teste de wrap `u16` em 65.536 builds).

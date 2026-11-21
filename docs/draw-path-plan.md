@@ -249,45 +249,6 @@ Todos os cinco `[B]` (`BC2-B1`..`BC2-B5`) e o `[D]` (`BC2-D1`) de `32.71` aceito
      4. **`E` (topo de `TryPost*`):** lança `std::runtime_error`.
    - **Teste obrigatório (`render_view.cpp`):** injetar miss com (a) `E` ociosa e Frente aguardando `WaitForRenderAtDrain()` / `GpuSplit::Drain` (aborta com exceção explícita antes de autorizar leitura de semáforo, sem deadlock), (b) `DrawIndirect` via `LendDraw → CatchUpRender`, e (c) cópia de junção em `cont.commands` de pacote já enfileirado em `R` (`0` comandos gravados e snapshot pinado por `sync_missed_pin`).
 
-### 32.80 Auditoria do Bloco Crítico 2 contra o caminho crítico (revisor, 2026-11-21, sobre `e1ea2111`)
-
-RT-M1 segue aprovado. PD2-WFI segue bloqueado por `BC2-B5` (32.79). A queda de espera é meta a medir no
-Combo com o Bloco 1 implementado. As condições a seguir preservam o mecanismo de 32.65 e 32.67.
-
-- **Frente e carry (estudo 4, 7.1 e 7.2).** Fechar `BC2-B5` com uma checagem do estado fatal nos retornos
-  rápidos de corte, sem introduzir espera por R, consulta aos caches ou envio de carry nesses retornos.
-  O ramo que já espera verifica o halt fora do destrutor. Preservar o pedido de carry e a verificação final
-  no dreno que já espera, inclusive se o carry for publicado após a primeira espera. WFI aceito leva o carry
-  no próprio slot em FIFO, sem `Fill`/`ApplyViewUpdate`. O caminho comum de `StoreConsumed` continua sem
-  publicar pacote. A recusa legada drena o carry uma vez e preserva a guarda de reentrada antes de sincronizar
-  a view. Testar lote comum, dreno e corte em dia, com e sem halt, contando esperas e pacotes `CarriedOnly`.
-- **[D] `BC2-D1`, reserva (estudo 7.3 e 7.4).** Em 32.72, debitar pelo superconjunto `tail_has_report`
-  sem atualizar a previsão após WFI aceito pode recolocar `query` e `wait for idle` em `Park`. Na sonda
-  com o `Ledger` real, início com quatro vagas, margem de uma, um report e quatro WFIs sem report novo,
-  houve um selo real. Aplicar literalmente só o débito de 32.72 deixou a previsão em uma vaga contra três
-  reais e recusou o quarto WFI. Após aceitar, o orçamento pode marcar a previsão do tail sem report para a
-  próxima operação em FIFO. Preservar os limites inferiores de slices e reports quando não houver prova
-  para devolvê-los. Manter o contador de mutações e `!HasUnplayedWork()` de 32.67 e reancorar só sob demanda.
-  O diferencial deve conferir também a recusa falsa desse caso e o reset após WFI, além de impedir estouro.
-- **[D] Custo por report, replay e lookup (estudo 3.3, 4 e 7.5).** Medir o custo com stats desligadas.
-  Registrar cada página distinta uma vez por janela de sincronização, cobrindo as duas páginas quando um
-  report cruza a borda. A drenagem de carry não deve repetir a inserção nem consumir o limite por duplicata.
-  Concentrar coalescência, resolução e pinagem nos WFIs que têm destinos. No replay de pacote sem alvos nem
-  junções retidas, evitar varrer a tabela ou tomar `retention_mutex` só para descobrir que não há trabalho.
-  Em RT-M1, contar os casos que antes recusavam conversão de índice antes do lookup (32.72). A classificação
-  em duas etapas pode mover custo de volta para E se consultar ou construir um pipeline duas vezes no legado.
-- **A/B do lote na sacada (estudo 2, 4 e 6).** Comparar Combo com Bloco 1 contra Combo com Blocos 1+2, mesma
-  política, cena e dia, pelo método de `measurement.md`. A meta histórica é tirar até ~2,9 ms/quadro de
-  `Park` em WFI e Mesh. Conferir que cai o total de trabalho de E mais `Park`, sem deslocar espera para
-  `query`, `packet slot`, `draw slot` ou drenos da Frente. Ler `CarriedOnly`, taxa de pacotes, recusas por
-  causa, selos cobrados e reais, páginas distintas/excedentes e alarmes de correção. Conferir imagem, tempo
-  de quadro e cauda. Comparar perfis também sem estatísticas quando a atribuição do custo for ambígua. Se
-  cai uma espera e o custo reaparece em outra, localizar o sítio antes de considerar o ganho atingido.
-
-**Rodou** — leitura do desenho, do estudo e do código. Sonda C++ de `Samples::Presync` com quatro WFIs e
-um selo real, comparada ao débito descrito em 32.72. **Não rodou** — harnesses, mutantes e `msvc-check`
-(revisão de desenho). O A/B depende da implementação e do Windows.
-
 ### 32.81 Delta final de `PD2-WFI` (`BC2-B5`) e incorporação da auditoria `32.80` (planejador, 2026-11-21; sobre `62a3a5d`)
 
 Fecha o único `[B]` restante do Bloco Crítico 2 (`BC2-B5` em `32.79`, nos três ramos do corte de command lists) e incorpora ao contrato todos os pontos da auditoria de caminho crítico `32.80` (`RT-M1` já aprovado em `32.73`; `BC2-B2`, `BC2-B3` e `BC2-B4` já fechados).
@@ -426,49 +387,6 @@ pendem da implementação.
   2. `FM-1`: queda de `FrontRunMacro` / `drain end to next publish` (`61–65 µs`) sem estatísticas.
   3. `BC-U2`: primeiro `uniform_stream_reuse=keep-verify` (`verify_mismatches == 0` e taxa de `provable/s`); depois `keep` vs `off` medindo queda no tempo útil de **`E`** (e total `E + Park` no Combo), imagem e cauda. Só vira padrão após A/B positivo.
 
-### 32.91 Complemento do parecer 32.90: o Bloco Crítico 3 contra os Blocos 1 e 2 (revisor, 2026-11-21, sobre `08dbb74`)
-
-**Veredito:** continua bloqueado por BC3-B1–B4. Nenhum [B] novo. O cruzamento foi feito com o Bloco 1 entregue
-(`52015f3`, `63d6a6c`, `cd3d735`, `c61e87b`, `53a880f`) e com o desenho fechado do Bloco 2 (`32.72`, `32.76`, `32.78`,
-`32.81`), que ainda está em implementação.
-
-- **[D] BC3-D8 (`BC-U2`, thread):** "roda inteiramente em `E`" (32.89, 3.4) é falso. Nos corpos emprestados, R roda o
-  draw inteiro: `LendDraw`, `vk_rasterizer.cpp:1337–1356`, para `DrawIndirect`, `DrawTexture` e o que o `RT-M1` ainda
-  devolve ao legado. O bind de UBO roda então em R, sob `buffer_cache.mutex`. A tabela fica serializada pelo mutex, mas o
-  contrato tem de dizer "E ou R, sob o mutex", sem assert de thread. O `keep-verify` também roda em R.
-- **[D] BC3-D9 (`BC-U2`, vida da região reusada):** o hit com `slot.tick == StreamEpoch()` é seguro sob
-  `render_thread=on` por causa do `CappedTicks` do Bloco 1 (`PD2-E4-B3`, `render_thread.h:832–872`,
-  `vk_scheduler.h:249–256`). `Free(T)` exige um cap `C > T` completo. Quando um cap desses é publicado, o tick aberto já é
-  maior que `T`, e o reuso seguinte erra o tick. Logo, todo reuso com tick `T` é gravado num tick que esse cap cobre. A
-  prova depende de `StreamEpoch()` e do cap lerem a mesma fonte (`master_semaphore->CurrentTick()`,
-  `vk_buffer_cache.cpp:1289`). Alternativa: o desenho fechado cita essa dependência no lugar de "já validados em `BC-U1`".
-  Um teste prova que o reuso depois da publicação de um cap maior que `T` dá miss.
-- **[D] BC3-D10 (`BC-U2`, `keep-verify`):** a comparação contra `slot.ref.mapped` lê memória de GPU write-combined. Foi
-  isso que tornou lento o `verify` de `BC-U1` (registro, `ARGON-D1`). Ela distorce o tempo da rodada de `provable/s` e
-  também roda em R (D8). Alternativa: só em `keep-verify`, guardar por slot um hash dos bytes em RAM no miss e comparar o
-  hash dos bytes do jogo no hit.
-- **[D] BC3-D11 (`BC-U2` com `PD2-WFI`):** com o WFI postado, R copia os valores de query para destinos que E obteve.
-  O hit do `keep` (e o caminho rápido de hoje) só fica certo se E marcar esses destinos como `GpuModified` na obtenção,
-  antes do próximo bind, e não quando R toca. Alternativa: o desenho fechado do Bloco 3 cita isso como dependência do
-  Bloco 2, e o `keep-verify` roda no Combo com o WFI postado.
-- **[D] BC3-D12 (`LW-2b` no Combo):** a cópia do produtor não é gravada com pacote em jogo ou comandos abertos (AUD-D1,
-  `RecordListedPageCopies`, contador `copy_skipped_unordered`, log em `c204388`). Um tick não submetido também recusa
-  (`copy_fallbacks_tick`). O `RT-M1` e o `PD2-WFI` aumentam o trabalho postado. O ganho de `LW-2b` no Combo fica limitado
-  por esses dois contadores, que entram na rodada ao lado de `FallbackStale(Cpu)`. A preservação do `split.Drain()` e do
-  `ThrowIfFatalHalt` nos três ramos de `WaitListCut` (32.81) não muda: `ServeListPagesFromCopies` roda depois.
-- **[D] BC3-D13 (`FM-1` com o Bloco 1):** não há conflito. O `++view_epoch` de `PD2-SYNC-DIRTY` fica no `CallMultiMethod`
-  e no `ProcessMacro` do lado de trás (`c61e87b`). O `FrontCallMultiMethod` não o toca, e o corpo do lambda de leitura,
-  incluindo o caminho do halt de `BC1-B5` via `FlushRegion`, só passa a ser chamado pela view. O sítio de
-  `maxwell_3d.cpp:1618` roda em E (`macro_on_back`), então o `FM-1` também tira alocação de E, desde que BC3-B1 feche.
-  Tanto `task` quanto `mesh` (`RT-M1`) ocupam os slots de estágio de vértice e de tesselação (`vk_graphics_pipeline.cpp:165`). Os misses
-  entre draws de mesh e de vértice são esperados e corretos, porque a chave tem endereço, tamanho e geração.
-- **[D] BC3-D14 (ordem):** o Bloco 2 edita `buffer_cache.h` (gancho de `RetainCommandBuffer` em `DeleteBuffer`) e o
-  `BufferOperations` do WFI, e o Bloco 3 edita o mesmo arquivo (`BC-U2`, as subidas de geração e `LW-2b`). Por
-  `AGENTS.md` 2, o Bloco 3 só vai ao codador depois que o relato 32.88 entrar no `dev`, e sobre ele.
-
-**Rodou:** só leitura (os commits do Bloco 1 citados, o código e as seções do Bloco 2). **Não rodou:** o código do
-Bloco 2, que não está no `dev`; harnesses e mutantes (desenho).
-
 ### 32.92 Delta do Bloco Crítico 3 (`BC3-B1`..`BC3-B4` e `BC3-D1`..`BC3-D14`) sobre `f1eca64` (planejador, 2026-11-21)
 
 Fecha os quatro `[B]` de `32.90` e incorpora os `[D]` de `32.90`/`32.91` (`LW-2b` já aprovado em `32.90`; `32.88` segue reservado ao relato do Bloco Crítico 2; por `BC3-D14`, o Bloco 3 só vai ao codador **depois** que `32.88` entrar na `dev`).
@@ -505,46 +423,6 @@ Fecha os quatro `[B]` de `32.90` e incorpora os `[D]` de `32.90`/`32.91` (`LW-2b
      - **`LW-2b`:** medir `Finish()/s`, `copy_wait_ticks`, `FallbackStale(Cpu)`, `FallbackIncomplete`, `Upload`, `copy_skipped_unordered`, `copy_fallbacks_tick` e cortes cujo único motivo de queda era `Cpu`. **Pare se:** `(Finish + copy_wait_ticks)` cair `< 0,5 ms/quadro` ou `gpu_list_reads=verify` acusar `> 0` divergências.
      - **`FM-1`:** medir `drain end to next publish`, `back not busy` e perfil sem stats. **Pare se:** o perfil pós-`FM-1` ainda mostrar `operator new` sob `FrontRunMacro`.
      - **Metas revistas (`BC3-D3`):** meta conjunta sem corte de `split.Drain()` e sem `C3-E4` revista para **−3,0 a −5,5 ms/quadro** (medida no Windows); acquires `OpAcquireEqual` (686 + 1.052/s) ficam como item aberto sem dono seguro em `backlog.md`.
-
-### 32.93 Parecer do delta do Bloco Crítico 3 (32.92) sobre `8ca18eb` (revisor, 2026-11-21)
-
-**Veredito:** bloqueado. [B] abertos: BC3-B5 e BC3-B6, os dois nascidos no delta. BC3-B1, BC3-B2 e BC3-B4 estão
-fechados. BC3-B3 fecha na parte da declaração e da cobertura nomeada, mas a forma das duas subidas novas abre o
-BC3-B5. Os [D] de 32.90 e 32.91 foram incorporados.
-
-- **BC3-B1, fechado.** O overload `const F&&` deletado pega o rvalue. O lambda nomeado nos quatro sítios cobre a vida da
-  view durante `Execute`/`ExecuteDecoded`, que são síncronos.
-- **BC3-B2, fechado.** Todo uso listado (`maxwell_3d.cpp:1417–1425,1519–1567`) lê de `params`. O chamador por palavra
-  (`:1159–1161`) passa `std::span{fs.parameters}`, e a troca de assinatura obriga isso na compilação.
-- **BC3-B4, fechado.** O bypass vem antes das consultas ao rastreador, a arena de `BC-U1` não é instanciada, o verify usa
-  hash em RAM, as recusas são contadas por causa e há um "Pare se" para cada item.
-- **[B] BC3-B5 (subidas de geração fora do buffer cache, sem trava):** `dirty_gen` e `top_tier` são estado do buffer
-  cache sem atomicidade de leitura e escrita (`word_manager.h:445–447`, `memory_tracker_base.h:162–181`). Eles só são
-  coerentes sob `buffer_cache.mutex`. O `remap_const` de `maxwell_dma.cpp:107` roda em E sem trava nenhuma. O download
-  de `texture_cache.h:1355` roda em `PopAsyncFlushes`, na thread de fences, com as duas travas
-  (`fence_manager.h:327–332`), mas o cache de texturas não alcança o rastreador do buffer cache. "Chamar
-  `MemoryTracker::RaiseDirtyGenerationRange`" nesses dois sítios vira corrida de dados (`AGENTS.md` 5.2) ou acoplamento
-  novo entre os caches. Fecha quando: o desenho diz por qual entrada cada sítio sobe a geração. Por exemplo, um
-  `BufferCache::NoteGuestWrite(addr, size)` que exige a trava, chamado em `maxwell_dma` por um método do rasterizador que
-  toma `buffer_cache.mutex` com `CacheLockMark` (`PD2-E4-B2`), e no download do cache de texturas por um gancho chamado
-  dentro do `PopAsyncFlushes` do `fence_manager`, onde a trava já está tomada. Fecha também quando o desenho diz que
-  thread chama cada um e tem um teste sob TSan no `frame-stats-harness`.
-- **[B] BC3-B6 (obrigações de 4.1 da mitigação `keep`, `planner.md` 5):** a linha do log com o valor efetivo falta.
-  Hoje o construtor imprime `verify` para `Verify` e `on` para qualquer outro modo diferente de `Off`
-  (`buffer_cache.h:79–96`), então `keep` sairia no log como `on` (`AGENTS.md` 5.6). Faltam também, escritos na
-  declaração, o que fica relaxado e para quem e a evidência de que cabe. Por exemplo: "bytes de UBO podem ficar velhos
-  se um escritor não inventariado tocar a página; o exato (`off`) custa os ~2 ms/f medidos em `stage buffers`" (32.35).
-  Fecha quando: a linha do log nomeia `keep` e `keep-verify`, diz que é relaxado e aponta para 32.92, e a declaração em
-  32.92 traz esses dois itens.
-- **[D] BC3-D15 (`FM-1`):** `template <class F> MemoryReadView(F&)` também vence o construtor de cópia quando a origem é
-  uma view lvalue não-const, porque `F` é deduzido como `MemoryReadView`. A view passa a apontar para outra view local.
-  Hoje ainda funciona, porque o uso é síncrono, mas é um nível de indireção a mais e fica frágil. Alternativa: restringir
-  com `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)`.
-- **[D] BC3-D16 (`BC3-D11`):** marcar os destinos do WFI como `GpuModified` em E é uma obrigação do código do Bloco 2,
-  não do Bloco 3. Eu confiro na revisão do diff do Bloco 2 (32.88). Se o código só marcar em R, o `keep` não entra no
-  Combo até que isso seja corrigido.
-
-**Rodou:** só leitura (32.92 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
 
 ### 32.94 Delta final do Bloco Crítico 3 (`BC3-B5`, `BC3-B6`, `BC3-D15`, `BC3-D16`) sobre `407e84c` (planejador, 2026-11-21)
 
@@ -586,3 +464,81 @@ entrar no `dev`.
   bypass antes das consultas ao rastreador, as subidas de geração com um teste cada, e BC3-D16 no diff do Bloco 2.
 
 **Rodou:** só leitura (32.94 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
+
+### 32.96 Desenho do Bloco Crítico 4 (`QC-1` + `TC-M1`) — corte de alocações e teto de `R` (planejador, 2026-11-21; sobre `8f53535`)
+
+**Objetivo (medido no perfil `103343`, `critical-path-study.md` 4 — Gargalo 4):** atacar os dois maiores custos estruturais de **`R` (`GPURender`)** que também rodam em **`E` na Base+`pin`** (sem mover `DispatchCompute` ainda — `PD2-COMPUTE` aguarda o A/B dos Blocos 1–3 para confirmar se `E` segue mais lento que `R`):
+1. **`QC-1` (`2,08%` de `R` = `~0,59 ms/f` em `103343` + liberações na `GPUFencingThread`):** eliminar 100% das alocações de heap por `CounterReportAt` (`55.000/s`) em `QueryCache` + `FenceManager`.
+2. **`TC-M1` (`8,36%` + parcela de `5,91%` de `R` = `~2,4–3,4 ms/f` em `103343`):** eliminar re-decodificação/alocação/destruição do `DescriptorCache` nas tabelas de textura em buffer e encolher `CompactTextureTable::Build` para caber em L1d (`32 KiB`).
+
+**Ordem:** `QC-1` toca `fence_manager.h` (também editado no Bloco 3, `32.94`); portanto o Bloco Crítico 4 entra no codador **após** o Bloco 3 (rótulos `32.88` do Bloco 2 e o do Bloco 3 seguem livres). Nenhuma armadilha de `critical-path-study.md` 7 é tocada.
+
+#### 1. Commit 1 — `QC-1`: zero `operator new` por report em `QueryCacheBase::CounterReportAt` e `FenceManager` (contrato)
+- **Evidência medida no perfil `103343` (`GPURender`):** `CounterReportAt` (`6,55%` de `R`) gasta **`1,12%` em `operator new`** (captura de `56 B` em `query_cache.h:342`, que **estoura** o SBO de **`48 B`** do `std::function<void()>` do MSVC x64 — verificado em `xFritchx/src/video_core/query_cache/query_cache.h:920`) **mais `0,96%` em `std::deque<std::function<void()>>::emplace_back → operator new`** (no MSVC, `std::deque<T>` com `sizeof(T) > 8` aloca **1 bloco de heap por elemento** — verificado em `xFritchx/src/video_core/fence_manager.h:428`). Além disso, `query_cache.h:334–355` hoje constrói `operation` **antes** do retorno rápido de `Payload` (`:365–384`), descartando-o sem uso.
+- **Contrato (`src/video_core/query_cache/query_cache.h`):**
+  1. Mover a construção de `operation` para **depois** do ramo de publicação antecipada de `Payload` (`!is_fence && !QueryOrdering && counter_type == QueryType::Payload`, `:365–384`).
+  2. Substituir o lambda `compact` (`56 B`) e a chave morta `compact_capture` por uma struct nomeada **`ReportOperation`** de **exatamente `48 B`** (descartando apenas `streamer`, pois `impl->streamers` é um `std::array` fixo preenchido uma única vez no construtor em `query_cache.h:132` e imutável depois — `0` corrida na `GPUFencingThread`):
+     ```cpp
+     struct ReportOperation {
+         QueryCacheBase* cache;
+         QueryBase* query_base;
+         u8* pointer;
+         u8* pointer_timestamp;
+         DAddr cpu_addr;
+         QueryLocation query_location;
+         bool is_synced;
+         void operator()() const {
+             auto* const streamer = cache->impl->streamers[query_location.stream_id.Value()];
+             cache->FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp,
+                                        cpu_addr >> Core::DEVICE_PAGEBITS,
+                                        static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
+         }
+     };
+     static_assert(sizeof(ReportOperation) <= 48);
+     static_assert(std::is_nothrow_move_constructible_v<ReportOperation>);
+     static_assert(std::is_trivially_copyable_v<ReportOperation>);
+     ```
+     Mantém `pointer`, `pointer_timestamp` e `query_base` resolvidos na thread produtora (idêntico a hoje: **zero** leitura de `device_memory.tracked_entries` nem `slot_queries` na `GPUFencingThread`).
+- **Contrato (`src/video_core/fence_manager.h`):**
+  1. Trocar `std::deque<std::function<void()>>` por `using OperationList = std::vector<std::function<void()>>;` em `uncommitted_operations`, `pending_operations` (`std::deque<OperationList>`) e `current_operations`.
+  2. Adicionar pool reciclado limitado `std::vector<OperationList> spare_operations;` (`kMaxSpareLists = 16`, `kMaxRetainedCapacity = 4096`, `kInitialReserve = 64`):
+     - Em `SignalFence` (já sob `guard` quando `can_async_check`): mover `uncommitted_operations` para `pending_operations` e puxar um vetor aquecido de `spare_operations` para o novo `uncommitted_operations` (ou reservar `64` na partida fria).
+     - Em `ReleaseThreadFunc` (`can_async_check == true`): após executar todos os `operation()` em `current_operations`, chamar `current_operations.clear()` **fora de `guard`** (destrói callables sem trava) e devolver `current_operations` a `spare_operations` **dentro do `unique_lock lock(guard)` já existente** no topo da iteração seguinte (**zero travas novas e zero aquisições extras de mutex**!). Se `spare_operations.size() >= kMaxSpareLists` ou `capacity() > kMaxRetainedCapacity`, solta fora da retenção.
+     - Em `TryReleasePendingFences` (`can_async_check == false`): `operations.clear()` e devolve a `spare_operations` sob a mesma regra de teto.
+     - `PendingFenceWork()` segue lendo `!uncommitted_operations.empty()` (idêntico a hoje).
+- **Testes + mutantes (`query-publication-harness` / `fence.sh` + `query-segments-harness`):**
+  - `static_assert(sizeof(ReportOperation) <= 48 && std::is_nothrow_move_constructible_v<ReportOperation> && std::is_trivially_copyable_v<ReportOperation>)`.
+  - Teste sob `O2`, `TSan` e `ASan/UBSan` no `FenceManager` real (`fence_manager_deferred.cpp` + `progress.cpp`): (a) 1.000 ciclos de `SyncOperation`/`SignalFenceCoalescedDeferred` + `SignalFence` em regime estacionário com callables pequenos (≤ SBO da libstdc++ no TU de contagem de alocações) comprovando **0 realocações** após warmup; (b) burst > `kMaxRetainedCapacity` não fica retido no pool; (c) concorrência `E` + `GPUFencingThread` sob TSan com 0 data races; (d) mutante removendo reciclagem ou quebrando ordem FIFO das operações tem de falhar.
+
+#### 2. Commit 2 — `TC-M1`: `HandleTableCache<4>` in-place + `cacheable` exato + `DecodeTableElements` içado + `SlotMemo` em L1d (localizada/contrato)
+- **Quatro defeitos verificados no código real (`vk_graphics_pipeline.cpp:1041–1098, 2088–2151`, `buffer_texture_record.h:219–281`, `compact_texture_table.h:83–88`) que explicam `8,36%` + parcela de `5,91%` de `R` (`~2,4–3,4 ms/f`):**
+  1. **Bug de `cacheable` falso (`vk_graphics_pipeline.cpp:1061, 2113`):** `prepare_buffer_table` lê `span = min(source.size, desc.count * stride + max(offset, stride) + 8)`, mas `decoded.cacheable` exigia `desc.count * stride + max(offset, stride) + 8 <= buffer_texture_view.size()`. Sempre que `source.size` do buffer em execução era menor que a conta máxima do shader (`desc.count * stride + ...`), `buffer_texture_view` tinha **100% de `source.size`** (nenhum elemento lê além de `source.size`, pois `ClassifyTableElement` devolve `OutsideBuffer` antes de ler), mas `cacheable` ficava **`false`** — re-decodificando e reconstruindo a tabela em **100% dos draws** mesmo sem mudança de bytes!
+  2. **Cache de 1 via + destruição do `DescriptorCache` no miss (`vk_graphics_pipeline.cpp:1054,1095,2106,2147`):** só 1 tabela por `&desc` (DP0 em `findings.md` mediu **54% com 1 via vs 70% com 4 vias** no Ocarina; 23–30% vs 45% no FE), e cada miss criava `BufferTextureHandles decoded` novo na pilha (8 alocações de `std::vector`) e fazia `*cached = std::move(decoded)`, **apagando `cached->compact.descriptor_cache`** e inutilizando `PatchCompactElements` (`pipeline_helper.h:508`) em todas as tabelas em buffer!
+  3. **Invariantes recalculadas por elemento em `DecodeTableElements` (`buffer_texture_record.h:219–281`, `4,30%` de `R` / `3,39%` self):** `ClassifyTableElement` percorria `source.exclusions` duas vezes (validando `InvalidExclusion` e recalculando `element_end`) e checava limites do buffer em **cada um dos 256–1.024 elementos**, além de chamar lambda indireto `read_buffer_texture_word` com cheque de limite por palavra.
+  4. **`SlotMemo` estourando L1d em `CompactTextureTable::Build` (`compact_texture_table.h:83–88`, `2,62%` de `R`):** `2048×12 + 256×12 + 4096×16 = 91 KiB` (~2,8× o L1d de `32 KiB` do Ryzen 5700X).
+- **Contrato (sem nenhuma estrutura lenta: zero `std::unordered_map`, zero alocação no caminho quente, 100% DOD em L1):**
+  1. **Novo cabeçalho puro `src/video_core/texture_cache/handle_table_cache.h` (`HandleTableCache<kWays = 4>`):**
+     - Mantém `std::deque<Group>` (estabilidade de ponteiro para `CompactTextureBlock::table`, 1 `Group` por `&desc` distinto — varredura linear de 1–4 ponteiros).
+     - Cada `Group` tem `std::array<Entry, 4>` (vias preenchidas sob demanda; se `view.size() > kMaxMultiWayBytes` = `64 KiB`, usa apenas via 0 para limitar RAM).
+     - **Sem vetores mortos `handles`/`excluded` em `Entry`** (verificado via `rg`: nunca lidos após `compact.Build`; ficam em `thread_local` scratch reutilizado no miss).
+     - **Pré-filtro por hash de 64 bits (`CityHash64`):** calcula `bytes_hash` uma vez sobre `view`; nas 4 vias compara `cacheable`, `bytes_hash`, `bytes.size()`, `source`, `count`, `via_header_index`, `tic_limit`, `tsc_limit` e só faz `std::memcmp` quando todos batem (evita 4 `memcmp` completos).
+     - **Regra exata de `cacheable` (sem overflow `u64`):** usando `element_end` já validado (`max(source.offset + 4, max_active_exclusion(field.offset + 4))`), `needed = (desc.count == 0) ? 0 : min(u64{source.size}, saturating_add(u64{desc.count - 1} * source.stride, element_end))`; `cacheable = (needed <= view.size())`.
+     - **Atualização in-place e segura contra exceção no miss:** decodifica primeiro para `thread_local` scratch (`decode_handles`, `decode_excluded`). Se `decode.invalid_exclusion`, lança `Shader::RuntimeError` **antes** de tocar o slot LRU (zero corrupção). Só após decodificação válida atualiza o slot LRU **in-place** (`slot.bytes.assign(...)` mantendo capacidade + `slot.compact.Build(...)` mantendo capacidades e **preservando `slot.compact.descriptor_cache`** com `current = false` para `PatchCompactElements` em `pipeline_helper.h:508`, onde `patchable` também verifica `cache.rescaled_elements.size() == desc.count`).
+     - Usado igualmente em `ConfigureImpl` (`:1041,:1318`) e `ConfigureSplitImpl` (`:2093,:2418`), sob a mesma propriedade exclusiva do lado de texturas (`DrawSides::Site::PipelineHandleCache`).
+  2. **Decodificação içada (`src/video_core/texture_cache/buffer_texture_record.h`):**
+     - Função pura `PrepareTableLayout(u32 count, const Shader::BufferTextureSource& source, u64 size)` valida `InvalidExclusion` **uma vez** fora do laço, calcula `element_end`, compacta as exclusões ativas (`active_count <= 4`) e calcula `in_bounds_count` (elementos `>= in_bounds_count` são `OutsideBuffer` direto, preservando a ordem exata de `on_null`).
+     - `DecodeTableElementsFromBytes(..., std::span<const u8> bytes, ReadWord&& fallback_read, ...)` lê direto via `std::memcpy(&word, bytes.data() + offset, 4)` quando `in_bounds_count == 0 || (u64{in_bounds_count - 1} * source.stride + element_end) <= bytes.size()`, com laço interno especializado para `active_count == 0` (sem testar exclusões por elemento). Mantém `ClassifyTableElement` intacta como oráculo.
+  3. **`SlotMemo` compacto em L1d (`src/video_core/texture_cache/compact_texture_table.h`):**
+     - Entradas de `8 B` (`u32 key; u16 generation; u16 slot;`) quando `handles.size() < 0x8000` (e fallback seguro para tabelas `>= 32.768` elementos): `tic_slots` `1024 × 8 B = 8 KiB`, `tsc_slots` `128 × 8 B = 1 KiB`, `pair_slots` (`key = tic_slot | (tsc_slot << 16) | (excluded << 31)`) `2048 × 8 B = 16 KiB` → **`25 KiB` totais** (< `32 KiB` L1d, queda de 3,6× vs `91 KiB`!).
+- **Testes + mutantes (`frame-stats-harness` + `native-shader-harness/ir_suite.sh`):**
+  - Diferencial `DecodeTableElementsFromBytes` vs `ClassifyTableElement` elemento a elemento cobrindo os 5 `TableElementOutcome`s (0 exclusões, múltiplas exclusões, `InvalidExclusion`, `OutsideBuffer`, `HandleOutsideLimits`, `bytes` truncado com fallback, `count == 0`, overflow de `offset`/`stride`).
+  - `HandleTableCache<4>`: alternância de 4 tabelas (4/4 hits, `descriptor_cache` mantido `current == true`), 5ª tabela evicta LRU in-place preservando `descriptor_cache` (`current == false`, `words`/`keys` preservados, 0 realocações após warmup), tabela com `source.size < count * stride` dando `cacheable == true` (hit na 2ª chamada!), tabela `> 64 KiB` restrita à via 0, e `InvalidExclusion` deixando o slot LRU intacto.
+  - `CompactTextureTable::Build`: equivalência exata de `element_tics`, `unique_tics`, `unique_tscs`, `pairs`, `element_pairs` e wrap de geração `u16` (`65.536` builds consecutivos sem colisão fantasma!).
+  - Mutantes: pular validação `InvalidExclusion`, usar `cacheable` antigo (`source.size < count * stride`), zerar `descriptor_cache` no miss e quebrar wrap de geração `u16` têm de falhar por asserção.
+
+#### 3. Protocolo de A/B Windows e condições de parada ("Pare se")
+- **Ordem de medição (`measurement.md`, sacada do Ocarina, e conferência no FE):**
+  1. `QC-1`: comparar perfil sem stats (espera-se zerar `operator new`/`std::deque::emplace_back` sob `CounterReportAt` em `R` e na Base) e rodar sob `Accurate` + `Low` sem regressão de queries/imagem.
+  2. `TC-M1`: conferir `CompactTextureStats` (`reused / (reused + decoded)`, `descriptor_hits`, `descriptor_patches`, `unique_views`/`pairs` sem inflação no FE) e perfil de `R` sem stats (`DecodeTableElements` + `CompactTextureTable::Build` + `PushImageDescriptors`).
+  3. **Pare se:** `TC-M1` não derrubar `DecodeTableElements + Build` em ≥ 50% no perfil de `R`, ou inflar `unique_views`/`pairs` em > 2% no FE (sinal de colisões no `SlotMemo` de 1024 TICs — nesse caso subir só `tic_slots` para `2048` mantendo 8 B = `33 KiB`).
+- **Fora do Bloco 4 por enquanto:** `PD2-COMPUTE` (`DispatchCompute` em `R`) só abre desenho depois que o A/B dos Blocos 1–3+4 mostrar se `E` ainda é mais lento que `R`.
