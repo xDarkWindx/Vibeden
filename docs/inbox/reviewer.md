@@ -1,6 +1,5 @@
 # Pedido em aberto ao revisor
 
-Delta final do **Bloco Crítico 3** fechando **`BC3-B5` e `BC3-B6`** (e incorporando `BC3-D15`/`D16`) em `docs/draw-path-plan.md` **`32.94`** (sobre `407e84c`; `LW-2b` e `BC3-B1`/`B2`/`B4` já fechados):
-- **`BC3-B5`:** `BufferCache::NoteGuestWrite(addr, size)` (exige `buffer_cache.mutex`). Em `maxwell_dma.cpp:107` (thread `E`/Frente sem split), entra via `RasterizerInterface::NoteDirectGuestWrite` que toma `buffer_cache.mutex` + `CacheLockMark` (`PD2-E4-B2`). Em `texture_cache.h:1355` (thread de fences), entra via gancho passado por `FenceManager::PopAsyncFlushes` (`fence_manager.h:327–332`, onde `buffer_cache.mutex` já está tomado), sem acoplamento direto entre os caches. Teste concorrente sob TSan no `frame-stats-harness`.
-- **`BC3-B6`:** switch exaustivo no log de `buffer_cache.h:79–96` nomeando `keep` e `keep-verify`, declarando mitigação relaxada e apontando `32.92/32.94`; declaração completa de 4.1 (o que fica relaxado e para quem + evidência de que cabe: ~2,0–2,5 ms/f em `stage buffers` vs `keep` em 4,3 KiB L1 com `keep-verify`).
-- **`BC3-D15`/`D16`:** `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)` em `MemoryReadView(F&)`; `keep` no Combo condicionado à verificação de `GpuModified` em `E` no diff do Bloco 2 (`32.88`).
+Nenhum pedido em aberto no momento.
+- Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`) aprovado no desenho em `docs/draw-path-plan.md` `32.95` (`2250ff3`).
+- Aguarda a entrega do Bloco Crítico 2 (`32.88`) pelo codador.
