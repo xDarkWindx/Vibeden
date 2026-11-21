@@ -900,6 +900,16 @@ TEST_CASE("render view PD2-E4e-B1: a table or record is captured only through on
     CHECK(reads == 0);
 }
 
+namespace {
+/// A room as the streamer reports it with a report on the tail (BC1-TRAP-4: a reset then spends a step); `Refresh({..})`
+/// alone is a tail without one, whose reset is a discard.
+V::SamplesPressure WithTail(std::size_t packets, std::size_t slices, std::size_t reports, std::size_t bank_slots) {
+    V::SamplesPressure room{packets, slices, reports, bank_slots};
+    room.tail_has_report = true;
+    return room;
+}
+} // namespace
+
 TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are posted only with strict samples room",
           "[render-view]") {
     V::SamplesPostBudget budget;
@@ -909,7 +919,7 @@ TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are p
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     CHECK_FALSE(budget.TryReserveReset());
     // Room for two of each: one is posted, the last is kept (strict room, Margin 1).
-    budget.Refresh({2, 2, 2, 2});
+    budget.Refresh(WithTail(2, 2, 2, 2));
     CHECK(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveClear()); // one step and one slot left: a clear could start the last slice
     CHECK_FALSE(budget.TryReserveDraw());
@@ -918,54 +928,54 @@ TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are p
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     // The ring near full (MaxPackets - 1 sealed): a report could seal the last packet and drain; a draw or clear could
     // seal (full tail) or drain (PrepareCounter with InFlight == MaxPackets), and a reset could seal on its zeroing.
-    budget.Refresh({1, 100, 100, 100});
+    budget.Refresh(WithTail(1, 100, 100, 100));
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     CHECK_FALSE(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     // One packet more than the margin: all four go.
-    budget.Refresh({2, 100, 100, 100});
+    budget.Refresh(WithTail(2, 100, 100, 100));
     CHECK(budget.TryReserveClear());
     CHECK(budget.TryReserveDraw());
     CHECK(budget.TryReserveReset());
     // The ring full.
-    budget.Refresh({0, 100, 100, 100});
+    budget.Refresh(WithTail(0, 100, 100, 100));
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     CHECK_FALSE(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     // Reports full on the tail.
-    budget.Refresh({100, 100, 1, 100});
+    budget.Refresh(WithTail(100, 100, 1, 100));
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     CHECK(budget.TryReserveReset());
     CHECK(budget.TryReserveDraw());
     // The tail at its last steps (MaxSlices - 1): no draw, clear or reset (a zeroing or a seal could drain).
-    budget.Refresh({100, 1, 100, 100});
+    budget.Refresh(WithTail(100, 1, 100, 100));
     CHECK_FALSE(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     CHECK(budget.TryReserveQuery(0x1000, 4));
     // Banks used up (no free bank after the current one): no draw or clear; a reset or report takes no slot.
-    budget.Refresh({100, 100, 100, 0});
+    budget.Refresh(WithTail(100, 100, 100, 0));
     CHECK_FALSE(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveDraw());
     CHECK(budget.TryReserveReset());
     CHECK(budget.TryReserveQuery(0x1000, 4));
     // Each report takes a packet (a seal) as well as a report.
-    budget.Refresh({3, 100, 100, 100});
+    budget.Refresh(WithTail(3, 100, 100, 100));
     CHECK(budget.TryReserveQuery(0x1000, 4));
     CHECK(budget.TryReserveQuery(0x1000, 4));
     CHECK_FALSE(budget.TryReserveQuery(0x1000, 4));
     CHECK(budget.Room().packets == 1);
     // One free slot left (== Margin): refused; two: posted.
-    budget.Refresh({100, 100, 100, 1});
+    budget.Refresh(WithTail(100, 100, 100, 1));
     CHECK_FALSE(budget.TryReserveClear());
     CHECK_FALSE(budget.TryReserveDraw());
-    budget.Refresh({100, 100, 100, 2});
+    budget.Refresh(WithTail(100, 100, 100, 2));
     CHECK(budget.TryReserveDraw());
     // A report, then draws until the tail reaches the margin: the draws are refused before the steps run out, and the
     // packets the report reserved are never touched (B4': no draw seals).
-    budget.Refresh({100, 4, 100, 100});
+    budget.Refresh(WithTail(100, 4, 100, 100));
     CHECK(budget.TryReserveQuery(0x1000, 4));
     const std::size_t packets_after_report = budget.Room().packets;
     CHECK(budget.TryReserveDraw());
@@ -975,7 +985,7 @@ TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are p
     CHECK(budget.Room().slices == V::SamplesPostBudget::Margin);
     CHECK(budget.Room().packets == packets_after_report);
     // A draw takes its slice and slot from what follows it, down to the margin.
-    budget.Refresh({100, 3, 100, 3});
+    budget.Refresh(WithTail(100, 3, 100, 3));
     CHECK(budget.TryReserveDraw());
     CHECK(budget.Room().slices == 2);
     CHECK(budget.Room().bank_slots == 2);
@@ -985,7 +995,7 @@ TEST_CASE("render view PD2-E5-B2/B3/B4': draws, clears, reports and resets are p
     CHECK_FALSE(budget.TryReserveDraw());
     CHECK_FALSE(budget.TryReserveReset());
     // A refresh after R played gives the room back; an invalidation takes it away.
-    budget.Refresh({10, 10, 10, 10});
+    budget.Refresh(WithTail(10, 10, 10, 10));
     CHECK(budget.TryReserveReset());
     CHECK(budget.Room().slices == 9);
     budget.Invalidate();
@@ -1020,7 +1030,7 @@ TEST_CASE("render view posting line: posted and lent draws by reason, the guard,
     counters.catch_up_sites[static_cast<std::size_t>(V::CatchUpSite::LendDraw)] = 2;
     const std::string line = V::FormatPosting(counters.Take(), 100, 2000, 3, 1, 0, 2.0);
     CHECK(line == "; posting (E4): draws posted 300/s, clears posted 5/s, counter reports posted 3/s, counter "
-                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, samples drains in a posted packet (must be 0, "
+                  "resets posted 2/s, fragment barriers posted 4/s, run on E for samples room 1/s, sync view skipped 0/s, samples drains in a posted packet (must be 0, "
                   "process) 0, lent by reason: indirect 10/s, pipeline not ready 2/s; E caught R "
                   "up by entry: query 7/s, lend draw 1/s; E park sleep by site (ms/s): none; stream "
                   "writes: caught R up 50/s, ahead of R 1000/s, guard retried after a remap 0/s; front caught R up at an entry 0/s; R submissions held 1/s; caught R up for descriptor room 0/s, for "
@@ -1515,8 +1525,42 @@ struct LedgerModel {
     std::size_t slot{};
     std::size_t query{};
     std::size_t drains{};
+    std::uint64_t unbudgeted{}; ///< the streamer's NoteUnbudgetedMutation count (BC1-B3)
     void Seal() {
         (void)ledger.Seal();
+    }
+    // Mutations of the ledger made outside a posted packet (E, the front under a fence, a lent body): each one counts, as
+    // the streamer's NoteUnbudgetedMutation does. None may drain here (E may, in the emulator; the test keeps the ring).
+    [[nodiscard]] bool ForeignHasRoom() const {
+        return ledger.InFlight() + 2 < S::MaxPackets && ledger.Slices() + 2 < S::MaxSlices && !ledger.Active();
+    }
+    void ForeignSeal() { // a fence's Presync of the front
+        S::Presync(ledger, [] {}, [this] {
+            Seal();
+            ++unbudgeted;
+        });
+    }
+    void ForeignReport(std::uint64_t address, std::size_t width) { // a report run on E
+        if (ledger.ReportsFull() || ledger.TailCrosses(address, width)) {
+            return;
+        }
+        ledger.AddReport(query++, address, width);
+        ++unbudgeted;
+    }
+    void ForeignReset() { // a lent body's reset
+        const S::ResetOutcome outcome = S::ResetTail(ledger, [] {}, [this] { Seal(); ++unbudgeted; }, [this] { ++drains; });
+        if (outcome == S::ResetOutcome::Zeroed) {
+            ++unbudgeted;
+        }
+        if (outcome == S::ResetOutcome::Discard || outcome == S::ResetOutcome::Sealed) {
+            ledger.Reset();
+            ++unbudgeted;
+        }
+    }
+    void ForeignBegin() { // a lent draw's slice
+        ledger.Begin(0, 1, slot++);
+        ledger.Pause();
+        ++unbudgeted;
     }
     void FillRing(std::size_t free_slots) {
         while (ledger.InFlight() < S::MaxPackets - free_slots) {
@@ -1540,6 +1584,9 @@ struct LedgerModel {
         pressure.slices = S::MaxSlices - ledger.Slices();
         pressure.reports = S::MaxReports - ledger.TailReports();
         pressure.bank_slots = 1'000'000;
+        pressure.tail_has_report = ledger.TailHasReport();
+        pressure.last_is_zeroing = ledger.LastStepIsZeroing();
+        pressure.unbudgeted_mutations = unbudgeted;
         if (with_regions) {
             pressure.regions_known = true;
             ledger.ForEachTailRegion([&](std::uint64_t address, std::size_t width) {
@@ -1581,6 +1628,7 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
           "[render-view]") {
     std::uint64_t accepted_reports = 0;
     std::uint64_t reports_without_packet = 0;
+    std::uint64_t foreign_moves = 0;
     for (std::uint32_t seed = 1; seed <= 40; ++seed) {
         INFO("seed " << seed);
         std::mt19937 rng{seed};
@@ -1616,6 +1664,47 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
         };
         const auto pressure = [&model](bool with_regions) { return model.Pressure(with_regions); };
         for (int step = 0; step < 3000; ++step) {
+            // R finishes what it was given on its own now and then (no catch-up of E, so no request to refresh).
+            if (!queue.empty() && pick(4) == 0) {
+                play();
+            }
+            // BC1-B3 (32.67): with R caught up, something other than the budget moves the ledger now and then.
+            if (queue.empty() && model.ForeignHasRoom() && pick(2) == 0) {
+                const std::size_t saved_drains = model.drains;
+                switch (pick(6)) {
+                case 0:
+                    model.ForeignSeal();
+                    break;
+                case 1:
+                case 5:
+                    model.ForeignReport(0x8000 + std::uint64_t{pick(24)} * 4, pick(2) != 0 ? 8 : 4);
+                    break;
+                case 2:
+                    model.ForeignReset();
+                    break;
+                case 3:
+                    model.ForeignBegin();
+                    break;
+                default:
+                    model.ForeignSeal();
+                    model.ForeignSeal();
+                    break;
+                }
+                model.drains = saved_drains;
+                ++foreign_moves;
+            }
+            if (queue.empty()) {
+                // The room is a lower bound of the real one (BC1-D8): slices only grow back through a predicted discard.
+                const V::SamplesPressure& room = budget.Room();
+                if (budget.NeedsRefresh() || room.unbudgeted_mutations != model.unbudgeted) {
+                    // stale by the count: the next reservation re-reads (checked by the drains below)
+                } else {
+                    REQUIRE(room.packets <= S::MaxPackets - model.ledger.InFlight());
+                    REQUIRE(room.slices <= S::MaxSlices - model.ledger.Slices());
+                    REQUIRE(room.reports <= S::MaxReports - model.ledger.TailReports());
+                    REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
+                }
+            }
             const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(4));
             // Addresses near each other: identical, A / A + 4 of 8 bytes, and distinct.
             const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
@@ -1624,14 +1713,14 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
             bool ok = false;
             switch (op) {
             case Op::Draw:
-                ok = budget.TryReserveDraw(caught_up, pressure);
+                ok = budget.TryReserveDraw(caught_up, model.unbudgeted, pressure);
                 break;
             case Op::Clear:
-                ok = budget.TryReserveClear(caught_up, pressure);
+                ok = budget.TryReserveClear(caught_up, model.unbudgeted, pressure);
                 break;
             case Op::Report: {
                 const std::size_t packets_before = budget.Room().packets;
-                ok = budget.TryReserveQuery(address, width, caught_up, pressure);
+                ok = budget.TryReserveQuery(address, width, caught_up, model.unbudgeted, pressure);
                 if (ok) {
                     ++accepted_reports;
                     reports_without_packet += budget.Room().packets == packets_before ? 1 : 0;
@@ -1639,7 +1728,7 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
                 break;
             }
             case Op::Reset:
-                ok = budget.TryReserveReset(caught_up, pressure);
+                ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
                 break;
             }
             if (ok) {
@@ -1657,6 +1746,7 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
     }
     CHECK(accepted_reports > 10000);
     CHECK(reports_without_packet > 1000); // the new rule did let reports go without a packet
+    CHECK(foreign_moves > 200);           // BC1-B3: the ledger was moved behind the budget's back, and nothing drained
 }
 
 TEST_CASE("samples budget L4-1: with room and no crossing the whole sequence passes; a crossing, unknown regions or an "
@@ -1715,55 +1805,272 @@ TEST_CASE("samples budget L4-1: with room and no crossing the whole sequence pas
     }
 }
 
-TEST_CASE("samples budget L4-1: refreshed only when valid and R caught up, which corrects a ledger moved behind its back",
+TEST_CASE("samples budget BC1-TRAP-3/B3/D9: the room is re-read only when a catch-up asked, the count of unbudgeted ledger "
+          "mutations moved, or the reservation would fail or spend a packet",
           "[render-view]") {
     LedgerModel model;
-    model.FillRing(4);
+    model.FillRing(40);
     V::SamplesPostBudget budget;
     int reads = 0;
     const auto pressure = [&](bool with_regions) {
         ++reads;
         return model.Pressure(with_regions);
     };
-    // Not valid yet (startup): no refresh even with R caught up, nothing posted.
-    CHECK_FALSE(budget.TryReserveDraw(true, pressure));
+    // Not valid yet (startup): no read even with R caught up, nothing posted.
+    CHECK_FALSE(budget.TryReserveDraw(true, model.unbudgeted, pressure));
     CHECK(reads == 0);
     budget.Refresh(model.Pressure(true));
-    // The ledger is moved by E itself behind the budget's back (PrepareCounter's double seal, L4-D1): two seals.
-    model.ledger.Begin(0, 1, model.slot++);
-    model.ledger.Pause();
-    model.Seal();
-    model.ledger.Begin(0, 1, model.slot++);
-    model.ledger.Pause();
-    model.Seal(); // 2 free now, the budget still thinks 4
-    // R behind: no refresh, the stale room is used (no read).
-    CHECK(budget.TryReserveQuery(0x1000, 8, false, pressure));
+    // Plenty of room, nothing moved, no needs_refresh: draws, clears and disjoint reports never read (BC1-TRAP-3).
+    for (std::uint64_t i = 0; i < 50; ++i) {
+        REQUIRE(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+        REQUIRE(budget.TryReserveClear(true, model.unbudgeted, pressure));
+        REQUIRE(budget.TryReserveQuery(0x1000, 8, true, model.unbudgeted, pressure)); // the same region: no seal
+    }
     CHECK(reads == 0);
-    // R caught up: refreshed first, the real room (2 free) decides.
-    budget.Refresh(model.Pressure(true));
-    model.ledger.Begin(0, 1, model.slot++);
-    model.ledger.Pause();
-    model.Seal(); // 1 free: a report could seal into a full ring
-    CHECK_FALSE(budget.TryReserveQuery(0x2004, 4, true, pressure)); // refreshed: packets == 1 == Margin
+    // A crossing report would spend a packet: it reads (once) before it does.
+    CHECK(budget.TryReserveQuery(0x1004, 8, true, model.unbudgeted, pressure));
     CHECK(reads == 1);
-    CHECK(budget.Room().packets == 1);
-    // The step forms refresh too, without the regions (L4-D12).
-    bool asked_regions = true;
-    const auto step_pressure = [&](bool with_regions) {
-        asked_regions = with_regions;
-        return model.Pressure(with_regions);
+    // MarkCaughtUp (a catch-up or a carried drain): the next reservation re-reads, the one after it does not.
+    reads = 0;
+    budget.MarkCaughtUp();
+    CHECK(budget.NeedsRefresh());
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK_FALSE(budget.NeedsRefresh());
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    // R behind with needs_refresh: nothing is read and nothing is posted (the stale room is not trusted).
+    budget.MarkCaughtUp();
+    CHECK_FALSE(budget.TryReserveDraw(false, model.unbudgeted, pressure));
+    CHECK_FALSE(budget.TryReserveReset(false, model.unbudgeted, pressure));
+    CHECK_FALSE(budget.TryReserveQuery(0x5000, 8, false, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure)); // caught up: read, posted
+    CHECK(reads == 2);
+    // BC1-D9: a packet without a reservation (a fragment barrier) serves a catch-up's request too.
+    budget.MarkCaughtUp();
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 3);
+    CHECK_FALSE(budget.NeedsRefresh());
+    // BC1-B3: the ledger moved by something the budget did not pay for (a fence's seal on the front). R caught up: the next
+    // reservation sees the count and re-reads; the room then is the real one.
+    reads = 0;
+    model.ledger.AddReport(model.query++, 0x7000, 8);
+    model.ForeignSeal();
+    const std::size_t believed = budget.Room().packets;
+    CHECK(model.unbudgeted == 1);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    CHECK(budget.Room().packets == S::MaxPackets - model.ledger.InFlight());
+    CHECK(budget.Room().packets < believed);
+    // The same with R behind: the count raises needs_refresh (refuse until the next catch-up), no read.
+    reads = 0;
+    model.ForeignBegin();
+    CHECK_FALSE(budget.TryReserveDraw(false, model.unbudgeted, pressure));
+    CHECK(budget.NeedsRefresh());
+    CHECK(reads == 0);
+    CHECK(budget.TryReserveDraw(true, model.unbudgeted, pressure));
+    CHECK(reads == 1);
+    // BC1-D9: a packet outside the reservations (a fragment barrier) re-reads on a moved count, without the needs_refresh guard.
+    reads = 0;
+    model.ForeignBegin();
+    CHECK_FALSE(budget.NeedsRefresh());
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 1);
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure); // nothing moved: no read
+    CHECK(reads == 1);
+    // Invalid (a bind): never read, never raised.
+    budget.Invalidate();
+    model.ForeignBegin();
+    budget.RefreshIfNeeded(true, model.unbudgeted, pressure);
+    CHECK(reads == 1);
+    CHECK_FALSE(budget.NeedsRefresh());
+    // A step that would fail with R caught up reads once to see what R retired (the limit may have grown back).
+    LedgerModel tight;
+    tight.FillRing(3);
+    tight.RetireAll(); // the GPU finished everything the ring held
+    V::SamplesPostBudget low;
+    low.Refresh(V::SamplesPressure{1, 100, 100, 100}); // believed full: a refusal without the read
+    int tight_reads = 0;
+    const auto tight_pressure = [&](bool with_regions) {
+        ++tight_reads;
+        return tight.Pressure(with_regions);
     };
-    CHECK_FALSE(budget.TryReserveClear(true, step_pressure));
-    CHECK_FALSE(asked_regions);
-    asked_regions = true;
-    CHECK_FALSE(budget.TryReserveReset(true, step_pressure));
-    CHECK_FALSE(asked_regions);
-    bool report_regions = false;
-    (void)budget.TryReserveQuery(0x3000, 8, true, [&](bool with_regions) {
-        report_regions = with_regions;
-        return model.Pressure(with_regions);
-    });
-    CHECK(report_regions);
+    CHECK(low.TryReserveDraw(true, tight.unbudgeted, tight_pressure));
+    CHECK(tight_reads == 1);
+    // With R behind the same refusal stands and nothing is read.
+    low.Refresh(V::SamplesPressure{1, 100, 100, 100});
+    CHECK_FALSE(low.TryReserveDraw(false, tight.unbudgeted, tight_pressure));
+    CHECK(tight_reads == 1);
+}
+
+TEST_CASE("samples budget BC1-TRAP-4/D8: a reset is predicted by the Ledger's outcome (discard, already zero, zeroing), and "
+          "the prediction stays a lower bound",
+          "[render-view]") {
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    // A tail with no report: a reset discards it (slices back to MaxSlices) and spends no step, however low `slices` was.
+    {
+        V::SamplesPressure room{40, 2, 100, 100};
+        budget.Refresh(room);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == S::MaxSlices);
+        CHECK(budget.TryReserveReset()); // again: still a discard
+        CHECK(budget.Room().slices == S::MaxSlices);
+    }
+    // A report on the tail: the first reset takes a step, the second (already zero) takes none.
+    {
+        V::SamplesPressure room = WithTail(40, 10, 100, 100);
+        budget.Refresh(room);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+        CHECK(budget.Room().last_is_zeroing);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+        // A draw and a report take the zeroing off the room's answer (the real Ledger keeps it after a report: the room
+        // is conservative there, BC1-D8) and the next reset spends a step again.
+        CHECK(budget.TryReserveDraw());
+        CHECK_FALSE(budget.Room().last_is_zeroing);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 7);
+        CHECK(budget.TryReserveQuery(0x1000, 8));
+        CHECK_FALSE(budget.Room().last_is_zeroing);
+        CHECK(budget.Room().tail_has_report);
+    }
+    // A report accepted on a tail without one makes the tail's reset a real step (not a discard that would raise `slices`).
+    {
+        budget.Refresh(V::SamplesPressure{40, 10, 100, 100});
+        CHECK_FALSE(budget.Room().tail_has_report);
+        CHECK(budget.TryReserveQuery(0x1000, 8));
+        CHECK(budget.Room().tail_has_report);
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == 9);
+    }
+    // A reset that would fail with R caught up reads once: what R retired may have made room (and a report on the tail whose
+    // reset the believed room refused is posted after the read); with R behind the refusal stands, with no read.
+    {
+        int reads = 0;
+        const auto pressure = [&](bool with_regions) {
+            ++reads;
+            return model.Pressure(with_regions);
+        };
+        model.ledger.AddReport(model.query++, 0x1000, 8);
+        budget.Refresh(WithTail(40, V::SamplesPostBudget::Margin, 100, 100));
+        CHECK_FALSE(budget.TryReserveReset(false, model.unbudgeted, pressure));
+        CHECK(reads == 0);
+        CHECK(budget.TryReserveReset(true, model.unbudgeted, pressure));
+        CHECK(reads == 1);
+    }
+    // At the margin a reset with a report on the tail and a step to spend is refused; a discard or an already-zero one is not.
+    {
+        budget.Refresh(WithTail(40, V::SamplesPostBudget::Margin, 100, 100));
+        CHECK_FALSE(budget.TryReserveReset());
+        V::SamplesPressure zero = WithTail(40, V::SamplesPostBudget::Margin, 100, 100);
+        zero.last_is_zeroing = true;
+        budget.Refresh(zero);
+        CHECK(budget.TryReserveReset());
+        budget.Refresh(V::SamplesPressure{40, V::SamplesPostBudget::Margin, 100, 100}); // no report: discard
+        CHECK(budget.TryReserveReset());
+        CHECK(budget.Room().slices == S::MaxSlices);
+    }
+    // The Streamer's answers: the real Ledger agrees with each prediction.
+    {
+        LedgerModel real;
+        real.FillRing(40);
+        real.ledger.Begin(0, 1, real.slot++);
+        real.ledger.Pause();
+        V::SamplesPostBudget predicted;
+        predicted.Refresh(real.Pressure(true)); // no report
+        CHECK_FALSE(predicted.Room().tail_has_report);
+        CHECK(predicted.TryReserveReset());
+        real.Reset();
+        CHECK(predicted.Room().slices == S::MaxSlices - real.ledger.Slices());
+        real.ledger.AddReport(real.query++, 0x1000, 8);
+        predicted.Refresh(real.Pressure(true));
+        CHECK(predicted.Room().tail_has_report);
+        CHECK(predicted.TryReserveReset());
+        real.Reset(); // Zeroed
+        CHECK(predicted.Room().slices == S::MaxSlices - real.ledger.Slices());
+        CHECK(predicted.Room().last_is_zeroing == real.ledger.LastStepIsZeroing());
+        // Ledger::AddReport leaves last_is_zeroing; the budget's room drops it (conservative), a refresh gives it back.
+        CHECK(predicted.TryReserveQuery(0x2000, 8));
+        real.ledger.AddReport(real.query++, 0x2000, 8);
+        CHECK(real.ledger.LastStepIsZeroing());
+        CHECK_FALSE(predicted.Room().last_is_zeroing);
+    }
+}
+
+TEST_CASE("samples budget L4-D15: a region joins the superset once", "[render-view]") {
+    LedgerModel model;
+    model.FillRing(40);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(budget.TryReserveQuery(0x1000, 8));
+        REQUIRE(budget.TryReserveQuery(0x1008, 8));
+    }
+    CHECK(budget.Room().region_count == 2);
+    CHECK_FALSE(budget.Room().regions_overflow);
+}
+
+TEST_CASE("PD2-SYNC-DIRTY: ShouldSyncView skips only when every input says nothing moved", "[render-view]") {
+    CHECK_FALSE(V::ShouldSyncView(true, true, true, true, false, false, 0, false));
+    // Each input alone makes the sync run.
+    CHECK(V::ShouldSyncView(false, true, true, true, false, false, 0, false)); // R was behind
+    CHECK(V::ShouldSyncView(true, false, true, true, false, false, 0, false)); // the last sync was not at a catch-up
+    CHECK(V::ShouldSyncView(true, true, false, true, false, false, 0, false)); // another bound engine
+    CHECK(V::ShouldSyncView(true, true, true, false, false, false, 0, false)); // another epoch
+    CHECK(V::ShouldSyncView(true, true, true, true, true, false, 0, false));   // a seed is asked
+    CHECK(V::ShouldSyncView(true, true, true, true, false, true, 0, false));   // an HLE program is writing
+    CHECK(V::ShouldSyncView(true, true, true, true, false, false, 1, false));  // a word was written
+    CHECK(V::ShouldSyncView(true, true, true, true, false, false, 0, true));   // a forwarded flag is set
+}
+
+TEST_CASE("PD2-SYNC-DIRTY: Pack with nothing written and no seed answers an empty delta and takes no scan", "[render-view]") {
+    constexpr std::size_t kSmall = 64;
+    V::WrittenWords<kSmall> written;
+    std::array<V::Word, kSmall> words{};
+    std::array<std::array<std::uint8_t, kSmall>, 1> tables{};
+    V::Delta<8> delta;
+    // Garbage from an earlier packet: the empty answer must clear all of it.
+    delta.count = 5;
+    delta.overflow = true;
+    delta.seed = true;
+    delta.raised.Set(3);
+    V::Pack(written, words.data(), tables, false, delta);
+    CHECK(delta.count == 0);
+    CHECK_FALSE(delta.overflow);
+    CHECK_FALSE(delta.seed);
+    CHECK_FALSE(delta.raised.Test(3));
+    CHECK(written.Count() == 0);
+    // A seed asked still answers a seed, and a written word still answers its pair.
+    V::Pack(written, words.data(), tables, true, delta);
+    CHECK(delta.seed);
+    written.Note(7);
+    words[7] = 42;
+    V::Pack(written, words.data(), tables, false, delta);
+    REQUIRE(delta.count == 1);
+    CHECK(delta.pairs[0].index == 7);
+    CHECK(delta.pairs[0].value == 42);
+    CHECK(written.Count() == 0);
+}
+
+TEST_CASE("PD2-SYNC-DIRTY counters: the window takes sync_view_skipped and the reports without a packet; the lines say them",
+          "[render-view]") {
+    V::CheckCounters counters;
+    V::CheckCounters::Add(counters.sync_view_skipped, 30);
+    V::CheckCounters::Add(counters.samples_reports_no_packet, 10);
+    const V::CheckSnapshot window = counters.Take();
+    CHECK(window.sync_view_skipped == 30);
+    CHECK(window.samples_reports_no_packet == 10);
+    CHECK(V::FormatPosting(window, 0, 0, 0, 0, 0, 2.0).find(", sync view skipped 15/s,") != std::string::npos);
+    // Reports without a packet alone keep the seals part on (it is not empty), and it says them per second.
+    CHECK(V::FormatSamplesSeals(window, 2.0, false) ==
+          "; samples seals in a posted packet: cross 0/s; must be 0: full 0, slices 0, reset 0, other 0; reports without "
+          "packet 5/s");
+    const V::CheckSnapshot next = counters.Take();
+    CHECK(next.sync_view_skipped + next.samples_reports_no_packet == 0);
 }
 
 TEST_CASE("samples seals L4-1: by cause on R, only a crossing is not a defect, and the line says them", "[render-view]") {
@@ -1778,12 +2085,14 @@ TEST_CASE("samples seals L4-1: by cause on R, only a crossing is not a defect, a
     V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Other)], 3);
     const V::CheckSnapshot window = counters.Take();
     CHECK(V::FormatSamplesSeals(window, 2.0, false) ==
-          "; samples seals in a posted packet: cross 20/s; must be 0: full 0, slices 0, reset 2, other 3");
+          "; samples seals in a posted packet: cross 20/s; must be 0: full 0, slices 0, reset 2, other 3; reports without "
+          "packet 0/s");
     const V::CheckSnapshot next = counters.Take();
     CHECK(next.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Cross)] == 0);
     CHECK(V::FormatSamplesSeals(next, 2.0, false).empty());
     CHECK(V::FormatSamplesSeals(next, 2.0, true) ==
-          "; samples seals in a posted packet: cross 0/s; must be 0: full 0, slices 0, reset 0, other 0");
+          "; samples seals in a posted packet: cross 0/s; must be 0: full 0, slices 0, reset 0, other 0; reports without "
+          "packet 0/s");
     V::CheckSnapshot full{};
     full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Full)] = 1;
     full.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Slices)] = 4;

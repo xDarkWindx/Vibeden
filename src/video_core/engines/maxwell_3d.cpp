@@ -456,18 +456,21 @@ void Maxwell3D::ConsumeSinkImpl(Core::System& system) {
 }
 
 void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     // CallMethod for a method that executes nothing is these two calls and then ProcessMethodCall, whose switch and the draw
     // manager's find no label for it (src/tests/video_core/front_method_class.cpp pins that every label is executable).
     ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
 }
 
 void Maxwell3D::NoteDirectWrite(u32 method) {
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     if (written_words != nullptr) [[unlikely]] {
         written_words->Note(method);
     }
 }
 
 void Maxwell3D::NoteHleMacroFields() {
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     if (written_words == nullptr) {
         return;
     }
@@ -636,6 +639,7 @@ void Maxwell3D::CallMacroMethod(Core::System& system, u32 method, const std::vec
 }
 
 void Maxwell3D::CallMethod(Core::System& system, u32 method, u32 method_argument, bool is_last_call) {
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     // It is an error to write to a register other than the current macro's ARG register before
     // it has finished execution.
     if (executing_macro != 0) {
@@ -656,6 +660,7 @@ void Maxwell3D::CallMethod(Core::System& system, u32 method, u32 method_argument
 }
 
 void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {
+    ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
     // Methods after 0xE00 are special, they're actually triggers for some microcode that was
     // uploaded to the GPU during initialization.
     if (method >= MacroRegistersStart) {

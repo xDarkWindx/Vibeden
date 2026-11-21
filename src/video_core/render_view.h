@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "video_core/map_generation.h"
+#include "video_core/query_cache/sample_segments.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E3, policy render_thread=verify): the render thread's own view of the 3D engine's
@@ -217,6 +218,14 @@ struct Delta {
 template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
 void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
           Delta<MaxPairs>& out) {
+    // PD2-SYNC-DIRTY: no written word and no seed asked: nothing to scan or clear (`written` has no bit set).
+    if (!seed && written.Count() == 0) {
+        out.count = 0;
+        out.overflow = false;
+        out.seed = false;
+        out.raised = {};
+        return;
+    }
     out.count = 0;
     out.overflow = written.Count() > MaxPairs;
     out.raised = {};
@@ -256,6 +265,18 @@ void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::arra
         note_open_writer(written);
     }
     Pack(written, words, tables, seed, out);
+}
+
+/// PD2-SYNC-DIRTY (docs/draw-path-plan.md 32.65 2.2): whether a catch-up entry must copy the engine into the view
+/// (SyncViewEngine). It may be skipped only when every input says nothing moved since the last sync: R was already caught
+/// up, the last sync ran at a catch-up entry of this same bound engine and epoch (`same_epoch`: no register write outside
+/// `written`'s funnel since), no seed is asked, no HLE producer is writing, no word was written and no forwarded flag
+/// is set on the engine.
+[[nodiscard]] constexpr bool ShouldSyncView(bool r_was_caught_up, bool synced_at_catchup, bool same_bound,
+                                            bool same_epoch, bool need_seed, bool hle_writing,
+                                            std::size_t written_count, bool any_forwarded_flag) noexcept {
+    return !(r_was_caught_up && synced_at_catchup && same_bound && same_epoch && !need_seed && !hle_writing &&
+             written_count == 0 && !any_forwarded_flag);
 }
 
 /// Where a view and the engine first differ.
@@ -1025,6 +1046,13 @@ struct SamplesPressure {
     std::size_t region_count{};
     bool regions_known{};
     bool regions_overflow{};
+    /// PD2-SYNC-DIRTY (BC1-TRAP-4): the open tail holds a report / its last step is a zeroing (the Ledger's own answers), so
+    /// a reset's outcome (Discard, AlreadyZero, Zeroed) is predicted exactly.
+    bool tail_has_report{};
+    bool last_is_zeroing{};
+    /// PD2-SYNC-DIRTY (BC1-B3, 32.67): the streamer's count of ledger mutations made outside a posted packet, as read when
+    /// this room was taken. A different count later means something moved the ledger behind the budget's back.
+    std::uint64_t unbudgeted_mutations{};
 };
 
 /// PD2-E5-B2/B3/B4': what E may still post that reaches the samples counter on R without it ever draining or sealing
@@ -1050,34 +1078,67 @@ public:
     void Refresh(const SamplesPressure& pressure) {
         room = pressure; // without the regions, region_count is 0 and regions_known false: every report spends a packet
         valid = true;
+        needs_refresh = false;
     }
-    /// L4-1: refreshes only when the budget is valid (a startup or a bind keeps it invalid until a catch-up) and R is caught
-    /// up; `pressure(with_regions)` reads the counter with R idle. Only a report needs the regions (L4-D12).
+    /// PD2-SYNC-DIRTY: R was just caught up (a catch-up entry, a carried drain): the next reservation re-reads the counter.
+    void MarkCaughtUp() noexcept {
+        valid = true;
+        needs_refresh = true;
+    }
+    [[nodiscard]] bool NeedsRefresh() const noexcept {
+        return needs_refresh;
+    }
+    /// PD2-SYNC-DIRTY (BC1-TRAP-3, BC1-B3, BC1-D9): the one place the room is re-read. Only when the budget is valid (a
+    /// startup or a bind keeps it invalid until a catch-up). With R caught up: when a catch-up asked for it, or when the
+    /// streamer's count of ledger mutations made outside a posted packet is not the one the room was taken with (the front's
+    /// fence, a drain on E, a lent body: nothing the budget paid for). With R behind that second case cannot be read: it
+    /// raises `needs_refresh`, so every reservation refuses (conservatively) until the next catch-up. `pressure(true)`
+    /// reads the counter with R idle and with the regions.
     template <class Pressure>
-    void RefreshIfCaughtUp(bool caught_up, Pressure&& pressure, bool with_regions) {
-        if (valid && caught_up) {
-            Refresh(pressure(with_regions));
+    void RefreshIfNeeded(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        if (!valid) {
+            return;
+        }
+        const bool foreign = unbudgeted_mutations != room.unbudgeted_mutations;
+        if (!caught_up) {
+            needs_refresh = needs_refresh || foreign;
+            return;
+        }
+        if (needs_refresh || foreign) {
+            Refresh(pressure(true));
         }
     }
-    /// The forms the rasterizer uses: refreshed first when R is caught up.
+    /// The forms the rasterizer uses. The room is re-read only on demand (RefreshIfNeeded), or when the reservation would
+    /// fail (a limit R retired may have given back) or, for a report, would spend a packet: `room` stays a strict lower
+    /// bound of the Ledger's real room because every mutation the budget did not pay for raises the count above.
     template <class Pressure>
-    [[nodiscard]] bool TryReserveClear(bool caught_up, Pressure&& pressure) {
-        RefreshIfCaughtUp(caught_up, pressure, false);
-        return TryReserveClear();
+    [[nodiscard]] bool TryReserveClear(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        return TryReserveStepWith(caught_up, unbudgeted_mutations, pressure);
     }
     template <class Pressure>
-    [[nodiscard]] bool TryReserveDraw(bool caught_up, Pressure&& pressure) {
-        RefreshIfCaughtUp(caught_up, pressure, false);
-        return TryReserveDraw();
+    [[nodiscard]] bool TryReserveDraw(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        return TryReserveStepWith(caught_up, unbudgeted_mutations, pressure);
     }
+    /// BC1-TRAP-4, BC1-D8: a reset is predicted by what the Ledger will do with it (ResetTail): `!tail_has_report` discards
+    /// the tail (slices back to 0, so `room.slices` goes UP to MaxSlices: the only place a limit grows, exact because
+    /// `tail_has_report` is a superset of the real one while the unbudgeted count holds), `last_is_zeroing` is a no-op and
+    /// costs no step, anything else takes one step. `last_is_zeroing` falls to false at a report and a step in the room
+    /// while the real one does not at a report (Ledger::AddReport leaves it): conservative, the next refresh corrects it.
     template <class Pressure>
-    [[nodiscard]] bool TryReserveReset(bool caught_up, Pressure&& pressure) {
-        RefreshIfCaughtUp(caught_up, pressure, false);
+    [[nodiscard]] bool TryReserveReset(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (ResetWouldFail() && valid && caught_up) {
+            Refresh(pressure(true));
+        }
         return TryReserveReset();
     }
     template <class Pressure>
-    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width, bool caught_up, Pressure&& pressure) {
-        RefreshIfCaughtUp(caught_up, pressure, true);
+    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width, bool caught_up,
+                                       std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if ((QueryWouldFail() || MaySeal(address, width)) && valid && caught_up) {
+            Refresh(pressure(true));
+        }
         return TryReserveQuery(address, width);
     }
     /// A path that cannot see the counter (startup, a channel bind): nothing is posted until the next refresh.
@@ -1092,34 +1153,78 @@ public:
         return TryReserveStep();
     }
     /// A report of [address, address + width): a packet only when it may seal (it may cross the superset, or the regions
-    /// are not known); one report always.
+    /// are not known); one report always. The region is added to the superset once (L4-D15).
     [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width) {
-        if (!valid || room.packets <= Margin || room.reports <= Margin) {
+        if (QueryWouldFail()) {
             return false;
         }
-        if (!room.regions_known || room.regions_overflow || MayCross(address, width)) {
+        last_query_spent_packet = MaySeal(address, width);
+        if (last_query_spent_packet) {
             --room.packets;
         }
         --room.reports;
-        if (room.region_count < MaxSampleRegions) {
-            room.regions[room.region_count++] = {address, width};
-        } else {
-            room.regions_overflow = true;
+        room.tail_has_report = true;
+        room.last_is_zeroing = false;
+        if (!HasRegion(address, width)) {
+            if (room.region_count < MaxSampleRegions) {
+                room.regions[room.region_count++] = {address, width};
+            } else {
+                room.regions_overflow = true;
+            }
         }
         return true;
     }
     [[nodiscard]] bool TryReserveReset() {
-        if (!valid || room.packets <= Margin || room.slices <= Margin) {
+        if (!valid || needs_refresh || room.packets <= Margin) {
+            return false;
+        }
+        if (!room.tail_has_report) {
+            room.slices = Samples::MaxSlices; // Discard: the Ledger starts its tail again
+            room.last_is_zeroing = false;
+            return true;
+        }
+        if (room.last_is_zeroing) {
+            return true; // AlreadyZero: no step
+        }
+        if (room.slices <= Margin) {
             return false;
         }
         --room.slices;
+        room.last_is_zeroing = true;
         return true;
     }
     [[nodiscard]] const SamplesPressure& Room() const {
         return room;
     }
+    /// Whether the last accepted report spent a packet (it may seal); counted otherwise as `samples_reports_no_packet`.
+    [[nodiscard]] bool LastQuerySpentPacket() const noexcept {
+        return last_query_spent_packet;
+    }
 
 private:
+    [[nodiscard]] bool HasStepRoom() const {
+        return valid && !needs_refresh && room.packets > Margin && room.slices > Margin && room.bank_slots > Margin;
+    }
+    [[nodiscard]] bool ResetWouldFail() const {
+        return !valid || needs_refresh || room.packets <= Margin ||
+               (room.tail_has_report && !room.last_is_zeroing && room.slices <= Margin);
+    }
+    [[nodiscard]] bool QueryWouldFail() const {
+        return !valid || needs_refresh || room.packets <= Margin || room.reports <= Margin;
+    }
+    /// Whether a report here may seal the tail: regions unknown, more than kept, or one that crosses without being
+    /// identical (the superset).
+    [[nodiscard]] bool MaySeal(std::uint64_t address, std::uint64_t width) const {
+        return !room.regions_known || room.regions_overflow || MayCross(address, width);
+    }
+    [[nodiscard]] bool HasRegion(std::uint64_t address, std::uint64_t width) const {
+        for (std::size_t i = 0; i < room.region_count; ++i) {
+            if (room.regions[i].address == address && room.regions[i].width == width) {
+                return true;
+            }
+        }
+        return false;
+    }
     [[nodiscard]] bool MayCross(std::uint64_t address, std::uint64_t width) const {
         for (std::size_t i = 0; i < room.region_count; ++i) {
             const SampleRegion& region = room.regions[i];
@@ -1131,16 +1236,27 @@ private:
         }
         return false;
     }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveStepWith(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (!HasStepRoom() && valid && caught_up) {
+            Refresh(pressure(true)); // R retired packets or banks since: the limit may have grown back
+        }
+        return TryReserveStep();
+    }
     [[nodiscard]] bool TryReserveStep() {
-        if (!valid || room.packets <= Margin || room.slices <= Margin || room.bank_slots <= Margin) {
+        if (!HasStepRoom()) {
             return false;
         }
         --room.slices;
         --room.bank_slots;
+        room.last_is_zeroing = false;
         return true;
     }
     SamplesPressure room{};
     bool valid{};
+    bool needs_refresh{};
+    bool last_query_spent_packet{true};
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1288,6 +1404,8 @@ struct CheckSnapshot {
     std::uint64_t rt_mark_calls{};           ///< render target markings run (a changed target or generation)
     std::uint64_t rt_mark_segments{};        ///< contiguous device segments translated by those markings
     std::uint64_t rt_mark_uncertain{};       ///< markings that could not name every page (macro reads then catch R up)
+    std::uint64_t sync_view_skipped{};       ///< PD2-SYNC-DIRTY: catch-up entries that skipped SyncViewEngine (nothing moved)
+    std::uint64_t samples_reports_no_packet{}; ///< PD2-SYNC-DIRTY: counter reports posted without spending a packet
 };
 
 /// The emulator's counters: E and R both write them (serialized by the lend in E3), the statistics report reads them.
@@ -1306,6 +1424,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> acr_override{}, acr_true{}, acr_false{}, acr_conditional{}, acr_compare_values{},
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
+    std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
@@ -1377,6 +1496,8 @@ struct CheckCounters {
         s.rt_mark_calls = take(rt_mark_calls);
         s.rt_mark_segments = take(rt_mark_segments);
         s.rt_mark_uncertain = take(rt_mark_uncertain);
+        s.sync_view_skipped = take(sync_view_skipped);
+        s.samples_reports_no_packet = take(samples_reports_no_packet);
         return s;
     }
 };
@@ -1418,7 +1539,7 @@ inline CheckCounters checks;
                        per_second(c.posted_clears) + ", counter reports posted " + per_second(c.posted_queries) +
                        ", counter resets posted " + per_second(c.posted_resets) + ", fragment barriers posted " +
                        per_second(c.posted_fragment_barriers) + ", run on E for samples room " +
-                       per_second(c.samples_budget_refused) +
+                       per_second(c.samples_budget_refused) + ", sync view skipped " + per_second(c.sync_view_skipped) +
                        ", samples drains in a posted packet (must be 0, process) " +
                        std::to_string(c.samples_drains_posted) + ", lent by reason:";
     bool any = false;
@@ -1506,7 +1627,7 @@ inline CheckCounters checks;
 /// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
 /// none in the window and the policy not on.
 [[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always) {
-    std::uint64_t total = 0;
+    std::uint64_t total = c.samples_reports_no_packet;
     for (const std::uint64_t value : c.samples_seals_posted) {
         total += value;
     }
@@ -1519,7 +1640,8 @@ inline CheckCounters checks;
            Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
            "/s; must be 0: full " + std::to_string(at(SealCause::Full)) + ", slices " +
            std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) + ", other " +
-           std::to_string(at(SealCause::Other));
+           std::to_string(at(SealCause::Other)) + "; reports without packet " +
+           Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";
 }
 
 /// L4-0: one wait of E for R, timed spin and sleep included, into `counter` (null: statistics off, no stamp taken).

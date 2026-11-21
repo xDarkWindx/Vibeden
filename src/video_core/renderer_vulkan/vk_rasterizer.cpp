@@ -200,6 +200,11 @@ struct RasterizerVulkan::RenderViewState {
     /// A catch-up entry ran on E since the last packet: it may have consumed or raised R's flags on the engine, which the
     /// delta does not carry; the view takes the engine's flags at the next draw instead of comparing them.
     bool resync{};
+    /// PD2-SYNC-DIRTY: the last SyncViewEngine ran at a catch-up entry, for this bound engine and its epoch; a packet, a
+    /// lent draw or a bind clears it (the view then moved without a sync).
+    bool synced_at_catchup{false};
+    const Tegra::Engines::Maxwell3D* synced_bound{nullptr};
+    u64 synced_epoch{0};
 
     RenderViewState() {
         using Owner = VideoCommon::RenderView::FlagOwner;
@@ -1267,6 +1272,7 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
     if (render_thread_on) {
         // E4c: a lent draw reads the view engine on R like a posted one; it is synced first, with R caught up.
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::LendDraw);
+        render_view->synced_at_catchup = false; // PD2-SYNC-DIRTY: the lent body moves the engine and the view
         auto viewed = [this, &draw] {
             // PD2-E4-B3: R runs a lent body: a wait inside it may publish the cap (RenderCap).
             const VideoCommon::RenderThread::RenderCap::LentBody lent_body;
@@ -1302,6 +1308,8 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
 }
 
 void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) {
+    namespace RV = VideoCommon::RenderView;
+    namespace BackStats = VideoCommon::BackStats;
     if (!render_thread || render_thread->OnRender()) {
         return;
     }
@@ -1314,7 +1322,8 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         }
         return;
     }
-    if (!render_thread->CaughtUp()) [[unlikely]] {
+    const bool was_caught_up = render_thread->CaughtUp(); // PD2-SYNC-DIRTY: before the wait below
+    if (!was_caught_up) [[unlikely]] {
         // Without posted draws (lent, verify) R is never behind here (must be 0). With render_thread=on this is the
         // catch-up every entry below needs before E touches what R owns (counted as E caught R up).
         if (!render_thread_on) {
@@ -1340,9 +1349,19 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         // PD2-E5-M1: R played every packet posted so far, so no posted draw has an unmarked target any more.
         posted_draws->rt_marking_uncertain = false;
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
-        SyncViewEngine();
-        // PD2-E5-B2: R is stopped: the samples counter's real room, for what E posts until the next catch-up.
-        samples_budget.Refresh(query_cache_runtime.SamplesPressure(false)); // L4-D12: the regions only for a report
+        // PD2-SYNC-DIRTY: skipped when nothing moved since the last sync (RV::ShouldSyncView).
+        const auto& v = *render_view;
+        const bool bound = maxwell3d != nullptr;
+        if (RV::ShouldSyncView(was_caught_up, v.synced_at_catchup, v.synced_bound == maxwell3d,
+                               bound && v.synced_epoch == maxwell3d->ViewEpoch(), v.need_seed,
+                               bound && maxwell3d->hle_writing, v.written.Count(),
+                               bound && (maxwell3d->dirty.flags & v.forwarded_bits).any())) {
+            SyncViewEngine();
+        } else if (BackStats::Enabled()) {
+            RV::CheckCounters::Add(RV::checks.sync_view_skipped, 1);
+        }
+        // PD2-E5-B2: R is stopped: the next reservation re-reads the samples counter's real room (on demand).
+        samples_budget.MarkCaughtUp();
         TakeNativeFailures();
         // PD2-E4-B3: a caught-up moment: every stamp E made so far was recorded in a tick <= the open one.
         Scheduler::MarkCappedThread();
@@ -1365,6 +1384,9 @@ void RasterizerVulkan::SyncViewEngine() {
     }
     v.Fill(v.sync, *maxwell3d);
     ApplyViewUpdate(v.sync, *v.engine);
+    v.synced_at_catchup = true;
+    v.synced_bound = maxwell3d;
+    v.synced_epoch = maxwell3d->ViewEpoch();
 }
 
 void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
@@ -1380,6 +1402,7 @@ void RasterizerVulkan::AttachViewEngine(Tegra::Control::ChannelState& channel) {
     // Seeded from the bound engine (R is caught up): every word, every forwarded flag set (the bind invalidates the
     // state, as the state tracker's InvalidateState does), the bindings and the draw state.
     v.need_seed = true;
+    v.synced_at_catchup = false;
     v.Fill(v.sync, *maxwell3d);
     v.sync.moved |= v.forwarded_bits;
     ApplyViewUpdate(v.sync, *v.engine);
@@ -1668,10 +1691,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // PD2-E5-B3/B4': R's PrepareCounter for this draw must find room: with a full ring it would drain (a fence and the
     // buffer cache's mutex, with E running), with a full tail it would seal and spend a packet a report reserved. Reserved
     // here, after the last wait that refreshes the budget and before anything is written, so a refusal costs nothing.
-    if (!samples_budget.TryReserveDraw(render_thread->CaughtUp(), SamplesPressureSource())) {
+    if (!samples_budget.TryReserveDraw(render_thread->CaughtUp(), query_cache_runtime.UnbudgetedLedgerMutations(),
+                                       SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget
     }
+    v.synced_at_catchup = false; // PD2-SYNC-DIRTY: the packet carries the view's next move
     // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
     // moves to the open tick. The first one arms the cap: until then completion is the device's (startup).
     if (render_thread->CaughtUp()) {
@@ -1800,6 +1825,10 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
         return nullptr;
     }
     Scheduler::MarkCappedThread(); // PD2-E4-B3: E's waits past the cap catch the render thread up
+    // BC1-D9: a packet that does not go through a TryReserve (a fragment barrier, an End) still sees the ledger mutations the
+    // budget did not pay for (one u64 comparison), so a refresh asked by a catch-up is not lost behind it.
+    samples_budget.RefreshIfNeeded(render_thread->CaughtUp(), query_cache_runtime.UnbudgetedLedgerMutations(),
+                                   SamplesPressureSource());
     auto& posted = *posted_draws;
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
@@ -1829,6 +1858,7 @@ void RasterizerVulkan::EndPostedPacket(PostedSlot& slot) {
         capped_ticks.Arm(scheduler.CurrentTick());
     }
     // What E wrote since the last packet reaches R's view first, in stream order.
+    render_view->synced_at_catchup = false; // PD2-SYNC-DIRTY
     render_view->Fill(slot.update, *maxwell3d);
     (void)render_thread->Post(&RasterizerVulkan::PlayPosted, &slot);
 }
@@ -1885,7 +1915,8 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     if (type != VideoCommon::QueryType::ZPassPixelCount64) {
         return false;
     }
-    if (!samples_budget.TryReserveReset(render_thread->CaughtUp(), SamplesPressureSource())) {
+    if (!samples_budget.TryReserveReset(render_thread->CaughtUp(), query_cache_runtime.UnbudgetedLedgerMutations(),
+                                       SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false;
     }
@@ -1903,7 +1934,8 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
 
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
-    if (!samples_budget.TryReserveClear(render_thread->CaughtUp(), SamplesPressureSource())) {
+    if (!samples_budget.TryReserveClear(render_thread->CaughtUp(), query_cache_runtime.UnbudgetedLedgerMutations(),
+                                       SamplesPressureSource())) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.samples_budget_refused, 1);
         return false;
     }
@@ -1938,9 +1970,13 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     // report may cross a region of the tail (query_cache.h CounterReportAt: HasTimeout writes the timestamp too).
     const std::size_t report_width =
         VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout));
-    if (!samples_budget.TryReserveQuery(device_addr, report_width, render_thread->CaughtUp(), SamplesPressureSource())) {
+    if (!samples_budget.TryReserveQuery(device_addr, report_width, render_thread->CaughtUp(),
+                                        query_cache_runtime.UnbudgetedLedgerMutations(), SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false;
+    }
+    if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {
+        RV::CheckCounters::Add(RV::checks.samples_reports_no_packet, 1);
     }
     PostedSlot* const slot = BeginPostedPacket();
     if (slot == nullptr) {

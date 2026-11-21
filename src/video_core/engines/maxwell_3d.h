@@ -3246,6 +3246,13 @@ public:
     /// rasterizer on the bound channel's engine only (null otherwise: one test of a null pointer per register write).
     /// Written and read by the thread that runs this engine.
     VideoCommon::RenderView::WrittenWords<Regs::NUM_REGS>* written_words{};
+    /// PD2-SYNC-DIRTY (BC1-TRAP-5): counts every entry that can change the engine for the render thread's view
+    /// (CallMethod, CallMultiMethod, ApplyQuietMacroWrite, SetConditionState, NoteDirectWrite, NoteHleMacroFields). A
+    /// catch-up that saw the same epoch as the last view sync, with nothing written, has nothing to copy.
+    u64 view_epoch{1};
+    [[nodiscard]] u64 ViewEpoch() const noexcept {
+        return view_epoch;
+    }
     /// The register fields the HLE macros (macro.cpp) write directly, outside the funnel: noted into written_words before
     /// and after an HLE macro runs (its draws happen inside it and a packet sends the words' values at the packet).
     void NoteHleMacroFields();
@@ -3257,6 +3264,7 @@ public:
     void NoteDirectWrite(u32 method);
     /// docs/draw-path-plan.md 29 (PD-2 E4c): the render thread's view engine takes the bound engine's condition state.
     void SetConditionState(bool execute, bool host) noexcept {
+        ++view_epoch;
         execute_on = execute;
         host_conditional = host;
     }
