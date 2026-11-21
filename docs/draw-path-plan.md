@@ -465,81 +465,106 @@ linha `E waited for R by site`.
 **Revisão:** desenho de contrato escrito pelo revisor a pedido do usuário (planejador fora). Precisa de uma revisão
 de outro agente antes do codador; até lá fica fora da caixa dele.
 
-### 32.50 Parecer do desenho do Lote 4 (`L4-0`, `L4-1`) sobre `81a5bcf` (revisor, 2026-11-21)
 
-**Veredito:** bloqueado por 1 [B] (de texto, uma linha do desenho). [B] abertos: `L4-B1`. O núcleo de `L4-1` (limite
-superior com superconjunto de regiões) é sólido; `L4-0` confere com ressalvas de leitura. O pedido em `inbox/coder.md`
-fica travado até o fechamento de `L4-B1` e um delta curto.
+### 32.50 Parecer do desenho do Lote 4 (`L4-0`, `L4-1`) sobre `81a5bcf` (revisor, 2026-11-21; 2ª leitura, substitui a 1ª)
 
-- **[B] L4-B1:** o mutante "tirar o `Refresh` quando em dia" não tem teste que o derrube. A decisão (`CaughtUp()` →
+**Veredito:** bloqueado. [B] abertos: `L4-B1`, `L4-B2`, `L4-B3`. O núcleo de `L4-1` (limite superior por superconjunto)
+é sólido e **corrige um furo do contrato de `B3`/`B4'`** (ver `L4-D1`), mas o desenho reverte uma invariante fechada em
+32.7 sem dizer, e a prova que oferece não vê o que ele muda. `inbox/coder.md` fica travado até o delta.
+
+- **[B] L4-B1:** o mutante "tirar o `Refresh` quando em dia" não tem onde cair. A decisão (`CaughtUp()` →
   `Refresh(SamplesPressure())` antes de cada `TryReserve*`) mora em `vk_rasterizer.cpp`, que nenhum harness compila
-  (`frame-stats-harness` só inclui `render_view.h` e `sample_segments.h`), e o teste diferencial fala com o
-  `SamplesPostBudget` já refrescado. Sem a linha, os testes passam igual: é a leitura do ledger a partir do E, a parte
-  nova e arriscada, ficando sem cobertura (`AGENTS.md` 5.3, `roles/reviewer.md` 2). Fecha quando: a decisão vira uma
-  chamada de `SamplesPostBudget` (por exemplo `RefreshIfCaughtUp(bool caught_up, Fn&& pressure)`, ou um `Reserve*` que
-  recebe `caught_up` e a fonte de `SamplesPressure`), o rasterizer só repassa `render_thread->CaughtUp()`, e um caso do
-  harness com o R "em dia" (o ledger mudou por fora do orçamento, como num `NotifyWFI` do E) falha quando a chamada é
-  tirada ou quando o `caught_up` vira sempre `false`.
+  (`frame-stats-harness/run.sh` lista só `src/tests/video_core/*.cpp`), e o teste diferencial fala com o orçamento já
+  refrescado. Sem a linha, tudo passa igual — e é a parte nova (`AGENTS.md` 5.3). Fecha quando: a decisão vira chamada
+  do `SamplesPostBudget` (`RefreshIfCaughtUp(bool caught_up, Fn&& pressure)`, ou `TryReserve*` recebendo `caught_up` e
+  a fonte), o rasterizer só repassa `render_thread->CaughtUp()`, e um caso com o R em dia e o ledger mexido por fora
+  (um selo do E, `L4-D1`) falha com a chamada removida e com `caught_up` fixo em `false`.
+- **[B] L4-B2 (`L4-0`, afirmação que decide medida):** "Assim o `setup` dos draws postados mede só o setup" é falso. O
+  primeiro `Mark` depois da entrada de `TryPostDraw` (`vk_rasterizer.cpp:1551`) é o `Setup` de
+  `vk_graphics_pipeline.cpp:1420`, e entre os dois rodam a espera de vaga (`:1595-1600`), o
+  `CatchUpRender(DescriptorRoom)` (`:1635`), `CurrentGraphicsPipeline`, `CaptureHandles` e a trava do buffer cache.
+  Pior: essas duas esperas passam a ser contadas **duas vezes** — dentro do `setup` e na linha nova por sítio —, então
+  somar as linhas do relatório superestima o quadro, e é essa medida que ordena os itens (2)–(4) de 32.48. Fecha
+  quando: o desenho troca a afirmação pelo que a mudança faz (o tempo entre draws sai do `setup` e volta para
+  `other busy`), declara a dupla contagem como interferência (`AGENTS.md` 5.9) ou põe um `Mark` antes da metade do E,
+  e diz que `prepare draw` segue errado (`PrepareDraw` soma `last - prepare_start`, `:1073`; `TryPostDraw` não).
+- **[B] L4-B3 (`L4-1` reverte a invariante de `B4'` e a prova não vê):** 32.7 fechou `PD2-E5-B4'` com a invariante
+  "`room.slices` nunca chega a 0 em pacote postado, logo `PrepareCounter` nunca sela" e declarou o alarme
+  `samples drains in a posted packet` **0 por contrato para todos os pacotes postados**. `L4-1` passa a **permitir o
+  selo no R** em draw, clear e reset (`slices0 + steps ≥ MaxSlices` → cobra 1 pacote), sem dizer que substitui aquela
+  invariante nem o que o selo no R custa. E o alarme citado como prova está no `Drain` (`vk_query_cache.cpp:555-568`),
+  não no `Checkpoint` (`:458`): ele continua 0 com o R selando a cada 256 passos. Evidência do que o selo no R faz:
+  `Checkpoint` → `reducer->Run` → `queue.Acquire(scheduler, 3)` e `descriptor_allocator.Commit()` sobre o
+  **`ComputePassDescriptorQueue` e o `DescriptorPool` compartilhados** (`vk_compute_pass.cpp:486-522`;
+  `UpdateDescriptorQueue` tem um cursor só e o `Acquire` pode esperar o worker e realocar o payload) — a mesma classe
+  de objeto por que `PD2-E4-B1` empresta a conversão de índice — e `pending_sync`/`pending_flush` sem trava (`:504`).
+  Hoje só o cruzamento de regiões sela no R (`ReportsFull` e `Slices()==MaxSlices` são impossíveis pela margem), então
+  é raro; `L4-1` torna rotina. Fecha quando o desenho: (a) diz que substitui a invariante de 32.7 e por quê;
+  (b) acrescenta contador de selo dentro de pacote postado por causa (draw/clear/reset/report) no `Checkpoint`, como o
+  `playing_packet != 0` do `Drain`, e troca a prova "alarme 0" por ele (esperado > 0); (c) escreve que o selo no R usa
+  a fila de descritores de compute compartilhada e por que isso não corre com o E (todo caminho do E que usa essa fila
+  passa por `CatchUpRender` antes — conferido, mas não declarado), ou empresta o selo.
 
-**Premissas conferidas (verificado, com `arquivo:linha`)**
-- **Todo selo do R está coberto?** Sim, e no máximo um por operação. `Prepare` sela só com `Slices()==MaxSlices`
-  (`sample_segments.h:Prepare`); `PrepareReport` só com `ReportsFull() || TailCrosses()`; `ResetTail` só com
-  `Slices()>=MaxSlices` e tail com report; o caminho de banco de `PrepareCounter` (`vk_query_cache.cpp:250-258`) só com
-  `bank_slots` esgotado, que o orçamento já recusa. `Presync` e `NotifyWFI` rodam no E, depois de `CatchUpRender` em todos
-  os sítios (`vk_rasterizer.cpp:3368-3418`, `3586`). Os limites `slices0 + steps` e `reports0 + reports` só crescem, e
-  um selo real só os zera, logo o limite continua ≥ o real. `steps` conta 1 por draw, clear e reset mesmo quando o
-  contador já está ativo (`StartCounter` retorna): excesso, não falta.
-- **O anel nunca enche no R:** exige `packets > Margin` e cobra 1 só quando pode selar; o livre real fica ≥ `packets`
-  do orçamento (só retiradas o aumentam), então depois de qualquer operação sobra ≥ 1. Isso também mantém a invariante
-  7.5-B7 (tail com report ⇒ vaga para o selo do `Presync`), que antes vinha de cada report cobrar um pacote. O desenho
-  não diz isso: está em **L4-D2**.
-- **Leitura do ledger a partir do E com `CaughtUp()`:** segura. `played` é gravado com `seq_cst` depois do pacote
-  (`render_thread.h:548`), inclusive de `MaybeSubmitAfterPlay` (que roda dentro do pacote); `Lend` é síncrono; a thread
-  de fence só mexe em atômicos (`Retire` lê flags) e em estado de banco que o `CatchUpRender` já lê.
-- **`TryPostDraw`, `:1598` e `:1775`:** os dois sítios do anel de pacotes existem e usam o mesmo `WaitPlayedSlept`.
+**Premissas conferidas (verificado, `arquivo:linha`)**
+- **Todo selo real é cobrado, no máximo um por operação:** no R selam só `Prepare` (`sample_segments.h:420-427`,
+  `Slices()==MaxSlices`), `PrepareReport` (`:364-378`, `ReportsFull` ou `TailCrosses`), `ResetTail` (`:405-417`, com
+  256 passos) e o ramo de banco de `PrepareCounter` (`vk_query_cache.cpp:250-258`), que a folga de `bank_slots` já
+  impede. `slices0 + steps` e `reports0 + reports` só crescem e um selo real só os zera; o tail real é subconjunto do
+  superconjunto, então todo cruzamento real é visto. `steps` cobra 1 por draw/clear/reset mesmo quando `StartCounter`
+  volta sem abrir fatia: excesso, não falta. Largura entra na região (`ReportWidth`), então 4 B vs 8 B no mesmo
+  endereço cruza, como no `Ledger`.
+- **O anel não enche no R:** com `packets > Margin` em toda operação e cobrança ≥ selos reais, `InFlight()` fica
+  ≤ `MaxPackets - 1`, o que também sustenta 7.5-B7 (tail com report ⇒ vaga), hoje garantida por outro caminho (o
+  dreno do `WriteCounter`). Isso não está escrito no desenho: `L4-D2`.
+- **`Refresh` com `CaughtUp()` é leitura segura:** `played` sai com `seq_cst` depois do pacote
+  (`render_thread.h:548`, e o `MaybeSubmitAfterPlay` roda dentro dele), `Lend` é síncrono, e o que a thread de fence
+  toca do caminho é atômico (`references`, `bank_base.h:18`; `cpu_done`/`gpu_done`/`published`). `current_slot` e o
+  deque de pacotes são do produtor. **Não** é preciso trava nova.
 
 **[D]**
-- **L4-D1 (R passa a selar em draw, clear e reset):** antes só o report selava no R (B3/B4' proibiam o resto). `Checkpoint`
-  escreve `pending_sync` e `pending_flush` sem trava (`vk_query_cache.cpp:504-505`), lidos pelo E em `HasPendingSync`,
-  `HasUnsyncedQueries`, `SyncWrites` e `PushUnsyncedQueries`. Hoje cada leitor vem depois de um alcance, mas a
-  segurança é só essa; o desenho não a declara. Alternativa: contar os selos do R por causa (`draw`, `report`,
-  `reset`) na linha de amostras, para o Windows ver quantos o lote passou a permitir, e escrever a dependência no
-  doc. O alarme `samples drains in a posted packet` não vê selo, só dreno.
-- **L4-D2 (invariante 7.5-B7):** escrever em 32.49 a prova da seção acima e acrescentar ao teste diferencial a
-  propriedade "depois de cada operação aceita, `InFlight() < MaxPackets`" (equivale a `Presync` não lançar).
-- **L4-D3 (o teste pode ser vazio):** a propriedade "não drenou" passa com um orçamento que recusa tudo, e os mutantes
-  só morrem se a sequência chegar a gastar o anel. Pedir: anel inicial com 2 a 6 vagas livres, sequências longas,
-  alguns tails iniciais com 60+ regiões e outros em 256 passos ou 257 reports, e uma asserção de aceitação mínima
-  (com folga e sem cruzamento, o orçamento aceita a sequência inteira).
-- **L4-D4 (a porta `valid` some):** `valid=false` é o portão do começo e do bind de canal (`render_view.h:1033-1037`;
+- **L4-D1 (o motivo mais forte do `L4-1` está fora do desenho; resíduo teórico hoje):** o contrato de 32.7 já não se
+  sustenta sem o `Refresh` por operação. Um `PrepareCounter` do E (ou de um draw emprestado) sela **duas vezes** numa
+  só chamada (`vk_query_cache.cpp:242` no `Prepare` e `:254` no ramo de banco) depois do `Refresh` do alcance, e o
+  orçamento fica com `packets` **superestimado em 2**; com `packets == 2` na próxima operação postada, o
+  `PrepareCounter` do R acha o anel cheio e **drena** — o alarme dispara. Precisa do anel a 2 de `MaxPackets` (64), e
+  não houve caso em jogo: é deixa declarada (`AGENTS.md` 4), não bloqueia. Mas o desenho só cita a superestimação "em
+  1" do `NotifyWFI`; escreva as duas e diga que `L4-1` é também correção, não só velocidade (muda `L4-D9`).
+- **L4-D2 (invariante 7.5-B7):** escrever em 32.49 a prova acima e acrescentar ao teste a propriedade "depois de cada
+  operação aceita, `InFlight() < MaxPackets`" (equivale a `Presync` não lançar, `sample_segments.h:320-327`).
+- **L4-D3 (o teste diferencial pode ser vazio):** "se aceitou, o `Ledger` não precisou drenar" passa com um orçamento
+  que recusa tudo, e os mutantes só morrem se a sequência chegar a gastar o anel. Pedir: anel inicial com 2 a 6 vagas,
+  sequências longas, tails iniciais com 60+ regiões e outros em 256 passos ou 257 reports, e uma asserção de aceitação
+  mínima (com folga e sem cruzamento, a sequência inteira passa).
+- **L4-D4 (a porta `valid` some):** `valid=false` é o portão do começo e do bind de canal (`render_view.h:1030-1037`;
   `Invalidate()` não tem chamador hoje). Com o `Refresh` dentro do `TryReserve*`, o primeiro post antes de qualquer
-  alcance passa a ser aceito (`Posted()==0` ⇒ `CaughtUp()`). Recomendo refrescar por aqui só quando `valid` já for
-  verdadeiro; o primeiro refresh continua sendo o de `CatchUpRender`.
-- **L4-D5 (cópia das regiões):** `SamplesPressure` com `std::array` de 257 regiões custa ~4 KB por `Refresh`, e o
-  `Refresh` agora vem por operação com o R em dia. Copiar só `min(n, 64)` e um `overflow` (o desenho já diz que, acima
-  de 64, todo report cobra). `Ledger` precisa de um acessor das regiões do tail (hoje só `TailReports()`).
-- **L4-D6 (`Pressure()` não retira):** o `InFlight()` conta pacotes já retiráveis até o próximo `Retire`, que só roda
-  dentro de `Prepare*`/`Presync`. Com o R parado, o E poderia chamar `Retire()` antes de ler (já o faz no `Presync`) e
-  devolver vagas ao orçamento; sem isso, o caso "superconjunto > 64" recusa antes do necessário.
-- **L4-D7 (`setup` não passa a medir "só o setup"):** o primeiro `Mark` depois da entrada de `TryPostDraw` é o `Setup` em
-  `vk_graphics_pipeline.cpp:1420`, e antes dele rodam a espera de vaga (`:1598`), o `CatchUp(DescriptorRoom)`
-  (`:1635`), `CurrentGraphicsPipeline`, `CaptureHandles` e a trava do buffer cache. O `last = Stamp()` tira só o tempo
-  entre draws. O `prepare draw` também continua errado: `PrepareDraw` soma `last - prepare_start` (`:1073`) e o
-  `TryPostDraw` não. Dizer isso no doc e, se o Windows precisar do `setup` limpo, um `Mark` antes da metade do E.
-- **L4-D8 (`E waited for R` não fecha com `Park`):** faltam sítios com o mesmo `WaitPlayed`: `:1598` (vaga do draw; o
-  desenho só cita `BeginPostedPacket`), `ProgressCap` (`:1396`) e `GuardStreamWrite` (`:1483`, `:1489`). O `lend` mede
-  também o corpo emprestado do R, que é trabalho dele, não ocioso; rotular como "parked for lent body". Pedir um total
-  ao lado dos sítios, para conferir contra o `Park` do perfil (~15% do E).
-- **L4-D9 (decisão do planejador, circuit breaker):** `plan.md` 4 diz que corte de <3 ms/quadro não se inicia, e o
-  teto de `L4-1` no próprio 32.49 é 0,8–1,2 ms. Desde o Lote 1 cada lote cortou trabalho e o quadro não andou
-  (32.48). `L4-0` é diagnóstico e barato; recomendo mandar `L4-0` primeiro ao Windows e liberar `L4-1` só se
-  `E waited for R` por site (`query`, `reset`) passar de ~1 ms/quadro. Se o planejador quiser os dois juntos, que
-  registre a exceção a `plan.md` 4.
+  alcance passa a ser aceito (`Posted()==0` ⇒ `CaughtUp()`). Refrescar por ali só com `valid` já verdadeiro.
+- **L4-D5 (cópia das regiões e o teto que se contradiz):** o desenho diz "a cópia das regiões, até `MaxReports`" e
+  depois "com mais de 64 regiões, todo report gasta 1 pacote". São 257 vs 64: o fechamento tem de dizer um número (64,
+  pela segunda frase) e o que acontece acima dele, senão é lacuna de contrato para o codador. Com 64, são ~1 KiB por
+  `Refresh`, e o `Refresh` agora vem por operação: copiar `min(n, 64)` mais uma marca de transbordo. O `Ledger`
+  precisa de acessor das regiões do tail (hoje só `TailReports()`).
+- **L4-D6 (`Pressure()` não retira):** `InFlight()` conta pacotes já retiráveis até o próximo `Retire`, que só roda
+  dentro de `Prepare*`/`Presync`. Com o R parado o E pode chamar `Retire()` antes de ler (o `Presync` já faz) e
+  devolver vagas; sem isso o caso "superconjunto > 64" recusa antes do necessário.
+- **L4-D7 (`E waited for R` não fecha com o `Park` do perfil):** faltam sítios com o mesmo `WaitPlayed`: a vaga do
+  draw em `TryPostDraw:1595-1600` (o desenho só cita `BeginPostedPacket`), `ProgressCap` (`:1396`) e
+  `GuardStreamWrite` (`:1483`, `:1489`). O `lend` mede também o corpo que o R executa, que é trabalho dele e não
+  espera: rotular "parked for lent body". Pedir um total ao lado dos sítios, para conferir contra os ~15% do perfil.
+- **L4-D8 (`samples_budget` vazado na recusa):** `TryPostClear`/`TryPostQuery`/`TryPostReset` reservam antes de
+  `BeginPostedPacket`, que pode voltar `nullptr` (`vk_rasterizer.cpp:1764-1769`) com a reserva gasta. Preexistente e
+  conservador (só perde folga até o próximo `Refresh`), e o `Refresh` por operação o apaga.
+- **L4-D9 (ordem; circuit breaker):** `plan.md` 4 não inicia corte abaixo de 3 ms/quadro e o teto do `L4-1` é
+  0,8–1,2 ms; desde o Lote 1 cada lote cortou trabalho sem mover o quadro (32.48). Mas `L4-D1` faz do `L4-1`
+  correção de contrato, que não compete por essa régua. Recomendo: `L4-0` primeiro ao Windows (diagnóstico, barato),
+  `L4-1` em seguida pelo `L4-D1`, e a decisão de ordem é do planejador.
 
-**Fora do diff:** nada.
+**Fora do diff:** `L4-D1` é defeito preexistente e independente (o contrato de 32.7 é mais forte do que o código
+garante). Sem caso em jogo: o planejador abre item e ordena pelo efeito, ou o fecha junto com `L4-1`.
 
-**Rodou:** só leitura de 32.48, 32.49 e dos símbolos listados em `inbox/reviewer.md`. **Não rodou:** harness, mutantes,
-`msvc-check` (não há código); as premissas de segurança de `L4-1` não foram exercidas, só lidas.
+**Rodou:** só leitura — 32.48, 32.49, o registro de 32.7–32.9, `render_view.h`, `sample_segments.h`,
+`vk_query_cache.cpp`, `vk_rasterizer.cpp`, `render_thread.h`, `fence_manager.h`, `query_cache.h`, `vk_compute_pass.cpp`,
+`vk_update_descriptor.h`, `bank_base.h`. **Não rodou:** harness, mutantes, `msvc-check` (não há código); MSVC, Vulkan,
+Windows. A corrida E×R da fila de descritores de compute foi conferida por leitura dos chamadores, não exercitada.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
@@ -549,4 +574,3 @@ fica travado até o fechamento de `L4-B1` e um delta curto.
 - **34.2 Relógio `CNTPCT` inline no Dynarmic x86_64 (Parte 6, classe localizada, padrão segue `plain`):**
   - **Problema (medido em `71204fc`):** o Core 0 faz **5,6–7,1 milhões/s** de callbacks `GetCNTPCT` (`Guest callbacks by core`).
   - **Mecanismo:** adicionar valor `inline` à política já existente `guest_counter_read=plain|fenced|inline` (padrão permanece `plain` até A/B no Windows; `plain` e `fenced` continuam selecionáveis). Quando `inline` está ativo em x86_64 e o relógio do `CoreTiming` é monotônico linear sobre `rdtsc`, emitir o `rdtsc` + conversão linear diretamente no backend x86_64 do Dynarmic sem sair para `GetCNTPCT` (ou usar o caminho `plain` com log claro se a arquitetura/relógio não suportar). Atualizar `docs/env-switches.md`, testes de política e testes unitários da fórmula de conversão/guarda. Bônus de diagnóstico no relato: apontar no código por que o Core 0 dispara 6–7 milhões/s de `slow reads` em `cached pages` (0 GPU-modified), sem mudar `page_table` neste item.
-

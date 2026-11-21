@@ -4571,3 +4571,82 @@ o lote de 4 segue. O `LW-2` fecha as quatro lacunas de `LW-2-B1`, mas abre dois 
 
 **Rodou:** leitura de 32.42 e do código citado (`1a103734`). **Não rodou:** nada além disso.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.50 Parecer do desenho do Lote 4 (`L4-0`, `L4-1`) sobre `81a5bcf` (revisor, 2026-11-21)
+
+**Veredito:** bloqueado por 1 [B] (de texto, uma linha do desenho). [B] abertos: `L4-B1`. O núcleo de `L4-1` (limite
+superior com superconjunto de regiões) é sólido; `L4-0` confere com ressalvas de leitura. O pedido em `inbox/coder.md`
+fica travado até o fechamento de `L4-B1` e um delta curto.
+
+- **[B] L4-B1:** o mutante "tirar o `Refresh` quando em dia" não tem teste que o derrube. A decisão (`CaughtUp()` →
+  `Refresh(SamplesPressure())` antes de cada `TryReserve*`) mora em `vk_rasterizer.cpp`, que nenhum harness compila
+  (`frame-stats-harness` só inclui `render_view.h` e `sample_segments.h`), e o teste diferencial fala com o
+  `SamplesPostBudget` já refrescado. Sem a linha, os testes passam igual: é a leitura do ledger a partir do E, a parte
+  nova e arriscada, ficando sem cobertura (`AGENTS.md` 5.3, `roles/reviewer.md` 2). Fecha quando: a decisão vira uma
+  chamada de `SamplesPostBudget` (por exemplo `RefreshIfCaughtUp(bool caught_up, Fn&& pressure)`, ou um `Reserve*` que
+  recebe `caught_up` e a fonte de `SamplesPressure`), o rasterizer só repassa `render_thread->CaughtUp()`, e um caso do
+  harness com o R "em dia" (o ledger mudou por fora do orçamento, como num `NotifyWFI` do E) falha quando a chamada é
+  tirada ou quando o `caught_up` vira sempre `false`.
+
+**Premissas conferidas (verificado, com `arquivo:linha`)**
+- **Todo selo do R está coberto?** Sim, e no máximo um por operação. `Prepare` sela só com `Slices()==MaxSlices`
+  (`sample_segments.h:Prepare`); `PrepareReport` só com `ReportsFull() || TailCrosses()`; `ResetTail` só com
+  `Slices()>=MaxSlices` e tail com report; o caminho de banco de `PrepareCounter` (`vk_query_cache.cpp:250-258`) só com
+  `bank_slots` esgotado, que o orçamento já recusa. `Presync` e `NotifyWFI` rodam no E, depois de `CatchUpRender` em todos
+  os sítios (`vk_rasterizer.cpp:3368-3418`, `3586`). Os limites `slices0 + steps` e `reports0 + reports` só crescem, e
+  um selo real só os zera, logo o limite continua ≥ o real. `steps` conta 1 por draw, clear e reset mesmo quando o
+  contador já está ativo (`StartCounter` retorna): excesso, não falta.
+- **O anel nunca enche no R:** exige `packets > Margin` e cobra 1 só quando pode selar; o livre real fica ≥ `packets`
+  do orçamento (só retiradas o aumentam), então depois de qualquer operação sobra ≥ 1. Isso também mantém a invariante
+  7.5-B7 (tail com report ⇒ vaga para o selo do `Presync`), que antes vinha de cada report cobrar um pacote. O desenho
+  não diz isso: está em **L4-D2**.
+- **Leitura do ledger a partir do E com `CaughtUp()`:** segura. `played` é gravado com `seq_cst` depois do pacote
+  (`render_thread.h:548`), inclusive de `MaybeSubmitAfterPlay` (que roda dentro do pacote); `Lend` é síncrono; a thread
+  de fence só mexe em atômicos (`Retire` lê flags) e em estado de banco que o `CatchUpRender` já lê.
+- **`TryPostDraw`, `:1598` e `:1775`:** os dois sítios do anel de pacotes existem e usam o mesmo `WaitPlayedSlept`.
+
+**[D]**
+- **L4-D1 (R passa a selar em draw, clear e reset):** antes só o report selava no R (B3/B4' proibiam o resto). `Checkpoint`
+  escreve `pending_sync` e `pending_flush` sem trava (`vk_query_cache.cpp:504-505`), lidos pelo E em `HasPendingSync`,
+  `HasUnsyncedQueries`, `SyncWrites` e `PushUnsyncedQueries`. Hoje cada leitor vem depois de um alcance, mas a
+  segurança é só essa; o desenho não a declara. Alternativa: contar os selos do R por causa (`draw`, `report`,
+  `reset`) na linha de amostras, para o Windows ver quantos o lote passou a permitir, e escrever a dependência no
+  doc. O alarme `samples drains in a posted packet` não vê selo, só dreno.
+- **L4-D2 (invariante 7.5-B7):** escrever em 32.49 a prova da seção acima e acrescentar ao teste diferencial a
+  propriedade "depois de cada operação aceita, `InFlight() < MaxPackets`" (equivale a `Presync` não lançar).
+- **L4-D3 (o teste pode ser vazio):** a propriedade "não drenou" passa com um orçamento que recusa tudo, e os mutantes
+  só morrem se a sequência chegar a gastar o anel. Pedir: anel inicial com 2 a 6 vagas livres, sequências longas,
+  alguns tails iniciais com 60+ regiões e outros em 256 passos ou 257 reports, e uma asserção de aceitação mínima
+  (com folga e sem cruzamento, o orçamento aceita a sequência inteira).
+- **L4-D4 (a porta `valid` some):** `valid=false` é o portão do começo e do bind de canal (`render_view.h:1033-1037`;
+  `Invalidate()` não tem chamador hoje). Com o `Refresh` dentro do `TryReserve*`, o primeiro post antes de qualquer
+  alcance passa a ser aceito (`Posted()==0` ⇒ `CaughtUp()`). Recomendo refrescar por aqui só quando `valid` já for
+  verdadeiro; o primeiro refresh continua sendo o de `CatchUpRender`.
+- **L4-D5 (cópia das regiões):** `SamplesPressure` com `std::array` de 257 regiões custa ~4 KB por `Refresh`, e o
+  `Refresh` agora vem por operação com o R em dia. Copiar só `min(n, 64)` e um `overflow` (o desenho já diz que, acima
+  de 64, todo report cobra). `Ledger` precisa de um acessor das regiões do tail (hoje só `TailReports()`).
+- **L4-D6 (`Pressure()` não retira):** o `InFlight()` conta pacotes já retiráveis até o próximo `Retire`, que só roda
+  dentro de `Prepare*`/`Presync`. Com o R parado, o E poderia chamar `Retire()` antes de ler (já o faz no `Presync`) e
+  devolver vagas ao orçamento; sem isso, o caso "superconjunto > 64" recusa antes do necessário.
+- **L4-D7 (`setup` não passa a medir "só o setup"):** o primeiro `Mark` depois da entrada de `TryPostDraw` é o `Setup` em
+  `vk_graphics_pipeline.cpp:1420`, e antes dele rodam a espera de vaga (`:1598`), o `CatchUp(DescriptorRoom)`
+  (`:1635`), `CurrentGraphicsPipeline`, `CaptureHandles` e a trava do buffer cache. O `last = Stamp()` tira só o tempo
+  entre draws. O `prepare draw` também continua errado: `PrepareDraw` soma `last - prepare_start` (`:1073`) e o
+  `TryPostDraw` não. Dizer isso no doc e, se o Windows precisar do `setup` limpo, um `Mark` antes da metade do E.
+- **L4-D8 (`E waited for R` não fecha com `Park`):** faltam sítios com o mesmo `WaitPlayed`: `:1598` (vaga do draw; o
+  desenho só cita `BeginPostedPacket`), `ProgressCap` (`:1396`) e `GuardStreamWrite` (`:1483`, `:1489`). O `lend` mede
+  também o corpo emprestado do R, que é trabalho dele, não ocioso; rotular como "parked for lent body". Pedir um total
+  ao lado dos sítios, para conferir contra o `Park` do perfil (~15% do E).
+- **L4-D9 (decisão do planejador, circuit breaker):** `plan.md` 4 diz que corte de <3 ms/quadro não se inicia, e o
+  teto de `L4-1` no próprio 32.49 é 0,8–1,2 ms. Desde o Lote 1 cada lote cortou trabalho e o quadro não andou
+  (32.48). `L4-0` é diagnóstico e barato; recomendo mandar `L4-0` primeiro ao Windows e liberar `L4-1` só se
+  `E waited for R` por site (`query`, `reset`) passar de ~1 ms/quadro. Se o planejador quiser os dois juntos, que
+  registre a exceção a `plan.md` 4.
+
+**Fora do diff:** nada.
+
+**Rodou:** só leitura de 32.48, 32.49 e dos símbolos listados em `inbox/reviewer.md`. **Não rodou:** harness, mutantes,
+`msvc-check` (não há código); as premissas de segurança de `L4-1` não foram exercidas, só lidas.
+
