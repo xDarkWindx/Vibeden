@@ -1411,7 +1411,7 @@ void RasterizerVulkan::GateOnEngine() {
     }
     if (!render_thread->CaughtUp()) {
         NoteWaitInsideHalf();
-        const TimedWait timed{render_thread_on ? OtherWaitCounter(VideoCommon::RenderView::OtherWait::ProgressCap)
+        const TimedWait timed{render_thread_on ? OtherWaitCounter(VideoCommon::RenderView::OtherWait::EngineGate)
                                                : nullptr,
                               &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());

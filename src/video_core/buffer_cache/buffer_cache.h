@@ -2743,6 +2743,14 @@ bool BufferCache<P>::RecordListedPageCopies() {
             if (BackStats::Enabled()) {
                 BackStats::Add(BackStats::shared.gpu_lists.copy_skipped_unordered, 1);
             }
+            // AUD-D8: nothing fails silently; the log does not depend on the statistics (first 8 and powers of two).
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[ListPageCopies] page copies skipped as unordered (playing packet {}, total {}); "
+                          "the front downloads those pages instead",
+                          VideoCommon::RenderPages::playing_packet, note.total);
+            }
             return false;
         }
         struct Recorded {

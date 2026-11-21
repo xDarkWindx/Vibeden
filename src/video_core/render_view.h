@@ -1206,6 +1206,30 @@ enum class AcrPath : std::uint8_t { SlowCatchUp, FastSkipNoOp, FastPostEnd };
     return answered_active || ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;
 }
 
+/// L4-1 (docs/draw-path-plan.md 32.53, 32.57 L4-D10): why the samples counter sealed its tail (the streamer's Checkpoint
+/// sites): a report crossing a region of the tail, the tail's reports full, its steps full (PrepareCounter), a reset with
+/// a full tail, and the rest (a synchronization's Presync, a bank's seal). On R, only `cross` is possible; the others are
+/// 0 by the budget's contract and are logged when they happen.
+enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Count };
+inline constexpr std::array<const char*, 5> SealCauseNames{"cross", "full", "slices", "reset", "other"};
+static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
+/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged).
+[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause) noexcept {
+    return cause != SealCause::Cross;
+}
+/// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
+enum class OtherWait : std::uint8_t {
+    PacketSlot,   ///< BeginPostedPacket: a free slot of the packet ring
+    DrawSlot,     ///< TryPostDraw: a free slot for the draw's packet
+    EngineGate,   ///< GateOnEngine: E reached the scheduler with R behind
+    StreamGuard,  ///< GuardStreamWrite: a write over a page R may still use, or a remap during the check
+    LentBody,     ///< LendDraw: parked while R runs the lent body (the body's time included)
+    Count,
+};
+inline constexpr std::array<const char*, 5> OtherWaitNames{"packet slot", "draw slot", "engine gate", "stream guard",
+                                                           "parked for lent body"};
+static_assert(OtherWaitNames.size() == static_cast<std::size_t>(OtherWait::Count));
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Statistics (render_thread=verify).
 
@@ -1249,10 +1273,10 @@ struct CheckSnapshot {
     /// L4-0 (docs/draw-path-plan.md 32.49, 32.53): ticks E spent waiting for R, spin and sleep, by catch-up entry and by
     /// the other places E waits (only with BackStats::Enabled()).
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
-    std::array<std::uint64_t, 5> other_wait_ticks{}; ///< by OtherWait
+    std::array<std::uint64_t, static_cast<std::size_t>(OtherWait::Count)> other_wait_ticks{}; ///< by OtherWait
     /// L4-1 (32.53, L4-D10): the samples counter sealed inside a posted packet (on R), by SealCause. Only `cross` may
     /// be above 0; the others are 0 by contract.
-    std::array<std::uint64_t, 5> samples_seals_posted{};
+    std::array<std::uint64_t, static_cast<std::size_t>(SealCause::Count)> samples_seals_posted{};
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
     // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
@@ -1285,8 +1309,8 @@ struct CheckCounters {
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
-    std::array<std::atomic<std::uint64_t>, 5> other_wait_ticks{};
-    std::array<std::atomic<std::uint64_t>, 5> samples_seals_posted{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(OtherWait::Count)> other_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SealCause::Count)> samples_seals_posted{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1479,17 +1503,6 @@ inline CheckCounters checks;
            per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + ")";
 }
 
-/// L4-1 (docs/draw-path-plan.md 32.53, 32.57 L4-D10): why the samples counter sealed its tail (the streamer's Checkpoint
-/// sites): a report crossing a region of the tail, the tail's reports full, its steps full (PrepareCounter), a reset with
-/// a full tail, and the rest (a synchronization's Presync, a bank's seal). On R, only `cross` is possible; the others are
-/// 0 by the budget's contract and are logged when they happen.
-enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Count };
-inline constexpr std::array<const char*, 5> SealCauseNames{"cross", "full", "slices", "reset", "other"};
-static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
-/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged).
-[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause) noexcept {
-    return cause != SealCause::Cross;
-}
 /// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
 /// none in the window and the policy not on.
 [[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always) {
@@ -1508,19 +1521,6 @@ static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count
            std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) + ", other " +
            std::to_string(at(SealCause::Other));
 }
-
-/// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
-enum class OtherWait : std::uint8_t {
-    PacketSlot,   ///< BeginPostedPacket: a free slot of the packet ring
-    DrawSlot,     ///< TryPostDraw: a free slot for the draw's packet
-    ProgressCap,  ///< ProgressCap: E reached the scheduler with R behind
-    StreamGuard,  ///< GuardStreamWrite: a write over a page R may still use, or a remap during the check
-    LentBody,     ///< LendDraw: parked while R runs the lent body (the body's time included)
-    Count,
-};
-inline constexpr std::array<const char*, 5> OtherWaitNames{"packet slot", "draw slot", "progress cap", "stream guard",
-                                                           "parked for lent body"};
-static_assert(OtherWaitNames.size() == static_cast<std::size_t>(OtherWait::Count));
 
 /// L4-0: one wait of E for R, timed spin and sleep included, into `counter` (null: statistics off, no stamp taken).
 /// Interference: two clock reads per wait, only with the statistics.
