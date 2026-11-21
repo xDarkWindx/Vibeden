@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: delta `entregue` (`BC1-B4/B5/D11/D12`, 32.84), revisão e Windows pendentes; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `bloqueado` (`BC1-B5`, 32.85), `BC1-B4` fechado, Windows pendente; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -580,3 +580,34 @@ Custo esperado: loads acquire nos pontos de entrada, espera e execução de paco
 Lacunas locais decididas: cortes sobre GpuSplit e DmaPusher no harness de command lists. Fixture do Kepler atualizado para usar os helpers reais de QMD.
 Parei por: fim da entrega.
 ```
+
+### 32.85 Parecer do delta do Bloco Crítico 1 (32.84) sobre `81d1568..c61e87b0` (revisor, 2026-11-21)
+
+**Veredito** — lote bloqueado. [B] aberto — `BC1-B5`. `BC1-B4` fechado.
+
+- **`BC1-B4` fechado (`2c320df8`).** O ID de instância entra tanto no memo de faixas quanto no atalho da chave
+  de alvos. O teste troca a identidade na mesma geração e mantém o hit após a primeira marcação do novo espaço
+  (`render_pages.h:178–224`, `vk_rasterizer.cpp:578–679`). O endereço reciclado deixa de ser uma identidade.
+- **[B] `BC1-B5` segue aberto na leitura de macro.** O delta interrompe o restante do pacote e retira os
+  seguintes sem executar seus corpos. Também propaga o halt pelo dreno, pelos cortes e pelas esperas cobertas.
+  Em E, `Maxwell3D::ReadMacroMemory` arma `MacroQueryReadScope` e lê via `ReadBlock`
+  (`maxwell_3d.cpp:367–375`). `FlushRegion` retorna cedo no `StaleHit`, antes de `CatchUpRender`,
+  que é onde a checagem do halt está (`vk_rasterizer.cpp:3147–3177`, `:1399–1420`).
+  `MemoryManager::ReadBlockImpl` então copia a palavra do report da memória do jogo
+  (`memory_manager.cpp:488–508`). Um carry de report aceito marca a página antes de tocar
+  (`vk_rasterizer.cpp:2261–2275`), portanto um carry que falhou em R pode deixar a página elegível para essa
+  leitura. O modo relaxado admite atraso em execução normal. O estado terminal precisa impedir o consumo.
+  Fecha com a checagem antes do retorno rápido, ou com uma fronteira comum que impeça esse consumidor de
+  chegar à leitura depois de publicado o halt. Injetar falha com a política `macro_query_reads=stale` ativa
+  e um report marcado elegível. Conferir que a leitura aborta antes da cópia, e que sem halt o caminho
+  mantém zero novas esperas. O teste atual de dreno não passa por `FlushRegion`.
+- **`BC1-D11` e `BC1-D12` atendidos no diff.** `StoreConsumed` acorda a espera por espaço sem pedir carry
+  e registra os pacotes avulsos por motivo. `CarryOp` só publica pendência na transição e o ramo genérico
+  de `CallMultiMethod` deixa o incremento por método a cargo de `CallMethod`
+  (`gpu_split.cpp:248–304`, `vk_rasterizer.cpp:2012–2075`, `maxwell_3d.cpp:660–711`). Preservar os caminhos
+  sem espera conforme o estudo 7 e o A/B de 32.83. A taxa de `CarriedOnly` e o total de trabalho de E mais
+  `Park` ainda dependem da medição na sacada.
+
+**Rodou** — leitura dos dois commits e dos testes. Sonda C++ do predicado de produção: com halt publicado,
+`DecideMacroQueryRead` ainda devolve `StaleHit`; `ThrowIfFatalHalt` lança quando chamado. A sonda não executa
+Vulkan. **Não rodou** — harnesses, mutantes e `msvc-check` já relatados em 32.84. Windows e A/B pendentes.
