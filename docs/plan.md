@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1 (`32.65`–`32.67`):** `BC1-0` e `PD2-RT-MEMO` liberados (`32.66`); `BC1-B2` e `TRAP-1/2/5` fechados; delta único de **`BC1-B3`** (contador `unbudgeted_ledger_mutations`, opção (a) estrutural) + `BC1-D7/D8` em `32.67` na caixa do revisor para liberar commits 1 e 3 | revisor | `draw-path-plan.md` 32.65–32.67; `critical-path-study.md` 1–7; `inbox/reviewer.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`); diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) aprovados em duas revisões independentes; `[D]` fechados em `32.65` | planejador | `draw-path-plan.md` 32.58–32.67 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1 (`32.65`, `32.67`, `32.68`):** desenho fechado e **aprovado** (0 `[B]`); 4 commits (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`, com `BC1-D9`/`D10`) enviados ao codador em `inbox/coder.md` | codador | `draw-path-plan.md` 32.65–32.68; `critical-path-study.md` 1–7; `inbox/coder.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`); diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) aprovados em duas revisões independentes; `[D]` fechados em `32.65` | planejador | `draw-path-plan.md` 32.58–32.68 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; 47–63% das páginas (`1.572–1.885/s`) caem em fallback para `DownloadMemory` porque escrita da CPU na mesma página de 4 KiB marca a cópia das palavras da GPU como `stale` → entra no **Bloco Crítico 3 (`LW-2b`)** | planejador | `critical-path-study.md` 2, 4 (Gargalo 1); `gpu-produced-data-plan.md` 15.59 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -22,13 +22,13 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-Nenhum desenho em aberto aqui hoje (fechamento do **Bloco Crítico 1** em `draw-path-plan.md` 32.65 e delta `BC1-B3` em `32.67`).
+Nenhum desenho em aberto aqui hoje (**Bloco Crítico 1** fechado e aprovado em `draw-path-plan.md` 32.65–32.68, em implementação).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | **Delta de `BC1-B3` (opção (a) estrutural)** + `BC1-D7/D8` em `draw-path-plan.md` 32.67 (commits 0 e 2 já liberados) | `inbox/reviewer.md`; `draw-path-plan.md` 32.67 |
+| Codador | **Bloco Crítico 1** (4 commits: `BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) conforme `32.65`, `32.67` e `32.68` (`BC1-D9`/`D10`) | `inbox/coder.md`; `draw-path-plan.md` 32.65–32.68 |
 | Usuário (Windows) | Nada de novo no Ocarina até o **Bloco Crítico 1** entrar; pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
