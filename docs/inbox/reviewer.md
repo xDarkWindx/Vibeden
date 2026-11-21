@@ -1,7 +1,4 @@
 # Pedido em aberto ao revisor
 
-Revisão de diff do **delta do Bloco Crítico 1 (`BC1-B4`, `BC1-B5`, `BC1-D11`, `BC1-D12`)** sobre `81d1568` — 2 commits de código (`2c320df8` e `c61e87b0`), relato em `docs/draw-path-plan.md` **`32.84`** (`966163aa`):
-- **`2c320df8` (`BC1-B4`, `PD2-RT-MEMO`):** `MarkedRangeCache` chaveado por `memory_manager.GetID()` (`std::uint64_t`) em vez de ponteiro; teste de reciclagem de endereço com nova identidade e geração `1` (miss) + hit nos draws seguintes do mesmo espaço.
-- **`c61e87b0` (`BC1-B5`, `BC1-D11`, `BC1-D12`):** `RenderThread::fatal_halt` + `ThrowIfFatalHalt()` interrompendo pacotes seguintes em `Channel::Loop` sem deadlock, publicando halt em `PlayCarried`/`DrainCarriedOnEngine`, verificando em `WaitRenderAtFrontDrain`, `E` e nos 3 ramos de `WaitListCut`/`WaitListCutSlow` (fora de destrutor); separação de `front_waiting` (`WaitForSpace`) vs `front_waiting_drain` em `GpuSplit::StoreConsumed` + contagem de pacotes `CarriedOnly` por motivo (`full`/`idle`/`drain`); `has_pending_carried` só na transição `0 → 1` em `CarryOp` e sem duplo `++view_epoch` no `default:` de `Maxwell3D::CallMultiMethod`.
-
-Verificação do codador (`32.84`): `FrameStats` 472/1.293.278 (`O2`, `TSan`, `ASan/UBSan`), `BackStats`, `Query Segments`, `command-list-harness` (3 ramos do corte sobre `GpuSplit` + `DmaPusher`), 47/47 mutantes derrubados por asserção, `msvc-check` 9/9 (0 achados), `docs_check` e `code_index` (0 problemas).
+Nenhum pedido em aberto no momento.
+- Micro-delta final de `BC1-B5` (`FlushRegion` com `macro_query_reads=stale`, `32.85`) em implementação com o codador (`docs/inbox/coder.md`).
