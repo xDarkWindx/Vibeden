@@ -3161,6 +3161,7 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     in.any_render_target = posted.marks.AnyRenderTarget(addr, size);
     // A range past the address space answers true there (the caller cannot rule it out).
     in.any_buffer_gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
     return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
 }
 
@@ -3172,6 +3173,8 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         if (VideoCommon::BackStats::Enabled()) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.macro_query_reads_stale, 1);
         }
+        // R can publish the halt after the predicate took its snapshot.
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);

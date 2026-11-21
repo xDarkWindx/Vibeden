@@ -227,6 +227,9 @@ MUTATIONS = {
     "mq-ignores-pool": ("!in.any_image && !in.any_pool &&", "!in.any_image &&"),
     "mq-ignores-render-target": ("!in.any_pool &&\n                       !in.any_render_target &&", "!in.any_pool &&"),
     "mq-ignores-gpu-written": ("!in.any_render_target && !in.any_buffer_gpu_written;", "!in.any_render_target;"),
+    "mq-ignores-fatal-halt": (
+        "return stale && !in.fatal_halt ? MacroQueryReadVerdict::StaleHit",
+        "return stale ? MacroQueryReadVerdict::StaleHit"),
     "mq-scope-not-restored": ("        armed = saved;", "        armed = false;"),
     "mq-scope-never-armed": ("    MacroQueryReadScope() noexcept : saved{armed} {\n        armed = true;", "    MacroQueryReadScope() noexcept : saved{armed} {"),
     "mq-scope-global": ("static inline thread_local bool armed{false};", "static inline bool armed{false};"),

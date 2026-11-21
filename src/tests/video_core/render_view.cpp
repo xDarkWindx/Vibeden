@@ -1324,6 +1324,7 @@ TEST_CASE("MacroQueryRead decision: stale only when every condition holds, each 
     CHECK(catches_up(&V::MacroQueryReadInputs::lists_fed));
     CHECK(catches_up(&V::MacroQueryReadInputs::any_query));
     // The conditions that must not.
+    CHECK(catches_up(&V::MacroQueryReadInputs::fatal_halt));
     CHECK(catches_up(&V::MacroQueryReadInputs::rt_marking_uncertain));
     CHECK(catches_up(&V::MacroQueryReadInputs::any_image));
     CHECK(catches_up(&V::MacroQueryReadInputs::any_pool));
@@ -2717,4 +2718,51 @@ TEST_CASE("PD2-CARRY BC1-B5: the front notices a halt while E still holds carry"
     CHECK(pauses == 1);
     CHECK(pending.load(std::memory_order_acquire));
     CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire));
+}
+
+TEST_CASE("MacroQueryRead BC1-B5: a halted render thread prevents the guest report copy", "[render-view]") {
+    namespace RP = VideoCommon::RenderPages;
+    const ResetFatalHalt reset;
+    constexpr std::uint64_t address = 0x1000;
+    constexpr std::uint64_t report = 37;
+    RP::Marks marks{16};
+    marks.MarkQuery(address, sizeof(report));
+    std::uint64_t destination = 0;
+    unsigned catch_ups = 0;
+
+    // Model ReadBlockImpl's flush-before-copy boundary with the production policy predicate and halt check.
+    const auto read_report = [&](bool halt_after_decision) {
+        const V::MacroQueryReadScope scope;
+        V::MacroQueryReadInputs in;
+        in.render_thread_on = in.stale_policy = in.on_lender = in.lists_fed = true;
+        in.in_macro_read = V::MacroQueryReadScope::Active();
+        in.any_query = marks.AnyQuery(address, sizeof(report));
+        in.fatal_halt = R::fatal_halt.load(std::memory_order_acquire);
+        const auto verdict = V::DecideMacroQueryRead(in);
+        if (halt_after_decision) {
+            R::PublishFatalHalt();
+        }
+        if (verdict == V::MacroQueryReadVerdict::CatchUp) {
+            ++catch_ups;
+        }
+        R::ThrowIfFatalHalt();
+        destination = report;
+    };
+
+    SECTION("eligible report with no halt") {
+        CHECK_NOTHROW(read_report(false));
+        CHECK(destination == report);
+        CHECK(catch_ups == 0);
+    }
+    SECTION("halt published before the decision") {
+        R::PublishFatalHalt();
+        CHECK_THROWS_AS(read_report(false), std::runtime_error);
+        CHECK(destination == 0);
+        CHECK(catch_ups == 1);
+    }
+    SECTION("halt published after an eligible decision") {
+        CHECK_THROWS_AS(read_report(true), std::runtime_error);
+        CHECK(destination == 0);
+        CHECK(catch_ups == 0);
+    }
 }

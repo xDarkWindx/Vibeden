@@ -1123,13 +1123,14 @@ struct MacroQueryReadInputs {
     bool any_pool{};               ///< ... a descriptor pool of a posted draw
     bool any_render_target{};      ///< ... a render target of a posted draw or clear
     bool any_buffer_gpu_written{}; ///< ... bytes the GPU wrote through the buffer cache (SessionGpuWrittenPages)
+    bool fatal_halt{false};        ///< a failed carry prevents the read even on an eligible report page
 };
 /// Stale only for a range that is a report's page and nothing else R or the caches could be writing or holding newer.
 [[nodiscard]] constexpr MacroQueryReadVerdict DecideMacroQueryRead(const MacroQueryReadInputs& in) noexcept {
     const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read && in.on_lender && in.lists_fed &&
                        !in.rt_marking_uncertain && in.any_query && !in.any_image && !in.any_pool &&
                        !in.any_render_target && !in.any_buffer_gpu_written;
-    return stale ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
+    return stale && !in.fatal_halt ? MacroQueryReadVerdict::StaleHit : MacroQueryReadVerdict::CatchUp;
 }
 
 /// PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5), statistics only: whether a draw is an OCCL_LEAN candidate, a draw that
