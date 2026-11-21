@@ -2188,6 +2188,11 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
         if (stats) {
             BackStats::Add(counters.update_hits, 1);
         }
+        // AUD-B1: the wait FindBuffer makes with Accurate fences, which the memo skips (32.53, option b). Declared
+        // residue (32.57): this call has no test that kills its removal; msvc-check and the diff's reading prove it.
+        if (G::NeedsWriteSync(Settings::IsGPUFenceBehaviorAccurate(), kept->buffer_id != NULL_BUFFER_ID)) {
+            SynchronizeBufferWrites(slot_buffers[kept->buffer_id]);
+        }
         return *kept;
     }
     const Binding computed = compute();

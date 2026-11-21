@@ -83,6 +83,14 @@ private:
     std::array<Entry, NumSlots> entries{};
 };
 
+/// AUD-B1 (docs/draw-path-plan.md 32.52, 32.53 option b, 32.57): FindBuffer is not pure: with the GPU fence behavior
+/// Accurate it waits for the found buffer's last GPU write (SynchronizeBufferWrites). A binding answered from the memo
+/// does not call FindBuffer, so the answer makes the same wait itself when this holds: Accurate fences and a kept binding
+/// that names a buffer. The kept id is live: the key's binding_epoch did not move, and every DeleteBuffer moves it.
+[[nodiscard]] constexpr bool NeedsWriteSync(bool accurate_fences, bool has_buffer) noexcept {
+    return accurate_fences && has_buffer;
+}
+
 struct SyncKey {
     std::uint64_t buffer_id{};
     std::uint64_t binding_epoch{};

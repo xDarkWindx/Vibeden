@@ -147,3 +147,12 @@ TEST_CASE("geometry binding memo counters: taken per window and said per second"
           "syncs skipped 5/s, run 3/s; storage syncs skipped 4/s, run 1/s; verify mismatches (must be 0) 1 in the window");
     CHECK(G::Format(t, 2.0, G::Mode::Verify).find("geometry_bind_memo=verify") != std::string::npos);
 }
+
+TEST_CASE("geometry binding memo: a kept binding waits for the buffer's writes as FindBuffer does with Accurate fences "
+          "(AUD-B1)",
+          "[geometry-memo]") {
+    CHECK(G::NeedsWriteSync(true, true));   // Accurate, a buffer: the wait FindBuffer would make
+    CHECK_FALSE(G::NeedsWriteSync(false, true)); // other fence behaviors: FindBuffer does not wait either
+    CHECK_FALSE(G::NeedsWriteSync(true, false)); // the null binding: FindBuffer is not reached
+    CHECK_FALSE(G::NeedsWriteSync(false, false));
+}

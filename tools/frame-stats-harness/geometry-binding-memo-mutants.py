@@ -34,6 +34,10 @@ MUTATIONS = {
     "after-sync-ignores-move": ("have_before && have_after && before == after ? SyncStep::Store", "have_before && have_after && ((void)before, (void)after, true) ? SyncStep::Store"),
     "after-sync-ignores-before": ("have_before && have_after && before == after ? SyncStep::Store", "((void)have_before, have_after) && before == after ? SyncStep::Store"),
     "after-sync-ignores-after": ("have_before && have_after && before == after ? SyncStep::Store", "((void)have_after, have_before) && before == after ? SyncStep::Store"),
+    # AUD-B1: the kept binding's wait with Accurate fences.
+    "aud-b1-always-false": ("    return accurate_fences && has_buffer;", "    return ((void)accurate_fences, (void)has_buffer, false);"),
+    "aud-b1-ignores-has-buffer": ("    return accurate_fences && has_buffer;", "    return ((void)has_buffer, accurate_fences);"),
+    "aud-b1-ignores-accurate": ("    return accurate_fences && has_buffer;", "    return ((void)accurate_fences, has_buffer);"),
     "take-keeps": ("return {take(c.update_hits),", "return {c.update_hits.load(std::memory_order_relaxed),"),
     "line-sync-as-update": ("<< \"/s; syncs skipped \" << rate(t.sync_hits)", "<< \"/s; syncs skipped \" << rate(t.update_hits)"),
 }
