@@ -942,6 +942,24 @@ struct DrawThreadHook {
     std::atomic<void*> context{};
 };
 inline DrawThreadHook draw_thread_hook;
+/// PD2-CARRY (BC1-TRAP-1): the split's back (E) flushes the counter operations it carries: the rasterizer installs the function
+/// while posted draws are on; null otherwise (one relaxed load). The back calls it when its ring runs dry (before it spins or
+/// sleeps) and at a hand-back of ring space only while the front waits or asks (`front_asks_carried`), never at every one:
+/// a packet per hand-back is what carrying exists to avoid.
+struct FlushCarriedHook {
+    std::atomic<void (*)(void*)> function{};
+    std::atomic<void*> context{};
+};
+inline FlushCarriedHook flush_carried_hook;
+/// The split's front, waiting for E's carried operations to leave (RasterizerVulkan::WaitRenderAtFrontDrain): the back flushes
+/// at its next hand-back of ring space.
+inline std::atomic<bool> front_asks_carried{false};
+inline void FlushCarriedOnBack() {
+    if (const auto function = flush_carried_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(flush_carried_hook.context.load(std::memory_order_relaxed));
+    }
+}
+
 /// The thread that runs the methods from here on, before it runs any.
 inline void TakeDrawThread() {
     if (const auto function = draw_thread_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {

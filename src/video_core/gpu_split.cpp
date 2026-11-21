@@ -292,10 +292,17 @@ void GpuSplit::WaitForBack(u32 spin_limit, Done&& done) {
 void GpuSplit::StoreConsumed(u64 position) {
     consumed.store(position, std::memory_order_seq_cst);
     if (front_waiting.load(std::memory_order_seq_cst)) {
+        // PD2-CARRY (BC1-TRAP-1): the front is about to run: the carried counter operations E holds leave first, so its
+        // wake-up finds none (a flush only here and when the ring runs dry: never at every hand-back, which would turn each
+        // one into a packet).
+        RenderThread::FlushCarriedOnBack();
         if (VideoCommon::BackStats::Enabled()) {
             consumed_notify_stamp.store(VideoCommon::BackStats::Stamp(), std::memory_order_relaxed);
         }
         consumed.notify_one();
+    } else if (RenderThread::front_asks_carried.load(std::memory_order_acquire)) {
+        // The front is past the position it waited for but not past E's carried operations (WaitRenderAtFrontDrain).
+        RenderThread::FlushCarriedOnBack();
     }
 }
 
@@ -636,6 +643,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
+            // PD2-CARRY (BC1-TRAP-1): the ring ran dry: the carried counter operations E holds leave now, before E spins or
+            // sleeps (a no-op without posted draws or without any).
+            RenderThread::FlushCarriedOnBack();
             // front_publish=back-idle: the front publishes what it holds once it holds a few words more.
             if (idle_hint) {
                 back_idle_at.store(read_position, std::memory_order_relaxed);

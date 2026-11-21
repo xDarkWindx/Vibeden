@@ -265,7 +265,27 @@ private:
     bool TryPostQuery(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                       u32 payload, u32 subreport);
     /// E5 (32.3), E: posts the samples counter's reset when SamplesPostBudget has room; false: the caller catches R up.
+    /// PD2-CARRY: the reset (and a report) is carried in the next packet, not posted alone.
     bool TryPostReset(VideoCommon::QueryType type);
+    /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4), E: whether E can post a packet here (the test BeginPostedPacket makes).
+    [[nodiscard]] bool CanPostPacket() const noexcept;
+    /// PD2-CARRY, E: work R has not seen yet: a posted packet it has not played, or a carried operation not yet in a packet.
+    [[nodiscard]] bool HasUnplayedWork() const noexcept;
+    /// PD2-CARRY, E: puts an operation the budget accepted in the pending list (a full list leaves first as a packet of its own).
+    void CarryOp(const VideoCommon::RenderView::CarriedOp& op);
+    /// PD2-CARRY, E: the pending operations as a packet of their own (PacketKind::CarriedOnly); false when E cannot post.
+    bool FlushPendingCarriedAsPacket();
+    /// PD2-CARRY, E with R caught up: runs the pending operations on E, in order (BC1-B1, BC1-B2).
+    void DrainCarriedOnEngine();
+    /// PD2-CARRY: runs one carried operation (E drained, or R playing a packet).
+    void RunCarried(const VideoCommon::RenderView::CarriedOp& op);
+    /// PD2-CARRY, R at the start of a packet: plays the packet's carried operations in order.
+    void PlayCarried(PostedSlot& slot);
+    /// PD2-CARRY (BC1-TRAP-1), E, from the split's back: pending operations leave when its ring runs dry, or when the front waits.
+    void FlushCarriedOnBack();
+    /// PD2-CARRY (BC1-D7), the split's front at a drain or a rasterizer entry: R plays every posted packet, and E's pending
+    /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
+    bool WaitRenderAtFrontDrain();
     bool TryPostFragmentBarrier();
     /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
     void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
