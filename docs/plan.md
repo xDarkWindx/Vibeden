@@ -28,7 +28,7 @@ Nenhum desenho em aberto aqui hoje.
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | **Diff `1a4ca12..a9bcbbd` (`LW-2` passo (a) integrado + `LW3-D1`–`D4` + `back-stats-harness`)** | `inbox/reviewer.md`; `draw-path-plan.md` 32.42–32.46 |
+| Revisor | **Diffs de 2026-11-21:** `AUD-B1` + `AUD-D1`..`D7` (32.55) e **Lote 4** `L4-0` + `L4-1` (32.56) | `inbox/reviewer.md`; `draw-path-plan.md` 32.52–32.57 |
 | Usuário (Windows) | **1 rebuild após revisão de `a9bcbbd` (Lote 3 + `LW-2`):** Base+`pin` (back ≤ 32,2 ms), combo (`memory invalidate` < 500/s), `LW-2` (`verify` 0, `copy_wait_ms` vs `Finish`); spans `112520` vs `112720` (sem build) | `windows-pending.md`; `draw-path-plan.md` 32.45–32.46 |
 
 Sem pedido nem dono: `backlog.md`.
