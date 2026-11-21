@@ -603,3 +603,42 @@ revisão de desenho. Jogo e A/B dependem do Windows.
 
 **Rodou** — leitura de 32.78 e das rotas citadas. **Não rodou** — harnesses, mutantes e `msvc-check` por ser
 revisão de desenho. Jogo e A/B dependem do Windows.
+
+### 32.80 Auditoria do Bloco Crítico 2 contra o caminho crítico (revisor, 2026-11-21, sobre `e1ea2111`)
+
+RT-M1 segue aprovado. PD2-WFI segue bloqueado por `BC2-B5` (32.79). A queda de espera é meta a medir no
+Combo com o Bloco 1 implementado. As condições a seguir preservam o mecanismo de 32.65 e 32.67.
+
+- **Frente e carry (estudo 4, 7.1 e 7.2).** Fechar `BC2-B5` com uma checagem do estado fatal nos retornos
+  rápidos de corte, sem introduzir espera por R, consulta aos caches ou envio de carry nesses retornos.
+  O ramo que já espera verifica o halt fora do destrutor. Preservar o pedido de carry e a verificação final
+  no dreno que já espera, inclusive se o carry for publicado após a primeira espera. WFI aceito leva o carry
+  no próprio slot em FIFO, sem `Fill`/`ApplyViewUpdate`. O caminho comum de `StoreConsumed` continua sem
+  publicar pacote. A recusa legada drena o carry uma vez e preserva a guarda de reentrada antes de sincronizar
+  a view. Testar lote comum, dreno e corte em dia, com e sem halt, contando esperas e pacotes `CarriedOnly`.
+- **[D] `BC2-D1`, reserva (estudo 7.3 e 7.4).** Em 32.72, debitar pelo superconjunto `tail_has_report`
+  sem atualizar a previsão após WFI aceito pode recolocar `query` e `wait for idle` em `Park`. Na sonda
+  com o `Ledger` real, início com quatro vagas, margem de uma, um report e quatro WFIs sem report novo,
+  houve um selo real. Aplicar literalmente só o débito de 32.72 deixou a previsão em uma vaga contra três
+  reais e recusou o quarto WFI. Após aceitar, o orçamento pode marcar a previsão do tail sem report para a
+  próxima operação em FIFO. Preservar os limites inferiores de slices e reports quando não houver prova
+  para devolvê-los. Manter o contador de mutações e `!HasUnplayedWork()` de 32.67 e reancorar só sob demanda.
+  O diferencial deve conferir também a recusa falsa desse caso e o reset após WFI, além de impedir estouro.
+- **[D] Custo por report, replay e lookup (estudo 3.3, 4 e 7.5).** Medir o custo com stats desligadas.
+  Registrar cada página distinta uma vez por janela de sincronização, cobrindo as duas páginas quando um
+  report cruza a borda. A drenagem de carry não deve repetir a inserção nem consumir o limite por duplicata.
+  Concentrar coalescência, resolução e pinagem nos WFIs que têm destinos. No replay de pacote sem alvos nem
+  junções retidas, evitar varrer a tabela ou tomar `retention_mutex` só para descobrir que não há trabalho.
+  Em RT-M1, contar os casos que antes recusavam conversão de índice antes do lookup (32.72). A classificação
+  em duas etapas pode mover custo de volta para E se consultar ou construir um pipeline duas vezes no legado.
+- **A/B do lote na sacada (estudo 2, 4 e 6).** Comparar Combo com Bloco 1 contra Combo com Blocos 1+2, mesma
+  política, cena e dia, pelo método de `measurement.md`. A meta histórica é tirar até ~2,9 ms/quadro de
+  `Park` em WFI e Mesh. Conferir que cai o total de trabalho de E mais `Park`, sem deslocar espera para
+  `query`, `packet slot`, `draw slot` ou drenos da Frente. Ler `CarriedOnly`, taxa de pacotes, recusas por
+  causa, selos cobrados e reais, páginas distintas/excedentes e alarmes de correção. Conferir imagem, tempo
+  de quadro e cauda. Comparar perfis também sem estatísticas quando a atribuição do custo for ambígua. Se
+  cai uma espera e o custo reaparece em outra, localizar o sítio antes de considerar o ganho atingido.
+
+**Rodou** — leitura do desenho, do estudo e do código. Sonda C++ de `Samples::Presync` com quatro WFIs e
+um selo real, comparada ao débito descrito em 32.72. **Não rodou** — harnesses, mutantes e `msvc-check`
+(revisão de desenho). O A/B depende da implementação e do Windows.
