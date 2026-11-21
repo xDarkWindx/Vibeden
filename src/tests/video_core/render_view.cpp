@@ -246,7 +246,7 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         V::LendReason reason;
     };
     // From the last reason to the first: each one set on top of the later ones wins.
-    const std::array<Step, 17> steps{{
+    const std::array<Step, 16> steps{{
         {[](V::DrawFacts& d) { d.guest_read = true; }, V::LendReason::GuestRead},
         {[](V::DrawFacts& d) { d.transform_feedback = true; }, V::LendReason::TransformFeedback},
         {[](V::DrawFacts& d) { d.condition = true; }, V::LendReason::Condition},
@@ -255,7 +255,6 @@ TEST_CASE("render view lend reasons: the first that applies, in order; posted on
         {[](V::DrawFacts& d) { d.handle_table_gpu_modified = true; }, V::LendReason::HandleTableGpuModified},
         {[](V::DrawFacts& d) { d.handle_tables = true; }, V::LendReason::HandleTables},
         {[](V::DrawFacts& d) { d.texel_buffers = true; }, V::LendReason::TexelBuffers},
-        {[](V::DrawFacts& d) { d.mesh = true; }, V::LendReason::Mesh},
         {[](V::DrawFacts& d) { d.pipeline_ready = false; }, V::LendReason::PipelineNotReady},
         {[](V::DrawFacts& d) { d.inline_index = true; }, V::LendReason::InlineIndex},
         {[](V::DrawFacts& d) { d.kind = V::DrawKind::Indirect; }, V::LendReason::Indirect},
@@ -2764,5 +2763,36 @@ TEST_CASE("MacroQueryRead BC1-B5: a halted render thread prevents the guest repo
         CHECK_THROWS_AS(read_report(true), std::runtime_error);
         CHECK(destination == 0);
         CHECK(catch_ups == 0);
+    }
+}
+
+TEST_CASE("RT-M1: classify again after discovering the pipeline kind", "[render-view][rt-m1]") {
+    namespace M = VideoCommon::MeshDraw;
+    V::DrawFacts facts{.posting = true, .view_seeded = true, .pipeline_ready = true};
+    M::Limits limits{.max_task_workgroup_count = 8, .max_mesh_workgroup_count = 12};
+    using Reason = V::LendReason;
+    for (const M::DrawRegisters registers : {
+             M::DrawRegisters{.vertex_count = 9, .quad_topology = true},
+             M::DrawRegisters{.indexed = true, .index_count = 9},
+         }) {
+        CHECK(V::ClassifyTwoStage(facts, true, false) == Reason::Posted);
+        CHECK(V::ClassifyTwoStage(facts, true, true) == Reason::IndexConversion);
+
+        auto mesh = facts;
+        mesh.mesh = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::Posted);
+        const auto launch = M::LaunchOf(registers);
+        CHECK(launch.groups == 9);
+        CHECK(V::CheckPostedMesh(limits, false, launch) == Reason::Posted);
+        CHECK(V::CheckPostedMesh(limits, true, launch) == Reason::Mesh);
+        auto limited = limits;
+        limited.max_mesh_workgroup_count = 8;
+        CHECK(V::CheckPostedMesh(limited, false, launch) == Reason::Mesh);
+
+        mesh.transform_feedback = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::TransformFeedback);
+        mesh.transform_feedback = false;
+        mesh.texel_buffers = true;
+        CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::TexelBuffers);
     }
 }

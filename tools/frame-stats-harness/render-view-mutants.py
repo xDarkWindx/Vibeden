@@ -156,7 +156,12 @@ MUTATIONS = {
     # The lend reasons.
     "classify-texture-before-diagnostic": ("    if (f.diagnostic) {\n        return LendReason::Diagnostic;\n    }\n    if (f.kind == DrawKind::Texture) {\n        return LendReason::DrawTexture;\n    }",
                                            "    if (f.kind == DrawKind::Texture) {\n        return LendReason::DrawTexture;\n    }\n    if (f.diagnostic) {\n        return LendReason::Diagnostic;\n    }"),
-    "classify-mesh-ignored": ("    if (f.mesh) {\n        return LendReason::Mesh;", "    if (false && f.mesh) {\n        return LendReason::Mesh;"),
+    "rt-m1-early-index-conversion": (
+        "facts.index_conversion = pipeline_resolved && !facts.mesh && raw_index_conversion;",
+        "facts.index_conversion = (!pipeline_resolved || !facts.mesh) && raw_index_conversion;"),
+    "rt-m1-mesh-limits-ignored": (
+        "MeshDraw::CheckDraw(limits, {.has_task = has_task, .groups = launch.groups})",
+        "MeshDraw::CheckDraw(limits, {.has_task = has_task, .groups = launch.groups ? 1u : 0u})"),
     "classify-verify-after-kind": ("    if (f.verify_due) {\n        return LendReason::Verify;\n    }\n    return ClassifyKind(f);",
                                    "    if (const LendReason kind = ClassifyKind(f); kind != LendReason::Posted) {\n        return kind;\n    }\n    return f.verify_due ? LendReason::Verify : LendReason::Posted;"),
     # The packet ticks.

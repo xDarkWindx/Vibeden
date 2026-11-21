@@ -434,6 +434,19 @@ VideoCommon::ClearCover::Clear MakeClearCover(const Maxwell& regs, u32 layer_cou
     return cover;
 }
 
+VideoCommon::MeshDraw::Launch MeshLaunchOf(const Tegra::Engines::Maxwell3D::DrawManager::State& draw_state,
+                                             bool is_indexed) {
+    return VideoCommon::MeshDraw::LaunchOf({
+        .indexed = is_indexed,
+        .vertex_count = draw_state.vertex_buffer.count,
+        .vertex_first = draw_state.vertex_buffer.first,
+        .index_count = draw_state.index_buffer.count,
+        .index_first = draw_state.index_buffer.first,
+        .quad_topology = draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
+                         draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip,
+    });
+}
+
 DrawParams MakeDrawParams(const Tegra::Engines::Maxwell3D::DrawManager::State& draw_state, u32 num_instances, bool is_indexed) {
     DrawParams params{
         .base_instance = draw_state.base_instance,
@@ -495,6 +508,8 @@ struct RasterizerVulkan::PostedSlot {
     RenderHalves::Continuation cont;
     VideoCommon::RenderView::HandleCapture capture;
     DrawParams params{};
+    bool is_mesh{};
+    u32 mesh_groups{};
     GraphicsPipeline* pipeline{};
     RasterizerVulkan* rasterizer{};
     std::uint64_t number{};
@@ -1113,8 +1128,42 @@ bool RasterizerVulkan::TryNx2IndirectReset() {
     return true;
 }
 
+struct RasterizerVulkan::DrawLookup {
+    GraphicsPipeline* pipeline{};
+    u64 invalidation_generation{};
+    u64 map_generation{};
+    u64 view_epoch{};
+    bool squashed_blend{};
+};
+
+static void NoteMeshLaunch(const VideoCommon::MeshDraw::Launch& mesh_launch, u32 instances) {
+    namespace BackStats = VideoCommon::BackStats;
+    // S15-D26: the approximations of a mesh draw leave a line the first time, statistics on or off.
+    static std::atomic<bool> warned_first{};
+    static std::atomic<bool> warned_instanced{};
+    static std::atomic<bool> warned_quads{};
+    if (mesh_launch.first_nonzero && !warned_first.exchange(true)) {
+        LOG_WARNING(Render_Vulkan, "Mesh draw with a first vertex not zero: ignored, as the reference does "
+                                   "(not demonstrated; counted in [Mesh] with the statistics on)");
+    }
+    if (instances > 1 && !warned_instanced.exchange(true)) {
+        LOG_WARNING(Render_Vulkan, "Mesh draw with {} instances: launched once, as the reference does "
+                                   "(counted in [Mesh] with the statistics on)",
+                    instances);
+    }
+    if (mesh_launch.quad_topology && !warned_quads.exchange(true)) {
+        LOG_WARNING(Render_Vulkan, "Mesh draw with quads in the topology register: {} groups launched as counted, "
+                                   "without the quad conversion of vertex draws (counted in [Mesh] with the "
+                                   "statistics on)",
+                    mesh_launch.groups);
+    }
+    if (BackStats::Enabled()) {
+        VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, instances > 1);
+    }
+}
+
 template <typename Func>
-void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func) {
+void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func, const DrawLookup* lookup) {
     namespace BackStats = VideoCommon::BackStats;
     if (render_thread_verify) [[unlikely]] {
         CheckRenderOwner(true);
@@ -1173,7 +1222,16 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     gpu_memory->FlushCaching();
     BackStats::Mark(BackStats::FlushCaching);
 
-    GraphicsPipeline* const pipeline{pipeline_cache.CurrentGraphicsPipeline()};
+    // The lookup belongs to this draw. FlushCaching may have removed one of its shaders.
+    const bool reuse = lookup && lookup->view_epoch == maxwell3d->ViewEpoch() &&
+                       lookup->map_generation == gpu_memory->CommandMapGeneration() &&
+                       lookup->squashed_blend == Settings::values.use_squashed_iterated_blend &&
+                       pipeline_cache.GraphicsStagesUnchanged() &&
+                       lookup->invalidation_generation == pipeline_cache.InvalidationGeneration();
+    if (lookup && !reuse) {
+        (void)pipeline_cache.TakeDeferredDraw(); // A fresh lookup owns the deferred-build result.
+    }
+    GraphicsPipeline* const pipeline = reuse ? lookup->pipeline : pipeline_cache.CurrentGraphicsPipeline();
     BackStats::Mark(BackStats::Pipeline);
     // docs/draw-path-plan.md 29 (PD-2 E4a, render_thread=verify): the handle words E would capture for a posted draw, read
     // here and compared with every handle read of the texture side below (misses and differences must be 0).
@@ -1210,16 +1268,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     VideoCommon::MeshDraw::Launch mesh_launch{};
     if (mesh) {
         // Smell-D7: the registers, not MakeDrawParams (its quad conversion and index rewrite are for vertices).
-        const auto& draw_state{maxwell3d->draw_manager.draw_state};
-        mesh_launch = VideoCommon::MeshDraw::LaunchOf({
-            .indexed = is_indexed,
-            .vertex_count = draw_state.vertex_buffer.count,
-            .vertex_first = draw_state.vertex_buffer.first,
-            .index_count = draw_state.index_buffer.count,
-            .index_first = draw_state.index_buffer.first,
-            .quad_topology = draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
-                             draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip,
-        });
+        mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
         const VideoCommon::MeshDraw::Draw mesh_draw{
             .indirect = indirect,
             .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
@@ -1301,28 +1350,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
                 cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
             });
         }
-        // S15-D26: the approximations of a mesh draw leave a line the first time, statistics on or off.
-        static std::atomic<bool> warned_first{};
-        static std::atomic<bool> warned_instanced{};
-        static std::atomic<bool> warned_quads{};
-        if (mesh_launch.first_nonzero && !warned_first.exchange(true)) {
-            LOG_WARNING(Render_Vulkan, "Mesh draw with a first vertex not zero: ignored, as the reference does "
-                                       "(not demonstrated; counted in [Mesh] with the statistics on)");
-        }
-        if (instances > 1 && !warned_instanced.exchange(true)) {
-            LOG_WARNING(Render_Vulkan, "Mesh draw with {} instances: launched once, as the reference does "
-                                       "(counted in [Mesh] with the statistics on)",
-                        instances);
-        }
-        if (mesh_launch.quad_topology && !warned_quads.exchange(true)) {
-            LOG_WARNING(Render_Vulkan, "Mesh draw with quads in the topology register: {} groups launched as counted, "
-                                       "without the quad conversion of vertex draws (counted in [Mesh] with the "
-                                       "statistics on)",
-                        mesh_launch.groups);
-        }
-        if (BackStats::Enabled()) {
-            VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, instances > 1);
-        }
+        NoteMeshLaunch(mesh_launch, instances);
     } else if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
         draw_func();
     }
@@ -1702,7 +1730,7 @@ void RasterizerVulkan::TakeNativeFailures() {
     }
 }
 
-bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
+bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
@@ -1730,6 +1758,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
                        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures,
                                          VideoCommon::BackStatsSelection::Level::Full);
     facts.pipeline_ready = true; // asked below, after the lookup
+    bool raw_index_conversion = false;
     if (facts.view_seeded) {
         const auto& draw_state = maxwell3d->draw_manager.draw_state;
         facts.inline_index = !draw_state.inline_index_draw_indexes.empty();
@@ -1741,13 +1770,13 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
                            draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip;
         const bool byte_indices = is_indexed && draw_state.index_buffer.format == Maxwell::IndexFormat::UnsignedByte &&
                                   !device.IsExtIndexTypeUint8Supported();
-        facts.index_conversion = quads || byte_indices;
+        raw_index_conversion = quads || byte_indices;
     }
     // PD2-E4-B2: with Accurate fences FindBuffer waits for each existing buffer's last write (SynchronizeBufferWrites)
     // under the buffer cache's mutex; past the cap that wait would catch R up, which may need the mutex. Lent before the
     // half, with the same setting FindBuffer reads.
     facts.buffer_sync = Settings::IsGPUFenceBehaviorAccurate();
-    if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
+    if (const RV::LendReason reason = RV::ClassifyTwoStage(facts, raw_index_conversion, false); reason != RV::LendReason::Posted) {
         NoteLend(reason);
         return false;
     }
@@ -1768,7 +1797,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
     }
     gpu_memory->FlushCaching();
+    lookup.emplace(DrawLookup{.invalidation_generation = pipeline_cache.InvalidationGeneration(),
+                               .map_generation = gpu_memory->CommandMapGeneration(),
+                               .view_epoch = maxwell3d->ViewEpoch(),
+                               .squashed_blend = Settings::values.use_squashed_iterated_blend});
     GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    lookup->pipeline = pipeline;
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
     if (facts.pipeline_ready) {
         facts.mesh = pipeline->IsMeshPipeline();
@@ -1777,13 +1811,25 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
-        if (!is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
+        if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
             facts.kind = RV::DrawKind::Indirect; // TryNx2IndirectReset reads guest memory in place of the draw
         }
     }
-    if (const RV::LendReason reason = RV::Classify(facts); reason != RV::LendReason::Posted) {
+    if (const RV::LendReason reason = RV::ClassifyTwoStage(facts, raw_index_conversion, true); reason != RV::LendReason::Posted) {
+        if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {
+            RV::CheckCounters::Add(RV::checks.vertex_lent_after_index_lookup, 1);
+        }
         NoteLend(reason);
         return false;
+    }
+    VideoCommon::MeshDraw::Launch mesh_launch{};
+    if (facts.mesh) {
+        mesh_launch = MeshLaunchOf(maxwell3d->draw_manager.draw_state, is_indexed);
+        if (const auto reason = RV::CheckPostedMesh(device.MeshLimits(), pipeline->HasTaskProgram(), mesh_launch);
+            reason != RV::LendReason::Posted) {
+            NoteLend(reason);
+            return false;
+        }
     }
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
@@ -1835,7 +1881,11 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     slot.cont.descriptor_data = nullptr;
     slot.cont.draw_start = nullptr;
     slot.is_indexed = is_indexed;
-    slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
+    slot.is_mesh = facts.mesh;
+    slot.mesh_groups = mesh_launch.groups;
+    if (!slot.is_mesh) {
+        slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
+    }
     slot.configured = false;
     {
         // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
@@ -1882,6 +1932,12 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
         posted.has_pending_carried.store(false, std::memory_order_release);
     }
     prepare.End(); // the packet is known to R: a submission now waits for it (MaybeSubmitAfterPlay)
+    if (facts.mesh) {
+        NoteMeshLaunch(mesh_launch, instance_count);
+        if (raw_index_conversion && BackStats::Enabled()) {
+            RV::CheckCounters::Add(RV::checks.mesh_posted_after_index_lookup, 1);
+        }
+    }
     RV::CheckCounters::Add(RV::checks.posted, 1);
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
@@ -2352,15 +2408,21 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     query_cache.NotifySegment(true);
     query_cache.CounterEnable(VideoCommon::QueryType::ZPassPixelCount64, engine.regs.zpass_pixel_count_enable);
     if (!VideoCommon::DiagSkip::SkipsDrawCall(diag_skip)) {
-        scheduler.Record([draw_params = slot.params](vk::CommandBuffer cmdbuf) {
-            if (draw_params.is_indexed) {
-                cmdbuf.DrawIndexed(draw_params.num_vertices, draw_params.num_instances, draw_params.first_index,
-                                   draw_params.base_vertex, draw_params.base_instance);
-            } else {
-                cmdbuf.Draw(draw_params.num_vertices, draw_params.num_instances, draw_params.base_vertex,
-                            draw_params.base_instance);
-            }
-        });
+        if (slot.is_mesh) {
+            scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) {
+                cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
+            });
+        } else {
+            scheduler.Record([draw_params = slot.params](vk::CommandBuffer cmdbuf) {
+                if (draw_params.is_indexed) {
+                    cmdbuf.DrawIndexed(draw_params.num_vertices, draw_params.num_instances, draw_params.first_index,
+                                       draw_params.base_vertex, draw_params.base_instance);
+                } else {
+                    cmdbuf.Draw(draw_params.num_vertices, draw_params.num_instances, draw_params.base_vertex,
+                                draw_params.base_instance);
+                }
+            });
+        }
     }
     played.Done();
 }
@@ -2497,15 +2559,22 @@ void RasterizerVulkan::CheckRenderOwner(bool draw) {
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    std::optional<DrawLookup> lookup;
     // docs/draw-path-plan.md 29 (PD-2 E2): the whole entry runs on the render thread, this thread parked.
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
         // docs/draw-path-plan.md 29.4 (PD-2 E4d): a plain draw is posted under render_thread=on; the rest is lent.
-        if (render_thread_on && TryPostDraw(is_indexed, instance_count)) {
+        if (render_thread_on && TryPostDraw(is_indexed, instance_count, lookup)) {
             return;
         }
-        LendDraw([this, is_indexed, instance_count] { Draw(is_indexed, instance_count); });
+        LendDraw([this, is_indexed, instance_count, &lookup] {
+            DrawDirect(is_indexed, instance_count, lookup ? &*lookup : nullptr);
+        });
         return;
     }
+    DrawDirect(is_indexed, instance_count, nullptr);
+}
+
+void RasterizerVulkan::DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup) {
     if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
 
         NoteDiagSkipped(true);
@@ -2546,7 +2615,7 @@ void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
             GPU::Logging::GPULogger::GetInstance().LogVulkanCall(
                 is_indexed ? "vkCmdDrawIndexed" : "vkCmdDraw", params, VK_SUCCESS);
         }
-    });
+    }, lookup);
 }
 
 void RasterizerVulkan::DrawIndirect() {

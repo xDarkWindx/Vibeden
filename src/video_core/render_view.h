@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "video_core/map_generation.h"
+#include "video_core/mesh_draw.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_thread.h"
 #include "video_core/shader_build_stats.h"
@@ -478,9 +479,6 @@ struct DrawFacts {
     if (!f.pipeline_ready) {
         return LendReason::PipelineNotReady;
     }
-    if (f.mesh) {
-        return LendReason::Mesh;
-    }
     if (f.texel_buffers) {
         return LendReason::TexelBuffers;
     }
@@ -520,6 +518,21 @@ struct DrawFacts {
         return LendReason::Verify;
     }
     return ClassifyKind(f);
+}
+
+/// RT-M1: vertex index conversion is meaningful only once the pipeline kind is known.
+[[nodiscard]] constexpr LendReason ClassifyTwoStage(DrawFacts facts, bool raw_index_conversion,
+                                                    bool pipeline_resolved) {
+    facts.index_conversion = pipeline_resolved && !facts.mesh && raw_index_conversion;
+    return Classify(facts);
+}
+
+[[nodiscard]] constexpr LendReason CheckPostedMesh(const MeshDraw::Limits& limits, bool has_task,
+                                                   MeshDraw::Launch launch) {
+    return MeshDraw::CheckDraw(limits, {.has_task = has_task, .groups = launch.groups}) ==
+                   MeshDraw::DrawRefusal::None
+               ? LendReason::Posted
+               : LendReason::Mesh;
 }
 
 /// The life of what a posted packet references (a buffer, a staging region): stamped by E with the packet's number, it may
@@ -1541,6 +1554,7 @@ struct CheckSnapshot {
     /// PD2-CARRY (only with BackStats::Enabled(), except the drains and the alone packets): the carried operations by where they
     /// went (the draw, the clear, any other packet that took them; a packet of their own; run on E by a drain), and the
     /// drains a catch-up skipped because one was running.
+    std::uint64_t mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
     std::uint64_t carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{}, carried_drained_on_e{},
         carried_drain_reentries{};
     std::array<std::uint64_t, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
@@ -1565,6 +1579,7 @@ struct CheckCounters {
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
     std::atomic<std::uint64_t> carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{},
         carried_drained_on_e{}, carried_drain_reentries{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(RenderThread::CarriedFlush::Count)> carried_packets{};
@@ -1643,6 +1658,8 @@ struct CheckCounters {
         s.rt_mark_range_hits = take(rt_mark_range_hits);
         s.rt_mark_range_collisions = take(rt_mark_range_collisions);
         s.rt_mark_range_gen_resets = take(rt_mark_range_gen_resets);
+        s.mesh_posted_after_index_lookup = take(mesh_posted_after_index_lookup);
+        s.vertex_lent_after_index_lookup = take(vertex_lent_after_index_lookup);
         s.carried_in_draws = take(carried_in_draws);
         s.carried_in_clears = take(carried_in_clears);
         s.carried_in_other = take(carried_in_other);
@@ -1768,6 +1785,11 @@ inline CheckCounters checks;
             ", pool pages unmapped when guarded (process) " + std::to_string(pool_unmapped) + ", pools dropped (process) " +
             std::to_string(pool_evicted) + "; handle misses " +
             std::to_string(c.handle_misses);
+    if (c.mesh_posted_after_index_lookup != 0 || c.vertex_lent_after_index_lookup != 0) {
+        line += "; index conversion candidates after lookup: mesh posted " +
+                per_second(c.mesh_posted_after_index_lookup) + ", vertex lent " +
+                per_second(c.vertex_lent_after_index_lookup);
+    }
     return line;
 }
 

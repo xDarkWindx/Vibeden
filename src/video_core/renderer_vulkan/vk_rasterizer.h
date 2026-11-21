@@ -193,11 +193,12 @@ private:
     static constexpr size_t MAX_IMAGE_VIEWS = MAX_TEXTURES + MAX_IMAGES;
 
     static constexpr VkDeviceSize DEFAULT_BUFFER_SIZE = 4 * sizeof(float);
+    struct DrawLookup;
 
     template <typename Func>
     /// `indirect`: a mesh pipeline refuses the draw (B4, S15.37 contract 3); `instances`: a mesh draw launches its
     /// groups once (counted in [Mesh]). Arguments, not members, so no caller inherits the previous draw's (Smell-D6).
-    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&);
+    void PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&&, const DrawLookup* lookup = nullptr);
 
     /// docs/draw-path-plan.md 16.1 (policy diag_skip): the bookkeeping a skipped Draw, DrawIndirect or DispatchCompute
     /// still does, so that the statistics report and the work ticks go on without the draw.
@@ -244,7 +245,8 @@ private:
     struct PostedSlot;
     struct PostedDraws;
     /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
-    bool TryPostDraw(bool is_indexed, u32 instance_count);
+    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
+    void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
     /// E4d, R: plays a posted draw from its slot.
     static void PlayPosted(void* slot);
     /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`

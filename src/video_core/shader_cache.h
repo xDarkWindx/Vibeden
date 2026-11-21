@@ -106,6 +106,13 @@ public:
     /// @brief Flushes delayed removal operations
     void SyncGuestHost();
 
+    [[nodiscard]] u64 InvalidationGeneration() const noexcept {
+        return invalidation_generation.load(std::memory_order_acquire);
+    }
+
+    /// Revalidate guest-written mesh headers before reusing a lookup across a flush.
+    [[nodiscard]] bool GraphicsStagesUnchanged() const;
+
 protected:
     struct GraphicsEnvironments {
         std::array<GraphicsEnvironment, NUM_PROGRAMS> envs;
@@ -208,6 +215,7 @@ private:
     std::vector<Entry*> marked_for_removal;
     /// marked_for_removal is not empty; written under invalidation_mutex, read without it (HasPendingRemovals).
     std::atomic<bool> pending_removals{false};
+    std::atomic<u64> invalidation_generation{};
 
     /// Shaders whose environment could not be built (native dry run and lowering both failed). Without
     /// this every draw or dispatch analysed and lowered the same rejected shader again.
