@@ -3,8 +3,8 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
-- **Bloco Crítico 3, delta 32.92 bloqueado** (32.93 sobre `8ca18eb`): B1/B2/B4 fechados; abertos BC3-B5 (trava das
-  subidas em `maxwell_dma`/texturas) e BC3-B6 (log e declaração de 4.1 do `keep`). Conferir BC3-D16 no diff do Bloco 2.
+- **Bloco Crítico 3 aprovado no desenho** (32.95 sobre `e4a0ed7`; desenho = 32.89 + 32.92 + 32.94). Vai ao codador só
+  depois de 32.88. Na revisão do diff do Bloco 2, conferir BC3-D16 (`GpuModified` dos destinos do WFI em E).
 - **Bloco Crítico 2 aprovado para o codador.** RT-M1 em 32.73 e PD2-WFI em 32.82, sobre `8ff7262`.
   `BC2-B5` fechado e nenhum `[B]` aberto no desenho. Próxima revisão é do diff.
 - **Bloco Crítico 1 aprovado na revisão do diff** (32.87, micro-delta `53a880fd`, relato 32.86).

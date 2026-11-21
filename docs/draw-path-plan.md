@@ -566,3 +566,23 @@ Fecha os dois `[B]` restantes de `32.93` (`LW-2b` e `BC3-B1`/`B2`/`B4` já fecha
 3. **`BC3-D15` e `BC3-D16`:**
    - Em `MemoryReadView` (`src/video_core/macro_turing.h`), restringir o construtor `template <class F> MemoryReadView(F&)` com `requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)` para preservar o construtor de cópia trivial em lvalues não-`const` (`BC3-D15`).
    - Confirmado (`BC3-D16`): a marcação de `GpuModified` em `E` nos destinos do WFI pertence ao Bloco 2 (`32.88`), e `keep` não entra no Combo até isso estar verificado na revisão do diff do Bloco 2.
+
+### 32.95 Parecer do delta final do Bloco Crítico 3 (32.94) sobre `e4a0ed7` (revisor, 2026-11-21)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O desenho do Bloco Crítico 3 que vai ao codador é `32.89`, com os ajustes
+de `32.92` e `32.94` (que prevalecem onde mudam algo). Por BC3-D14, ele só vai depois que o relato `32.88` do Bloco 2
+entrar no `dev`.
+
+- **BC3-B5, fechado.** `NoteGuestWrite` exige a trava. No `maxwell_dma.cpp:107`, a entrada toma `buffer_cache.mutex`
+  com `CacheLockMark`, que é o padrão de `PD2-E4-B2`. Não precisa de catch-up: R não faz bind de UBO de draw postado, e
+  nos corpos emprestados E está parado. O gancho de texturas roda dentro de `FenceManager::PopAsyncFlushes`, que é o
+  único chamador de `TextureCache::PopAsyncFlushes` (`fence_manager.h:327–332`) e já tem as duas travas tomadas.
+- **BC3-B6, fechado.** O log nomeia os cinco modos e marca `keep` como relaxado. A declaração de 4.1 diz o que fica
+  relaxado, para quem, a evidência, o padrão `off`, a volta ao exato e o que derruba a mitigação (`verify_mismatches`).
+- **[D] BC3-D17:** o teste sob TSan tem de usar o `MemoryTrackerBase` e a `UniformKeepTable` reais, com só o mutex e as
+  threads simulados, para que a corrida coberta seja a do código de produção. A evidência "~2,0–2,5 ms/f" é a projeção do
+  estudo. O valor medido é o span `stage buffers` de `103726` (7,4%, ~3,3 ms/f), e cabe citá-lo no relato.
+- **Conferir no diff:** os 4 sítios de `MemoryRead`, todo uso de `params` em `FrontRunMacro`/`FrontRunOnBack`, o
+  bypass antes das consultas ao rastreador, as subidas de geração com um teste cada, e BC3-D16 no diff do Bloco 2.
+
+**Rodou:** só leitura (32.94 e o código citado). **Não rodou:** harnesses e mutantes (desenho).

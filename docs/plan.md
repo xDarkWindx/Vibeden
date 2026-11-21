@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1** **aprovado** (`5e54ce3`, `32.87` → A/B Windows); **Bloco Crítico 2** (`RT-M1` + `PD2-WFI`, `32.73`/`32.82`) em implementação com o codador (`inbox/coder.md`); **Bloco Crítico 3** (`LW-2b` e `BC3-B1`/`B2`/`B4` fechados, delta final `BC3-B5`/`B6` em `32.94`) em revisão (`inbox/reviewer.md`) | codador / revisor / usuário (Windows) | `draw-path-plan.md` 32.72–32.94; `critical-path-study.md` 1–7; `inbox/` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco Crítico 1** **aprovado** (`5e54ce3`, `32.87` → A/B Windows); **Bloco Crítico 2** (`RT-M1` + `PD2-WFI`, `32.73`/`32.82`) em implementação com o codador (`inbox/coder.md`); **Bloco Crítico 3** desenho **aprovado** (`32.95`), aguarda o relato `32.88` | codador / revisor / usuário (Windows) | `draw-path-plan.md` 32.72–32.94; `critical-path-study.md` 1–7; `inbox/` |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Bloco Crítico 1** (`32.87`) | planejador | `draw-path-plan.md` 32.58–32.94 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` **aprovado** no desenho (`32.90`) dentro do **Bloco Crítico 3** (delta final `32.94` em revisão) | revisor | `draw-path-plan.md` 32.89–32.94; `critical-path-study.md` 2, 4 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -22,7 +22,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`):** `LW-2b` e `BC3-B1`/`B2`/`B4` fechados (`32.93`); delta final `32.94` (`BC3-B5`, `BC3-B6`) na caixa do revisor (`inbox/reviewer.md`).
+- **Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`):** desenho **aprovado** em `32.95` (`32.89` + `32.92` + `32.94`); vai ao codador após o relato `32.88` do Bloco 2 (BC3-D14).
 
 ## 3. Esperando
 
