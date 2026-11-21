@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`): desenho fechado e aprovado (32.65, 32.67, 32.68), pedido enviado ao codador** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); Bloco Crítico 2 (`RT-M1`, `PD2-WFI`) `em desenho` (32.70, no revisor)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -333,78 +333,6 @@ A pedido do usuário, auditei no código real e contra `docs/critical-path-study
   - `BC1-B1`: op carregada aceita com `R` em dia + catch-up/empréstimo sem espera → op drena antes do corpo emprestado e próximo `TryReserve*` aceita (mutante que move a drenagem para dentro de `if (!was_caught_up)` falha).
   - `BC1-B2` + `BC1-TRAP-2`: lote de ≥2 ops carregadas cuja execução reentra em `CatchUpRender` / `Drain` (simulando `CounterReportAt → SyncOperation → CatchUpRender(SignalFence)`): cada op executa **exatamente uma vez**, o `CatchUpRender` reentrante retorna no topo sem rodar `SyncViewEngine` nem reentrar na fila, `carried_drain_reentries` conta cada reentrada, e os dois mutantes ("limpa a fila só no fim" e "sem a guarda `draining_carried`") falham.
   - Teste diferencial estendido do `Ledger` (40 seeds × 3.000 ops) exercitando `CarriedQueue` + `DrainCarriedOnEngine` + `CarriedOnly` + `BC1-TRAP-3` + `BC1-TRAP-4`.
-### 32.66 Parecer do fechamento corrigido do Bloco Crítico 1 (32.65) sobre `6bfa777` (revisor, 2026-11-21; rodada única)
-
-**Veredito:** `BC1-B2` **fechado**; `BC1-TRAP-1`, `-2` e `-5` conferem. **Liberados ao codador: commits 0 (`BC1-0`) e 2
-(`PD2-RT-MEMO`)**, sem mudança desde 32.63. **Commits 1 (`PD2-SYNC-DIRTY`) e 3 (`PD2-CARRY`) bloqueados** por um [B]
-que nasce de `BC1-TRAP-3` com `BC1-TRAP-4`. [B] abertos: **`BC1-B3`**.
-
-**[B] `BC1-B3`: com o TRAP-3, a solidez do orçamento passa a depender de alguém levantar `needs_refresh`, e três
-mutações do ledger não levantam.** Até aqui (`L4-1`, no `dev`), o `RefreshIfCaughtUp` reancorava o `room` em toda
-operação com o R em dia; era isso que corrigia o defeito preexistente `L4-D1` (selos fora do orçamento deixam
-`packets` superestimado), e 32.53 aceitou o `L4-1` por esse motivo. O TRAP-3 troca a reancoragem por "só quando
-`needs_refresh`, ou quando a reserva pareceria falhar/gastar pacote" — e o segundo gatilho só dispara quando o `room`
-está **baixo**, nunca quando está alto demais. A frase "`room` segue limite inferior matemático estrito do `Ledger`"
-vale só se toda mutação do ledger que consome espaço for cobrada pelo orçamento **ou** seguida de `needs_refresh` antes
-da próxima reserva. O desenho não enumera essas mutações, e achei três que escapam (verificado):
-1. **A Frente sela no ledger do E.** `DmaPusher` faz `split.Drain(DrainSignalSync)` e `rasterizer->SignalFence(...)`
-   (`dma_pusher.cpp:372-373`). O `CatchUpRender(SignalFence)` da Frente cai no ramo `!OnLender()` (espera o R e
-   **retorna**, `vk_rasterizer.cpp:1295-1302`) e nunca chega ao `MarkCaughtUp`; o `fence_manager.SignalFence` faz
-   `CommitAsyncFlushes` → `NotifyWFI` → `Presync`, que sela o tail com report — um pacote que o orçamento do E não
-   viu. Quando o E volta, a primeira entrada pode ser um `TryPostDraw` direto, com `needs_refresh` já consumido.
-2. **Drenagens de `GateOnEngine` e de `GuardStreamWrite`** (2.4, tabela dos leitores) executam `CounterReportAt`/
-   `CounterReset` no E sem `MarkCaughtUp` depois; só a de `CatchUpRender` e a do `FlushCarriedOnBack` têm.
-3. **Cercas aninhadas numa drenagem**: com o TRAP-2, o `CatchUpRender` reentrante retorna no topo, então um
-   `Drain → SignalFence → Presync` dentro da drenagem também não levanta nada; só fica coberto se a drenagem externa
-   veio de `CatchUpRender` ou do `FlushCarriedOnBack`.
-**Consequência:** `room.packets` superestimado em um por selo não visto; um report ou draw postado pode achar o anel
-cheio no R e **drenar dentro de um pacote postado** — o alarme `samples drains in a posted packet` e o risco de
-`PD2-E5-B2` (cerca no buffer cache com o E rodando). O TRAP-4 agrava: restaurar `room.slices = MaxSlices` quando
-`!room.tail_has_report` é uma previsão **exata** que sobe o limite (o oposto do "só limites que crescem" de 32.49), e um
-`room.tail_has_report` velho faz o R chegar a `Slices() == MaxSlices` e selar por `slices`.
-**Fecha com uma destas, dita no desenho:**
-- **(a) recomendada, estrutural:** o `SamplesStreamer` conta as mutações do ledger feitas **fora de um pacote postado**
-  (`RenderPages::playing_packet == 0`, que já é `thread_local`): `Begin`, `AddZeroing`, `AddReport`, `Seal` e `Reset`
-  em `PrepareCounter`/`WriteCounter`/`ResetCounter`/`Presync`. As de pacote postado já estão cobradas e não contam, então
-  o ganho do TRAP-3 fica. O `SamplesPressure` leva o valor; o orçamento reancora quando `caught_up` e o contador lido
-  (um `u64` atômico relaxado, sem `Retire` nem regiões) difere do da última reancoragem. Cobre a Frente, as três
-  drenagens, as cercas aninhadas, os corpos emprestados e o que vier depois, sem lista para manter.
-- **(b)** enumerar no desenho todo sítio que muda o ledger fora do orçamento e pôr `MarkCaughtUp` nos três acima, com
-  um teste por sítio.
-Em qualquer das duas: o diferencial de 40 seeds passa a **injetar mutações estrangeiras** entre as operações (selo de
-`Presync`, `AddReport` no E, `Reset` emprestado) e mantém `drains == 0` e `InFlight() < MaxPackets`; mutante que tire a
-reancoragem por contador (ou um dos `MarkCaughtUp`) tem de falhar.
-
-**Conferido e fechado (verificado)**
-- **`BC1-B2` + TRAP-2:** `Drain` retira tudo para uma cópia local **antes** da primeira op, com guarda restaurada no
-  destrutor, e o `CatchUpRender` reentrante sai no topo. As duas cadeias de 32.63 (`SyncOperation` e `Drain →
-  SignalFence`) ficam sem dupla execução. Durante a drenagem o R está parado por construção (todo iniciador drena
-  depois de uma espera ou com `CaughtUp()`), então pular o corpo do `CatchUpRender` reentrante não deixa o E tocar nada
-  do R; o `SyncViewEngine` pulado é seguro porque as duas ops não leem `view_engine` (32.61, item 2 do pedido).
-- **TRAP-1 corrige o que eu havia aceitado errado.** Em 32.61 aprovei o gancho em todo `StoreConsumed` como a forma
-  certa; a conta de 38.907 lotes/s mostra que ele devolveria o ganho. A troca se sustenta: o `has_pending_carried` é
-  gravado com `release` **antes** do `consumed.store(seq_cst)` do lote que o aceitou, e a Frente o lê com `acquire` em
-  `WaitForRenderAtDrain` **depois** de ver `consumed >= target`, então não há janela em que a Frente passe com op na
-  fila. O E sempre drena ao esvaziar o anel, antes de dormir, então a espera da Frente termina no máximo no próximo
-  `StoreConsumed` (4.096 palavras) ou no fim do lote. **Retirada:** a frase de 32.61 (registro) "o gancho em todo
-  `StoreConsumed` é a forma certa" caiu pela taxa.
-- **TRAP-5:** o funil já alimenta `written_words`, então o `++view_epoch` em `ProcessDirtyRegisters` era redundante.
-
-**[D]**
-- **`BC1-D7` (`PD2-CARRY`, a rede de segurança da Frente não vê a fila):** o ramo `!OnLender()` do `CatchUpRender`
-  (`:1298`) — a guarda para uma entrada da Frente sem dreno — só faz `WaitForAllPosted()`. Acrescentar o mesmo teste
-  de `has_pending_carried` do `WaitForRenderAtDrain`, ou ao menos contá-lo; hoje uma entrada assim passaria com
-  report carregado não registrado.
-- **`BC1-D8` (`PD2-SYNC-DIRTY`, o TRAP-4 muda o princípio do orçamento):** dizer no desenho que `slices` deixa de ser
-  limite que só cresce e por que a previsão de `Discard`/`AlreadyZero` é exata (o `room.tail_has_report` é superconjunto
-  do real enquanto o `BC1-B3` valer). O `last_is_zeroing` do `room` cai a `false` num report, e o real não
-  (`Ledger::AddReport` não o toca): isso é conservador, e convém o teste afirmá-lo.
-
-**Rodou:** só leitura — 32.65, `critical-path-study.md` 7, `dma_pusher.cpp` (fim de lista, `signal_sync`),
-`vk_rasterizer.cpp` (`CatchUpRender`, `SignalFence`, `SyncOperation`), `gpu_split.cpp` (`StoreConsumed`, drenos),
-`sample_segments.h` (`ResetTail`, `AddReport`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
-Windows. Nada medido; as taxas citadas são as de 32.65.
-
 ### 32.67 Delta de `BC1-B3` (opção (a) estrutural) e decisão de `BC1-D7`/`BC1-D8` sobre `32.66` (planejador, 2026-11-21; sobre `8ddbf2d`)
 
 1. **[B] `BC1-B3` aceito e fechado pela opção (a) estrutural (`PD2-SYNC-DIRTY` e `PD2-CARRY`):**
@@ -451,11 +379,56 @@ ledger sem elas. O teste com mutações estrangeiras injetadas e o mutante que r
 **Rodou:** só leitura — 32.67, `vk_query_cache.cpp` (todos os `ledger.*` e `Checkpoint`), `sample_segments.h`
 (`ResetTail`). **Não rodou:** harness, mutantes, `msvc-check` (não há código); Windows. Nada medido.
 
-## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
+### 32.70 Desenho do Bloco Crítico 2 (`RT-M1` e `PD2-WFI`) (planejador, 2026-11-21; sobre `208caa3`, rascunho para revisão em rodada única; rótulo `32.69` reservado ao relato do Bloco Crítico 1)
 
-- **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
-  - **Problema:** em todos os logs do Zelda, o núcleo 0 do jogo gira a 100% em spin-wait (`counter reads` + `slow reads` 6–7M/s) disputando o escalonador com `GPU`, `GPUBack` e `RenderThread`. A referência (`findings.md`, Fritchii `bcb57076`) ganhou ~4 FPS e muito em estabilidade fixando threads da GPU em núcleos físicos no Windows.
-  - **Mecanismo:** cabeçalho puro `src/video_core/gpu_thread_placement.h` que, dado o número de núcleos lógicos/físicos (ou pares SMT) e os papéis (`Front`, `Back`, `Render`), calcula máscaras de afinidade determinísticas evitando o núcleo 0 quando houver ≥4 núcleos físicos (sem `if` por jogo; degrada limpo em CPUs pequenas). Política L4 `gpu_thread_placement=off|pin` (padrão `off`), registrada em `docs/env-switches.md`, aplicada na inicialização das threads no Windows (`SetThreadAffinityMask` / `SetThreadSelectedCpuSets`) com linha de log dizendo as máscaras efetivas ou o motivo do fallback (nunca falha em silêncio). Testes + mutantes no cabeçalho puro e em `policy-harness`.
-- **34.2 Relógio `CNTPCT` inline no Dynarmic x86_64 (Parte 6, classe localizada, padrão segue `plain`):**
-  - **Problema (medido em `71204fc`):** o Core 0 faz **5,6–7,1 milhões/s** de callbacks `GetCNTPCT` (`Guest callbacks by core`).
-  - **Mecanismo:** adicionar valor `inline` à política já existente `guest_counter_read=plain|fenced|inline` (padrão permanece `plain` até A/B no Windows; `plain` e `fenced` continuam selecionáveis). Quando `inline` está ativo em x86_64 e o relógio do `CoreTiming` é monotônico linear sobre `rdtsc`, emitir o `rdtsc` + conversão linear diretamente no backend x86_64 do Dynarmic sem sair para `GetCNTPCT` (ou usar o caminho `plain` com log claro se a arquitetura/relógio não suportar). Atualizar `docs/env-switches.md`, testes de política e testes unitários da fórmula de conversão/guarda. Bônus de diagnóstico no relato: apontar no código por que o Core 0 dispara 6–7 milhões/s de `slow reads` em `cached pages` (0 GPU-modified), sem mudar `page_table` neste item.
+**Classe:** `RT-M1` `localizada`; `PD2-WFI` `contrato`. **Meta (`critical-path-study.md` 4 e 6):** zerar os dois maiores sítios de `Park` em `E → R` que sobram após o Bloco Crítico 1 — `wait for idle` (`31,6 ms/s` = `1,48 ms/f`, `1.724/s`) e `parked for lent body` / Mesh (`30,2 ms/s` = `1,42 ms/f`, `1.406/s`), somando **`~2,90 ms/f`** de `Park` direto e liberando a sobreposição real `E ‖ R`. Sem mudar nenhum padrão fora de `render_thread=on` (que segue `off`).
+
+**Aproveitar a obra (`docs/roles/planner.md` 2):**
+- `FRITCHII_ONEF_UNLEND` Mesh (`RT-M1`) e `FRITCHII_ONEF_POST_IDLE` (`PD2-WFI`): **entram agora** (2 commits independentes).
+- `LW-2b`, `C3-E4`, `BC-U2` (`UBO_KEEP`): **ficam para o Bloco Crítico 3** (fronteira `F ↔ E` e `buffer_cache`, outra área).
+- `CounterReportAt` sem heap alloc e `TC-M1` (em `R`), `OP_DISPATCH` (compute em `R`): **ficam para o Bloco Crítico 4** (`R` em `17,0 ms/f` só vira gargalo quando `E` cair abaixo de `18 ms/f`).
+
+#### 1. Commit 1 — `RT-M1` (localizada): postar `DrawMesh` em `TryPostDraw`
+- **Verificado no código (`vk_graphics_pipeline.cpp:408-457, 2721-2733`):** `is_mesh_pipeline` já configura `split_body = draw_sides_split && ranges_agree && !texture_buffers`, `CaptureHandles` já cobre os estágios Task/Mesh e `ConfigureSplitImpl` já trata `const bool geometry{!is_mesh_pipeline}` (pula `BindHostGeometryBuffers` e vértices/índices/TFB, executa stage buffers em `EHalf` e texturas + replay em `RHalf`). O único bloqueio era `facts.mesh = pipeline->IsMeshPipeline()` em `vk_rasterizer.cpp:1643`.
+- **Mecanismo (exato, ~50 linhas):**
+  1. `render_view.h` (`DrawFacts` / `Classify`): remover o empréstimo por `facts.mesh` (ou manter `LendReason::Mesh` só para quando o draw de mesh for recusado/não suportado — ver abaixo; manter o enumerador no `LendReason` para compatibilidade de estatísticas).
+  2. `vk_rasterizer.cpp` (`TryPostDraw`, `:1610-1656`):
+     - `const bool mesh = pipeline->IsMeshPipeline();`
+     - Se `mesh`, **zerar `facts.index_conversion = false`** (Mesh não faz conversão de quads nem de 8-bit indices, `vk_rasterizer.cpp:1247`) e **pular** o teste `IsIndirectResetShader()` (como `PrepareDraw:1173`).
+     - Calcular `mesh_launch = VideoCommon::MeshDraw::LaunchOf(...)` e `MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)` exatamente como `PrepareDraw:1143-1158`. Se `refusal != DrawRefusal::None`, retornar `false` (deixa o caminho legado em `PrepareDraw` logar/contar a recusa uma única vez, sem duplicar lógica).
+     - No `PostedSlot`: adicionar `bool is_mesh{}; u32 mesh_groups{};`. Gravar `slot.is_mesh = mesh; slot.mesh_groups = mesh_launch.groups;`.
+     - Emitir os 3 avisos únicos (`warned_first`, `warned_instanced`, `warned_quads`) e `MeshStats::NoteDraw` em `E` (sob `BackStats::Enabled()`), idêntico a `PrepareDraw:1234-1254`.
+  3. `vk_rasterizer.cpp` (`PlayDraw`, `:2033`): quando `slot.is_mesh`, gravar `scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(groups, 1, 1); });` no lugar de `Draw`/`DrawIndexed`.
+- **O que não muda:** pipelines Mesh sem `UsesSplitBody()` ou com `HasTexelBuffers()` ou com `transform_feedback_enabled` continuam sendo emprestados por `Classify`.
+- **Testes e mutantes (`render_view.cpp`):** `Classify` aceita `facts.mesh = true` (inclusive com `quads`/`byte_indices` quando `mesh == true`), mas ainda empresta `mesh + transform_feedback` e `mesh + texel_buffers`.
+
+#### 2. Commit 2 — `PD2-WFI` (contrato): postar `WaitForIdle` com destinos de `SyncWrites` pré-resolvidos em `E` (porte próprio de `FRITCHII_ONEF_POST_IDLE`)
+- **Verificado no código (`vk_rasterizer.cpp:3454-3494`, `query_cache.h:443-455`, `fence_manager.h:62-68`, `vk_query_cache.cpp:373-418, 1640-1725`):**
+  - `WaitForIdle()` faz apenas: (1) `query_cache.NotifyWFI()`, (2) `RequestOutsideRenderPassOperationContext` + barreira WFI no `scheduler`, (3) `fence_manager.SignalOrdering()` — que no Vulkan (`can_async_check == true`) é **apenas** `std::scoped_lock lock{buffer_cache.mutex}; buffer_cache.AccumulateFlushes();` (pertence a `E`!).
+  - O obstáculo de contrato é `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1681`), que trava `buffer_cache.mutex` para chamar `ObtainCPUBuffer` por página de 4 KiB (`DEVICE_PAGESIZE`) sob `FullSynchronize`, e `SamplesStreamer::PresyncWrites()` (`:381`), que sela o tail via `CheckpointFor(SealCause::Other)` se `TailHasReport()`.
+- **Mecanismo e invariantes de contrato:**
+  1. **Rastreio de páginas pendentes em `E`:** `PostedDraws` guarda `std::vector<DAddr> pending_sync_pages` (páginas de 4 KiB alinhadas dos reports `ZPassPixelCount64` aceitos desde o último `NotifyWFI`, adicionadas **tanto** em `TryPostQuery` **quanto** no caminho legado de `Query` em `E` para `ZPassPixelCount64`; limpas quando `NotifyWFI` roda em `E` ou quando `TryPostWaitForIdle` posta).
+  2. **Helper puro `CoalesceSyncPages` (`render_view.h`):** agrupa páginas contíguas `[base, base_end)` exatamente como `vk_query_cache.cpp:1651-1677` (unit-testado e mutado).
+  3. **Guarda de elegibilidade em `TryPostWaitForIdle()` (`vk_rasterizer.cpp:3454`):** só posta se **todas** valerem (senão cai no `CatchUpRender(WaitForIdle)` legado):
+     - `render_thread_on && render_thread->OnLender() && !render_thread->OnRender()`
+     - `!Settings::IsGPUFenceBehaviorAccurate()` (`PD2-E4-B2`: `ObtainCPUBuffer`/`FullSynchronize` não pode esperar `R` sob `buffer_cache.mutex`)
+     - `!query_cache_runtime.SamplesCpuOnly()` (evita `scheduler.Finish()` dentro de `PresyncWrites`)
+     - `!query_cache_runtime.OtherStreamersHavePendingSync()` (checa `HasPendingSync()` em `Payload`, `TFB`, `PrimitivesSucceeded`, `PrimitivesNeededMinusSucceeded` — todos escritos só em `E`, sem corrida com `R`)
+     - `samples_budget.TryReserveWfi(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(), SamplesPressureSource())`: exige `valid && !needs_refresh && room.packets > Margin`; se `room.tail_has_report`, desconta `--room.packets` (conservador: mantém `slices`/`reports`/`regions` sem subir).
+  4. **Resolução dos buffers destino e `SignalOrdering` em `E` (mesma disciplina de `TryPostDraw`, `PD2-E4-B2`/`B3`):**
+     - `if (render_thread->CaughtUp()) capped_ticks.Arm(scheduler.CurrentTick());`
+     - Abre `submit_gate.BeginPrepare()` (`PrepareScope`) e `slot.cont.commands.Begin(number)`.
+     - Sob `std::scoped_lock lock{buffer_cache.mutex}` + `CacheLockMark` + `SetDeferRetireWaits(true)` + `BufferCacheRuntime::DrawCommandsScope`:
+       - Se `!pending_sync_pages.empty()`: coalesciona em intervalos `[first, second)` via `CoalesceSyncPages`, chama `buffer_cache.BufferOperations([&] { ... ObtainCPUBuffer(first, size, FullSynchronize, DoNothing) ... })` e grava `{first, second, buffer->Handle(), offset}` em `slot.wfi_targets` (limpando `pending_sync_pages`).
+       - Chama `buffer_cache.AccumulateFlushes()` (a metade de buffer do `SignalOrdering`).
+     - Posta `PacketKind::WaitForIdle` (transferindo `pending_carried` do Bloco 1 antes de `Post`, **sem** `RenderViewState::Fill`), encerra `PrepareScope` e conta `posted_wfis`.
+  5. **Execução em `R` (`PlayOutsideDraw`, `PacketKind::WaitForIdle`):**
+     - **Sem** `ApplyViewUpdate`. Dentro de `RP::playing_packet = slot.number` e `RenderCap::Played`:
+     - Primeiro roda `PlayCarried(slot)` (ordem FIFO dos reports anteriores ao WFI!), depois `buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number))` (sobe/prepara os buffers destino antes da cópia!).
+     - Instala `thread_local` `t_wfi_sync_targets = slot.wfi_targets` (com `SCOPE_EXIT` limpando) e chama `query_cache.NotifyWFI()`:
+       - Em `SamplesStreamer::PresyncWrites()` (`vk_query_cache.cpp:383`): usa `SealCause::Sync` (novo enumerador antes de `Count`, com `SealOnRenderIsDefect(SealCause::Sync) == false` **somente** enquanto `t_wfi_sync_targets` estiver ativo — fora de WFI postado continua defeito!).
+       - Em `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1680`): quando `t_wfi_sync_targets` está ativo, resolve cada `[base, base_end)` de `impl->little_cache` pela busca em `t_wfi_sync_targets` **sem travar `buffer_cache.mutex`**. Se algum intervalo não estiver em `t_wfi_sync_targets` (invariante: deve ser 0), emite `LOG_ERROR` com orçamento, incrementa `RV::checks.wfi_sync_target_misses` (alarme na linha `Render thread`) e pula aquela cópia em vez de travar o mutex em `R`.
+     - Grava `RequestOutsideRenderPassOperationContext()` + barreira WFI (`SetEvent`/`WaitEvents` ou `PipelineBarrier`), chama `played.Done()` e `MaybeSubmitAfterPlay(slot.number)`. Não chama `SignalOrdering()` (já feito em `E`).
+- **Testes e mutantes (`render_view.cpp`):** `CoalesceSyncPages` (contíguo, sobreposto, separado, fora de ordem), `TryReserveWfi` (recusa sem pacote livre; desconta 1 pacote quando `tail_has_report`; aceita sem descontar quando `!tail_has_report`; diferencial de 40 seeds com `WFI` intercalado), `SealOnRenderIsDefect` com `SealCause::Sync`, busca em `PreResolvedSyncTargets` (acerto, sub-faixa contida, miss contado).
+- **Só o Windows confirma:** `wait for idle` em `E waited for R` caindo de `31,6 ms/s` → ~`0`, `parked for lent body` (Mesh) caindo de `30,2 ms/s` → ~`0`, `wfi_sync_target_misses == 0`, imagem limpa no Ocarina (sem flash escuro) e ganho líquido de FPS no Combo.
+

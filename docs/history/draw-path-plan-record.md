@@ -5712,3 +5712,89 @@ do `BC1-B2` vale lá também.
 (`CatchUpRender`, `SyncOperation`, `SignalFence`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
 Windows. Nada medido.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.66 Parecer do fechamento corrigido do Bloco Crítico 1 (32.65) sobre `6bfa777` (revisor, 2026-11-21; rodada única)
+
+**Veredito:** `BC1-B2` **fechado**; `BC1-TRAP-1`, `-2` e `-5` conferem. **Liberados ao codador: commits 0 (`BC1-0`) e 2
+(`PD2-RT-MEMO`)**, sem mudança desde 32.63. **Commits 1 (`PD2-SYNC-DIRTY`) e 3 (`PD2-CARRY`) bloqueados** por um [B]
+que nasce de `BC1-TRAP-3` com `BC1-TRAP-4`. [B] abertos: **`BC1-B3`**.
+
+**[B] `BC1-B3`: com o TRAP-3, a solidez do orçamento passa a depender de alguém levantar `needs_refresh`, e três
+mutações do ledger não levantam.** Até aqui (`L4-1`, no `dev`), o `RefreshIfCaughtUp` reancorava o `room` em toda
+operação com o R em dia; era isso que corrigia o defeito preexistente `L4-D1` (selos fora do orçamento deixam
+`packets` superestimado), e 32.53 aceitou o `L4-1` por esse motivo. O TRAP-3 troca a reancoragem por "só quando
+`needs_refresh`, ou quando a reserva pareceria falhar/gastar pacote" — e o segundo gatilho só dispara quando o `room`
+está **baixo**, nunca quando está alto demais. A frase "`room` segue limite inferior matemático estrito do `Ledger`"
+vale só se toda mutação do ledger que consome espaço for cobrada pelo orçamento **ou** seguida de `needs_refresh` antes
+da próxima reserva. O desenho não enumera essas mutações, e achei três que escapam (verificado):
+1. **A Frente sela no ledger do E.** `DmaPusher` faz `split.Drain(DrainSignalSync)` e `rasterizer->SignalFence(...)`
+   (`dma_pusher.cpp:372-373`). O `CatchUpRender(SignalFence)` da Frente cai no ramo `!OnLender()` (espera o R e
+   **retorna**, `vk_rasterizer.cpp:1295-1302`) e nunca chega ao `MarkCaughtUp`; o `fence_manager.SignalFence` faz
+   `CommitAsyncFlushes` → `NotifyWFI` → `Presync`, que sela o tail com report — um pacote que o orçamento do E não
+   viu. Quando o E volta, a primeira entrada pode ser um `TryPostDraw` direto, com `needs_refresh` já consumido.
+2. **Drenagens de `GateOnEngine` e de `GuardStreamWrite`** (2.4, tabela dos leitores) executam `CounterReportAt`/
+   `CounterReset` no E sem `MarkCaughtUp` depois; só a de `CatchUpRender` e a do `FlushCarriedOnBack` têm.
+3. **Cercas aninhadas numa drenagem**: com o TRAP-2, o `CatchUpRender` reentrante retorna no topo, então um
+   `Drain → SignalFence → Presync` dentro da drenagem também não levanta nada; só fica coberto se a drenagem externa
+   veio de `CatchUpRender` ou do `FlushCarriedOnBack`.
+**Consequência:** `room.packets` superestimado em um por selo não visto; um report ou draw postado pode achar o anel
+cheio no R e **drenar dentro de um pacote postado** — o alarme `samples drains in a posted packet` e o risco de
+`PD2-E5-B2` (cerca no buffer cache com o E rodando). O TRAP-4 agrava: restaurar `room.slices = MaxSlices` quando
+`!room.tail_has_report` é uma previsão **exata** que sobe o limite (o oposto do "só limites que crescem" de 32.49), e um
+`room.tail_has_report` velho faz o R chegar a `Slices() == MaxSlices` e selar por `slices`.
+**Fecha com uma destas, dita no desenho:**
+- **(a) recomendada, estrutural:** o `SamplesStreamer` conta as mutações do ledger feitas **fora de um pacote postado**
+  (`RenderPages::playing_packet == 0`, que já é `thread_local`): `Begin`, `AddZeroing`, `AddReport`, `Seal` e `Reset`
+  em `PrepareCounter`/`WriteCounter`/`ResetCounter`/`Presync`. As de pacote postado já estão cobradas e não contam, então
+  o ganho do TRAP-3 fica. O `SamplesPressure` leva o valor; o orçamento reancora quando `caught_up` e o contador lido
+  (um `u64` atômico relaxado, sem `Retire` nem regiões) difere do da última reancoragem. Cobre a Frente, as três
+  drenagens, as cercas aninhadas, os corpos emprestados e o que vier depois, sem lista para manter.
+- **(b)** enumerar no desenho todo sítio que muda o ledger fora do orçamento e pôr `MarkCaughtUp` nos três acima, com
+  um teste por sítio.
+Em qualquer das duas: o diferencial de 40 seeds passa a **injetar mutações estrangeiras** entre as operações (selo de
+`Presync`, `AddReport` no E, `Reset` emprestado) e mantém `drains == 0` e `InFlight() < MaxPackets`; mutante que tire a
+reancoragem por contador (ou um dos `MarkCaughtUp`) tem de falhar.
+
+**Conferido e fechado (verificado)**
+- **`BC1-B2` + TRAP-2:** `Drain` retira tudo para uma cópia local **antes** da primeira op, com guarda restaurada no
+  destrutor, e o `CatchUpRender` reentrante sai no topo. As duas cadeias de 32.63 (`SyncOperation` e `Drain →
+  SignalFence`) ficam sem dupla execução. Durante a drenagem o R está parado por construção (todo iniciador drena
+  depois de uma espera ou com `CaughtUp()`), então pular o corpo do `CatchUpRender` reentrante não deixa o E tocar nada
+  do R; o `SyncViewEngine` pulado é seguro porque as duas ops não leem `view_engine` (32.61, item 2 do pedido).
+- **TRAP-1 corrige o que eu havia aceitado errado.** Em 32.61 aprovei o gancho em todo `StoreConsumed` como a forma
+  certa; a conta de 38.907 lotes/s mostra que ele devolveria o ganho. A troca se sustenta: o `has_pending_carried` é
+  gravado com `release` **antes** do `consumed.store(seq_cst)` do lote que o aceitou, e a Frente o lê com `acquire` em
+  `WaitForRenderAtDrain` **depois** de ver `consumed >= target`, então não há janela em que a Frente passe com op na
+  fila. O E sempre drena ao esvaziar o anel, antes de dormir, então a espera da Frente termina no máximo no próximo
+  `StoreConsumed` (4.096 palavras) ou no fim do lote. **Retirada:** a frase de 32.61 (registro) "o gancho em todo
+  `StoreConsumed` é a forma certa" caiu pela taxa.
+- **TRAP-5:** o funil já alimenta `written_words`, então o `++view_epoch` em `ProcessDirtyRegisters` era redundante.
+
+**[D]**
+- **`BC1-D7` (`PD2-CARRY`, a rede de segurança da Frente não vê a fila):** o ramo `!OnLender()` do `CatchUpRender`
+  (`:1298`) — a guarda para uma entrada da Frente sem dreno — só faz `WaitForAllPosted()`. Acrescentar o mesmo teste
+  de `has_pending_carried` do `WaitForRenderAtDrain`, ou ao menos contá-lo; hoje uma entrada assim passaria com
+  report carregado não registrado.
+- **`BC1-D8` (`PD2-SYNC-DIRTY`, o TRAP-4 muda o princípio do orçamento):** dizer no desenho que `slices` deixa de ser
+  limite que só cresce e por que a previsão de `Discard`/`AlreadyZero` é exata (o `room.tail_has_report` é superconjunto
+  do real enquanto o `BC1-B3` valer). O `last_is_zeroing` do `room` cai a `false` num report, e o real não
+  (`Ledger::AddReport` não o toca): isso é conservador, e convém o teste afirmá-lo.
+
+**Rodou:** só leitura — 32.65, `critical-path-study.md` 7, `dma_pusher.cpp` (fim de lista, `signal_sync`),
+`vk_rasterizer.cpp` (`CatchUpRender`, `SignalFence`, `SyncOperation`), `gpu_split.cpp` (`StoreConsumed`, drenos),
+`sample_segments.h` (`ResetTail`, `AddReport`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
+Windows. Nada medido; as taxas citadas são as de 32.65.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
+
+- **34.1 `gpu_thread_placement=off|pin` (Parte 5, classe localizada, padrão `off` até medir no Windows):**
+  - **Problema:** em todos os logs do Zelda, o núcleo 0 do jogo gira a 100% em spin-wait (`counter reads` + `slow reads` 6–7M/s) disputando o escalonador com `GPU`, `GPUBack` e `RenderThread`. A referência (`findings.md`, Fritchii `bcb57076`) ganhou ~4 FPS e muito em estabilidade fixando threads da GPU em núcleos físicos no Windows.
+  - **Mecanismo:** cabeçalho puro `src/video_core/gpu_thread_placement.h` que, dado o número de núcleos lógicos/físicos (ou pares SMT) e os papéis (`Front`, `Back`, `Render`), calcula máscaras de afinidade determinísticas evitando o núcleo 0 quando houver ≥4 núcleos físicos (sem `if` por jogo; degrada limpo em CPUs pequenas). Política L4 `gpu_thread_placement=off|pin` (padrão `off`), registrada em `docs/env-switches.md`, aplicada na inicialização das threads no Windows (`SetThreadAffinityMask` / `SetThreadSelectedCpuSets`) com linha de log dizendo as máscaras efetivas ou o motivo do fallback (nunca falha em silêncio). Testes + mutantes no cabeçalho puro e em `policy-harness`.
+- **34.2 Relógio `CNTPCT` inline no Dynarmic x86_64 (Parte 6, classe localizada, padrão segue `plain`):**
+  - **Problema (medido em `71204fc`):** o Core 0 faz **5,6–7,1 milhões/s** de callbacks `GetCNTPCT` (`Guest callbacks by core`).
+  - **Mecanismo:** adicionar valor `inline` à política já existente `guest_counter_read=plain|fenced|inline` (padrão permanece `plain` até A/B no Windows; `plain` e `fenced` continuam selecionáveis). Quando `inline` está ativo em x86_64 e o relógio do `CoreTiming` é monotônico linear sobre `rdtsc`, emitir o `rdtsc` + conversão linear diretamente no backend x86_64 do Dynarmic sem sair para `GetCNTPCT` (ou usar o caminho `plain` com log claro se a arquitetura/relógio não suportar). Atualizar `docs/env-switches.md`, testes de política e testes unitários da fórmula de conversão/guarda. Bônus de diagnóstico no relato: apontar no código por que o Core 0 dispara 6–7 milhões/s de `slow reads` em `cached pages` (0 GPU-modified), sem mudar `page_table` neste item.
