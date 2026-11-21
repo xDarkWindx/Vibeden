@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 e PD2-WFI `bloqueado` (32.71)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 e PD2-WFI delta `BC2-B1`..`BC2-B5` no revisor (32.72)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -345,59 +345,6 @@ ledger sem elas. O teste com mutações estrangeiras injetadas e o mutante que r
 **Rodou:** só leitura — 32.67, `vk_query_cache.cpp` (todos os `ledger.*` e `Checkpoint`), `sample_segments.h`
 (`ResetTail`). **Não rodou:** harness, mutantes, `msvc-check` (não há código); Windows. Nada medido.
 
-### 32.70 Desenho do Bloco Crítico 2 (`RT-M1` e `PD2-WFI`) (planejador, 2026-11-21; sobre `208caa3`, rascunho para revisão em rodada única; rótulo `32.69` reservado ao relato do Bloco Crítico 1)
-
-**Classe:** `RT-M1` `localizada`; `PD2-WFI` `contrato`. **Meta (`critical-path-study.md` 4 e 6):** zerar os dois maiores sítios de `Park` em `E → R` que sobram após o Bloco Crítico 1 — `wait for idle` (`31,6 ms/s` = `1,48 ms/f`, `1.724/s`) e `parked for lent body` / Mesh (`30,2 ms/s` = `1,42 ms/f`, `1.406/s`), somando **`~2,90 ms/f`** de `Park` direto e liberando a sobreposição real `E ‖ R`. Sem mudar nenhum padrão fora de `render_thread=on` (que segue `off`).
-
-**Aproveitar a obra (`docs/roles/planner.md` 2):**
-- `FRITCHII_ONEF_UNLEND` Mesh (`RT-M1`) e `FRITCHII_ONEF_POST_IDLE` (`PD2-WFI`): **entram agora** (2 commits independentes).
-- `LW-2b`, `C3-E4`, `BC-U2` (`UBO_KEEP`): **ficam para o Bloco Crítico 3** (fronteira `F ↔ E` e `buffer_cache`, outra área).
-- `CounterReportAt` sem heap alloc e `TC-M1` (em `R`), `OP_DISPATCH` (compute em `R`): **ficam para o Bloco Crítico 4** (`R` em `17,0 ms/f` só vira gargalo quando `E` cair abaixo de `18 ms/f`).
-
-#### 1. Commit 1 — `RT-M1` (localizada): postar `DrawMesh` em `TryPostDraw`
-- **Verificado no código (`vk_graphics_pipeline.cpp:408-457, 2721-2733`):** `is_mesh_pipeline` já configura `split_body = draw_sides_split && ranges_agree && !texture_buffers`, `CaptureHandles` já cobre os estágios Task/Mesh e `ConfigureSplitImpl` já trata `const bool geometry{!is_mesh_pipeline}` (pula `BindHostGeometryBuffers` e vértices/índices/TFB, executa stage buffers em `EHalf` e texturas + replay em `RHalf`). O único bloqueio era `facts.mesh = pipeline->IsMeshPipeline()` em `vk_rasterizer.cpp:1643`.
-- **Mecanismo (exato, ~50 linhas):**
-  1. `render_view.h` (`DrawFacts` / `Classify`): remover o empréstimo por `facts.mesh` (ou manter `LendReason::Mesh` só para quando o draw de mesh for recusado/não suportado — ver abaixo; manter o enumerador no `LendReason` para compatibilidade de estatísticas).
-  2. `vk_rasterizer.cpp` (`TryPostDraw`, `:1610-1656`):
-     - `const bool mesh = pipeline->IsMeshPipeline();`
-     - Se `mesh`, **zerar `facts.index_conversion = false`** (Mesh não faz conversão de quads nem de 8-bit indices, `vk_rasterizer.cpp:1247`) e **pular** o teste `IsIndirectResetShader()` (como `PrepareDraw:1173`).
-     - Calcular `mesh_launch = VideoCommon::MeshDraw::LaunchOf(...)` e `MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)` exatamente como `PrepareDraw:1143-1158`. Se `refusal != DrawRefusal::None`, retornar `false` (deixa o caminho legado em `PrepareDraw` logar/contar a recusa uma única vez, sem duplicar lógica).
-     - No `PostedSlot`: adicionar `bool is_mesh{}; u32 mesh_groups{};`. Gravar `slot.is_mesh = mesh; slot.mesh_groups = mesh_launch.groups;`.
-     - Emitir os 3 avisos únicos (`warned_first`, `warned_instanced`, `warned_quads`) e `MeshStats::NoteDraw` em `E` (sob `BackStats::Enabled()`), idêntico a `PrepareDraw:1234-1254`.
-  3. `vk_rasterizer.cpp` (`PlayDraw`, `:2033`): quando `slot.is_mesh`, gravar `scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) { cmdbuf.DrawMeshTasksEXT(groups, 1, 1); });` no lugar de `Draw`/`DrawIndexed`.
-- **O que não muda:** pipelines Mesh sem `UsesSplitBody()` ou com `HasTexelBuffers()` ou com `transform_feedback_enabled` continuam sendo emprestados por `Classify`.
-- **Testes e mutantes (`render_view.cpp`):** `Classify` aceita `facts.mesh = true` (inclusive com `quads`/`byte_indices` quando `mesh == true`), mas ainda empresta `mesh + transform_feedback` e `mesh + texel_buffers`.
-
-#### 2. Commit 2 — `PD2-WFI` (contrato): postar `WaitForIdle` com destinos de `SyncWrites` pré-resolvidos em `E` (porte próprio de `FRITCHII_ONEF_POST_IDLE`)
-- **Verificado no código (`vk_rasterizer.cpp:3454-3494`, `query_cache.h:443-455`, `fence_manager.h:62-68`, `vk_query_cache.cpp:373-418, 1640-1725`):**
-  - `WaitForIdle()` faz apenas: (1) `query_cache.NotifyWFI()`, (2) `RequestOutsideRenderPassOperationContext` + barreira WFI no `scheduler`, (3) `fence_manager.SignalOrdering()` — que no Vulkan (`can_async_check == true`) é **apenas** `std::scoped_lock lock{buffer_cache.mutex}; buffer_cache.AccumulateFlushes();` (pertence a `E`!).
-  - O obstáculo de contrato é `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1681`), que trava `buffer_cache.mutex` para chamar `ObtainCPUBuffer` por página de 4 KiB (`DEVICE_PAGESIZE`) sob `FullSynchronize`, e `SamplesStreamer::PresyncWrites()` (`:381`), que sela o tail via `CheckpointFor(SealCause::Other)` se `TailHasReport()`.
-- **Mecanismo e invariantes de contrato:**
-  1. **Rastreio de páginas pendentes em `E`:** `PostedDraws` guarda `std::vector<DAddr> pending_sync_pages` (páginas de 4 KiB alinhadas dos reports `ZPassPixelCount64` aceitos desde o último `NotifyWFI`, adicionadas **tanto** em `TryPostQuery` **quanto** no caminho legado de `Query` em `E` para `ZPassPixelCount64`; limpas quando `NotifyWFI` roda em `E` ou quando `TryPostWaitForIdle` posta).
-  2. **Helper puro `CoalesceSyncPages` (`render_view.h`):** agrupa páginas contíguas `[base, base_end)` exatamente como `vk_query_cache.cpp:1651-1677` (unit-testado e mutado).
-  3. **Guarda de elegibilidade em `TryPostWaitForIdle()` (`vk_rasterizer.cpp:3454`):** só posta se **todas** valerem (senão cai no `CatchUpRender(WaitForIdle)` legado):
-     - `render_thread_on && render_thread->OnLender() && !render_thread->OnRender()`
-     - `!Settings::IsGPUFenceBehaviorAccurate()` (`PD2-E4-B2`: `ObtainCPUBuffer`/`FullSynchronize` não pode esperar `R` sob `buffer_cache.mutex`)
-     - `!query_cache_runtime.SamplesCpuOnly()` (evita `scheduler.Finish()` dentro de `PresyncWrites`)
-     - `!query_cache_runtime.OtherStreamersHavePendingSync()` (checa `HasPendingSync()` em `Payload`, `TFB`, `PrimitivesSucceeded`, `PrimitivesNeededMinusSucceeded` — todos escritos só em `E`, sem corrida com `R`)
-     - `samples_budget.TryReserveWfi(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(), SamplesPressureSource())`: exige `valid && !needs_refresh && room.packets > Margin`; se `room.tail_has_report`, desconta `--room.packets` (conservador: mantém `slices`/`reports`/`regions` sem subir).
-  4. **Resolução dos buffers destino e `SignalOrdering` em `E` (mesma disciplina de `TryPostDraw`, `PD2-E4-B2`/`B3`):**
-     - `if (render_thread->CaughtUp()) capped_ticks.Arm(scheduler.CurrentTick());`
-     - Abre `submit_gate.BeginPrepare()` (`PrepareScope`) e `slot.cont.commands.Begin(number)`.
-     - Sob `std::scoped_lock lock{buffer_cache.mutex}` + `CacheLockMark` + `SetDeferRetireWaits(true)` + `BufferCacheRuntime::DrawCommandsScope`:
-       - Se `!pending_sync_pages.empty()`: coalesciona em intervalos `[first, second)` via `CoalesceSyncPages`, chama `buffer_cache.BufferOperations([&] { ... ObtainCPUBuffer(first, size, FullSynchronize, DoNothing) ... })` e grava `{first, second, buffer->Handle(), offset}` em `slot.wfi_targets` (limpando `pending_sync_pages`).
-       - Chama `buffer_cache.AccumulateFlushes()` (a metade de buffer do `SignalOrdering`).
-     - Posta `PacketKind::WaitForIdle` (transferindo `pending_carried` do Bloco 1 antes de `Post`, **sem** `RenderViewState::Fill`), encerra `PrepareScope` e conta `posted_wfis`.
-  5. **Execução em `R` (`PlayOutsideDraw`, `PacketKind::WaitForIdle`):**
-     - **Sem** `ApplyViewUpdate`. Dentro de `RP::playing_packet = slot.number` e `RenderCap::Played`:
-     - Primeiro roda `PlayCarried(slot)` (ordem FIFO dos reports anteriores ao WFI!), depois `buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number))` (sobe/prepara os buffers destino antes da cópia!).
-     - Instala `thread_local` `t_wfi_sync_targets = slot.wfi_targets` (com `SCOPE_EXIT` limpando) e chama `query_cache.NotifyWFI()`:
-       - Em `SamplesStreamer::PresyncWrites()` (`vk_query_cache.cpp:383`): usa `SealCause::Sync` (novo enumerador antes de `Count`, com `SealOnRenderIsDefect(SealCause::Sync) == false` **somente** enquanto `t_wfi_sync_targets` estiver ativo — fora de WFI postado continua defeito!).
-       - Em `QueryCacheRuntime::SyncValues` (`vk_query_cache.cpp:1680`): quando `t_wfi_sync_targets` está ativo, resolve cada `[base, base_end)` de `impl->little_cache` pela busca em `t_wfi_sync_targets` **sem travar `buffer_cache.mutex`**. Se algum intervalo não estiver em `t_wfi_sync_targets` (invariante: deve ser 0), emite `LOG_ERROR` com orçamento, incrementa `RV::checks.wfi_sync_target_misses` (alarme na linha `Render thread`) e pula aquela cópia em vez de travar o mutex em `R`.
-     - Grava `RequestOutsideRenderPassOperationContext()` + barreira WFI (`SetEvent`/`WaitEvents` ou `PipelineBarrier`), chama `played.Done()` e `MaybeSubmitAfterPlay(slot.number)`. Não chama `SignalOrdering()` (já feito em `E`).
-- **Testes e mutantes (`render_view.cpp`):** `CoalesceSyncPages` (contíguo, sobreposto, separado, fora de ordem), `TryReserveWfi` (recusa sem pacote livre; desconta 1 pacote quando `tail_has_report`; aceita sem descontar quando `!tail_has_report`; diferencial de 40 seeds com `WFI` intercalado), `SealOnRenderIsDefect` com `SealCause::Sync`, busca em `PreResolvedSyncTargets` (acerto, sub-faixa contida, miss contado).
-- **Só o Windows confirma:** `wait for idle` em `E waited for R` caindo de `31,6 ms/s` → ~`0`, `parked for lent body` (Mesh) caindo de `30,2 ms/s` → ~`0`, `wfi_sync_target_misses == 0`, imagem limpa no Ocarina (sem flash escuro) e ganho líquido de FPS no Combo.
-
 ### 32.71 Parecer do desenho do Bloco Crítico 2 (32.70) sobre `08483bd` (revisor, 2026-11-21)
 
 **Veredito** — `RT-M1` e `PD2-WFI` bloqueados. [B] abertos — `BC2-B1` a `BC2-B5`.
@@ -440,4 +387,36 @@ ledger sem elas. O teste com mutações estrangeiras injetadas e o mutante que r
 
 **Rodou** — leitura de 32.70, 32.65/32.67 e dos caminhos citados. **Não rodou** — harnesses, mutantes e
 `msvc-check` por ser revisão de desenho. Medida e imagem em jogo dependem do Windows.
+
+### 32.72 Fechamento corrigido do Bloco Crítico 2 (`RT-M1` e `PD2-WFI`) — delta sobre `BC2-B1`..`BC2-B5` e `BC2-D1` (planejador, 2026-11-21; sobre `434431e`, substitui `32.70` no registro)
+
+Todos os cinco `[B]` (`BC2-B1`..`BC2-B5`) e o `[D]` (`BC2-D1`) de `32.71` aceitos e fechados abaixo; rótulo `32.69` segue reservado ao relato do Bloco Crítico 1.
+
+#### 1. Commit 1 — `RT-M1` (localizada): fecha `BC2-B1`
+- **Classificação em duas etapas (`BC2-B1`, `vk_rasterizer.cpp:1610–1656`):**
+  1. **Etapa 1 (pré-lookup de pipeline):** calcula `const bool raw_index_conversion = quads || byte_indices;`, mas deixa `facts.index_conversion = false` na primeira chamada a `RV::Classify(facts)` (mantendo `posting`, `view_seeded`, `diagnostic`, `inline_index`, `condition`, `transform_feedback`, `buffer_sync`). Assim, um draw de Mesh com quads ou índices de 8 bits **não** é recusado antes de `CurrentGraphicsPipeline()`.
+  2. **Etapa 2 (pós-lookup de pipeline):** após `pipeline = CurrentGraphicsPipeline()`, lê `const bool mesh = pipeline->IsMeshPipeline();`, atribui `facts.index_conversion = !mesh && raw_index_conversion;` (vértices continuam sendo emprestados em `IndexConversion`; Mesh não), pula `IsIndirectResetShader()` para Mesh, e roda a segunda `RV::Classify(facts)` (onde `facts.mesh` não gera mais empréstimo; `transform_feedback` e `texel_buffers` continuam emprestando).
+  3. **Limites de Task/Mesh e emissão:** para `mesh`, roda `MeshDraw::LaunchOf` + `MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)` exatamente como `PrepareDraw:1143–1158` (na recusa retorna `false` ao legado); grava `slot.is_mesh = true; slot.mesh_groups = mesh_launch.groups;` (sem conversão), emite os avisos únicos + `MeshStats::NoteDraw` em `E`, e em `PlayDraw` (`:2033`) chama `cmdbuf.DrawMeshTasksEXT(slot.mesh_groups, 1, 1)`.
+- **Teste + mutante obrigatórios (`render_view.cpp`):** função pura `ClassifyTwoStage` cobrindo Mesh + quads/8-bit indices (postado, `mesh_launch.groups` original preservado), vértices + quads/8-bit indices (emprestado `IndexConversion`), Mesh + limites Task/Mesh excedidos (recusado) e Mesh + TFB/texel buffers (emprestado); mutante recolocando `raw_index_conversion` na Etapa 1 tem de falhar.
+
+#### 2. Commit 2 — `PD2-WFI` (contrato): fecha `BC2-B2`, `BC2-B3`, `BC2-B4`, `BC2-B5` e `BC2-D1`
+- **Ordem de slot, `Detach` e `Played::Done()` (`BC2-B2`):**
+  1. Em `TryPostWaitForIdle()`: verificar elegibilidade (abaixo) e **chamar `BeginPostedPacket()` primeiro** (valida `OnLender()`, `!OnRender()`, `render_view->engine != nullptr`, `maxwell3d != nullptr`, aguarda slot livre e atribui `slot.number`) **antes** de `capped_ticks.Arm`, `submit_gate.BeginPrepare()` e `DrawCommandsScope`.
+  2. Sob `buffer_cache.mutex` + `CacheLockMark` + `SetDeferRetireWaits(true)` + `DrawCommandsScope`: após resolver destinos e `AccumulateFlushes()`, chamar explicitamente `buffer_cache.runtime.DetachDrawCommands(slot.cont.commands)` (e marcar `scope` como destacado). Em qualquer recusa ou exceção antes de `Post`, descartar `slot.cont.commands` de forma segura (sem deixar comandos pendentes em `buffer_cache.runtime`).
+  3. Em `PlayOutsideDraw` (`vk_rasterizer.cpp:1851`): para `PacketKind::WaitForIdle`, **não** chamar `played.Done()` antes do `switch`; chamar `played.Done()` **somente depois** de `PlayCarried(slot)` + `ReplayDetached(slot.cont.commands.For(slot.number))` + `NotifyWFISamplesOnly()` + barreira WFI.
+  - **Teste + mutantes:** slot reciclado + upload necessário no WFI; mutante sem `Detach` e mutante publicando `played.Done()` antes da gravação têm de falhar.
+- **Tentativa estável de `BufferOperations`, junção posterior e retenção por tick Vulkan (`BC2-B3`):**
+  1. Dentro de `buffer_cache.BufferOperations([&] { slot.wfi_targets.clear(); ... })`, limpar `slot.wfi_targets` no **topo** da lambda (como `vk_query_cache.cpp:1683`), publicando apenas os destinos da tentativa estável final.
+  2. **Retenção até conclusão Vulkan (`WfiTargetRetention`, cabeçalho puro em `render_view.h` + gancho em `BufferCacheRuntime::RetainCommandBuffer` chamado por `BufferCache::DeleteBuffer`, `buffer_cache.h:3538`):** `TryPostWaitForIdle` registra os `VkBuffer` de `slot.wfi_targets` como pinados para o pacote `slot.number`. Se um `DeleteBuffer` (em junção durante a preparação, em pacote posterior `N+1` ou em GC) apagar um buffer cujo handle esteja pinado por WFI não concluído, `RetainCommandBuffer` move o `Buffer` para `wfi_retained` (em vez de `delayed_destruction_ring`, que avança por quadro). Em `R`, logo após `SyncValues` gravar as cópias do pacote `N`, marca o tick Vulkan real (`scheduler.CurrentTick()`) nos pinos daquele pacote; `BufferCacheRuntime::TickFrame` só destrói entradas de `wfi_retained` quando `scheduler.IsFree(gpu_tick)` for `true`. E numa junção no pacote `N+1`, o `CopyBuffer(B_1 → B_2)` de `slot[N+1].cont.commands` repete **depois** do `SyncValues` do pacote `N` em `B_1`, preservando ordem e offsets.
+  - **Testes:** junção na preparação (retry de `BufferOperations`), junção no pacote seguinte (`N+1`) e conclusão Vulkan atrasada (não destrói enquanto `!IsFree(gpu_tick)`).
+- **Isolamento de `TFB` e demais streamers (`BC2-B4`):**
+  1. Em `R`, `PacketKind::WaitForIdle` **não** chama `query_cache.NotifyWFI()` sobre todos os streamers: chama **`query_cache.NotifyWFISamplesOnly()`**, que só consulta/presynca/sincroniza `SamplesStreamer` — **nunca** entra em `TFBCounterStreamer::SyncWrites`/`CloseCounter`/`pending_sync` nem em `Payload`/`Primitives`.
+  2. Em `TryPostWaitForIdle()`: além de `!OtherStreamersHavePendingSync()`, exige `maxwell3d->regs.transform_feedback_enabled == 0 && !tfb_active_since_wfi` (flag levantada quando `transform_feedback_enabled != 0` em qualquer draw/método e limpa quando `WaitForIdle` roda no legado em `E`). Qualquer transição de TFB entre o último draw e o WFI cai no caminho legado com `R` em dia; dois WFIs consecutivos com `R` atrasada nunca tocam `TFB::pending_sync`.
+  - **Testes:** dois WFIs consecutivos com `R` atrasada (zero acesso a TFB) e transição de `transform_feedback_enabled` caindo no legado.
+- **Cobertura completa de admissões de samples + faixa de 4/8 B + zero perda silenciosa em miss (`BC2-B5`):**
+  1. **Funil único `NoteSamplesSyncRange(DAddr addr, std::size_t width)`** em `PostedDraws`: chamado em **toda** admissão de `ZPassPixelCount64` — `TryPostQuery`, recusa/legado de `Query`, recusa/legado de `QueryAtDevice` (`vk_rasterizer.cpp:2785–2792`) e `DrainCarriedOnEngine` (idempotente). Adiciona todas as páginas de 4 KiB tocadas por `[addr, addr + width)` (`width` = 4 ou 8 B, `sample_segments.h:50`, incluindo ambas as páginas se cruzar borda de 4 KiB).
+  2. Em `SamplesStreamer::SyncWrites()` sob `t_wfi_sync_targets`: verificar cobertura em `t_wfi_sync_targets` **antes** de marcar `query->flags |= IsHostSynced` (`vk_query_cache.cpp:406`). Se algum intervalo faltar (invariante: deve ser 0), **não** marcar `IsHostSynced` e recolocar o pacote/report como pendente para a próxima sincronização em `E` (zero perda silenciosa do valor), emitindo `LOG_ERROR` com orçamento e incrementando `RV::checks.wfi_sync_target_misses` (alarme na linha `Render thread`).
+  - **Testes:** mistura de report postado + legado (`Query` e `QueryAtDevice`), report de 4/8 B cruzando borda de página de 4 KiB, e miss injetado preservando `IsHostSynced == false` e o valor pendente.
+- **Orçamento e `SealCause::Sync` (`BC2-D1`):** aceito — `TryReserveWfi` usa `!HasUnplayedWork()` e `UnbudgetedLedgerMutations()` (`32.67`), descontando `--room.packets` quando `room.tail_has_report`; `SealCause::Sync` é aceito em pacote postado **exclusivamente** no `Presync` do WFI postado; diferencial de 40 seeds estendido para cobrar selo real após carry + WFIs consecutivos no limite; contadores de recusas de reserva e páginas excedentes por report para o A/B Windows pós-Bloco 1.
+
 
