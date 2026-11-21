@@ -116,6 +116,8 @@ enum Draw : u32 {
     Pipeline,      ///< pipeline_cache.CurrentGraphicsPipeline
     QueryPrepare,  ///< query_cache.PrepareCounter: sample pressure (seal, drain) before the cache locks
     LockWait,      ///< Acquiring buffer_cache.mutex + texture_cache.mutex
+    PostEntry,     ///< L4-0 (32.53): a posted draw from TryPostDraw's entry to its Configure (slot and descriptor-room
+                   ///< waits, the pipeline lookup, CaptureHandles, the cache locks); also counted by the wait line
     Setup,         ///< ConfigureImpl: VPRS, SynchronizeDescriptors, uniform buffer state
     StorageBind,   ///< ConfigureImpl: binding storage buffers
     Handles,       ///< ConfigureImpl: texture handles, compact tables

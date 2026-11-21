@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <tuple>
@@ -55,12 +56,14 @@ u64 report_number{}; ///< windowed reports of this session, for the header line
 std::atomic<double> last_ticks_per_us{0.0};
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
-    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "setup",
+    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "post entry",     "setup",
     "storage bind",   "handles",       "resolve",       "bind stage",     "buffers",
     "stage buffers",  "push images",   "side join",     "post configure", "desc compare",  "desc allocate",
     "desc write",     "desc assign",   "desc record",   "dynamic states", "queries",
     "draw func",      "flush storage", "tail",          "unlock",         "tick work",
 };
+// L4-D13 (docs/draw-path-plan.md 32.57): a bucket without its name would hand fmt a null pointer.
+static_assert(std::ranges::none_of(DRAW_NAMES, [](const char* name) { return name == nullptr; }));
 
 constexpr std::array<const char*, 16> DRAIN_NAMES{
     "other",   "bind",     "native acquire", "semaphore acquire", "acquire",
@@ -294,7 +297,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}{}{}",
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
                    : render.mode == RenderThread::Mode::On
@@ -305,6 +308,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                    seconds, ticks_per_us)
                        : std::string{},
                    RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On),
+                   RenderView::FormatWaits(view, seconds, ticks_per_us, render.mode == RenderThread::Mode::On),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On));
     }

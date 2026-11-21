@@ -1438,3 +1438,65 @@ TEST_CASE("OCCL_LEAN candidate: a fragment stage with no effect and no color wri
     CHECK(lean(true, false, false, false, 0)); // no targets at all: a depth-only pass
     CHECK_FALSE(V::IsOcclLeanDraw(true, false, false, false, 100, active, masks)); // the count is clamped to 8
 }
+
+// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): E's waits for R, spin and sleep, by site.
+namespace {
+std::uint64_t l4_clock_now = 0;
+std::uint64_t L4Clock() {
+    return l4_clock_now;
+}
+} // namespace
+
+TEST_CASE("render view waits: a timed wait adds its span, none without a counter", "[render-view]") {
+    std::atomic<std::uint64_t> counter{0};
+    l4_clock_now = 100;
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 130; // the wait took 30 ticks
+    }
+    CHECK(counter.load() == 30);
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 135;
+    }
+    CHECK(counter.load() == 35); // added, not replaced
+    {
+        const V::WaitSpan<std::uint64_t (*)()> span{&counter, &L4Clock};
+        l4_clock_now = 120; // a clock that went back adds nothing
+    }
+    CHECK(counter.load() == 35);
+    int reads = 0;
+    const auto counting_clock = [&reads] {
+        ++reads;
+        return std::uint64_t{0};
+    };
+    {
+        const V::WaitSpan<decltype(counting_clock)> span{nullptr, counting_clock};
+    }
+    CHECK(reads == 0); // statistics off: no clock read at all
+}
+
+TEST_CASE("render view waits: the line says each site and the total in ms per second", "[render-view]") {
+    V::CheckCounters counters;
+    counters.catch_up_wait_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryInvalidate)] = 8000;
+    counters.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::PacketSlot)] = 2000;
+    counters.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::LentBody)] = 6000;
+    const V::CheckSnapshot window = counters.Take();
+    // ticks_per_us 1, 2 s: 8000 ticks = 8 ms over 2 s = 4.0 ms/s.
+    CHECK(V::FormatWaits(window, 2.0, 1.0, false) ==
+          "; E waited for R (spin + sleep, ms/s) by site: memory invalidate 4.0, packet slot 1.0, parked for lent body "
+          "3.0; total 8.0 (two clock reads per wait; a wait inside a posted draw's entry counts in the post entry span "
+          "too)");
+    const V::CheckSnapshot next = counters.Take(); // a window count
+    CHECK(next.catch_up_wait_ticks[static_cast<std::size_t>(V::CatchUpSite::MemoryInvalidate)] == 0);
+    CHECK(next.other_wait_ticks[static_cast<std::size_t>(V::OtherWait::PacketSlot)] == 0);
+    CHECK(V::FormatWaits(next, 2.0, 1.0, false).empty());
+    CHECK(V::FormatWaits(next, 2.0, 1.0, true) ==
+          "; E waited for R (spin + sleep, ms/s) by site: none; total 0.0 (two clock reads per wait; a wait inside a "
+          "posted draw's entry counts in the post entry span too)");
+    for (std::size_t i = 0; i < V::OtherWaitNames.size(); ++i) {
+        V::CheckSnapshot only{};
+        only.other_wait_ticks[i] = 1000;
+        CHECK(V::FormatWaits(only, 1.0, 1.0, false).find(std::string{V::OtherWaitNames[i]} + " 1.0") != std::string::npos);
+    }
+}

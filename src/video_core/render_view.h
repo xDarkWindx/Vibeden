@@ -1177,6 +1177,10 @@ struct CheckSnapshot {
     /// and inside the wait for a free packet slot.
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::uint64_t slot_wait_sleep_ticks{};
+    /// L4-0 (docs/draw-path-plan.md 32.49, 32.53): ticks E spent waiting for R, spin and sleep, by catch-up entry and by
+    /// the other places E waits (only with BackStats::Enabled()).
+    std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
+    std::array<std::uint64_t, 5> other_wait_ticks{}; ///< by OtherWait
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
     // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
@@ -1208,6 +1212,8 @@ struct CheckCounters {
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_sleep_ticks{};
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, 5> other_wait_ticks{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1261,6 +1267,12 @@ struct CheckCounters {
             s.catch_up_sleep_ticks[i] = take(catch_up_sleep_ticks[i]);
         }
         s.slot_wait_sleep_ticks = take(slot_wait_sleep_ticks);
+        for (std::size_t i = 0; i < catch_up_wait_ticks.size(); ++i) {
+            s.catch_up_wait_ticks[i] = take(catch_up_wait_ticks[i]);
+        }
+        for (std::size_t i = 0; i < other_wait_ticks.size(); ++i) {
+            s.other_wait_ticks[i] = take(other_wait_ticks[i]);
+        }
         s.macro_query_reads_stale = take(macro_query_reads_stale);
         s.rt_mark_calls = take(rt_mark_calls);
         s.rt_mark_segments = take(rt_mark_segments);
@@ -1389,6 +1401,86 @@ inline CheckCounters checks;
     return "; macro_query_reads=stale: reads answered without catching R up " + per_second(c.macro_query_reads_stale) +
            ", render target markings " + per_second(c.rt_mark_calls) + " (segments translated " +
            per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + ")";
+}
+
+/// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
+enum class OtherWait : std::uint8_t {
+    PacketSlot,   ///< BeginPostedPacket: a free slot of the packet ring
+    DrawSlot,     ///< TryPostDraw: a free slot for the draw's packet
+    ProgressCap,  ///< ProgressCap: E reached the scheduler with R behind
+    StreamGuard,  ///< GuardStreamWrite: a write over a page R may still use, or a remap during the check
+    LentBody,     ///< LendDraw: parked while R runs the lent body (the body's time included)
+    Count,
+};
+inline constexpr std::array<const char*, 5> OtherWaitNames{"packet slot", "draw slot", "progress cap", "stream guard",
+                                                           "parked for lent body"};
+static_assert(OtherWaitNames.size() == static_cast<std::size_t>(OtherWait::Count));
+
+/// L4-0: one wait of E for R, timed spin and sleep included, into `counter` (null: statistics off, no stamp taken).
+/// Interference: two clock reads per wait, only with the statistics.
+template <class Clock>
+class WaitSpan {
+public:
+    WaitSpan(std::atomic<std::uint64_t>* counter_, Clock clock_) : counter{counter_}, clock{clock_} {
+        if (counter != nullptr) {
+            start = clock();
+        }
+    }
+    ~WaitSpan() {
+        if (counter != nullptr) {
+            const std::uint64_t end = clock();
+            counter->fetch_add(end > start ? end - start : 0, std::memory_order_relaxed);
+        }
+    }
+    WaitSpan(const WaitSpan&) = delete;
+    WaitSpan& operator=(const WaitSpan&) = delete;
+
+private:
+    std::atomic<std::uint64_t>* counter;
+    Clock clock;
+    std::uint64_t start{};
+};
+
+/// L4-0: the waits of E for R, spin and sleep, in ms per second: by catch-up entry and by the other places, with the total.
+/// Empty with no wait in the window and the policy not on.
+[[nodiscard]] inline std::string FormatWaits(const CheckSnapshot& c, double seconds, double ticks_per_us, bool always) {
+    std::uint64_t total = 0;
+    for (const std::uint64_t ticks : c.catch_up_wait_ticks) {
+        total += ticks;
+    }
+    for (const std::uint64_t ticks : c.other_wait_ticks) {
+        total += ticks;
+    }
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto ms_per_second = [&](std::uint64_t ticks) {
+        return Fixed(ticks_per_us > 0.0 && seconds > 0.0 ? static_cast<double>(ticks) / ticks_per_us / 1000.0 / seconds
+                                                         : 0.0,
+                     1);
+    };
+    std::string line = "; E waited for R (spin + sleep, ms/s) by site:";
+    bool any = false;
+    for (std::size_t i = 0; i < c.catch_up_wait_ticks.size(); ++i) {
+        if (c.catch_up_wait_ticks[i] != 0) {
+            line += std::string{any ? ", " : " "} + CatchUpSiteName(static_cast<CatchUpSite>(i)) + " " +
+                    ms_per_second(c.catch_up_wait_ticks[i]);
+            any = true;
+        }
+    }
+    for (std::size_t i = 0; i < c.other_wait_ticks.size(); ++i) {
+        if (c.other_wait_ticks[i] != 0) {
+            line += std::string{any ? ", " : " "} + OtherWaitNames[i] + " " + ms_per_second(c.other_wait_ticks[i]);
+            any = true;
+        }
+    }
+    if (!any) {
+        line += " none";
+    }
+    line += "; total " + ms_per_second(total) +
+            " (two clock reads per wait; a wait inside a posted draw's entry counts in the post entry span too)";
+    return line;
 }
 
 /// PD2-E5-A1: the conditional-rendering part of the "Render thread" line. Empty when nothing was asked in the window and

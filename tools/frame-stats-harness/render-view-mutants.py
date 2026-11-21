@@ -210,6 +210,15 @@ MUTATIONS = {
     "d1o-sleep-site-wrong": ("ms_per_second(c.catch_up_sleep_ticks[i]);", "ms_per_second(c.catch_up_sleep_ticks[0]);"),
     "d1o-slot-dropped": ("        if (c.slot_wait_sleep_ticks != 0) {", "        if (false) {"),
     "d1o-sleep-take-dropped": ("s.slot_wait_sleep_ticks = take(slot_wait_sleep_ticks);", "s.slot_wait_sleep_ticks = slot_wait_sleep_ticks.load(std::memory_order_relaxed);"),
+    # L4-0: E's timed waits and their line.
+    "l40-no-end-stamp": ("            const std::uint64_t end = clock();\n            counter->fetch_add(end > start ? end - start : 0, std::memory_order_relaxed);",
+                         "            counter->fetch_add(0, std::memory_order_relaxed);"),
+    "l40-start-not-taken": ("        if (counter != nullptr) {\n            start = clock();\n        }", ""),
+    "l40-stamps-without-counter": ("        if (counter != nullptr) {\n            start = clock();", "        if (true) {\n            start = clock();"),
+    "l40-take-keeps-other": ("            s.other_wait_ticks[i] = take(other_wait_ticks[i]);", "            s.other_wait_ticks[i] = other_wait_ticks[i].load(std::memory_order_relaxed);"),
+    "l40-total-without-other": ("    for (const std::uint64_t ticks : c.other_wait_ticks) {\n        total += ticks;\n    }", ""),
+    "l40-other-unprinted": ("line += std::string{any ? \", \" : \" \"} + OtherWaitNames[i] + \" \" + ms_per_second(c.other_wait_ticks[i]);",
+                            "(void)i;"),
     # PD2-E5-B5: the posted fragment barrier's counter and line.
     "b5-take-keeps": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", "s.posted_fragment_barriers = posted_fragment_barriers.load(std::memory_order_relaxed);"),
     "b5-take-dropped": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", ""),

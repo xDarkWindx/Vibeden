@@ -252,6 +252,16 @@ using VideoCommon::ImageViewType;
 namespace {
 /// The statistics report's source of the device's video memory (the `Video memory` line): the accessor of the performance
 /// overlay, one read-only driver query once per report. The renderer outlives the rasterizer's draws.
+/// L4-0 (docs/draw-path-plan.md 32.49, 32.53): the counter a wait of E for R is timed into, or null with the statistics
+/// off (no clock read then).
+std::atomic<u64>* WaitCounter(std::atomic<u64>& counter) {
+    return VideoCommon::BackStats::Enabled() ? &counter : nullptr;
+}
+std::atomic<u64>* OtherWaitCounter(VideoCommon::RenderView::OtherWait site) {
+    return WaitCounter(VideoCommon::RenderView::checks.other_wait_ticks[static_cast<std::size_t>(site)]);
+}
+using TimedWait = VideoCommon::RenderView::WaitSpan<u64 (*)()>;
+
 bool QueryVideoMemoryOf(void* gpu, u64& used, u64& budget) {
     return static_cast<Tegra::GPU*>(gpu)->Renderer().QueryVideoMemory(used, budget);
 }
@@ -1267,6 +1277,9 @@ void RasterizerVulkan::LendDraw(Body&& draw) {
             };
             draw();
         };
+        // L4-0: E parked while R runs the lent body (the body's time included).
+        const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::LentBody),
+                              &VideoCommon::BackStats::Stamp};
         DrawIdentity::Lend(*render_thread, viewed);
         return;
     }
@@ -1312,6 +1325,10 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
                 VideoCommon::RenderView::checks.catch_up_sites[static_cast<std::size_t>(site)], 1);
         }
         NoteWaitInsideHalf();
+        const TimedWait timed{
+            render_thread_on ? WaitCounter(VideoCommon::RenderView::checks.catch_up_wait_ticks[static_cast<std::size_t>(site)])
+                             : nullptr,
+            &VideoCommon::BackStats::Stamp};
         const std::uint64_t slept = render_thread->WaitPlayedSlept(render_thread->Posted());
         if (slept != 0 && render_thread_on) { // PD2-E5-D1: the ticks the wait slept (the statistics clock only)
             VideoCommon::RenderView::CheckCounters::Add(
@@ -1393,6 +1410,9 @@ void RasterizerVulkan::GateOnEngine() {
     }
     if (!render_thread->CaughtUp()) {
         NoteWaitInsideHalf();
+        const TimedWait timed{render_thread_on ? OtherWaitCounter(VideoCommon::RenderView::OtherWait::ProgressCap)
+                                               : nullptr,
+                              &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
     }
     // E's own pending buffer commands go first (E records only now, with R idle); not from inside their replay.
@@ -1480,12 +1500,16 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
     const auto remap_retry = [&] {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.guard_remap_retries, 1);
         NoteWaitInsideHalf();
+        const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
+                              &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
     };
     const auto catch_up = [&] {
         // A page R may still read for an earlier draw (an image, a shader, a pool, a counter report it registers): R plays everything first.
         NoteWaitInsideHalf();
         RP::counters.guard_catch_ups.fetch_add(1, std::memory_order_relaxed);
+        const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::StreamGuard),
+                              &VideoCommon::BackStats::Stamp}; // L4-0
         (void)render_thread->WaitPlayed(render_thread->Posted());
     };
     if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
@@ -1555,6 +1579,11 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // PD2-E4-B1: the statistics report closes its window on E, the owner of the plain counters it takes (the buffer
     // commands' Stats); the render thread never reports while E runs (a lent draw reports with E parked).
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
+    if (BackStats::Enabled()) {
+        // L4-0 (32.49, 32.53): the spans of a posted draw start here (the time since the last one is other busy), and
+        // the post entry span ends at Configure.
+        BackStats::draw_thread.last = BackStats::Stamp();
+    }
     Scheduler::MarkCappedThread(); // PD2-E4-B3: E's waits past the cap catch the render thread up
     auto& v = *render_view;
     auto& posted = *posted_draws;
@@ -1595,6 +1624,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
         NoteWaitInsideHalf();
+        const TimedWait timed{OtherWaitCounter(RV::OtherWait::DrawSlot), &BackStats::Stamp}; // L4-0
         if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
             RV::CheckCounters::Add(RV::checks.slot_wait_sleep_ticks, slept); // PD2-E5-D1
         }
@@ -1687,6 +1717,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
             RenderHalves::continuation = nullptr;
             buffer_cache.runtime.SetDeferRetireWaits(false);
         };
+        BackStats::Mark(BackStats::PostEntry); // L4-0
         try {
             slot.configured = pipeline->Configure(is_indexed);
         } catch (const Shader::Exception& exception) {
@@ -1772,6 +1803,8 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
     const std::uint64_t number = render_thread->Posted() + 1;
     if (number > posted.slots.size()) {
         NoteWaitInsideHalf();
+        const TimedWait timed{OtherWaitCounter(VideoCommon::RenderView::OtherWait::PacketSlot),
+                              &VideoCommon::BackStats::Stamp}; // L4-0
         if (const std::uint64_t slept = render_thread->WaitPlayedSlept(number - posted.slots.size()); slept != 0) {
             VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.slot_wait_sleep_ticks, slept);
         }

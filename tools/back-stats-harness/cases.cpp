@@ -1945,3 +1945,18 @@ TEST_CASE("BackStats levels: Describe says off, or the level, groups and verify"
     CHECK(BackStatsSelection::Describe(read("3,mesh,storage,verify")) == "full +storage,mesh +verify");
     CHECK(BackStatsSelection::Describe(read("perf")) == "basic +perf");
 }
+
+// L4-0 (docs/draw-path-plan.md 32.49, 32.53, L4-D13): the post entry span of a posted draw has its name on the spans line,
+// between the lock wait and the setup.
+TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans line", "[back-stats]") {
+    NewGame("1");
+    (void)Window();
+    draw_thread.draw[BackStats::PostEntry] += 1000;
+    const std::string line = Find(Window(), "Back thread draw spans");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, ", lock wait "));
+    CHECK(Contains(line, ", post entry "));
+    CHECK(line.find(", lock wait ") < line.find(", post entry "));
+    CHECK(line.find(", post entry ") < line.find(", setup "));
+    CHECK_FALSE(Contains(line, "(null)"));
+}
