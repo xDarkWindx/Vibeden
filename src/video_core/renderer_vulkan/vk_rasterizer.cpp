@@ -72,6 +72,7 @@
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
+#include "video_core/query_cache/sample_segments.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/indirect_reset.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
@@ -1341,7 +1342,7 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         // E4c: what E wrote since the last packet reaches the view engine before E's entry reads it (R is idle).
         SyncViewEngine();
         // PD2-E5-B2: R is stopped: the samples counter's real room, for what E posts until the next catch-up.
-        samples_budget.Refresh(query_cache_runtime.SamplesPressure());
+        samples_budget.Refresh(query_cache_runtime.SamplesPressure(false)); // L4-D12: the regions only for a report
         TakeNativeFailures();
         // PD2-E4-B3: a caught-up moment: every stamp E made so far was recorded in a tick <= the open one.
         Scheduler::MarkCappedThread();
@@ -1667,7 +1668,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count) {
     // PD2-E5-B3/B4': R's PrepareCounter for this draw must find room: with a full ring it would drain (a fence and the
     // buffer cache's mutex, with E running), with a full tail it would seal and spend a packet a report reserved. Reserved
     // here, after the last wait that refreshes the budget and before anything is written, so a refusal costs nothing.
-    if (!samples_budget.TryReserveDraw()) {
+    if (!samples_budget.TryReserveDraw(render_thread->CaughtUp(), SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget
     }
@@ -1884,7 +1885,7 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     if (type != VideoCommon::QueryType::ZPassPixelCount64) {
         return false;
     }
-    if (!samples_budget.TryReserveReset()) {
+    if (!samples_budget.TryReserveReset(render_thread->CaughtUp(), SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false;
     }
@@ -1902,7 +1903,7 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
 
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
-    if (!samples_budget.TryReserveClear()) {
+    if (!samples_budget.TryReserveClear(render_thread->CaughtUp(), SamplesPressureSource())) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.samples_budget_refused, 1);
         return false;
     }
@@ -1933,8 +1934,11 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
                         True(flags & VideoCommon::QueryPropertiesFlags::IsAFence), fences_delayed)) {
         return false;
     }
-    // PD2-E5-B2: the report's WriteCounter on R must never reach the samples counter's drain.
-    if (!samples_budget.TryReserveQuery()) {
+    // PD2-E5-B2: the report's WriteCounter on R must never reach the samples counter's drain. L4-1: a packet only when the
+    // report may cross a region of the tail (query_cache.h CounterReportAt: HasTimeout writes the timestamp too).
+    const std::size_t report_width =
+        VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout));
+    if (!samples_budget.TryReserveQuery(device_addr, report_width, render_thread->CaughtUp(), SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false;
     }

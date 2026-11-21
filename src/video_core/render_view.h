@@ -1008,11 +1008,23 @@ struct MacroQueryReadInputs {
 /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the samples counter's room as E saw it with R caught up (the Vulkan query
 /// cache's SamplesStreamer: its ledger and its banks). Its Drain signals a fence, which commits on the buffer cache: that
 /// stays E's, with R stopped. Room left before each limit the counter drains at.
+/// L4-1 (docs/draw-path-plan.md 32.49, 32.53): the guest region a report's value is written to.
+struct SampleRegion {
+    std::uint64_t address{};
+    std::uint64_t width{};
+};
+inline constexpr std::size_t MaxSampleRegions = 64;
 struct SamplesPressure {
     std::size_t packets{};   ///< packets the ring can still seal (MaxPackets - in flight, retired ones not counted)
     std::size_t slices{};    ///< steps the open tail can still take (MaxSlices - its steps)
     std::size_t reports{};   ///< reports the open tail can still register (MaxReports - its reports)
     std::size_t bank_slots{};///< query slots before a bank that is not free yet (the drain of PrepareCounter)
+    /// L4-1: the regions of the open tail's reports (the first MaxSampleRegions), when asked for (`regions_known`);
+    /// `regions_overflow`: the tail had more.
+    std::array<SampleRegion, MaxSampleRegions> regions{};
+    std::size_t region_count{};
+    bool regions_known{};
+    bool regions_overflow{};
 };
 
 /// PD2-E5-B2/B3/B4': what E may still post that reaches the samples counter on R without it ever draining or sealing
@@ -1023,13 +1035,50 @@ struct SamplesPressure {
 /// never drains for a full ring and never seals for a full tail, so no draw or clear spends a packet a report reserved.
 /// Otherwise false and the caller catches R up and runs it on E (a draw is lent). Conservative: retirements and seals
 /// while R plays are not given back until the next refresh.
+///
+/// L4-1 (docs/draw-path-plan.md 32.49, 32.53, 32.57): the invariant of 32.7 stays (slices, reports and bank slots are
+/// spent and refused as before, so draw, clear and reset never seal on R and the tail never fills there). What changes is
+/// when a report spends a packet: only when it may cross, without being identical, a region of the SUPERSET of the tail
+/// (the regions of the tail at the refresh plus every report posted since; nothing is taken out at a seal). Crossing the
+/// real tail implies crossing the superset, so every real seal was paid for. Regions not known (a refresh without them),
+/// or more than MaxSampleRegions: every report spends a packet, as before. And the room is refreshed whenever R is caught
+/// up (RefreshIfCaughtUp), not only at a catch-up.
 class SamplesPostBudget {
 public:
     static constexpr std::size_t Margin = 1;
 
     void Refresh(const SamplesPressure& pressure) {
-        room = pressure;
+        room = pressure; // without the regions, region_count is 0 and regions_known false: every report spends a packet
         valid = true;
+    }
+    /// L4-1: refreshes only when the budget is valid (a startup or a bind keeps it invalid until a catch-up) and R is caught
+    /// up; `pressure(with_regions)` reads the counter with R idle. Only a report needs the regions (L4-D12).
+    template <class Pressure>
+    void RefreshIfCaughtUp(bool caught_up, Pressure&& pressure, bool with_regions) {
+        if (valid && caught_up) {
+            Refresh(pressure(with_regions));
+        }
+    }
+    /// The forms the rasterizer uses: refreshed first when R is caught up.
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveClear(bool caught_up, Pressure&& pressure) {
+        RefreshIfCaughtUp(caught_up, pressure, false);
+        return TryReserveClear();
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveDraw(bool caught_up, Pressure&& pressure) {
+        RefreshIfCaughtUp(caught_up, pressure, false);
+        return TryReserveDraw();
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveReset(bool caught_up, Pressure&& pressure) {
+        RefreshIfCaughtUp(caught_up, pressure, false);
+        return TryReserveReset();
+    }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width, bool caught_up, Pressure&& pressure) {
+        RefreshIfCaughtUp(caught_up, pressure, true);
+        return TryReserveQuery(address, width);
     }
     /// A path that cannot see the counter (startup, a channel bind): nothing is posted until the next refresh.
     void Invalidate() {
@@ -1042,12 +1091,21 @@ public:
     [[nodiscard]] bool TryReserveDraw() {
         return TryReserveStep();
     }
-    [[nodiscard]] bool TryReserveQuery() {
+    /// A report of [address, address + width): a packet only when it may seal (it may cross the superset, or the regions
+    /// are not known); one report always.
+    [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width) {
         if (!valid || room.packets <= Margin || room.reports <= Margin) {
             return false;
         }
-        --room.packets;
+        if (!room.regions_known || room.regions_overflow || MayCross(address, width)) {
+            --room.packets;
+        }
         --room.reports;
+        if (room.region_count < MaxSampleRegions) {
+            room.regions[room.region_count++] = {address, width};
+        } else {
+            room.regions_overflow = true;
+        }
         return true;
     }
     [[nodiscard]] bool TryReserveReset() {
@@ -1062,6 +1120,17 @@ public:
     }
 
 private:
+    [[nodiscard]] bool MayCross(std::uint64_t address, std::uint64_t width) const {
+        for (std::size_t i = 0; i < room.region_count; ++i) {
+            const SampleRegion& region = room.regions[i];
+            const bool overlaps = region.address < address + width && address < region.address + region.width;
+            const bool same = region.address == address && region.width == width;
+            if (overlaps && !same) {
+                return true;
+            }
+        }
+        return false;
+    }
     [[nodiscard]] bool TryReserveStep() {
         if (!valid || room.packets <= Margin || room.slices <= Margin || room.bank_slots <= Margin) {
             return false;
@@ -1181,6 +1250,9 @@ struct CheckSnapshot {
     /// the other places E waits (only with BackStats::Enabled()).
     std::array<std::uint64_t, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
     std::array<std::uint64_t, 5> other_wait_ticks{}; ///< by OtherWait
+    /// L4-1 (32.53, L4-D10): the samples counter sealed inside a posted packet (on R), by SealCause. Only `cross` may
+    /// be above 0; the others are 0 by contract.
+    std::array<std::uint64_t, 5> samples_seals_posted{};
     std::uint64_t samples_budget_refused{}; ///< PD2-E5-B2: clears, reports and resets run on E for lack of room
     std::uint64_t samples_drains_posted{};  ///< PD2-E5-B2 alarm: the samples counter drained in a posted packet (process)
     // PD2-E5-A1: AccelerateConditionalRendering by what the registers asked (window counts; only with BackStats::Enabled()).
@@ -1214,6 +1286,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> slot_wait_sleep_ticks{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(CatchUpSite::Count)> catch_up_wait_ticks{};
     std::array<std::atomic<std::uint64_t>, 5> other_wait_ticks{};
+    std::array<std::atomic<std::uint64_t>, 5> samples_seals_posted{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -1272,6 +1345,9 @@ struct CheckCounters {
         }
         for (std::size_t i = 0; i < other_wait_ticks.size(); ++i) {
             s.other_wait_ticks[i] = take(other_wait_ticks[i]);
+        }
+        for (std::size_t i = 0; i < samples_seals_posted.size(); ++i) {
+            s.samples_seals_posted[i] = take(samples_seals_posted[i]);
         }
         s.macro_query_reads_stale = take(macro_query_reads_stale);
         s.rt_mark_calls = take(rt_mark_calls);
@@ -1401,6 +1477,36 @@ inline CheckCounters checks;
     return "; macro_query_reads=stale: reads answered without catching R up " + per_second(c.macro_query_reads_stale) +
            ", render target markings " + per_second(c.rt_mark_calls) + " (segments translated " +
            per_second(c.rt_mark_segments) + ", uncertain " + per_second(c.rt_mark_uncertain) + ")";
+}
+
+/// L4-1 (docs/draw-path-plan.md 32.53, 32.57 L4-D10): why the samples counter sealed its tail (the streamer's Checkpoint
+/// sites): a report crossing a region of the tail, the tail's reports full, its steps full (PrepareCounter), a reset with
+/// a full tail, and the rest (a synchronization's Presync, a bank's seal). On R, only `cross` is possible; the others are
+/// 0 by the budget's contract and are logged when they happen.
+enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Count };
+inline constexpr std::array<const char*, 5> SealCauseNames{"cross", "full", "slices", "reset", "other"};
+static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
+/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged).
+[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause) noexcept {
+    return cause != SealCause::Cross;
+}
+/// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
+/// none in the window and the policy not on.
+[[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always) {
+    std::uint64_t total = 0;
+    for (const std::uint64_t value : c.samples_seals_posted) {
+        total += value;
+    }
+    if (total == 0 && !always) {
+        return {};
+    }
+    using ShaderBuildStats::Fixed;
+    const auto at = [&](SealCause cause) { return c.samples_seals_posted[static_cast<std::size_t>(cause)]; };
+    return "; samples seals in a posted packet: cross " +
+           Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
+           "/s; must be 0: full " + std::to_string(at(SealCause::Full)) + ", slices " +
+           std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) + ", other " +
+           std::to_string(at(SealCause::Other));
 }
 
 /// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.

@@ -382,6 +382,10 @@ private:
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
+    /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
+    [[nodiscard]] auto SamplesPressureSource() {
+        return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };
+    }
     /// PD2-E5-D1, statistics only: counts the draw if it is an OCCL_LEAN candidate (render_view.h IsOcclLeanDraw).
     void NoteOcclLeanCandidate(const GraphicsPipeline& pipeline);
     /// PD2-E5-A2: whether a conditional-rendering region may be open on R (set by the slow ACR path when it answered true or

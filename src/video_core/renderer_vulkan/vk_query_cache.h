@@ -60,7 +60,8 @@ public:
     void Bind3DEngine(Tegra::Engines::Maxwell3D* maxwell3d);
 
     /// PD2-E5-B2: the samples counter's room (E, with the render thread caught up).
-    [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure() const;
+    /// L4-1: not const (it retires finished packets first, R stopped); `with_regions`: the tail's report regions too.
+    [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure(bool with_regions);
 
     template <typename Func>
     void View3DRegs(Func&& func);

@@ -216,8 +216,11 @@ public:
 
     /// PD2-E5-B2 (docs/draw-path-plan.md 32.3): the room before each limit this counter drains at, for E with R caught
     /// up (render_view.h SamplesPostBudget). Only the next bank is counted, and only when it is already free.
-    VideoCommon::RenderView::SamplesPressure Pressure() const {
+    /// L4-1 (32.53, L4-D6, L4-D11): retires first (R stopped; the fence thread only touches atomics of this path), and with
+    /// `with_regions` copies the regions of the tail's reports (the first MaxSampleRegions; more marks the overflow).
+    VideoCommon::RenderView::SamplesPressure Pressure(bool with_regions) {
         namespace S = VideoCommon::Samples;
+        ledger.Retire();
         VideoCommon::RenderView::SamplesPressure pressure;
         pressure.packets = S::MaxPackets - ledger.InFlight();
         pressure.slices = S::MaxSlices - ledger.Slices();
@@ -225,6 +228,16 @@ public:
         pressure.bank_slots = current_bank != nullptr ? current_bank->FreeSlots() : 0;
         if (bank_pool[next_bank]->IsDead()) {
             pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
+        }
+        if (with_regions) {
+            pressure.regions_known = true;
+            ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
+                if (pressure.region_count < VideoCommon::RenderView::MaxSampleRegions) {
+                    pressure.regions[pressure.region_count++] = {address, width};
+                } else {
+                    pressure.regions_overflow = true;
+                }
+            });
         }
         return pressure;
     }
@@ -239,7 +252,7 @@ public:
             [this, &sealed_by_limit] {
                 sealed_by_limit = true;
                 Count(BackStats::shared.sample_packets_pressure);
-                Checkpoint();
+                CheckpointFor(VideoCommon::RenderView::SealCause::Slices);
             },
             [this, &sealed_by_limit] {
                 Count(sealed_by_limit ? BackStats::shared.sample_drains_after_seal
@@ -251,7 +264,7 @@ public:
             PauseCounter();
             if (ledger.Slices()) {
                 Count(BackStats::shared.sample_packets_banks);
-                Checkpoint();
+                CheckpointFor(VideoCommon::RenderView::SealCause::Other);
             }
             Count(BackStats::shared.sample_drains_banks);
             Drain();
@@ -300,7 +313,10 @@ public:
         // this tail itself, so the helper looks at the tail again after it); both change the epoch below.
         namespace BackStats = VideoCommon::BackStats;
         switch (VideoCommon::Samples::ResetTail(
-            ledger, [this] { PauseCounter(); }, [this] { Count(BackStats::shared.sample_packets_reset); Checkpoint(); },
+            ledger, [this] { PauseCounter(); }, [this] {
+                Count(BackStats::shared.sample_packets_reset);
+                CheckpointFor(VideoCommon::RenderView::SealCause::Reset);
+            },
             [this] {
                 Count(BackStats::shared.sample_drains_report);
                 Drain();
@@ -333,9 +349,10 @@ public:
         VideoCommon::Samples::PrepareReport(
             ledger, address, width, [this] { PauseCounter(); },
             [this] {
-                Count(ledger.ReportsFull() ? VideoCommon::BackStats::shared.sample_packets_reports_full
-                                           : VideoCommon::BackStats::shared.sample_packets_overlap);
-                Checkpoint();
+                const bool full = ledger.ReportsFull();
+                Count(full ? VideoCommon::BackStats::shared.sample_packets_reports_full
+                           : VideoCommon::BackStats::shared.sample_packets_overlap);
+                CheckpointFor(full ? VideoCommon::RenderView::SealCause::Full : VideoCommon::RenderView::SealCause::Cross);
             },
             [this] {
                 Count(VideoCommon::BackStats::shared.sample_drains_report);
@@ -363,7 +380,7 @@ public:
         // (WriteCounter reserved the slot); if it does, Presync throws instead of skipping the seal (7.5-B7).
         VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] {
             Count(VideoCommon::BackStats::shared.sample_packets_sync);
-            Checkpoint();
+            CheckpointFor(VideoCommon::RenderView::SealCause::Other);
         });
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
@@ -454,6 +471,22 @@ private:
         auto& bank = *bank_pool.at(span.bank);
         VideoCommon::Samples::ValidateGeneration(span, bank.Generation());
         return bank;
+    }
+    /// L4-1 (32.53, L4-D10): a seal inside a posted packet (on R) is counted by cause; any cause but a crossing breaks the
+    /// samples budget's contract and is logged (the first 8), as Drain does.
+    void CheckpointFor(VideoCommon::RenderView::SealCause cause) {
+        if (VideoCommon::RenderPages::playing_packet != 0) [[unlikely]] {
+            namespace RV = VideoCommon::RenderView;
+            const u64 seen = RV::checks.samples_seals_posted[static_cast<std::size_t>(cause)].fetch_add(
+                1, std::memory_order_relaxed);
+            if (RV::SealOnRenderIsDefect(cause) && seen < 8) {
+                LOG_ERROR(Render_Vulkan,
+                          "[RenderThread] the samples counter sealed ({}) inside posted packet {} (render_thread=on): "
+                          "the samples budget should have kept it on E",
+                          RV::SealCauseNames[static_cast<std::size_t>(cause)], VideoCommon::RenderPages::playing_packet);
+            }
+        }
+        Checkpoint();
     }
     void Checkpoint() {
         auto packet = ledger.Seal();
@@ -1353,8 +1386,8 @@ QueryCacheRuntime::QueryCacheRuntime(VideoCore::RasterizerInterface* rasterizer,
         staging_pool_, compute_pass_descriptor_queue, descriptor_pool, texture_cache_);
 }
 
-VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure() const {
-    return impl->sample_streamer.Pressure();
+VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure(bool with_regions) {
+    return impl->sample_streamer.Pressure(with_regions);
 }
 
 void QueryCacheRuntime::Bind3DEngine(Maxwell3D* maxwell3d) {

@@ -163,6 +163,11 @@ public:
     bool TailHasReport() const { return !tail_reports.empty(); }
     std::size_t TailReports() const { return tail_reports.size(); }
     bool ReportsFull() const { return tail_reports.size() == MaxReports; }
+    // L4-1 (docs/draw-path-plan.md 32.49, 32.53): `func(address, width)` for the region of each report on the open tail.
+    template <typename Func>
+    void ForEachTailRegion(Func&& func) const {
+        for (const auto& report : tail_reports) func(report.address, report.width);
+    }
     const auto& Tail() const { return tail; }
     const auto& Packets() const { return packets; }
 

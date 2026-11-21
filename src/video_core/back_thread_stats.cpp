@@ -297,7 +297,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t guard_catch_ups = RenderPages::counters.guard_catch_ups.exchange(0, std::memory_order_relaxed);
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}{}{}{}",
+        // L4-1: a samples seal on R other than a crossing breaks the budget's contract (must be 0): the line's alarm.
+        const bool seal_alarm = view.samples_seals_posted[1] + view.samples_seals_posted[2] + view.samples_seals_posted[3] +
+                                    view.samples_seals_posted[4] !=
+                                0;
+        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm, "{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
                    : render.mode == RenderThread::Mode::On
@@ -309,6 +313,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        : std::string{},
                    RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatWaits(view, seconds, ticks_per_us, render.mode == RenderThread::Mode::On),
+                   RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On));
     }
