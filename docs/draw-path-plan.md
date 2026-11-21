@@ -213,45 +213,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.42 Delta do desenho próprio de `LW-2`: fechamento de `LW2-B1`, `LW2-B2`, `LW2-D1` e `LW2-D2` (planejador, 2026-11-20; sobre `7e0e5d8e`; para revisão em `docs/inbox/reviewer.md`)
-
-Delta estrito sobre `32.40` parte 2 após o parecer `32.41` (que fechou `LW-2-B1` itens 1–4). Fecha os dois `[B]` abertos e incorpora as duas `[D]`, sem alterar o Lote 3 em `docs/inbox/coder.md`.
-
-- **Fecha `LW2-B1` (ponto único de mutação de conteúdo de buffer sobre páginas de lista):**
-  - **Núcleo puro testável sem Vulkan:** `src/video_core/buffer_cache/list_page_copies.h` mantém a tabela `page_addr → Entry{writes, copy_writes, copy_tick, covered_words, complete, stale, staging}`, a lista `pending_pages` e `retired` (`std::vector<std::pair<u64, StagingHandle>>`), com operações `NoteMutation(addr, size, MutationKind)`, `RecordCopy(...)`, `CanUseCopy(page, gpu_words)` e `CollectRetireable(is_free)`.
-  - **Ponto único em `BufferCache<P>`:** `NoteListPageBufferMutation(DAddr device_addr, u64 size, ListPageMutationKind kind)`, com saída rápida `if (!gpu_written_lists || !gpu_written_registry.MeetsListPages(device_addr, size)) return;` (bitset por página, sem lock nem alocação fora de páginas de lista).
-  - **Cobertura completa de todos os caminhos que alteram conteúdo de buffer (verificado em `src/video_core/buffer_cache/buffer_cache.h`):**
-    1. **`ProducerCopy`** (sobe `writes` e enfileira a página em `pending_pages` para `RecordListedPageCopies`): **apenas** em `MarkWrittenBuffer` (`buffer_cache.h:2387`) durante `RasterizerVulkan::DispatchCompute` (`vk_rasterizer.cpp:2535`, com `R` já parada por `CatchUpRender(DispatchCompute)` na linha `:2536`) e em `DMACopy` (`buffer_cache.h:342`) sobre **toda a faixa destino `(*cpu_dest_address, amount)`** (não apenas `tmp_intervals`, pois `CopyBuffer` `:401` sobrescreve o destino inteiro mesmo quando a origem é CPU) durante `AccelerateDMA::BufferCopy` (`vk_rasterizer.cpp:3769`).
-    2. **`Invalidate`** (sobe `writes` e marca `stale = true`, recusando qualquer cópia anterior até novo `RecordListedPageCopies`): em **todos** os demais escritores de buffer:
-       - `MarkWrittenBuffer` (`buffer_cache.h:2387`) com `collect_list_copies == false` (draws, transform feedback `:1715`, `ObtainCPUBuffer(MarkAsWritten)` `:472`, `DmaBufferImageCopy` download `vk_rasterizer.cpp:3792`);
-       - `DMACopy` (`buffer_cache.h:342`) com `collect_list_copies == false`;
-       - `DMAClear` (`buffer_cache.h:418`, quando `dest_dirty`);
-       - `InlineMemoryImplementation` (`buffer_cache.h:3016`, único chamador de `UploadFlow::RunInlineMemory`, cobrindo `InlineMemory` `:2998` e o caminho inline de `CachedWriteMemory` `:244`);
-       - `UploadMemory` (`buffer_cache.h:2877`, para cada `copy` em `copies` sobre `buffer.CpuAddr() + copy.dst_offset, copy.size`, cobrindo `MappedUploadMemory` e `ImmediateUploadMemory`);
-       - `ObtainCPUBuffer` com `ObtainBufferOperation::DiscardWrite` (`buffer_cache.h:474`);
-       - `WriteMemory` (`buffer_cache.h:202`) / `NoteCpuWriteApplied` (`buffer_cache.h:2429`);
-       - `DeleteBuffer` / `Clear` (aposenta stagings pendentes da página e marca `stale = true` / limpa tabela).
-  - **Submissão fora do lock (`PD2-E4-B2`):** em `DispatchCompute` e `AccelerateDMA::BufferCopy`, `RecordListedPageCopies()` roda sob `buffer_cache.mutex` (após `FlushStorageWrites()` no compute e após `DMACopy` no DMA) e retorna `bool needs_flush`; **`scheduler.Flush()` roda imediatamente após soltar `buffer_cache.mutex`** (fora de `CacheLockMark`, garantindo `e_wait_holding_lock == 0`).
-  - **Backend trait:** condicionado a `if constexpr (USE_MEMORY_MAPS && !IS_OPENGL)` para preservar a instanciação de `BufferCache<P>` no OpenGL.
-
-- **Fecha `LW2-B2` (visibilidade após `cut_target` — saída (a) exata, recomendada em `32.41`):**
-  - **Mantém `split.Drain(BackStats::DrainGpuWrittenList)` em `DmaPusher::ProcessGpuWrittenEntry` (`dma_pusher.cpp:510`).** Com `E` drenada e `R` parada (`CatchUpRender(MemoryFlush)` em `vk_rasterizer.cpp:2791,2826`), todo escritor enviado antes da entrada (compute, DMA, draw, inline, clear, upload, CPU) já executou em ordem exata, `RegisterGpuWrittenListPages` + `gpu.InvalidateGPUCache()` rodam exatamente como hoje, não há corrida com `stale` nem relaxamento implícito, e **não se introduz `list_copy_mutex` nem `LastListProducerPosition` neste passo (a)**.
-  - **Troca apenas `DownloadMemory` + `runtime.Finish()` dentro de `SnapshotGpuWrittenLists` (`buffer_cache.h:2510`) e `ReadGpuWrittenList` (`buffer_cache.h:2489`, quando `allow_producer_copies == true`):**
-    1. Para cada página de lista que intersecta `gpu_modified_ranges`, verifica `list_page_copies.CanUseCopy(page, gpu_words)` (`complete && !stale && copy_writes == writes`) e coleta os `copy_tick` distintos das páginas elegíveis; as demais ficam marcadas para o fallback exato (`DownloadMemory`).
-    2. Para cada `copy_tick` coletado, chama `runtime.WaitSubmittedListCopyTick(tick)` (em `vk_buffer_cache.cpp`, ao lado de `Wait`: confere `tick < scheduler.MasterSemaphore().CurrentTick()`, logando erro via `LogBudget` + saúde e retornando `false` para fallback se violar; caso contrário chama `scheduler.MasterSemaphore().Wait(tick)` sob `WaitOriginScope{BufferCache}` — **zero `scheduler.Wait`, zero `scheduler.Flush`, zero `runtime.Finish()`**).
-    3. Para cada página servida por cópia, chama `runtime.InvalidateStaging(entry.staging)` (`CL-B4`: `vkInvalidateMappedMemoryRanges` se não-coerente, no-op se coerente) e o lambda `read_bytes` passado a `snapshot.Build` / `GpuWrittenList::Compose` lê diretamente de `entry.staging.mapped_span` **sem chamar `DownloadMemory` e sem alterar `gpu_modified_ranges`** (leituras de CPU futuras via `FlushRegion` continuam exatas). As páginas em fallback usam `DownloadMemory` + `device_memory.ReadBlockUnsafe` como hoje.
-    4. **`gpu_list_reads=verify`:** no ramo de conferência (`ReadGpuWrittenList` quando `verify == true`), passa `allow_producer_copies = false`, provando palavra por palavra a composição via cópias do produtor contra o download exato (`DownloadMemory` + `Finish()`).
-  - **Passo (b) (espera parcial sem `split.Drain()`):** adiado até (a) ser medida no Windows; só abre se (a) deixar sobra relevante de espera em `E`, como política declarada com regra explícita cobrindo todo escritor após `cut_target`.
-
-- **Decisão das deixas (`LW2-D1`, `LW2-D2`):**
-  - **`LW2-D1` (aceita):** adicionar em `BackStats::shared.gpu_lists` (`src/video_core/back_thread_stats.h`) os contadores `copy_flushes`, `copy_pages`, `copy_hits`, `copy_fallbacks_stale`, `copy_fallbacks_new`, `copy_fallbacks_incomplete` e `copy_wait_ticks`, impressos na linha de `GpuWrittenLists` (só quando `BackStats::Enabled()`).
-  - **`LW2-D2` (aceita, critério de pronto no Windows):** no Ocarina (sacada), conferir `gpu_list_reads=verify` com 0 mismatches; medir quanto dos 67–72 ms/s de `Finish()` virou `copy_wait_ms` (`WaitSubmittedListCopyTick`), qual a economia líquida em ms/quadro e a taxa de `copy_flushes/s` (`pages/flush`).
-
-- **Testes + mutantes (`tools/gpu-written-lists-harness`, `src/tests/video_core/gpu_written_list.cpp`):**
-  - **Um teste por caminho de mutação (`LW2-B1`)** sobre `list_page_copies.h`: `ProducerCopy` (compute + DMA incluindo página em 2 buffers), `Invalidate` por draw (`MarkWrittenBuffer` fora de compute), `DMAClear`, `InlineMemory`, `UploadMemory`, `DiscardWrite`, `WriteMemory`/CPU e `DeleteBuffer`/`Clear`.
-  - Testes de `CanUseCopy` (`complete`, `!stale`, `copy_writes == writes`, cobertura parcial de `gpu_words`), `InvalidateStaging` no ramo não-coerente, guarda `tick >= CurrentTick()`, e aposentadoria em `retired` só quando `IsFree(old_tick)`.
-  - Mutantes cobrindo cada caminho e guarda (0 sobreviventes).
-
 ### 32.48 Leitura do perfil de CPU do combo (`a9bcbbd`, 30,7 s na sacada; `20261121-004216`) (revisor, no lugar do planejador, 2026-11-21)
 
 Combo `render_thread=on,pin,inline,stale`, sem stats. O E (`GPUBack`) usa 74,4% de um núcleo, o que bate com o `busy`
@@ -559,6 +520,71 @@ mostrou errado; o [B] é um efeito colateral que o `verify` do próprio item nã
 `gpu_written_registry.h`, `gpu_written_list.h`, `vk_buffer_cache.cpp/h`, `vk_compute_pass.cpp`, `vk_rasterizer.cpp`,
 `gpu.cpp`, `fence_manager.h`, `query_cache.h`). **Não rodou:** harnesses e mutantes (sem Catch2 nesta VM), `msvc-check`
 (nenhum arquivo mudou), MSVC, Vulkan, Windows. Nada foi medido: os graus acima são de leitura.
+
+### 32.53 Delta do Lote 4 sobre 32.50 e decisão da auditoria 32.52 (revisor no lugar do planejador, 2026-11-21; sobre `38ffe97e`)
+
+Conferi no código os 3 [B] de 32.50 e o [B] de 32.52: os quatro procedem (`vk_rasterizer.cpp:1595-1635`,
+`vk_compute_pass.cpp:486-509`, `vk_query_cache.cpp:557-564`, `buffer_cache.h:2187-2192` e `:3105-3110`). As [D] são
+aceitas como escritas, salvo onde está dito.
+
+**`L4-1` refeito (fecha L4-B1, L4-B3, L4-D1..D6, D8):**
+- **Mantém a invariante de 32.7** (L4-B3): `slices`, `reports` e `bank_slots` continuam sendo gastos e recusados como
+  hoje. Draw, clear e reset nunca selam no R, e o tail nunca enche no R. A única mudança é **quando um report gasta
+  pacote**: só se pode cruzar, sem ser idêntico, alguma região do superconjunto (regiões do tail no `Refresh` mais as
+  postadas desde então). Esse selo por cruzamento é o único que já acontece no R hoje, então a fila de descritores
+  de compute do `Checkpoint` não ganha caso novo. Os passos e o "tail cheio" do 32.49 saem.
+- **Prova em jogo** (troca a do alarme): contador novo `samples seals in a posted packet` por causa (`cross`, `full`,
+  `slices`, `reset`), no `Checkpoint` com `RenderPages::playing_packet != 0`, como o `Drain` faz. Esperado: só `cross`
+  pode ser maior que 0; os outros três são 0 por contrato.
+- **`Refresh` dentro do orçamento** (L4-B1, L4-D4): `SamplesPostBudget::RefreshIfCaughtUp(bool caught_up, Pressure&&
+  pressure)` refresca só se `valid` e `caught_up`. Todo `TryReserve*` recebe `caught_up` e a fonte. O rasterizador só
+  repassa `render_thread->CaughtUp()` e `[&]{ return query_cache_runtime.SamplesPressure(); }`. Caso de teste: R em
+  dia, ledger com selo feito por fora (o duplo selo do `PrepareCounter` de L4-D1). Ele falha sem a chamada e com
+  `caught_up` fixo em `false`.
+- **L4-D1 aceito como motivo:** o `L4-1` também fecha o defeito preexistente. Depois do `Refresh`, um `PrepareCounter`
+  do E sela até duas vezes, e o orçamento fica superestimado em 2. O refresh com o R em dia corrige isso.
+- **Regiões (L4-D5, L4-D6):** o `Ledger` ganha `ForEachTailRegion`. O `Pressure()` copia `min(n, 64)` regiões e marca
+  `regions_overflow` se n > 64; com transbordo, todo report gasta 1 pacote (como hoje). Antes de ler, o `Pressure()`
+  chama `ledger.Retire()` (R parado).
+- **Testes (L4-D2, L4-D3):** o diferencial contra o `Ledger` real ganha:
+  - anel inicial com 2 a 6 vagas, sequências longas e tails com 60+ regiões;
+  - a propriedade "depois de cada operação aceita, `InFlight() < MaxPackets`";
+  - uma asserção de aceitação mínima: com folga e sem cruzamento, a sequência inteira passa;
+  - os mutantes de 32.49 que sobram, mais "cruzamento ignorado no superconjunto do `Refresh`".
+- **L4-D8:** fica como está (preexistente, conservador; o `Refresh` por operação o apaga).
+
+**`L4-0` refeito (fecha L4-B2, L4-D7):**
+- `TryPostDraw` zera `draw_thread.last` na entrada e marca um balde novo **`post entry`** logo antes do `Configure`.
+  Com isso o `setup` mede só o setup do `ConfigureSplitImpl`, e o `post entry` leva a espera de vaga, o
+  `CatchUpRender(DescriptorRoom)`, o `CurrentGraphicsPipeline`, o `CaptureHandles` e a trava.
+- **Interferência declarada:** as esperas aparecem também na linha por site (contagem dupla entre `post entry` e
+  `E waited for R`), e `prepare draw` continua sem os draws postados (`:1073`).
+- **Sites (L4-D7):** além de `CatchUpRender`, `BeginPostedPacket` e `LendDraw`, entram a vaga em `TryPostDraw`
+  (`:1595`), `ProgressCap` (`:1396`) e `GuardStreamWrite` (`:1483`, `:1489`), com um **total** ao lado. O `lend`
+  passa a se chamar `parked for lent body` (inclui o corpo que o R executa).
+
+**Ordem (L4-D9):** `L4-0` primeiro (diagnóstico) e `L4-1` em seguida, pelo L4-D1.
+
+**Auditoria 32.52:**
+- **AUD-B1: opção (b).** No acerto de `GeometryBinding`, com `Settings::IsGPUFenceBehaviorAccurate()` e
+  `kept->buffer_id` não nulo, chamar `SynchronizeBufferWrites(slot_buffers[kept->buffer_id])` antes de devolver. O
+  id vale porque o `binding_epoch` da chave não mudou. É exato e mantém o ganho no modo padrão.
+  - **Teste:** `frame-stats-harness`, caso do acerto com o modo `Accurate` que conta a espera.
+  - **Mutante:** tirar a chamada.
+  - **Classe:** localizada.
+- **AUD-D1:** guarda em `RecordListedPageCopies` (pular e contar quando `command_stager.Open()` ou
+  `RenderPages::playing_packet != 0`), mais a frase no doc.
+- **AUD-D2:** comentário no header do `Table`.
+- **AUD-D3:** `complete` passa a `false` quando uma peça da página não tem buffer, e o teste continua.
+- **AUD-D4:** apagar o `Clear()` sem chamador das três tabelas e os comentários que prometem um ciclo de vida que
+  não existe.
+- **AUD-D5:** a frase da interferência no log do `verify` do BC-U1.
+- **AUD-D6:** regra registrada no `tools/README.md`: mudança de padrão roda o `back-stats-harness`.
+- **AUD-D7:** `ASSERT` no lugar do retorno silencioso.
+- Tudo num commit mecânico, separado do AUD-B1.
+
+**Revisão:** o delta de `L4-0`/`L4-1` volta ao revisor (32.50) em rodada única. O AUD-B1 e o lote mecânico das
+`AUD-D` vão já ao codador (classe localizada/mecânica: revisão do diff).
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
