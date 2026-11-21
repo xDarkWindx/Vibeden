@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI delta final `BC2-B2/B3/B5` no revisor (32.74)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI `bloqueado` (`BC2-B2/B3/B5`, 32.75)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -481,3 +481,34 @@ de desenho. Jogo e A/B dependem do Windows.
      - Em `E`, `TryPostDraw` / `TryPostWaitForIdle` / `TryPostClear` / `TryPostQuery` checam `wfi_sync_miss_halt.load(acquire)`: se `true`, recusam postar e caem em `CatchUpRender`; com `R` parado, `E` executa `query_cache.NotifyWFI()` legado (com o snapshot ainda intacto por `sync_missed_pin`), libera `sync_missed_pin` e limpa `wfi_sync_miss_halt`.
    - **Teste obrigatório:** injetar miss com consumidor já enfileirado + tentativa de `Ledger::Retire`/reúso do slot de snapshot: verificar que o slot do snapshot não é reciclado, o consumidor é interrompido explicitamente antes de ler bytes antigos, e a recuperação em `E` conclui a cópia.
 
+### 32.75 Parecer do delta de PD2-WFI (32.74) sobre `1a80278` (revisor, 2026-11-21)
+
+**Veredito** — PD2-WFI bloqueado. [B] abertos — `BC2-B2`, `BC2-B3`, `BC2-B5`. RT-M1 segue aprovado em 32.73.
+
+- **[B] `BC2-B2` segue aberto.** Destacar e reproduzir o prefixo preserva as cópias já codificadas. Ainda há
+  uma janela entre consumir a marca suja e codificar o upload. `SynchronizeBuffer` consome as marcas antes de
+  `UploadMemory` (`buffer_cache.h:3148–3161`, `memory_tracker_base.h:185–189`).
+  `RunMappedUpload` pede staging antes de `RecordCopy` (`upload_reorder_flow.h:220–231`). Se a alocação
+  falha, o prefixo que R recebe não contém essa cópia e o legado pode encontrar a página limpa. Fecha com
+  recuperação também dos efeitos sem comando correspondente, ou interrupção explícita antes da retomada.
+  A injeção deve cair entre consumir a marca e gravar a cópia, incluindo falha no staging.
+- **[B] `BC2-B3` segue aberto.** Marcar o tick da junção cobre o caso em que ela encontra um ref de WFI ativo.
+  Se R gravar N e decrementar o último ref antes de E preparar N+1, `active_wfi_refs == 0` enquanto o tick
+  de N segue pendente na GPU. A condição de `RetainCommandBuffer` em 32.74 ignora B1 nesse caso. A junção
+  grava a leitura de B1 e o retira, deixando a vida útil a cargo da fila por quadro
+  (`buffer_cache.h:2968–2988,3535–3546`). Fecha quando o gancho retém também o handle com tick pendente
+  e publica o último uso real com acesso sincronizado entre E e R. Testar N já gravado, GPU atrasada e N+1
+  apagando B1 com zero refs ativos, além dos casos de 32.74.
+- **[B] `BC2-B5` segue aberto.** A recusa por cobertura incerta e o pin do snapshot cobrem as duas lacunas
+  locais. O halt ainda deixa caminhos de consumo abertos. `DrawIndirect` vai direto a `LendDraw`, cujo
+  `CatchUpRender` espera R e depois empresta o corpo (`vk_rasterizer.cpp:1266–1283,2231–2247`), sem passar
+  pelas quatro entradas que consultam o halt no delta. Em R, repetir só `cont.commands` também pode ler o
+  valor antigo, por exemplo numa cópia de junção (`buffer_cache.h:2968–2988`). Pular o corpo de um draw,
+  clear ou report e retomar após o `NotifyWFI` deixa esse trabalho perdido. Fecha com interrupção terminal
+  explícita antes de qualquer consumidor, ou recuperação ordenada que retenha todo o trabalho dependente,
+  conclua o WFI no ponto original e só então permita progredir. Injetar miss com draw indireto emprestado
+  e com cópia da faixa afetada em pacote já enfileirado.
+
+**Rodou** — leitura de 32.74 e dos caminhos citados. Sonda C++ com `RunMappedUpload` de produção e staging
+simulado, 2 cenários (controle com 1 cópia, falha antes de gravar com 0). **Não rodou** — harnesses, mutantes e
+`msvc-check` por ser revisão de desenho. Jogo e A/B dependem do Windows.
