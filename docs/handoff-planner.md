@@ -3,23 +3,23 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- Analisada e guardada a rodada A/B `824fb44e` vs `970b7807` (`docs/logs/2026-11-21-ab-semana-824fb44/`: 5 partidas, 2 perfis de CPU sem stats, 3 capturas) em **`docs/critical-path-study.md`** (sem teto de tamanho):
-  1. **Por que Base+`pin` (`824fb44e`) deu 22,6–24 FPS vs 21,5–22 FPS em `970b7807`:** `970b7807` rodava com `gpu_written_lists=off` (sem folhagem, 2.866 draws/f, 0 `Finish`/s). `824fb44e` cortou `4,1 ms/f` da trás (`37,5 → 33,4 ms`) e `15,3 ms/f` de espera de dreno da frente (`30,6 → 15,3 ms/f`), pagando os `~3,9 ms/f` do `gpu_written_lists=cut` (+36 draws/f) com +1,1 a +2,0 FPS líquidos.
-  2. **Por que `guest_counter_read=inline` deu 0 FPS:** `CPUCore_0` está fora do caminho crítico (frente espera 0,0 ms/f); eliminar os 5,88M/s `GetCNTPCT` (`7,2 ms/f`) só fez o spin-wait do jogo girar 17% mais rápido (`slow reads` 5,5M → 6,46M/s).
-  3. **Por que o Combo (`render_thread=on`) deu 20–21,3 FPS:** `R` já faz o quadro todo em **17,0 ms** (igual aos 16,7 ms do Fritchii v6.2 a 55 FPS!), mas a divisão adiciona **+10,75 ms/f** de imposto (`CaptureHandles` 1,78, `Fill`/`Pack` 2,24, `ApplyViewUpdate` 1,14, `NoteRenderTargets` 1,23) e `E` para **228 vezes/quadro** esperando `R` (`6,43 ms/f` em `Park`: `query+slot` 3,46, `WFI` 1,48, `mesh` 1,42).
-  4. **Validações fechadas no Windows (`103343`, `103534`, `103726`):** `LW-2` (`gpu_list_reads=verify`: 0 divergências em 1.130/s, mas 47–63% das páginas sofrem fallback por escrita de CPU na mesma página de 4 KiB), `BC-G1`/`BC-S1` (`geometry_bind_memo=verify`: 0 divergências), `PD2-E5-I2` (`memory invalidate` 1.920/s → 9–14/s), `L4-0`/`L4-1` (`samples seals` 0, `samples room` 1.885 → 796/s).
-- Próximo passo: após parecer do revisor sobre `138fc340..648b357c`, fechar o desenho do **Bloco Crítico 1** (`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) conforme `critical-path-study.md` 6.
+- Pareceres `32.58` e `32.59` (`95a660b`) **aprovaram** todos os diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`, 0 `[B]`); seções concluídas `32.52`..`32.54`, `32.57` arquivadas em `history/draw-path-plan-record.md`.
+- Aberto o rascunho de desenho do **Bloco Crítico 1** em **`docs/draw-path-plan.md` 32.60** (4 commits: `BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`), já decidindo todos os `[D]` de 32.58–32.59 (`L4-D14`+`L4-D17` opção (a), `L4-D15`, `L4-D18`, `L4-D19`, `AUD-D8`, `L4-D16`):
+  - **Achado verificado no código/perfil (`PD2-RT-MEMO`):** `NoteRenderTargets` já tinha `rt_key` de 1 entrada, mas sofria `2.403/s` misses (`2,55%` de `E`) ao alternar entre RTs já marcados na mesma geração + `0,62%` de `memcmp` nos 8 slots de `regs.rt` → desenho usa `RenderPages::MarkedRangeCache` por geração (commitado só após `GuardStable`) + `RenderTargetKey` só nos slots ativos.
+  - **`PD2-SYNC-DIRTY`:** `Pack` vazio em O(1) + `ShouldSyncView` (`Maxwell3D::view_epoch`) + `SamplesPostBudget::MarkCaughtUp()` (refresh preguiçoso sempre com regiões, zerando `SamplesPressure` em rajadas de `AccelerateInlineToMemory` e fechando `L4-D17`).
+  - **`PD2-CARRY`:** porte próprio melhorado de `FRITCHII_ONEF_CARRY_OPS` com `CarriedQueue<8>` tipada em `PostedSlot`, `HasUnplayedWork()` protegendo `SamplesPostBudget` e `GuardStreamWrite`, `DrainCarriedOnEngine()` em `CatchUpRender`/`GateOnEngine` e `flush_carried_hook` antes de `GpuSplit::StoreConsumed`.
+- Próximo passo: receber parecer do revisor sobre `32.60`, fechar o desenho e enviar pedido curto ao codador.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 1 a 6: grafo (DAG) do caminho crítico e árvore determinística de Gargalos 1 → 2 → 3 → 4.
-- `draw-path-plan.md` 32.52–32.57 e `inbox/reviewer.md`.
+- `draw-path-plan.md` 32.58–32.60 e `inbox/reviewer.md`.
+- `critical-path-study.md` 4 e 6 (árvore de Gargalos 1 → 4 e Protocolo Anti-Ciclo).
 
 ## 3. Aguardando validação
 `windows-pending.md`: nada novo no Ocarina até o Bloco Crítico 1 entrar; pendentes antigos: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para revisor: **Diffs de 2026-11-21 (`AUD-B1` + `AUD-D1`..`D7` em `32.55` e Lote 4 `L4-0` + `L4-1` em `32.56`)** · `inbox/reviewer.md`.
+- Para revisor: **Desenho em rodada única do Bloco Crítico 1 (`draw-path-plan.md` 32.60)** · `inbox/reviewer.md`.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).

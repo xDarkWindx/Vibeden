@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Rodada `824fb44e` vs `970b7807` analisada e guardada (`critical-path-study.md`):** Lote 3, `LW-2` (a) (`verify` 0/1.130), `BC-G1`/`BC-S1` (`verify` 0) e Lote 4 (`L4-0`/`L4-1`) validados no Windows; `R` já faz 17,0 ms/f (igual ao Fritchii v6.2 a 55 FPS), mas `E` perde `6,43 ms/f` em `Park` (228 paradas/f) + `10,75 ms/f` de imposto de divisão e `LW-2` cai em fallback em 47–63% das páginas por escrita de CPU → fechar desenho do **Bloco Crítico 1 (`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`)** após revisão dos diffs de 21/11 | revisor → planejador | `critical-path-study.md` 1–6; `draw-path-plan.md` 32.52–32.57; `inbox/reviewer.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `a9bcbbd` (`32.47`, `32.52`); na caixa do revisor: diffs de 2026-11-21 (`AUD-B1` + `AUD-D1`..`D7` em `32.55` e **Lote 4** `L4-0` + `L4-1` em `32.56`) | revisor | `draw-path-plan.md` 32.52–32.57; `inbox/reviewer.md` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Desenho do Bloco Crítico 1 aberto em `draw-path-plan.md` 32.60 (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`)** após pareceres `32.58`/`32.59` aprovados; na caixa do revisor para revisão em rodada única | revisor | `draw-path-plan.md` 32.60; `critical-path-study.md` 1–6; `inbox/reviewer.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`); diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) aprovados em duas revisões independentes; `[D]` decididos em `32.60` | planejador | `draw-path-plan.md` 32.58–32.60 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; 47–63% das páginas (`1.572–1.885/s`) caem em fallback para `DownloadMemory` porque escrita da CPU na mesma página de 4 KiB marca a cópia das palavras da GPU como `stale` → entra no **Bloco Crítico 3 (`LW-2b`)** | planejador | `critical-path-study.md` 2, 4 (Gargalo 1); `gpu-produced-data-plan.md` 15.59 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -22,13 +22,13 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-Nenhum desenho em aberto aqui hoje (ver a árvore de Gargalos 1 → 4 em `critical-path-study.md` 4 e 6).
+Nenhum desenho em aberto aqui hoje (desenho do **Bloco Crítico 1** está em `draw-path-plan.md` 32.60).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | **Diffs de 2026-11-21:** `AUD-B1` + `AUD-D1`..`D7` (32.55) e **Lote 4** `L4-0` + `L4-1` (32.56) | `inbox/reviewer.md`; `draw-path-plan.md` 32.52–32.57 |
+| Revisor | **Desenho em rodada única do Bloco Crítico 1** (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) e decisões dos `[D]` de 32.58–32.59 | `inbox/reviewer.md`; `draw-path-plan.md` 32.60 |
 | Usuário (Windows) | Nada de novo no Ocarina até o **Bloco Crítico 1** entrar; pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
