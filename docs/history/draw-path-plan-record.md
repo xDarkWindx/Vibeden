@@ -5566,3 +5566,99 @@ muda estado.
 mudança de código desde); Windows. Nada medido; os números de `824fb44` que cito são os de 32.58 e do
 `critical-path-study.md`.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.61 Parecer do desenho do Bloco Crítico 1 (32.60) sobre `d2f8bc8` (revisor, 2026-11-21; rodada única)
+
+**Veredito:** `BC1-0`, `PD2-SYNC-DIRTY` e `PD2-RT-MEMO` **aprovados**; `PD2-CARRY` **bloqueado** por `BC1-B1`.
+[B] abertos: **`BC1-B1`**. Os três pontos críticos do pedido foram conferidos no código; dois fecham, o terceiro
+(ordenação da drenagem) é o [B].
+
+**[B] `BC1-B1` (`PD2-CARRY`): a drenagem em `CatchUpRender` tem de ser incondicional, não "após o `WaitPlayedSlept`".**
+O item 4 diz "em `CatchUpRender`, após `WaitPlayedSlept(Posted())` (agora `R` está parado)", e aquele `WaitPlayedSlept`
+está **dentro** do `if (!render_thread->CaughtUp())` (`vk_rasterizer.cpp:1317`). Lido assim, uma entrada de catch-up com
+o R **já em dia** — o caso comum logo depois de aceitar uma op carregada — não drena. Duas consequências, as duas
+verificadas no código:
+1. **Ordem de fluxo quebrada (imagem errada).** `LendDraw` (`:1258`) chama `CatchUpRender(LendDraw)` e em seguida roda o
+   corpo no R. Com a fila carregada não vazia e o R em dia, o draw emprestado executa **antes** de um
+   `CounterReport`/`CounterReset` aceito antes dele: o report passa a contar as amostras daquele draw. É o oposto do que
+   o contrato de `PD2-E5-B1` protege, e o mesmo vale para as recusas de `TryPostClear`/`TryPostQuery`/`TryPostReset`, que
+   caem em `CatchUpRender` e rodam no E.
+2. **O orçamento recusa tudo.** Com `caught_up = !HasUnplayedWork()` (item 2), a fila não vazia mantém `caught_up`
+   falso; como `MarkCaughtUp()` deixou `needs_refresh = true` e o `RefreshIfCaughtUp` só limpa com `caught_up`, todo
+   `TryReserve*` cai no ramo "`!valid || needs_refresh` → `false`" até acontecer uma espera de verdade. Draw, clear,
+   report e reset passam todos a empréstimo.
+**Fecha quando:** o desenho disser que a drenagem roda no bloco `if (render_thread_on)` de `CatchUpRender` sempre que
+`!pending_carried.Empty()`, com ou sem espera, **antes** de `MarkCaughtUp()` (o R está parado ali por construção: ou
+estava em dia, ou a espera acabou); e um caso de teste em que um draw emprestado depois de uma op carregada executa a
+op primeiro, com mutante que mova a drenagem para dentro do ramo da espera.
+
+**Pontos críticos do pedido (verificado, `arquivo:linha`)**
+1. **Mutação de `Maxwell3D` fora do `view_epoch` lida por `Fill`: não achei nenhuma.** O que o `Fill`
+   (`vk_rasterizer.cpp:233-250`) lê é `regs.reg_array`, `dirty.tables`, `hle_writing`, `dirty.flags`,
+   `state.shader_stages`, `draw_manager.draw_state`, `engine_state` e o estado de condição. Os escritores: `regs` só
+   pelo funil `ProcessDirtyRegisters` (`maxwell_3d.cpp:515-527`, que já chama `written_words->Note`) e pelas exceções
+   declaradas de `PD2-E3-B1` (`NoteDirectWrite`, `:464`, usado em `vk_rasterizer.cpp:4007`; `ApplyQuietMacroWrite`,
+   `:458`); `state.shader_stages` só por `ProcessCBBind` (`:873`, despachado em `:587-595`); `engine_state` só pelas
+   macros HLE (`macro.cpp:88, 95, 102, 118`), que rodam sob `CallMethod`; `draw_state` só dentro de `draw_manager.cpp`,
+   e os índices inline por `ProcessInlineIndexMultiData`, que o `CallMultiMethod` chama **fora** do funil
+   (`maxwell_3d.cpp:694-699`) — é exatamente por isso que o `CallMultiMethod` precisa estar na lista. `dirty.tables` é
+   escrito em `vk_state_tracker.cpp:243` (montagem do canal), e não importa quando `written_count == 0`, porque só o
+   `Pack` o consome. `dirty.flags` e `need_seed` não dependem do epoch: entram como entrada direta do
+   `ShouldSyncView`, e como `r_only ⊆ Forwarded`, pular nunca deixa bandeira sem mover.
+2. **`Pack` vazio no lugar certo.** O `PackAtDraw` chama `note_open_writer(written)` **antes** do `Pack`
+   (`render_view.h:~196`), então avaliar `written.Count() == 0` dentro do `Pack` já vê os campos que
+   `NoteHleMacroFields` acabou de anotar. Se o atalho estivesse no `PackAtDraw`, uma macro HLE perderia seus campos.
+3. **`HasUnplayedWork()` nos sítios certos, e os que ficam de fora estão corretos.** Varri os nove usos de
+   `CaughtUp()` em `vk_rasterizer.cpp`: `:1317` (catch-up, o [B]), `:1412` (`GateOnEngine`), `:1480` (guarda) e os
+   quatro `TryReserve*` são os que o desenho troca; sobram `:1677` e `:1828`, os dois `capped_ticks.Arm`. Esses dois
+   podem ficar com o `CaughtUp()` cru: o cap fala de selos de tick do E, e uma op carregada não carimba tick nenhum (o
+   `MarkQuery` é marca de página). Mas isso tem de estar escrito: ver `BC1-D2`.
+4. **`FlushCarriedBeforeConsumed` ordena certo.** O `StoreConsumed` roda no laço da trás, ou seja no E
+   (`gpu_split.cpp:723, 727`), então o gancho pode postar; e como ele posta **antes** do `consumed.store(seq_cst)`, a
+   Frente só vê `consumed >= position` (`:338, :366`) com o pacote já postado, e o `WaitForRenderAtDrain` seguinte o
+   espera. Prender o flush ao `front_waiting` **não** funcionaria (a Frente pode marcar depois do teste), então o
+   gancho em todo `StoreConsumed` é a forma certa — com o custo de `BC1-D1`.
+5. **`PD2-RT-MEMO` é exato.** `Marks::MarkRenderTarget` é `fetch_or` e nunca limpa (`render_pages.h:81-86`): "a página
+   que um dia teve um alvo sempre pede o R em dia". Logo o cache só evita **retraduzir**, e a inserção condicionada a
+   `!uncertain && GuardStable` não pode gravar tradução de outra geração. No `RenderTargetKey`, `rt_control` (que
+   carrega o `count`) fica no cabeçalho comparado, então encurtar a comparação aos RTs ativos não cria acerto falso.
+
+**[D]**
+- **`BC1-D1` (`PD2-CARRY`, o gancho devolve parte do ganho):** com `109k ops/s`, a fila raramente está vazia num
+  `StoreConsumed`, e ele é chamado a cada 4096 palavras do anel **e** no fim de cada lote (`gpu_split.cpp:721-727`):
+  cada um vira um pacote `CarriedOnly`. Pedir: no gancho, se `render_thread->CaughtUp()`, drenar no E em vez de postar
+  (ordem preservada, zero pacote), e postar só com o R atrasado; e ler o contador `alone` antes de fechar o bloco — se
+  não for pequeno, o item devolveu o que economizou.
+- **`BC1-D2` (`PD2-CARRY`, "em dia" passa a ter dois sentidos):** o desenho troca quatro sítios e deixa dois
+  (`capped_ticks.Arm`) sem dizer por quê. Escrever a lista completa dos leitores de `CaughtUp()` com a forma de cada um,
+  como o item 2 faz para o orçamento; é o que impede o próximo item de trocar o sítio errado.
+- **`BC1-D3` (`PD2-SYNC-DIRTY`, o `needs_refresh` tem um penhasco):** `AcrPath::FastPostEnd`
+  (`vk_rasterizer.cpp:3572`) e o `PacketKind::FragmentBarrier` (`:3460`) **postam pacote sem tocar o orçamento**. Depois
+  de um catch-up (`MarkCaughtUp`, `needs_refresh = true`), um deles posta, o R fica atrasado, e o próximo `TryReserve*`
+  chega com `caught_up == false` e `needs_refresh` ainda em pé: recusa, com `samples_budget_refused` e um catch-up por
+  operação até o próximo alcance — o custo que o bloco quer cortar. Pedir: `if (needs_refresh && CaughtUp())` refrescar
+  no `BeginPostedPacket`, ou as duas vias refrescarem; e as taxas de `acr_fast_posted` e `posted_fragment_barriers` do
+  log que já existe, antes de o codador começar. Não é [B] porque a recusa é conservadora e se cura no alcance
+  seguinte.
+- **`BC1-D4` (`PD2-SYNC-DIRTY`, o que o epoch realmente carrega):** para `regs` o epoch é redundante — o
+  `written_count == 0` do próprio `ShouldSyncView` já cobre o funil. O epoch só é indispensável onde o `written` não
+  chega: os caminhos especiais do `CallMultiMethod` (índice inline, const buffer) e o `engine_state` das macros HLE.
+  Dizer isso no desenho, senão o próximo leitor apaga os `bump` "redundantes" ou acrescenta outros sem critério.
+- **`BC1-D5` (`PD2-CARRY`, por que 8):** `CarriedQueue<8>` não traz justificativa. Com `109k ops/s` e 8 por pacote são
+  ~13,6k pacotes/s no lugar de 109k; dizer isso e o custo do slot, para o A/B ter alvo.
+- **`BC1-D6` (`PD2-RT-MEMO`, o cache sem medida própria):** `rt_mark_range_hits` só conta acerto. Pedir também o miss
+  por colisão, separado do miss por geração nova: sem isso, 64 entradas com endereçamento direto não se justificam
+  contra 32 ou 128.
+
+**Fora do diff:** nada. **Classes:** confiro as de 32.60 (`BC1-0` mecânica, `PD2-RT-MEMO` localizada, as outras duas
+contrato).
+
+**Rodou:** só leitura — 32.60, `vk_rasterizer.cpp` (`Fill`, `ApplyViewUpdate`, `SyncViewEngine`, `CatchUpRender`,
+`GateOnEngine`, `GuardStreamWrite`, `TryPost*`, ACR), `render_view.h` (`Pack`, `PackAtDraw`, `SamplesPostBudget`),
+`render_pages.h` (`Marks`, `PoolMarks`), `maxwell_3d.cpp/h` (funil, `CallMultiMethod`, `ProcessCBBind`), `macro.cpp`,
+`draw_manager.cpp`, `gpu_split.cpp` (`StoreConsumed`, os drenos), `vk_state_tracker.cpp`. **Não rodou:** harness,
+mutantes, `msvc-check` (não há código); Windows. Nada medido: os números de 32.60 são do perfil de `824fb44e`, que não
+reconferi.
+

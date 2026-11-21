@@ -213,99 +213,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.61 Parecer do desenho do Bloco Crítico 1 (32.60) sobre `d2f8bc8` (revisor, 2026-11-21; rodada única)
-
-**Veredito:** `BC1-0`, `PD2-SYNC-DIRTY` e `PD2-RT-MEMO` **aprovados**; `PD2-CARRY` **bloqueado** por `BC1-B1`.
-[B] abertos: **`BC1-B1`**. Os três pontos críticos do pedido foram conferidos no código; dois fecham, o terceiro
-(ordenação da drenagem) é o [B].
-
-**[B] `BC1-B1` (`PD2-CARRY`): a drenagem em `CatchUpRender` tem de ser incondicional, não "após o `WaitPlayedSlept`".**
-O item 4 diz "em `CatchUpRender`, após `WaitPlayedSlept(Posted())` (agora `R` está parado)", e aquele `WaitPlayedSlept`
-está **dentro** do `if (!render_thread->CaughtUp())` (`vk_rasterizer.cpp:1317`). Lido assim, uma entrada de catch-up com
-o R **já em dia** — o caso comum logo depois de aceitar uma op carregada — não drena. Duas consequências, as duas
-verificadas no código:
-1. **Ordem de fluxo quebrada (imagem errada).** `LendDraw` (`:1258`) chama `CatchUpRender(LendDraw)` e em seguida roda o
-   corpo no R. Com a fila carregada não vazia e o R em dia, o draw emprestado executa **antes** de um
-   `CounterReport`/`CounterReset` aceito antes dele: o report passa a contar as amostras daquele draw. É o oposto do que
-   o contrato de `PD2-E5-B1` protege, e o mesmo vale para as recusas de `TryPostClear`/`TryPostQuery`/`TryPostReset`, que
-   caem em `CatchUpRender` e rodam no E.
-2. **O orçamento recusa tudo.** Com `caught_up = !HasUnplayedWork()` (item 2), a fila não vazia mantém `caught_up`
-   falso; como `MarkCaughtUp()` deixou `needs_refresh = true` e o `RefreshIfCaughtUp` só limpa com `caught_up`, todo
-   `TryReserve*` cai no ramo "`!valid || needs_refresh` → `false`" até acontecer uma espera de verdade. Draw, clear,
-   report e reset passam todos a empréstimo.
-**Fecha quando:** o desenho disser que a drenagem roda no bloco `if (render_thread_on)` de `CatchUpRender` sempre que
-`!pending_carried.Empty()`, com ou sem espera, **antes** de `MarkCaughtUp()` (o R está parado ali por construção: ou
-estava em dia, ou a espera acabou); e um caso de teste em que um draw emprestado depois de uma op carregada executa a
-op primeiro, com mutante que mova a drenagem para dentro do ramo da espera.
-
-**Pontos críticos do pedido (verificado, `arquivo:linha`)**
-1. **Mutação de `Maxwell3D` fora do `view_epoch` lida por `Fill`: não achei nenhuma.** O que o `Fill`
-   (`vk_rasterizer.cpp:233-250`) lê é `regs.reg_array`, `dirty.tables`, `hle_writing`, `dirty.flags`,
-   `state.shader_stages`, `draw_manager.draw_state`, `engine_state` e o estado de condição. Os escritores: `regs` só
-   pelo funil `ProcessDirtyRegisters` (`maxwell_3d.cpp:515-527`, que já chama `written_words->Note`) e pelas exceções
-   declaradas de `PD2-E3-B1` (`NoteDirectWrite`, `:464`, usado em `vk_rasterizer.cpp:4007`; `ApplyQuietMacroWrite`,
-   `:458`); `state.shader_stages` só por `ProcessCBBind` (`:873`, despachado em `:587-595`); `engine_state` só pelas
-   macros HLE (`macro.cpp:88, 95, 102, 118`), que rodam sob `CallMethod`; `draw_state` só dentro de `draw_manager.cpp`,
-   e os índices inline por `ProcessInlineIndexMultiData`, que o `CallMultiMethod` chama **fora** do funil
-   (`maxwell_3d.cpp:694-699`) — é exatamente por isso que o `CallMultiMethod` precisa estar na lista. `dirty.tables` é
-   escrito em `vk_state_tracker.cpp:243` (montagem do canal), e não importa quando `written_count == 0`, porque só o
-   `Pack` o consome. `dirty.flags` e `need_seed` não dependem do epoch: entram como entrada direta do
-   `ShouldSyncView`, e como `r_only ⊆ Forwarded`, pular nunca deixa bandeira sem mover.
-2. **`Pack` vazio no lugar certo.** O `PackAtDraw` chama `note_open_writer(written)` **antes** do `Pack`
-   (`render_view.h:~196`), então avaliar `written.Count() == 0` dentro do `Pack` já vê os campos que
-   `NoteHleMacroFields` acabou de anotar. Se o atalho estivesse no `PackAtDraw`, uma macro HLE perderia seus campos.
-3. **`HasUnplayedWork()` nos sítios certos, e os que ficam de fora estão corretos.** Varri os nove usos de
-   `CaughtUp()` em `vk_rasterizer.cpp`: `:1317` (catch-up, o [B]), `:1412` (`GateOnEngine`), `:1480` (guarda) e os
-   quatro `TryReserve*` são os que o desenho troca; sobram `:1677` e `:1828`, os dois `capped_ticks.Arm`. Esses dois
-   podem ficar com o `CaughtUp()` cru: o cap fala de selos de tick do E, e uma op carregada não carimba tick nenhum (o
-   `MarkQuery` é marca de página). Mas isso tem de estar escrito: ver `BC1-D2`.
-4. **`FlushCarriedBeforeConsumed` ordena certo.** O `StoreConsumed` roda no laço da trás, ou seja no E
-   (`gpu_split.cpp:723, 727`), então o gancho pode postar; e como ele posta **antes** do `consumed.store(seq_cst)`, a
-   Frente só vê `consumed >= position` (`:338, :366`) com o pacote já postado, e o `WaitForRenderAtDrain` seguinte o
-   espera. Prender o flush ao `front_waiting` **não** funcionaria (a Frente pode marcar depois do teste), então o
-   gancho em todo `StoreConsumed` é a forma certa — com o custo de `BC1-D1`.
-5. **`PD2-RT-MEMO` é exato.** `Marks::MarkRenderTarget` é `fetch_or` e nunca limpa (`render_pages.h:81-86`): "a página
-   que um dia teve um alvo sempre pede o R em dia". Logo o cache só evita **retraduzir**, e a inserção condicionada a
-   `!uncertain && GuardStable` não pode gravar tradução de outra geração. No `RenderTargetKey`, `rt_control` (que
-   carrega o `count`) fica no cabeçalho comparado, então encurtar a comparação aos RTs ativos não cria acerto falso.
-
-**[D]**
-- **`BC1-D1` (`PD2-CARRY`, o gancho devolve parte do ganho):** com `109k ops/s`, a fila raramente está vazia num
-  `StoreConsumed`, e ele é chamado a cada 4096 palavras do anel **e** no fim de cada lote (`gpu_split.cpp:721-727`):
-  cada um vira um pacote `CarriedOnly`. Pedir: no gancho, se `render_thread->CaughtUp()`, drenar no E em vez de postar
-  (ordem preservada, zero pacote), e postar só com o R atrasado; e ler o contador `alone` antes de fechar o bloco — se
-  não for pequeno, o item devolveu o que economizou.
-- **`BC1-D2` (`PD2-CARRY`, "em dia" passa a ter dois sentidos):** o desenho troca quatro sítios e deixa dois
-  (`capped_ticks.Arm`) sem dizer por quê. Escrever a lista completa dos leitores de `CaughtUp()` com a forma de cada um,
-  como o item 2 faz para o orçamento; é o que impede o próximo item de trocar o sítio errado.
-- **`BC1-D3` (`PD2-SYNC-DIRTY`, o `needs_refresh` tem um penhasco):** `AcrPath::FastPostEnd`
-  (`vk_rasterizer.cpp:3572`) e o `PacketKind::FragmentBarrier` (`:3460`) **postam pacote sem tocar o orçamento**. Depois
-  de um catch-up (`MarkCaughtUp`, `needs_refresh = true`), um deles posta, o R fica atrasado, e o próximo `TryReserve*`
-  chega com `caught_up == false` e `needs_refresh` ainda em pé: recusa, com `samples_budget_refused` e um catch-up por
-  operação até o próximo alcance — o custo que o bloco quer cortar. Pedir: `if (needs_refresh && CaughtUp())` refrescar
-  no `BeginPostedPacket`, ou as duas vias refrescarem; e as taxas de `acr_fast_posted` e `posted_fragment_barriers` do
-  log que já existe, antes de o codador começar. Não é [B] porque a recusa é conservadora e se cura no alcance
-  seguinte.
-- **`BC1-D4` (`PD2-SYNC-DIRTY`, o que o epoch realmente carrega):** para `regs` o epoch é redundante — o
-  `written_count == 0` do próprio `ShouldSyncView` já cobre o funil. O epoch só é indispensável onde o `written` não
-  chega: os caminhos especiais do `CallMultiMethod` (índice inline, const buffer) e o `engine_state` das macros HLE.
-  Dizer isso no desenho, senão o próximo leitor apaga os `bump` "redundantes" ou acrescenta outros sem critério.
-- **`BC1-D5` (`PD2-CARRY`, por que 8):** `CarriedQueue<8>` não traz justificativa. Com `109k ops/s` e 8 por pacote são
-  ~13,6k pacotes/s no lugar de 109k; dizer isso e o custo do slot, para o A/B ter alvo.
-- **`BC1-D6` (`PD2-RT-MEMO`, o cache sem medida própria):** `rt_mark_range_hits` só conta acerto. Pedir também o miss
-  por colisão, separado do miss por geração nova: sem isso, 64 entradas com endereçamento direto não se justificam
-  contra 32 ou 128.
-
-**Fora do diff:** nada. **Classes:** confiro as de 32.60 (`BC1-0` mecânica, `PD2-RT-MEMO` localizada, as outras duas
-contrato).
-
-**Rodou:** só leitura — 32.60, `vk_rasterizer.cpp` (`Fill`, `ApplyViewUpdate`, `SyncViewEngine`, `CatchUpRender`,
-`GateOnEngine`, `GuardStreamWrite`, `TryPost*`, ACR), `render_view.h` (`Pack`, `PackAtDraw`, `SamplesPostBudget`),
-`render_pages.h` (`Marks`, `PoolMarks`), `maxwell_3d.cpp/h` (funil, `CallMultiMethod`, `ProcessCBBind`), `macro.cpp`,
-`draw_manager.cpp`, `gpu_split.cpp` (`StoreConsumed`, os drenos), `vk_state_tracker.cpp`. **Não rodou:** harness,
-mutantes, `msvc-check` (não há código); Windows. Nada medido: os números de 32.60 são do perfil de `824fb44e`, que não
-reconferi.
-
 ### 32.63 Parecer do delta de `BC1-B1` (32.62) sobre `bb3a10c` (revisor, 2026-11-21; rodada única)
 
 **Veredito:** **`BC1-B1` fechado.** Mas o próprio mecanismo que o fecha abre um [B] novo no mesmo item, achado nesta
@@ -473,6 +380,77 @@ A pedido do usuário, auditei no código real e contra `docs/critical-path-study
   - `BC1-B1`: op carregada aceita com `R` em dia + catch-up/empréstimo sem espera → op drena antes do corpo emprestado e próximo `TryReserve*` aceita (mutante que move a drenagem para dentro de `if (!was_caught_up)` falha).
   - `BC1-B2` + `BC1-TRAP-2`: lote de ≥2 ops carregadas cuja execução reentra em `CatchUpRender` / `Drain` (simulando `CounterReportAt → SyncOperation → CatchUpRender(SignalFence)`): cada op executa **exatamente uma vez**, o `CatchUpRender` reentrante retorna no topo sem rodar `SyncViewEngine` nem reentrar na fila, `carried_drain_reentries` conta cada reentrada, e os dois mutantes ("limpa a fila só no fim" e "sem a guarda `draining_carried`") falham.
   - Teste diferencial estendido do `Ledger` (40 seeds × 3.000 ops) exercitando `CarriedQueue` + `DrainCarriedOnEngine` + `CarriedOnly` + `BC1-TRAP-3` + `BC1-TRAP-4`.
+### 32.66 Parecer do fechamento corrigido do Bloco Crítico 1 (32.65) sobre `6bfa777` (revisor, 2026-11-21; rodada única)
+
+**Veredito:** `BC1-B2` **fechado**; `BC1-TRAP-1`, `-2` e `-5` conferem. **Liberados ao codador: commits 0 (`BC1-0`) e 2
+(`PD2-RT-MEMO`)**, sem mudança desde 32.63. **Commits 1 (`PD2-SYNC-DIRTY`) e 3 (`PD2-CARRY`) bloqueados** por um [B]
+que nasce de `BC1-TRAP-3` com `BC1-TRAP-4`. [B] abertos: **`BC1-B3`**.
+
+**[B] `BC1-B3`: com o TRAP-3, a solidez do orçamento passa a depender de alguém levantar `needs_refresh`, e três
+mutações do ledger não levantam.** Até aqui (`L4-1`, no `dev`), o `RefreshIfCaughtUp` reancorava o `room` em toda
+operação com o R em dia; era isso que corrigia o defeito preexistente `L4-D1` (selos fora do orçamento deixam
+`packets` superestimado), e 32.53 aceitou o `L4-1` por esse motivo. O TRAP-3 troca a reancoragem por "só quando
+`needs_refresh`, ou quando a reserva pareceria falhar/gastar pacote" — e o segundo gatilho só dispara quando o `room`
+está **baixo**, nunca quando está alto demais. A frase "`room` segue limite inferior matemático estrito do `Ledger`"
+vale só se toda mutação do ledger que consome espaço for cobrada pelo orçamento **ou** seguida de `needs_refresh` antes
+da próxima reserva. O desenho não enumera essas mutações, e achei três que escapam (verificado):
+1. **A Frente sela no ledger do E.** `DmaPusher` faz `split.Drain(DrainSignalSync)` e `rasterizer->SignalFence(...)`
+   (`dma_pusher.cpp:372-373`). O `CatchUpRender(SignalFence)` da Frente cai no ramo `!OnLender()` (espera o R e
+   **retorna**, `vk_rasterizer.cpp:1295-1302`) e nunca chega ao `MarkCaughtUp`; o `fence_manager.SignalFence` faz
+   `CommitAsyncFlushes` → `NotifyWFI` → `Presync`, que sela o tail com report — um pacote que o orçamento do E não
+   viu. Quando o E volta, a primeira entrada pode ser um `TryPostDraw` direto, com `needs_refresh` já consumido.
+2. **Drenagens de `GateOnEngine` e de `GuardStreamWrite`** (2.4, tabela dos leitores) executam `CounterReportAt`/
+   `CounterReset` no E sem `MarkCaughtUp` depois; só a de `CatchUpRender` e a do `FlushCarriedOnBack` têm.
+3. **Cercas aninhadas numa drenagem**: com o TRAP-2, o `CatchUpRender` reentrante retorna no topo, então um
+   `Drain → SignalFence → Presync` dentro da drenagem também não levanta nada; só fica coberto se a drenagem externa
+   veio de `CatchUpRender` ou do `FlushCarriedOnBack`.
+**Consequência:** `room.packets` superestimado em um por selo não visto; um report ou draw postado pode achar o anel
+cheio no R e **drenar dentro de um pacote postado** — o alarme `samples drains in a posted packet` e o risco de
+`PD2-E5-B2` (cerca no buffer cache com o E rodando). O TRAP-4 agrava: restaurar `room.slices = MaxSlices` quando
+`!room.tail_has_report` é uma previsão **exata** que sobe o limite (o oposto do "só limites que crescem" de 32.49), e um
+`room.tail_has_report` velho faz o R chegar a `Slices() == MaxSlices` e selar por `slices`.
+**Fecha com uma destas, dita no desenho:**
+- **(a) recomendada, estrutural:** o `SamplesStreamer` conta as mutações do ledger feitas **fora de um pacote postado**
+  (`RenderPages::playing_packet == 0`, que já é `thread_local`): `Begin`, `AddZeroing`, `AddReport`, `Seal` e `Reset`
+  em `PrepareCounter`/`WriteCounter`/`ResetCounter`/`Presync`. As de pacote postado já estão cobradas e não contam, então
+  o ganho do TRAP-3 fica. O `SamplesPressure` leva o valor; o orçamento reancora quando `caught_up` e o contador lido
+  (um `u64` atômico relaxado, sem `Retire` nem regiões) difere do da última reancoragem. Cobre a Frente, as três
+  drenagens, as cercas aninhadas, os corpos emprestados e o que vier depois, sem lista para manter.
+- **(b)** enumerar no desenho todo sítio que muda o ledger fora do orçamento e pôr `MarkCaughtUp` nos três acima, com
+  um teste por sítio.
+Em qualquer das duas: o diferencial de 40 seeds passa a **injetar mutações estrangeiras** entre as operações (selo de
+`Presync`, `AddReport` no E, `Reset` emprestado) e mantém `drains == 0` e `InFlight() < MaxPackets`; mutante que tire a
+reancoragem por contador (ou um dos `MarkCaughtUp`) tem de falhar.
+
+**Conferido e fechado (verificado)**
+- **`BC1-B2` + TRAP-2:** `Drain` retira tudo para uma cópia local **antes** da primeira op, com guarda restaurada no
+  destrutor, e o `CatchUpRender` reentrante sai no topo. As duas cadeias de 32.63 (`SyncOperation` e `Drain →
+  SignalFence`) ficam sem dupla execução. Durante a drenagem o R está parado por construção (todo iniciador drena
+  depois de uma espera ou com `CaughtUp()`), então pular o corpo do `CatchUpRender` reentrante não deixa o E tocar nada
+  do R; o `SyncViewEngine` pulado é seguro porque as duas ops não leem `view_engine` (32.61, item 2 do pedido).
+- **TRAP-1 corrige o que eu havia aceitado errado.** Em 32.61 aprovei o gancho em todo `StoreConsumed` como a forma
+  certa; a conta de 38.907 lotes/s mostra que ele devolveria o ganho. A troca se sustenta: o `has_pending_carried` é
+  gravado com `release` **antes** do `consumed.store(seq_cst)` do lote que o aceitou, e a Frente o lê com `acquire` em
+  `WaitForRenderAtDrain` **depois** de ver `consumed >= target`, então não há janela em que a Frente passe com op na
+  fila. O E sempre drena ao esvaziar o anel, antes de dormir, então a espera da Frente termina no máximo no próximo
+  `StoreConsumed` (4.096 palavras) ou no fim do lote. **Retirada:** a frase de 32.61 (registro) "o gancho em todo
+  `StoreConsumed` é a forma certa" caiu pela taxa.
+- **TRAP-5:** o funil já alimenta `written_words`, então o `++view_epoch` em `ProcessDirtyRegisters` era redundante.
+
+**[D]**
+- **`BC1-D7` (`PD2-CARRY`, a rede de segurança da Frente não vê a fila):** o ramo `!OnLender()` do `CatchUpRender`
+  (`:1298`) — a guarda para uma entrada da Frente sem dreno — só faz `WaitForAllPosted()`. Acrescentar o mesmo teste
+  de `has_pending_carried` do `WaitForRenderAtDrain`, ou ao menos contá-lo; hoje uma entrada assim passaria com
+  report carregado não registrado.
+- **`BC1-D8` (`PD2-SYNC-DIRTY`, o TRAP-4 muda o princípio do orçamento):** dizer no desenho que `slices` deixa de ser
+  limite que só cresce e por que a previsão de `Discard`/`AlreadyZero` é exata (o `room.tail_has_report` é superconjunto
+  do real enquanto o `BC1-B3` valer). O `last_is_zeroing` do `room` cai a `false` num report, e o real não
+  (`Ledger::AddReport` não o toca): isso é conservador, e convém o teste afirmá-lo.
+
+**Rodou:** só leitura — 32.65, `critical-path-study.md` 7, `dma_pusher.cpp` (fim de lista, `signal_sync`),
+`vk_rasterizer.cpp` (`CatchUpRender`, `SignalFence`, `SyncOperation`), `gpu_split.cpp` (`StoreConsumed`, drenos),
+`sample_segments.h` (`ResetTail`, `AddReport`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
+Windows. Nada medido; as taxas citadas são as de 32.65.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

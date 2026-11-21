@@ -3,7 +3,7 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
-- **Delta de `BC1-B1` conferido (32.63): fechado.** Commits 0, 1 e 2 do Bloco Crítico 1 **liberados ao codador**; o commit 3 (`PD2-CARRY`) espera um delta de uma linha pelo **[B] `BC1-B2`**: a drenagem da fila carregada é reentrante (o `CounterReportAt` chama `SyncOperation` → `CatchUpRender`, e o `Drain` chama `SignalFence` → `CatchUpRender`), então precisa de `pop` antes de executar e de guarda de aninhamento contada. Vale também para o gancho do `StoreConsumed` (`BC1-D1`).
+- **Bloco Crítico 1, fechamento corrigido (32.66):** commits 0 e 2 liberados; 1 e 3 **bloqueados** por `BC1-B3` — o TRAP-3 tira a reancoragem por operação que corrigia o `L4-D1`, e a Frente (`dma_pusher.cpp:372`), as drenagens de `GateOnEngine`/`GuardStreamWrite` e as cercas aninhadas selam sem `needs_refresh`. Recomendei contador de mutações fora de pacote postado no `SamplesStreamer`. `BC1-B2` fechado.
 - **2ª revisão independente dos diffs de hoje (32.59):** concordo com o `aprovado` de 32.58. 3 [D] novos, e o que mais vale: `L4-D17` — a alternativa que `L4-D14` sugere (preservar o superconjunto quando a contagem de reports não subiu) **não é segura**; o seguro é carregar as regiões em todo `Refresh`, que custa ~0,02 ms/quadro. Sem isso, a medida não distingue "não ajuda" de "quase nunca armado".
 - Em curso: nenhum.
 - Próximo passo: planejador lê o parecer `32.58`, limpa `inbox/reviewer.md` e fecha o desenho do Bloco Crítico 1 (`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) · quem: planejador · pronto quando: novo desenho ou diff na caixa do revisor.
