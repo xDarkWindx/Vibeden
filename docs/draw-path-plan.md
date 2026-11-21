@@ -25,7 +25,7 @@ As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenh
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: auditoria contra o estudo de caminho crítico e fechamento corrigido (`BC1-B2` + `BC1-TRAP-1..5`) em `32.65` (no revisor)** | 24, 29, 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: `BC1-0` e `PD2-RT-MEMO` liberados (32.66); `BC1-B2` e `TRAP-1/2/5` fechados; delta de `BC1-B3` (opção (a) estrutural) + `BC1-D7/D8` em `32.67` (no revisor)** | 24, 29, 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -212,53 +212,6 @@ código compilado, leituras de volta em fila própria, build por perfil no MSVC.
 - **Medidas e validação:** Windows Zelda sacada com `render_thread=on` (`EDEN_BACK_THREAD_STATS=1`): conferir que `CatchUpSite` cai drasticamente, todos os alarmes ficam em 0 (`owner_third`, `e_wait_holding_lock`, `waits_without_cap`, `two_threads`) e medir FPS contra `render_thread=off` no mesmo build.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
-
-### 32.63 Parecer do delta de `BC1-B1` (32.62) sobre `bb3a10c` (revisor, 2026-11-21; rodada única)
-
-**Veredito:** **`BC1-B1` fechado.** Mas o próprio mecanismo que o fecha abre um [B] novo no mesmo item, achado nesta
-leitura: **`BC1-B2`** (tardio, mesmo ciclo de delta). **Liberados ao codador agora: commits 0, 1 e 2** (`BC1-0`,
-`PD2-SYNC-DIRTY`, `PD2-RT-MEMO`), aprovados em 32.61 e inalterados no fechamento, com os `[D]` incorporados.
-**Commit 3 (`PD2-CARRY`) espera um delta de uma linha.** [B] abertos: `BC1-B2`.
-
-**`BC1-B1`: fechado.** As duas coisas que pedi estão lá, nos dois lugares (seção 1 e 2.4): a drenagem roda
-incondicionalmente dentro do `if (render_thread_on)`, fora do `if (!CaughtUp())`, antes do `MarkCaughtUp()` e do
-`capped_ticks.Advance(...)`; e o teste cobre as duas consequências que motivaram o [B] — a op executa antes do corpo
-emprestado e o `TryReserve*` seguinte aceita —, com o mutante que move a drenagem para dentro do ramo da espera. A
-ordem escolhida (drenar **antes** do `MarkCaughtUp`) é a certa, e não só aceitável: a drenagem mexe no ledger, então o
-`needs_refresh` tem de ser levantado depois dela. O `GateOnEngine` recebeu a mesma forma incondicional, que eu não
-havia pedido e é coerente.
-
-**[B] `BC1-B2` (tardio): `DrainCarriedOnEngine()` é reentrante, e como está executaria a mesma op duas vezes.**
-Tornar a drenagem incondicional em `CatchUpRender` fecha o `BC1-B1` e, ao mesmo tempo, põe a drenagem no caminho de
-volta de toda op carregada. A cadeia, verificada no código:
-- `DrainCarriedOnEngine()` → `CounterReportAt` → `impl->rasterizer.SyncOperation(...)` (`query_cache.h:385`) →
-  `RasterizerVulkan::SyncOperation` (`vk_rasterizer.cpp:3419-3420`) → `CatchUpRender(SignalFence)` → **drenagem de
-  novo**. Em `CatchUpRender` nada barra a reentrada: no E, `OnLender()` é verdadeiro e `CaughtUp()` também (estamos num
-  alcance), então o fluxo cai direto no `if (render_thread_on)`.
-- O mesmo por outro caminho quando o anel está cheio: `PrepareReport`/`ResetTail` → `Drain()` →
-  `rasterizer->SignalFence([]{})` (`vk_query_cache.cpp:600`) → `RasterizerVulkan::SignalFence` (`:3404`) →
-  `CatchUpRender(SignalFence)`.
-Não é canto raro: **todo** `CounterReport` carregado passa pelo `SyncOperation` no fim do `CounterReportAt`, e o
-`CounterReset` passa quando drena. Se a op ainda estiver na fila quando a reentrada acontece, ela executa outra vez —
-dois `query id` para um report do jogo, um report a mais no tail (`AddReport`), e o valor que o jogo lê sai errado; no
-limite, recursão sem fundo. O desenho não diz nada sobre isso: "`PlayCarried`/`DrainCarriedOnEngine` executa em FIFO"
-não fixa se a op sai da fila antes ou depois de executar.
-**Fecha quando o desenho disser as duas coisas:** (1) a drenagem **retira a op da fila antes de executá-la**
-(`pop`-então-executa, não iterar e limpar no fim); e (2) uma drenagem aninhada é no-op explícito — uma guarda
-(`bool draining_carried`, do E) que faz a chamada interna sair sem executar nada, contada sob `BackStats` (nunca em
-silêncio, `AGENTS.md` 5.1). Com as duas, a reentrada encontra a fila sem a op em curso e sai. **Teste + mutante:** uma
-op carregada cuja execução reentra em `CatchUpRender` (basta o `SyncOperation` do caminho real, ou um `rasterizer`
-substituto no harness que chame a drenagem de volta) executa **exatamente uma vez**; mutantes "limpa a fila só no fim"
-e "sem a guarda de aninhamento" têm de falhar. Grau: verificado no código (as duas cadeias), sem caso em jogo porque
-o código não existe ainda.
-
-**Fora do delta:** nada. Não reconferi o resto de 32.62 — seções 1 (os seis `[D]`) e 2.1 a 2.3 foram aprovadas em
-32.61 e o fechamento as transcreve; a `BC1-D1` manda a mesma drenagem para o gancho do `StoreConsumed`, então a guarda
-do `BC1-B2` vale lá também.
-
-**Rodou:** só leitura — 32.62, `query_cache.h` (`CounterReportAt`), `vk_query_cache.cpp` (`Drain`), `vk_rasterizer.cpp`
-(`CatchUpRender`, `SyncOperation`, `SignalFence`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
-Windows. Nada medido.
 
 ### 32.65 Revisão crítica do Bloco Crítico 1 contra o estudo de caminho crítico e fechamento corrigido (`BC1-B2` + `BC1-TRAP-1..5`) (planejador, 2026-11-21; sobre `fb404cc`, substitui `32.62` e `32.64` no registro)
 
@@ -451,6 +404,17 @@ reancoragem por contador (ou um dos `MarkCaughtUp`) tem de falhar.
 `vk_rasterizer.cpp` (`CatchUpRender`, `SignalFence`, `SyncOperation`), `gpu_split.cpp` (`StoreConsumed`, drenos),
 `sample_segments.h` (`ResetTail`, `AddReport`). **Não rodou:** harness, mutantes, `msvc-check` (não há código);
 Windows. Nada medido; as taxas citadas são as de 32.65.
+
+### 32.67 Delta de `BC1-B3` (opção (a) estrutural) e decisão de `BC1-D7`/`BC1-D8` sobre `32.66` (planejador, 2026-11-21; sobre `8ddbf2d`)
+
+1. **[B] `BC1-B3` aceito e fechado pela opção (a) estrutural (`PD2-SYNC-DIRTY` e `PD2-CARRY`):**
+   - Em `SamplesStreamer` (`src/video_core/renderer_vulkan/vk_query_cache.cpp`): contador `std::atomic<std::uint64_t> unbudgeted_ledger_mutations{0};` e helper `NoteUnbudgetedMutation()` que executa `if (VideoCommon::RenderPages::playing_packet == 0) { unbudgeted_ledger_mutations.fetch_add(1, std::memory_order_relaxed); }`.
+   - Chamado em **todas** as mutações do `ledger` em `SamplesStreamer` (verificado em `vk_query_cache.cpp`): `ledger.Begin(...)` (`:289`), `ResetTail` quando `ResetOutcome::Zeroed` (`:324`, que chama `ledger.AddZeroing()`) e `ledger.Reset()` (`:335`), `ledger.AddReport(...)` (`:367`) e `ledger.Seal()` em `CheckpointFor` (`:492`, cobrindo `PrepareCounter`, `WriteCounter`, `ResetCounter`, `Presync` e selo de banco). Em pacote postado (`playing_packet != 0`), é no-op em 1 ramo (o ganho do `BC1-TRAP-3` fica intacto).
+   - `SamplesStreamer` e `QueryCacheRuntime` expõem `UnbudgetedLedgerMutations()` (1 `load(relaxed)`, sem `Retire` nem regiões); `SamplesPressure` carrega `std::uint64_t unbudgeted_mutations{};` preenchido em `Pressure(...)`.
+   - Em `SamplesPostBudget` (`render_view.h`): `RefreshIfNeeded(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure)` reancora (`Refresh(pressure(true))`) quando `valid && (needs_refresh || unbudgeted_mutations != room.unbudgeted_mutations)` e `caught_up == true` (e se `!caught_up` com `unbudgeted_mutations != room.unbudgeted_mutations`, levanta `needs_refresh = true` para recusar conservadoramente até o próximo `caught_up`). Isso cobre automaticamente a Frente (`DmaPusher → SignalFence → Presync`), as drenagens de `GateOnEngine`/`GuardStreamWrite`, cercas aninhadas em `DrainCarriedOnEngine()`, corpos emprestados e qualquer mutação futura fora de pacote postado, sem lista manual de `MarkCaughtUp`.
+   - **Teste diferencial + mutante obrigatórios (`src/tests/video_core/render_view.cpp`):** estender o diferencial de 40 seeds × 3.000 ops para **injetar mutações estrangeiras** no `Ledger` (selo de `Presync`, `AddReport` no `E`, `Reset` emprestado, `Begin` emprestado) entre as operações postadas, verificando `drains == 0` e `InFlight() < MaxPackets`; o mutante que remove a checagem `unbudgeted_mutations != room.unbudgeted_mutations` tem de falhar.
+2. **[D] `BC1-D7` (`PD2-CARRY`):** **aceito.** No ramo `!OnLender()` de `CatchUpRender` (`vk_rasterizer.cpp:1308`), além de `WaitForAllPosted()`, executar a mesma guarda/espera de `has_pending_carried` de `WaitForRenderAtDrain` (com contagem em `front_catch_ups`), para que nenhuma entrada da Frente sem dreno passe com report carregado pendente.
+3. **[D] `BC1-D8` (`PD2-SYNC-DIRTY`):** **aceito.** Documentado no contrato: com `BC1-TRAP-4`, `room.slices` deixa de ser estritamente decrescente; a previsão de `Discard`/`AlreadyZero` é exata porque `room.tail_has_report` é superconjunto estrito do real enquanto a reancoragem por `unbudgeted_mutations` (`BC1-B3`) valer; e zerar `room.last_is_zeroing = false` em `TryReserveQuery` é conservador (pois `Ledger::AddReport` não altera `last_is_zeroing`), afirmado em caso de teste em `render_view.cpp`.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 
