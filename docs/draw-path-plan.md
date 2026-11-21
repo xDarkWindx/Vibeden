@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: desenho `aprovado` (32.65, 32.67, 32.68), código `entregue` (32.69, `666d4d1..cd3d735`), sem revisão do diff, Windows pendente; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `bloqueado` (`BC1-B4/B5`, 32.83), Windows pendente; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -578,3 +578,51 @@ Para o codador, 32.81 prevalece nas bordas que altera.
 modelada, controle e delta. Controle 3/4 WFIs aceitos, três débitos e um selo. Delta 4/4, um débito e um
 selo. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão de desenho. Jogo e A/B no Windows
 pendem da implementação.
+
+### 32.83 Parecer do diff do Bloco Crítico 1 (32.69) sobre `666d4d1..cd3d735` (revisor, 2026-11-21)
+
+**Veredito** — lote bloqueado. [B] abertos — `BC1-B4` e `BC1-B5`. BC1-0 e PD2-SYNC-DIRTY conferidos no
+escopo deste diff. As duas correções abaixo são de PD2-RT-MEMO e PD2-CARRY.
+
+- **[B] `BC1-B4` (PD2-RT-MEMO)** — a identidade do memo é o endereço do `MemoryManager`. O cache vive no
+  rasterizador, `Prepare` só limpa quando muda a geração, e `BindChannel` limpa apenas `rt_marked_memory`
+  (`render_pages.h:156–224`, `vk_rasterizer.cpp:578–600,613–618,5226–5229`). A geração começa em 1 em cada
+  espaço (`map_generation.h`), e `MemoryManager` já tem um identificador de instância (`memory_manager.cpp:38–45`).
+  Após reciclar o endereço da instância, o primeiro draw no espaço novo pode pular a tradução do mesmo
+  endereço GPU e deixar de marcar páginas físicas diferentes. Com `macro_query_reads=stale`, essa marca
+  participa da decisão de ler um report sem alcançar R (`vk_rasterizer.cpp:3143–3159`). A sonda reproduziu
+  o hit com o cache real, duas instâncias lógicas no mesmo armazenamento e a mesma geração. Fecha quando
+  a troca de instância impedir esse hit. Testar reutilização do endereço do objeto com nova identidade,
+  mesma geração e tradução distinta, e preservar hit entre draws do mesmo espaço.
+- **[B] `BC1-B5` (PD2-CARRY)** — uma exceção no primeiro carry aborta o restante do trailer e o corpo do
+  pacote (`vk_rasterizer.cpp:2080–2085,2157–2163,2298–2306`). `Channel::Loop` guarda a exceção, avança
+  `played` e toca o próximo pacote. `WaitRenderAtFrontDrain` só espera `WaitForAllPosted`, que não observa
+  a falha (`render_thread.h:304–321,525–550`, `vk_rasterizer.cpp:2104–2135`). No caminho de E, uma falha
+  também pode deixar parte da fila local sem executar e o sinal de pendência descer no desenrolamento
+  (`render_view.h:1006–1028`, `vk_rasterizer.cpp:2058–2077`). São novos pontos de perda de trabalho já
+  aceito na mesma unidade, mesmo com a exceção do canal tratada em um empréstimo futuro. Fecha com
+  protocolo que preserve a ordem de todo trabalho aceito ou interrompa explicitamente os consumidores
+  dependentes em E, R e na Frente. Injetar falha no primeiro de dois carries em R, com draw no mesmo
+  pacote, pacote seguinte enfileirado e dreno da Frente. Cobrir também a falha durante o dreno em E.
+- **[D] `BC1-D11` (estudo 7.1)** — `front_waiting` também sinaliza `WaitForSpace`, que só precisa de
+  vaga no anel da Frente. `StoreConsumed` pode esperar slot em R ao postar `CarriedOnly` antes de avisar
+  a Frente que já há vaga em E (`gpu_split.cpp:248–305`, `vk_rasterizer.cpp:1930–1951,2035–2055`).
+  Separar espera por espaço do pedido de drenar carry. Medir pacotes avulsos por motivo (fila cheia,
+  ociosidade ou dreno), além de ops avulsas: `carried_alone` soma `slot.carried.Size()`, e a meta <500/s
+  do estudo é de pacotes. Conferir `StoreConsumed` sem dreno sob pressão do anel e o dreno já em dia.
+- **[D] `BC1-D12` (estudo 7.3–7.5)** — confirmar custo com stats desligadas. `CarryOp` publica
+  `has_pending_carried=true` a cada aceite, inclusive dentro de um trailer já pendente
+  (`vk_rasterizer.cpp:1997–2019`). `CallMultiMethod` incrementa o epoch na entrada e volta a incrementá-lo
+  em cada `CallMethod` do ramo genérico (`maxwell_3d.cpp:641–707`). Preservar publicação por transição
+  e conferir as entradas que se delegam ao mesmo funil. O contador de mutações cobre os cinco sítios
+  do ledger e `Pressure(true)` fica sob demanda. Medir releituras por motivo, recusas de samples e
+  `sync_view_skipped`, porque uma queda de `Park` sozinha não comprova queda do custo de E.
+- **A/B do Bloco 1.** Comparar Combo antes e depois do lote na mesma cena e política, pelo método de
+  `measurement.md`. Conferir queda de trabalho de E mais `Park`, com `query`, `packet slot`, `draw slot`,
+  taxa de pacotes e drenos/espera por espaço da Frente discriminados. Usar as metas do estudo 4, 6 e 7
+  como referências, com imagem, cauda e zero alarmes de correção. WFI e Mesh são alvos do Bloco 2.
+  Publicar o custo medido antes de atribuir ao lote o ganho de FPS.
+
+**Rodou** — leitura dos cinco commits e do estudo, duas sondas C++ com os helpers de produção: hit após
+reciclar o endereço e avanço do canal após falha injetada no carry. As sondas não executam o rasterizador.
+**Não rodou** — harnesses, mutantes e `msvc-check` já relatados em 32.69. Build/jogo no Windows e A/B pendentes.
