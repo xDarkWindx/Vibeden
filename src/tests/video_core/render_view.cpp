@@ -1388,21 +1388,30 @@ TEST_CASE("RenderView macro_query_reads counters: the window takes them and the 
     V::CheckCounters::Add(counters.rt_mark_calls, 4);
     V::CheckCounters::Add(counters.rt_mark_segments, 8);
     V::CheckCounters::Add(counters.rt_mark_uncertain, 2);
+    V::CheckCounters::Add(counters.rt_mark_range_hits, 20);
+    V::CheckCounters::Add(counters.rt_mark_range_collisions, 6);
+    V::CheckCounters::Add(counters.rt_mark_range_gen_resets, 2);
     const V::CheckSnapshot window = counters.Take();
     CHECK(window.macro_query_reads_stale == 6);
     CHECK(window.rt_mark_calls == 4);
     CHECK(window.rt_mark_segments == 8);
     CHECK(window.rt_mark_uncertain == 2);
+    CHECK(window.rt_mark_range_hits == 20);
+    CHECK(window.rt_mark_range_collisions == 6);
+    CHECK(window.rt_mark_range_gen_resets == 2);
     const std::string line = V::FormatMacroQueryReads(window, 2.0, true, true);
     CHECK(line == "; macro_query_reads=stale: reads answered without catching R up 3/s, render target markings 2/s "
-                  "(segments translated 4/s, uncertain 1/s)");
+                  "(segments translated 4/s, uncertain 1/s; ranges already marked 10/s, cache collisions 3/s, generation "
+                  "resets 1/s)");
     CHECK(V::FormatMacroQueryReads(window, 2.0, false, true).empty());
     CHECK(V::FormatMacroQueryReads(window, 2.0, false, false).empty());
     CHECK(V::FormatMacroQueryReads(window, 2.0, true, false) ==
           "; macro_query_reads=stale: inactive (render_thread is not on)");
     // Taken: the next window starts at zero.
     const V::CheckSnapshot next = counters.Take();
-    CHECK(next.macro_query_reads_stale + next.rt_mark_calls + next.rt_mark_segments + next.rt_mark_uncertain == 0);
+    CHECK(next.macro_query_reads_stale + next.rt_mark_calls + next.rt_mark_segments + next.rt_mark_uncertain +
+              next.rt_mark_range_hits + next.rt_mark_range_collisions + next.rt_mark_range_gen_resets ==
+          0);
 }
 
 // PD2-E5-D1 (docs/draw-path-plan.md 32.20 item 5).
@@ -2012,6 +2021,80 @@ TEST_CASE("samples budget L4-D15: a region joins the superset once", "[render-vi
     }
     CHECK(budget.Room().region_count == 2);
     CHECK_FALSE(budget.Room().regions_overflow);
+}
+
+TEST_CASE("render pages PD2-RT-MEMO: MarkedRangeCache answers Hit, MissCold and MissCollision, and a new generation drops "
+          "everything",
+          "[render-view][render-pages]") {
+    using Cache = VideoCommon::RenderPages::MarkedRangeCache;
+    using Outcome = Cache::LookupOutcome;
+    int memory_a = 0;
+    int memory_b = 0;
+    Cache cache;
+    // The first generation is a reset (nothing was prepared), the same one again is not.
+    CHECK(cache.Prepare(1));
+    CHECK_FALSE(cache.Prepare(1));
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    cache.Insert(&memory_a, 0x10000, 0x4000);
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::Hit);
+    // Another address space, address or size is not a hit.
+    CHECK(cache.Lookup(&memory_b, 0x10000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(&memory_a, 0x20000, 0x4000) != Outcome::Hit);
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x8000) != Outcome::Hit);
+    // Two tuples of one slot: the second is a collision until it replaces the first, which then collides.
+    std::uint64_t other = 0;
+    for (std::uint64_t address = 0x20000; address < 0x20000 + 0x100000 * 256; address += 0x1000) {
+        if (cache.Lookup(&memory_a, address, 0x4000) == Outcome::MissCollision) {
+            other = address;
+            break;
+        }
+    }
+    REQUIRE(other != 0);
+    cache.Insert(&memory_a, other, 0x4000);
+    CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::Hit);
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCollision);
+    // A mapping change drops every entry, and says so once.
+    CHECK(cache.Prepare(3));
+    CHECK(cache.Lookup(&memory_a, other, 0x4000) == Outcome::MissCold);
+    CHECK(cache.Lookup(&memory_a, 0x10000, 0x4000) == Outcome::MissCold);
+    CHECK_FALSE(cache.Prepare(3));
+    // An empty range is never kept.
+    cache.Insert(&memory_a, 0x30000, 0);
+    CHECK(cache.Lookup(&memory_a, 0x30000, 0) == Outcome::MissCold);
+}
+
+TEST_CASE("render pages PD2-RT-MEMO: a marking feeds the cache only when it named every page in a stable generation",
+          "[render-view][render-pages]") {
+    using Cache = VideoCommon::RenderPages::MarkedRangeCache;
+    using Outcome = Cache::LookupOutcome;
+    int memory = 0;
+    const std::array<Cache::Range, 2> ranges{{{0x10000, 0x4000}, {0x80000, 0x2000}}};
+    const auto holds = [&](Cache& cache) {
+        return cache.Lookup(&memory, 0x10000, 0x4000) == Outcome::Hit ||
+               cache.Lookup(&memory, 0x80000, 0x2000) == Outcome::Hit;
+    };
+    constexpr std::uint64_t quiet = 1; // a quiet table is odd (MapGeneration::Stable)
+    {
+        Cache cache;
+        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet, quiet);
+        CHECK(cache.Lookup(&memory, 0x10000, 0x4000) == Outcome::Hit);
+        CHECK(cache.Lookup(&memory, 0x80000, 0x2000) == Outcome::Hit);
+    }
+    {
+        Cache cache; // not every page named
+        cache.InsertStable(&memory, ranges.data(), ranges.size(), false, quiet, quiet);
+        CHECK_FALSE(holds(cache));
+    }
+    {
+        Cache cache; // the generation moved during the translations
+        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet, quiet + 2);
+        CHECK_FALSE(holds(cache));
+    }
+    {
+        Cache cache; // a change in progress (the other parity)
+        cache.InsertStable(&memory, ranges.data(), ranges.size(), true, quiet + 1, quiet + 1);
+        CHECK_FALSE(holds(cache));
+    }
 }
 
 TEST_CASE("PD2-SYNC-DIRTY: ShouldSyncView skips only when every input says nothing moved", "[render-view]") {

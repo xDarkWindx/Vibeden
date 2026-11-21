@@ -289,6 +289,9 @@ MUTATIONS = {
     "sd-sync-ignores-hle": ('!need_seed && !hle_writing &&', '!need_seed && ((void)hle_writing, true) &&'),
     "sd-sync-ignores-written": ('written_count == 0 && !any_forwarded_flag', '((void)written_count, true) && !any_forwarded_flag'),
     "sd-sync-ignores-forwarded": ('written_count == 0 && !any_forwarded_flag', 'written_count == 0 && ((void)any_forwarded_flag, true)'),
+    "rt-memo-hits-not-taken": ("s.rt_mark_range_hits = take(rt_mark_range_hits);", "s.rt_mark_range_hits = rt_mark_range_hits.load(std::memory_order_relaxed);"),
+    "rt-memo-collisions-as-hits": ("\", cache collisions \" + per_second(c.rt_mark_range_collisions)", "\", cache collisions \" + per_second(c.rt_mark_range_hits)"),
+    "rt-memo-resets-not-printed": ("\", generation resets \" + per_second(c.rt_mark_range_gen_resets) + \")\";", "\")\";"),
     "sd-skipped-not-taken": ("s.sync_view_skipped = take(sync_view_skipped);", "s.sync_view_skipped = sync_view_skipped.load(std::memory_order_relaxed);"),
     "sd-no-packet-not-printed": ('"; reports without packet " +\n           Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";', '"";'),}
 

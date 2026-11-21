@@ -37,6 +37,18 @@ MUTATIONS = {
     "g1-skip-ignores-pending": ("    return !all_quiet || has_pending_removals;", "    return !all_quiet || (has_pending_removals && !has_pending_removals);"),
     "g1-skip-ignores-quiet": ("    return !all_quiet || has_pending_removals;", "    return has_pending_removals || (all_quiet && !all_quiet);"),
     "guard-stable-accepts-in-progress": ("    return before == after && MapGeneration::Stable(before);", "    return before == after;"),
+    # PD2-RT-MEMO: the marked range cache.
+    "rt-memo-prepare-no-reset": ("        entries = {};\n        current_generation = generation;\n        return true;", "        current_generation = generation;\n        return true;"),
+    "rt-memo-prepare-always-resets": ("        if (generation == current_generation) {\n            return false;\n        }\n        entries = {};", "        if (false && generation == current_generation) {\n            return false;\n        }\n        entries = {};"),
+    "rt-memo-prepare-silent": ("        current_generation = generation;\n        return true;", "        current_generation = generation;\n        return false;"),
+    "rt-memo-lookup-ignores-memory": ("return entry.memory == memory && entry.gpu_addr == gpu_addr && entry.size == size ? LookupOutcome::Hit", "return (void(memory), entry.gpu_addr == gpu_addr && entry.size == size) ? LookupOutcome::Hit"),
+    "rt-memo-lookup-ignores-addr": ("return entry.memory == memory && entry.gpu_addr == gpu_addr && entry.size == size ? LookupOutcome::Hit", "return entry.memory == memory && entry.size == size ? LookupOutcome::Hit"),
+    "rt-memo-lookup-ignores-size": ("return entry.memory == memory && entry.gpu_addr == gpu_addr && entry.size == size ? LookupOutcome::Hit", "return entry.memory == memory && entry.gpu_addr == gpu_addr ? LookupOutcome::Hit"),
+    "rt-memo-cold-as-collision": ("        if (entry.size == 0) {\n            return LookupOutcome::MissCold;", "        if (false) {\n            return LookupOutcome::MissCold;"),
+    "rt-memo-empty-inserted": ("        if (size == 0) {\n            return;\n        }\n        entries[SlotOf", "        entries[SlotOf"),
+    "rt-memo-unstable-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (!certain) {"),
+    "rt-memo-uncertain-inserted": ("        if (!certain || !GuardStable(before, after)) {", "        if (!GuardStable(before, after)) {"),
+    "rt-memo-insert-first-only": ("        for (std::size_t i = 0; i < count; ++i) {\n            Insert(memory, ranges[i].gpu_addr, ranges[i].size);", "        for (std::size_t i = 0; i < count && i < 1; ++i) {\n            Insert(memory, ranges[i].gpu_addr, ranges[i].size);"),
     "registration-not-marked": ("    marks->MarkImage(address, size);\n", ""),
     # PD2-E5-B1: a posted counter report's pages.
     "query-not-marked": ("            query_words[page / 64].fetch_or(std::uint64_t{1} << (page % 64), std::memory_order_relaxed);",
