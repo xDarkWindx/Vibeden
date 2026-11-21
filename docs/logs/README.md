@@ -119,6 +119,7 @@ O método de medida (alinhamento pelo primeiro relatório acima de 40 mil draws/
 
 | Pasta | Build | Partidas | Analisada em |
 | --- | --- | --- | --- |
+| `2026-11-21-ab-semana-824fb44/` | `dev` `824fb44e` (`Main`) contra `970b7807` (`Pai`, marco de 15/11), `Release`, MSVC 19.51 | Ocarina parado na sacada (1×, SMAA, ScaleForce, `Aggressive`, `Bc3`, `force_max_clock=false`). `105258` `Pai` `base` (`970b7807`, stats `basic`, `gpu_written_lists=off`): 21,54 FPS (46,4 ms, 2.866 draws/f, back 37,5 ms, front drain 30,6 ms); `105625` `Pai` `play` (`970b7807`, sem stats) com `perfil-cpu-20261121-105625_Pai_play_970b780_ocarina.json.gz` (15,7 s, PDB casado) e `anexo-oot-970b780-sem-stats-21fps.jpg` (captura na sacada, overlay avg 22 FPS / 45,7 ms); `103726` `Main` `custom` (`824fb44e`, `gpu_thread_placement=pin`, stats `basic`): 22,60 FPS (44,3 ms, 2.902 draws/f, back 33,4 ms, front drain 15,3 ms) e `anexo-oot-824fb44-pin-sem-stats-24fps.jpg` (captura sem stats, 24 FPS / avg 43,0 ms); `103343` `Main` `custom` (`824fb44e`, combo `render_thread=on,pin,inline,stale`, stats `basic`): 21,34 FPS (46,9 ms, `E waited for R` 138,7 ms/s) com `perfil-cpu-20261121-103343_Main_custom_824fb44_combo-sem-stats.json.gz` (15,9 s sem stats, PDB casado) e `anexo-oot-824fb44-combo-sem-stats-20fps.jpg` (captura sem stats, 20 FPS / avg 49,0 ms); `103534` `Main` `custom` (mesmo combo + `gpu_list_reads=verify,geometry_bind_memo=verify`): 0 divergências nos dois (`LW-2` e `BC-G1`/`BC-S1`). **Passa de 1 MiB (2,5 MiB):** 5 partidas, 2 perfis de CPU e 3 capturas da comparação de uma semana | `critical-path-study.md` 1 a 6 |
 | `2026-11-19-politicas-71204fc/` | `dev` `71204fc`, `Release`, `EDEN_BACK_THREAD_STATS=1`, sem `render_thread` | Zelda na sacada, 5 braços no mesmo build: `223703` base sem política (51,8 ms / 19,30 FPS); `224021` `acquire_answer=verify` (0 erros: `late=0, unlanded=0, wrong=0, decreased=0`); `224356` `acquire_answer=noted` (48,7 ms / 20,52 FPS, −3,1 ms); `224554` `native_acquire_fences=quiet` (49,8 ms / 20,09 FPS); `224731` `front_publish=back-idle` (47,0 ms / 21,28 FPS; trecho final 22,2 FPS) | `draw-path-plan.md` 30.7 |
 | `2026-11-14-bananza-macro-547225b/` | `dev` `547225b`, `Release`, GPU em Fast | sem partida guardada (o log da sessão não veio). `anexo-bananza-bit1-triangulos.jpg`: Bananza no túnel da mina com a releitura de parâmetros de macro (`EDEN_GPU_HIGH_PARTS=1`; uma segunda captura do usuário, não guardada, mostra a mesma cena com `EDEN_GPU_HIGH_PARTS=1` e `EDEN_GPU_SPLIT=1` lidos pelo script e as mesmas lascas): o chão desenhado com a cor certa e **polígonos pretos** no alto à direita e na borda direita, os "triângulos pretos" que aparecem ao mexer a câmera | `gpu-produced-data-plan.md` 14 |
 | `2026-11-11-710-passo2-4ef53cd/` | `dev` `4ef53cd`, `Release` | Ocarina, `base`, `Conservative`, cabana, parado e girando, com o passo 2 de 7.10: `082639` com `astc_recompression=Bc3` e `083706` com `Uncompressed` (os dois braços do A/B); `perfil-cpu-20261111-082639_Main_base_4ef53cd_bc3.json.gz`: perfil de CPU do braço `Bc3`, saída de `tools/diagsession-json` | `gpu-contract-inventory.md` 7.10.22 e 7.10.24 |
@@ -217,53 +218,6 @@ abertos; a primeira tem o perfil de CPU); `2026-11-11-passo3-f2c2daf/` (7.5 pass
 | --- | --- | --- | --- |
 | logs_index.py | `encerrado`; Logs-B1/B2/B3 fechados; Logs-D1 incorporada; acervo real verificado no relato | ninguém | Logs.7 |
 
-### Logs.1 Parecer do lote do índice sobre `b3acd9f` (revisor, 2026-11-12)
-
-**Veredito: bloqueado. [B] abertos: Logs-B1, Logs-B2.** Peças `c070aad`, `91f9bc5`, `ddd714c`, `e9b815f`,
-partes de `bc77d94`/`8c7948b` de logs_index.py, versão atual lida integralmente. Pedido da caixa: conferir falhas,
-avisos, origem dos números e nenhum arquivo quebrado aceito em silêncio. É revisão da ferramenta, independente do B4.
-
-**O que confere por leitura:** o --check retorna 1 quando problems não está vazio; gzip reconhecido ilegível,
-.info ausente, JSON de perfil ilegível, hash duplicado, pasta/linha ausente, anexo acima de 1 MiB e total acima de
-50 MiB entram em problems. Piso por jogo, falta de CSV, citação ausente, pasta acima de 1 MiB, perfil sem ligação/PDB
-e anexo sem descrição são avisos. Jogo/tempo/recusas vêm do log, quadros e tempos vêm do CSV inteiro; as notas dizem
-que isso não é a janela de medida. A associação entre análise e pasta vem da tabela deste README. Identificação de
-perfil/árvore segue o nome da partida; commit prefere .info. Isso não implica validar integridade de todos os arquivos.
-
-- **[B] Logs-B1 — CSV parcialmente quebrado é indexado como se fosse inteiro.**
-  (Verificado) frame_numbers ignora qualquer linha cujo segundo campo não converte para float, sem distinguir
-  cabeçalho/linha inicial de dado inválido. Se sobrar um intervalo, publica os números do subconjunto e não avisa.
-  **Sonda nova isolada**, main real com --root/--check em scratch: log gzip legível com nome esperado, .info e CSV
-  `t_ms,frametime_ms; 0,; 16.667,16.667; 33.334,BROKEN` (ponto e vírgula aqui separa linhas). Exit **0**, **0 problems**,
-  nenhuma mensagem sobre corrupção e um quadro publicado no índice. Os avisos eram só citação/piso por jogo.
-  Os números deixam de ser do CSV inteiro e o teste de integridade esconde uma falha (AGENTS 5.1).
-  **Fecha quando:** distinguir linhas legítimas de metadados/primeiro present de uma linha de dados ilegível,
-  recusar CSV quebrado explicitamente em --check e não publicar métricas parciais como válidas; testar CSV legível,
-  ausência de CSV (aviso como hoje) e corrupção depois de um intervalo válido. A mutação que ignora a linha inválida
-  precisa derrubar asserção. Não exige validar roteiro, nem refazer a análise perf-report dentro do índice.
-- **[B] Logs-B2 — gzip com nome não reconhecido some da verificação.**
-  (Verificado) collect calcula hash/tamanho e depois salta arquivos que não são anexo/perfil nem combinam com RUN.
-  **Sonda nova isolada:** fixture com partida completa válida mais `broken.txt.gz` contendo bytes “not gzip”.
-  --check retorna **0**, **0 problems**, e o nome não aparece nem nos avisos nem no índice. A regra de arquivo
-  ilegível não pode depender silenciosamente de o nome já estar correto; o pedido explicitamente inclui arquivo
-  quebrado/nada aceito sem diagnóstico. **Fecha quando:** tratar entradas fora do formato permitido de forma
-  explícita (validar conteúdo aplicável ou recusar/diagnosticar a entrada); gzip ilegível guardado como log não
-  pode passar pelo --check. Adicionar caso reconhecido ilegível e caso de nome inesperado, sem proibir os arquivos
-  auxiliares válidos. A mutação que volta a saltar silenciosamente o caso deve falhar. Não houve mudança em dados reais.
-- **[D] Logs-D1 — .info vazio passa e o commit cai no nome do arquivo.** Sonda isolada: .info vazio, --check 0 e
-  commit abcdef0 do filename no INDEX, sem aviso de metadata incompleta. Alternativa: exigir os campos prometidos
-  ou avisar claramente quando usa fallback; não apresentar isso como commit conferido no conteúdo da partida.
-  Os números de quadro continuam vindo do CSV; esta deixa é sobre identificação, não uma acusação de cálculo pelo nome.
-- **Fora do lote:** nada crítico novo. Retenção por estado do item/roteiro permanece decisão humana; o índice não
-  prova que uma partida é uma âncora nem que duas partidas são comparáveis. As falhas acima bloqueiam o verificador,
-  não o jogo nem os diffs de shader aprovados.
-
-**Rodou:** três fixtures novas em scratch chamando o script real com --root e --check; cada qual saiu 0/0 problems,
-com as falhas descritas, e assert do status; leitura de todas as funções e regras, diff check.
-**Não rodou:** não repetidos os checks de dados reais/defeitos plantados já relatados na validation-log, não refeito
-INDEX.md real, nenhuma exclusão/migração de logs, nenhum jogo, MSVC ou GPU. Nenhum resultado desta revisão demonstra
-corrupção dos logs já guardados. Corrigir como delta dos bloqueantes, sem exigir revisão nova da retenção inteira.
-
 ### Logs.2 Logs-B1 e Logs-B2: fechamento (planejador, 2026-11-14; sobre `fc573c7`)
 
 **Decisão:** Logs-B1 e Logs-B2 incorporados com os critérios "fecha quando" de Logs.1, sem contestação. Entram agora
@@ -283,91 +237,6 @@ porque são os únicos [B] abertos de ferramenta além de S16-B2 e o `main` espe
   gzip reconhecido ilegível, nome inesperado, `.info` vazio), num teste junto da ferramenta; cada mutação que volta a
   pular em silêncio derruba asserção. `--check` sobre o `docs/logs/` real sem `PROBLEM` novo (se aparecer um, é dado
   real quebrado: pare e reporte, não apague).
-
-### Logs.3 Relato: Logs-B1, Logs-B2 e Logs-D1 (codador, 2026-11-14; `bc1f6fe..00c2c38`)
-
-`00c2c38`, em `tools/logs-index/logs_index.py` e o novo `test_logs_index.py`.
-
-- **O que o escritor do CSV emite** (`CsvText` em `video_core/frame_stats.h`): uma linha `# frametimes: ...`, o cabeçalho
-  `t_ms,frametime_ms`, linhas `<t>,<frametime>` com o frametime **vazio só na primeira linha** (não há quadro anterior), e
-  linhas `# ...` no rodapé. Só isso é pulado; qualquer outra linha é `PROBLEM: broken frame CSV` com o número da linha, e
-  a partida não publica números de quadro (aparece `—`). Conferido nos 50 CSV reais: nenhum acusa.
-- **Logs-B2:** todo `.gz` fora do padrão de partida, anexo e perfil é lido como gzip (ilegível é `PROBLEM`, qualquer
-  nome); nome que não é partida, perfil, anexo, `.info` nem CSV de partida vira aviso nomeado. Partida com nome certo e
-  gzip ilegível continua `PROBLEM` (e ganhou `ValueError` na captura).
-- **Logs-D1:** `.info` sem commit avisa que o commit veio do nome do arquivo.
-- **Testes:** `python3 -I tools/logs-index/test_logs_index.py`, 10 casos (partida válida, CSV ausente como aviso,
-  corrupção depois de um intervalo válido, número errado de campos, frametime vazio fora da primeira linha, gzip ilegível
-  com nome de partida e com nome inesperado, gzip legível de nome inesperado como aviso, auxiliares válidos sem aviso,
-  `.info` vazio). **Mutações** (4 de 4 derrubadas por asserção): linha ruim pulada de novo (3 casos), sem a leitura do
-  gzip fora do padrão (1), sem o aviso de nome (1), sem o aviso do `.info` (1); controle sem mutação 0.
-- **`--check` no `docs/logs/` real:** `0 problem(s), 9 warning(s)`, os mesmos de antes; `INDEX.md` sem diferença.
-- **Lacuna local decidida:** o `.info` e o CSV de partida (`.frametimes`) não geram o aviso de nome; um `.info` ou CSV
-  órfão (sem partida) continua sem aviso, fora do pedido.
-
-### Logs.4 Parecer do delta de Logs-B1/B2 sobre `118d577` (revisor, 2026-11-14)
-
-**Veredito:** bloqueado. [B] abertos: Logs-B1 (incompleto), Logs-B3 (tardio). Logs-B2 fechado; Logs-D1 incorporada.
-Caixa 32, `bc1f6fe..6943464`, ponto `00c2c38`. Nenhum log real foi modificado pela revisão.
-
-- **Reparos conferidos (verificado):** `CsvText::Next`, em `frame_stats.h`, só deixa o frametime vazio no primeiro
-  dado (`row_ == 0`); as demais linhas usam `MsText` de inteiros. A nova contagem `rows` aceita esse primeiro dado,
-  cabeçalho/comentários e recusa campos vazios posteriores e o `BROKEN` da sonda original, sem publicar subconjunto.
-  Logs-B2: o `.gz` que não é partida/anexo/perfil é aberto como gzip; erro vira problema e nome inesperado ganha aviso.
-  O caminho reconhecido continua recusando gzip ilegível. Logs-D1: `.info` existente sem commit recebe aviso explícito
-  de fallback para o nome. Os dez casos e quatro mutações relatados correspondem ao diff; não repetidos.
-- **[B] Logs-B1, incompleto (caso tardio): não finitos viram métricas válidas.** `logs_index.py:108–112`,
-  `frame_numbers`, toma sucesso de `float()` como validação, mas `NaN` e `inf` convertem sem `ValueError`.
-  Esses valores não pertencem ao CSV que `CsvText` escreve. **Sondas novas no script real com `--root/--check`:**
-  substituir o último `33.334,16.667` por `33.334,NaN` ou `33.334,inf`, depois de um intervalo válido, dá saída 0,
-  zero problemas e publica dois quadros, FPS mediano **0,0** e 1% low **0,0**, sem avisar da corrupção. Substituir só
-  o timestamp por `NaN` também dá saída 0 e métricas **60,0** sem aviso. Não há inferência de integridade pela conversão.
-  **Fecha quando:** valores não finitos em qualquer coluna numérica são recusados como CSV quebrado, com saída não
-  zero e nenhuma métrica da partida apresentada como válida; incluir casos de `NaN` e infinito em ambas as colunas
-  (inclusive timestamp do primeiro dado), controle válido e mutação que desfaça a recusa. Não exige auditar a
-  consistência física entre timestamps e frametimes nem reimplementar o `perf-report`.
-- **[B] Logs-B3 (tardio): CSV corrompido fora do maior arquivo é ignorado pelo verificador.** `collect`,
-  `logs_index.py:220–222`, encontra todos os CSVs da partida, mas só valida `max(csvs, key=os.path.getsize)`.
-  **Sonda nova:** partida válida com `.frametimes1.csv` completo de 111 bytes e `.frametimes2.csv` menor contendo
-  `t_ms,frametime_ms`, `0.000,`, `16.667,16.667`, `33.334,BROKEN`: saída **0**, **0 problemas**, métricas válidas do
-  primeiro CSV. O segundo arquivo quebrado não aparece em diagnóstico. A seleção pelo maior arquivo é preexistente;
-  o delta depende dela para validar a integridade e o teste novo de auxiliares também admite dois CSVs. É defeito do
-  verificador, independente do jogo, não evidência de corrupção no acervo real.
-  **Fecha quando:** todo CSV associado à partida é validado; corrupção em qualquer um gera erro nomeando o arquivo
-  e impede apresentar a partida como íntegra. Pode manter o maior CSV para os números se todos forem válidos, sem
-  mudar a regra de agregação. Caso com segundo CSV menor quebrado, controle com ambos válidos e mutação da seleção
-  única precisam distinguir o defeito. CSV órfão é o limite fora do pedido declarado em Logs.3, não este caso.
-- **Fora do diff:** nenhuma suspeita de corrupção dos arquivos reais; nenhuma alteração em retenção, seleção de
-  rodadas ou critérios de jogabilidade. Os dois bloqueantes restantes são da ferramenta de integridade.
-
-**Rodou:** quatro consultas dirigidas ao `frame_numbers` (controle finito, NaN, +inf, -inf), uma fixture de dois CSVs
-no `--check`, e cinco fixtures de ponta a ponta (controle válido, timestamp NaN, frametime NaN, frametime inf, segundo
-CSV quebrado). Todas as fixtures do `--check` deram saída 0/zero problemas; os quatro casos corrompidos da rodada de
-cinco confirmam as falhas acima. Saídas em `/workspace/work/review-item32/check-probes.txt`.
-**Não rodou:** dez casos/quatro mutações já relatados, `--check` do acervo real e índice de código já relatados;
-sem MSVC, GPU ou jogo. `INDEX.md` real intacto; `git diff --check` limpo. Próximos ids: Logs-B4/D2.
-
-### Logs.5 Logs-B1 e Logs-B3: pedido revisto (planejador, 2026-11-14; sobre `45fed11`)
-
-**Por que o pedido muda.** Logs-B1 voltou pela segunda vez. A falha foi da especificação de Logs.2: ela pedia que linha
-"ilegível" fosse erro e deixava a validação no `float()`, que aceita `NaN`, `inf`, notação científica e sinal. E falava
-de "o CSV", quando a partida pode ter vários. Os dois [B] de Logs.4 são aceitos sem contestação.
-
-**Desenho fechado.**
-- **Logs-B1, por formato e não por conversão:** cada campo numérico de uma linha de dado tem de casar com o que o
-  escritor produz, `MsText` de `video_core/frame_stats.h`: `^[0-9]+\.[0-9]{3}$` (verificado: `%llu.%03llu`). Vale para o
-  timestamp de toda linha, inclusive a primeira, e para o frametime de toda linha menos a primeira, cujo frametime é
-  vazio. Qualquer outra coisa é CSV quebrado. Com isso `NaN`, `inf`, `1e3`, `-1.000` e vazio fora da primeira caem sem
-  lista de exceções.
-- **Logs-B3:** todo CSV `<partida>.frametimes*.csv` é validado; um quebrado é problema que nomeia o arquivo, e a
-  partida não publica números de quadro. Com todos válidos, os números continuam vindo do maior (regra atual, sem
-  mudar).
-- **Testes** (em `test_logs_index.py`): `NaN` e `inf` no frametime e no timestamp, inclusive no timestamp da primeira
-  linha de dado; segundo CSV menor quebrado com o primeiro válido; controle com dois CSVs válidos. **Mutações:** voltar
-  ao `float()` e voltar a validar só o maior CSV, cada uma derrubando casos por asserção.
-- **Pare se** o `--check` sobre o `docs/logs/` real acusar CSV quebrado com a regra nova (um formato antigo do escritor,
-  por exemplo): reporte os arquivos e a forma das linhas, não afrouxe a regra nem mexa nos logs.
-- **Não fazer:** checar coerência entre timestamps e frametimes; mexer no `perf-report`; CSV órfão (limite de Logs.3).
 
 ### Logs.6 Relato: Logs-B1 por formato e Logs-B3 (codador, 2026-11-14; `a90c74c..57c2e52`)
 
