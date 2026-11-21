@@ -1,8 +1,7 @@
 # Pedido em aberto ao revisor
 
-Delta único sobre **`BC1-B2`** (`PD2-CARRY`, bloqueante de `32.63`) em `docs/draw-path-plan.md` 32.64:
-- `DrainCarriedOnEngine()` (usado por `CatchUpRender`, `GateOnEngine`, `GuardStreamWrite` e `FlushCarriedBeforeConsumed`) agora: (1) tem guarda de reentrada `bool draining_carried` (no-op explícito na chamada aninhada, contado em `carried_drain_reentries` sob `BackStats`); (2) retira/move a fila inteira para uma cópia local **antes** de executar as ops em FIFO; (3) exige teste de reentrada com ≥2 ops executando exatamente uma vez e os dois mutantes ("limpa a fila só no fim" e "sem a guarda `draining_carried`").
-- Confirmar fechamento de `BC1-B2` para liberar `PD2-CARRY` junto com os commits 0–2 ao codador.
-
-
-
+Revisão em rodada única do fechamento corrigido do **Bloco Crítico 1** em `docs/draw-path-plan.md` 32.65 (que fecha **`BC1-B2`** de `32.63` e corrige as 5 armadilhas de desempenho/contrato **`BC1-TRAP-1..5`** encontradas na auditoria de `32.60`/`32.62`/`32.64` contra `docs/critical-path-study.md`):
+1. **`BC1-B2` + `BC1-TRAP-2` (`PD2-CARRY`):** `DrainCarriedOnEngine()` retira toda a fila para uma cópia local antes de executar a 1ª op e levanta `draining_carried = true`; **e `CatchUpRender` retorna no topo quando `draining_carried == true`** (contado em `carried_drain_reentries` sob `BackStats`), impedindo que `CounterReportAt → SyncOperation → CatchUpRender(SignalFence)` dispare `SyncViewEngine()`, `MarkCaughtUp()` ou `capped_ticks.Advance()` no meio da drenagem (inclusive quando chamada de `GateOnEngine` ou `GuardStreamWrite`).
+2. **`BC1-TRAP-1` (`PD2-CARRY`):** removido o gancho incondicional em `GpuSplit::StoreConsumed` (que emitiria ~30.000 `CarriedOnly`/s nos `38.907` lotes/s da Frente). `FlushCarriedOnBack()` só roda quando o anel de `E` esvazia (`available == read_position` em `BackLoopImpl`) ou quando a Frente está esperando (`front_waiting` em `StoreConsumed` / `has_pending_carried` em `WaitForRenderAtDrain`).
+3. **`BC1-TRAP-3` + `BC1-TRAP-4` (`PD2-SYNC-DIRTY`):** `SamplesPostBudget` só chama `SamplesPressure(true)` com `R` em dia quando `needs_refresh == true` ou quando a reserva atual falharia / gastaria pacote (`BC1-TRAP-3`, evitando dezenas de milhares de chamadas/s quando `R` está ocioso); e `SamplesPressure`/`TryReserveReset` modelam `tail_has_report` e `last_is_zeroing` (`BC1-TRAP-4`), evitando que `room.slices` esgote a cada 254 draws+resets quando `ResetTail` no `Ledger` real descarta (`Discard`) ou ignora (`AlreadyZero`).
+- Confirmar fechamento de `32.65` para liberar os 4 commits (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`, `PD2-CARRY`) ao codador.

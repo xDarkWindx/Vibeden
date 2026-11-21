@@ -456,3 +456,81 @@ Para nunca mais repetirmos uma semana de commits que movem 1–2 FPS:
      1. **`LW-2b` (contrato):** escrita de CPU (`MutationKind::Cpu`) não invalida a cópia do produtor para as palavras que continuam pertencendo à GPU (`gpu_written_words`), cortando as `1.572–1.885 páginas/s` de fallback para `DownloadMemory` + `Finish()` (**−2,5 a −3,5 ms/quadro**).
      2. **`C3-E4` (contrato):** publicar o payload dos reports 3D na tabela `published_releases` e reativar a válvula de poll de 1 ms **apenas para `AcquireGreaterOrEqual`** (onde a monotonia `decreased == 0` está provada), cortando os `1.052 polls/s` e os `1.482 drenos/s` de `3D report` (**−3,0 a −4,5 ms/quadro**).
      3. **`BC-U2` (contrato):** memo de stream de UBO por slot `(stage, index)` validado por soma de gerações de escrita (`dirty_gen_sum` cobrindo CPU + inline + upload), sem ler memória do jogo e sem tabela de 2,46 MiB (**−2,0 a −2,5 ms/quadro**).
+
+---
+
+## 7. Auditoria Crítica do Desenho do Bloco Crítico 1 (`32.60`, `32.62`, `32.64` → Corrigido em `draw-path-plan.md` 32.65) (CP-6)
+
+A pedido do usuário, o desenho inicial do **Bloco Crítico 1** (`draw-path-plan.md` `32.60`, `32.62`, `32.64`), elaborado por um modelo mais barato, foi auditado linha a linha contra o código real (`vk_rasterizer.cpp`, `vk_query_cache.cpp`, `query_cache.h`, `sample_segments.h`, `render_view.h`, `gpu_split.cpp`, `xFritchx/one_follower.cpp`) e contra os números medidos no log `103343` e no perfil `824fb44e-combo-sem-stats.json.gz`.
+
+Foram encontradas **cinco armadilhas (`BC1-TRAP-1` a `BC1-TRAP-5`)** que fariam o Bloco Crítico 1 **cair exatamente no mesmo erro estudado nas seções 1–4 deste documento** (cortar trabalho de um lado e devolvê-lo em pacotes avulsos, chamadas reentrantes ou estouros falsos de orçamento):
+
+### 7.1 `BC1-TRAP-1` (`PD2-CARRY`): O gancho em `GpuSplit::StoreConsumed` emitiria ~30.000 pacotes `CarriedOnly`/s
+
+- **O que `32.60`/`32.62` propunham:** colocar `FlushCarriedBeforeConsumed()` em **toda** chamada de `GpuSplit::StoreConsumed(u64 position)` (`gpu_split.cpp:292`).
+- **Por que isso devolveria o ganho de `PD2-CARRY` (medido em `103343`):**
+  - Em `103343`, a Frente publica **`38.907 lotes/s`** (`124,2` palavras por lote).
+  - `GpuSplit::BackLoopImpl` (`gpu_split.cpp:723, 727`) chama `StoreConsumed(read_position)` ao final de **cada** lote publicado e a cada `4.096` palavras.
+  - Como `E` processa `109.805` `CounterReset` + `CounterReport` por segundo e `R` está ocupado na maior parte do quadro, quase todo `StoreConsumed` encontraria `pending_carried` não-vazio (1 ou 2 ops recém-aceitas após o último draw do lote de 124 palavras) e `!render_thread->CaughtUp()`.
+  - Pelo desenho de `32.62` (`BC1-D1`), cada um desses `StoreConsumed` emitiria um pacote **`PacketKind::CarriedOnly` avulso** (~20.000 a 35.000 vezes/s) — **devolvendo ao anel de 64 slots os pacotes avulsos que `PD2-CARRY` existe para eliminar**!
+- **Por que o Fritchii fazia `FlushCarried()` em `StoreConsumed` e por que isso NÃO se aplica ao Vibeden (`xFritchx/src/video_core/one_follower.cpp:458-469, 4510`):**
+  - No Fritchii, `FRITCHII_ONEF_WAITS_E=1` faz a Frente esperar apenas a posição de `E` + a marca `guest_write_op` (que só é atualizada quando a op carregada é enviada para `R` em `CarriedSent`).
+  - **No Vibeden (`gpu_split.cpp:345, 372, 412`), não temos `WAITS_E`:**
+    1. Toda espera da Frente (`GpuSplit::Drain`, `WaitUntil`, `WaitListCutSlow`) espera primeiro `consumed >= target` e **imediatamente depois** chama `RenderThread::WaitForRenderAtDrain()` (`front_drain_hook`).
+    2. Os únicos reports aceitos em `pending_carried` são `ZPassPixelCount64` (`PostsQuery`, `render_view.h:932`), que **não** alimentam `AcquireAnswer` (`PublishLandedReport` só é chamado por `Payload` em `PublishEarly`, `query_cache.h:366-378`; `Samples` só escreve na memória do jogo no `Pop` da thread de fence).
+    3. Em `MacroReadMd` (`maxwell_3d.cpp:1331`), a página do report já foi marcada em `posted_draws->marks.MarkQuery` no momento do aceite em `E` (`vk_rasterizer.cpp:1953`).
+- **Solução fechada em `draw-path-plan.md` 32.65:**
+  - **Zero flush em `StoreConsumed` comuns!** `FlushCarriedOnBack()` só é chamado por `E` em dois momentos:
+    1. Quando o anel de comandos de `E` **esvazia** (`available == read_position` no topo de `GpuSplit::BackLoopImpl`, `gpu_split.cpp:638`, antes do spin de ociosidade);
+    2. Em `StoreConsumed` **exclusivamente quando a Frente está esperando** (`front_waiting.load(seq_cst) || front_asks_carried.load(acquire)`), em conjunto com `WaitForRenderAtDrain()` verificando `has_pending_carried` após `WaitForAllPosted()`.
+  - Assim, lotes consecutivos quando `E` ainda tem trabalho no anel nunca quebram o lote de `pending_carried`, reduzindo `CarriedOnly` de ~30.000/s para < 500/s.
+
+### 7.2 `BC1-TRAP-2` (`PD2-CARRY` + `BC1-B2`): `DrainCarriedOnEngine()` reentrando em `CatchUpRender(SignalFence)` dispararia `SyncViewEngine()` a cada `CounterReport` drenado
+
+- **O que `32.63` e `32.64` viram e o que deixaram passar:**
+  - `32.63` notou que `DrainCarriedOnEngine()` chama `query_cache.CounterReportAt` → `impl->rasterizer.SyncOperation(...)` (`query_cache.h:385`) → `RasterizerVulkan::SyncOperation` (`vk_rasterizer.cpp:3419`) → `CatchUpRender(CatchUpSite::SignalFence)`.
+  - `32.64` colocou `if (draining_carried) return;` apenas dentro de `DrainCarriedOnEngine()`.
+  - **O furo (`vk_rasterizer.cpp:1339-1351`):** quando `CatchUpRender(SignalFence)` é chamado de dentro de `DrainCarriedOnEngine()`, mesmo que `DrainCarriedOnEngine()` retorne cedo na reentrada, **o `CatchUpRender(SignalFence)` interno continua executando as linhas `1340–1351`**: chama `SyncViewEngine()`, `samples_budget.MarkCaughtUp()`, `TakeNativeFailures()` e `capped_ticks.Advance()` **para cada `CounterReport` drenado**!
+  - **Pior ainda:** quando `DrainCarriedOnEngine()` é chamado de `GateOnEngine` (`:1412`) ou de `GuardStreamWrite` (`:1506, :1514`) — dois sítios que esperam `R` **sem querer fazer `SyncViewEngine()`** —, a chamada interna `CounterReportAt → SyncOperation → CatchUpRender(SignalFence)` forçaria uma execução completa de `SyncViewEngine()` (`Fill` + `Pack` + `ApplyViewUpdate`) dentro de `GuardStreamWrite` e `GateOnEngine`!
+- **Solução fechada em `draw-path-plan.md` 32.65:**
+  - Além de `CarriedQueue::Drain` retirar toda a fila para uma cópia local antes de executar a 1ª op e levantar `draining_carried = true` (`BC1-B2`), **`CatchUpRender` verifica `if (render_thread_on && posted_draws->draining_carried)` no topo (logo após `if (!render_thread->OnLender())`), incrementa `RV::checks.carried_drain_reentries` e retorna imediatamente!** Como `R` já está 100% em dia e parado durante qualquer `DrainCarriedOnEngine()`, o `CatchUpRender(SignalFence)` interno não tem nada a fazer.
+
+### 7.3 `BC1-TRAP-3` (`PD2-SYNC-DIRTY`): `RefreshIfCaughtUp` chamando `SamplesPressure(true)` em toda operação com `R` em dia queimaria CPU de `E`
+
+- **O que `32.60`/`32.62` propunham:** em todo `TryReserveDraw`, `TryReserveClear`, `TryReserveReset` e `TryReserveQuery` (`172.000/s`), se `valid && !HasUnplayedWork()`, chamar `Refresh(pressure(true))`.
+- **Por que isso é uma armadilha:** `R` fica `63,4%` do tempo ocioso (`103343`). Sempre que `R` terminar um draw antes de `E` postar o próximo, `!HasUnplayedWork()` será `true` e `E` chamará `SamplesPressure(true)` — que roda `ledger.Retire()`, varre os reports do tail deduplicando regiões e copia `sizeof(SamplesPressure) > 1 KiB` por valor — mesmo quando `E` acabou de refrescar 1 draw atrás e ainda tem `60` pacotes, `250` slices, `250` reports e `500` bank_slots de folga!
+- **Solução fechada em `draw-path-plan.md` 32.65:**
+  - `SamplesPostBudget` **só** chama `pressure(true)` com `caught_up == true` quando:
+    1. **`needs_refresh == true`** (acabou de sair de um `CatchUpRender` ou `DrainCarriedOnEngine`, então o `ledger` mudou em `E`); **OU**
+    2. **Sob demanda na baixa / cruzamento:** a reserva atual **falharia** com a folga local atual (`room.packets <= Margin`, `room.slices <= Margin`, `room.reports <= Margin` ou `room.bank_slots <= Margin`) **ou**, em `TryReserveQuery`, o report atual **gastaria um pacote** (`!room.regions_known || room.regions_overflow || MayCross(address, width)`).
+  - **Prova de exatidão:** enquanto `needs_refresh == false`, `E` não tocou no `ledger` diretamente e `TryReserve*` descontou o pior caso em `room` e adicionou cada report ao superconjunto `room.regions`. As únicas ações de `R` em background são `Retire()` (que só *aumenta* `packets` e `bank_slots`) ou selo por cruzamento (já pago por `--room.packets`, que só *esvazia* o tail real, aumentando `slices` e `reports` e reduzindo as regiões reais a um subconjunto do superconjunto). Logo, `room` é um limite inferior estrito sem chamar `SamplesPressure(true)` a cada draw!
+
+### 7.4 `BC1-TRAP-4` (`PD2-SYNC-DIRTY` + `PD2-CARRY`): Por que `query` foi o maior sítio de `Park` em `103343` (`42,2 ms/s`, `951/s`) e `ResetCounter` queimou `2,60%` de `E`?
+
+- **Diagnóstico cruzado do log `103343` com o perfil `824fb44e-combo-sem-stats.json.gz`:**
+  - Em `103343`, `E caught R up by entry: query 951/s` (`42,2 ms/s` de espera `Park` de `E` por `R`), com `run on E for samples room 796/s` e `samples seals in a posted packet: cross 0/s`.
+  - Na árvore de chamadas de `GPUBack` do perfil `824fb44e-combo-sem-stats.json.gz`:
+    - **`RasterizerVulkan::ResetCounter` → `CatchUpRender(Query)` → `Park`: `2,60%` de `GPUBack` (~600/s dos 796/s)!**
+    - **`Puller::PublishRelease` → `QueryAtDevice(Payload)` → `CatchUpRender(Query)` → `Park`: `1,44%` de `GPUBack` (~155/s: `951 - 796 = 155/s`)!**
+    - **`Maxwell3D::ProcessQueryGet` → `Query` → `CatchUpRender(Query)`: `~0,28%` (~195/s dos 796/s)!**
+  - **Por que `TryReserveReset` e `TryReserveQuery` recusaram `796 vezes/s` por falta de `samples room` se nenhum report cruzou (`cross 0/s`)?**
+    1. **Causa 4A (`L4-D14`):** todo `TryReserveDraw` ou `TryReserveReset` que via `R` em dia chamava `Refresh(pressure(false))`, **apagando `room.regions_known = false`**! No instante seguinte, com `R` executando o draw (`caught_up == false`), todos os `TryReserveQuery` viam `regions_known == false` e gastavam `--room.packets` (1 pacote por report, esgotando 62 pacotes a cada ~1,1 ms!). Corrigido por `with_regions = true` + `BC1-TRAP-3`.
+    2. **Causa 4B (`room.slices` esgotando a cada 254 draws+resets enquanto o `Ledger` real descarta ou ignora resets!):**
+       - No Ocarina (`103343`), há `59.765 draws/s` e `54.704 resets/s` (`114.469/s`).
+       - `SamplesPostBudget` descontava `--room.slices` em **todo** draw e em **todo** reset, esgotando `254` slices ~450 vezes/s quando `R` estava atrasado!
+       - Mas, no `Ledger` real (`sample_segments.h:411-419`), `ResetTail` **não** gasta slice quando:
+         - **`!ledger.TailHasReport()` (`ResetOutcome::Discard`):** `ledger.Reset()` **descarta o tail e zera `slices = 0`**!
+         - **`ledger.LastStepIsZeroing()` (`ResetOutcome::AlreadyZero`):** o último passo já é um zeroing, então `ResetTail` é **no-op e não incrementa `slices`**!
+- **Solução fechada em `draw-path-plan.md` 32.65 (`BC1-TRAP-4`):**
+  - `SamplesPressure` carrega dois `bool` que o `Ledger` já tem em $O(1)$: `tail_has_report` (`ledger.TailHasReport()`) e `last_is_zeroing` (`ledger.LastStepIsZeroing()`).
+  - Em `SamplesPostBudget`:
+    - `TryReserveStep()` (draw/clear) seta `room.last_is_zeroing = false`.
+    - `TryReserveQuery()` seta `room.tail_has_report = true; room.last_is_zeroing = false;`.
+    - `TryReserveReset()`:
+      - Se `!room.tail_has_report` (invariante: `room.tail_has_report` é superconjunto de `ledger.TailHasReport()`, logo `!room.tail_has_report` implica matematicamente `!ledger.TailHasReport()` → `ResetOutcome::Discard`), **restaura `room.slices = MaxSlices`**, mantém `room.last_is_zeroing = false` e aceita sem gastar slice!
+      - Se `room.last_is_zeroing` (invariante: `room.last_is_zeroing` implica matematicamente `ledger.LastStepIsZeroing()` → `ResetOutcome::AlreadyZero`), aceita sem gastar slice!
+      - Caso contrário (`room.tail_has_report && !room.last_is_zeroing`), exige `room.slices > Margin`, faz `--room.slices` e seta `room.last_is_zeroing = true`.
+
+### 7.5 `BC1-TRAP-5` (`PD2-SYNC-DIRTY`): `view_epoch` sem incremento duplicado no funil
+
+- `view_epoch` em `Maxwell3D` existe exclusivamente para cobrir mutações fora de `written_words` lidas por `RenderViewState::Fill` (`BC1-D4`). Incrementá-lo uma vez na entrada de `CallMethod`, `CallMultiMethod`, `ApplyQuietMacroWrite`, `SetConditionState`, `NoteDirectWrite` e `NoteHleMacroFields` (sem duplicar dentro de `ProcessDirtyRegisters`, que já alimenta `written_words`) cobre 100% das mutações de `Maxwell3D` com 1 instrução não-atômica por entrada.

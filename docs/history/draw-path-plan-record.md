@@ -5430,3 +5430,139 @@ Parei por: fim da entrega.
 - Falha de forma: o assunto de `648b357c` tem 153 caracteres (limite 150; `docs_check --commits` acusa); já publicado, não reescrito.
 - Surpresa: `ring_publish.cpp:181` (`idle_publishes > 0`, modo `back-idle`) falhou uma vez no build ASan e passou em duas repetições; depende do agendamento das threads, preexistente.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.62 Desenho fechado do Bloco Crítico 1 (`BC1-0`, `PD2-SYNC-DIRTY`, `PD2-RT-MEMO`) e delta de `BC1-B1` (`PD2-CARRY`) (planejador, 2026-11-21; sobre `19944ab`, substitui o rascunho `32.60` no registro)
+
+**Estado:** `BC1-0`, `PD2-SYNC-DIRTY` e `PD2-RT-MEMO` **fechados** (aprovados em `32.61`, com todos os `[D]` incorporados); `PD2-CARRY` **delta único** sobre `BC1-B1` para o revisor confirmar antes de o lote ir ao codador. Decisões dos `[D]` de `32.58`/`32.59` e levantamento "Aproveitar a obra" mantidos conforme `32.60` (registro).
+
+#### 1. Fechamento de `BC1-B1` e dos `[D]` de `32.61` (todos verificados no código / log `103343`)
+
+| Item | Decisão | Motivo e grau |
+| --- | --- | --- |
+| **[B] `BC1-B1`** (`PD2-CARRY`) | **aceito — drenagem incondicional em `CatchUpRender`** | Verificado (`vk_rasterizer.cpp:1317, 1339`): `if (!posted_draws->pending_carried.Empty()) { DrainCarriedOnEngine(); }` roda **incondicionalmente** dentro de `if (render_thread_on)` (fora de `if (!render_thread->CaughtUp())`), **antes** de `samples_budget.MarkCaughtUp()` e de `capped_ticks.Advance(...)`. Com ou sem espera, `R` está parado ali, garantindo ordem FIFO antes de `LendDraw`/`TryPost*` recusado e evitando recusa em cascata no orçamento. **Teste + mutante obrigatórios:** op carregada aceita com `R` em dia + `LendDraw`/catch-up verificando que a op executou antes do corpo emprestado e o próximo `TryReserve*` aceita; mutante movendo a drenagem para dentro de `if (!was_caught_up)` deve falhar. |
+| `BC1-D1` (`PD2-CARRY`) | **aceito** | No gancho `FlushCarriedBeforeConsumed()` antes de `GpuSplit::StoreConsumed`: se `render_thread->CaughtUp()`, chamar `DrainCarriedOnEngine()` + `samples_budget.MarkCaughtUp()` (zero pacote); só postar `CarriedOnly` se `!CaughtUp()`. Conferir o contador `alone` na próxima rodada Windows. |
+| `BC1-D2` (`PD2-CARRY`) | **aceito** | Tabela explícita dos 9 leitores de `CaughtUp()` em `vk_rasterizer.cpp` fechada abaixo (seção 2.4). |
+| `BC1-D3` (`PD2-SYNC-DIRTY`) | **aceito** | Medido em `103343`: `fragment barriers posted 1.611–1.652/s`, `fast end posted 0/s`. Sem refrescar antes de `BeginPostedPacket`, um `FragmentBarrier` após `CatchUpRender` deixaria `needs_refresh = true` com `!CaughtUp()`. Solução: em `BeginPostedPacket` (`vk_rasterizer.cpp:1796`), se `samples_budget.NeedsRefresh()`, chamar `samples_budget.RefreshIfCaughtUp(caught_up, SamplesPressureSource())` (custo: 1 ramo `bool` quando `false`). Teste unitário em `render_view.cpp` cobrindo `MarkCaughtUp` → pacote fora do orçamento → `TryReserve*`. |
+| `BC1-D4` (`PD2-SYNC-DIRTY`) | **aceito** | Documentado no fechamento: para `regs`, `written_count == 0` já cobre `ProcessDirtyRegisters`; `view_epoch` cobre especificamente as mutações fora de `written_words` lidas por `Fill`: caminhos especiais de `CallMultiMethod` (`ProcessInlineIndexMultiData`, const buffer), `state.shader_stages` (`ProcessCBBind`), `draw_manager.draw_state`, `engine_state` (macros HLE) e `SetConditionState`. |
+| `BC1-D5` (`PD2-CARRY`) | **aceito** | Justificativa de `kMaxCarried = 8`: com `~109k ops/s` (`~1,83` ops/draw), o comum entre draws é 2 ops (`Reset`+`Report`) e rajadas sem draw chegam a 4–6 ops; 8 cobre rajadas sem `CarriedOnly` e no pior caso sem draws corta `109k/s` para `≤ 13,6k/s`. Custo de memória: `~32 B × 8 = 256 B/slot` (`16 KiB` no anel de 64 slots). |
+| `BC1-D6` (`PD2-RT-MEMO`) | **aceito** | `MarkedRangeCache` reporta `Hit | MissCold | MissCollision` (e `Prepare` reporta reset de geração) para contar separadamente `rt_mark_range_hits`, `rt_mark_range_gen_resets` e `rt_mark_range_collisions` (sob `BackStats::Enabled()`), permitindo calibrar 64 vs. 32/128 entradas. |
+
+#### 2. Especificação fechada dos 4 commits (fonte única para o codador)
+
+##### 2.1 Commit 0 — `BC1-0` (mecânica, aprovado)
+- `render_view.h`: mover `enum class SealCause` e `enum class OtherWait` (renomeando `ProgressCap` → `EngineGate`, texto `"engine gate"`) acima de `CheckSnapshot`/`CheckCounters`; trocar os 4 literais `5` por `static_cast<std::size_t>(...::Count)`.
+- `back_thread_stats.cpp:301`: `seal_alarm` iterando `0..SealCause::Count` com `SealOnRenderIsDefect`.
+- `buffer_cache.h:2744`: `LOG_ERROR` com orçamento (primeiros 8 e potências de 2) em `copy_skipped_unordered` independente de `BackStats::Enabled()`.
+- Atualizar `src/tests/video_core/render_view.cpp` para `"engine gate"`.
+
+##### 2.2 Commit 1 — `PD2-SYNC-DIRTY` (contrato, aprovado)
+- `render_view.h`: (1) fast-path em `Pack` (`!seed && written.Count() == 0` retorna sem varrer/zerar `written.bits`, preservando `note_open_writer` antes em `PackAtDraw`); (2) predicado puro `ShouldSyncView(r_was_caught_up, synced_at_catchup, same_bound, same_epoch, need_seed, hle_writing, written_count, any_forwarded_flag)`; (3) `SamplesPostBudget`: `MarkCaughtUp()` (`valid = true; needs_refresh = true;`), `NeedsRefresh()`, `RefreshIfCaughtUp(caught_up, pressure)` sempre com `with_regions = true` (`L4-D17` opção (a)), recusa conservadora se `!valid || needs_refresh`, deduplicação de `{address, width}` em `TryReserveQuery` e `SamplesStreamer::Pressure` (`L4-D15`), contador `samples_reports_no_packet` em `FormatSamplesSeals` (`L4-D17`), contador `sync_view_skipped`.
+- `maxwell_3d.h`/`.cpp`: `u64 view_epoch{1}` incrementado em `CallMethod`, `CallMultiMethod`, `ApplyQuietMacroWrite`, `SetConditionState`, `NoteDirectWrite`, `NoteHleMacroFields` e `ProcessDirtyRegisters` (papel de `BC1-D4`: cobrir mutações fora de `written_words`).
+- `vk_rasterizer.cpp`: `RenderViewState` guarda `synced_at_catchup`/`synced_bound`/`synced_epoch` (limpo em `AttachViewEngine`, `TryPostDraw`, `EndPostedPacket`, `LendDraw`); `CatchUpRender` pula `SyncViewEngine()` quando `!ShouldSyncView(...)` e chama `samples_budget.MarkCaughtUp()`; `BeginPostedPacket` refresca `samples_budget` se `NeedsRefresh()` (`BC1-D3`).
+- Testes + mutantes em `render_view.cpp` (`ShouldSyncView`, `Pack` vazio, `MarkCaughtUp` + `BC1-D3` pacote fora do orçamento, deduplicação `L4-D15`, `L4-D17` `Draw → Report`, diferencial 40 seeds).
+
+##### 2.3 Commit 2 — `PD2-RT-MEMO` (localizada, aprovado)
+- `render_pages.h`: classe pura `MarkedRangeCache` (64 entradas, endereçamento direto por `(memory, gpu_addr, size)`, ~1,5 KiB no L1) com `Prepare(generation)` (retorna se houve reset), `Lookup(memory, addr, size)` (`Hit | MissCold | MissCollision`) e `Insert(memory, addr, size)`.
+- `vk_rasterizer.cpp`: `RenderTargetKey::Matches`/`Take` comparam `rt_control`, `zeta_enable`, `msaa`, depois só `regs.rt[0..min(rt_control.count, NumRenderTargets))` e `zeta`/`zeta_size` se `zeta_enable != 0`. Em `NoteRenderTargets`: no miss do `rt_key`, chama `rt_cache.Prepare(generation)`, pula `GetSubmappedRange`+`MarkRenderTarget` em `Hit`, acumula novas faixas num array local (até 9) e só chama `rt_cache.Insert` **depois** de `!uncertain && GuardStable(generation, memory.CommandMapGeneration())`. Contadores (`BackStats`): `rt_mark_range_hits`, `rt_mark_range_gen_resets`, `rt_mark_range_collisions` (`BC1-D6`).
+- Testes + mutantes em `render_view.cpp` (`[render-pages]`: hit, miss frio, colisão, reset por geração, não-inserção sem `GuardStable`).
+
+##### 2.4 Commit 3 — `PD2-CARRY` (contrato, **delta de `BC1-B1` para o revisor**)
+- `render_view.h`: fila tipada pura `CarriedQueue<8>` (`CarriedOp { CarriedKind kind; CarriedQueryArgs query; }`; `256 B/slot`, `BC1-D5`), `PacketKind::CarriedOnly`, contadores `carried ops` (`in draws`, `in clears`, `in other`, `alone`, `drained on E`).
+- `vk_rasterizer.cpp`: `TryPostReset` e `TryPostQuery` validam `samples_budget.TryReserve*` e `marks.MarkQuery` no aceite; enfileiram em `posted_draws->pending_carried` (se cheio, enviam `CarriedOnly` sem `Fill`/`ApplyViewUpdate`). `TryPostDraw` e `EndPostedPacket` movem `pending_carried` para `slot.carried` somente após todos os `return false`, imediatamente antes de `Post`. Em `R`, `PlayCarried(slot)` roda em FIFO antes do corpo do pacote (`PlayDraw`, `PlayOutsideDraw`; em `CarriedOnly` sem `ApplyViewUpdate`).
+- **Tabela fechada dos leitores de `CaughtUp()` em `vk_rasterizer.cpp` (`BC1-D2`):**
+  - `HasUnplayedWork()` = `!render_thread->CaughtUp() || !posted_draws->pending_carried.Empty()`.
+  - `:1317` (`CatchUpRender`): `CaughtUp()` decide `WaitPlayedSlept`; **depois, incondicionalmente dentro de `if (render_thread_on)` (`BC1-B1`)**, se `!pending_carried.Empty()`, chama `DrainCarriedOnEngine()` **antes** de `samples_budget.MarkCaughtUp()` e de `capped_ticks.Advance(...)`.
+  - `:1412` (`GateOnEngine`): `CaughtUp()` decide `WaitPlayed`; depois, incondicionalmente, `DrainCarriedOnEngine()` antes de `FlushPending`.
+  - `:1480` (`GuardStreamWrite`): usa `!HasUnplayedWork()`; nos ramos `catch_up()` e `remap_retry()`, chama `DrainCarriedOnEngine()` após `WaitPlayed` (`PD2-E5-B1`).
+  - `:1671`, `:1888`, `:1906`, `:1941` (`TryReserveDraw`/`Reset`/`Clear`/`Query`) e `BeginPostedPacket` (`BC1-D3`): passam **`!HasUnplayedWork()`** como `caught_up`.
+  - `:1677`, `:1828` (`capped_ticks.Arm`): **mantêm `render_thread->CaughtUp()` cru** (ops carregadas não carimbam ticks no scheduler).
+- **Fronteira `E → Front` (`BC1-D1`):** `RenderThread::flush_carried_hook` em `render_thread.h` (mesmo padrão de `front_drain_hook`), chamado em `GpuSplit::StoreConsumed` (`gpu_split.cpp:292`) **antes** de `consumed.store(position, std::memory_order_seq_cst)`. Se `pending_carried.Empty()`, 1 ramo e sai; se `render_thread->CaughtUp()`, chama `DrainCarriedOnEngine()` + `samples_budget.MarkCaughtUp()` (zero pacote); senão posta `PacketKind::CarriedOnly` para `R`.
+- **Testes + mutantes (`render_view.cpp`):** `CarriedQueue` FIFO/cheio/limpeza, `HasUnplayedWork` impedindo `RefreshIfCaughtUp`, **teste de `BC1-B1`** (op carregada aceita com `R` em dia + `LendDraw`/catch-up → op executa antes do corpo e próximo `TryReserve*` aceita, com mutante movendo a drenagem para dentro de `if (!was_caught_up)`), teste diferencial do `Ledger` com ops carregadas + drenagem em `E` + `CarriedOnly`.
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.64 Delta de `BC1-B2` (`PD2-CARRY`) sobre `32.63` (planejador, 2026-11-21; sobre `54eafaf`)
+
+**[B] `BC1-B2` aceito e fechado** (vale para `CatchUpRender`, `GateOnEngine`, `GuardStreamWrite` e o gancho `FlushCarriedBeforeConsumed` de `BC1-D1`, pois todos passam por `DrainCarriedOnEngine()`):
+1. **Guarda de reentrada + retirada antes de executar (`CarriedQueue::Drain` / `DrainCarriedOnEngine()`):**
+   - Se `draining_carried == true` (membro `bool` de `E`), `DrainCarriedOnEngine()` é **no-op explícito** e incrementa `RV::checks.carried_drain_reentries` (sob `BackStats::Enabled()`, impresso junto à linha `carried ops` — nunca em silêncio, `AGENTS.md` 5.1).
+   - Caso contrário, levanta `draining_carried = true` (restaurado por `SCOPE_EXIT`), **move/retira a fila inteira para uma cópia local (`const auto ops = std::exchange(pending_carried, {});`, ou retira cada op da fila antes de executá-la)** e só então executa cada op em ordem FIFO. Assim, quando `CounterReportAt → SyncOperation → CatchUpRender(SignalFence)` (ou `Drain → SignalFence`) reentra em `DrainCarriedOnEngine()`, a fila já não contém nenhuma op em curso e a guarda encerra a chamada interna imediatamente.
+2. **Teste + mutantes obrigatórios (`src/tests/video_core/render_view.cpp`):**
+   - Caso de teste em que uma op carregada (em um lote de ≥2 ops) reentra em `Drain(...)` durante a própria execução (simulando `CounterReportAt → SyncOperation → CatchUpRender`): verifica que cada op executa **exatamente uma vez** em ordem FIFO, `carried_drain_reentries` conta cada reentrada e a fila termina vazia.
+   - **Mutantes obrigatórios (os dois têm de falhar):** (a) "limpa a fila só depois do laço" e (b) "sem a guarda `draining_carried`".
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.58 Parecer dos diffs de 2026-11-21: `AUD-B1`, `AUD-D1`..`D7`, `L4-0` e `L4-1` sobre `648b357` (revisor, 2026-11-21)
+
+**Veredito:** `aprovado` (Item 1: `138fc34`, `9ccd881`; Item 2: `15f2751`, `648b357`). [B] abertos: nenhum.
+
+- **Conferido (verificado no código):**
+  - `AUD-B1` (`138fc34`): `GeometryBindingMemo::NeedsWriteSync` e a chamada em `BufferCache::GeometryBinding` (`buffer_cache.h`) batem com `FindBuffer`/`SynchronizeBufferWrites` (`buffer_cache.h`, `32.53` opção b e `32.57` saída a); resíduo declarado da chamada sem teste automático aceito conforme `32.57`.
+  - `AUD-D1`..`D7` (`9ccd881`): todas as sete notas de `32.52`/`32.53` aplicadas; em `RecordListedPageCopies`, pular sob `unordered` após `TakePending()` mantém `entry.writes` adiantado em `ListPageCopies::Table` (`list_page_copies.h`), então `CanUseCopy` devolve `FallbackStale`/`FallbackNew` e nunca serve bytes antigos.
+  - `L4-0` (`15f2751`): todos os pontos de espera de E por R em `render_thread=on` cobertos (`LendDraw`, `CatchUpRender`, `GateOnEngine`, `GuardStreamWrite`, `TryPostDraw`, `BeginPostedPacket`); `WaitSpan` não lê o relógio sem contador; `PostEntry` em `DRAW_NAMES` com `static_assert` (`L4-D13`).
+  - `L4-1` (`648b357`): invariante de `32.7` preservada; `SamplesPostBudget::MayCross` e `ReportWidth` coincidem com `Ledger::TailCrosses` e `PrepareReport` (`sample_segments.h`, `vk_query_cache.cpp`); `RenderThread::CaughtUp()` usa `memory_order_acquire` (`render_thread.h`), garantindo visibilidade segura do `ledger` e do `Retire()` em `Pressure()`; todos os 5 sítios de `Checkpoint()` passam por `CheckpointFor` com log e alarme nas causas de defeito (`L4-D10`); teste diferencial cobre 40 seeds × 3.000 operações contra o `Ledger` real. A rodada Windows `824fb44` (`critical-path-study.md` 1, medido) confirmou `samples seals in a posted packet` com `full 0, slices 0, reset 0, other 0`, `skipped inside a posted packet or a draw scope` em `0/s` e queda de 57% em `run on E for samples room`.
+- **[D] `L4-D14` (`L4-1`, interação de `L4-D12` com o padrão `Draw → Report`):** `TryReserveDraw`/`Clear`/`Reset` com R em dia chamam `RefreshIfCaughtUp(true, pressure, false)`, o que zera `regions_known` (`render_view.h`). Quando E posta o draw e o `CounterReport` chega em seguida com R ainda executando esse draw (`caught_up == false`), `TryReserveQuery` encontra `regions_known == false` e gasta 1 pacote conservadoramente mesmo sem cruzamento (verificado no código; hipótese de que explique parte dos ~800/s `run on E for samples room` que restaram em `824fb44` com `cross 0/s`). Alternativa: preservar o superconjunto em `Refresh(false)` quando o número de reports do tail não subiu, ou aguardar `PD2-CARRY`.
+- **[D] `L4-D15` (`L4-1`, duplicatas em `room.regions`):** `TryReserveQuery` (`render_view.h`) e `Pressure(true)` (`vk_query_cache.cpp`) inserem `{address, width}` sem deduplicar; 65 reports repetidos no mesmo endereço marcam `regions_overflow = true` e fazem cada report seguinte gastar 1 pacote (conservador, sem risco de correção; verificado). Alternativa: ignorar `{address, width}` já presente em `regions[0..region_count)`.
+- **[D] `AUD-D8` (`AUD-D1`, `copy_skipped_unordered` sem alarme fora de stats):** `RecordListedPageCopies` só conta `copy_skipped_unordered` com `BackStats::Enabled()` e sem `LOG_ERROR` nem alarme na `STATS_LINE` (`buffer_cache.h`, `back_thread_stats.cpp`). Hoje é 0 (`824fb44`/`103534`, medido); se compute ou mesh forem postados no futuro, um `LOG_ERROR` com orçamento ou alarme na linha evita que passe despercebido sem stats.
+- **[D] `L4-D16` (forma):** o assunto de `648b357` tem 153 caracteres (limite 150; já registrado em `32.56`).
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura dos 4 diffs (`138fc34`, `9ccd881`, `15f2751`, `648b357`) e do código ao redor (`buffer_cache.h`, `list_page_copies.h`, `geometry_binding_memo.h`, `uniform_stream_reuse.h`, `vk_buffer_cache.h`, `render_view.h`, `render_thread.h`, `sample_segments.h`, `vk_query_cache.cpp/h`, `vk_rasterizer.cpp/h`, `back_thread_stats.cpp/h`, `src/tests/video_core/render_view.cpp`). **Não rodou:** harnesses, mutantes e `msvc-check` (já rodados e relatados pelo codador em `32.55` e `32.56`, sem alteração de código); Windows (`824fb44` já rodou para `L4-0`/`L4-1`/`AUD-D1`, falta partida com fences `Accurate` para `AUD-B1`).
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.59 Segunda revisão independente dos diffs de 2026-11-21 (revisor adicional, 2026-11-21; sobre `4e54748`)
+
+Releitura dos quatro diffs (`138fc34`, `9ccd881`, `15f2751`, `648b357`) feita sem partir do 32.58, a pedido do usuário.
+**Veredito: concordo com o `aprovado` de 32.58** — reconferi as premissas que decidem e nenhuma caiu. Aqui fica só o
+que 32.58 não tem; o que coincide está lá (um fato, um lugar), inclusive a interação de `L4-D12` que os dois acharem
+por caminhos diferentes.
+
+**Conferido por conta própria (verificado, não repete 32.58):** a aritmética que mantém a invariante de 32.7 fecha com
+os números do código — exigir `reports > Margin` e `slices > Margin` deixa o tail real em `MaxReports - reports_now` e
+`MaxSlices - slices_now`, logo `ReportsFull` e `Slices() == MaxSlices` são inalcançáveis no R e só o cruzamento sela
+lá; o `report_width` passado em `TryPostQuery` é o `ReportWidth(HasTimeout)` que o `CounterReportAt` usa, 8 ou 4, não
+os 16 da marca; o `playing_packet` é `thread_local` (`render_pages.h:158`), então a guarda do `AUD-D1` no E só vê o
+`CommandsOpen()`, como pretendido; e o `NULL_BUFFER_ID{0}` é **verdadeiro** em `operator bool`
+(`common/slot_vector.h:31`), então o `!= NULL_BUFFER_ID` do `AUD-B1` corrige o `static_cast<bool>` que 32.57 pedia —
+fica dito para ninguém "consertar" de volta, já que o predicado puro recebe um `bool` e o teste não distingue.
+
+**[D] `L4-D17` (a alternativa de `L4-D14` não é segura como está).** 32.58 sugere "preservar o superconjunto em
+`Refresh(false)` quando o número de reports do tail não subiu". Não serve: um selo no E esvazia o tail e `n` reports
+novos o devolvem à mesma contagem com **outras** regiões, e aí o superconjunto velho perde região que o tail real tem
+— o cruzamento real deixa de ser cobrado, que é exatamente o que o limite superior existe para impedir. Saídas sãs:
+(a) carregar as regiões em **todo** `Refresh` (o desenho original de 32.49); ou (b) o `Ledger` ganhar uma geração de
+tail, subida em `AddReport` e em `Seal`, na chave do que foi preservado. Recomendo (a), e o custo é o argumento: o
+`SamplesPressure` tem o `std::array<SampleRegion, 64>` por valor, então `Pressure(false)` já zera e copia ~1 KiB a
+cada chamada e só poupa o laço de preenchimento — pelo meu teto de 32.50 (registro), ~0,02 ms/quadro contra os
+0,8–1,2 ms que o item persegue. Com `cross 0/s` medido em `824fb44`, hoje não se distingue "o superconjunto não
+ajuda" de "o superconjunto quase nunca está armado"; pedir também `reports sem pacote / reports` na linha.
+
+**[D] `L4-D18` (`L4-0`, o sítio `progress cap` não é o `ProgressCap`).** O `TimedWait` está na espera de
+`RasterizerVulkan::GateOnEngine` (`vk_rasterizer.cpp:1413`); o `ProgressCap` (`:1425`) não tem `WaitPlayed` próprio —
+ele alcança por `CatchUpRender(Other)`, que a linha já conta em `catch_up_wait_ticks`. O enumerador, o comentário e o
+nome impresso dizem `progress cap`, então a linha que vai escolher o próximo desenho aponta para a função errada. O
+tempo medido está certo; é o rótulo. Pedir `engine gate`. **Retirada:** a origem é minha — o `L4-D7` de 32.50
+(registro) citou `:1396` como `ProgressCap`, e era o `GateOnEngine`.
+
+**[D] `L4-D19` (arranjos dimensionados por literal e alarme por índice).** `other_wait_ticks` e
+`samples_seals_posted` são `std::array<..., 5>` no `CheckSnapshot` e no `CheckCounters` (`render_view.h:1253`, `:1255`,
+`:1288`, `:1289`), e `OtherWaitNames`/`SealCauseNames` também usam o literal 5 — os `static_assert` comparam os nomes
+com o `Count`, então acrescentar um enumerador **e** o nome passa pelos dois e transborda os contadores (escrita fora
+da faixa, em silêncio). Os `enum` estão declarados depois das duas estruturas, que é o que forçou o literal: mover os
+`enum` para cima e dimensionar tudo por `Count` fecha. No mesmo espírito, o `seal_alarm`
+(`back_thread_stats.cpp:301`) soma os índices 1 a 4 em vez de usar o `SealOnRenderIsDefect`, então reordenar o `enum`
+inverte o alarme sem avisar.
+
+**Fora do diff:** nada além do que 32.58 lista. O quadro do topo fica como está (`aprovado` por 32.58); esta seção não
+muda estado.
+
+**Rodou:** só leitura dos quatro diffs e do código ao redor, mais os `run.sh` dos harnesses e a lista de corpos do
+`extract_hooks.py`. **Não rodou:** harnesses, mutantes e `msvc-check` (rodados e relatados em 32.55 e 32.56, sem
+mudança de código desde); Windows. Nada medido; os números de `824fb44` que cito são os de 32.58 e do
+`critical-path-study.md`.
+
