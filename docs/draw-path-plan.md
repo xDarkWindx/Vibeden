@@ -515,3 +515,69 @@ e o `msvc-check` já relatados. **Não rodou** — build completo, jogo e A/B no
   1. `LW-2b`: primeiro `gpu_list_reads=verify` (`0` divergências); depois `cut` normal medindo queda de `FallbackStale(Cpu)` (`1.572–1.885/s`), `Finish()/s` (`127–159/s`), `front time on GPU-written lists` e `back idle`.
   2. `FM-1`: queda de `FrontRunMacro` / `drain end to next publish` (`61–65 µs`) sem estatísticas.
   3. `BC-U2`: primeiro `uniform_stream_reuse=keep-verify` (`verify_mismatches == 0` e taxa de `provable/s`); depois `keep` vs `off` medindo queda no tempo útil de **`E`** (e total `E + Park` no Combo), imagem e cauda. Só vira padrão após A/B positivo.
+
+### 32.90 Parecer do desenho do Bloco Crítico 3 (32.89) sobre `8f8d0ce` (revisor, 2026-11-21)
+
+**Veredito:** bloqueado. [B] abertos: BC3-B1, BC3-B2, BC3-B3, BC3-B4. A retirada de `C3-E4` está confirmada
+(`maxwell_3d.cpp:773–777`, `acquire_answer.h:536–540,599–618`). Nenhuma armadilha de `critical-path-study.md` 7 é
+tocada. `LW-2b` está exato nos quatro casos, e conferi `list_page_copies.h:65–132`, `gpu_written_list.h:240–275` e
+`buffer_cache.h:2467–2490,2623–2720`. Os [B] estão em `FM-1` (vida e alcance) e em `BC-U2`, que repete a forma de `BC-U1`.
+
+- **[B] BC3-B1 (`FM-1`, vida da view):** `MemoryRead` é o alias de quatro sítios que fazem
+  `const MemoryRead memory_read = [&]...`: `maxwell_3d.cpp:1396,1618,1785` e `macro.cpp:1357`. Com uma view não-dona, a
+  view guarda o endereço de um lambda temporário, que morre ao fim da declaração. A view fica pendurada no hit de
+  memória da macro. O desenho cita `kepler_compute.cpp`, que não constrói `MemoryRead`, e omite `macro.cpp`. Fecha
+  quando: o construtor a partir de rvalue é `= delete`. Os quatro sítios passam a usar lambda nomeado + view.
+  `macro.cpp` entra na lista de arquivos. Um `static_assert(!std::is_constructible_v<MemoryReadView, L&&>)` entra no teste.
+- **[B] BC3-B2 (`FM-1`, span 1-shot):** `FrontRunMacro` lê `fs.parameters` também depois da execução.
+  `consumed` (`maxwell_3d.cpp:1424`), a rota `macro_on_back` (`MOB::Decide`, `:1519`), `DeferWords` (`:1560`),
+  `FrontVerifyAfter` (`:1565`) e `clear` (`:1567`) dependem dele. Se um deles ficar em `fs.parameters` com o span direto,
+  a macro vai ao back sem parâmetros e a imagem sai errada, sem erro. Fecha quando: o desenho diz que `FrontRunMacro`
+  recebe `std::span<const u32>` e lista todo uso acima como lido dele. O teste cobre o 1-shot com
+  `macro_on_back=on` e `verify`.
+- **[B] BC3-B3 (`BC-U2`, cobertura não fechada):** o caminho rápido de hoje lê a memória do jogo a cada bind
+  (`buffer_cache.h:1394–1396`). Por isso ele é imune a escritas que o rastreador não vê. `keep` troca essa base pela
+  confiança no rastreador, mas a lista de escritores termina em "ex.:". Há escritores fora dela sem
+  `MarkRegionAsCpuModified`. O download de buffer do cache de texturas usa `WriteBlockUnsafe`
+  (`texture_cache.h:1355`). O preenchimento `remap_const` de 1 ou 2 bytes em `maxwell_dma.cpp:107` escreve sem aviso
+  algum. Sem um inventário fechado, a afirmação "Cobertura completa" fica como hipótese (5.4). Um escritor esquecido gera
+  uniforme velho sem contador (5.1). Fecha quando: há um inventário fechado das escritas na memória do jogo em
+  `src/video_core` e nos serviços (`WriteBlockUnsafe`, `Write<T>`, `device_memory.Write*`). Cada escritor sobe a geração
+  ou tem prova e contador de que não cai em página de UBO, com um teste por subida nova. A alternativa é declarar `keep`
+  como mitigação relaxada (4.1), que só é selecionável enquanto o inventário não fecha.
+- **[B] BC3-B4 (`BC-U2`, a armadilha de `BC-U1`, `32.35`):** `keep` acrescenta `IsRegionCpuModified` +
+  `DirtyGenerationSum` em cada bind (~15 mil por quadro: 2.902 draws × 5,34 UBOs). O hit exige `tracked`. Toda página de
+  UBO que o motor escreve por CB data vira `CpuModified`, pelo caminho `WriteBlockCached(Memo)` → `FlushCaching` →
+  `WriteMemory`, e o caminho rápido nunca a limpa, porque não chama `SynchronizeBuffer` (`buffer_cache.h:1376–1396`).
+  A taxa de hit é então uma premissa não medida, num custo por draw em `E`. É a forma exata que regrediu em `BC-U1`. A
+  estrutura ampliada já tem `MissStreakLimit`/`BypassBinds` (`uniform_stream_reuse.h:28–30`), mas o desenho não os leva
+  para `keep`. Fecha quando: `keep` e `keep-verify` usam o bypass por sequência de misses e não tocam a tabela de 2,46 MiB.
+  `keep-verify` conta as recusas por causa (`untracked`, geração, tick, endereço/tamanho). A rodada no Windows tem uma
+  condição de parada escrita: com `provable/s` abaixo do limiar que o planejador fixar, não há A/B de `keep`.
+- **[D] BC3-D1 (`LW-2b`, premissa do ganho):** `Finish()` é por corte. Uma única página do corte que caia por `Upload`,
+  `Clear` ou `Inline` (~200/s) ou por `Incomplete` mantém o `Finish`. `stale_kind` guarda a última mutação, então a
+  página `Cpu` que depois recebe `Upload` continua stale. Alternativa: na rodada, contar os cortes cujo único motivo de
+  queda era `Cpu`, e acompanhar `FallbackIncomplete` e `Upload` depois de `LW-2b`.
+- **[D] BC3-D2 (`LW-2b`):** mais hits geram mais espera de tick de cópia com o mutex preso
+  (`ServeListPagesFromCopies`, hoje 42–70 ms/s). O ganho é `Finish` menos essa espera. Medir `copy_wait_ticks` junto.
+- **[D] BC3-D3 (metas):** os −2,5 a −3,5 ms de `LW-2b` no estudo (`critical-path-study.md` 4, 1.1 ii) incluíam cortar o
+  `split.Drain()`, que o desenho preserva. A meta conjunta de −5,5 a −8,0 ms fica, portanto, otimista. Com a saída de
+  `C3-E4`, o maior item de `F ↔ E` (1.2, acquires `equal`, 686 + 1.052/s) fica sem dono. Alternativa: registrá-lo em
+  `plan.md` ou `backlog.md`.
+- **[D] BC3-D4 (`FM-1`, diagnóstico):** o estudo atribui o `new`/`free` a `std::vector`, mas `fs.parameters` usa
+  `clear()` e mantém a capacidade (`maxwell_3d.cpp:1425`). A causa via `std::function` é plausível, mas é hipótese. O SBO
+  do `std::function` do MSVC x64 é de 56 B, não de 32 B (hipótese, não conferida aqui), e com 9 refs (72 B) a alocação
+  continua. Pare se: o perfil depois de `FM-1` ainda mostrar `operator new` sob `FrontRunMacro`. O contador de alocações
+  do teste fica num TU próprio.
+- **[D] BC3-D5 (`FM-1`, Fenômeno 2):** cortar tempo de `F` só rende se `E` espera `F`. Medir o `back not busy` e o
+  `drain end to next publish`, não só a fatia de `FrontRunMacro`.
+- **[D] BC3-D6 (`BC-U2`):** `StreamEpoch()` é `scheduler.CurrentTick()` (`vk_buffer_cache.cpp:1289`), lido em `E`. Com
+  `render_thread=on`, R grava o draw postado depois. Rodar `keep-verify` também no Combo. O `FlushCaching` antes de todo
+  bind (`vk_rasterizer.cpp:1173,1770,2228`) é o que torna a escrita de CB data visível ao rastreador. Escrever isso como
+  invariante, com teste.
+- **[D] BC3-D7 (circuit breaker):** `LW-2b` é a 3ª tentativa nas listas e `BC-U2` é a 2ª nos UBOs. As duas miram causas
+  medidas, então não recomendo parar. Cada uma ganha um "Pare se" no desenho fechado.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura (desenho, estudo e código citado). **Não rodou:** harnesses e mutantes (desenho, sem código);
+logs `103726`/`103343` não estão no repositório, e os números do estudo foram aceitos como relatados.

@@ -3,6 +3,8 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff
 
 ## 1. Agora
+- **Bloco Crítico 3 bloqueado no desenho** (32.90 sobre `8f8d0ce`): BC3-B1/B2 em `FM-1` (vida da view,
+  usos de `fs.parameters`), BC3-B3/B4 em `BC-U2` (inventário de escritores, bypass e parada). `LW-2b` sem [B]. Próximo: delta.
 - **Bloco Crítico 2 aprovado para o codador.** RT-M1 em 32.73 e PD2-WFI em 32.82, sobre `8ff7262`.
   `BC2-B5` fechado e nenhum `[B]` aberto no desenho. Próxima revisão é do diff.
 - **Bloco Crítico 1 aprovado na revisão do diff** (32.87, micro-delta `53a880fd`, relato 32.86).
@@ -23,6 +25,7 @@ Atualizado: 2026-11-21 · `dev` no commit deste handoff
 - O planejador lê 32.87 e usa 32.83 para a validação do Bloco 1 no Windows.
 
 ## 5. Armadilhas desta tarefa
+- No delta do Bloco 3, conferir os 4 sítios de `MemoryRead` e todo uso de `fs.parameters` em `FrontRunMacro`.
 - Conferir o teste dos dois retornos rápidos e a exceção do ramo lento no código de produção.
 - A previsão do tail após WFI depende da publicação. Uma reserva marcada `needs_refresh` ainda recusa.
 - O hit relaxado da macro tem duas leituras acquire e nenhuma espera nova. `carried_alone` soma ops.
