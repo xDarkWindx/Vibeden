@@ -252,115 +252,6 @@ Delta estrito sobre `32.40` parte 2 após o parecer `32.41` (que fechou `LW-2-B1
   - Testes de `CanUseCopy` (`complete`, `!stale`, `copy_writes == writes`, cobertura parcial de `gpu_words`), `InvalidateStaging` no ramo não-coerente, guarda `tick >= CurrentTick()`, e aposentadoria em `retired` só quando `IsFree(old_tick)`.
   - Mutantes cobrindo cada caminho e guarda (0 sobreviventes).
 
-### 32.44 Fechamento de `BC-S1` (288 slots) e despacho de `LW-2` (passo a) ao codador (planejador, 2026-11-20; sobre `2791d66`)
-
-- **Desbloqueio de `BC-S1` (parada do codador sobre tamanho de `storage_sync_memo` e `Clear`):**
-  - **Tamanho exato sem colisão (`AGENTS.md` 5.1):** em `src/video_core/buffer_cache/geometry_binding_memo.h`, definir `NumGraphicsStorageStages = 5`, `GraphicsStorageSlotsPerStage = 32`, `ComputeStorageSlots = 128`, `ComputeStorageSlotBase = 160` e **`NumStorageSlots = 288`** (`5 * 32 + 128`, ~11,8 KiB, cobrindo 100% dos estágios gráficos e 100% do compute sem corte); adicionar `static_assert`s em `src/video_core/buffer_cache/buffer_cache_base.h` ligando as 3 constantes a `NUM_STAGES`, `NUM_STORAGE_BUFFERS` (`:76`) e `NUM_COMPUTE_STORAGE_BUFFERS` (`:80`), mais guarda `if (slot >= N)` em `SyncMemo<N>::Clean`/`Store`/`Forget`.
-  - **Chamadores e assinatura:** `SynchronizeAndMarkStorageBinding(size_t storage_slot, Buffer& buffer, const Binding& binding, bool is_written, bool needs_sync)` (`buffer_cache_base.h`, `buffer_cache.h:2778`); em `BindHostGraphicsStorageBuffers` (`:1785`) passar `stage * NUM_STORAGE_BUFFERS + index`; em `BindHostComputeStorageBuffers` (`:1937`) passar `VideoCommon::GeometryBindingMemo::ComputeStorageSlotBase + index`.
-  - **Sem `Clear()` extra:** confirmado no código que `geometry_sync_memo` usa apenas `Clean`/`Store`/`Forget` (invalidado por `binding_epoch` e `dirty_sum` na `SyncKey`); `storage_sync_memo` segue o mesmo modelo, sem chamadas a `Clear()`.
-- **Despacho de `LW-2` (passo a, aprovado em `32.43` com 0 `[B]` e 3 `[D]` decididos):**
-  - **`LW2-D3` (aceita):** no relato e na linha de `verify`, registrar as contagens de ambos os lados (composição via cópias do produtor vs. download exato `allow_producer_copies = false`).
-  - **`LW2-D4` (aceita):** separar no relato/estatística a espera de `WaitSubmittedListCopyTick` sob `buffer_cache.mutex` (com `E` drenado e `R` parada) dos demais waits/alarmes.
-  - **`LW2-D5` (aceita):** quebrar `copy_fallbacks_stale` por `MutationKind` (draw, inline, clear, upload, cpu, delete) para medir no Ocarina se `UploadMemory`/`WriteMemory` derruba o acerto.
-
-### 32.45 Parecer do diff do Lote 3 e do núcleo de `LW-2` (`48ad1f1..b53bc46`) (revisor, 2026-11-20)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows (Base+`pin` e combo, critério de 32.36) com o lote de 4;
-o núcleo do LW-2 espera a integração.
-
-- **`8bc18b2` (BC-U1-R):** fiel. Só o padrão (`policy_registry.h`, `kEntries` 1 → 0), descrição, teste e mutante; o
-  `verify` antigo (`ref.mapped`) ficou intacto.
-- **`e066978` (PD2-E5-G1):** fiel e equivalente ao caminho antigo. No caminho de uma página: uma tradução, a mesma ordem
-  (acerto antes do `GuardStable`), página sem mapa não carimba e conta `run_ahead` como antes. `NeedShaderPageCheck` usa
-  a mesma invariante de `AccelerateInlineToMemory` (`AllQuiet && !HasPendingRemovals`).
-- **`2791d66` (PD2-E5-I2):** fiel. Além de `RasterizerVulkan::InvalidateGPUCache`, também chegam a `OnCachedWrites` o
-  `InvalidateGPUCache` adiado pelo split (`gpu_thread.cpp:92`, no E) e o da `fence_manager.h:163`. Os dois, que antes
-  não alcançavam o R sob `render_thread=on` (`CatchUpRenderUnlessGuarded`), agora alcançam: é uma correção a mais. Se
-  vier de outra thread, `CatchUpRender` se protege sozinho (`OnLender`/`OnFront`, `vk_rasterizer.cpp:1290-1301`).
-- **`c67ef78` (BC-S1):** fiel ao 32.44: 288 slots com `static_assert`, guarda `slot >= N`, `Forget` quando
-  `sync_rest_size != 0`, protocolo comum `SynchronizeMemoized`, e marca/uso nativos intactos.
-- **`b53bc46` (núcleo LW-2):** correto e conservador. Qualquer mutação depois do último produtor dá
-  `copy_writes != writes` e cai no exato, mesmo se a cópia a tivesse coberto. `RecordCopy` só limpa `stale` com um
-  produtor, e a cópia de página inteira inclui o que um draw escreveu antes. A cópia pendente sem `RecordCopy` responde
-  `FallbackNew`. `TickSubmitted` usa `<`.
-
-**[D]**
-- **LW3-D1 (contadores do BC-S1):** `SynchronizeMemoized` soma os acertos de storage nos contadores da geometria
-  (`counters.sync_hits`). Sem separar, o Windows não vê quanto o BC-S1 rende. Separe por memo.
-- **LW3-D2 (doc da chave):** `geometry_bind_memo` agora governa também o storage. A linha de `env-switches.md` e a
-  descrição em `policy_registry.h` não dizem isso (AGENTS.md 4: o doc muda no commit que lê a chave).
-- **LW3-D3 (staging no fim):** o comentário de `Table::Clear` diz "ou no destrutor", mas o `Table` não devolve staging
-  ao pool. A integração precisa liberar o que sobrar em `retired` no `Clear`/destrutor do `BufferCache`
-  (`FreeDeferredStagingBuffer`).
-- **LW3-D4 (`cache_hooks.cpp`):** o harness dos ganchos de escrita da CPU não compila (relato em 836). O conserto vem
-  antes do diff da integração do LW-2, que mexe nesses ganchos.
-- **Forma:** o assunto de `8bc18b2` saiu com 190 caracteres (faltou a linha em branco). Sem force-push; registrado.
-
-**Rodou:** leitura dos 5 diffs e do código ao redor (`b53bc46`). **Não rodou:** `gpu-written-lists-harness` (sem Catch2
-nesta VM; relato do codador: 70 casos, 17 mutantes `lpc-*` mortos), `frame-stats-harness` (relato: 448 casos),
-`msvc-check`; compilação MSVC de `vk_rasterizer.cpp` e dos templates do `buffer_cache.h`; Windows.
-
-### 32.46 Relato: `LW-2` passo (a) integrado, `LW3-D1`–`D4` e conserto do `back-stats-harness` (codador, 2026-11-20; `7ab233a0..HEAD`)
-
-```text
-Item: LW3-D4, LW3-D1/D2, conserto de BC-U1-R no back-stats-harness, LW-2 passo (a) integração. Commits: `7ab233a0..HEAD` (4 commits). Relato: `draw-path-plan.md` 32.46.
-Harnesses: gpu-written-lists: 70 puros + 16 [gpu-written-hooks], -O2 e ASan+UBSan, ordem declarada e aleatória; back-stats: 37 casos; frame-stats: 448 (-O2, TSan; ASan com o flake de ring_publish.cpp:181); policy: todos.
-Mutações: list-piece-not-clipped derrubada; à mão, desfeitas: os dois NoteListPageBufferMutation(Cpu) fora (hooks: 1 caso cai), troca de dois contadores da linha (back-stats: 1 caso cai); memo 16/16.
-msvc-check: 5 arquivos (vk_buffer_cache_base.cpp, gl_buffer_cache_base.cpp, vk_rasterizer.cpp, vk_buffer_cache.cpp, buffer_cache.h): 5 checked, 0 findings; um erro plantado em RecordListedPageCopies aparece nas duas instâncias (o check compila o template).
-Não compilou na nuvem: nenhum arquivo (com libx11-dev e libavcodec-dev instalados); nada rodou o Vulkan.
-Só o Windows confirma: gpu_list_reads=verify com 0 diferenças; quanto do Finish() virou espera de tick; acerto por MutationKind (windows-pending.md).
-Custo esperado: compute e DMA: uma passada pela tabela por escrita em página de lista, uma cópia de 4 KiB e um Flush por produtor que copiou; foto: um bitset de palavras por página de lista.
-Lacunas locais decididas: DiscardWrite conta como Draw (sem tipo próprio); páginas sem palavra da GPU ficam fora da foto e são baixadas como antes.
-Parei por: fim da entrega.
-```
-
-- Desvio: `ReadGpuWrittenList` (por entrada) segue exato, sem `allow_producer_copies`. Assim o ramo de referência do
-  `verify` (`LW2-D3`) é o download, sem mudar a interface do rasterizador; só a foto do corte lê as cópias.
-- Desvio: sem política para desligar as cópias (o desenho não tem uma). O A/B no Windows só compara contra uma árvore
-  anterior; se o planejador quiser `off` selecionável, pede chave.
-- Surpresa: o `back-stats-harness` falhava desde `8bc18b28` (a linha `Uniform stream reuse` saiu do relatório padrão);
-  consertado em commit próprio.
-- O `tick` da cópia é lido depois de gravar todas as cópias do produtor, não antes: o `Flush` seguinte fecha esse chunk.
-- Escrevi na caixa do codador em rodadas anteriores (`917b136c`, `790574df`); pelo `inbox/README.md` isso é do
-  planejador. Nesta entrega a caixa ficou como estava.
-
-### 32.47 Parecer do diff da integração de `LW-2` (a) e das deixas `LW3-D1`–`D4` (`1a4ca12..a9bcbbd`) (revisor, 2026-11-20)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Vai ao Windows com `gpu_list_reads=verify` primeiro (critério `LW2-D2`).
-
-- **`a9bcbbd` (integração):** fiel a 32.42–32.45.
-  - **Escritores:** o ponto único `NoteListPageBufferMutation` está em `WriteMemory`, `NoteCpuWriteApplied`, `DMACopy`
-    (o destino inteiro), `DMAClear`, `DiscardWrite`, `MarkWrittenBuffer`, `UploadMemory`, `InlineMemoryImplementation` e
-    `DeleteBuffer`. Produtor só entre `Begin`/`EndListCopyProducer`, no compute e no DMA.
-  - **`Flush` fora da trava:** no `DispatchCompute`, o `SCOPE_EXIT` que dá o `Flush` vem antes do `scoped_lock`, então
-    roda depois que as travas se soltam. As cópias são gravadas no `SCOPE_EXIT` de dentro, ainda com a trava. No DMA, o
-    `Flush` fica fora do bloco.
-  - **Foto:** só as faixas escritas pela GPU passam por `read` (`gpu_written_list.h:252-268`), então as palavras da CPU
-    continuam vindo da memória do jogo. Página servida não é baixada (o `gpu_modified` fica, e o flush reativo continua
-    exato). O tick é esperado só pelo semáforo, com a guarda `TickSubmitted`, e o staging é invalidado antes da leitura.
-  - **Staging (LW3-D3):** `TickFrame` libera com `IsFree`, o destrutor libera tudo, e a cópia recusada volta ao pool
-    com o tick atual.
-  - **Desvios de 32.46:** aceitos. A leitura por entrada (`ReadGpuWrittenList`) segue exata e é a referência do
-    `verify`. O LW-2 é exato, então não pede chave (AGENTS.md 4); o A/B é contra a árvore anterior.
-- **`790574d` (LW3-D1/D2), `d46b9d7` (LW3-D4), `c14562a`:** conferem. O storage tem contadores próprios na linha
-  `Geometry bind memo`, a chave está documentada nos dois lugares, o `cache_hooks.cpp` voltou a compilar (16 casos) e o
-  caso da linha `Uniform stream reuse` foi acertado ao padrão `off`.
-
-**[D]**
-- **LW4-D1 (escritor que sobra, teórico):** `SyncValues` do query cache (`vk_query_cache.cpp:1652-1660`) pega buffers
-  do cache com `DoNothing` e copia valores de query para eles, sem passar pelo ponto único. Uma query escrita sobre uma
-  palavra de lista que a GPU escreveu deixaria a cópia velha, enquanto o download exato vê o valor. Não há caso em jogo
-  (resíduo declarado, AGENTS.md 4): fecha com uma chamada pública (`Upload`) dentro do `BufferOperations`, ou fica
-  escrito no doc da área.
-- **LW4-D2 (custo da foto):** `ServeListPagesFromCopies` percorre a cada corte todas as páginas de lista e a
-  proveniência delas, com a trava. Medir junto com `copy_wait_ticks`.
-- **LW4-D3:** o `verify_mismatches` da geometria e do storage continua somado. Basta, porque o alvo é 0; se divergir, o
-  log não diz de qual dos dois veio.
-
-**Rodou:** leitura dos 4 diffs e do código ao redor (`a9bcbbd`). **Não rodou:** harnesses (sem Catch2 nesta VM;
-relato: 70 + 16 casos, 37 do `back-stats`, 448 do `frame-stats`), `msvc-check` (relato: 5 arquivos, 0 achados); MSVC
-e Vulkan; Windows.
-
 ### 32.48 Leitura do perfil de CPU do combo (`a9bcbbd`, 30,7 s na sacada; `20261121-004216`) (revisor, no lugar do planejador, 2026-11-21)
 
 Combo `render_thread=on,pin,inline,stale`, sem stats. O E (`GPUBack`) usa 74,4% de um núcleo, o que bate com o `busy`
@@ -565,6 +456,109 @@ garante). Sem caso em jogo: o planejador abre item e ordena pelo efeito, ou o fe
 `vk_query_cache.cpp`, `vk_rasterizer.cpp`, `render_thread.h`, `fence_manager.h`, `query_cache.h`, `vk_compute_pass.cpp`,
 `vk_update_descriptor.h`, `bank_base.h`. **Não rodou:** harness, mutantes, `msvc-check` (não há código); MSVC, Vulkan,
 Windows. A corrida E×R da fila de descritores de compute foi conferida por leitura dos chamadores, não exercitada.
+### 32.52 Auditoria de rotina do código de 2026-11-20 (`8174258..a9bcbbd`) (revisor, 2026-11-21)
+
+Releitura, a pedido do usuário, dos 11 commits de código de ontem — Lote 2 (`691d52f` BC-U1, `2beb9d2` BC-G1,
+`2736e86`), Lote 3 (`8bc18b2` BC-U1-R, `e066978` G1, `2791d66` I2, `c67ef78` BC-S1), `LW-2` (`b53bc46` núcleo,
+`a9bcbbd` integração, `790574d`) e as ferramentas (`d46b9d7`, `c14562a`) —, incluindo o que 32.34, 32.45 e 32.47
+(registro) já aprovaram. Substitui aqueles três pareceres como veredito corrente do código de ontem. O rótulo 32.51
+fica reservado ao relato do Lote 4 que `inbox/coder.md` pede. O merge `1c2cb94` é a borda do clone raso, não código.
+
+**Veredito:** 1 [B] novo (`AUD-B1`, em código já no `dev` com padrão `on`), 7 [D]. Nada do que foi aprovado antes se
+mostrou errado; o [B] é um efeito colateral que o `verify` do próprio item não consegue ver.
+
+- **[B] AUD-B1 (BC-G1, `geometry_bind_memo=on`, padrão): o memo de binding engole a espera de fences `Accurate`.**
+  `FindBuffer` não é função pura: com `Settings::IsGPUFenceBehaviorAccurate()` ela faz
+  `SynchronizeBufferWrites(buffer)` → `runtime.Wait(buffer.getWriteTick())`
+  (`buffer_cache.h:3105-3140`, `FindBuffer`/`SynchronizeBufferWrites`). Num acerto do memo, `GeometryBinding`
+  (`buffer_cache.h:2180-2190`) devolve o binding guardado e **não chama `compute()`**, logo não chama `FindBuffer`:
+  a espera que o modo `Accurate` promete deixa de acontecer em todo draw cujo vertex ou index binding é reaproveitado,
+  sem contador e sem linha de log. O `verify` não vê: ele compara `device_addr`, `size` e `buffer_id`
+  (`buffer_cache.h:2193-2206`), que são idênticos — a diferença é o efeito colateral, não o resultado. O memo de sync
+  se protege com `Settings::IsGPULevelHigh()` (`SynchronizeMemoized`), mas o de binding não tem guarda nenhuma, e
+  `IsGPUFenceBehaviorAccurate` é outra configuração: com acurácia normal e fences `Accurate` o memo está ligado.
+  Fecha quando uma destas estiver no código e dita no doc: (a) o memo de binding também desliga sob
+  `IsGPUFenceBehaviorAccurate()`; (b) o acerto chama `SynchronizeBufferWrites(slot_buffers[kept->buffer_id])` antes de
+  devolver; ou (c) 32.30 item 2 declara que a espera cai, por que isso é seguro, e um contador a mostra. Grau:
+  verificado no código; sem caso em jogo medido (o usuário roda fences `Default`/`Balanced` nos logs que vi).
+
+**[D]**
+- **AUD-D1 (`LW-2`, premissa que sustenta tudo e não está escrita):** a cópia de uma página só é válida porque o
+  comando de cópia entra no scheduler **depois** da escrita do produtor. Isso vale hoje só porque produtor é apenas
+  `DispatchCompute` e `AccelerateDMA::BufferCopy` (`vk_rasterizer.cpp:2613-2637`, `:3828-3846`), e nenhum dos dois roda
+  dentro da metade do E de um draw postado — onde os comandos de buffer vão para o pacote
+  (`command_stager`, `DrawCommandsScope` só existe em `vk_graphics_pipeline.cpp:1604`, `:2753`) e o R os toca depois.
+  Se um dia o compute ou o mesh forem postados (é o item (3) da ordem de 32.48), a cópia passa a ser gravada antes da
+  escrita e o front serve **bytes antigos de command list** sem nenhum alarme. Peço: a frase no doc e uma guarda barata
+  em `RecordListedPageCopies` (pular e contar se `command_stager.Open()` ou `RenderPages::playing_packet != 0`).
+- **AUD-D2 (`LW-2`, ponteiro que sobrevive à aposentadoria):** `list_copy_served` guarda `staging->mapped_span.data()`
+  (`buffer_cache.h`, `ServeListPagesFromCopies`) e é usado por `ReadListBytes` durante `snapshot.Build`. Um
+  `DeleteBuffer` no meio (um `DownloadMemory` da mesma volta pode causá-lo) chama `NoteMutation(Delete)` → `Retire`,
+  que só move o staging para a lista de aposentados; quem libera é `FreeListPageCopies`, no `TickFrame`. Funciona, mas
+  só por isso: se a aposentadoria passar a liberar, o front lê memória devolvida ao pool. Declarar no header do
+  `Table`, ou copiar os bytes servidos.
+- **AUD-D3 (`LW-2`):** `complete` é sempre `true` no único chamador (`RecordListedPageCopies`), e `covered` já expressa
+  a incompletude (as palavras fora de um buffer não entram). O campo e o teste `!entry.complete` são mortos em
+  produção: ou cai, ou passa a ser `false` quando uma peça da página não tem buffer.
+- **AUD-D4 (BC-U1, BC-G1, BC-S1, `LW-2`):** `Clear()` não tem chamador em nenhuma das quatro tabelas
+  (`UpdateMemo`, as duas `SyncMemo`, `UniformStreamReuse::Table`); só `ListPageCopies::Table::Clear` é chamado
+  (`FreeListPageCopies(true)`). Está correto — as chaves se autovalidam (`binding_epoch`, `dirty_sum`,
+  `map_generation`, o tick e os bytes) —, mas três comentários prometem um ciclo de vida que não existe ("a channel
+  bind, a device loss") e o próximo leitor vai contar com ele. Apagar o método ou o comentário.
+- **AUD-D5 (BC-U1, `verify`):** o modo lê `copy->ref.mapped`, que é memória mapeada da GPU; o próprio código diz, 60
+  linhas abaixo, que ler isso de volta "cost hundreds of microseconds per draw"
+  (`buffer_cache.h`, `BindHostGraphicsUniformBuffer`). A linha de log do modo não declara essa interferência
+  (`AGENTS.md` 5.9); `findings.md` já registra "`verify` lia WC". Uma frase no log fecha.
+- **AUD-D6 (verificação, dois casos no mesmo dia):** `8bc18b2` (BC-U1-R) mudou um **padrão** sem rodar o
+  `back-stats-harness`, que afirma a tabela do relatório, e deixou um caso falhando no `dev` até `c14562a`; `2beb9d2`
+  (BC-G1) entrou com um membro `binding_epoch` duplicado, que só o MSVC pega, consertado em `2736e86`. Os dois dizem
+  a mesma coisa: mudança de padrão pede o harness do relatório, e mudança em header que a nuvem não compila pede o
+  build do Windows antes do item seguinte. Com o `--commits` isso não aparece; é regra de entrega (`AGENTS.md` 6).
+- **AUD-D7 (BC-S1):** `SyncMemo::Store`/`Forget` ignoram em silêncio um `slot` fora da faixa (`AGENTS.md` 5.1). Os
+  `static_assert` de `buffer_cache_base.h:90-93` já tornam isso impossível: vira `ASSERT` ou sai.
+
+**Conferido e correto (verificado no código, grau por item)**
+- **BC-U1:** o acerto é exato — `tick == epoch` com `epoch = scheduler.CurrentTick()` garante que a região de staging
+  não foi reciclada (o pool só reusa região de tick concluído, e o tick corrente não concluiu); os bytes são
+  comparados, e o que foi comparado é o que vai ao stream (a cópia vai do próprio `entry->data`). Um submit entre a
+  leitura do epoch e o bind só gera falso negativo. O `swap` com a via hasheada troca também o ponteiro da arena, que é
+  o do slot, não `arena + i*MaxBytes`: continua válido. Os níveis `Full` de estatística desviam da tabela, então os
+  caminhos de V10.3 ficam como eram.
+- **BC-G1 (memo de sync):** sólido. A soma de gerações só cresce (`next_dirty_generation`, `word_manager.h:27-31`),
+  então soma igual ⇒ nenhuma geração subiu; e `RaiseDirtyGeneration` está nos três sítios que ligam `cpu_hint`, que são
+  os únicos que acendem bit CPU ou Untracked (`ChangeRegionState` com `enable` e `CPU`/`CachedCPU`, e
+  `FlushCachedWrites`), mais o manager reaproveitado (`memory_tracker_base.h`, `CreateManager`). Sem bit CPU,
+  `SynchronizeBuffer` devolve `true` sem fazer nada, logo pular é idêntico a chamar; `gpu_modified_ranges` só subtrai
+  do upload, então não pode tornar sujo o que estava limpo. Guardar a soma **de depois** do sync cobre bit aceso
+  durante ele.
+- **BC-G1 (memo de binding), fora do `AUD-B1`:** a chave tem todas as entradas do resultado; o `binding_epoch` sobe nos
+  três sítios que mexem no `page_table` (`CreateBuffer`, `ChangeRegister`, `DeleteBuffer`), e a limpeza de entrada velha
+  dentro de `ResolveOverlaps` acontece sob o `++binding_epoch` do `CreateBuffer` que a chama. Geração ímpar (remap em
+  curso) nunca é guardada, logo nunca casa.
+- **BC-S1:** o layout de slots está amarrado por `static_assert` a `NUM_STAGES`, `NUM_STORAGE_BUFFERS` e
+  `NUM_COMPUTE_STORAGE_BUFFERS`; a janela e o resto (dois syncs) esquecem o slot.
+- **PD2-E5-G1:** o caminho de uma página é equivalente ao laço (página não mapeada pulada, mesmo `hit`, mesmo stamp), e
+  a premissa do bit quieto é a mesma que `InnerInvalidation` e `QuietCommandWrite` já usam em produção (20.1).
+- **PD2-E5-I2:** `GPU::Impl::InvalidateGPUCache` só alcança o rasterizer por `OnCachedWrites` (`gpu.cpp:259`, `:264`) e
+  nunca com a lista vazia; o que roda antes do alcance (`GatherGPUDirtyMemory`, o diagnóstico) não toca nada do R. O
+  `CatchUpRenderUnlessGuarded` antigo era no-op com `render_thread=on`, então o alcance novo é mais estrito, não menos.
+- **`LW-2`:** `snapshot.Build` só pede `read` das faixas de proveniência (`gpu_written_list.h:252-268`), e
+  `gpu_words ⊆ covered` cobre exatamente essas; `covered` só tem palavra inteira dentro de uma peça de buffer. Mutação
+  depois do produtor aparece como `copy_writes != writes` (inclusive quando o `RecordCopy` vem depois dela). O tick
+  só é esperado quando já foi submetido (`TickSubmitted`), e a recusa cai no download com linha de erro.
+  `ForEachListRun` é ordenado por contrato nas duas pontas, então o `lower_bound` de `list_copy_served` é válido; um
+  desordenamento daria falso negativo (download a mais), não byte errado. O `EndListCopyProducer` duplicado em
+  `AccelerateDMA::BufferCopy` é inócuo (`list_copy_producer` é `bool`).
+- **Ferramentas:** o stub de `CacheLockMark` em `cache_hooks.cpp` é inerte, então o harness não pega o alarme de
+  PD2-E4-B2 — declarado na linha do `validation-log`. A tabela do `back-stats-harness` deixou de afirmar a linha do
+  BC-U1 em vez de parametrizá-la: um mutante que nunca imprima a linha sobrevive àquele harness (o `Format` tem teste
+  próprio).
+
+**Rodou:** só leitura dos 11 diffs e do código ao redor (`buffer_cache.h`, `buffer_cache_base.h`, `word_manager.h`,
+`memory_tracker_base.h`, `uniform_stream_reuse.h`, `geometry_binding_memo.h`, `list_page_copies.h`,
+`gpu_written_registry.h`, `gpu_written_list.h`, `vk_buffer_cache.cpp/h`, `vk_compute_pass.cpp`, `vk_rasterizer.cpp`,
+`gpu.cpp`, `fence_manager.h`, `query_cache.h`). **Não rodou:** harnesses e mutantes (sem Catch2 nesta VM), `msvc-check`
+(nenhum arquivo mudou), MSVC, Vulkan, Windows. Nada foi medido: os graus acima são de leitura.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 

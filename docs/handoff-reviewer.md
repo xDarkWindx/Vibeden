@@ -1,9 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-21 sobre `81a5bcf9`.
+Atualizado em 2026-11-21 sobre `8987fd6`.
 
 ## 1. Agora
 
+- **Auditoria de rotina do código de ontem (32.52, a pedido do usuário):** 1 [B] `AUD-B1` (BC-G1: o memo de binding perde o `SynchronizeBufferWrites` dos fences `Accurate`, invisível ao `verify`; está no `dev` com padrão `on`) e 7 [D]. Precisa de dono: é código já aprovado, então o planejador abre item (ou manda o delta ao codador) e decide a ordem. `AUD-D1` vale antes de postar compute ou mesh.
 - Parecer do desenho do Lote 4 (32.50, **2ª leitura**; a 1ª foi ao registro): **bloqueado por `L4-B1`, `L4-B2`, `L4-B3`**, 9 [D]. O que mais importa: `L4-B3` (o desenho reverte a invariante de 32.7 — nenhum selo no R — e a prova que cita está no `Drain`, não no `Checkpoint`) e `L4-D1` (o contrato de `B4'` já não se sustenta: selo duplo do `PrepareCounter` superestima `packets` em 2; sem caso em jogo). Falta o fechamento do delta; `inbox/coder.md` segue travado e as duas caixas são tiradas pelo planejador (`inbox/README.md`). `L4-D9`: `L4-0` primeiro, e o `L4-1` entra como correção, não pela régua dos 3 ms.
 - Planejador fora: o usuário pediu o desenho ao revisor. Perfil lido (32.48); Lote 4 desenhado (32.49: L4-0, L4-1).
 - Integração LW-2 (a) + LW3-D1..D4 aprovada (32.47, 3 [D]). Windows: Lote 3 + LW-2 com `gpu_list_reads=verify` primeiro.
