@@ -3,21 +3,21 @@
 Atualizado: 2026-11-21 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- **Bloco Crítico 1 — micro-delta final `BC1-B5` entregue (`53a880f`, relato `32.86` em `155d1e9`):** `DecideMacroQueryRead` + `FlushRegion` bloqueiam `StaleHit` após `fatal_halt` (473 casos `O2`/`TSan`/`ASan+UBSan`, 18/18 mutantes derrubados, `msvc-check` 3/3 limpo). Encaminhado ao revisor em `docs/inbox/reviewer.md`.
-- **Bloco Crítico 2 (`RT-M1` + `PD2-WFI`):** desenho **100% aprovado** (`32.73`, `32.82`, `666d4d1`, 0 `[B]`); pronto para despachar ao codador assim que o revisor fechar `BC1-B5` (`32.86`).
-- Próximo passo: receber aprovação final do Bloco Crítico 1 pelo revisor e imediatamente despachar o Bloco Crítico 2 ao codador (além de liberar o A/B do CB1 no Windows).
+- **Bloco Crítico 1:** **100% aprovado** pelo revisor (`5e54ce3`, `32.87`, 0 `[B]`) e registrado em `docs/windows-pending.md` para A/B na sacada (`53a880fd`).
+- **Bloco Crítico 2 (`RT-M1` + `PD2-WFI`):** desenho aprovado (`32.73`, `32.82`) e **despachado ao codador** em `docs/inbox/coder.md` (2 commits compiláveis: `RT-M1` e `PD2-WFI`, reaproveitando `RenderThread::fatal_halt` + `WaitListCut` + `FlushRegion` já prontos do Bloco 1).
+- Próximo passo: receber a entrega do Bloco Crítico 2 (`32.88`) do codador e encaminhar ao revisor; e ler o A/B Windows do Bloco Crítico 1 quando o usuário rodar.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.81–32.86 e `inbox/reviewer.md`.
+- `draw-path-plan.md` 32.72–32.87, `inbox/coder.md` e `windows-pending.md`.
 - `critical-path-study.md` 4, 6 e 7.
 
 ## 3. Aguardando validação
-`windows-pending.md`: A/B do Bloco Crítico 1 na sacada assim que `32.86` for aprovado; pendentes antigos: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on`.
+`windows-pending.md`: **Bloco Crítico 1 (`53a880fd`)** pronto para A/B na sacada; pendentes antigos: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para revisor: **Revisão de diff do micro-delta final de `BC1-B5` (`53a880fd`, `draw-path-plan.md` 32.86)** · `inbox/reviewer.md`.
-- Para codador: nenhuma (aguarda fechamento de `32.86` para despachar o Bloco Crítico 2 aprovado).
+- Para codador: **Bloco Crítico 2 (2 commits: `RT-M1` e `PD2-WFI`)** · `inbox/coder.md`.
+- Para revisor: nenhuma (aguarda entrega de `32.88`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`, `tools/qt-library-harness/`).
