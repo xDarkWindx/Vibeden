@@ -222,6 +222,9 @@ public:
         namespace S = VideoCommon::Samples;
         ledger.Retire();
         VideoCommon::RenderView::SamplesPressure pressure;
+        pressure.unbudgeted_mutations = UnbudgetedLedgerMutations(); // BC1-B3: read with the ledger state it describes
+        pressure.tail_has_report = ledger.TailHasReport();           // BC1-TRAP-4: a reset's outcome is predicted
+        pressure.last_is_zeroing = ledger.LastStepIsZeroing();
         pressure.packets = S::MaxPackets - ledger.InFlight();
         pressure.slices = S::MaxSlices - ledger.Slices();
         pressure.reports = S::MaxReports - ledger.TailReports();
@@ -232,6 +235,12 @@ public:
         if (with_regions) {
             pressure.regions_known = true;
             ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
+                // L4-D15: a region once (the superset only needs the distinct ones).
+                for (std::size_t i = 0; i < pressure.region_count; ++i) {
+                    if (pressure.regions[i].address == address && pressure.regions[i].width == width) {
+                        return;
+                    }
+                }
                 if (pressure.region_count < VideoCommon::RenderView::MaxSampleRegions) {
                     pressure.regions[pressure.region_count++] = {address, width};
                 } else {
@@ -240,6 +249,18 @@ public:
             });
         }
         return pressure;
+    }
+
+    /// BC1-B3 (docs/draw-path-plan.md 32.67): ledger mutations made outside a posted packet (E, the front under a fence, a lent
+    /// body), which no SamplesPostBudget reservation paid for. Inside a posted packet the budget already counted them, so
+    /// they are not counted (one branch). The budget re-reads the counter when it differs from the one its room was taken at.
+    void NoteUnbudgetedMutation() {
+        if (VideoCommon::RenderPages::playing_packet == 0) {
+            unbudgeted_ledger_mutations.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
+    [[nodiscard]] std::uint64_t UnbudgetedLedgerMutations() const {
+        return unbudgeted_ledger_mutations.load(std::memory_order_relaxed);
     }
 
     // Called by draw entry points BEFORE taking either cache lock. No wait is allowed in StartCounter.
@@ -287,6 +308,7 @@ public:
         const auto [reserved, slot] = current_bank->Reserve();
         if (!reserved) throw std::runtime_error("sample query slot reservation failed");
         ledger.Begin(current_bank_id, current_bank->Generation(), slot);
+        NoteUnbudgetedMutation();
         current_bank->AddReference();
         active_slot = slot;
         scheduler.Record([pool = current_bank->GetInnerPool(), slot](vk::CommandBuffer cmdbuf) {
@@ -322,6 +344,7 @@ public:
                 Drain();
             })) {
         case VideoCommon::Samples::ResetOutcome::Zeroed:
+            NoteUnbudgetedMutation(); // ResetTail's AddZeroing
             Count(BackStats::shared.sample_resets_zeroed);
             return;
         case VideoCommon::Samples::ResetOutcome::AlreadyZero:
@@ -333,6 +356,7 @@ public:
         }
         for (const auto& span : ledger.Tail()) CheckedBank(span).CloseReference(span.count);
         ledger.Reset();
+        NoteUnbudgetedMutation();
     }
 
     size_t WriteCounter(DAddr address, bool has_timestamp, [[maybe_unused]] u32 value,
@@ -365,6 +389,7 @@ public:
         query->flags &= ~VideoCommon::QueryFlagBits::IsOrphan;
         if (has_timestamp) query->flags |= VideoCommon::QueryFlagBits::HasTimestamp;
         ledger.AddReport(index, address, width);
+        NoteUnbudgetedMutation();
         // The report is not final at creation: the synchronization that seals the tail gives it its position
         // in a packet, and Pop publishes its value, with no mutable global amend (BaseStreamer's amend stays zero).
         return index;
@@ -490,6 +515,7 @@ private:
     }
     void Checkpoint() {
         auto packet = ledger.Seal();
+        NoteUnbudgetedMutation(); // BC1-D10: with the Seal itself, so no direct caller of Checkpoint escapes the count
         if (!cpu_only) {
             const auto src = *buffers[packet->buffer].samples;
             scheduler.RequestOutsideRenderPassOperationContext();
@@ -612,6 +638,7 @@ private:
     size_t current_bank_id{};
     size_t active_slot{};
     Ledger ledger;
+    std::atomic<std::uint64_t> unbudgeted_ledger_mutations{0}; ///< NoteUnbudgetedMutation
     VideoCommon::Samples::Totals totals;
     StagingBufferPool& staging_pool;
     bool diagnose_values{};
@@ -1388,6 +1415,10 @@ QueryCacheRuntime::QueryCacheRuntime(VideoCore::RasterizerInterface* rasterizer,
 
 VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure(bool with_regions) {
     return impl->sample_streamer.Pressure(with_regions);
+}
+
+std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {
+    return impl->sample_streamer.UnbudgetedLedgerMutations();
 }
 
 void QueryCacheRuntime::Bind3DEngine(Maxwell3D* maxwell3d) {
