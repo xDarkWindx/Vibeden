@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI (`BC2-B3` fechado) delta `BC2-B2/B5` no revisor (32.78)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1 no codador (32.65–32.68); RT-M1 `aprovado` (32.73); PD2-WFI `bloqueado` (`BC2-B5`, 32.79)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -580,3 +580,26 @@ revisão de desenho. Jogo e A/B dependem do Windows.
      4. **`E` (topo de `TryPost*`):** lança `std::runtime_error`.
    - **Teste obrigatório (`render_view.cpp`):** injetar miss com (a) `E` ociosa e Frente aguardando `WaitForRenderAtDrain()` / `GpuSplit::Drain` (aborta com exceção explícita antes de autorizar leitura de semáforo, sem deadlock), (b) `DrawIndirect` via `LendDraw → CatchUpRender`, e (c) cópia de junção em `cont.commands` de pacote já enfileirado em `R` (`0` comandos gravados e snapshot pinado por `sync_missed_pin`).
 
+### 32.79 Parecer do delta de PD2-WFI (32.78) sobre `61f23b4` (revisor, 2026-11-21)
+
+**Veredito** — PD2-WFI bloqueado. [B] aberto — `BC2-B5`. `BC2-B2` fechado. RT-M1 segue aprovado.
+
+- **`BC2-B2` fechado no desenho.** O `Detach` encerra a captura e entrega o prefixo sem replay
+  (`buffer_commands.h:777–790`, `vk_buffer_cache.cpp:277–290,470–488`). O delta descarta o slot e propaga
+  a falha de preparação. Sai assim do caminho que promovia páginas limpas a sujas e retomava pelo legado.
+  A injeção continua entre consumir a marca e codificar o upload. Na revisão do diff, conferir a publicação
+  do halt e a liberação da trava e de `PrepareScope` antes de propagar a falha.
+- **[B] `BC2-B5` segue aberto no corte de command lists.** O hook pós-`WaitForAllPosted` fecha `Drain` e
+  `WaitUntil` com o split ativo (`gpu_split.cpp:332–375`), inclusive a leitura direta de semáforo apontada em
+  32.77. Já `WaitListCut` só chama a variante lenta quando `cut_target > consumed_cache` (`gpu_split.h:284–287`).
+  A variante lenta também retorna cedo se o novo load já alcançou o alvo (`gpu_split.cpp:404–414`). Em ambos
+  os retornos a Frente pode estar vendo E em dia com o halt já publicado por R, e `DmaPusher` segue para
+  classificar e ler a entrada (`dma_pusher.cpp:190–237`). No ramo que espera, o hook roda no destrutor
+  implícito `noexcept` de `RenderToo`. Lançar dali aciona `std::terminate` em vez de propagar a falha pelo
+  caminho descrito no delta. Fecha quando o halt impede o consumo também nos dois retornos rápidos e o
+  ramo que espera propaga a falha fora do destrutor, ou quando a execução é encerrada na origem do miss.
+  Injetar o halt nos três ramos do corte. Verificar que a entrada não é lida nem processada e que o caso
+  sem halt preserva a saída rápida.
+
+**Rodou** — leitura de 32.78 e das rotas citadas. **Não rodou** — harnesses, mutantes e `msvc-check` por ser
+revisão de desenho. Jogo e A/B dependem do Windows.
