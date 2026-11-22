@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `entregue` (RT-M1 e PD2-WFI, 32.88), revisão e Windows pendentes** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; `RT-M1` aprovado (32.98), micro-delta de `PD2-WFI` `entregue` (32.101), revisão do delta e Windows pendentes** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -493,3 +493,17 @@ de 56 B do MSVC inclui o ponteiro de vtable da implementação, por isso a captu
   - **`BC4-D2` (aceito):** em `HandleTableCache<4>`, testar **`std::memcmp` direto na via mais recente (MRU)** sem calcular `CityHash64`; calcular `CityHash64` só no miss da via MRU para filtrar as outras 3 vias (leitura única no hit comum).
   - **`BC4-D3` (aceito):** teste TSan de `QC-1` inclui produtor simulando **`R`** (serializado com `E` via `CatchUpRender`/pacotes) além de `E` e da thread de fences.
   - **`BC4-D4` (aceito):** atualizar o item 3 de `ring_shortcuts` em `docs/env-switches.md` no mesmo commit de `QC-1`.
+
+### 32.101 Relato: micro-delta final do Bloco Crítico 2 (codador, 2026-11-22; `861c61f7..8d67976e`)
+
+```text
+Item: BC2-B6 e BC2-D3. Commits: `861c61f7..8d67976e` (1 commit de código). Relato: `draw-path-plan.md` 32.101.
+Harnesses: frame-stats: 481 casos e 1.346.900 asserções por build em O2, TSan e ASan/UBSan. O2 passou na repetição do mesmo binário com seed 12334111. Duas asserções de escalonamento preexistentes (WaitForAllPosted e RingPublish) falharam na primeira execução. Sonda com o ramo postado de SyncValues e gravador substituto: alvo válido grava uma cópia. Ausência no primeiro valor ou após um válido publica o halt e deixa o lote sem gravação.
+Mutações: 4 de 4 derrubadas por asserção, controle 0 de 69. O mutante específico de BC2-B6 restaurou MarkAsWritten.
+msvc-check: sobre 1a7170e, 4 de 4 arquivos verificados, 0 achados. docs_check e code_index sem problemas.
+Não compilou na nuvem: build completo do emulador, incluindo vk_rasterizer.cpp e vk_query_cache.cpp. A nuvem conferiu a sintaxe.
+Só o Windows confirma: build, imagem e A/B na sacada do Ocarina (32.81).
+Custo esperado: elimina as marcas de escrita e o agendamento de download por página na obtenção do WFI. Falta medir no Ocarina.
+Lacunas locais decididas: a escolha da operação é uma constante exercitada no harness. O teste modela o despacho de ObtainCPUBuffer e usa as estruturas reais de faixas, registro de escritas e mutações LW-2. A base 861c61f7 só acrescentou docs sobre 1a7170e.
+Parei por: fim da entrega.
+```

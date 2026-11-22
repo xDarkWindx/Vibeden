@@ -1,12 +1,11 @@
 # Handoff: codador
 
-Atualizado: 2026-11-21 · branch `dev`
+Atualizado: 2026-11-22 · branch `dev`
 
 ## 1. Agora
 
 - Em curso: nenhum.
-- Próximo passo: revisão do Bloco Crítico 2 em `draw-path-plan.md` 32.88.
-- Bloco Crítico 3 (32.95) na fila após o Bloco Crítico 2.
+- Próximo na fila: Bloco Crítico 3 (32.95 e 32.100).
 
 ## 2. Leia antes de agir
 
@@ -19,7 +18,7 @@ Atualizado: 2026-11-21 · branch `dev`
 
 ## 4. Passagens em aberto
 
-Entregas ainda sem revisão do diff: Bloco Crítico 2 (32.88); `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`, `draw-path-plan.md` 32.18); `capture_compat=off|on` (`docs/measurement.md` 5); PD2-E4e, PD2-E5, GPU-AFFINITY e JIT-CLOCK (`draw-path-plan.md` 31.1, 32.1, 34.3, 34.4); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
+Entregas ainda sem revisão do diff: micro-delta `BC2-B6`+`BC2-D3` (32.101); `PD2-E5-S1` (`66cbd7a`) e `PD2-E5-H1` (`127f916`, `draw-path-plan.md` 32.18); `capture_compat=off|on` (`docs/measurement.md` 5); PD2-E4e, PD2-E5, GPU-AFFINITY e JIT-CLOCK (`draw-path-plan.md` 31.1, 32.1, 34.3, 34.4); `plan.md` 1 (item 2) e 3; DP0 simulação (`draw-path-plan.md` 7.2); aplicação das seguradas nas command lists GPU (`gpu-produced-data-plan.md` 15.45, branch `coder-cl-held-apply`); contadores do custo das command lists GPU (15.53, no `dev`); linha da espera da trava por núcleo (`draw-path-plan.md` 11.2, `1e6c58a7`); protótipo de E2a (11.3); MD-0 (14.2); GW (13.1); protótipo de MD (14.3); UM-0 (`unified-memory-plan.md` 4.1).
 
 - Fora do delta: parte A do lote de command lists do Ocarina em `dp0-sim` (2026-11-15, branch local da sessão anterior).
 

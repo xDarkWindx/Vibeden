@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-11-21 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
+Atualizado: 2026-11-22 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
 
 ## 1. Ordem agora
 
@@ -11,7 +11,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco 1** **aprovado** (`5e54ce3`, `32.87` → A/B Windows); **Bloco 2**: `RT-M1` **aprovado** (`8c6d838f`), micro-delta `BC2-B6`+`BC2-D3` (`PD2-WFI`, `32.98`/`32.100`) **despachado ao codador** (`inbox/coder.md`); **Bloco 3** (`LW-2b`, `FM-1`, `BC-U2`, `32.95`) e **Bloco 4** (`QC-1` + `TC-M1`, `32.96`+`32.99`+`32.100`) aprovados na fila | codador / usuário (Windows) | `draw-path-plan.md` 32.88–32.100; `critical-path-study.md` 1–7; `inbox/` |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco 1** **aprovado** (`5e54ce3`, `32.87` → A/B Windows); **Bloco 2**: `RT-M1` **aprovado** (`8c6d838f`), micro-delta `BC2-B6`+`BC2-D3` (`PD2-WFI`) **entregue para revisão** (32.101); **Bloco 3** (`LW-2b`, `FM-1`, `BC-U2`, `32.95`) e **Bloco 4** (`QC-1` + `TC-M1`, `32.96`+`32.99`+`32.100`) aprovados na fila | codador / usuário (Windows) | `draw-path-plan.md` 32.88–32.101; `critical-path-study.md` 1–7; `inbox/` |
 | 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`), **Bloco Crítico 1** (`32.87`) e **`RT-M1`** (`32.98`) | planejador | `draw-path-plan.md` 32.58–32.100 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` aprovado dentro do **Bloco Crítico 3** (`32.95`), na fila após `BC2-B6` | codador (fila) | `draw-path-plan.md` 32.89–32.95; `critical-path-study.md` 2, 4 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -22,14 +22,14 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- Nenhum desenho em revisão. **Micro-delta `BC2-B6`+`BC2-D3`** (`PD2-WFI`, `32.100`) despachado ao codador (`inbox/coder.md`); **Bloco Crítico 3** (`32.95`) e **Bloco Crítico 4** (`32.100`) prontos na fila logo após.
+- Nenhum desenho em revisão. **Bloco Crítico 3** (`32.95` e `32.100`) é o próximo da fila, seguido do **Bloco Crítico 4** (`32.100`).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | **Micro-delta `BC2-B6`+`BC2-D3`** (1 commit, `32.98`/`32.100`); na fila: **Bloco Crítico 3** (`LW-2b`, `FM-1`, `BC-U2`, 3 commits, `32.95`) e **Bloco Crítico 4** (`QC-1`+`TC-M1`, 2 commits, `32.96`/`32.99`/`32.100`) | `inbox/coder.md`; `draw-path-plan.md` 32.89–32.100 |
-| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa após `32.98`/`32.99`) | `inbox/reviewer.md` |
+| Codador | Na fila: **Bloco Crítico 3** (`LW-2b`, `FM-1`, `BC-U2`, 3 commits, `32.95`) e **Bloco Crítico 4** (`QC-1`+`TC-M1`, 2 commits, `32.96`/`32.99`/`32.100`) | `inbox/coder.md`; `draw-path-plan.md` 32.89–32.100 |
+| Revisor | Diff do micro-delta `BC2-B6`+`BC2-D3` entregue para revisão | `draw-path-plan.md` 32.101 |
 | Usuário (Windows) | A/B do **Bloco Crítico 1** (`53a880fd`, `32.87`) — Bloco 2 entra após fechar `BC2-B6`; pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
