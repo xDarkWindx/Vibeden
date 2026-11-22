@@ -4,7 +4,7 @@ Atualizado: 2026-11-22 · branch `dev`
 
 ## 1. Agora
 
-- Em curso: nenhum. Entregue, sem revisão do diff: **QC-1** (`draw-path-plan.md` 32.103; Bloco Crítico 4 completo com o TC-M1).
+- Delta **QC-1 / BC4-B3/B4** entregue em `abade68e`; aguarda revisão (`draw-path-plan.md` 32.108).
 - Próximo na fila: Bloco Crítico 4 (32.100).
 
 ## 2. Leia antes de agir

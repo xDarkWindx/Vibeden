@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (32.104); Bloco 4: TC-M1 `bloqueado` (32.105), QC-1 `bloqueado` (32.107)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (32.104); Bloco 4: TC-M1 `bloqueado` (32.105), QC-1 delta `entregue` (32.108)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -653,3 +653,22 @@ já relatadas, build MSVC, Vulkan e jogo.
 
 **Rodou:** leitura do diff e três sondas de falha de alocação em C++ com o `FenceManager` real, cada uma com
 o pai como controle e as dependências do harness. **Não rodou:** baterias relatadas em 32.103, build MSVC e jogo.
+
+### 32.108 Relato: delta de QC-1 para BC4-B3/B4 (codador, 2026-11-22; `0cf16760..abade68e`)
+
+```text
+Item: QC-1 (BC4-B3/B4). Commits: 0cf16760..abade68e (1 commit de código).
+Harnesses: fences 14 casos / 170 asserções; query-segments 36 / 1.412.666 e progress 13 / 96, em O2, ASan/UBSan e TSan, ordem declarada e sementes 11 e 12. RenderThread, RenderView e AcquireAnswer em O2, 123 / 779.507. Três sondas de 32.107 agora passam.
+Mutações: 2 novas e 8 de reciclagem derrubadas por asserção.
+msvc-check: teste de fences com stub, 0 achados; header na TU completa ficou sem análise por falta de libavcodec/avcodec.h. O header real foi instanciado nos dois modos pelos harnesses.
+Não compilou na nuvem: backend Vulkan completo e build MSVC.
+Só o Windows confirma: SBO de ReportOperation, custo de CounterReportAt e da thread de fences, E + Park e cauda do Ocarina. A/B de 32.96/32.100 na Base+pin e no Combo, queries e imagem em Accurate e Low.
+Custo esperado: zero travas novas e zero alocações ao devolver a lista. Reserva fria fora de guard. Após aquecimento, o teste síncrono segue com zero alocações de 1 KiB ou mais / 1.000 fences.
+Lacunas locais decididas: armazenamento fixo para as 16 vias do pool. Se a reserva antecipada falhar, a lista vazia segue apta a crescer na próxima inserção.
+Parei por: fim do delta.
+```
+
+- **Regressões de `critical-path-study.md` 7:** o delta não toca o gate de `StoreConsumed`, a guarda de reentrada de
+  `CatchUpRender`, os refreshes do orçamento de samples, o débito de resets nem `view_epoch`. O teste de falha confere
+  entrega FIFO e que o report coalescido usa uma fence. Os casos de render conferem o dreno de carried e o orçamento de
+  samples. As taxas e os tempos medidos no estudo continuam sendo portões do A/B local.
