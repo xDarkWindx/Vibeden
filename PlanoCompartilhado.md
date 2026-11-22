@@ -144,9 +144,9 @@ corta 25–33% dos draws. Os números são tetos, não previsões.
 
 ### 2. Por que o ConversaDefinitiva.md falhou
 
-1. **Meta emprestada, conta aditiva.** Os 55 FPS do Fritchii incluem Clang, render thread e remendos por título
-   embutidos (`findings.md`, já registrado). Viraram alvo. A distância foi fechada somando porcentagens de perfis de
-   builds diferentes. O teto de 16/11 acima, citado na própria conversa pelo Argon, dizia que cortar draw não chega lá.
+1. **Conta aditiva.** O alvo do Fritchii é legítimo: ele prova que a máquina faz 41–55 FPS nesta cena (seção 7). O
+   erro foi tentar fechar a distância somando porcentagens de cortes de trabalho, tiradas de perfis de builds
+   diferentes. O teto de 16/11 acima, citado na própria conversa pelo Argon, dizia que cortar draw não chega lá.
 2. **Debate em vez de experimento.** Foram 15 rodadas e três "acordos fechados". A leitura virou a cada medida: GPU,
    depois CPU, depois a trás. Nenhuma previsão saiu com o critério que a derrubaria antes da build.
 3. **Escolheu o pequeno e adiou o largo.** BC-U1, LW-2, G1, I2 e BC-S1 valiam 0,5–2,8 ms cada. As duas alavancas
@@ -197,9 +197,9 @@ paralelo, que são os princípios do `architecture-plan.md` (snapshots imutávei
 1. **Compilador, na mesma sessão.** PGO MSVC nos três passos de `tools/windows/`, sobre `99a68c0`, contra o mesmo
    commit sem PGO. Depois um build `clang-cl` Release; o que não compilar vai ao codador como trabalho mecânico. Entra
    como padrão se ganhar ≥5% na Base e no FE.
-2. **Um item estrutural, escolhido pelo Passo 0.** B se a ociosidade e os drenos dominarem; C se o teto de draws
-   passar de 8 ms. Um desenho, uma rodada de revisão, previsão em faixa e critério de derrubada escritos antes do
-   código. Restrições que já custaram caro e continuam valendo: nada de espera bloqueante de `AcquireEqual` no anel
+2. **B primeiro, com desenho aberto já, sem esperar o Passo 0** (seção 7: é ele que explica a distância para o
+   Fritchii). C vem depois, se o Passo 0 der teto de draws acima de 8 ms. Um desenho, uma rodada de revisão, previsão
+   em faixa e critério de derrubada escritos antes do código. Restrições que já custaram caro e continuam valendo: nada de espera bloqueante de `AcquireEqual` no anel
    global do E (`Lote1-B1` travou o boot); acquire por canal no `Puller`.
 3. **O `094916` roda em paralelo.** Ele barra só o que mexe em listas (a parte de B). Não barra os Passos 0, 1 e C.
 
@@ -232,3 +232,36 @@ e a retirada vai para cá. Se aceito, a atribuição da seção 1 ganha linha em
 | Usuário (Windows) | Passos 0 e 1 | CSV, log e print por partida, com a política no overlay |
 | Planejador | A atribuição da seção 1 e o teto de 16/11 derrubam a ordem atual (Etapas 3–4 do 32.115)? | nova ordem no `plan.md`, ou a contra-evidência |
 | Revisor | B e C cabem nas regras (relaxado sob política, `verify`, exato selecionável) sem virar micro-delta? | um parecer por alavanca, antes do desenho |
+
+### 7. A distância para o Fritchii é sobreposição, não trabalho (correção da seção 2, a pedido do usuário)
+
+A pergunta do usuário: "Clang e uns remendos que dão 5 FPS são a desculpa para 20 FPS de diferença?" Não são. Os
+números:
+
+| Braço (sacada) | Quadro | E (trás) | Frente | Leitura |
+| --- | ---: | ---: | ---: | --- |
+| Fritchii v6.2 `ONEF=0`, sem render thread (20/11, print, 32.32) | 24,4 ms (41 FPS) | 23,0 ms | 24,2 ms, "Limited by front" | as duas threads trabalham o quadro inteiro, em paralelo |
+| Vibeden Base+`pin`, `99a68c0` (sem stats) | 36,1 ms (28 FPS) | 22,6 ms de trabalho (perfil `095547`) | ~11,9 ms de trabalho (perfil) | trabalho igual ou menor, e o quadro é ~12 ms mais longo |
+| Vibeden Base+`pin`, `99a68c0` (stats, `095412`) | 37,5 ms | 29,2 ocupado + 8,2 ocioso | 16,1 ms esperando o E | o E para e a frente para, alternados: 3.213 drenos/s |
+
+- **Remendos por título: ~0.** Medido em 17/11, andando: com os mods Max Resolution e Dynamic FPS carregados, 24,5
+  FPS; sem eles, 23,8 (`084913` contra `083651`, `logs/INDEX.md`).
+- **Compilador: alguns ms no máximo.** Ele encurta trabalho, e o nosso trabalho já é igual ou menor que o do Fritchii
+  sem render thread.
+- **O resto, ~10–12 ms/quadro, é serialização.** O E do Fritchii trabalha 23,0 ms num quadro de 24,4 ms, e a frente
+  dele nunca para. O nosso trabalha ~22,6 ms num quadro de ~36 ms. Entre um e outro, a frente drena o E ~120 vezes por
+  quadro e os dois esperam um pelo outro. O Fritchii responde o acquire sem drenar: liberação na fila, `gequal` com
+  guarda, igual opcional, válvula de poll (`findings.md`; ConversaDefinitiva, Bloco 2). Também pula a espera da lista
+  escrita pela GPU (`LIST_WAIT_SKIP`). Aqui o igual é recusado desde o `Lote1-B1`, por exatidão, e o corte de lista
+  também drena.
+- **De 41 para 55 FPS, o salto é a render thread do Fritchii.** Aqui ela custa 2 FPS, por causa dos 10,75 ms de
+  imposto da divisão (seção 3). Esse é o C.
+
+**Consequência para o plano:** B não espera o Passo 0. É a escolha de "exato e lento" que o `AGENTS.md` 4.1 manda
+trocar por "relaxado sob política": resposta do acquire sem dreno, com modo `verify` contando respostas erradas e o
+exato selecionável. A trava de boot do `Lote1-B1` vira o caso a resolver no desenho, não o motivo para recusar o igual.
+O compilador continua como aposta barata em paralelo, não como explicação.
+
+**Graus:** Fritchii por print do usuário com as estatísticas dele; nosso trabalho por perfil de CPU (instrumentos
+diferentes, uma medida de cada). Se uma medida das duas com o mesmo instrumento mostrar o E do Fritchii bem mais leve
+que o nosso, a leitura "sobreposição, não trabalho" cai e C sobe para primeiro.
