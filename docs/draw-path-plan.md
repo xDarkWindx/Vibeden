@@ -441,33 +441,6 @@ aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
 **Rodou:** só leitura do commit, do teste e do mutante contra 32.98 e 32.100. Não repeti a suíte e os mutantes de
 32.101. **Não rodou:** build completo, jogo e A/B (Windows).
 
-### 32.113 Parecer do micro-delta de BC-U2 e TC-M1 sobre `6b0d1f85` (revisor, 2026-11-22)
-
-**Veredito:** BC-U2 e TC-M1 aprovados no diff. [B] abertos: nenhum.
-
-- **BC3-B7 fechado (`ab6dd495`):** regenerei os includes. O teste compila o `else` real do download de
-  buffer e o ramo real de `remap_const`, da condição de entrada ao aviso, com memória e rasterizador
-  substitutos. Os casos verificam endereço e extensão por segmento, página sem endereço de dispositivo,
-  componentes de 1/2 B, e o encaminhamento de 4 B ao clear acelerado. Os nove mutantes relatados incluem os
-  dois escapes de 32.109: comentário e chamada desativada. `keep_sites.py` continua só na ligação do
-  rasterizador ao buffer cache. Conferi CRLF nas 3.990 linhas de `texture_cache.h`, com conteúdo idêntico
-  ao pai após normalizar as terminações.
-- **BC4-B1 fechado (`df7e877f`):** no STL alvo, `reserve` chama `_Allocate_at_least_helper`. Em C++20
-  (configuração do projeto), o helper usa `allocate(_Count)` sem mudar a capacidade pedida; o próprio
-  `std::allocator::allocate_at_least` também devolve a contagem exata no ramo C++23. Assim o `assign`
-  da via pequena já cabe e não aciona o crescimento geométrico. O modelo exerce o `Fill` real e
-  reproduz 72 KiB sem a correção. A sonda adicional injetou falha no novo `reserve`: a via afetada
-  fica inválida, outra via mantém o hit e a tentativa seguinte publica normalmente. BC4-B2 preservado.
-  [vector::reserve](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L1723) · [Helper no STL](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/xmemory#L2292)
-- **Caminho crítico:** o micro-delta não adiciona espera, pacote ou refresh de orçamento nos pontos
-  da seção 7 de `critical-path-study.md`. Rodar `keep-verify` na Base+`pin` e no Combo com WFI.
-  Em TC-M1, conferir reconstruções/alocações, tempo de quadro e cauda na Base+`pin`, saldo no Combo
-  e pares no FE, conforme 32.96/32.100.
-
-**Rodou:** extração (14 funções e 2 blocos), controle de CRLF, autochecagem de `keep_sites.py`,
-sonda C++ de falha na reserva e leitura do STL. **Não rodou:** baterias já relatadas em 32.110, build MSVC
-e A/B em jogo.
-
 ### 32.114 Parecer do micro-delta de QC-1 sobre `0991ef88` (revisor, 2026-11-22)
 
 **Veredito:** aprovado no diff. [B] abertos: nenhum. BC4-B5 fechado.
@@ -764,3 +737,35 @@ como direção, com desenho próprio depois da medida.
 
 **Rodou** leitura do código e do log `095412`, e uma sonda C++ de dois canais com o helper de retomada real.
 **Não rodou** a Etapa 0, harnesses de uma implementação ainda inexistente ou sessões com os forks.
+
+### 32.118 Parecer de desempenho do desenho SP, complemento de 32.117 (revisor, 2026-11-22)
+
+O SP mira dois gargalos distintos: espera em série entre estágios e trabalho demais no estágio E.
+Os dois precisam cair. A sacada parada sustenta a investigação; o ganho precisa aparecer no trecho jogado.
+
+- **[D] SP-D2 — 1A tem a evidência mais forte.** Com `idle`, o quadro caiu 36,1 → 32,6 ms na Base e
+  39,6 → 34,1–34,7 ms no Combo, com brilho errado (uma partida por braço, em horários diferentes).
+  Usar esse teto para priorizar 1A, sem somá-lo aos tempos de dreno. Medir o modo correto contra o legado,
+  do release até a entrega e o present. Menos espera em F com mais espera em E, R ou na CPU do jogo
+  pode anular o ganho. Julgar por quadro e cauda com imagem igual. [Rodada e ressalvas](../PlanoCompartilhado.md)
+- **[D] SP-D3 — 1B, 1C e 1D pedem evidências próprias.** Em `095412`, F passa ~16,1 ms/quadro em drenos,
+  e E aproveita parte desse tempo para trabalhar. Os ~2,3 ms/quadro de secas curtas são o teto de **todas**
+  elas; reservar uma fração para 1B e medir o custo das sondas e os submits com 1A já ativo. Para 1C, decidir
+  com Etapa 0 e depois conferir as leituras de volta que restam. O evento de 9,26 ms prova uma pausa longa,
+  com frequência por quadro ainda desconhecida. Para 1D, 15% de espera de F com E ocupado é triagem;
+  só justifica o porte se atrasar o próximo trabalho de E ou o present.
+- **[D] SP-D4 — 2B é necessário para a meta alta e tem pouca margem.** Base sem stats dá ~24–27 ms de E,
+  equivalentes a 37–42 FPS mesmo com fome zero, antes de outros custos. No Combo `100521`, o inclusivo
+  de `TryPostDraw` é 39,72% de 27,2 ms de CPU amostrada em E (~10,8 ms/quadro); inclui trabalho que
+  precisa ser mantido em um dos estágios. Se 5,5 ms só mudarem de dono, E cai de ~22,3 para ~16,8 e
+  R sobe de ~10,8 para ~16,3 ms, sobrando ~0,7 ms até a meta de 17 em R, antes de novos custos.
+  17 ms já excedem os 16,7 ms de um quadro a 60 FPS. Medir 2A cedo, inclusive na Base, sem antecipar
+  o porte: escolher 2B pela redução do maior estágio e pela sobreposição antes do present. O maior
+  estágio pode passar a ser R ou o worker do Vulkan.
+- **Critério da revisão.** Atribuir ganho por braço na mesma build, primeiro 1A isolado, depois 1B incremental.
+  Conferir média, 1% low e quadros acima de 40 ms sem stats; usar stats e traços para separar trabalho útil,
+  falta de entrada e espera interna em F/E/R. Repetir em trajeto fixo antes de generalizar da sacada.
+  Se os contadores melhorarem e o quadro/cauda ficarem no mesmo patamar, localizar o bloqueio seguinte
+  antes de abrir outra rodada de otimizações no mesmo estágio.
+
+**Rodou** releitura dos dois perfis sem stats e do relatório de `095412`. Etapa 0 e A/B estão pendentes.

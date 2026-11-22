@@ -7209,3 +7209,33 @@ Parei por: fim da entrega.
   também sob `guard`. No MSVC Debug, o construtor de movimento do `vector` (`noexcept`) aloca o proxy, e falhar ali também
   termina o processo. O `deque` pode ainda alocar um bloco. Não mexi: vai ao planejador.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.113 Parecer do micro-delta de BC-U2 e TC-M1 sobre `6b0d1f85` (revisor, 2026-11-22)
+
+**Veredito:** BC-U2 e TC-M1 aprovados no diff. [B] abertos: nenhum.
+
+- **BC3-B7 fechado (`ab6dd495`):** regenerei os includes. O teste compila o `else` real do download de
+  buffer e o ramo real de `remap_const`, da condição de entrada ao aviso, com memória e rasterizador
+  substitutos. Os casos verificam endereço e extensão por segmento, página sem endereço de dispositivo,
+  componentes de 1/2 B, e o encaminhamento de 4 B ao clear acelerado. Os nove mutantes relatados incluem os
+  dois escapes de 32.109: comentário e chamada desativada. `keep_sites.py` continua só na ligação do
+  rasterizador ao buffer cache. Conferi CRLF nas 3.990 linhas de `texture_cache.h`, com conteúdo idêntico
+  ao pai após normalizar as terminações.
+- **BC4-B1 fechado (`df7e877f`):** no STL alvo, `reserve` chama `_Allocate_at_least_helper`. Em C++20
+  (configuração do projeto), o helper usa `allocate(_Count)` sem mudar a capacidade pedida; o próprio
+  `std::allocator::allocate_at_least` também devolve a contagem exata no ramo C++23. Assim o `assign`
+  da via pequena já cabe e não aciona o crescimento geométrico. O modelo exerce o `Fill` real e
+  reproduz 72 KiB sem a correção. A sonda adicional injetou falha no novo `reserve`: a via afetada
+  fica inválida, outra via mantém o hit e a tentativa seguinte publica normalmente. BC4-B2 preservado.
+  [vector::reserve](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L1723) · [Helper no STL](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/xmemory#L2292)
+- **Caminho crítico:** o micro-delta não adiciona espera, pacote ou refresh de orçamento nos pontos
+  da seção 7 de `critical-path-study.md`. Rodar `keep-verify` na Base+`pin` e no Combo com WFI.
+  Em TC-M1, conferir reconstruções/alocações, tempo de quadro e cauda na Base+`pin`, saldo no Combo
+  e pares no FE, conforme 32.96/32.100.
+
+**Rodou:** extração (14 funções e 2 blocos), controle de CRLF, autochecagem de `keep_sites.py`,
+sonda C++ de falha na reserva e leitura do STL. **Não rodou:** baterias já relatadas em 32.110, build MSVC
+e A/B em jogo.
+

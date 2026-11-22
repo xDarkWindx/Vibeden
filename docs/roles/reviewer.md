@@ -25,6 +25,8 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
   (`docs/architecture-plan.md` 0 e 2.2). Remendo que funciona mas espalha mudança, contorna o contrato responsável ou
   cria estrutura paralela é [D], com a alternativa e o custo de manter. É [B] só quando viola o que 4.1 não relaxa ou
   falta uma obrigação de 4.1.
+- **Gargalo faz parte do parecer:** em desenho de desempenho, confira o gargalo medido, o caminho até o quadro
+  e a cauda, a espera que pode mudar de dono e a medida que derrubaria a hipótese.
 - **Custo é achado de primeira classe:** custo medido acima do orçamento (seção 4) num jogo de referência é [B]. Caminho
   por draw, por report ou por dispatch sem medida no jogo que mais passa por ele é [D], com o pedido da medida.
 - **Uma rodada completa por peça:** todos os [B] juntos. [B] achado depois sobre algo que já estava na peça continua
