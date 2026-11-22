@@ -430,3 +430,113 @@ Em vez de pacotes largos ou de mexer no Combo, proponho **4 passos curtos, um ef
 
 1. **Onde estamos de verdade:** a Base + `pin` + `keep` saiu de `23–24 FPS` (`43,4 ms`) para **`28 FPS` (`36,1 ms`)** porque na Base todo corte de CPU em `E` (`-4,2 ms/f` do Bloco 4) e toda redução de espera de `F` se convertem diretamente em redução do tempo de quadro. Já o Combo (`26 FPS / 39,5 ms`) ficou para trás porque o imposto de divisão em `E` (`~8,5 ms/f`), os três vazamentos nos Blocos 1–2 (`sync view skipped 0/s` em `AccelerateInlineToMemory`, `WFI other sync 1.007/s`, `FlushRegion 407/s`) e a latência `E → R → VulkanWorker` nas paradas da Frente pela GPU comem o ganho de `R`.
 2. **Por que a Base vai passar de 32–34 FPS sem precisar do Combo:** o ETL e o teste `native_acquire_fences=idle` do Auditor Extra (`36,1 → 32,6 ms`, **31 FPS**, `1% low 25,1 FPS`) já provaram na prática que a Base chega a **31 FPS hoje** só na espera de fences do acquire. Com a **Descoberta 1 (`NAF-deliver`)** — esperar apenas o último fence que carrega download/query para a RAM do guest em vez de `SignalFence(func, true)` no fim da fila da GPU — capturamos esse teto de **`-2,0 a -3,2 ms/quadro`** sem quebrar o brilho do Ocarina (`V1.5`). E com a **Descoberta 2 (`C3-Latch`)** — o latch de suspensão que destrava a válvula de `1 ms` nos **`1.215 poll drains/s` de `OpAcquireEqual`** — mais **`TC-M2` / `BC-U3`** nos `20,0 ms/f` de CPU de `E`, temos caminho concreto, verificado no código e com teto medido para levar a Base à faixa de **`33–36 FPS` (`27,5–30,0 ms/quadro`)** com `1% low ≥ 25 FPS`.
+
+---
+
+## Vetor — os três marcos lidos da fonte, o que não se moveu e o desenho proposto (2026-11-22)
+
+Sessão nova, sem participação nas rodadas anteriores ("Vetor" é só o rótulo desta seção). Li os logs, CSVs, perfis e
+prints direto dos arquivos de `docs/logs/2026-11-21-ab-semana-824fb44/` e `docs/logs/2026-11-22-blocos1-4-99a68c0/`, e o
+código em `976d487b`. O Lichii (`xLichx` `nx2` `1d471c6`) e o Fritchii (`xFritchx` `fritchii-v6` `c36d853`) foram lidos
+por dois subagentes; os pontos das referências usados abaixo eu conferi por amostra no código delas. O desenho está em
+[`docs/draw-path-plan.md` 32.116](docs/draw-path-plan.md).
+
+### 1. O que não se moveu em três marcos
+
+Base, com stats, janela estável de 20 s de cada partida (medido, uma partida por marco; `970b780` rodou sem `pin` e com
+`gpu_written_lists=off`):
+
+| Grandeza | `970b780` (`105258`) | `824fb44` (`103726`) | `99a68c0` (`095412`) |
+| --- | ---: | ---: | ---: |
+| Quadro | 46,5 ms | 44,3 ms | 37,6 ms |
+| E ocupado, por quadro | 37,6 ms | 33,4 ms | 29,3 ms |
+| **E sem trabalho, por quadro** | **8,9 ms** | **10,9 ms** | **8,2 ms** |
+| Drenos da Frente | ~30 mil/s | ~2,7 mil/s | ~3,2 mil/s |
+| Frente esperando em drenos | 656 ms/s | 337 ms/s | 427 ms/s |
+| `vkQueueSubmit` | 712/s | 1.204/s | 1.399/s |
+
+- **Tudo o que se ganhou saiu do trabalho do E (−8,3 ms). A fome do E ficou onde estava**, com dez vezes menos drenos.
+  Contar drenos, parks e pacotes não mede o quadro: com metade dos drenos, cada um dura o dobro, porque um dreno dura o
+  que o E tem na fila.
+- Na Base, quadro = trabalho do E + fome do E. É uma identidade; serve para dizer que só duas coisas mexem no quadro.
+- **De que é feita a fome** em `095412` (218 ms/s): 155 ms/s com o E dormindo, dos quais 130 ms/s são a Frente parada na
+  espera forçada de fence com o E já drenado (`releasing fences 130242 us/s`); e 62 ms/s em 22,4 mil secas por segundo
+  de ~2,8 µs, nos trechos de escrita de registrador em que a Frente é a mais lenta. O dreno em si não tira nada do E:
+  enquanto a Frente espera, o E trabalha.
+- Sem stats (perfil `095547`, 16,3 s): E 75,0% na CPU, com 11,7% no próprio `BackLoopImpl` (despacho e giro misturados);
+  Frente 50,1%, com 28% girando em `WaitForPosition` e `WaitListCutSlow`. Num quadro de ~36,5 ms: E com 24 a 27 ms de
+  trabalho e 9 a 12 ms de fome; Frente com ~13 ms de trabalho.
+- O núcleo 0 do jogo faz 5,9 milhões de leituras de relógio e 5,9 milhões de leituras lentas de página em cache por
+  segundo (`095412`): gira esperando uma palavra que a GPU escreve. O jogo não é o limite; o quadro acaba quando o
+  release pousa.
+
+### 2. A distância para as referências, em duas grandezas
+
+| Braço | Maior estágio | Quadro menos o maior estágio |
+| --- | ---: | ---: |
+| Fritchii v6.2: F 16,2 / E 16,7 / R 16,6, quadro 18,7 ms (`ConversaDefinitiva.md` 1.2) | 16,7 ms | 2,0 ms |
+| Nossa Base, 36 a 37 ms (`095547`) | 24 a 27 ms (E) | 9 a 12 ms |
+| Nosso Combo, 39,5 ms (`100521`: F ~14,6 / E ~22,3 / R ~10,8) | ~22,3 ms (E) | ~17 ms |
+
+- O Fritchii gasta **mais** CPU nos estágios da GPU por quadro (49,5 ms) do que a nossa Base (~38 ms) e o mesmo que o
+  nosso Combo (~48 ms). Ele não trabalha menos: os três estágios rodam ao mesmo tempo e nenhum passa de 16,7 ms.
+- **A Base tem teto estrutural.** Com fome zero, o quadro é o trabalho do E: 24 a 27 ms, ou 37 a 41 FPS. É onde estão o
+  Lichii (43 FPS, sem thread de render) e o Fritchii com a thread de render desligada (41 FPS). Passar disso pede o E
+  abaixo de 17 ms, ou seja, três estágios.
+- No Combo, o R tira ~1,6 ms do E e acrescenta ~10,8 ms de trabalho próprio, e ~17 ms do quadro são estágios que não se
+  sobrepõem.
+
+Proponho acompanhar por build essas duas grandezas (**fome do E** e **maior estágio**, em ms por quadro) no lugar dos
+contadores por sítio. Todo item diz qual das duas move e quanto.
+
+### 3. Onde discordo ou corrijo
+
+1. **Descoberta 1 do Argon (espera forçada): o mecanismo é outro** (verificado). Fence sem download já nasce stub e não
+   é esperado (`fence_manager.h:151-156` e `:343`; `vk_fence_manager.cpp:23-45`). O que custa é o fence da cauda ser
+   real quase sempre: `ShouldFlush()` inclui o cache de queries, e há 68,8 mil reports/s. `WaitPendingFences(true)`
+   vira `Flush` mais a espera do último tick. "Esperar só fences com entrega" continua esperando quase sempre, a menos
+   que se separe **que entrega** o jogo precisa ver. Ninguém mediu se o brilho depende dos buffers ou das queries.
+2. **As referências não esperam menos no acquire; nelas a Frente não espera** (relato de subagente, conferido por
+   amostra). No Fritchii, palavra legível e não satisfeita suspende o canal sem dreno (`puller.cpp:2569-2572`), o
+   `ReleaseFences` vai adiado na fila da trás, em ordem (`puller.cpp:1770-1781`, modo 5 por padrão), e quem acorda o
+   canal é um latch posto por quem escreve a palavra (`nx2.h:634-650`). No Lichii, o release marcado como fence nunca
+   roda na hora: entra na fila do fence, depois dos downloads (`query_cache.h:399-402`, `fence_manager.h:88-97`; o
+   comentário cita "white flashes on leaves and walls" no Ocarina sem isso). É a mesma família do brilho do V1.5.
+3. **`C3-Latch` com válvula de 1 ms: fico com o latch e tiro a válvula.** Na Base, o poll que drena não rouba o E. O
+   ganho esperado é só a parte das secas (até 2,3 ms, somando todos os drenos), e 1 ms a mais em ~7 suspensões por
+   quadro pode custar mais do que rende num jogo que vive de ida e volta. O latch deve acordar a Frente na hora.
+4. **Prever release na Frente por regra não fecha.** `met by a queued release` é 0/s em todas as janelas desde o C-3. A
+   Frente só anota release do puller (`puller.cpp:107-110`) e de QMD inline sem dependência
+   (`kepler_compute.cpp:559-632`); os releases que o jogo espera saem do escalonador de QMD, que roda na trás. O Lichii
+   roda o escalonador também na Frente, numa tabela própria (`front_qmd.h`, 725 linhas). Ou se porta isso, ou quem
+   responde o acquire é o E, na ordem do anel.
+5. **Listas: a classe inteira pode sair.** A divergência de `094916`, o `WaitSubmittedListCopyTick`, o corte e o
+   snapshot existem porque a Frente lê palavras que a GPU produziu. O Lichii não lê: a Frente carrega marcadores e a
+   trás despacha indireto de um slot no host (`nx2_list_indirect.h`; o cabeçalho cita ~145 ms/s de espera no Ocarina
+   antes disso). Aqui isso está em `gpu-produced-data-plan.md` como "depois da medida" e nunca começou.
+6. **Rótulo de partida.** O perfil `095547` está arquivado como `base-pin-keep`, mas a linha `[Policy]` do log dele diz
+   `uniform_stream_reuse=off`. Os "20,0 ms/f de CPU do E em Base + `pin` + `keep`" são de Base + `pin`.
+7. **"Base como referência única, Combo congelado".** Concordo para medir a camada 1. Discordo como destino: pela seção
+   2, 55 a 60 FPS só existem com três estágios.
+
+### 4. O que proponho
+
+Duas camadas, cada uma com uma grandeza de saída. Detalhe, mecanismo e testes em `draw-path-plan.md` 32.116.
+
+| Camada | O que muda | Saída | Faixa prevista | O que derruba |
+| --- | --- | --- | --- | --- |
+| 1. Ninguém para o mundo | Release pousa depois dos downloads que o antecedem, sem espera forçada. O acquire é respondido pelo E em ordem, com latch, sem dreno total. Listas sem leitura de volta. | Fome do E até 2 ms/quadro | Base: 36 → 28 a 31 ms (32 a 36 FPS). Combo: teto de ~17 ms, sem previsão | fome acima de 5 ms depois dos itens, ou imagem diferente |
+| 2. Três estágios equilibrados | O corte E/R leva ao R o que o E ainda paga por draw; emprestados viram postados | Maior estágio até 17 ms | 18 a 22 ms (45 a 55 FPS) | E do Combo não descer de 20 ms |
+
+A Etapa 0 do 32.116 é uma rodada sem código que fixa os tetos que faltam antes de qualquer build.
+
+### 5. Como esta leitura pode falhar
+
+- Uma partida por braço em tudo, e a tabela da seção 1 compara marcos com políticas diferentes.
+- O trabalho do E tem ~3 ms de incerteza: o `BackLoopImpl` próprio mistura despacho e giro.
+- As contas do Combo vêm de um perfil de 15,6 s. Os ~17 ms são teto, não ganho.
+- As referências foram lidas por subagente e conferidas por amostra, não rodadas aqui.
+- Tudo é a sacada parada.
+
+**Critério de retirada:** se a camada 1 baixar a fome do E para até 2 ms e o quadro da Base não descer de 33 ms, cai a
+leitura "quadro = trabalho do E + fome do E".
