@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro. SP-T-M `bloqueado` como diagnóstico mantido (32.132); próxima medida, NAF-M. Em paralelo: desenho da camada 2 | 32.116 a 32.132 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.135, rascunho; com o revisor depois dos diffs em fila). SP-T `retirado` (32.131). 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro; NAF-M entregue, falta a partida | 32.116 a 32.135 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -596,142 +596,6 @@ Os quatro procedem; não há contra-evidência.
 3. **1A e 1B** `parado`; **1C** atrás (teto de ~2 ms).
 4. **Piso da Frente** (18,6 ms): vira item quando o quadro chegar perto de 22 ms.
 
-### 32.126 Relato: SP-T-M entregue, a linha `Forced fence wait slice` (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
-
-- **O que mede (grupo `split`, nível `medium`).** Por espera forçada (`ForceFencesForAcquire`): o tempo da espera, o intervalo até a
-  próxima leitura de palavra da Frente (`ReadNativeSemaphoreWord` e a leitura direta do acquire: acquire com dreno ou poll,
-  de qualquer canal), a fatia (o menor dos dois) e o trabalho que o E consumiu no intervalo (ticks das entradas que o E
-  terminou; a entrada em curso no fim do intervalo fica de fora). Por espera: média e p95 do intervalo (p95 é a borda
-  superior do balde de potência de dois em us). Por segundo: ms/s de cada um; **por quadro = ms/s ÷ FPS** (o relatório não
-  tem contagem de quadros).
-- **Lacunas decididas.** (1) A fatia é a observada após o retorno do `force` (triagem, como 32.125 SP-T-D3 pede para ler). Não
-  separa por sítio e não conta acessos vivos de macro e lista (SP-T-B1 de 32.125): o pedido era só a janela de 32.123/32.124.
-  (2) Uma espera cortada por outra antes de qualquer leitura é contada à parte. (3) Na primeira janela da sessão a
-  conversão do intervalo em us usa um relógio ainda não calibrado (balde 0).
-- **Interferência (`measurement.md` 2).** Com o grupo e o nível ligados: dois relógios por espera forçada, um por leitura
-  de palavra (só testa um atômico), uma escrita sem leitura-modificação por entrada de anel que o E termina. Desligado: um
-  carregamento relaxado por leitura de palavra e por entrada de anel; sem relógio nem trava.
-
-### 32.128 Parecer do delta SP-T (32.127) sobre `40f89b3a` (revisor, 2026-11-22)
-
-**Veredito:** bloqueado. [B] aberto: SP-T-B1 (reincidente). SP-T-B2 e B3 fechados no desenho.
-
-- **[B] SP-T-B1 — Classificar pelo acesso real aos bytes, inclusive no Engine.** O delta põe os ramos
-  `ReadUnsafe` e `ReadMacroMemory` atrás do portão e ao mesmo tempo isenta o acerto do MD como dado copiado.
-  `macro_read_md.h:618–648` mostra que a foto registra a validade, e um `Hit` em `snapshot` chama
-  `ReadUnsafe`. Só o ramo de encaminhamento em `snapshot` devolve `read_forward` diretamente.
-  `verify` faz a leitura comparativa e a drenada (`:651–659`). A sonda com `AnswerRead` real obteve 5 no
-  miss, depois 7 no hit após alterar o modelo de memória, com uma chamada a `ReadUnsafe` e sem segundo dreno.
-  A cópia da submissão também prova apenas de onde vêm as palavras da lista. Decodificá-las pode publicar
-  um método DMA que escreve memória viva em E (`dma_pusher.cpp:809–842`, `gpu_split.cpp:561–570`).
-  O preenchimento por constante de 1 ou 2 bytes de `MaxwellDMA::Launch` chama `WriteBlockUnsafe` sobre o
-  endereço do convidado (`maxwell_dma.cpp:96–115`). Se esse destino sobrepõe o report retido, pode escrever
-  enquanto o callback copia o report (`memory_manager.cpp`, `WriteBlockImpl`; `query_cache.h:253–267`).
-  `force` fecha esse prefixo antes de publicar o método seguinte. **Fecha quando** o desenho cobre o
-  `Hit` real e define quais operações podem ser publicadas antes da entrega, considerando o que E fará
-  ao consumi-las. Um teste precisa segurar o callback e mostrar o que ocorre com o hit de macro e com um
-  DMA disparado por uma lista já copiada sobre a mesma faixa. Tirar cada guarda deve derrubar o caso.
-
-  **Como eu faria, para o planejador.** Começaria conservador. Usaria o mesmo `SettleDelivery` antes de
-  `ReadEnv::ReadUnsafe`, do primeiro `FlushPages` ou `ReadSafe` de um ramo vivo e antes de construir o
-  leitor de lista viva ou pedir a composição que toca memória. Com o tíquete aberto, a Frente pode
-  decodificar cópias próprias e preparar trabalho. Antes de publicar uma operação de E que possa tocar
-  memória do convidado ou cujo efeito seja desconhecido, esperaria o marcador na Frente, fora das travas
-  de cache, da fila e do escalonador. Liberaria publicação antecipada só para operações com efeito provado
-  independente do prefixo. A suspensão fica pendente enquanto o marcador está aberto, inclusive quando
-  há nota. No poll sem despacho, a conclusão já publicada tem precedência: poll com entrega confirmada
-  decide, poll com tíquete ainda aberto devolve pendente. Propagaria cancelamento sem tocar os bytes.
-  Usaria um teste com callback retido que registra `marker → leitura/escrita` na faixa comum e verifica
-  progresso para uma operação independente. Uma nota de acquire novo pode continuar sendo calculada
-  na Frente, sujeita à mesma guarda antes de publicar os efeitos.
-
-- **[D] SP-T-D3 — A medida atual pode errar para os dois lados.** A SP-T-M de 32.126 ignora acessos de
-  macro, lista e publicação que podem encurtar a fatia. No sentido oposto, `Scheduler::Push` faz
-  `ResumePending` antes de outra submissão (`control/scheduler.cpp:44–64`). No `force` esse poll pode ler e
-  fechar a amostra de 32.126. O delta pula esse poll enquanto a entrega estiver pendente e pode alcançar
-  um despacho seguinte. Assim, o valor atual pode servir à triagem, mas ficar abaixo de 1,5 ms/quadro
-  por si só não demonstra que o desenho fica abaixo do limiar. Mediria por causa do primeiro corte,
-  incluindo o poll que seria pulado e os novos pontos protegidos, e quanto trabalho E poderia
-  realmente consumir antes da entrega. O SP-T só ajuda o Gargalo 1 de `critical-path-study.md` §4 se
-  esse trabalho reduzir a fome de E sem devolver a espera no próximo acesso. No A/B, conferir tempo de
-  quadro e cauda contra `quiet`, e imagem e ordem contra `force`.
-
-**Rodou:** leitura do desenho, dos caminhos reais de macro, DMA, agendamento e fence, e sonda C++ de miss seguido
-de hit com `AnswerRead` real. **Não rodou:** baterias já relatadas, SP-T-M no Windows ou A/B do tíquete ainda sem implementação.
-
-### 32.129 Delta do SP-T: guarda de leitura e de publicação, resposta ao parecer 32.128 (planejador, 2026-11-22; sobre `698be684`)
-
-As rodadas anteriores do SP-T (32.120 a 32.125 e 32.127) estão no registro; valem 32.119 §3, 32.128 e esta seção.
-SP-T-B1 procede nas duas partes: o acerto do MD em `snapshot` lê por `ReadUnsafe`, e uma lista copiada pode publicar
-um método que escreve memória viva no E. Adoto a forma proposta no parecer; substitui a regra de 32.127.
-
-- **Guarda de leitura.** `SettleDelivery` antes de `ReadEnv::ReadUnsafe` (o que inclui o acerto do MD), antes do
-  primeiro `FlushPages` ou `ReadSafe` de um ramo vivo, antes de construir o leitor de lista viva ou de pedir a
-  composição que toca memória, e nos sítios de acquire de 32.124.
-- **Guarda de publicação.** Com o tíquete aberto a Frente pode decodificar cópias próprias e preparar trabalho. Antes
-  de **publicar** ao E uma operação que possa tocar memória do jogo, ou de efeito desconhecido, ela espera o marcador,
-  fora das travas de cache, da fila e do escalonador. Publicação antecipada só para operação com efeito provado
-  independente do prefixo; a primeira versão libera apenas escrita de registrador que não executa nada (a
-  classificação de entradas que o MD já mantém, 14.2 e 14.3). Draw, dispatch, DMA, upload e chamada adiada esperam.
-- **Acquire e poll.** A suspensão fica pendente enquanto o marcador está aberto, inclusive quando há nota; a nota
-  pode ser calculada, e os efeitos dela esperam a mesma guarda. No poll sem despacho: entrega confirmada decide,
-  tíquete aberto devolve pendente.
-- **Cancelamento** propaga sem tocar os bytes.
-- **Testes.** Callback retido que registra a ordem "marcador, depois leitura ou escrita" na faixa comum, para o
-  acerto de macro e para um DMA disparado por lista já copiada; progresso de uma operação independente com o
-  marcador aberto; tirar cada guarda derruba o seu caso.
-- **O que isso faz ao ganho (hipótese).** Com a guarda de publicação o E só recebe escrita de registrador antes da
-  entrega; draw e dispatch esperam. A fatia que sobra é o trabalho de decodificar e preparar na Frente, que não
-  alimenta o E. O ganho provável fica perto de zero.
-- **SP-T-D3 e a medida.** A SP-T-M de 32.126 erra para os dois lados e fica só como triagem. Decisão: a próxima
-  partida lê essa linha; triagem abaixo de 1,0 ms por quadro na Base, SP-T `retirado`. De 1,0 ms para cima, a medida
-  ganha o corte por causa (poll pulado, guardas de leitura e de publicação) e o trabalho que o E pode de fato
-  consumir antes da entrega, antes de qualquer implementação.
-
-### 32.130 Parecer do delta SP-T (32.129) sobre `2a7dfb7b` (revisor, 2026-11-22)
-
-**Veredito:** bloqueado. [B] aberto: SP-T-B1, na exceção da guarda de publicação. A guarda de leitura
-cobre o hit do MD, a composição e a lista retomada. DMA declarado espera. B2 e B3 seguem fechados no desenho.
-
-- **[B] SP-T-B1 — A classe do método não garante que a entrada só escreva registrador.** O MD anota
-  efeitos depois do commit e trata métodos executáveis (`front_sim_note.h:12–24,35–56`). Ele não prova
-  o efeito de aplicar um registrador em E. Com `execution_mask[method]` falso, `Kind::Method` comum só
-  põe o par no `method_sink`. A variante `Direct` pode consumir a fila de métodos e entrar em
-  `ApplyQuietMacroWrite`, e `Kind::Multi` também consome o sink antes de aplicar a entrada
-  (`gpu_split.cpp:539–585`). Tanto `ApplyQuietMacroWrite` quanto `ConsumeSinkImpl` chegam a
-  `ProcessDirtyRegisters`, que dispara o draw de instâncias pendente numa escrita fora do loop,
-  mesmo com o mesmo valor (`maxwell_3d.cpp:441–463,518–538`, `draw_manager.cpp:98–112`). A sonda com o
-  corpo real de `ProcessDirtyRegisters` e draw manager simulado confirmou a diferença com a mesma
-  escrita e o estado do draw alternado. Há também consumo direto na Frente em `Maxwell3D::Front` ao
-  inicializar o estado (`maxwell_3d.cpp:986–992`). O dreno desse caminho não completa o marcador.
-  **Fecha quando** a exceção é definida pelo efeito da entrada real e por onde se aplica o sink,
-  com caso em que uma escrita fora do loop tenta disparar um draw adiado enquanto o callback
-  está retido. Testar também a operação permitida e a mutação que troca essa regra pelo teste do MD.
-
-  **Como eu faria, para o planejador.** Começaria com lista positiva: liberar somente a entrada
-  escalar não-`Direct` de um motor conhecido, com método não executável, no ramo que apenas
-  acrescenta ao `method_sink`. Antes de consumir esse sink na Frente, ou de enfileirar qualquer
-  entrada que possa consumi-lo em E, esperaria a entrega. `Direct`, `Multi` e chamadas adiadas
-  passam pelo portão. Conferiria a guarda antes de `Commit`, que já pode publicar por
-  `back-idle` (`gpu_split.h:367–384`). No teste com tíquete retido, o par deve chegar ao sink,
-  mas o draw adiado só pode sair depois do marcador. Se a primeira versão precisar de regras
-  por efeito para encontrar trabalho suficiente, eu mediria o corte primeiro.
-
-- **[D] SP-T-D3 — O fim da própria lista pode encerrar a fatia antes de qualquer poll.**
-  Quando `Step` para por acquire, `DispatchCalls` já manda uma chamada adiada de fim de lista
-  (`dma_pusher.cpp:95–110,362–366`). Ela pode fechar fences coalescidos por `OnCommandListEnd`
-  (`gpu.cpp:267–271`, `fence_manager.h:199–206`). Com a regra de 32.129 para chamadas adiadas,
-  esse pode ser o primeiro portão, antes do próximo comando e do `ResumePending`. Contar esse
-  sítio separadamente da leitura de semáforo e do poll pulado. A rodada atual é triagem para
-  priorização, inclusive com o limiar de 1,0 ms/quadro. O número bruto não demonstra um teto
-  para o desenho. O teste do gargalo é quanto trabalho útil E consegue consumir antes do marcador
-  e se a comparação com `quiet` reduz tempo de quadro e cauda. Se a espera migrar para fim de
-  lista e E continuar ocioso, a direção com maior teto medido segue sendo a camada 2
-  (`critical-path-study.md` §4 e 32.119).
-
-**Rodou:** leitura dos caminhos de publicação, consumo e fim de lista, e sonda C++ com dois estados de draw
-adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete ainda sem implementação.
-
 ### 32.131 SP-T retirado: leitura da partida `181128` e do parecer 32.130 (planejador, 2026-11-22; sobre `558694d8`)
 
 - **Medido (`181128`, `2a7dfb7b`, Base parada, janela 55 a 75 s, 27,1 FPS; `logs/2026-11-22-fatia-censo-2a7dfb7/`).**
@@ -811,3 +675,76 @@ SP-T-M-B1 e SP-T-M-B2 procedem. Em vez de consertar, a medida sai: o SP-T que el
 `Forced fence wait tail` (NAF-M, 32.133) já conta a espera forçada por partes. Pedido ao codador: remover
 `forced_wait_slice.h`, a linha `Forced fence wait slice`, as chamadas e os casos e mutantes dela, sem tocar a NAF-M.
 SP-T-M-D1 fica registrada: a fatia de `181128` valeu como triagem.
+
+### 32.135 SP camada 2: a Trás mais leve com a Render ligada — rascunho de desenho (planejador, 2026-11-22; sobre `604db688`)
+
+Rascunho para a rodada única de revisão. Tudo aqui age só com `render_thread=on`, que segue opt-in: o padrão não muda.
+O mapa do código foi levantado por subagente e conferido por amostra (`vk_rasterizer.cpp` `RenderViewState::Fill`,
+`AccelerateInlineToMemory`, `DispatchCompute`; `vk_graphics_pipeline.cpp` `ConfigureSplitImpl`; `render_view.h` `Seal`).
+
+#### 1. O que a divisão faz hoje (medido, perfis sem stats de `99a68c0`, por quadro)
+
+| | Base (`095547`) | Combo (`100521`) |
+| --- | ---: | ---: |
+| Draws no E | 13,4 ms (`DrawDirect`) | 10,7 ms (`TryPostDraw`) |
+| Draws no R | — | 9,2 ms (`PlayDraw`) |
+| E, trabalho | ~23,9 ms | ~22,3 ms |
+| E fora da CPU | 9,0 ms | 12,3 ms |
+| Quadro | 36 a 37 ms | 39,5 ms |
+
+- **A divisão acrescenta 6,5 ms de CPU de draw e tira 2,7 ms do E.** O lado de buffers não saiu do E (4,9 ms na Base;
+  5,8 ms no Combo, com o prólogo) e não sai na referência; o que o E ganhou de novo foram ~3,3 ms de captura, cópia da visão e contabilidade.
+- **O R sobra:** trabalha ~10,8 ms por quadro e gira o resto; com stats fica 74% ocioso (`095246`).
+- **A fome do E é maior no Combo** (+2,8 a +3,3 ms): cada dreno da Frente espera também o R
+  (`RenderThread::WaitForRenderAtDrain`), e a palavra de um report só pousa quando o R o toca.
+
+#### 2. Retirada
+
+A faixa "18 a 22 ms" de 32.116 para a camada 2 cai. O teto de 10,6 ms da Etapa 0 supunha tirar do E toda a gravação
+de draw; o lado de buffers (4,9 ms), a busca de pipeline (0,7 ms) e a avaliação de handles ficam no E, como no
+Fritchii. O que a camada 2 pode tirar do E são ~5 ms. Sozinha ela leva o Combo a ~34 ms, perto da Base de hoje; o
+resto da distância é fome do E (camada 1).
+
+#### 3. Itens, do mais barato ao mais arriscado
+
+| Item | O que muda | Tira do E | Classe | A referência faz? |
+| --- | --- | ---: | --- | --- |
+| C2-1 | O E entra direto na metade de buffers, sem o prólogo de `ConfigureImpl`/`ConfigureSplitImpl` | 0,5 a 0,9 ms | localizada | sim (o E nem entra em Configure) |
+| C2-2 | Visão enxuta: o pacote deixa de levar os 2.560 B de `shader_stages` por draw e o `raised` que ninguém lê em `on`; vão só as ligações de cbuf que mudaram, e o R guarda as dele | ~1,4 ms (e ~0,3 no R) | contrato | sim (`SpanBinds` só na mudança) |
+| C2-3 | Handles em fluxo plano na ordem dos descritores, sem chave de endereço, sem `stable_sort` e sem busca por palavra no R | 0,8 a 1,0 ms (e as buscas no R) | contrato | sim (`FillGraphicsHandleValues`) |
+| C2-4 | Upload inline sem alcançar o R: o E escreve a memória e a parte de buffers; a parte de textura, query e pipeline vai postada, ou emprestada só quando a faixa acerta | 0,8 ms e 163 alcances/s | contrato | sim |
+| C2-5 | Dispatch postado ao R | até 1,7 ms | contrato | sim (posta ou empresta) |
+
+- **Fica de fora: mover o lado de buffers para o R.** Seria o maior corte (~5,8 ms), mas o R teria de ser dono único
+  do cache de buffers, com toda escrita do jogo roteada por ele em ordem; a referência não faz.
+- **Riscos por item (do mapa).** C2-2: quem escreve `shader_stages` fora do funil de bind (troca de canal, macro HLE).
+  C2-3: E e R têm de concordar na ordem dos descritores; a conferência de tabela escrita pela GPU fica. C2-4: a
+  invalidação de textura e de query é do R; comandos de buffer fora de draw têm de ir num pacote. C2-5: escritas de
+  storage que o lado de buffers do E e os downloads leem depois.
+- **Ordem:** C2-1, C2-2 e C2-3 num lote (o "pacote do draw"), depois C2-4, depois C2-5. Cada um em commit próprio.
+
+#### 4. Medida que acompanha (antes do primeiro item)
+
+**C2-M**, no relatório do R, nível `medium`, sem mudar comportamento: por quadro, o tempo que a Frente espera o R
+depois de o E já ter drenado (a parcela do R na fome), e o tempo do E parado em cada alcance por sítio (existe em
+parte: `E park sleep by site`; falta o giro). É o que diz se, depois dos itens, vale abrir a sobreposição (seção 6).
+
+#### 5. Saída, previsão e o que derruba
+
+- **Saída:** trabalho do E no Combo de ~22,3 para até 18 ms por quadro (perfil sem stats, mesma conta de 32.116), com
+  o R abaixo de 14 ms.
+- **Previsto no quadro:** Combo de 39,5 para 33 a 35 ms. É paridade com a Base, não o salto.
+- **Derruba:** E do Combo acima de 20 ms depois do lote C2-1 a C2-3; imagem diferente de `render_thread=off`; alarme de
+  dono (`owner checks`) diferente de zero.
+- **Testes:** os harnesses de `render_view` e de pacote já existentes ganham os casos de cada item (ligação de cbuf
+  alterada fora do funil; ordem de descritores trocada entre E e R; upload inline sobre página de textura, de query e
+  de shader; dispatch que escreve o que o draw seguinte lê), cada um com a mutação que o derruba.
+
+#### 6. O que a camada 2 não resolve (e de quem é)
+
+- **A parcela do R na fome (+2,8 a +3,3 ms):** os releases de report são escritos pelo R. A referência os escreve no E
+  (`FRITCHII_ONEF_SEM_E`) e a Frente espera só a posição do E. Aqui isso reabre a matriz do SP-B2 (o que a leitura da
+  palavra exige), e só entra depois da C2-M.
+- **A espera forçada (5,1 ms por quadro):** depende da NAF-M (32.133). A referência não espera o host quando não há
+  download pendente (`OneFollowerFenceClean`); o nosso `quiet` nunca pula porque conta fences em voo e queries.
+- **O piso da Frente (18,6 ms):** camada 3.

@@ -551,3 +551,14 @@ leitura "quadro = trabalho do E + fome do E".
   ficam parados. O primeiro passo passa a ser o SP-T: a espera forçada do acquire vira tíquete, com `force` como
   exato e teto medido de 3,5 ms na Base.
 - O teto maior é o da camada 2 (10,6 ms): ela deixa de esperar a camada 1 e ganha desenho próprio.
+
+### 7. O que caiu desde a seção 4 (2026-11-22, planejador)
+
+- **SP-T retirado.** Cinco pareceres mostraram que, com as guardas que a segurança exige, a Trás não recebe trabalho
+  antes da entrega; a partida `181128` mediu fatia de 0,05 ms por quadro. A espera forçada em si custa 5,1 ms por
+  quadro e segue em aberto (`draw-path-plan.md` 32.131).
+- **Camada 2: a faixa "18 a 22 ms" da seção 4 caiu.** O lado de buffers do draw fica na Trás, como no Fritchii. O
+  desenho novo (`draw-path-plan.md` 32.135) tira ~5 ms da Trás com a Render ligada e prevê o Combo em 33 a 35 ms. O
+  resto da distância é fome da Trás.
+- **Memória de vídeo andando:** quem cresce é `BadOverlap` (0,5 → 3,7 GB), não textura ASTC
+  (`gpu-contract-inventory.md` 7.10.43).

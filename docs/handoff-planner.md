@@ -11,12 +11,14 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
   (contador e `collector_reach`, padrão `skip-free`); NAF-M entregue (32.133). Faltam as duas partidas do
   `windows-pending.md` e a revisão dos diffs. A SP-T-M sai do código (32.134), com o VM-0-D5, pelo codador.
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
-- Próxima ação: **desenho da camada 2 do SP** (por que o E do Combo não cai: `TryPostDraw`, 39,7% em `100521`;
-  teto de 10,6 ms); ler o VM-1 e pedir a partida; pedir a NAF-M.
+- **Camada 2 (`draw-path-plan.md` 32.135):** rascunho escrito (C2-1 a C2-5 e a medida C2-M); previsão: Combo de 39,5
+  para 33 a 35 ms. Vai ao revisor depois dos diffs em fila.
+- Próxima ação: ler as duas partidas (VM-1, NAF-M) quando chegarem; ler o parecer da camada 2 e fechar o lote C2-1 a
+  C2-3; decidir a espera forçada pela NAF-M.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.116 a 32.134; `PlanoCompartilhado.md`, seção "Vetor".
+- `draw-path-plan.md` 32.116 a 32.135; `PlanoCompartilhado.md`, seção "Vetor".
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
