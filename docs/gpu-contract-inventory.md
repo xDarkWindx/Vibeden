@@ -4499,3 +4499,11 @@ Os dois bloqueios procedem; a partida no Windows espera este delta.
 - **Testes:** caso com a estimativa das imagens estável e o total do coletor crescendo (a linha mostra a diferença);
   primeira janela, FPS baixo e relatório sem amostra nova; mutação que imprime a amostra velha como nova.
 - **Pare se:** a amostra por pedido exigir trava nova entre a thread do relatório e a do cache além de um atômico.
+- **Entregue (codador, 2026-11-22; verificado no código e no harness, não medido em jogo).** A amostra é por pedido: o
+  relatório pede (`video_memory_requested`) e a thread do cache a tira no primeiro quadro seguinte
+  (`MaybeRunVideoMemoryCensus`; a cadência por relógio saiu). A linha diz o número da amostra, `new`, `reused`, `absent`
+  ou `in progress` (`VideoMemoryCensus::Judge`, com número de início antes das células e de fim depois, só atômicos), quanto
+  antes do relatório foi tirada, o total do censo, as cópias escaladas à parte, o total do coletor naquele quadro (driver
+  ou estimativa) e a variação de cada um desde a amostra anterior com a porcentagem que o censo explica. Os fluxos seguem
+  a janela do relatório, e a linha diz isso. **Decisão local:** "em andamento" omite as células em vez de lê-las; a
+  primeira janela é `absent` até um quadro tomar o pedido do descarte da sessão.
