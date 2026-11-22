@@ -147,6 +147,17 @@ struct ViewUpdate {
     VideoCommon::RenderView::Delta<kPairs> delta;
     Tegra::Engines::Maxwell3D::DirtyState::Flags moved;
     std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> stages;
+    /// XP-3 C2-2 (docs/draw-path-plan.md 32.136, 32.140): `stages` is carried whole only for a seed (the first packet to
+    /// a view engine); otherwise only the constant buffer bindings that differ from the last packet to the same view.
+    struct CbufChange {
+        u8 stage;
+        u8 index;
+        Tegra::Engines::ConstBufferInfo info;
+    };
+    static constexpr std::size_t kCbufBindings = Maxwell::MaxShaderStage * Maxwell::MaxConstBuffers;
+    bool stages_full{true};
+    u32 cbuf_change_count{};
+    std::array<CbufChange, kCbufBindings> cbuf_changes;
     Tegra::Engines::Maxwell3D::DrawManager::State draw_state;
     Tegra::Engines::Maxwell3D::EngineHint engine_state{};
     bool execute_on{true};
@@ -164,7 +175,14 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
         }
     }
     view.dirty.flags |= update.moved;
-    view.state.shader_stages = update.stages;
+    if (update.stages_full) {
+        view.state.shader_stages = update.stages;
+    } else {
+        for (u32 i = 0; i < update.cbuf_change_count; ++i) {
+            const auto& change = update.cbuf_changes[i];
+            view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
+        }
+    }
     view.draw_manager.draw_state = update.draw_state;
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
@@ -233,6 +251,44 @@ struct RasterizerVulkan::RenderViewState {
     Tegra::Engines::Maxwell3D::DirtyState::Flags r_only_bits;
     Tegra::Engines::Maxwell3D::DirtyState::Flags forwarded_bits;
 
+    /// XP-3 C2-2: the bindings as the view engine `engine` has them after every update filled so far (each filled update is
+    /// applied once, in order: by R at its packet or by E at a sync). Compared with the bound engine, whoever wrote it (the
+    /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
+    std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> sent_stages{};
+    const Tegra::Engines::Maxwell3D* sent_engine{};
+    void FillStages(ViewUpdate& update, const Tegra::Engines::Maxwell3D& bound) {
+        const auto& stages = bound.state.shader_stages;
+        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
+            update.stages_full = true;
+            update.stages = stages;
+            sent_stages = stages;
+            sent_engine = engine;
+            if (render_thread_on_policy && VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
+            }
+            return;
+        }
+        update.stages_full = false;
+        u32 count = 0;
+        for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+            for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
+                const auto& now = stages[stage].const_buffers[index];
+                auto& sent = sent_stages[stage].const_buffers[index];
+                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
+                    update.cbuf_changes[count++] = {stage, index, now};
+                    sent = now;
+                }
+            }
+        }
+        update.cbuf_change_count = count;
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, count);
+        }
+    }
+    /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
+    bool render_thread_on_policy{Core::Policy::Session().render_thread == Core::Policy::RenderThread::On};
+
     /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
     /// leave the bound engine, the shared ones stay for E's own reader).
     void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
@@ -245,7 +301,7 @@ struct RasterizerVulkan::RenderViewState {
         }
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
-        update.stages = bound.state.shader_stages;
+        FillStages(update, bound);
         update.draw_state = bound.draw_manager.draw_state;
         update.engine_state = bound.engine_state;
         update.execute_on = bound.ShouldExecute();

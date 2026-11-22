@@ -385,6 +385,9 @@ struct Shared {
     /// waited for the valve instead of draining.
     std::atomic<u64> direct_met_at_acquire{}, direct_suspended{}, direct_posted_releases{};
     std::atomic<u64> direct_resumed_latch{}, direct_resumed_word{}, direct_poll_waits{};
+    /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
+    /// seed) or as changed constant buffer bindings, and those bindings.
+    std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};
     /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
     ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and

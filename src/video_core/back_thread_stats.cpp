@@ -1122,6 +1122,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                                                                          : "other",
                per_s(Take(shared.acquire_fences_posted)), per_s(Take(shared.acquire_fences_posted_idle)),
                per_s(Take(shared.posted_release_at_once)), per_s(Take(shared.posted_release_deferred)));
+    // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
+    STATS_LINE(Split, Medium, false,
+               "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "
+               "changed constant buffer bindings {:.0f}/s ({:.0f} bindings/s)",
+               Core::Policy::Session().render_thread == Core::Policy::RenderThread::On ? "on" : "other",
+               per_s(Take(shared.xp3_view_stages_whole)), per_s(Take(shared.xp3_view_stages_delta)),
+               per_s(Take(shared.xp3_view_cbuf_changes)));
     // XP-2 (docs/draw-path-plan.md 32.140): only acquire_answer=direct moves these.
     STATS_LINE(Split, Medium, false,
                "Direct acquires (XP-2, acquire_answer={}): met by the word without a drain {:.0f}/s, suspended without a "
