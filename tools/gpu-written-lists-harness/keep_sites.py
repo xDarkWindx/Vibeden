@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""BC3-B7 (docs/draw-path-plan.md 32.92 item 3, 32.104): the call sites of the guest write notice that the cloud cannot compile
-(the texture cache's PopAsyncFlushes, the DMA engine's remap_const store, the rasterizer's NoteDirectGuestWrite). The
-behavior behind them is tested in C++ (the helper in guest_write_notice.cpp, the buffer cache's writers in cache_hooks.cpp, the
-fence manager's lambda in fence_manager_deferred.cpp); this checks, on the text of each function, that the call is there with
-the arguments that name the range written. It is a structural check, not an execution: its self-test removes each call (and
+"""BC3-B7 (docs/draw-path-plan.md 32.92 item 3, 32.104): the call site of the guest write notice that the cloud cannot compile
+nor extract (the rasterizer's NoteDirectGuestWrite). The texture cache's download and the DMA engine's remap_const store run
+by their real blocks in cache_hooks.cpp since 32.109 (extract_hooks.py); the helper in guest_write_notice.cpp, the buffer
+cache's writers in cache_hooks.cpp and the fence manager's lambda in fence_manager_deferred.cpp. This checks, on the text of
+the function, that the call is there with the arguments that name the range written. It is a structural check, not an execution: its self-test removes each call (and
 changes each range) in a copy and requires the check to fail.
 
 Usage: keep_sites.py [--self-test]   (reads the files of the repository; exit 1 on a missing call)"""
@@ -19,11 +19,6 @@ ROOT = HERE.parents[1]
 
 SITES = [
     # (file, start of the function, what its body must contain)
-    ("src/video_core/texture_cache/texture_cache.h", "void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {",
-     ["VideoCommon::NoteMappedGuestWrite(*gpu_memory, buffer_info.address, buffer_info.size, note_guest_write);"]),
-    ("src/video_core/engines/maxwell_dma.cpp", "void MaxwellDMA::Launch() {",
-     ["VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,",
-      "rasterizer->NoteDirectGuestWrite(addr, mapped_size);"]),
     ("src/video_core/renderer_vulkan/vk_rasterizer.cpp", "void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {",
      ["buffer_cache.NoteGuestWrite(addr, size);"]),
 ]
@@ -96,7 +91,7 @@ def main():
     if problems:
         print("\n".join("keep_sites: " + p for p in problems), file=sys.stderr)
         sys.exit(1)
-    print(f"keep_sites: {sum(len(n) for _, _, n in SITES)} calls found in {len(SITES)} functions")
+    print(f"keep_sites: {sum(len(n) for _, _, n in SITES)} call found in {len(SITES)} function")
     if "--self-test" in sys.argv:
         failures = self_test()
         if failures:

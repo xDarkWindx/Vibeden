@@ -11,7 +11,8 @@
 # CachedWriteMemory, OnCPUWrite, NoteCpuWriteApplied, and the positive read of 15.44 with RasterizerVulkan's order;
 # copied unchanged by extract_hooks.py) on a stand-in cache, with the
 # real registry, Compose and Core::GPUDirtyMemoryManager at the grains 4 and 64 (15.36 with 15.38; the stub of
-# core/device_memory_manager.h is the list-diag harness's). It does not cover the split, the DmaPusher, the rasterizer's
+# core/device_memory_manager.h is the list-diag harness's), and the guest write notices of the texture cache's buffer download
+# and of the DMA engine's remap_const store (BC3-B7, their real blocks). It does not cover the split, the DmaPusher, the rasterizer's
 # wrappers nor the rest of the buffer cache.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -42,7 +43,10 @@ echo "== cases: $total listed"
 hooks_src=${GPU_WRITTEN_LISTS_CACHE:-"$here/../../src/video_core/buffer_cache/buffer_cache.h"}
 rm -f -- "${out:?}/cache_hooks_extracted.inc" "${out:?}/hooks" "${out:?}/hooks-asan"
 hooks_rasterizer=${GPU_WRITTEN_LISTS_RASTERIZER:-"$here/../../src/video_core/renderer_vulkan/vk_rasterizer.cpp"}
-python3 -I "$here/extract_hooks.py" "$hooks_src" "$hooks_rasterizer" "$out/cache_hooks_extracted.inc"
+hooks_texture=${GPU_WRITTEN_LISTS_TEXTURE:-"$here/../../src/video_core/texture_cache/texture_cache.h"}
+hooks_dma=${GPU_WRITTEN_LISTS_DMA:-"$here/../../src/video_core/engines/maxwell_dma.cpp"}
+rm -f -- "${out:?}/texture_download_branch.inc" "${out:?}/remap_const_branch.inc"
+python3 -I "$here/extract_hooks.py" "$hooks_src" "$hooks_rasterizer" "$out/cache_hooks_extracted.inc" "$hooks_texture" "$hooks_dma"
 hooks_common="-I $here/../list-diag-harness/stub -I $out -pthread $common"
 echo "== build: cache hooks, -O2"
 $CXX $hooks_common -O2 "$here/cache_hooks.cpp" -lCatch2Main -lCatch2 -o "$out/hooks"
@@ -60,6 +64,6 @@ done
 hooks_total=$("$out/hooks" '[gpu-written-hooks]' --list-tests --verbosity quiet | grep -c . || true)
 echo "== cache hook cases: $hooks_total listed"
 [ "$hooks_total" -gt 0 ] || { echo "FAIL: no cache hook case listed" >&2; exit 1; }
-echo "== keep writers: the call sites the cloud cannot compile (BC3-B7)"
+echo "== keep writers: the rasterizer's call site the cloud cannot compile (BC3-B7)"
 python3 -I "$here/keep_sites.py" --self-test
 echo "gpu-written-lists-harness: all runs passed"

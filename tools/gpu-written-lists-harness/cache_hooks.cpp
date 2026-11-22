@@ -29,6 +29,7 @@
 #include "common/alignment.h"
 #include "common/log_budget.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
@@ -78,6 +79,7 @@ struct StubShared {
     std::atomic<u64> cpu_write_unregistered{};
     std::atomic<u64> cpu_write_held{};
     std::atomic<u64> cpu_write_written{};
+    std::atomic<u64> delivered_buffer_bytes_total{}; ///< the texture download's (BC3-B7 site)
 };
 inline StubShared shared;
 /// UM-1 statistics hook of DMACopy and DMAClear: nothing here.
@@ -1186,5 +1188,223 @@ TEST_CASE("keep writers: DownloadBufferMemory notes each range it brings to gues
     SECTION("without memory maps (immediate download)") {
         HookCacheImmediate c;
         run(c);
+    }
+}
+
+// ---- BC3-B7 (docs/draw-path-plan.md 32.109): the two writers outside the buffer cache, by their real blocks (extracted unchanged
+// by extract_hooks.py): the buffer branch of the texture cache's asynchronous download at a fence, and the remap_const store of
+// the DMA engine. What is a stand-in: the GPU memory (pages of 4 KiB, device address = GPU address - GpuBase, one page with
+// no device address), the slot of buffer downloads, the staging, the accelerated clear and the rasterizer's notice.
+
+namespace VideoCommon {
+namespace {
+/// GetSubmappedRange cuts the range at each 4 KiB GPU page; the page at Hole has no device address.
+struct SegmentedGpuMemory {
+    static constexpr GPUVAddr GpuBase = 0x7'0000'0000;
+    static constexpr GPUVAddr Hole = GpuBase + 3 * Page;
+    std::vector<std::pair<GPUVAddr, std::size_t>> written; ///< WriteBlockUnsafe's ranges
+    std::vector<u8> bytes = std::vector<u8>(8 * Page);
+    std::vector<std::pair<GPUVAddr, std::size_t>> GetSubmappedRange(GPUVAddr address, u64 size) const {
+        std::vector<std::pair<GPUVAddr, std::size_t>> segments;
+        while (size != 0) {
+            const u64 piece = std::min<u64>(size, Page - address % Page);
+            segments.emplace_back(address, piece);
+            address += piece;
+            size -= piece;
+        }
+        return segments;
+    }
+    std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const {
+        if (address >= Hole && address < Hole + Page) {
+            return std::nullopt;
+        }
+        return address - GpuBase;
+    }
+    void WriteBlockUnsafe(GPUVAddr address, const u8* data, std::size_t size) {
+        written.emplace_back(address, size);
+        for (std::size_t i = 0; i < size; ++i) {
+            bytes.at(address - GpuBase + i) = data[i];
+        }
+    }
+};
+
+/// The names the buffer branch of TextureCache<P>::PopAsyncFlushes uses.
+struct TextureDownloadSite {
+    struct BufferDownload {
+        GPUVAddr address;
+        std::size_t size;
+    };
+    struct PendingDownload {
+        bool is_swizzle;
+        std::uint32_t async_buffer_id;
+        std::uint32_t object_id;
+    };
+    struct DownloadBuffer {
+        std::span<u8> mapped_span;
+        std::size_t offset;
+    };
+    struct SlotBufferDownloads {
+        std::vector<std::optional<BufferDownload>> slots;
+        BufferDownload& operator[](std::uint32_t id) {
+            REQUIRE(slots.at(id).has_value());
+            return *slots[id];
+        }
+        void erase(std::uint32_t id) {
+            slots.at(id).reset();
+        }
+    } slot_buffer_downloads;
+    SegmentedGpuMemory memory;
+    SegmentedGpuMemory* gpu_memory = &memory;
+    bool swizzled = false;
+
+    template <class NoteGuestWrite>
+    void Run(const PendingDownload& download_info, DownloadBuffer& download_buffer,
+             [[maybe_unused]] NoteGuestWrite&& note_guest_write) { // unused only by a mutant
+        if (download_info.is_swizzle) {
+            swizzled = true; // not this site: the swizzle branch writes an image through SwizzleImage
+        } else
+#include "texture_download_branch.inc"
+    }
+};
+
+/// The names the remap_const store of MaxwellDMA::Launch uses.
+struct RemapConst {
+    enum class Swizzle : u32 { SRC_X, SRC_Y, SRC_Z, SRC_W, CONST_A, CONST_B, NO_WRITE };
+    Swizzle dst_x;
+    u32 component_size_minus_one;
+    u32 remap_consta_value;
+};
+#define ASSERT(condition) REQUIRE((condition))
+struct RemapConstSite {
+    struct Regs {
+        struct {
+            u32 remap_enable;
+        } launch_dma;
+        RemapConst remap_const;
+        GPUVAddr offset_out;
+        u32 line_length_in;
+    } regs{};
+    struct Accelerate {
+        std::vector<std::pair<GPUVAddr, u32>> clears;
+        void BufferClear(GPUVAddr address, u32 amount, u32) {
+            clears.emplace_back(address, amount);
+        }
+    };
+    struct Rasterizer {
+        Accelerate accelerate;
+        std::vector<std::pair<DAddr, u64>> notes;
+        Accelerate& AccessAccelerateDMA() {
+            return accelerate;
+        }
+        void NoteDirectGuestWrite(DAddr address, u64 size) {
+            notes.emplace_back(address, size);
+        }
+    } rasterizer_storage;
+    Rasterizer* rasterizer = &rasterizer_storage;
+    struct ReadBuffer {
+        std::vector<u8> bytes;
+        void resize_destructive(std::size_t size) {
+            bytes.resize(size);
+        }
+        u8* data() {
+            return bytes.data();
+        }
+    } read_buffer;
+    SegmentedGpuMemory memory_manager;
+
+    void Run() {
+#include "remap_const_branch.inc"
+    }
+};
+#undef ASSERT
+} // namespace
+} // namespace VideoCommon
+
+namespace {
+using VideoCommon::SegmentedGpuMemory;
+using Notes = std::vector<std::pair<DAddr, u64>>;
+} // namespace
+
+TEST_CASE("keep writers: the texture cache's buffer download notes each mapped segment it wrote, at the fence",
+          "[gpu-written-hooks][keep-writers]") {
+    using Site = VideoCommon::TextureDownloadSite;
+    Site site;
+    std::vector<u8> staging(0x3000);
+    for (std::size_t i = 0; i < staging.size(); ++i) staging[i] = static_cast<u8>(i * 7);
+    Site::DownloadBuffer download_buffer{staging, 0x100};
+    // 0x1400 bytes from 0x...0e00: the rest of page 0, all of page 1, the start of page 2.
+    const GPUVAddr at = SegmentedGpuMemory::GpuBase + 0xe00;
+    site.slot_buffer_downloads.slots.resize(3);
+    site.slot_buffer_downloads.slots[2] = Site::BufferDownload{at, 0x1400};
+    Notes notes;
+    const auto note = [&](DAddr address, u64 size) { notes.emplace_back(address, size); };
+    const u64 delivered = VideoCommon::BackStats::shared.delivered_buffer_bytes_total.load();
+    site.Run(Site::PendingDownload{false, 0, 2}, download_buffer, note);
+    CHECK_FALSE(site.swizzled);
+    CHECK(site.memory.written == std::vector<std::pair<GPUVAddr, std::size_t>>{{at, 0x1400}});
+    CHECK(site.memory.bytes[at - SegmentedGpuMemory::GpuBase + 5] == staging[0x105]); // from the staging's offset
+    CHECK(notes == Notes{{0xe00, 0x200}, {Page, 0x1000}, {2 * Page, 0x200}});
+    CHECK_FALSE(site.slot_buffer_downloads.slots[2].has_value()); // the download is done with
+    CHECK(VideoCommon::BackStats::shared.delivered_buffer_bytes_total.load() == delivered + 0x1400);
+
+    // A range that runs into the page with no device address: the mapped part is told, the hole is not.
+    notes.clear();
+    const GPUVAddr into_hole = SegmentedGpuMemory::Hole - 0x80;
+    site.slot_buffer_downloads.slots[0] = Site::BufferDownload{into_hole, 0x100};
+    site.Run(Site::PendingDownload{false, 0, 0}, download_buffer, note);
+    CHECK(notes == Notes{{3 * Page - 0x80, 0x80}});
+
+    // The swizzle branch is another site: nothing told here.
+    notes.clear();
+    site.Run(Site::PendingDownload{true, 0, 1}, download_buffer, note);
+    CHECK(site.swizzled);
+    CHECK(notes.empty());
+}
+
+TEST_CASE("keep writers: remap_const notes the bytes it stored for components of 1 and 2 bytes, per mapped segment",
+          "[gpu-written-hooks][keep-writers]") {
+    const auto run = [](u32 component_size, GPUVAddr at, u32 count) {
+        VideoCommon::RemapConstSite site;
+        site.regs.launch_dma.remap_enable = 1;
+        site.regs.remap_const.dst_x = VideoCommon::RemapConst::Swizzle::CONST_A;
+        site.regs.remap_const.component_size_minus_one = component_size - 1;
+        site.regs.remap_const.remap_consta_value = 0xa1b2c3d4;
+        site.regs.offset_out = at;
+        site.regs.line_length_in = count;
+        site.Run();
+        return site;
+    };
+    const GPUVAddr at = SegmentedGpuMemory::GpuBase + 2 * Page - 0x10;
+    SECTION("2-byte components across a page: both segments, with the bytes stored") {
+        const auto site = run(2, at, 0x20);
+        CHECK(site.memory_manager.written == std::vector<std::pair<GPUVAddr, std::size_t>>{{at, 0x40}});
+        CHECK(site.rasterizer_storage.notes == Notes{{2 * Page - 0x10, 0x10}, {2 * Page, 0x30}});
+        CHECK(site.rasterizer_storage.accelerate.clears.empty());
+    }
+    SECTION("1-byte components") {
+        const auto site = run(1, at, 0x30);
+        CHECK(site.rasterizer_storage.notes == Notes{{2 * Page - 0x10, 0x10}, {2 * Page, 0x20}});
+    }
+    SECTION("4-byte components go through the accelerated clear, which notes in the buffer cache: nothing here") {
+        const auto site = run(4, at, 0x8);
+        CHECK(site.rasterizer_storage.accelerate.clears == std::vector<std::pair<GPUVAddr, u32>>{{at, 0x8}});
+        CHECK(site.rasterizer_storage.notes.empty());
+    }
+    SECTION("nothing stored, nothing told") {
+        const auto site = run(2, at, 0);
+        CHECK(site.rasterizer_storage.notes.empty());
+    }
+    SECTION("into the page with no device address: only the mapped part") {
+        const auto site = run(2, SegmentedGpuMemory::Hole - 0x8, 0x10);
+        CHECK(site.rasterizer_storage.notes == Notes{{3 * Page - 0x8, 0x8}});
+    }
+    SECTION("remap off: not this branch") {
+        VideoCommon::RemapConstSite site;
+        site.regs.remap_const.dst_x = VideoCommon::RemapConst::Swizzle::CONST_A;
+        site.regs.offset_out = at;
+        site.regs.line_length_in = 4;
+        site.Run();
+        CHECK(site.memory_manager.written.empty());
+        CHECK(site.rasterizer_storage.notes.empty());
     }
 }
