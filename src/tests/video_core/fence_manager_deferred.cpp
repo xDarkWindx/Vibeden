@@ -20,8 +20,18 @@
 namespace {
 std::atomic<bool> g_count_large{false};
 std::atomic<unsigned long> g_large_allocations{0};
+thread_local std::size_t fail_allocation_size{};
+thread_local bool watch_pool_allocation{};
+thread_local bool saw_pool_allocation{};
 } // namespace
 void* operator new(std::size_t size) {
+    if (fail_allocation_size != 0 && size == fail_allocation_size) {
+        fail_allocation_size = 0;
+        throw std::bad_alloc{};
+    }
+    if (watch_pool_allocation && size == sizeof(std::vector<std::function<void()>>)) {
+        saw_pool_allocation = true;
+    }
     if (size >= 1024 && g_count_large.load(std::memory_order_relaxed)) {
         g_large_allocations.fetch_add(1, std::memory_order_relaxed);
     }
@@ -322,6 +332,84 @@ TEST_CASE("A stubbed fence enters and leaves the count like any other (fencing t
 }
 
 // ---- QC-1 (docs/draw-path-plan.md 32.96 item 1, 32.100 BC4-D3): the operation lists are vectors recycled through a pool.
+
+namespace {
+template <bool Async>
+void DrainCompletedFences(TestManager<Async>& manager) {
+    manager.CompleteAll();
+    manager.WaitPendingFences(false);
+    if constexpr (Async) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+        while (manager.InFlight() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+    }
+    REQUIRE_FALSE(manager.InFlight());
+}
+
+template <bool Async>
+void CheckColdReserveFailure() {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true;
+    std::vector<int> order;
+    TestManager<Async> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SignalFenceCoalescedDeferred([&] { order.push_back(1); });
+    fail_allocation_size = 64 * sizeof(std::function<void()>);
+    bool reserve_error_escaped = false;
+    try {
+        manager.FlushCoalesced();
+    } catch (const std::bad_alloc&) {
+        reserve_error_escaped = true;
+    }
+    const bool failed_as_requested = fail_allocation_size == 0;
+    fail_allocation_size = 0;
+    CHECK_FALSE(reserve_error_escaped);
+    REQUIRE(failed_as_requested);
+    CHECK(manager.InFlight());
+    CHECK(manager.created_count == 1);
+
+    manager.SyncOperation([&] { order.push_back(2); });
+    manager.SignalFence([] {});
+    DrainCompletedFences(manager);
+    const std::vector<int> expected{1, 2};
+    CHECK(order == expected);
+}
+
+template <bool Async>
+void CheckPoolReturn() {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true;
+    bool second_ran = false;
+    bool pool_allocated = false;
+    TestManager<Async> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SyncOperation([] {
+        saw_pool_allocation = false;
+        watch_pool_allocation = true;
+    });
+    manager.SignalFence([] {});
+    manager.SyncOperation([&] {
+        pool_allocated = saw_pool_allocation;
+        watch_pool_allocation = false;
+        second_ran = true;
+    });
+    manager.SignalFence([] {});
+    DrainCompletedFences(manager);
+    CHECK(second_ran);
+    CHECK_FALSE(pool_allocated);
+}
+} // namespace
+
+TEST_CASE("A failed cold reserve preserves both fences and their FIFO operations", "[fence-deferred][qc1]") {
+    SECTION("sync check") { CheckColdReserveFailure<false>(); }
+    SECTION("fencing thread") { CheckColdReserveFailure<true>(); }
+}
+
+TEST_CASE("Returning the first operation list to the pool does not allocate", "[fence-deferred][qc1]") {
+    SECTION("sync check") { CheckPoolReturn<false>(); }
+    SECTION("fencing thread") { CheckPoolReturn<true>(); }
+}
 
 TEST_CASE("Operation lists are recycled: no list is allocated in steady state, in order and once each (sync check)",
           "[fence-deferred][qc1]") {

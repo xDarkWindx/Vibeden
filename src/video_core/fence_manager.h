@@ -7,16 +7,19 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
-#include <vector>
 #include <functional>
 #include <mutex>
-#include <thread>
+#include <new>
 #include <queue>
+#include <thread>
+#include <utility>
+#include <vector>
 
 #include "video_core/fence_shutdown.h"
 #include "video_core/back_thread_stats.h"
@@ -138,14 +141,15 @@ public:
         }
         CommitAsyncFlushes();
         TFence new_fence = CreateFence(!should_flush);
+        std::unique_lock lock{guard, std::defer_lock};
         if constexpr (can_async_check) {
-            guard.lock();
+            lock.lock();
         }
         if (delay_fence) {
             uncommitted_operations.emplace_back(std::move(func));
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
-        uncommitted_operations = PullSpareOperations(); // QC-1: a warmed list, under `guard` with the fence thread
+        uncommitted_operations = PullSpareOperations();
         QueueFence(new_fence);
         if (!delay_fence) {
             func();
@@ -159,8 +163,16 @@ public:
             rasterizer.FlushCommands();
         }
         if constexpr (can_async_check) {
-            guard.unlock();
+            lock.unlock();
             cv.notify_all();
+        }
+        // Only the producer uses this list. Prewarming an empty one is optional and cannot abort a fence.
+        if (uncommitted_operations.capacity() == 0) {
+            try {
+                uncommitted_operations.reserve(kInitialReserve);
+            } catch (const std::bad_alloc&) {
+                // The next append can grow the list on demand.
+            }
         }
         rasterizer.InvalidateGPUCache();
     }
@@ -212,9 +224,9 @@ public:
         size_t max_capacity{};
     };
     [[nodiscard]] SpareOperationStats SpareOperations() const {
-        SpareOperationStats stats{spare_operations.size(), 0};
-        for (const OperationList& list : spare_operations) {
-            stats.max_capacity = (std::max)(stats.max_capacity, list.capacity());
+        SpareOperationStats stats{num_spare_operations, 0};
+        for (size_t i = 0; i < num_spare_operations; ++i) {
+            stats.max_capacity = (std::max)(stats.max_capacity, spare_operations[i].capacity());
         }
         return stats;
     }
@@ -383,25 +395,22 @@ private:
     std::deque<OperationList> pending_operations;
     /// Emptied lists with their capacity, taken by SignalFence for the next uncommitted list. Under `guard` with the fence
     /// thread (SignalFence holds it where it pulls, the thread where it pushes); one thread without it.
-    std::vector<OperationList> spare_operations;
+    std::array<OperationList, kMaxSpareLists> spare_operations;
+    size_t num_spare_operations{};
 
-    /// A warm list, or a fresh one with room for a burst.
-    [[nodiscard]] OperationList PullSpareOperations() {
-        if (spare_operations.empty()) {
-            OperationList fresh;
-            fresh.reserve(kInitialReserve);
-            return fresh;
+    /// A warm list, or an empty list the producer can prewarm after releasing `guard`.
+    [[nodiscard]] OperationList PullSpareOperations() noexcept {
+        if (num_spare_operations == 0) {
+            return {};
         }
-        OperationList list = std::move(spare_operations.back());
-        spare_operations.pop_back();
-        return list;
+        return std::exchange(spare_operations[--num_spare_operations], OperationList{});
     }
-    /// Keeps a list the caller emptied (its callables die there, never under `guard`), unless the pool is full or the list grew past kMaxRetainedCapacity (a burst does not stay).
-    void RecycleOperations(OperationList&& list) {
-        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || spare_operations.size() >= kMaxSpareLists) {
+    /// Returns an already emptied list to the fixed pool if its capacity fits and there is a slot.
+    void RecycleOperations(OperationList&& list) noexcept {
+        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || num_spare_operations >= kMaxSpareLists) {
             return;
         }
-        spare_operations.push_back(std::move(list)); // emptied by the caller, outside `guard`
+        spare_operations[num_spare_operations++] = std::move(list);
     }
 
     std::mutex guard;
