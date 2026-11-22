@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco 1** (`32.87`), **Bloco 2** (`32.102`), **`LW-2b`** e **`FM-1`** (`32.104`) **aprovados**; delta **`QC-1`** (`abade68e`, `32.108`) em **revisão de diff** (`inbox/reviewer.md`); micro-delta final **`BC3-B7`** (2 sítios + CRLF) + **`BC4-B1`** (capacidade geométrica) (`32.109`, `BC4-B2` já fechado) **despachado ao codador** (`inbox/coder.md`) | codador / revisor / usuário (Windows) | `draw-path-plan.md` 32.88–32.109; `critical-path-study.md` 1–7; `inbox/` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`), **Blocos 1–2** (`32.87`, `32.102`) e **`LW-2b`/`FM-1`** (`32.104`) | planejador | `draw-path-plan.md` 32.58–32.109 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Bloco 1** (`32.87`), **Bloco 2** (`32.102`), **`LW-2b`** e **`FM-1`** (`32.104`) **aprovados**; **`BC3-B7`** (2 sítios + CRLF) + **`BC4-B1`** em curso com o codador (`inbox/coder.md`, `32.110`); **`QC-1`**: `BC4-B3`/`B4` fechados, falta só **`BC4-B5`** (`swap` direto sem `OperationList{}` sob `guard`, `32.111`) | codador / usuário (Windows) | `draw-path-plan.md` 32.88–32.111; `critical-path-study.md` 1–7; `inbox/` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`), **Blocos 1–2** (`32.87`, `32.102`) e **`LW-2b`/`FM-1`** (`32.104`) | planejador | `draw-path-plan.md` 32.58–32.111 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` aprovado no diff (`4850e0a7`, `32.104`), Windows pendente | usuário (Windows) | `draw-path-plan.md` 32.89, 32.104; `critical-path-study.md` 2, 4 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -22,14 +22,14 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Blocos 1, 2, `LW-2b` e `FM-1` aprovados** (`32.87`, `32.102`, `32.104`); delta **`QC-1`** (`abade68e`, `32.108`) em revisão de diff (`inbox/reviewer.md`); micro-delta final **`BC3-B7` (2 sítios + CRLF) + `BC4-B1`** (`32.109`) despachado ao codador (`inbox/coder.md`).
+- **Blocos 1, 2, `LW-2b` e `FM-1` aprovados** (`32.87`, `32.102`, `32.104`); **`BC3-B7` + `BC4-B1`** com o codador (`inbox/coder.md`, `32.110`); **`BC4-B5`** (`QC-1`, `32.111`) na fila seguinte.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Micro-delta final **`BC3-B7`** (textura + `remap_const` + CRLF) + **`BC4-B1`** (capacidade geométrica `<= 64 KiB`) — 2 commits sobre `ee9614b`, relato `32.110` | `inbox/coder.md`; `draw-path-plan.md` 32.109 |
-| Revisor | Diff do delta **`QC-1`** (`abade68e`, `BC4-B3`/`BC4-B4`, relato `32.108`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.107–32.108 |
+| Codador | Micro-delta **`BC3-B7`** (textura + `remap_const` + CRLF) + **`BC4-B1`** (capacidade geométrica `<= 64 KiB`, `32.110`); na fila: **`BC4-B5`** (`QC-1`, `swap` sem `OperationList{}` sob `guard`, `32.111`) | `inbox/coder.md`; `draw-path-plan.md` 32.109–32.111 |
+| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa após `32.111`) | `inbox/reviewer.md` |
 | Usuário (Windows) | A/B dos **Blocos Críticos 1 e 2** + `LW-2b`/`FM-1` (aprovados); pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
