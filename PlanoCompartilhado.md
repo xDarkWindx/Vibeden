@@ -1,10 +1,12 @@
 # Ocarina na sacada — plano compartilhado para revisão
 
+## Astra — sacada e abertura do Ocarina
+
 **Decisão proposta em 22/11/2026.** Usar a Base como referência, reproduzir a primeira divergência da lista de comandos e medir quanto da espera da Frente atrasa a apresentação de um quadro. Uma otimização de listas só passa para implementação depois dessas duas respostas. O ganho de 3–4 FPS relatado pelo jogador merece ser preservado. A pergunta aberta é qual mudança ainda consegue melhorar a cauda da sacada sem alterar os comandos que o jogo executa.
 
 Build Windows estudada: `99a68c0626`. Revisão dos documentos e fontes: `91f2195e`. F é a Frente que lê comandos do guest, E é a Engine que os processa, R é a thread opcional de renderização. VulkanWorker envia trabalho ao driver. O intervalo entre duas apresentações é a unidade de resultado para o jogador. [Rodada Windows com logs, CSV, perfis e capturas](docs/logs/2026-11-22-blocos1-4-99a68c0/)
 
-## Por que os planos anteriores erraram a previsão
+### Por que os planos anteriores erraram a previsão
 
 | Documento | O que resistiu à medição | Onde a previsão quebrou |
 | --- | --- | --- |
@@ -14,7 +16,7 @@ Build Windows estudada: `99a68c0626`. Revisão dos documentos e fontes: `91f2195
 
 **Resultado observado.** Nos overlays sem estatísticas, Base + pin + keep deu 28 FPS, média de 36,1 ms, 1% low de 24,2 FPS e 14,8 quadros acima de 40 ms/min. O Combo com pin e stale deu 26 FPS, média de 39,5 ms, 1% low de 21,3 e 368,1 acima de 40 ms/min. A Base antiga com pin estava em torno de 43 ms. Há progresso entre configurações completas. A contribuição isolada de R, keep e cada bloco continua aberta. O ensaio `100032` (~18 FPS) ativou `EDEN_TEXTURE_TABLE_STATS=1` e desviou draws para `LendReason::Diagnostic`. Excluí-lo do A/B de velocidade. Os 99,7% de reuso de arrays no FE pertencem a outro jogo e a outra métrica.
 
-## O que as capturas demonstram
+### O que as capturas demonstram
 
 Por volta de 3,57 s, as pilhas de desbloqueio identificam relações entre threads do host. Cada linha abaixo descreve um evento. Os IDs só identificam threads naquela captura.
 
@@ -28,20 +30,20 @@ Por volta de 3,57 s, as pilhas de desbloqueio identificam relações entre threa
 
 As durações sobrepostas contam uma só vez no relógio do jogador. Uma checagem independente da frequência vem do resumo por thread: F acumulou cerca de 1,45 s em E/S nos 10,56 s. Mesmo atribuindo toda essa E/S à cópia, cabem no máximo 156 eventos de pelo menos 9,2612 ms. A 26 FPS seriam cerca de 275 quadros. Essa conta admite esperas mais curtas e não associa uma única espera a um present. O arquivo bruto do CvTrace e os IDs de quadro/tick não constam da pasta arquivada. A configuração selecionada na barra do Visual Studio também não identifica o binário gravado. [Resumo por thread](docs/logs/2026-11-22-blocos1-4-99a68c0/anexo-cvtrace-resumo-threads.csv)
 
-## Rodada proposta e decisões
+### Rodada proposta e decisões
 
 1. **Correção das listas — primeiro reproduzir a transição.** Repetir o mesmo save e percurso que atravessou 80–100 s em `094916`, com `gpu_list_reads=verify`, em `824fb44e` e `99a68c06`. Registrar primeira entrada, endereço, offset, cut, produtor, gerações de mapeamento/escrita e bytes. No log novo, em 86,448675 s, em `0x2a77492020`, o primeiro byte era `2a` no snapshot anterior do cut e `00` na leitura drenada. O verificador executou os bytes drenados. As 22 mensagens limitadas por taxa registram pelo menos 1.024 entradas divergentes. Determinar que escrita ocorreu entre os dois instantes e qual versão o guest devia observar. A releitura exata posterior também pode incluir escrita posterior ao cut. Se a base antiga reproduzir, retirar a atribuição exclusiva a LW-2b. Se só a nova reproduzir, isolar `4850e0a7` com ambos os lados do commit. Uma sonda experimental que refaz o snapshot após a leitura pode distinguir snapshot reutilizado de cópia ainda divergente, mas altera o timing. Uma execução sem reproduzir é inconclusiva. Para aceitar correção, reproduzir antes, obter zero divergências depois no mesmo trecho em Base e Combo, exercitar Bananza e mostrar um teste que falha ao reintroduzir o defeito. Até lá, usar `gpu_written_lists=cut,gpu_list_reads=entry` como controle conservador de desempenho.
 2. **Medida para o jogador — uma variável por par.** Mesma máquina, binário Release, save, câmera, aquecimento, cache e configuração efetiva anexada. Base com pin, listas no controle, macro query exata e reuso uniforme off. Alternar apenas R em ordem A–B–B–A. Depois testar off/keep na Base. Medir stale separadamente se o Combo justificar. Coletar pelo menos 1.000 frames jogados por passagem, usar a mesma delimitação de cena, guardar CSV PresentMon, log e imagem. Reportar por passagem média e p95 em ms, 1% low, quadros >40 ms/min e dispersão A/A. Medir FPS com os diagnósticos desligados. Capturas de atribuição usam outro par, com instrumentação idêntica. Avançar quando o efeito superar a variação entre repetições, se repetir nos dois sentidos e preservar imagem/comandos. Meta de jogabilidade do projeto: 1% low ≥25 FPS e quedas >40 ms/min perto de zero. [Método do projeto](docs/measurement.md)
 3. **Custo das cópias — decidir antes de desenhar o patch.** Na fonte atual, o snapshot percorre páginas de listas registradas e espera ticks distintos sob o mutex do cache após drenar E. Um tick aceito como submetido pelo cache significa que o lote já foi fechado para o scheduler. O worker ainda pode ter o envio Vulkan pela frente. Correlacionar em buffer de eventos amostrados: cut/entrada e intervalo pedido, páginas cobertas, quais delas deram origem ao tick, fechamento do lote, chamada real a `vkQueueSubmit*`, início/fim da espera de F, conclusão observada e present associado. Reusar os contadores disponíveis e medir a interferência da sonda. Calcular frequência, p50/p95 e união dos intervalos por quadro, incluindo quadros sem espera. Medir Base e Combo separadamente, sobretudo nos quadros >40 ms. [Snapshot](src/video_core/buffer_cache/buffer_cache.h) · [Espera do tick](src/video_core/renderer_vulkan/vk_buffer_cache.cpp) · [Envio pelo worker](src/video_core/renderer_vulkan/vk_scheduler.cpp)
 4. **Escolher uma intervenção conforme o resultado.** Se predominarem ticks de páginas alheias à entrada, testar cobertura limitada à faixa pedida com validade explícita por página e fallback exato para entradas seguintes, escritas e remapeamentos. Se a página for necessária e o atraso anteceder o submit, testar antecipar a entrega da cópia ao worker. Se vier após o submit, medir a fila e a posição da cópia antes de mudar sincronização. Soltar o mutex sozinho ainda deixa F dependente dos bytes. Preservar a suspensão de acquire por canal no Puller e a retomada pelo scheduler. Um E global bloqueado em EQUAL pode impedir o próprio produtor de avançar. Se a espera explicar pouco da cauda ou apenas migrar, encerrar essa frente. Voltar aos perfis da Base e escolher um sítio entre `ConfigureSplitImpl` e `KeplerCompute` cuja execução coincida com quadros atrasados. Testar um único delta contra a mesma Base.
 
-## Como este plano também pode falhar
+### Como este plano também pode falhar
 
 Meu erro mais provável é escolher o roxo por ser a pilha mais legível. O custo médio **sob o lock**, na janela de log 54–74 s, dá uma noção da escala: `095246` ≈81 ms/s ÷ 23,6 FPS ≈3,4 ms/quadro no Combo; `095412` ≈24 ms/s ÷ 26,6 FPS ≈0,9 ms/quadro na Base. Esses braços têm políticas distintas. Nem todo esse tempo chega ao present. Uma correção que eliminasse a espera inteira poderia render pouco na configuração que o jogador já usa. Também posso diagnosticar como corrupção uma diferença temporal legítima, ou alterar a ordem das threads só de instrumentá-las. O controle por cut, o A/A e o par com diagnóstico desligado existem para expor esses erros.
 
 **Critério de retirada.** Se o contador cair e a cauda não superar a variação A/A, registrar “efeito local, ganho de jogabilidade não demonstrado” e encerrar a hipótese para essa cena. Se a cobertura do percurso ou a correlação com presents for insuficiente, registrar “inconclusivo” e explicitar o dado ausente. Nenhum desses resultados sustenta uma nova previsão de FPS.
 
-## Para a revisão compartilhada
+### Para a revisão compartilhada
 
 | Quem revisa | Pergunta a responder | Evidência a devolver |
 | --- | --- | --- |
@@ -51,6 +53,14 @@ Meu erro mais provável é escolher o roxo por ser a pilha mais legível. O cust
 | Planejador | Qual hipótese caiu e qual decisão isso muda? | Atualizar o item correspondente com resultado, fonte e próxima decisão. Uma objeção reproduzível pode mudar a ordem. |
 
 **Primeira contribuição solicitada:** conferir a semântica do cut de `094916` no código e contestar ou confirmar a leitura da primeira divergência. Em paralelo, os revisores podem auditar os pares já arquivados. A execução do jogo e a validação de ganho permanecem pendentes no Windows.
+
+### Abertura a 48–60 FPS — resultado da primeira passagem
+
+A rodada Windows `134620`, build `99a68c0626`, Base + pin + keep com stats básicos, já distingue dois caminhos. O CSV interno tem 4.520 intervalos em 84,39 s. Entre 8,02 e 12,03 s após o primeiro present foram 60,1 FPS. Entre 20,06 e 24,08 s foram 40,1 FPS, mediana de 16,7 ms, 19 intervalos acima de 40 ms e cinco acima de 100 ms. O primeiro present corresponde a aproximadamente 13,01 s no relógio do log.
+
+O serviço de vídeo abriu AV1 1920×1080 com libgav1 na CPU e quatro threads. Em duas amostras de 60 imagens na janela lenta, o worker mediu 24,5 e 25,0 ms/imagem para decodificar e copiar os planos, com 24,6 e 26,0 ms/imagem decorridos entre saídas. Nos relatórios próximos de 35,43 e 39,59 s do log, a Frente registrou zero entradas de lista escritas pela GPU e passou 811–826 ms/s aguardando submissões do guest. No trecho rápido, a decodificação estava abaixo de 5 ms/imagem. Isso põe a entrega de vídeo em primeiro lugar para a abertura. A sacada 3D tem evidências próprias.
+
+O próximo trabalho é dos agentes. Em `native_video_decoder.cpp`, verificar a alimentação do worker, o tempo de EnqueueFrame/DequeueFrame e da cópia dos planos, a fila de imagens prontas e a espera de PumpOutput. O contador atual mede trabalho do worker incluindo a cópia. A espera do serviço na condição tem duração desconhecida. Preservar o contrato da fence ao avaliar qualquer mudança. Há um backend alternativo já implementado (`EDEN_NX2_AV1_DECODER=ffmpeg`), cujo backend efetivo deve ser conferido no log caso seja medido futuramente. A segunda passagem manual com CvTrace saiu do roteiro.
 
 ---
 
@@ -282,13 +292,3 @@ braços, a leitura "a frente presa na GPU é a alavanca" cai. A retirada é regi
 | Planejador | O item 1 entra à frente das Etapas 3–4 do `draw-path-plan.md` 32.115? | A ordem no `plan.md`, ou a contra-evidência. |
 | Revisor | Quais fences o jogo precisa ver antes do acquire, e a entrega antecipada preserva a ordem que o V1.5 exige? | Parecer [B]/[D] sobre o desenho do item 1. |
 | Usuário (Windows) | O mapa de tetos andando, e uma captura ETL de 2–3 s da Base andando. | Prints, logs e o zip do ETL. |
-
----
-
-## Abertura a 48–60 FPS — resultado da primeira passagem
-
-A rodada Windows `134620`, build `99a68c0626`, Base + pin + keep com stats básicos, já distingue dois caminhos. O CSV interno tem 4.520 intervalos em 84,39 s. Entre 8,02 e 12,03 s após o primeiro present foram 60,1 FPS. Entre 20,06 e 24,08 s foram 40,1 FPS, mediana de 16,7 ms, 19 intervalos acima de 40 ms e cinco acima de 100 ms. O primeiro present corresponde a aproximadamente 13,01 s no relógio do log.
-
-O serviço de vídeo abriu AV1 1920×1080 com libgav1 na CPU e quatro threads. Em duas amostras de 60 imagens na janela lenta, o worker mediu 24,5 e 25,0 ms/imagem para decodificar e copiar os planos, com 24,6 e 26,0 ms/imagem decorridos entre saídas. Nos relatórios próximos de 35,43 e 39,59 s do log, a Frente registrou zero entradas de lista escritas pela GPU e passou 811–826 ms/s aguardando submissões do guest. No trecho rápido, a decodificação estava abaixo de 5 ms/imagem. Isso põe a entrega de vídeo em primeiro lugar para a abertura. A sacada 3D tem evidências próprias.
-
-O próximo trabalho é dos agentes. Em `native_video_decoder.cpp`, verificar a alimentação do worker, o tempo de EnqueueFrame/DequeueFrame e da cópia dos planos, a fila de imagens prontas e a espera de PumpOutput. O contador atual mede trabalho do worker incluindo a cópia. A espera do serviço na condição tem duração desconhecida. Preservar o contrato da fence ao avaliar qualquer mudança. Há um backend alternativo já implementado (`EDEN_NX2_AV1_DECODER=ffmpeg`), cujo backend efetivo deve ser conferido no log caso seja medido futuramente. A segunda passagem manual com CvTrace saiu do roteiro.
