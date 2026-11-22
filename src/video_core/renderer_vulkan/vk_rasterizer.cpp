@@ -4277,8 +4277,45 @@ Tegra::Engines::AccelerateDMAInterface& RasterizerVulkan::AccessAccelerateDMA() 
     return accelerate_dma;
 }
 
+namespace {
+// EDEN_INLINE_DEFER (see AccelerateInlineToMemory), read once.
+int InlineDeferMode() {
+    static const int defer = [] {
+        const char* const value = std::getenv("EDEN_INLINE_DEFER");
+        return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
+    }();
+    return defer;
+}
+bool EDEN_INLINE_DEFER_ON() {
+    return InlineDeferMode() != 0;
+}
+} // namespace
+
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
+    // XP-3 C2-4 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): an inline upload to pages no cache holds
+    // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without
+    // catching the render thread up: R's earlier packets reach those pages through no cache. Anything else catches up first,
+    // as before. The bits are asked before the write (R must not see the new words if it is caught up).
+    if (render_thread_on && !EDEN_INLINE_DEFER_ON()) {
+        VideoCommon::QuietPages* const pages = VideoCommon::SessionQuietPages();
+        const auto inline_device = gpu_memory->GpuToCpuAddress(address);
+        const bool compare = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
+                                                            VideoCommon::BackStatsSelection::Level::Full);
+        if (pages != nullptr && inline_device && !compare && pages->AllQuiet(*inline_device, copy_size) &&
+            !pipeline_cache.HasPendingRemovals()) {
+            const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
+            VideoCommon::BackStats::NoteUnifiedMemoryWrite(*inline_device, copy_size);
+            gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
+            if (VideoCommon::BackStats::Enabled()) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
+            }
+            return;
+        }
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up, 1);
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BlitCopy);
     const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
     auto cpu_addr = gpu_memory->GpuToCpuAddress(address);
@@ -4300,10 +4337,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     //  2: the texture cache too (PokeDinner's behaviour). A guest CPU read that downloads a
     //     GPU-written image over these words before the next FlushCaching would undo them, and a
     //     present could show the image as it was.
-    static const int defer = [] {
-        const char* const value = std::getenv("EDEN_INLINE_DEFER");
-        return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
-    }();
+    static const int defer = InlineDeferMode();
     // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of the range carries the quiet bit and
     // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
     // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.

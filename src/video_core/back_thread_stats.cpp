@@ -1126,12 +1126,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "
                "changed constant buffer bindings {:.0f}/s ({:.0f} bindings/s); handle words read in stream order {:.0f}/s, "
-               "captures sorted on R for a read out of order {:.0f}/s",
+               "captures sorted on R for a read out of order {:.0f}/s; inline uploads without a catch-up {:.0f}/s, caught "
+               "up {:.0f}/s; dispatches posted {:.0f}/s, on E {:.0f}/s",
                Core::Policy::Session().render_thread == Core::Policy::RenderThread::On ? "on" : "other",
                per_s(Take(shared.xp3_view_stages_whole)), per_s(Take(shared.xp3_view_stages_delta)),
                per_s(Take(shared.xp3_view_cbuf_changes)),
                per_s(VideoCommon::RenderView::capture_stream_hits.exchange(0, std::memory_order_relaxed)),
-               per_s(VideoCommon::RenderView::capture_stream_sorts.exchange(0, std::memory_order_relaxed)));
+               per_s(VideoCommon::RenderView::capture_stream_sorts.exchange(0, std::memory_order_relaxed)),
+               per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
+               per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
     // XP-2 (docs/draw-path-plan.md 32.140): only acquire_answer=direct moves these.
     STATS_LINE(Split, Medium, false,
                "Direct acquires (XP-2, acquire_answer={}): met by the word without a drain {:.0f}/s, suspended without a "

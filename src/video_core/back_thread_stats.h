@@ -388,6 +388,10 @@ struct Shared {
     /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
     /// seed) or as changed constant buffer bindings, and those bindings.
     std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};
+    /// C2-4: inline uploads E wrote without catching the render thread up (every page quiet), and those that caught up.
+    std::atomic<u64> xp3_inline_without_catch_up{}, xp3_inline_caught_up{};
+    /// C2-5: dispatches posted to the render thread, and those run on E after a catch-up.
+    std::atomic<u64> xp3_dispatch_posted{}, xp3_dispatch_on_e{};
     /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
     ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
