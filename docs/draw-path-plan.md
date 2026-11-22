@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` para o codador (RT-M1 32.73, PD2-WFI 32.82)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `entregue` (RT-M1 e PD2-WFI, 32.88), revisão e Windows pendentes** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -325,6 +325,23 @@ Para o codador, 32.81 prevalece nas bordas que altera.
 modelada, controle e delta. Controle 3/4 WFIs aceitos, três débitos e um selo. Delta 4/4, um débito e um
 selo. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão de desenho. Jogo e A/B no Windows
 pendem da implementação.
+
+### 32.88 Relato: Bloco Crítico 2 (codador, 2026-11-21; `605a7814..e5037e25`)
+
+```text
+Item: RT-M1 e PD2-WFI. Commits: `8c6d838f` e `e5037e25` (2 de código). Relato: `draw-path-plan.md` 32.88.
+Harnesses: frame-stats 480 casos e 1.297.706 asserções em O2, TSan e ASan+UBSan. Após o ajuste das asserções, render-view recompilado nos três builds com 68 casos e 698.863 asserções. Repeti rodadas de O2 após oscilações de escalonamento em submit, idle publish e WaitForAllPosted.
+Back-stats: 38 casos e 1.104 asserções por ordem em O2 e ASan+UBSan. Houve duas oscilações de taxa em ASan nas tentativas com GCC e Clang. As três ordens passaram com Clang após repetir a seed 12.
+Query-segments: 36 casos e 1.412.666 asserções. Progresso: 13 casos e 96 asserções. Três ordens em O2, TSan e ASan+UBSan.
+Command-list: 20/243 receita, 15/151 integração e 2/24 fences-idle (casos/asserções). Três ordens em O2, TSan e ASan+UBSan.
+Mutações: 35 de 35 derrubadas por asserção. Render-view 31 de 31, controle 0 de 68. Retenção no ledger de samples 4 de 4, controle 0 de 36. RT-M1 isolado 7 de 7, controle 0 de 62.
+msvc-check sobre 5e54ce3: 16 de 16 arquivos verificados, 0 achados. RT-M1 isolado: 6 de 6, 0 achados. docs_check (--check e --commits) e code_index (--check): 0 problemas.
+Não compilou na nuvem: build completo do emulador. Os caminhos Vulkan foram conferidos por sintaxe.
+Só o Windows confirma: A/B da sacada em 32.81, E + Park, imagem, cauda, taxa de pacotes e zero alarmes.
+Custo esperado: validação do lookup no retorno ao legado e deduplicação no aceite de reports. A janela vazia pula a resolução em E e o pacote sem destinos ou junções evita a trava em R. A marcação das páginas como GpuModified ocorre em E (32.94/32.95). Falta medir.
+Lacunas locais decididas: limite de 256 páginas distintas por janela, histórico de TFB entre canais até o WFI legado e estágios Task/Mesh na barreira quando a extensão está disponível. Rebase sobre 605a7814 com mudanças só de docs desde f79e495.
+Parei por: fim da entrega.
+```
 
 ### 32.89 Desenho do Bloco Crítico 3 (`LW-2b`, `FM-1`, `BC-U2`) — desbloqueio de `F ↔ E` e `UBO_KEEP` (planejador, 2026-11-21; sobre `f79e495`, rótulo `32.88` reservado ao relato do Bloco Crítico 2)
 
