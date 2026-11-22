@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <optional>
 
 #include <span>
@@ -276,6 +277,125 @@ template <typename ReadWord, typename Split, typename OnNull>
         handles.emplace_back(0U, 0U);
         excluded[index] = 1;
         on_null(index, element.outcome);
+    }
+    return result;
+}
+
+/// TC-M1 (docs/draw-path-plan.md 32.96 item 2): what ClassifyTableElement recomputes for every element, once per table.
+/// `invalid_exclusion`: an active exclusion field outside the record (only a table with elements decodes it: with `count == 0`
+/// nothing is classified, as before). `element_end`: the bytes of a record the element reads, from its start (the handle word
+/// and every active exclusion word). `active`: the exclusions with a mask, in the order of `source.exclusions` (they are
+/// read in that order). `in_bounds_count`: elements below it fit in `size`; elements from it on are OutsideBuffer, decided
+/// before any word is read, exactly where ClassifyTableElement decides it.
+struct TableLayout {
+    bool invalid_exclusion{};
+    u64 element_end{};
+    u32 active_count{};
+    std::array<Shader::BufferTextureExclusion, 4> active{};
+    u32 in_bounds_count{};
+};
+
+[[nodiscard]] constexpr TableLayout PrepareTableLayout(u32 count, const Shader::BufferTextureSource& source, u64 size) {
+    TableLayout layout;
+    layout.element_end = u64{source.offset} + sizeof(u32);
+    for (const auto& field : source.exclusions) {
+        if (!field.mask) continue;
+        if (field.offset > source.stride || source.stride - field.offset < sizeof(u32)) {
+            // ClassifyTableElement decides this at the first element: a table of no elements never sees it.
+            layout.invalid_exclusion = count != 0;
+            return layout;
+        }
+        layout.element_end = (std::max)(layout.element_end, u64{field.offset} + sizeof(u32));
+        layout.active[layout.active_count++] = field;
+    }
+    if (layout.element_end > size) {
+        layout.in_bounds_count = 0;
+    } else if (source.stride == 0) {
+        layout.in_bounds_count = count;
+    } else {
+        const u64 fit = (size - layout.element_end) / source.stride + 1; // elements with index * stride + end <= size
+        layout.in_bounds_count = static_cast<u32>((std::min)(u64{count}, fit));
+    }
+    return layout;
+}
+
+/// The bytes a table of `count` elements reads at most, from the start of the table (docs/draw-path-plan.md 32.96): the last
+/// element's record end, or `source.size` when the table is smaller (no element reads past it: OutsideBuffer comes first).
+/// Saturating: `count - 1` and `stride` are 32 bits, so the product is below 2^64 and only the sum can wrap.
+[[nodiscard]] constexpr u64 TableBytesNeeded(u32 count, const Shader::BufferTextureSource& source, u64 element_end) {
+    if (count == 0) {
+        return 0;
+    }
+    const u64 last_start = u64{count - 1} * source.stride;
+    const u64 end = last_start > ~u64{0} - element_end ? ~u64{0} : last_start + element_end;
+    return (std::min)(u64{source.size}, end);
+}
+
+/// DecodeTableElements with the invariants lifted out of the loop (TC-M1): the same outcomes, the same `handles` and
+/// `excluded`, the same order of `on_null` calls, element by element (ClassifyTableElement stays the oracle the tests run it
+/// against). The words come straight from `bytes` (the table's bytes from its start) when the last in-bounds record lies
+/// inside them, else through `fallback_read(offset)` as before; `split(word)` gives (TIC, TSC).
+template <typename ReadWord, typename Split, typename OnNull>
+[[nodiscard]] TableDecode DecodeTableElementsFromBytes(u32 count, const Shader::BufferTextureSource& source, u64 size,
+                                                       u32 tic_limit, u32 tsc_limit, std::span<const u8> bytes,
+                                                       ReadWord&& fallback_read, Split&& split,
+                                                       std::vector<std::pair<u32, u32>>& handles, std::vector<u8>& excluded,
+                                                       OnNull&& on_null) {
+    TableDecode result;
+    handles.clear();
+    excluded.assign(count, 0);
+    const TableLayout layout = PrepareTableLayout(count, source, size);
+    if (layout.invalid_exclusion) {
+        result.invalid_exclusion = true;
+        return result;
+    }
+    handles.reserve(count);
+    const bool direct = layout.in_bounds_count == 0 ||
+                        u64{layout.in_bounds_count - 1} * source.stride + layout.element_end <= bytes.size();
+    const auto run = [&](auto&& read) {
+        for (u32 index = 0; index < count; ++index) {
+            if (index >= layout.in_bounds_count) {
+                ++result.outcomes[static_cast<size_t>(TableElementOutcome::OutsideBuffer)];
+                handles.emplace_back(0U, 0U);
+                excluded[index] = 1;
+                on_null(index, TableElementOutcome::OutsideBuffer);
+                continue;
+            }
+            const u64 start = u64{index} * source.stride;
+            bool is_excluded = false;
+            for (u32 field = 0; field < layout.active_count; ++field) {
+                if (layout.active[field].Matches(read(start + layout.active[field].offset))) {
+                    is_excluded = true;
+                    break;
+                }
+            }
+            if (is_excluded) {
+                ++result.outcomes[static_cast<size_t>(TableElementOutcome::Excluded)];
+                handles.emplace_back(0U, 0U);
+                excluded[index] = 1;
+                on_null(index, TableElementOutcome::Excluded);
+                continue;
+            }
+            const auto [tic, tsc] = split(read(start + source.offset));
+            if (tic > tic_limit || tsc > tsc_limit) {
+                ++result.outcomes[static_cast<size_t>(TableElementOutcome::HandleOutsideLimits)];
+                handles.emplace_back(0U, 0U);
+                excluded[index] = 1;
+                on_null(index, TableElementOutcome::HandleOutsideLimits);
+                continue;
+            }
+            ++result.outcomes[static_cast<size_t>(TableElementOutcome::Handle)];
+            handles.emplace_back(tic, tsc);
+        }
+    };
+    if (direct) {
+        run([&bytes](u64 offset) {
+            u32 word;
+            std::memcpy(&word, bytes.data() + offset, sizeof(word));
+            return word;
+        });
+    } else {
+        run(fallback_read);
     }
     return result;
 }

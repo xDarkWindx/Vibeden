@@ -1033,38 +1033,34 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
-        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles& {
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable& {
             const auto& source = desc.buffer_source;
             prepare_buffer_table(desc, true);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
-                cached->bytes == buffer_texture_bytes) {
+            // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
+            const std::span<const u8> view{buffer_texture_bytes};
+            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.reused;
                 }
-                return *cached;
+                return probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.decoded;
             }
-            BufferTextureHandles decoded;
-            decoded.desc = &desc;
-            decoded.source = source;
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = tic_limit;
-            decoded.tsc_limit = tsc_limit;
-            decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
-                                buffer_texture_bytes.size();
+            // Decoded into scratch reused by every miss: an exclusion field outside the record throws before any entry
+            // of the cache is touched.
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
-            const auto decode = VideoCommon::DecodeTableElements(
-                desc.count, source, source.size, tic_limit, tsc_limit,
+            const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+                desc.count, source, source.size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
@@ -1088,14 +1084,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 BackStats::Add(BackStats::shared.table_element_handle_limits,
                                outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
-            decoded.bytes = buffer_texture_bytes;
-            decoded.compact.Build(decoded.handles, decoded.excluded);
+            // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
+            // reading: a table over a smaller buffer than the shader's array reads no more than it has).
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            if (cached != buffer_texture_handles.end()) {
-                *cached = std::move(decoded);
-                return *cached;
-            }
-            return buffer_texture_handles.emplace_back(std::move(decoded));
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash);
+            entry.compact.Build(decode_handles, decode_excluded);
+            return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
         // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
@@ -1281,7 +1277,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         // Weave): the words are read in one block and the decoded handles reused while the words are
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         static thread_local std::vector<u8> cbuf_words;
-        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
+        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const GPUVAddr primary = cbufs[desc.cbuf_index].address + desc.cbuf_offset;
@@ -1315,52 +1311,46 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->bytes == cbuf_words) {
+            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
+            const std::span<const u8> view{cbuf_words};
+            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.cbuf_reused;
                 }
-                return &*cached;
+                return &probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.cbuf_decoded;
             }
             const auto word_at = [&](u64 offset) {
                 u32 word;
-                std::memcpy(&word, cbuf_words.data() + offset, sizeof(word));
+                std::memcpy(&word, view.data() + offset, sizeof(word));
                 return word;
             };
-            // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
-            // change on every draw, and the table keeps its written descriptors for patching (the
-            // banks usually stay the same when the array changes).
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
-                                                ? *cached
-                                                : buffer_texture_handles.emplace_back();
-            decoded.desc = &desc;
-            decoded.source = {};
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = 0;
-            decoded.tsc_limit = 0;
-            decoded.cacheable = true;
-            decoded.handles.clear();
+            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
+            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
+            // array changes).
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
+            decode_handles.clear();
             for (u32 index = 0; index < desc.count; ++index) {
                 const u64 offset = u64{index} << desc.size_shift;
                 if (desc.has_secondary) {
                     const u32 lhs_raw{word_at(offset) << desc.shift_left};
                     const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decoded.handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
                 } else {
-                    decoded.handles.push_back(TexturePair(word_at(offset), via_header_index));
+                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
                 }
             }
-            decoded.excluded.assign(desc.count, 0);
-            decoded.bytes.assign(cbuf_words.begin(), cbuf_words.end());
-            decoded.compact.Build(decoded.handles, decoded.excluded);
-            return &decoded;
+            decode_excluded.assign(desc.count, 0);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash);
+            entry.compact.Build(decode_handles, decode_excluded);
+            return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -1391,16 +1381,16 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 continue;
             }
             if (!desc.buffer_source.enabled && desc.count >= 16) {
-                if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
-                    add_compact_block(decoded->compact, desc.count, TableBlock);
+                if (const VideoCommon::CompactTextureTable* const decoded = cbuf_handles(desc)) {
+                    add_compact_block(*decoded, desc.count, TableBlock);
                     continue;
                 }
             }
             if (desc.buffer_source.enabled && desc.count > 0) {
-                const BufferTextureHandles& decoded = buffer_handles(desc);
+                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
-                add_compact_block(decoded.compact, desc.count, TableBlock);
+                add_compact_block(decoded, desc.count, TableBlock);
                 continue;
             }
             for (u32 index = 0; index < desc.count; ++index) {
@@ -2085,38 +2075,34 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // handle (outside the buffer, excluded, past the TIC or TSC table) is a null element with the pair (0, 0), counted
         // and logged, and the draw goes on (S13.43, item 2). Only an exclusion field outside the record throws.
         static VideoCommon::TableElementWarnings table_element_warnings;
-        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const BufferTextureHandles& {
+        const auto buffer_handles{[&](const Shader::TextureDescriptor& desc, GPUVAddr base) -> const VideoCommon::CompactTextureTable& {
             const auto& source = desc.buffer_source;
             prepare_buffer_table(desc, base);
             const u32 tic_limit = regs.tex_header.limit;
             const u32 tsc_limit = regs.tex_sampler.limit;
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable && cached->source == source &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                cached->tic_limit == tic_limit && cached->tsc_limit == tsc_limit &&
-                std::ranges::equal(cached->bytes, buffer_texture_view)) {
+            // TC-M1 (docs/draw-path-plan.md 32.96): four tables per descriptor, the last one tested first without hashing.
+            const std::span<const u8> view{buffer_texture_view};
+            const VideoCommon::HandleTableKey table_key{source, desc.count, via_header_index, tic_limit, tsc_limit};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.reused;
                 }
-                return *cached;
+                return probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.decoded;
             }
-            BufferTextureHandles decoded;
-            decoded.desc = &desc;
-            decoded.source = source;
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = tic_limit;
-            decoded.tsc_limit = tsc_limit;
-            decoded.cacheable = u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8 <=
-                                buffer_texture_view.size();
+            // Decoded into scratch reused by every miss: an exclusion field outside the record throws before any entry
+            // of the cache is touched.
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
             using Outcome = VideoCommon::TableElementOutcome;
-            const auto decode = VideoCommon::DecodeTableElements(
-                desc.count, source, source.size, tic_limit, tsc_limit,
+            const auto decode = VideoCommon::DecodeTableElementsFromBytes(
+                desc.count, source, source.size, tic_limit, tsc_limit, view,
                 [&](u64 offset) { return read_buffer_texture_word(offset); },
-                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decoded.handles, decoded.excluded,
+                [&](u32 raw) { return TexturePair(raw, via_header_index); }, decode_handles, decode_excluded,
                 [&](u32 index, Outcome outcome) {
                     if (!table_element_warnings.Take(outcome)) return;
                     // The handle word is read only when it is inside the table (it is, for every outcome but OutsideBuffer).
@@ -2140,14 +2126,14 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 BackStats::Add(BackStats::shared.table_element_handle_limits,
                                outcomes[static_cast<size_t>(Outcome::HandleOutsideLimits)]);
             }
-            decoded.bytes.assign(buffer_texture_view.begin(), buffer_texture_view.end());
-            decoded.compact.Build(decoded.handles, decoded.excluded);
+            // Reusable when the bytes held are everything the table reads (the exact bound, not the shader's widest
+            // reading: a table over a smaller buffer than the shader's array reads no more than it has).
+            const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
+            const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            if (cached != buffer_texture_handles.end()) {
-                *cached = std::move(decoded);
-                return *cached;
-            }
-            return buffer_texture_handles.emplace_back(std::move(decoded));
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash);
+            entry.compact.Build(decode_handles, decode_excluded);
+            return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
         // program's value over this draw's constant buffer words (an unbound buffer reads zero), the record is validated
@@ -2365,7 +2351,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         // Weave): the words are read in one block and the decoded handles reused while the words are
         // unchanged, as for buffer-backed arrays. Decoding matches read_handle word for word.
         auto& cbuf_words = scratch.cbuf_words;
-        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const BufferTextureHandles* {
+        const auto cbuf_handles{[&](const Shader::TextureDescriptor& desc) -> const VideoCommon::CompactTextureTable* {
             ASSERT(cbufs[desc.cbuf_index].enabled);
             const u64 span = (u64{desc.count - 1} << desc.size_shift) + sizeof(u32);
             const RV::BlockCapture* const captured = captured_block(desc);
@@ -2415,52 +2401,46 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (stats) {
                 compact_stats.cbuf_past_bound_bytes += past_bound;
             }
-            auto cached = std::ranges::find(buffer_texture_handles, &desc, &BufferTextureHandles::desc);
-            if (cached != buffer_texture_handles.end() && cached->cacheable &&
-                cached->count == desc.count && cached->via_header_index == via_header_index &&
-                std::ranges::equal(cached->bytes, cbuf_words_view)) {
+            // TC-M1: the same four-way cache as the buffer-backed tables; the key has no source or limits.
+            const std::span<const u8> view{cbuf_words_view};
+            const VideoCommon::HandleTableKey table_key{{}, desc.count, via_header_index, 0, 0};
+            auto& group = buffer_texture_handles.GroupOf(&desc);
+            const auto probe = buffer_texture_handles.Find(group, table_key, view);
+            if (probe.hit != nullptr) {
                 if (stats) {
                     ++compact_stats.cbuf_reused;
                 }
-                return &*cached;
+                return &probe.hit->compact;
             }
             if (stats) {
                 ++compact_stats.cbuf_decoded;
             }
             const auto word_at = [&](u64 offset) {
                 u32 word;
-                std::memcpy(&word, cbuf_words_view.data() + offset, sizeof(word));
+                std::memcpy(&word, view.data() + offset, sizeof(word));
                 return word;
             };
-            // Decoded in place (nothing below throws), reusing the entry's storage: these arrays may
-            // change on every draw, and the table keeps its written descriptors for patching (the
-            // banks usually stay the same when the array changes).
-            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            BufferTextureHandles& decoded = cached != buffer_texture_handles.end()
-                                                ? *cached
-                                                : buffer_texture_handles.emplace_back();
-            decoded.desc = &desc;
-            decoded.source = {};
-            decoded.count = desc.count;
-            decoded.via_header_index = via_header_index;
-            decoded.tic_limit = 0;
-            decoded.tsc_limit = 0;
-            decoded.cacheable = true;
-            decoded.handles.clear();
+            // Decoded into scratch (nothing below throws), then into the entry in place: these arrays may change on every
+            // draw, and the table keeps its written descriptors for patching (the banks usually stay the same when the
+            // array changes).
+            static thread_local std::vector<std::pair<u32, u32>> decode_handles;
+            static thread_local std::vector<u8> decode_excluded;
+            decode_handles.clear();
             for (u32 index = 0; index < desc.count; ++index) {
                 const u64 offset = u64{index} << desc.size_shift;
                 if (desc.has_secondary) {
                     const u32 lhs_raw{word_at(offset) << desc.shift_left};
                     const u32 rhs_raw{word_at(span + offset) << desc.secondary_shift_left};
-                    decoded.handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
+                    decode_handles.push_back(TexturePair(lhs_raw | rhs_raw, via_header_index));
                 } else {
-                    decoded.handles.push_back(TexturePair(word_at(offset), via_header_index));
+                    decode_handles.push_back(TexturePair(word_at(offset), via_header_index));
                 }
             }
-            decoded.excluded.assign(desc.count, 0);
-            decoded.bytes.assign(cbuf_words_view.begin(), cbuf_words_view.end());
-            decoded.compact.Build(decoded.handles, decoded.excluded);
-            return &decoded;
+            decode_excluded.assign(desc.count, 0);
+            VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash);
+            entry.compact.Build(decode_handles, decode_excluded);
+            return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
             for (u32 index = 0; index < desc.count; ++index) {
@@ -2512,16 +2492,16 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 continue;
             }
             case Kind::CbufArray:
-                if (const BufferTextureHandles* const decoded = cbuf_handles(desc)) {
-                    add_compact_block(decoded->compact, desc.count, TableBlock);
+                if (const VideoCommon::CompactTextureTable* const decoded = cbuf_handles(desc)) {
+                    add_compact_block(*decoded, desc.count, TableBlock);
                     continue;
                 }
                 break;
             case Kind::Table: {
-                const BufferTextureHandles& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
+                const VideoCommon::CompactTextureTable& decoded = buffer_handles(desc, pre_steps.at(pre_next++).base);
                 // Samplers resolve here, in binding order, one per distinct TSC; views resolve with
                 // the draw's other views (FillImageViews), one per distinct TIC.
-                add_compact_block(decoded.compact, desc.count, TableBlock);
+                add_compact_block(decoded, desc.count, TableBlock);
                 continue;
             }
             case Kind::Elements:
