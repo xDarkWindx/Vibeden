@@ -182,7 +182,7 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 ### 32.103 Relato: `QC-1`, o último commit do Bloco Crítico 4 (codador, 2026-11-22; sobre `5100ba3`)
 
 ```text
-Item: QC-1 (Bloco Crítico 4, item 1; BC4-D3, BC4-D4). Commits: `5100ba3..HEAD` (1 commit de código). Relato: `draw-path-plan.md` 32.103.
+Item: QC-1 (Bloco Crítico 4, item 1; BC4-D3, BC4-D4). Commits: `a2b6d7b..ddd21ab` (1 commit de código). Relato: `draw-path-plan.md` 32.103.
 Harnesses: query-publication-harness `fence.sh`: 12 casos / 152 asserções, em `O2`, `ASan/UBSan` e `TSan` (declarada e ordem aleatória, sementes 11 e 12), 0 falhas e 0 data races. frame-stats-harness: 487 casos / 1.347.100 asserções em `O2`, `TSan` e `ASan/UBSan` (com fmt 10 por `CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`: o fmt 9 do apt não compila `uniform_stream_reuse.cpp`, do Bloco 3, no `dev`; o `ring_publish.cpp:181`, sensível a tempo, falhou 1 vez no `O2` e passou na repetição). query-segments-harness: 36 casos / 1.412.666 asserções e 13 / 96, nas 3 builds.
 Mutações: 11 mutantes novos `qc1-*` (`mutants.py` da pasta, sobre `fence_manager.h`) derrubados por asserção; 1 mutante só de TSan (a devolução à piscina fora do `guard`) rodado à mão: o TSan acusa data race. Dois mutantes equivalentes que achei no caminho viraram código (ver abaixo).
 msvc-check (base `5100ba3`): `query_cache.h` e `fence_manager.h` sem achado; os 28 achados são todos de `fence_manager_deferred.cpp`, que o `msvc-check` compila sem o `stub/` do harness (arquivo de teste de harness, sem `Settings::FenceMode`); o harness real compila e passa.
