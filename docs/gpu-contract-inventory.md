@@ -4480,3 +4480,22 @@ motivo, substituídas ainda vivas (quantas e MiB).
 
 **Rodou** leitura dos diffs, do caminho de coleta e relatório, e simulação da cadência a 8 e 28 FPS.
 **Não rodou** baterias já registradas, o build MSVC ou a caminhada no Windows.
+
+#### 7.10.40 Decisão dos bloqueios de 7.10.39 e delta VM-0-D3 ao codador (planejador, 2026-11-22; sobre `4b8e37a6`)
+
+Os dois bloqueios procedem; a partida no Windows espera este delta.
+
+- **VM-0-B1 (a base do censo não é a do coletor).** A linha passa a trazer, da mesma amostra: o total do censo
+  (imagens registradas, tamanho contabilizado), os MiB das cópias escaladas em separado, e o total que o coletor usou
+  naquele quadro (`total_used_memory`), dizendo se veio do orçamento do driver ou da estimativa. Com isso a leitura
+  compara a evolução dos três. Regra de leitura: se o censo explicar menos da metade do crescimento do total do
+  coletor no trajeto, a hipótese por classe fica inconclusiva e o item seguinte é o que o driver conta fora das imagens.
+- **VM-0-B2 (janela do censo e janela do relatório).** Um censo fresco por janela: o relatório pede a amostra e a
+  thread dona do cache a tira no quadro seguinte. A linha diz o número da amostra, o instante dela e se é nova,
+  ausente (primeira janela ou nenhum quadro desde o pedido) ou reaproveitada; os fluxos criados e apagados seguem a
+  janela do relatório, e a linha diz isso.
+- **VM-0-D2:** incorporada. As strings só são montadas quando a linha sai. Na leitura, o crescimento de `CostlyLoad`
+  antigo se compara ao do censo e ao do coletor, não aos fluxos; a cauda se lê numa partida sem o diagnóstico.
+- **Testes:** caso com a estimativa das imagens estável e o total do coletor crescendo (a linha mostra a diferença);
+  primeira janela, FPS baixo e relatório sem amostra nova; mutação que imprime a amostra velha como nova.
+- **Pare se:** a amostra por pedido exigir trava nova entre a thread do relatório e a do cache além de um atômico.

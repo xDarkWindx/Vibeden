@@ -13,7 +13,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
 | 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | SP-T (a espera forçada do acquire como tíquete): `bloqueado` em 32.120 (SP-T-B1 a B3, aceitos); delta 32.121 com o revisor. 1A e 1B `parado` (32.117). Etapa 0 lida: 37,5 → 26,9 (E sem gravar draw) → 18,6 ms (piso, a Frente). Em seguida, o desenho da camada 2 (teto de 10,6 ms) | revisor / planejador | `draw-path-plan.md` 32.116 a 32.121 |
-| 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`). A linha `Video memory by class` foi entregue (`13b66f8a`), mas soma bytes do jogo e não o que o coletor contabiliza: delta VM-0-D1 com o codador. Depois: revisão do diff e a partida andando | codador | `gpu-contract-inventory.md` 7.10.38; `inbox/coder.md` |
+| 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`). VM-0 e VM-0-D1 entregues; o parecer 7.10.39 bloqueou (VM-0-B1 e B2, aceitos): delta VM-0-D3 com o codador (a linha compara o censo com o total do coletor; um censo por janela). Depois: revisão do delta e a partida andando | codador | `gpu-contract-inventory.md` 7.10.38 a 7.10.40; `inbox/coder.md` |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 6 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -24,15 +24,16 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **SP-T (`draw-path-plan.md` 32.121):** parecer do segundo delta; depois, desenho fechado e pedido ao codador.
-- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** delta VM-0-D1 entregue; segue a revisão do diff e a partida.
+- **VM-0 (`gpu-contract-inventory.md` 7.10.40):** delta VM-0-D3 com o codador; depois a revisão do delta e a partida.
 - **Camada 2 do SP:** desenho próprio, começando por que o E do Combo não cai; o teto medido é o maior (10,6 ms).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Parecer do delta do SP-T (32.121), classe contrato. Em seguida, o diff da VM-0 quando o delta VM-0-D1 chegar | `inbox/reviewer.md` |
-| Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 já pode rodar (VM-0-D1 entregue). Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Codador | VM-0-D3: a linha compara o censo com o total do coletor; um censo por janela | `inbox/coder.md`; `gpu-contract-inventory.md` 7.10.40 |
+| Revisor | Parecer do delta do SP-T (32.121), classe contrato, ainda em aberto. Depois, o delta VM-0-D3 | `inbox/reviewer.md` |
+| Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 espera o delta VM-0-D3. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 
