@@ -530,9 +530,7 @@ imagem quebrar, a correção é entregar só os fences que o jogo lê.
 **Retirada.** Nas seções 10 e 11 contei como "frente esperando a GPU" toda espera em que a frente foi acordada por
 interrupção. Separando pelo ponto do código onde a frente parou (a pilha gravada na troca de contexto), o ponto
 dominante, `vibeden.exe+0xbfff0d ← +0xbfe0bb`, é acordado pelo E em 69% (Combo) e 93% (Base) do tempo. As acordadas
-"por interrupção" nesse ponto são a espera do dreno vencendo por tempo, não a GPU. O ponto bate com a espera do dreno
-(`GpuSplit::WaitForPosition` no CSV de sincronização da seção 9) e fica ao lado do bloco quente `+0xbfff40` das
-amostras da frente. Isso é hipótese até os símbolos.
+"por interrupção" nesse ponto são a espera do dreno vencendo por tempo, não a GPU. O ponto é a espera do dreno, `GpuSplit::WaitForPosition`; o nome foi confirmado na seção 13.
 
 **Números corrigidos, média por quadro (correlação com o quadro):**
 
@@ -561,7 +559,46 @@ amostras da frente. Isso é hipótese até os símbolos.
 | `+0x499e73 ← +0xcfc075` | 0,7 | — | FenceManager |
 | `+0xbbcab2 ← +0xbbbff3 ← +0xbdde9b` | 0,4 | 0,4 | interrupção (GPU) |
 
-Sem o PDB, nenhum desses pontos tem nome confirmado. O primeiro deve ser o `ReleaseFences(true)` do acquire (seção 9).
+Os nomes destes pontos estão na seção 13.
+
+### 13. Nomes confirmados com o PDB da build `99a68c0626` (`llvm-symbolizer`, rodado pelo usuário)
+
+Os endereços das seções 11 e 12 foram resolvidos com o PDB da mesma build. Isso confirma os papéis e os pontos de
+espera que eram hipótese.
+
+**Onde a frente para.** Valores em ms por quadro, com o profiler ligado:
+
+| Ponto | Função (arquivo:linha) | O que é | Combo | Base |
+| --- | --- | --- | ---: | ---: |
+| `+0xbfff0d ← +0xbfe0bb` | `GpuSplit::WaitForPosition` (`gpu_split.cpp:391`) ← `Drain` (`:345`), chamado por `ProcessSemaphoreTriggerMethod` (`puller.cpp:545`), `CanResumeNativeAcquire` (`:431`) e `ProcessGpuWrittenEntry` (`dma_pusher.cpp:510`) | **dreno**: a frente espera o E por acquire e por lista escrita pela GPU | 9,5 | 14,8 |
+| `+0xc76cfc ← +0xc74e65 ← +0xc0d707 ← +0xc0ee1b` | fence manager ← `RasterizerVulkan::ReleaseFences` (`vk_rasterizer.cpp:3881`, `WaitPendingFences(force)`) ← `ForceFencesForAcquire` (`puller.cpp:277`) ← `ProcessSemaphoreTriggerMethod` (`:592`) | **fence forçado no acquire**: a frente espera a thread de fences, que espera a GPU | 2,8 | 2,2 |
+| `+0xc0037d ← +0xbe4bfa` | `GpuSplit::WaitListCutSlow` (`gpu_split.cpp:422`) ← `DmaPusher::Step` (`:198`) | corte de lista, esperando o E | 1,2 | 1,1 |
+| `+0x5a536e ← +0xc1e2ea ← +0xc1f75d` | `condition_variable_any::notify_all` ← `Scheduler::DispatchWork` (`vk_scheduler.cpp:155`) ← `SubmitExecution` (`:558`) | a frente envia trabalho e espera o mutex da fila do worker | 0,9 | 0,4 |
+| `+0xc707e5 ← +0xb45827` | `RasterizerVulkan::OnCachedWrites` (`vk_rasterizer.cpp:3678`, `buffer_cache.mutex`) ← `GPU::Impl::InvalidateGPUCache` (`gpu.cpp:264`) | a frente espera o mutex do cache, segurado pela thread de fences | — | 0,9 |
+| `+0xbbcab2 ← +0xbbbff3` | `KeplerCompute::FrontRunMacro` (`kepler_compute.cpp:651`) ← `FrontCallMultiMethod` | macro de compute rodando na frente | 0,4 | 0,4 |
+
+**Espera ativa confirmada** (parcela das amostras de CPU de cada thread):
+
+| Thread | Onde gira | Parcela |
+| --- | --- | ---: |
+| F | `WaitForPosition` (`gpu_split.cpp:391`) | 27–29% |
+| R | `Channel<64>::Loop` (`render_thread.h:548`) | 40% |
+| E | `BackLoopImpl` (`gpu_split.cpp:645`, `:688`) | 10–12% |
+| E, só no Combo | `Channel<64>::Park` (`render_thread.h:511`) | mais 6,8% |
+
+Parte do "E na CPU" da seção 11 é, portanto, espera. Exemplo de trabalho real nas amostras do E:
+`Maxwell3D::ProcessDirtyRegisters` com 2,1–2,4%.
+
+**O que muda na leitura:**
+- **O maior ponto de espera da frente pela GPU, nos dois braços, é o fence forçado do acquire** (2,2–2,8 ms por
+  quadro), não a cópia da lista. A espera de 9,26 ms em `WaitSubmittedListCopyTick`, vista na captura das 11:00, não
+  aparece entre os pontos principais destas duas capturas de 2 s.
+- **Somam-se a isso dois pontos de disputa de mutex** com a thread de fences e com o worker (0,4–0,9 ms cada).
+- **O dreno por acquire e por lista** (9,5 ms no Combo, 14,8 na Base) é espera pelo E. Na Base é o sintoma de o E
+  ser o limite.
+
+**Ainda em aberto:** por que `WaitListCutSlow` é acordado pela thread de fences em 59–68% das vezes. E
+`+0x499e73 ← +0xcfc075` (`DeduplicatePendingImageDownloads`, 0,7 ms no Combo) ainda não tem papel claro.
 
 ## Abertura a 48–60 FPS — primeira captura na Base
 
