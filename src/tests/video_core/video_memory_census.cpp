@@ -86,12 +86,14 @@ TEST_CASE("VM-0-D3: a stable census under a growing collector total explains not
     REQUIRE(ExplainedPercent(2650, 5300) == 50);
 }
 
-TEST_CASE("VM-0-D4: a falling census under a growing total is a negative share, not 'nothing to explain'",
+TEST_CASE("VM-0-D5: a falling census under a growing total explains 0%, not a negative share and not nothing",
           "[video-memory-census]") {
-    // Heap +50 MiB, census -10 MiB: there is growth to explain and the census explains -20% of it (7.10.41 B1).
+    // Heap +50 MiB, census -10 MiB: there is growth to explain and the census explains none of it (7.10.44).
     const auto explained = ExplainedPercent(Change(110, 100), Change(1000, 1050));
     REQUIRE(explained.has_value());
-    REQUIRE(*explained == -20);
+    REQUIRE(*explained == 0);
+    // A growing census is still a share, and the held numerator does not touch it.
+    REQUIRE(ExplainedPercent(25, 50) == 50);
 }
 
 TEST_CASE("VM-0-D4: whether there is growth to explain follows the total, not the census", "[video-memory-census]") {

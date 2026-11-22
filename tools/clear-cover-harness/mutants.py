@@ -349,7 +349,9 @@ CENSUS_MUTATIONS = {
     "vmc-box-field-skipped": ("        passes_.store(sample.passes, std::memory_order_relaxed);\n", ""),
     "vmc-box-reset-keeps-request": ("        Publish(Sample{});\n        version_.store(0, std::memory_order_relaxed);", "        version_.store(0, std::memory_order_relaxed);"),
     "vmc-change-wraps": ("    return after >= before ? static_cast<std::int64_t>(after - before) : -static_cast<std::int64_t>(before - after);", "    return after >= before ? static_cast<std::int64_t>(after - before) : 0;"),
-        "vmc-explained-percent-lost": ("    return census_change * 100 / collector_change;", "    return census_change / collector_change;"),
+        "vmc-explained-negative-not-held": ("    return (census_change > 0 ? census_change : 0) * 100 / collector_change;", "    return census_change * 100 / collector_change;"),
+    "vmc-explained-held-at-one": ("(census_change > 0 ? census_change : 0)", "(census_change > 0 ? census_change : 1)"),
+    "vmc-explained-percent-lost": ("    return (census_change > 0 ? census_change : 0) * 100 / collector_change;", "    return (census_change > 0 ? census_change : 0) / collector_change;"),
     "vmc-images-in-wrong-age": ("        ++images[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)];", "        ++images[static_cast<std::size_t>(cls)][0];"),
 }
 

@@ -73,13 +73,14 @@ enum class SampleState : std::uint8_t {
 
 /// How much of the collector's change the census change explains, in percent (the reading rule of 7.10.40: under 50 and
 /// the class hypothesis is inconclusive). There is something to explain only when the collector total grew; the
-/// percentage is then negative when the census shrank (the growth is all outside it). No growth: nothing.
+/// numerator is held at zero when the census shrank (the share explained cannot be negative: the growth is all outside
+/// it, and the signed changes are printed beside it). No growth: nothing.
 [[nodiscard]] constexpr std::optional<std::int64_t> ExplainedPercent(std::int64_t census_change,
                                                                      std::int64_t collector_change) {
     if (collector_change <= 0) {
         return std::nullopt;
     }
-    return census_change * 100 / collector_change;
+    return (census_change > 0 ? census_change : 0) * 100 / collector_change;
 }
 
 /// Ticks from the stamp of a sample to the report's, 0 for a sample published after the report took its stamp.
