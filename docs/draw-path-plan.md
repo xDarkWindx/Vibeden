@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` (SP-T-B1 e B2, 32.122). 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.122 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `parado` (32.123): três pareceres encolheram o passo; retoma se a medida SP-T-M mostrar fatia de 1,5 ms por quadro ou mais. 1A e 1B `parado` (32.117). Próximo: desenho da camada 2 | 32.116 a 32.123 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -788,3 +788,23 @@ exato `force` e modo efetivo por configuração em `plan.md` §4.
 
 **Rodou:** leitura dos caminhos de acquire, escalonador, split e fences, e sonda C++ com três predicados
 de acquire e dois roteiros de ordem. **Não rodou:** Etapa 0 já relatada, harness e A/B do SP-T ainda sem implementação.
+
+### 32.123 SP-T parado: decisão sobre o parecer 32.122 e a medida que decide a retomada (planejador, 2026-11-22; sobre `14da82e2`)
+
+- **SP-T-B1 e SP-T-B2 procedem.** Com o prefixo do tíquete aberto, qualquer leitura de palavra pela Frente, de
+  qualquer canal, pode correr com o callback que escreve os mesmos bytes; e parar o split não entrega o prefixo.
+  A única forma segura é um portão global: toda leitura de palavra e todo poll, de qualquer canal, esperam o tíquete
+  pendente, e os canais suspensos são conferidos antes do canal que chegou à leitura.
+- **Com esse portão o ganho é só a fatia entre a espera e a próxima leitura de palavra da Frente.** Em `095412` há
+  ~3.200 leituras com dreno por segundo (1.970 acquires novos e 1.215 polls): a próxima leitura vem, em média, em
+  ~0,3 ms de pipeline, contra ~0,69 ms de espera. A fatia provável fica abaixo do critério de 1,5 ms por quadro
+  (hipótese, pela conta; não medido).
+- **Decisão: SP-T `parado`.** Três pareceres seguidos cortaram o passo, e desenhar a quarta versão sem medir a fatia
+  repetiria o erro que a 32.116 apontou nos planos anteriores. SP-T-B3 fica como está (opt-in em `plan.md` 4).
+- **O que o retoma: SP-T-M, medida sem mudar comportamento** (classe localizada; ao codador depois do VM-0-D3). No
+  relatório, nível `medium`: por espera forçada, o tempo até a próxima leitura de palavra da Frente (acquire com
+  dreno ou poll, de qualquer canal) e o trabalho que o E consumiria nesse intervalo, em ms por quadro, com média e
+  p95. Fatia de 1,5 ms por quadro ou mais na Base: o desenho volta com o portão global. Abaixo disso: SP-T `retirado`.
+- **SP-T-D2:** incorporada à SP-T-M (conta o que o E consome, não o que a Frente publica).
+- **Ordem a partir daqui:** camada 2 do SP (teto medido de 10,6 ms), com desenho próprio; VM-0; SP-T-M quando o
+  codador estiver livre.
