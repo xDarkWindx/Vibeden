@@ -309,6 +309,7 @@ add_library(video_core STATIC
     texture_cache/cbuf_array_read.h
     texture_cache/clear_cover.h
     texture_cache/collector_budget.h
+    texture_cache/video_memory_census.h
     texture_cache/discard_watch.h
     texture_cache/discarded_ranges.h
     texture_cache/resolve_stats.h

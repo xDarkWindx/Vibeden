@@ -29,6 +29,7 @@
 #include "video_core/list_diag.h"
 #include "video_core/texture_cache/resolve_stats.h"
 #include "video_core/texture_cache/discard_watch.h"
+#include "video_core/texture_cache/video_memory_census.h"
 
 namespace VideoCommon::BackStats {
 
@@ -595,6 +596,40 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    shared.image_memory_critical.load(std::memory_order_relaxed) >> 20, per_s(images_created_n),
                    per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(deleted_by[8]),
                    mib_per_s(superseded_bytes));
+
+        // VM-0 (docs/gpu-contract-inventory.md 7.10.38): what the live images are, by class and by age since their last
+        // use (images/MiB; frames: up to 50, 51 to 600, above 600), and the guest MiB created and deleted per class in
+        // the window. The census is a gauge of the texture cache's last pass (once per interval, under its lock, at the
+        // medium level of the textures group only); the cost of that pass is declared in the line.
+        {
+            constexpr std::array<const char*, VideoMemoryCensus::ClassCount> class_names{"costly-load", "needs-download",
+                                                                                         "bad-overlap", "other"};
+            std::string classes;
+            for (size_t cls = 0; cls < VideoMemoryCensus::ClassCount; ++cls) {
+                std::string ages;
+                u64 images_total = 0, bytes_total = 0;
+                for (size_t age = 0; age < VideoMemoryCensus::AgeCount; ++age) {
+                    const u64 n = shared.video_memory_images[cls * VideoMemoryCensus::AgeCount + age].load(
+                        std::memory_order_relaxed);
+                    const u64 b = shared.video_memory_bytes[cls * VideoMemoryCensus::AgeCount + age].load(
+                        std::memory_order_relaxed);
+                    images_total += n;
+                    bytes_total += b;
+                    ages += fmt::format("{}{}/{}", age == 0 ? "" : " ", n, b >> 20);
+                }
+                classes += fmt::format("{}{} {}/{} MiB (age {}; created {} MiB, deleted {} MiB)", cls == 0 ? "" : "; ",
+                                       class_names[cls], images_total, bytes_total >> 20, ages,
+                                       Take(shared.video_memory_created_bytes[cls]) >> 20,
+                                       Take(shared.video_memory_deleted_bytes[cls]) >> 20);
+            }
+            STATS_LINE(Textures, Medium, false,
+                       "Video memory by class (VM-0, guest bytes, images/MiB by age <=50, 51-600, >600 frames since the "
+                       "last use): {}; census passes {}, last pass {:.0f} us (a walk over the image slots under the "
+                       "cache lock, once per interval)",
+                       classes, shared.video_memory_census_passes.load(std::memory_order_relaxed),
+                       static_cast<double>(shared.video_memory_census_ticks.load(std::memory_order_relaxed)) /
+                           ticks_per_us);
+        }
 
         // perf-ledger.md 4, P8, metric 13: the upload path by step. Only uploads that read and convert guest bytes on the
         // CPU are timed (the async decode and unswizzle and MSAA are not); the acquisition of the staging buffer and the

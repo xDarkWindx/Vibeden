@@ -650,6 +650,12 @@ struct Shared {
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
+    /// VM-0 (7.10.38; medium level of the textures group): the live images and their guest bytes by class and by age
+    /// since the last use, [class * 3 + age] (video_memory_census.h), as of the last census pass (a gauge); the
+    /// bytes created and deleted per class in the window; the ticks the last pass took and the passes made.
+    std::array<std::atomic<u64>, 12> video_memory_images{}, video_memory_bytes{};
+    std::array<std::atomic<u64>, 4> video_memory_created_bytes{}, video_memory_deleted_bytes{};
+    std::atomic<u64> video_memory_census_ticks{}, video_memory_census_passes{};
     /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
     /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
     std::atomic<u64> image_memory_budget{};

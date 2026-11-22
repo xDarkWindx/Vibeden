@@ -7,6 +7,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <limits>
 #include <mutex>
@@ -48,6 +49,7 @@
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/render_targets.h"
 #include "video_core/texture_cache/superseded_target.h"
+#include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/texture_cache/texture_bank_reuse.h"
 #include "video_core/texture_cache/types.h"
 #include "video_core/texture_cache/view_descriptor_index.h"
@@ -373,6 +375,9 @@ private:
     /// superseded (docs/gpu-contract-inventory.md 7.10.37, policy superseded_targets=sweep): each range goes to
     /// `discarded_ranges` first, and a refused record keeps the image.
     void SweepSupersededTargets();
+    /// VM-0 (7.10.38), statistics only: the census of the live images by class and age, once per report interval.
+    void MaybeRunVideoMemoryCensus();
+    [[nodiscard]] VideoMemoryCensus::Class ClassOfImage(const ImageBase& image) const noexcept;
 
     /// Find or create an image view in the guest descriptor table
     ImageViewId VisitImageView(u32 index, bool compute);
@@ -593,6 +598,10 @@ private:
     /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
     /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).
     u32 superseded_cursor = 0;
+    /// VM-0: frames seen by the census check, when the last pass ran, and whether one ran at all.
+    u32 video_memory_census_check = 0;
+    bool video_memory_census_taken = false;
+    std::chrono::steady_clock::time_point video_memory_census_time{};
     u64 superseded_alive_pass = 0;
     u64 superseded_alive_pass_bytes = 0;
     /// The first sweep refused because the record of discarded ranges was full has logged.

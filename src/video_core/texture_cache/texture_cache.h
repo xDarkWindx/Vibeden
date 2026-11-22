@@ -377,6 +377,51 @@ void TextureCache<P>::SweepSupersededTargets() {
 }
 
 template <class P>
+void TextureCache<P>::MaybeRunVideoMemoryCensus() {
+    // VM-0 (docs/gpu-contract-inventory.md 7.10.38), statistics only, under the cache lock that the caller of TickFrame
+    // holds: one pass over the image slots per report interval (the clock is read every 64 frames, not every frame).
+    // Its own cost is stored with the result, to be read beside it: the pass stops mattering above 0.2 ms.
+    if ((++video_memory_census_check & 63) != 0) {
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (video_memory_census_taken && now - video_memory_census_time < std::chrono::seconds{4}) {
+        return;
+    }
+    video_memory_census_taken = true;
+    video_memory_census_time = now;
+    namespace VM = VideoMemoryCensus;
+    const u64 start = BackStats::Stamp();
+    VM::Census census;
+    const size_t capacity = slot_images.capacity();
+    for (size_t slot = 0; slot < capacity; ++slot) {
+        const ImageId image_id{static_cast<u32>(slot)};
+        if (!slot_images.contains(image_id) || False(slot_images[image_id].flags & ImageFlagBits::Registered)) {
+            continue;
+        }
+        const Image& image = slot_images[image_id];
+        census.Add(ClassOfImage(image), VM::AgeOf(frame_tick, lru_cache.Tick(image.lru_index)),
+                   image.guest_size_bytes);
+    }
+    for (size_t cls = 0; cls < VM::ClassCount; ++cls) {
+        for (size_t age = 0; age < VM::AgeCount; ++age) {
+            BackStats::shared.video_memory_images[cls * VM::AgeCount + age].store(census.images[cls][age],
+                                                                                  std::memory_order_relaxed);
+            BackStats::shared.video_memory_bytes[cls * VM::AgeCount + age].store(census.bytes[cls][age],
+                                                                                 std::memory_order_relaxed);
+        }
+    }
+    BackStats::shared.video_memory_census_ticks.store(BackStats::Stamp() - start, std::memory_order_relaxed);
+    BackStats::shared.video_memory_census_passes.fetch_add(1, std::memory_order_relaxed);
+}
+
+template <class P>
+VideoMemoryCensus::Class TextureCache<P>::ClassOfImage(const ImageBase& image) const noexcept {
+    return VideoMemoryCensus::Classify(True(image.flags & ImageFlagBits::CostlyLoad), IsDownloadable(image),
+                                       True(image.flags & ImageFlagBits::BadOverlap));
+}
+
+template <class P>
 void TextureCache<P>::TickFrame() {
     // PD2-E5-T1: before anything ticks, so that the images and views a deferred framebuffer refers to are still alive.
     DrainPendingFramebufferRemovals();
@@ -385,6 +430,9 @@ void TextureCache<P>::TickFrame() {
     // counting them again kept the collector deleting for memory that was on its way out (7.10.37).
     if (runtime.CanReportMemoryUsage()) {
         total_used_memory = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
+    }
+    if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
+        MaybeRunVideoMemoryCensus();
     }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
@@ -2161,6 +2209,8 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
         BackStats::Add(BackStats::shared.images_created, 1);
         ++ResolveStats::call.created;
     }
+    const bool census_probe =
+        BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium);
     std::optional<DAddr> cpu_addr = ImageCpuAddress(gpu_addr, CalculateGuestSizeInBytes(info));
     if (!cpu_addr) {
         const DAddr fake_addr = ~(1ULL << 40ULL) + virtual_invalid_space;
@@ -2172,6 +2222,11 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     storage_info.native_tiling = gpu_memory->UsesNativeTiling();
     const ImageId image_id = JoinImages(storage_info, gpu_addr, *cpu_addr, target);
     const Image& image = slot_images[image_id];
+    if (census_probe) {
+        // VM-0: the class it has when it is created (the flags the collector will read), in guest bytes.
+        BackStats::Add(BackStats::shared.video_memory_created_bytes[static_cast<size_t>(ClassOfImage(image))],
+                       image.guest_size_bytes);
+    }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 8): whether an image was deleted lately at the address of this one (the overlaps this
         // creation deleted included), and with which shape.
@@ -3128,6 +3183,11 @@ void TextureCache<P>::UntrackImage(ImageBase& image, ImageId image_id) {
 template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, FramebufferRemoval fb_removal) {
     ImageBase& image = slot_images[image_id];
+    if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
+        // VM-0: the class it has when it dies, in guest bytes.
+        BackStats::Add(BackStats::shared.video_memory_deleted_bytes[static_cast<size_t>(ClassOfImage(image))],
+                       image.guest_size_bytes);
+    }
     if (BackStats::Enabled()) {
         // Statistics (P8): an image created later at this address starts with a first upload; who deleted this one, and
         // its shape, for the image that may be created there again.

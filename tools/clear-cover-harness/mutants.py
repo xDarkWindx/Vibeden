@@ -307,10 +307,30 @@ BUDGET_MUTATIONS = {
     "gcb-exclude-wraps": ("        return device_usage > total ? device_usage - total : 0;", "        return device_usage - total;"),
 }
 
+CENSUS_REL = "video_core/texture_cache/video_memory_census.h"
+# docs/gpu-contract-inventory.md 7.10.38 (VM-0): the class and the age of a live image. Each pattern occurs once.
+CENSUS_MUTATIONS = {
+    "vmc-costly-and-needs-swapped": ("    if (costly_load) {\n        return Class::CostlyLoad;\n    }\n    if (bad_overlap) {\n        return Class::BadOverlap;\n    }\n    return downloadable ? Class::NeedsDownload : Class::Other;",
+                                     "    if (costly_load) {\n        return Class::NeedsDownload;\n    }\n    if (bad_overlap) {\n        return Class::BadOverlap;\n    }\n    return downloadable ? Class::CostlyLoad : Class::Other;"),
+    "vmc-bad-overlap-and-other-swapped": ("        return Class::BadOverlap;\n    }\n    return downloadable ? Class::NeedsDownload : Class::Other;",
+                                          "        return Class::Other;\n    }\n    return downloadable ? Class::NeedsDownload : Class::BadOverlap;"),
+    "vmc-downloadable-before-bad-overlap": ("    if (bad_overlap) {\n        return Class::BadOverlap;\n    }\n    return downloadable ? Class::NeedsDownload : Class::Other;",
+                                            "    if (downloadable) {\n        return Class::NeedsDownload;\n    }\n    return bad_overlap ? Class::BadOverlap : Class::Other;"),
+    "vmc-costly-not-first": ("    if (costly_load) {\n        return Class::CostlyLoad;\n    }\n    if (bad_overlap) {",
+                             "    if (bad_overlap) {\n        return Class::BadOverlap;\n    }\n    if (costly_load) {\n        return Class::CostlyLoad;\n    }\n    if (false) {"),
+    "vmc-recent-51": ("inline constexpr std::uint64_t RecentFrames = 50;", "inline constexpr std::uint64_t RecentFrames = 51;"),
+    "vmc-recent-49": ("inline constexpr std::uint64_t RecentFrames = 50;", "inline constexpr std::uint64_t RecentFrames = 49;"),
+    "vmc-middle-601": ("inline constexpr std::uint64_t MiddleFrames = 600;", "inline constexpr std::uint64_t MiddleFrames = 601;"),
+    "vmc-middle-strict": ("idle <= MiddleFrames ? Age::Middle", "idle < MiddleFrames ? Age::Middle"),
+    "vmc-age-wraps": ("frame_tick > last_use ? frame_tick - last_use : 0", "frame_tick - last_use"),
+    "vmc-bytes-not-summed": ("        bytes[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)] += size_bytes;", "        bytes[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)] = size_bytes;"),
+    "vmc-images-in-wrong-age": ("        ++images[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)];", "        ++images[static_cast<std::size_t>(cls)][0];"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
     unknown = (set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS) -
-               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS))
+               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS) - set(CENSUS_MUTATIONS))
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -323,6 +343,8 @@ if __name__ == "__main__":
         (SUPERSEDED_REL, "superseded_target.cpp", "[superseded-target]", SUPERSEDED_MUTATIONS, "superseded",
          "superseded target mutants"),
         (BUDGET_REL, "collector_budget.cpp", "[collector-budget]", BUDGET_MUTATIONS, "budget", "collector budget mutants"),
+        (CENSUS_REL, "video_memory_census.cpp", "[video-memory-census]", CENSUS_MUTATIONS, "census",
+         "video memory census mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]
