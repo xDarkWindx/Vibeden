@@ -5,7 +5,7 @@ Atualizado: 2026-11-22 · branch `dev`
 ## 1. Agora
 
 - Delta **QC-1 / BC4-B3/B4** entregue em `abade68e`; aguarda revisão (`draw-path-plan.md` 32.108).
-- Delta **BC3-B7 + BC4-B1/B2/D5** entregue (`draw-path-plan.md` 32.106); aguarda revisão do diff.
+- Micro-delta final **BC3-B7 + BC4-B1** entregue em `ab6dd49`, `df7e877` (`draw-path-plan.md` 32.110); aguarda revisão do diff.
 - Próximo na fila: Bloco Crítico 4 (32.100).
 
 ## 2. Leia antes de agir
@@ -25,4 +25,4 @@ Entregas ainda sem revisão do diff: Bloco Crítico 3 (32.97); `PD2-E5-S1` (`66c
 
 ## 5. Armadilhas desta tarefa
 
-Em `render-view-mutants.py`, rode os mutantes por nome. `block-bytes-kept` segue com padrão antigo. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.
+Em `render-view-mutants.py`, rode os mutantes por nome. O `ir_suite.sh` só compila em O0: O2 e ASan/UBSan do TU de teste à mão (32.110; UBSan pelo clang, com `libclang-rt-18-dev` e `-no-pie`). frame-stats pede fmt 10 (`CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`). `block-bytes-kept` segue com padrão antigo. As entregas anteriores, com branch e faixa de commits: `history/handoff-coder-record.md`.

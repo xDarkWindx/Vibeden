@@ -179,25 +179,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
-### 32.106 Relato: delta final `BC3-B7` (BC-U2) e `BC4-B1`/`BC4-B2`/`BC4-D5` (TC-M1) (codador, 2026-11-22; `d0d09c1..aee3412`)
-
-```text
-Item: BC3-B7 + BC4-B1/B2/D5. Commits: `d0d09c1..aee3412` (2 de código, na ordem do pedido: `59c3063` BC3-B7, `aee3412` BC4). Relato: `draw-path-plan.md` 32.106.
-Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 asserções (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12) e 20 casos de hooks / 583.384; 4 casos novos `[keep-writers]` e 2 `[guest-write-notice]`. fence.sh: 14 casos, O2, ASan, TSan, 0 races. frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan (fmt 10, como em 32.103). native-shader `ir_suite.sh` (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture]`, `[buffer-texture-view]`): 30 casos / 5.655.796 asserções.
-Mutações: BC3-B7: 10 `keep-*` em `hooks_mutants.py` (remover a notificação e errar endereço ou extensão, nos 4 escritores e nos 2 ramos do download), 5 `gwn-*` no helper, 2 `bc3-fence-*` na fence, todos derrubados por asserção; `keep_sites.py --self-test` derruba cada remoção e cada faixa trocada nos 3 sítios que a nuvem não compila. BC4: 61 mutantes (29 do cache, 10 do compact, 22 `tc-*` do record), todos derrubados, 11 deles novos de BC4-B1/B2/D5.
-msvc-check (base `dbf8685`): sem achado nos arquivos de produção; os 6 achados são de `fence_manager_deferred.cpp` (o `msvc-check` compila sem o `stub/` do harness).
-Não compilou na nuvem: nenhum no `msvc-check`; `texture_cache.h`, `maxwell_dma.cpp` e `vk_graphics_pipeline.cpp` só passam por sintaxe; o link é do Windows.
-Só o Windows confirma: o build de `texture_cache.h` e `maxwell_dma.cpp` com `NoteMappedGuestWrite`; `uniform_stream_reuse=keep-verify` zerado em jogo; os gates de TC-M1 (32.96 seção 3).
-Custo esperado: BC3-B7 não muda o caminho comum (mesmas chamadas, agora por um helper inline); BC4: `Fill` troca a via grande no lugar e o laço de decode sem exclusão perde o laço interno. Nada medido.
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **BC3-B7, o que cobre e o que não:** os 4 escritores do `buffer_cache.h` (`InlineMemory`, `DMAClear`, `DMACopy`, `DownloadBufferMemory` nos dois ramos de `USE_MEMORY_MAPS`) rodam pelos **corpos reais**, extraídos sem mudança por `extract_hooks.py` (o download imediato, como segunda cópia do corpo num stand-in sem memory maps). O lambda da fence roda no `FenceManager` real. O download de textura (`texture_cache.h`) e o `remap_const` (`maxwell_dma.cpp`) não têm corpo extraível na nuvem; passaram a chamar um helper de 1 função (`guest_write_notice.h`, `NoteMappedGuestWrite`), testado com um modelo da memória (endereço e extensão por segmento, segmento sem endereço, faixa pedida), e a **presença da chamada** nos dois sítios (e na `NoteDirectGuestWrite` do rasterizador) é conferida por texto em `keep_sites.py`. Isso é verificação estrutural, não execução: o grau para esses dois sítios é `verificado` (texto) e não `medido`.
-- **`BC4-B1`:** o grupo guarda `large_way`; tabela grande vai sempre a essa via (a menos usada na primeira vez) e a pequena que a toma devolve o armazenamento (`ReleaseStorage`: bytes e o compact inteiro, descriptors incluídos). A tabela grande também acerta fora da via mais recente (via conhecida, sem hash). Mutante equivalente achado e retirado: forçar o laço com exclusões num table sem exclusões.
-- **`BC4-B2`:** `Fill` ganhou o `build` como parâmetro e só marca `valid` depois de ele voltar; exceção deixa a via inválida (a chave antiga da via se perde). `vk_graphics_pipeline.cpp` passa o `Build` por lambda nos 4 sítios.
-- **Erro meu no caminho (sem efeito no resultado):** rodei um `git stash` com mutantes em andamento; refiz toda a bateria de BC4 depois.
-
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 ### 32.88 Relato: Bloco Crítico 2 (codador, 2026-11-21; `605a7814..e5037e25`)
 
@@ -736,3 +717,27 @@ e nova tentativa; O2 de fences e helper (16 casos / 175 asserções); leitura do
 
 **Rodou:** três modos da sonda de 32.107; sonda nova da reserva parada com o pai como controle; leitura do
 diff, testes, mutantes e STL do MSVC. **Não rodou:** baterias completas de 32.108, MSVC e A/B no jogo.
+
+### 32.110 Relato: micro-delta final `BC3-B7` e `BC4-B1` (codador, 2026-11-22; `ab6dd49`, `df7e877`, sobre `ee9614b`)
+
+```text
+Item: BC3-B7 + BC4-B1 (32.109). Commits: `ab6dd49` BC3-B7 e CRLF, `df7e877` BC4-B1 (2 de código). Relato: `draw-path-plan.md` 32.110.
+Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 e 22 de hooks / 583.410 (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12; 2 casos novos `[keep-writers]`). native-shader (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture-view]`): 31 casos / 5.656.000 em O0 (`ir_suite.sh`), O2 e clang ASan/UBSan (só o TU de teste; o UBSan do GCC recusa os `constexpr` do lowering). frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan/UBSan (fmt 10); o `ring_publish.cpp:181`, sensível a tempo, falhou no ASan com a CPU ocupada pelos mutantes e passou na repetição com ela livre.
+Mutações: BC3-B7: 9 novos `keep-texture-*`/`keep-remap-const-*` em `hooks_mutants.py` (chamada comentada, `if (false)` antes do aviso e da chamada ao rasterizador, endereço e extensão errados, componente de 2 bytes sem aviso) e 3 antigos, derrubados por asserção. BC4-B1: 2 novos `b1-small-*`; bateria inteira de `handle_table_cache_mutants.py`: 31 do cache e 10 do compact, todos derrubados (o padrão de `b2-key-kept-from-the-failed-build` perdeu a linha do `assign`, separada pelo `reserve`; mesmo efeito).
+msvc-check (base `ee9614b`): 3 arquivos verificados, 0 achados.
+Não compilou na nuvem: `texture_cache.h` e `maxwell_dma.cpp` inteiros (os dois blocos rodam extraídos); `vk_graphics_pipeline.cpp`.
+Só o Windows confirma: o build com `texture_cache.h` em CRLF; os gates de TC-M1 e o `keep-verify` de BC-U2 (`windows-pending.md`).
+Custo esperado: BC3-B7 nada no caminho; BC4-B1 só no miss que cresce uma via pequena (um `reserve` sem cópia, no lugar do crescimento do `assign`). Nada medido.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **BC3-B7:** `extract_hooks.py` copia sem mudança o `else` do ramo assíncrono de `PopAsyncFlushes` e o trecho de
+  `MaxwellDMA::Launch` do `auto& accelerate` ao fim do bloco do `remap_const`; `cache_hooks.cpp` os roda com uma
+  memória em páginas de 4 KiB (uma sem endereço de dispositivo) até o callback. `keep_sites.py` ficou só com o
+  `NoteDirectGuestWrite` do rasterizador. CRLF: `file` mostra `with CRLF line terminators`; o diff contra
+  `59c3063~1` são só as 3+5 linhas do aviso.
+- **BC4-B1:** `HandleTableCache` ganhou o parâmetro `Bytes` (padrão `std::vector<u8>`; produção inalterada, `HandleTableCache<4>`)
+  para o teste pôr um vetor com o crescimento do STL do VS 2022 17.14. O `assign` em faixa contada cresce por
+  `_Calculate_growth` e o `reserve` por `_At_least` (verificado no `stl/inc/vector` da tag `vs-2022-17.14`, linhas 1420–1434
+  e 1723–1731). Que `_Allocate_at_least_helper` com `std::allocator` devolve exatamente o pedido é hipótese: não abri o `xmemory`.
