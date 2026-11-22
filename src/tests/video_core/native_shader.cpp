@@ -12,6 +12,7 @@
 #include <optional>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <span>
 #include <set>
@@ -19647,6 +19648,105 @@ TEST_CASE("TC-M1 cache BC4-B1: a group keeps the storage of at most one large ta
     (void)TcResolve(fresh, &other_desc, big_source, big_count, bigs[1]);
     CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[3]).reused);
     CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[2]).reused);
+}
+
+namespace {
+/// std::vector<u8> with the growth of the VS 2022 17.14 STL (BC4-B1, 32.109): assign over the capacity clears and takes
+/// max(size, capacity + capacity / 2) (_Assign_counted_range, _Calculate_growth); reserve takes exactly what it is asked.
+/// libstdc++'s assign allocates exactly, so the cap of the small ways is checked against MSVC's policy through this.
+class MsvcGrowthBytes {
+public:
+    template <class It>
+    void assign(It first, It last) {
+        const size_t count = static_cast<size_t>(last - first);
+        if (count > capacity_) {
+            size_ = 0;
+            Reallocate(std::max(count, capacity_ + capacity_ / 2));
+        }
+        std::copy(first, last, storage.get());
+        size_ = count;
+    }
+    void reserve(size_t count) {
+        if (count > capacity_) {
+            Reallocate(count);
+        }
+    }
+    void clear() noexcept {
+        size_ = 0;
+    }
+    void swap(MsvcGrowthBytes& other) noexcept {
+        std::swap(storage, other.storage);
+        std::swap(size_, other.size_);
+        std::swap(capacity_, other.capacity_);
+    }
+    [[nodiscard]] size_t size() const noexcept {
+        return size_;
+    }
+    [[nodiscard]] size_t capacity() const noexcept {
+        return capacity_;
+    }
+    [[nodiscard]] const u8* data() const noexcept {
+        return storage.get();
+    }
+
+private:
+    void Reallocate(size_t count) {
+        auto fresh = std::make_unique<u8[]>(count);
+        std::copy_n(storage.get(), size_, fresh.get());
+        storage = std::move(fresh);
+        capacity_ = count;
+    }
+    std::unique_ptr<u8[]> storage;
+    size_t size_{};
+    size_t capacity_{};
+};
+} // namespace
+
+TEST_CASE("TC-M1 cache BC4-B1: a small table never leaves more than 64 KiB in its way, even where assign grows geometrically",
+          "[native-shader][handle-table-cache]") {
+    // The model grows as the reviewer's counterexample says: 48 KiB, then 56 KiB, keeps 72 KiB.
+    MsvcGrowthBytes model;
+    const std::vector<u8> kib48(48 * 1024), kib56(56 * 1024);
+    model.assign(kib48.begin(), kib48.end());
+    model.assign(kib56.begin(), kib56.end());
+    REQUIRE(model.capacity() == 72 * 1024);
+
+    using Cache = VideoCommon::HandleTableCache<4, MsvcGrowthBytes>;
+    Cache cache;
+    const int desc = 0;
+    auto& group = cache.GroupOf(&desc);
+    const VideoCommon::HandleTableKey key{TcSource(16), 16, false, 0xfffff, 0xfff};
+    u8 seed = 0;
+    const auto fill = [&](size_t size) {
+        const std::vector<u8> view(size, ++seed); // distinct bytes each time: always a miss
+        const auto probe = cache.Find(group, key, view);
+        REQUIRE(probe.hit == nullptr);
+        const auto& entry = cache.Fill(group, key, true, view, probe.hash, [](VideoCommon::CompactTextureTable&) {});
+        CHECK(entry.bytes.size() == size);
+        for (size_t way = 0; way < group.ways.size(); ++way) {
+            if (way != group.large_way) { // the one way a table over the cap may keep (BC4-B1)
+                REQUIRE(group.ways[way].bytes.capacity() <= Cache::kMaxMultiWayBytes);
+            }
+        }
+        REQUIRE(Cache::LargeStorageWays(group) <= (group.large_way == Cache::kNoWay ? 0u : 1u));
+    };
+    // Four ways of 48 KiB, then the least recently used of each replaced by 56 KiB (geometric: 72 KiB), then 64 KiB on
+    // ways of 44 KiB (geometric: 66 KiB), and growth that stays under the cap either way.
+    for (int i = 0; i < 4; ++i) fill(48 * 1024);
+    for (int i = 0; i < 4; ++i) fill(56 * 1024);
+    for (int i = 0; i < 4; ++i) fill(44 * 1024);
+    for (int i = 0; i < 4; ++i) fill(Cache::kMaxMultiWayBytes);
+    for (int i = 0; i < 4; ++i) fill(16 * 1024);
+    for (int i = 0; i < 4; ++i) fill(20 * 1024);
+    // A large table still takes the large way, and a small table taking it back gives its storage first.
+    fill(8 * 1024);
+    const std::vector<u8> large(80 * 1024, 0xee);
+    const auto probe = cache.Find(group, key, large);
+    (void)cache.Fill(group, key, true, large, probe.hash, [](VideoCommon::CompactTextureTable&) {});
+    CHECK(Cache::LargeStorageWays(group) == 1);
+    for (int i = 0; i < 4; ++i) fill(56 * 1024); // the fourth takes the large way
+    CHECK(group.large_way == Cache::kNoWay);
+    CHECK(Cache::LargeStorageWays(group) == 0);
 }
 
 TEST_CASE("TC-M1 cache BC4-B2: a table that fails to build is never found, and a build that succeeds keeps the descriptors",

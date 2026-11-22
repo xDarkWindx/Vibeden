@@ -41,7 +41,8 @@ struct HandleTableKey {
 /// what changed). No dead copy of the handles or of the exclusions is kept: the caller decodes into scratch it reuses.
 /// Groups live in a deque and entries in arrays, so the compact table of an entry stays where draws point at it.
 /// Owner: whoever runs the pipeline's texture side (DrawSides::Site::PipelineHandleCache); not thread safe by itself.
-template <size_t kWays = 4>
+/// `Bytes` is std::vector<u8>; a test puts a vector with another growth policy in its place (BC4-B1, 32.109).
+template <size_t kWays = 4, class Bytes = std::vector<u8>>
 class HandleTableCache {
     static_assert(kWays >= 1 && kWays <= 255);
 
@@ -54,14 +55,14 @@ public:
         bool valid{};
         bool cacheable{};    ///< The bytes are everything the table reads: a later draw with the same bytes may reuse it
         u64 bytes_hash{};    ///< CityHash64 of `bytes` (0 for a table that was not hashed: only the most recent way holds it)
-        std::vector<u8> bytes;
+        Bytes bytes;
         CompactTextureTable compact; ///< The handles as distinct pairs, and the descriptors written for them
 
         /// Gives back what a large table held: the bytes and every vector of the compact table, descriptors included (they
         /// were written for a table that is gone; a refill starts them again).
         void ReleaseStorage() {
             valid = false;
-            std::vector<u8>().swap(bytes);
+            Bytes().swap(bytes);
             compact = CompactTextureTable{};
         }
     };
@@ -174,6 +175,13 @@ public:
         }
         entry.key = key;
         entry.cacheable = cacheable;
+        if (!large && view.size() > entry.bytes.capacity()) {
+            // BC4-B1 (32.109): assign grows geometrically on MSVC (VS 2022 17.14: max(size, capacity * 1.5)), so a small way
+            // with 48 KiB would keep 72 KiB for a table of 56 KiB. reserve does not (std::allocator: exactly the size);
+            // cleared first, so nothing old is copied.
+            entry.bytes.clear();
+            entry.bytes.reserve(view.size());
+        }
         entry.bytes.assign(view.begin(), view.end());
         entry.bytes_hash = large ? 0 : hash;
         build(entry.compact);
