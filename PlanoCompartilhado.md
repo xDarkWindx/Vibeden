@@ -467,6 +467,60 @@ FPS, depois que a frente parar de esperar a GPU.
 - **A captura é do Combo com o profiler ligado.** A Base precisa da mesma captura de 2–3 s.
 - **Os scripts de leitura** estão na sessão de revisão; viram ferramenta em `tools/` se o planejador pedir.
 
+### 11. Base contra Combo, mesma build, medido pelo kernel: o gargalo muda de lugar
+
+**Fontes.** Duas capturas do Concurrency Visualizer, lidas como na seção 10. Nenhuma das duas está no repositório:
+os zips estão com o usuário.
+
+| Captura | Configuração | Quadros | Quadro com profiler |
+| --- | --- | ---: | ---: |
+| `123722` | Combo sem stats | 37 | 44,9 ms (38,5 ms sem ele) |
+| `125717` | Base, perfil `play` | 39 | 47,7 ms (~36 ms sem ele) |
+
+A build é a mesma: os endereços das amostras coincidem. O profiler grava uma pilha a cada troca de contexto e pesa
+mais na Base (+33%) que no Combo (+17%). Por isso, compare a forma, não os ms absolutos.
+
+**Valores por quadro.** Média; entre parênteses, a correlação com o tempo do quadro.
+
+| Medida | Combo | Base |
+| --- | ---: | ---: |
+| E na CPU, contando espera ativa (~10% das amostras dele) | 31,7 ms (+0,41) | 38,5 ms (+0,59) |
+| E com fome, esperando a F | **11,4 ms (+0,87)** | 6,9 ms (+0,10) |
+| … durante a qual a F esperava a GPU | **9,4 ms (+0,87)** | 5,5 ms (−0,02) |
+| … durante a qual a F rodava | 0,9 ms | 0,7 ms |
+| F esperando o E (drenos) | 10,0 ms (+0,37), 27 por quadro | **18,2 ms (+0,94)**, 44 por quadro |
+| F esperando a GPU, total | 10,3 ms | 6,2 ms |
+
+**Leitura.**
+
+1. **Combo: o limite é a frente presa na GPU.** O E passa fome 11,4 ms por quadro, e em 9,4 ms disso a frente está
+   esperando a GPU. Isso varia junto com o quadro (0,87). Hoje o trabalho do E nele (31,7 ms) é menor que o da Base.
+2. **Base: o limite é o trabalho do E.** O quadro acompanha quanto a frente espera o E (0,94). O E fica na CPU ~81%
+   do quadro e, desse tempo, ~10% é espera ativa. Os ~5,5 ms por quadro de fome causada pela GPU existem, mas são
+   constantes. Por isso não aparecem na correlação, e ainda assim estão no caminho, porque é o E que limita.
+3. **Consequência:** tirar a GPU do caminho da frente vale nos dois braços, e no Combo é o que manda.
+   - **Combo:** sem os ~9 ms de fome causada pela GPU, o quadro tenderia a ~E + resto: cerca de 34–36 ms com profiler,
+     contra 47,7 da Base com profiler. O Combo passaria a ser o braço rápido.
+   - **Base:** o ganho é menor, ~5 ms com profiler, e o resto exige cortar ou dividir o trabalho do E.
+
+**O que é a espera da frente pela GPU, nos dois braços:**
+- **~4,6–4,9 vezes por quadro:** espera pelo FenceManager. Mediana de 0,94–1,03 ms, total de 4,6–5,4 ms por quadro.
+  É o fence forçado do acquire (seção 9, `puller.cpp:256-257`, `:579-596`).
+- **3,9–7,3 vezes por quadro:** espera direta por interrupção da GPU, total de 1,6–4,2 ms por quadro. A maior parte
+  é a cópia da lista (seções 8 e 9).
+
+**Teste que decide, sem código.** `native_acquire_fences=idle` contra o padrão, no Combo e na Base. Se o FPS do
+Combo subir ~4–5 ms por quadro e o da Base ~3–4 ms, com imagem certa, a política vira candidata a padrão. Se a
+imagem quebrar, a correção é entregar só os fences que o jogo lê.
+
+**Graus.**
+- **Verificado:** as contagens e durações do kernel; a mesma build nos dois braços.
+- **Hipótese:**
+  - os papéis das threads, deduzidos de quem acorda quem e do módulo das amostras;
+  - que os laços quentes (40% das amostras do R, 28% das da F, ~10% das do E) sejam espera ativa, porque não há
+    símbolos;
+  - as projeções de quadro.
+
 ## Abertura a 48–60 FPS — primeira captura na Base
 
 O jogador observa a oscilação desde antes dos blocos recentes. Em `382d5611a8`, a Frente já drenava a Engine ao ler listas escritas pela GPU, e o snapshot podia chamar `DownloadMemory` e `Finish`. A mudança `a9bcbbd4` introduziu a espera pela cópia do produtor. Um segundo candidato é o acquire de semáforo. As medidas de ambos na sacada servem para escolher as pilhas a procurar. Falta medir o custo de cada um na abertura.
