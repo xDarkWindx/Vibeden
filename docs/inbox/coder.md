@@ -1,6 +1,6 @@
 # Pedido em aberto ao codador
 
-**XP-1 e XP-2 entregues (`draw-path-plan.md` 32.141); falta o XP-3**, na próxima entrega.
+**XP-1 e XP-2 entregues (32.141); XP-3 C2-1 a C2-4 entregues (32.142); o C2-5 espera decisão (32.142).**
 
 ```text
 Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior). As regras mudaram em `5c61ed2f`: leia

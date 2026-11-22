@@ -890,3 +890,34 @@ Regra nova (`AGENTS.md` 4.1): desempenho começa por experimento desligado por p
 - **Harnesses:** o stub do `query-publication-harness` não tinha os ganchos da NAF-M (a entrega 32.133 não rodou esse
   harness; corrigido em commit próprio). Os fakes do `command-list-harness` ganharam `OnGpuThreadIdle` e `GetPointer`.
 - **Não feito:** o item de tempo dos harnesses (pedido à parte em `inbox/coder.md`) e o XP-3 (próxima entrega).
+
+### 32.142 Relato: XP-3 C2-1 a C2-4 entregues, C2-5 não (codador, 2026-11-22; verificado no código e nos harnesses, não medido em jogo)
+
+Tudo age só com `render_thread=on` (opt-in); com a política no padrão o caminho é o de antes. Contadores: linha
+`Render thread packets (XP-3)` (split, `medium`). Um commit por item.
+
+- **C2-1.** A metade do E de um draw postado entra direto em `ConfigureSplitImpl` sem a checagem de VPRS (que a metade
+  do R do mesmo draw faz) e sem preparar o que só o lado de textura lê (`views`, `samplers`, memo de samplers).
+- **C2-2.** O pacote leva `shader_stages` inteiro só num seed (primeiro pacote a uma visão, `delta.seed`); nos outros,
+  só as ligações de cbuf que mudaram desde o último pacote à mesma visão, comparando com uma sombra no E
+  (`RenderViewState::FillStages`), seja quem for que escreveu (funil de bind, troca de canal, macro HLE). O `raised`
+  continua (não tirei).
+- **C2-3.** As palavras de handle capturadas ficam na ordem em que o E leu (ordem dos descritores): o E não ordena mais; o
+  R lê a próxima palavra do fluxo e só ordena uma cópia, uma vez por draw, quando uma leitura sai da ordem (contado).
+  Os blocos e registros continuam por chave.
+- **C2-4.** Upload inline sobre páginas todas quietas (nenhum cache tem nada nelas, sem remoção de shader pendente, sem a
+  comparação das estatísticas) é escrito pelo E sem alcançar o R; o resto alcança como antes.
+- **C2-5, não feito.** Postar o dispatch pede um retrato do estado do compute (QMD, registradores, cbufs) e a ordem do
+  cache de buffers entre E e R (o E segue gravando uploads de draws depois do dispatch, que o R rodaria depois). Não é
+  um mecanismo que dê para portar sem desenho: improvisado, a imagem errada viria do experimento, não da ideia.
+  Emprestar (o E parado enquanto o R roda o dispatch) não ganha nada sobre o alcance de hoje. Fica para decisão.
+- **Lacunas decididas.**
+  1. C2-2: a sombra supõe que cada atualização preenchida é aplicada uma vez e em ordem (verificado nos quatro pares
+     `Fill`/`ApplyViewUpdate` de hoje; `WaitForIdle` e `CarriedOnly` não preenchem). Um `Fill` sem aplicação deixaria o R
+     com uma ligação velha.
+  2. C2-3: a leitura pelo cursor devolve a entrada da posição; uma palavra lida duas vezes pelo E com valores diferentes
+     dentro do mesmo draw dá a segunda (antes, a primeira).
+  3. C2-4: os bits quietos são lidos antes da escrita; um cache que se arme na mesma página pelo R entre a leitura e a
+     escrita veria as palavras novas. `EDEN_INLINE_DEFER` ligado mantém o caminho de antes.
+  4. Os contadores do C2-5 (dispatches postados e no E) estão na linha e ficam em zero.
+
