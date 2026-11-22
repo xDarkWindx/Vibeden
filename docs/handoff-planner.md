@@ -9,7 +9,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
 - **Memória de vídeo (`gpu-contract-inventory.md` 7.10.43):** quem cresce andando é `BadOverlap`. VM-1 entregue
   (contador e `collector_reach`, padrão `skip-free`); NAF-M entregue (32.133). Faltam as duas partidas do
-  `windows-pending.md` e a revisão dos diffs. A SP-T-M sai do código (32.134), com o VM-0-D5, pelo codador.
+  `windows-pending.md` e a revisão dos diffs. A SP-T-M saiu do código e o VM-0-D5 foi entregue (32.135).
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
 - Próxima ação: **desenho da camada 2 do SP** (por que o E do Combo não cai: `TryPostDraw`, 39,7% em `100521`;
   teto de 10,6 ms); ler o VM-1 e pedir a partida; pedir a NAF-M.
@@ -24,7 +24,6 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: VM-0-D5 e retirada da SP-T-M (`inbox/coder.md`).
 - Para revisor: diffs do VM-1 e da NAF-M (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

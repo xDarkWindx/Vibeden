@@ -175,7 +175,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
 | `src/tests/video_core/fence_manager_deferred.cpp` | 7.5.11 B2: FenceManager::SignalFenceCoalescedDeferred, the REAL video_core/fence_manager.h with stand-ins for the |
 | `src/tests/video_core/fence_shutdown.cpp` | teste do desligamento do gerenciador de fences sem notificação perdida (`[fence-shutdown]`) |
-| `src/tests/video_core/forced_wait_slice.cpp` | SP-T-M (`clear-cover-harness`) against the real video_core/forced_wait_slice.h. |
+| `src/tests/video_core/forced_wait_slice.cpp` | NAF-M (`clear-cover-harness`) against the real video_core/forced_wait_slice.h (the SP-T-M parts were removed, 32.134). |
 | `src/tests/video_core/fence_wait_stats.cpp` | D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h. |
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
 | `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
@@ -267,7 +267,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. |
 | `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. |
 | `src/video_core/contiguous_run_cache.h` | V8.3 (docs/speed-round.md): o memo de `MemoryManager::DeviceContiguousSize`, um trecho invalidado só por mudança da tabela que o toque, com marca de mudança em curso e época; puro |
-| `src/video_core/forced_wait_slice.h` | SP-T-M (draw-path-plan.md 32.123), statistics only: the slice between a forced fence wait and the front's next semaphore word read, with the E work in the gap. |
+| `src/video_core/forced_wait_slice.h` | NAF-M (draw-path-plan.md 32.131), statistics only: the split of a forced fence wait (emission, fences ahead, tail, wake) and the buckets it shares; the name is that of the removed SP-T-M. |
 | `src/video_core/fence_wait_stats.h` | D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native |
 | `src/video_core/frame_stats.h` | Completion cadence of RendererVulkan::Composite on the CPU (docs/frame-stats-design.md). |
 | `src/video_core/frame_stats_session.cpp` | Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature, |

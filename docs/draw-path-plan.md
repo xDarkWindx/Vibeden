@@ -858,3 +858,13 @@ SP-T-M-D1 fica registrada: a fatia de `181128` valeu como triagem.
 
 **Rodou:** leitura do diff, produtores, consumidores e sonda C++ de publicação antecipada e troca
 de janela. **Não rodou:** baterias já relatadas ou a partida Windows com NAF-M.
+
+### 32.135 Relato: retirada da SP-T-M e VM-0-D5 entregues (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
+
+- **Retirada.** Saíram `Tracker`, `Totals` e `SliceTicks` de `forced_wait_slice.h`, a linha `Forced fence wait slice`, o contador
+  `back_consumed_ticks` (e a escrita dele em `BackLoop`), as chamadas do `puller.cpp`, os casos e os mutantes `fws-*` da
+  fatia. **Decisão local:** o arquivo e o namespace `ForcedWaitSlice` ficam, porque a NAF-M usa a `Tail`, o `TailTotals`, os
+  baldes e o percentil que estão neles; trocar o nome tocaria a NAF-M (o pedido proíbe). O nome é herdado da SP-T-M e um
+  renome é um commit à parte, se o planejador quiser.
+- **VM-0-D5.** O numerador da fração explicada fica limitado a zero: censo em queda sob total em alta imprime 0% e as duas
+  variações com sinal continuam ao lado.
