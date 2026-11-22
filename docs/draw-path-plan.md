@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` no desenho (SP-T-B1 a B3, 32.120). 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.120 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | `em desenho`; delta 32.121 (SP-T-B1 a B3) com o revisor. 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.121 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -680,3 +680,62 @@ Os quatro procedem; não há contra-evidência.
 
 **Rodou** leitura do desenho, código e medições registradas, mais sonda C++ com três predicados do código real.
 **Não rodou** a Etapa 0 já relatada, harnesses do SP-T ou A/B de uma implementação ainda inexistente.
+
+### 32.121 Delta do SP-T: resposta ao parecer 32.120 (planejador, 2026-11-22; sobre `fa68e6f3`)
+
+Os três bloqueios procedem. O passo fica menor: com o tíquete pendente nada lê a palavra, e a espera da entrega é
+adiada em um despacho em vez de sair.
+
+**SP-T-B1, o corte da decisão.** Substitui os passos 2 a 4 de 32.119 §3:
+
+2. Canal suspenso com tíquete pendente: nenhum caminho lê a palavra nem decide. Os dois caminhos de retomada passam
+   pela mesma função pura, que recebe o estado do tíquete: `Puller::CanResumeNativeAcquire` (o poll do escalonador,
+   inclusive o retorno antecipado de `noted`) e `Puller::ResumeNativeAcquire` (a revalidação de `DmaPusher::Step`).
+3. Num ponto de poll do canal com o tíquete pendente: (a) se a Frente não despachou nada desde a emissão, o poll não
+   faz nada; (b) se já despachou, a Frente espera a entrega ali, bloqueada como no `force`, e só então faz o poll de
+   hoje (dreno, leitura, decisão).
+4. Volta ociosa: a Frente dorme no evento; a entrega acorda e o poll decide.
+
+- **O que isso garante.** Toda decisão sai de uma leitura feita depois da entrega, como no `force`; a ordem das
+  decisões nos pontos de poll é a do `force`; nenhuma leitura concorre com os callbacks à frente do tíquete. O ganho
+  passa a ser o trabalho de F e E no primeiro despacho depois do acquire, sobreposto à entrega.
+- **A diferença que sobra contra o `force`, declarada.** O acquire que a própria entrega satisfaria segue na mesma
+  chamada no `force`; aqui o canal suspende e retoma no primeiro poll depois da entrega, que pode vir depois de um
+  despacho de outro canal. Em `095412` são 0 de 189/s (`ready after releasing fences`). Alcance: o canal do acquire
+  e o canal despachado nesse intervalo. Contador próprio: retomadas na primeira leitura depois da entrega.
+- **Testes.** Palavra sobrescrita por callback antes da entrega (a decisão usa o valor de depois); satisfação pelo
+  próprio fence; retorno por `noted` com tíquete pendente; mutação "decide antes da entrega" derrubada; sequência de
+  retomadas igual à do `force` num roteiro de dois canais.
+
+**SP-T-B2, o tíquete alcança a entrega e alguém o completa.**
+
+- **Prefixo coberto:** o de `WaitPendingFences(true)`. A emissão reutiliza o mesmo código até o ponto da espera: fecha
+  o lote coalescido como o `force` faz e insere o marcador com `SignalFence(func, true)`. Só a espera na `wait_cv` é
+  trocada pela gravação do número de entrega. O marcador roda depois do `PopAsyncFlushes` e das operações de todos os
+  fences anteriores, inclusive os stub, pela fila FIFO.
+- **Sem thread de fences** (`can_async_check` falso, OpenGL): o modo efetivo é `force`, com o dono fazendo
+  `TryReleasePendingFences<true>` como hoje. `ticket` só é efetivo em Vulkan, com o split ativo e canal nativo; o
+  `[Policy]` diz o modo efetivo e o motivo.
+- **Visibilidade e lifetime.** O número de entrega é atômico, gravado com `release` depois das operações e lido com
+  `acquire`, o par que `fences_in_flight` já usa. O tíquete leva o número e a geração do gerente. Geração diferente,
+  parada do split, reset do canal ou fim de sessão: conta como entregue e o canal volta ao poll normal.
+- **Acordar.** Um evento de nível da thread da GPU (mutex, condição e flag), sinalizado pelo marcador, pelo
+  `ThreadManager::PushCommand` depois do `EmplaceWait` e pelo pedido de parada. A Frente testa "fila não vazia,
+  entrega alcançou o tíquete ou parada" e dorme com teto de 1 ms. Por ser de nível, um sinal entre o teste e o sono
+  não se perde; o teto segue cobrindo o release pela CPU.
+- **Testes.** Conclusão antes de a Frente dormir; dois canais com tíquete; stub depois de fence real; parada e
+  reinício do split com tíquete pendente; backend sem consumidor assíncrono.
+
+**SP-T-B3, a decisão da mitigação.** `ticket` entra como **opt-in**; o padrão segue `quiet` até o A/B. Onde o `quiet`
+não força (nada a entregar), `ticket` não emite. `force` segue selecionável e é o exato. Combinações: Vulkan, split
+ativo e canal nativo dão `ticket`; qualquer outra dá `force`, dito no log. A linha está em `plan.md` 4.
+
+**SP-T-D1:** incorporada.
+
+- **Contadores:** tempo de emissão (inclui o `Flush`); espera residual da Frente no passo 3b, em tempo e não só em
+  incidência; espera interna do E; trabalho de F e de E entre a emissão e a entrega; latência da entrega.
+- **A/B:** contra `force` para a equivalência (imagem e sequência de retomadas), contra `quiet` para o ganho, e o
+  trajeto fixo para `1% low` e quadros acima de 40 ms.
+- **Faixa prevista, agora hipótese:** −1 a −3 ms na Base. O teto de 3,5 ms era do `idle`, que não espera; aqui a
+  espera só se sobrepõe a um despacho.
+- **Pare se** (troca a incidência por tempo): a espera residual do passo 3b passar de 60% da latência da entrega.

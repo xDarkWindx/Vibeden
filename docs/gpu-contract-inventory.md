@@ -4440,3 +4440,10 @@ motivo, substituídas ainda vivas (quantas e MiB).
   ocupa outro tamanho na GPU); precedência da classe `CostlyLoad`, `BadOverlap`, `NeedsDownload`, `Other` (uma imagem com
   várias propriedades fica na primeira); criado e apagado contados na classe que a imagem tem ao nascer e ao morrer; a
   linha traz o custo da última passada em us. Falta medir esse custo em jogo (a nuvem não roda o jogo): acima de 200 us, parar.
+- **Leitura da entrega (planejador, 2026-11-22; `13b66f8a`, por leitura do diff).** Atende a 7.10.38, com uma
+  discordância: o censo soma `guest_size_bytes`, e o que o coletor contabiliza é outro tamanho (o maior entre o do jogo
+  e o desembaralhado, e o transcodificado para ASTC; `RegisterImage` e `UnregisterImage` em `texture_cache.h`). Em
+  bytes do jogo a classe ASTC pesa 2 a 4 vezes menos do que ocupa, as classes não somam o `texture cache` da linha
+  `Video memory`, e a hipótese a decidir é justamente sobre essa classe. **VM-0-D1 (ao codador):** o censo e os MiB
+  criados e apagados usam o tamanho contabilizado, por uma função única com o registro. A partida no Windows espera
+  esse delta.
