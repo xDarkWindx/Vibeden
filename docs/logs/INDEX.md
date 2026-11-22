@@ -203,6 +203,9 @@ está na linha da pasta no `README.md`.
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-inline-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `37a701d9` | 266 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `6f124549` | 659 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `b8d7c64c` | 686 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-idle-semstats-31fps.webp` | webp | `PlanoCompartilhado.md` 15 | `675a5359` | 338 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-a.webp` | webp | `PlanoCompartilhado.md` 15 | `f8f1383e` | 353 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-b.webp` | webp | `PlanoCompartilhado.md` 15 | `a3aebe16` | 323 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads.csv` | csv | `draw-path-plan.md` 32.115 | `4bd8dcf2` | 2 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-sincronizacao-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md` 9 | `2d42a910` | 64 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md` 9 | `0331508d` | 3 |

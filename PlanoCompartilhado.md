@@ -646,6 +646,47 @@ se o brilho pisca: é esperado, só confirma que a espera foi tirada.
 | ≥ ~3 ms/quadro no Combo ou na Base | Abre desenho: entregar à memória do jogo os downloads e queries que a espera forçada entrega, antes de o jogo ler, sem a frente esperar a fila inteira da GPU. O `idle` continua só como teto. |
 | Entre um e outro | Repetir os pares, para separar efeito de ruído. |
 
+### 15. Resultado do teste 14: a espera forçada do acquire custa 3,5 ms/quadro na Base e ~5 ms no Combo
+
+**Fonte.** Prints do overlay sem stats, mesma build `99a68c0626` e mesma cena. Uma partida por braço. B0 e C0 são da
+manhã; B1 e C1, da tarde. Os arquivos estão na pasta da rodada:
+`anexo-oot-pin-keep-idle-semstats-31fps.webp`, `anexo-oot-combo-keep-idle-semstats-29fps-a.webp` e `-b.webp`.
+
+| Braço | Quadro médio | FPS | `1% low` | >40 ms/min | Janela do overlay |
+| --- | ---: | ---: | ---: | ---: | --- |
+| B0, Base (`pin`, `keep`) | 36,1 ms | 28 | 24,2 | 14,8 | settling, 32 s |
+| **B1, Base + `idle`** | **32,6 ms** | **31** | **25,1** | **4,4** | settling, 27 s |
+| C0, Combo (`pin`, `render_thread`, `stale`, `keep`) | 39,6 ms | 26 | 21,5 | 350,9 | settling, 38 s |
+| **C1, Combo + `idle`** (duas leituras) | **34,1–34,7 ms** | **29** | 21,8–23,9 | 19–54 | settled, metades diferem 1,2% e 2,9% |
+
+**Diferenças:**
+- **Base:** −3,5 ms/quadro, −9,7%.
+- **Combo:** −4,9 a −5,5 ms/quadro, −13 a −14%, com as quedas acima de 40 ms indo de 351 para 19–54 por minuto.
+
+As duas passam do limiar de 3 ms com folga, maior que o ruído de uma partida (~0,5 ms). Pela regra da seção 14,
+**abre-se o desenho.**
+
+**Imagem.** O brilho lavado aparece no B1 e na segunda leitura do C1: os prints estão mais claros e enevoados que os
+de B0 e C0. É o defeito conhecido do V1.5. **O `idle` continua sem poder ser padrão.** Com imagem certa, B1 cumpriria
+a meta do `AGENTS.md` na sacada parada: média ≥30 FPS, `1% low` ≥25 e quedas perto de zero.
+
+**Retirada.** "Sem a espera pela GPU, o Combo passaria a ser o braço rápido" (seção 11). Com `idle`, o Combo ficou em
+34,1–34,7 ms contra 32,6 ms da Base: continua 1,5–2 ms atrás.
+
+**O desenho a abrir (classe contrato; ordem do planejador, revisão do revisor).**
+
+- **Problema.** No acquire não atendido, `ForceFencesForAcquire` (`puller.cpp:277`) → `ReleaseFences(true)` →
+  `WaitPendingFences(force)` faz a frente esperar **todos** os fences pendentes. Isso é a fila inteira da GPU. A
+  espera existe para entregar à memória do jogo os downloads de buffer (0,4–20,9 MB/s) e os lotes de queries que os
+  fences carregam: o jogo lê um desses buffers sem sincronizar (V1.5).
+- **Pergunta 1:** o que exatamente o jogo precisa ver antes de seguir? Só os fences que carregam entrega, ou todos?
+- **Pergunta 2:** dá para a entrega chegar cedo, sem a frente esperar? Duas formas possíveis:
+  - **Cedo na GPU:** enviar a cópia de download logo depois do trabalho que escreve o buffer, para a GPU terminá-la
+    antes de a frente chegar ao acquire.
+  - **Cedo na memória do jogo:** a thread de fences entrega assim que a GPU sinaliza, sem depender de quem consulta.
+- **O que derruba o desenho:** o brilho variar com ele ligado, ou o ganho medido ficar abaixo de 3 ms/quadro, que é o
+  teto que o `idle` deu.
+
 ## Abertura a 48–60 FPS — primeira captura na Base
 
 O jogador observa a oscilação desde antes dos blocos recentes. Em `382d5611a8`, a Frente já drenava a Engine ao ler listas escritas pela GPU, e o snapshot podia chamar `DownloadMemory` e `Finish`. A mudança `a9bcbbd4` introduziu a espera pela cópia do produtor. Um segundo candidato é o acquire de semáforo. As medidas de ambos na sacada servem para escolher as pilhas a procurar. Falta medir o custo de cada um na abertura.
