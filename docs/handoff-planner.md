@@ -8,8 +8,8 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
   forçada do acquire vira tíquete (`native_acquire_fences=ticket`, mitigação declarada; teto 3,5 ms na Base). Com o
   revisor (`inbox/reviewer.md`).
 - **Etapa 0 lida (32.119, seção 1):** 37,5 ms → 26,9 (E sem gravar draw) → 18,6 (piso: a Frente). Teto das listas ~2 ms.
-- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** medida da composição da memória de vídeo, com o codador
-  (`inbox/coder.md`). A partida andando `165700` foi de 5,4 a 10,7 GB em 68 s.
+- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** entregue (linha `Video memory by class`); falta a partida andando no
+  Windows. A `165700` foi de 5,4 a 10,7 GB em 68 s.
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
 - Próxima ação: ler o parecer do delta e fechar o desenho do SP-T (modelo 4.5); abrir o desenho da camada 2 do SP
   (por que o E do Combo não cai: `TryPostDraw`, 39,7% das amostras em `100521`); ler a entrega da VM-0.
@@ -24,7 +24,6 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: VM-0 (`inbox/coder.md`).
 - Para revisor: delta do desenho SP, seção 3 do 32.119 (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

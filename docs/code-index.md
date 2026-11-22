@@ -169,6 +169,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/ring_shortcuts.cpp` | 23: `ring_shortcuts.h` (`[ring-shortcuts]`, `frame-stats-harness`) |
 | `src/tests/video_core/discarded_ranges.cpp` | The record of the images discarded without a download and the question an alarm asks of it |
 | `src/tests/video_core/superseded_target.cpp`, `src/tests/video_core/collector_budget.cpp` | 7.10.37 (`clear-cover-harness`) |
+| `src/tests/video_core/video_memory_census.cpp` | 7.10.38, VM-0 (`clear-cover-harness`) |
 | `src/tests/video_core/download_staging.cpp` | teste do staging de download: espera e invalida antes da leitura da CPU (`[download]`) |
 | `src/tests/video_core/draw_path_stats.cpp` | V10.3 (docs/speed-round.md): os acumuladores e as linhas da medida do caminho do draw contra o `draw_path_stats.h` real (`[draw-path-stats]`, `frame-stats-harness`; mutações em `draw-path-mutants.sh`) |
 | `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
@@ -363,6 +364,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/texture_cache/handle_table_cache.h` | Four-way LRU cache of decoded buffer-backed texture handle tables with MRU-first memcmp and in-place descriptor preservation (TC-M1, draw-path-plan.md 32.96, 32.100). |
 | `src/video_core/texture_cache/resolve_stats.h` | What the view resolution of a graphics draw (TextureCache::FillImageViews, the `resolve` span) spends its time on: |
 | `src/video_core/texture_cache/superseded_target.h`, `src/video_core/texture_cache/collector_budget.h` | 7.10.37: the superseded target sweep decision; the collector pass budget. |
+| `src/video_core/texture_cache/video_memory_census.h` | 7.10.38, VM-0: class and age of a live image for the `Video memory by class` line (statistics only). |
 | `src/video_core/texture_cache/upload_staging.h` | Inventory 7.11-B4 (docs/gpu-contract-inventory.md 7.11.14, 7.11.15): the input staging buffer of |
 | `src/video_core/texture_cache/view_descriptor_index.h` | V2.1 (docs/speed-round.md): o índice reverso view → (canal, descritor) dos mapas `image_views` de cada canal, que `TextureCache::RemoveImageViewReferences` usa no lugar da varredura (porte de Frizti/Fritchii 3871de9d); puro |
 | `src/video_core/texture_cache/view_null_reason.h` | R5 (docs/architecture-plan.md 12.6.6, S16.16 M-6): `InvalidTextureEntryReason`, why a texture entry got the null view (address zero, past 40 bits, not mapped), classified only after `IsValidEntry` said no; pure |
