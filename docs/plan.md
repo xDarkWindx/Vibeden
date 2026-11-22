@@ -13,7 +13,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
 | 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega; fatia medida de 0,05 ms por quadro. A espera forçada custa 5,1 ms por quadro: medida NAF-M na fila do codador. 1A e 1B `parado` (32.117). Etapa 0: 37,5 → 26,9 → 18,6 ms. **Próximo desenho: camada 2** (teto de 10,6 ms), pelo planejador | planejador / codador | `draw-path-plan.md` 32.116 a 32.131 |
-| 3 | **Memória de vídeo andando no Ocarina (VM-1)** | O censo (`181128`) mostra que quem cresce é `BadOverlap` (0,5 → 3,7 GB); a hipótese ASTC caiu. Hipótese nova: o teto de exame do coletor acaba antes de chegar nelas. Pedido VM-1 ao codador: contador e política `collector_reach` | codador | `gpu-contract-inventory.md` 7.10.43; `inbox/coder.md` |
+| 3 | **Memória de vídeo andando no Ocarina (VM-1)** | Quem cresce é `BadOverlap` (0,5 → 3,7 GB em `181128`). VM-1 entregue: contador `Collector reach` e política `collector_reach` (padrão `skip-free`). Falta a partida andando nos dois modos e a revisão do diff | usuário (Windows) / revisor | `gpu-contract-inventory.md` 7.10.43; `windows-pending.md` |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 6 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -31,8 +31,8 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Diffs dos diagnósticos já rodados: SP-T-M (`1a1982ed`) e VM-0 até o D4 (`bc158b7e..f34bf69d`) | `inbox/reviewer.md` |
-| Usuário (Windows) | Um build com VM-1 e NAF-M: uma partida andando por modo (`collector_reach`), ver `windows-pending.md`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Revisor | Diffs do VM-1 (`06fda9fe`, `6aed018b`) e da NAF-M (`2e7f322a`) | `inbox/reviewer.md` |
+| Usuário (Windows) | **Duas partidas no topo do `dev`** (Ocarina, Base): (A) padrão, 60 s parado e ~120 s andando; (B) com `collector_reach=legacy`, ~120 s andando no mesmo trajeto. Leem `Forced fence wait tail`, `Collector reach` e `Video memory by class`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 

@@ -804,3 +804,10 @@ adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete 
 - **Interferência (`measurement.md` 2).** Ligado: três relógios por espera forçada e um por fence que a thread termina.
   Desligado: um carregamento relaxado por espera forçada e por fence terminado; sem relógio nem trava nova.
 
+
+### 32.134 Decisão do parecer 32.132: a SP-T-M sai do código (planejador, 2026-11-22; sobre `79bdbb09`)
+
+SP-T-M-B1 e SP-T-M-B2 procedem. Em vez de consertar, a medida sai: o SP-T que ela servia foi retirado (32.131) e a
+`Forced fence wait tail` (NAF-M, 32.133) já conta a espera forçada por partes. Pedido ao codador: remover
+`forced_wait_slice.h`, a linha `Forced fence wait slice`, as chamadas e os casos e mutantes dela, sem tocar a NAF-M.
+SP-T-M-D1 fica registrada: a fatia de `181128` valeu como triagem.

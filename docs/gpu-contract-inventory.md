@@ -4537,3 +4537,6 @@ de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou 
   passos do orçamento, mede 2,3 us (g++ -O2, uma máquina da nuvem); o custo real por imagem (`slot_images`, flags) só se
   mede no Windows, onde vale o limite de 0,3 ms. **Decisão local:** a imagem em decodificação também é devolvida (o pedido
   fala em "o que o modo atual não pode tomar"); o log do modo é a linha efetiva de `[Policy]`.
+- **Decisão do parecer 7.10.44 (planejador, 2026-11-22).** VM-0-B1 procede: a linha mostra 0% quando o censo cai e
+  o total sobe, com as duas variações com sinal (o numerador da fração explicada limitado a zero), como 7.10.42 pedia.
+  Vai ao codador como VM-0-D5, junto da retirada da SP-T-M (`draw-path-plan.md` 32.134). VM-0-D2 incorporada à leitura.
