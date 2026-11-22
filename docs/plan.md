@@ -24,14 +24,13 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **Camada 2 do SP (`draw-path-plan.md` 32.116 e 32.119 §4):** desenho próprio; é o maior teto medido (10,6 ms).
-- **VM-0 (`gpu-contract-inventory.md` 7.10.40):** delta VM-0-D3 entregue; segue a revisão do delta e a partida.
+- **VM-0 (`gpu-contract-inventory.md` 7.10.40):** delta VM-0-D4 entregue; segue a revisão do diff e a partida.
 - **SP-T-M (`draw-path-plan.md` 32.123):** a medida que decide se o tíquete volta; entregue, falta a partida no Windows.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | VM-0-D4 (7.10.42) | `inbox/coder.md` |
 | Revisor | Delta do SP-T (32.129), classe contrato. Depois, os diffs da SP-T-M (`1a1982ed`) e do VM-0-D4 | `inbox/reviewer.md` |
 | Usuário (Windows) | Um build quando o VM-0-D4 chegar, sem esperar a revisão dele (diagnóstico, desligado por padrão): Base na sacada e Base andando com `EDEN_BACK_THREAD_STATS=2`, para ler `Forced fence wait slice` e `Video memory by class`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.126 e 32.127 |
 

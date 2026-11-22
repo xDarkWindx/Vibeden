@@ -4552,3 +4552,11 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
 - **Testes:** censo em queda com total em alta; troca de geração durante a cópia; amostra concluída entre a abertura
   e a leitura do relatório.
 - **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126 e 32.127).
+- **Entregue (codador, 2026-11-22; verificado no código e no harness, não medido em jogo).** A amostra é um retrato único
+  (`VideoMemoryCensus::SampleBox`: versão ímpar durante a escrita, o leitor copia de novo se a versão mudou, e sem retrato
+  coerente a linha diz `in progress` e não imprime nada dele); células, cópias escaladas, total do coletor, carimbo, custo e
+  contagem de passadas são da geração anunciada, reaproveitada ou nova. O histórico só avança com retrato coerente. A idade
+  usa `AgeTicks` (0 para amostra posterior ao carimbo do relatório). `ExplainedPercent` devolve `optional`: sem
+  crescimento do total não há o que explicar; com o total em alta e o censo em queda a linha diz a porcentagem negativa. A
+  passada saiu do começo do `TickFrame` para depois da varredura e antes do coletor, e a linha diz esse instante.
+  **Decisão local:** o pedido do relatório já era lido pelo dono do cache sob a trava; o leitor não toma trava nenhuma.

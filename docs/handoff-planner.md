@@ -7,7 +7,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
   viva com o prefixo aberto). Delta 32.129 com o revisor (adota a forma do parecer 32.128; com a guarda de publicação o ganho provável é perto de zero; triagem pela SP-T-M: abaixo de 1,0 ms, retira). A medida SP-T-M foi entregue (32.126, linha
   `Forced fence wait slice`): é teto da fatia; falta a partida.
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
-- **VM-0 (`gpu-contract-inventory.md` 7.10.38 a 7.10.42):** D3 bloqueado em 7.10.41 (aceito); delta VM-0-D4 com o
+- **VM-0 (`gpu-contract-inventory.md` 7.10.38 a 7.10.42):** D3 bloqueado em 7.10.41 (aceito); delta VM-0-D4 entregue (era com o
   codador. A partida andando sai no mesmo build da SP-T-M.
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
 - Próxima ação: **desenho da camada 2 do SP** (por que o E do Combo não cai: `TryPostDraw`, 39,7% em `100521`;
