@@ -4527,3 +4527,13 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
 
 **Rodou:** leitura do diff e da sincronização da amostra, conferência das linhas do Windows e sonda C++
 de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou nova caminhada, já relatados.
+
+- **Entregue VM-1 (codador, 2026-11-22; verificado no código, no harness e no policy-harness; não medido em jogo).** Dois commits:
+  o contador (`Collector reach (VM-1)`, textures/medium: passadas, cortadas pelo teto de 256 com deleções sobrando, imagens
+  olhadas por passada, puladas por motivo: `CostlyLoad`, precisa de download, em decodificação) e a política
+  `collector_reach=skip-free|legacy` (padrão `skip-free`, entrada 38 do registro). Em `skip-free`, `Budget::Skipped()` devolve
+  ao teto de exame a imagem que o modo não pode tomar, e `MaxWalked` (4.096) limita as imagens percorridas por passada;
+  quem pode morrer não mudou (os três `return false` de `Cleanup` são os mesmos). **Custo:** a parte pura da passada, 4.096
+  passos do orçamento, mede 2,3 us (g++ -O2, uma máquina da nuvem); o custo real por imagem (`slot_images`, flags) só se
+  mede no Windows, onde vale o limite de 0,3 ms. **Decisão local:** a imagem em decodificação também é devolvida (o pedido
+  fala em "o que o modo atual não pode tomar"); o log do modo é a linha efetiva de `[Policy]`.

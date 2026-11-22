@@ -786,3 +786,21 @@ adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete 
 
 **Rodou:** leitura do diff, conferência de cinco janelas do log e sonda C++ de retenção entre atualizações.
 **Não rodou:** harness, mutantes, MSVC ou nova partida, já registrados no relato e na validação.
+
+### 32.133 Relato: NAF-M entregue, a linha `Forced fence wait tail` (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
+
+- **O que mede (grupo `split`, nível `medium`).** Por espera forçada (`FenceManager::WaitPendingFences(true)`, o marcador
+  `SignalFence(func, true)`): o tempo total da Frente; a emissão (até o marcador estar na fila: o fence coalescido e o
+  `FlushCommands`); os fences à frente do marcador (da fila até o fim do fence anterior na thread de fences); a cauda (do
+  fim do anterior, ou da fila se ele terminou antes, até a operação do marcador): a parte que existe só porque o
+  marcador fecha um lote novo no fim da fila; e o despertar da Frente. Mais: marcador real ou stub, fração das esperas
+  sem nada à frente, média e p95 da cauda. Por segundo em ms/s; **por quadro = ms/s ÷ FPS**. Regra do 32.131: cauda de
+  1,5 ms por quadro ou mais na Base abre o desenho pequeno; abaixo, a espera só cai com 1A.
+- **Lacunas decididas.** (1) A "conclusão do marcador" é a execução da operação dele na thread de fences, depois do
+  `PopAsyncFlushes` e das operações do mesmo fence, não o retorno do `WaitFence`: inclui o que entrega a Frente.
+  (2) "Fim do fence anterior" é o fim do ciclo completo dele na thread (depois das operações), a mesma base. (3) Só o
+  caminho com thread de fences (Vulkan); sem ela o estado fica zero. (4) Primeira janela da sessão: relógio ainda não
+  calibrado, cauda no balde 0.
+- **Interferência (`measurement.md` 2).** Ligado: três relógios por espera forçada e um por fence que a thread termina.
+  Desligado: um carregamento relaxado por espera forçada e por fence terminado; sem relógio nem trava nova.
+

@@ -23,17 +23,16 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **VM-1 (`gpu-contract-inventory.md` 7.10.43):** o coletor chega às imagens `BadOverlap` paradas; com o codador.
+- **VM-1 (`gpu-contract-inventory.md` 7.10.43):** o coletor chega às imagens `BadOverlap` paradas; entregue (contador e `collector_reach`), falta a partida por modo.
 - **Camada 2 do SP (`draw-path-plan.md` 32.116 e 32.119 §4):** desenho próprio; é o maior teto medido (10,6 ms).
-- **NAF-M (`draw-path-plan.md` 32.131):** medida da parte da espera forçada que vem do lote novo; depois do VM-1.
+- **NAF-M (`draw-path-plan.md` 32.131):** medida da parte da espera forçada que vem do lote novo; entregue, falta a partida.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | VM-1 (7.10.43); em seguida NAF-M (32.131) | `inbox/coder.md` |
 | Revisor | Diffs dos diagnósticos já rodados: SP-T-M (`1a1982ed`) e VM-0 até o D4 (`bc158b7e..f34bf69d`) | `inbox/reviewer.md` |
-| Usuário (Windows) | Nada novo até o VM-1 ser entregue (uma partida andando por modo). Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Usuário (Windows) | Um build com VM-1 e NAF-M: uma partida andando por modo (`collector_reach`), ver `windows-pending.md`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -57,6 +56,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | `acquire_answer=noted`, `native_acquire_fences=quiet` e `front_publish=back-idle` são **padrões no `dev` desde `66f9a9b`** (`draw-path-plan.md` 30.7; exatos selecionáveis: `drain`, `force`, `batch`); A/B no FE/DK e revisão de `30.6` devidos antes do `main` | `draw-path-plan.md` 30.2–30.7; `speed-round.md` V9 |
 | `uniform_stream_reuse=keep` (`BC-U2`) é **mitigação relaxada declarada, padrão `off`** (só selecionável até inventário fechado de escritores e `keep-verify` zerado em jogo) | `draw-path-plan.md` 32.92 |
 | Item de desempenho do Ocarina diz qual grandeza move (**fome do E** ou **maior estágio**, ms por quadro), a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor" |
+| `collector_reach=skip-free` (VM-1) é **mitigação declarada, padrão no `dev`**: a imagem que o coletor não pode tomar não gasta o teto de exame (exato selecionável: `legacy`); A/B contra `legacy` devido antes do `main` | `gpu-contract-inventory.md` 7.10.43 |
 | No Ocarina, rodadas de desenho e revisão não são motivo para parar um item com ganho possível e sem colateral (usuário, 2026-11-22); o que para um item é a medida | `draw-path-plan.md` 32.124 |
 
 ## 5. Retirado

@@ -5,10 +5,10 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 ## 1. Agora
 - **SP-T `retirado` (`draw-path-plan.md` 32.131):** cinco pareceres mostraram que, com as guardas de leitura e de
   publicação, o E não recebe trabalho antes da entrega; a partida `181128` mediu fatia de 0,05 ms por quadro. A espera
-  forçada custa 5,1 ms por quadro; a medida NAF-M (32.131) vai ao codador depois do VM-1.
+  forçada custa 5,1 ms por quadro; a medida NAF-M (32.131) foi entregue (32.133).
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
 - **Memória de vídeo (`gpu-contract-inventory.md` 7.10.43):** o censo mostrou que quem cresce andando é `BadOverlap`
-  (0,5 → 3,7 GB). Pedido VM-1 com o codador: contador e política `collector_reach`.
+  (0,5 → 3,7 GB). VM-1 entregue: contador e política `collector_reach`.
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
 - Próxima ação: **desenho da camada 2 do SP** (por que o E do Combo não cai: `TryPostDraw`, 39,7% em `100521`;
   teto de 10,6 ms); ler o VM-1 e pedir a partida; pedir a NAF-M.
@@ -23,7 +23,6 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: VM-1 (`inbox/coder.md`); depois NAF-M.
 - Para revisor: diffs da SP-T-M e da VM-0 (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa
