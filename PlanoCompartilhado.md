@@ -93,3 +93,142 @@ Evidência verificada em [`20261122-094916_Main_custom_99a68c0.txt.gz`](docs/log
 3. **Complemento ao Item 4 — ordem entre serialização `F ↔ E` e trabalho de CPU na Base.**
    - No perfil sem stats da Base (`095547`), `GPUBack` executa **`22,64 ms/quadro`** — já abaixo dos `23,0 ms` do `Back` do Fritchii v6.2 `ONEF=0` (`41 FPS`, `24,4 ms`) na mesma cena (`draw-path-plan-record.md` §32.32).
    - Isso significa que, na Base, há **~10–12 ms/quadro de folga de paralelismo `F ↔ E`** antes mesmo de cortar `ConfigureSplitImpl` ou `KeplerCompute` (que continuam válidos depois, mas com retorno menor enquanto `E` ficar `21,8%` ocioso por `3.213 drains/s` de `Acquire`).
+
+---
+
+## Revisão geral e plano de ganhos grandes (sessão de revisão, 2026-11-22, sobre `000511a7`)
+
+Pedido do usuário: ganho grande, não 0,1 FPS. Esta seção não discute a espera de 0,9 ms da cópia de listas. Ela
+pergunta onde estão 5 ms ou mais e por que dois planos seguidos prometeram 40–60 FPS e entregaram 23 e 28.
+
+### 1. O que a semana entregou (sacada parada, sem stats salvo indicação)
+
+| Build | Base (+`pin` quando indicado) | Combo (`render_thread=on`) | Previsão feita antes |
+| --- | --- | --- | --- |
+| `970b780` (15/11) | 22 FPS, 45,7 ms | — | — |
+| `382d561` (19/11) | 23 FPS, 43,7 ms | 22 FPS, 45,1 ms | ConversaDefinitiva: 50–55 FPS com os Blocos 1–4 |
+| `46b9b80` (20/11) | 24,06 FPS, 41,6 ms (`pin`) | 25 FPS | Rodada 14: Lote 3 leva a Base a 35–40 FPS |
+| `824fb44` (21/11) | 23–24 FPS, 43,0 ms (`pin`) | 20 FPS, 49,0 ms | critical-path-study: Base 31–34 FPS após o Gargalo 1; Combo 42–48 após o 3; 55–60 no fim |
+| `99a68c0` (22/11) | **28 FPS, 36,1 ms** (`pin`+`keep`) | **26 FPS, 39,5 ms** | — |
+
+Saldo: +6 FPS na Base em 7 dias, quase todo no último dia. Entre `824fb44` e `99a68c0` entraram 23 commits de código
+(+5,5 mil linhas) e +12,7 mil linhas de docs.
+
+**Atribuição que faltava (medido, uma partida por braço).** As duas partidas Base+`pin` com stats têm a mesma cena
+(2.902 contra 2.882 draws/quadro) e `uniform_stream_reuse=off` nas duas (conferido nos `.info`). O `keep` não explica
+o ganho:
+
+| Partida | Quadro | E ocupado | E ocioso | µs/draw | Frente esperando o E |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `103726` (`824fb44`, stats `basic`, 63–83 s) | 44,3 ms | 33,4 ms | 10,9 ms | 11,50 | 15,3 ms |
+| `095412` (`99a68c0`, stats `medium` + texturas, 47–67 s) | **37,5 ms** | **29,2 ms** | **8,2 ms** | **10,14** | 16,1 ms |
+
+Na Base, **o quadro é a linha do tempo do E**: ocupado mais ocioso, 29,2 + 8,2 = 37,4 ms. O ganho de 6,8 ms veio de
+duas fontes. O trabalho do E por draw caiu 4,2 ms, por TC-M1, QC-1 e o que mais toca o draw na Base, sem atribuição
+individual. A ociosidade do E caiu 2,7 ms, porque a frente publica mais rápido depois de cada dreno: FM-1 e LW-2b. Os
+Blocos 1–2 só agem com `render_thread=on` e não explicam nada disso. A partida nova tinha mais instrumentação ligada,
+então o ganho não vem de stats.
+
+**O dado que já limitava as previsões (medido em 16/11, `6d70cdc`, `diag_skip`):**
+
+| Partida | Quadro | E ocupado | E ocioso | Draws/quadro |
+| --- | ---: | ---: | ---: | ---: |
+| padrão (`091353`) | 44,7 ms | 30,8 ms | 13,9 ms | 2.884 |
+| sem gravar draws (`091719`) | 29,1 ms | 15,4 ms | **13,7 ms** | 2.168 |
+| sem draws nem dispatches (`091532`) | **19,5 ms** | 11,4 ms | 8,1 ms | 1.929 |
+
+Duas leituras. (1) Com draws de custo zero, o quadro era 29,1 ms. Sem draws nem dispatches, 19,5 ms: **51 FPS era o
+teto deste pipeline em 16/11**, mesmo com preparo de draw de graça. (2) A ociosidade do E não muda quando o E fica
+leve (13,9 → 13,7 ms). Ela é ditada pela frente e pelos drenos, não pelo E. O `diag_skip` muda a carga: zera queries e
+corta 25–33% dos draws. Os números são tetos, não previsões.
+
+### 2. Por que o ConversaDefinitiva.md falhou
+
+1. **Meta emprestada, conta aditiva.** Os 55 FPS do Fritchii incluem Clang, render thread e remendos por título
+   embutidos (`findings.md`, já registrado). Viraram alvo. A distância foi fechada somando porcentagens de perfis de
+   builds diferentes. O teto de 16/11 acima, citado na própria conversa pelo Argon, dizia que cortar draw não chega lá.
+2. **Debate em vez de experimento.** Foram 15 rodadas e três "acordos fechados". A leitura virou a cada medida: GPU,
+   depois CPU, depois a trás. Nenhuma previsão saiu com o critério que a derrubaria antes da build.
+3. **Escolheu o pequeno e adiou o largo.** BC-U1, LW-2, G1, I2 e BC-S1 valiam 0,5–2,8 ms cada. As duas alavancas
+   largas que ela mesma nomeou ficaram para depois: o compilador (Bloco 4; o PGO está pronto em `tools/windows/` e
+   nunca foi compilado) e a forma do pipeline.
+   **Resultado:** BC-U1 regrediu +1,90 ms. A Base foi de 24,06 (`46b9b80`) a 23–24 FPS (`824fb44`): ganho zero.
+
+### 3. Por que o critical-path-study.md falhou
+
+1. **Tese errada para a Base.** O estudo diz que "cortar trabalho de uma thread não reduz o quadro". Na Base o E fica
+   75–78% ocupado e o quadro é a linha do tempo dele. O corte de 1,36 µs/draw moveu o quadro na hora (seção 1).
+2. **A "equação exata" é uma identidade.** Ela descreve a linha do tempo do E, não o caminho crítico. O estudo apagou
+   esperas da soma como se sumissem sem que o outro lado ficasse mais rápido. O teto de 16/11 já mostrava que a
+   ociosidade do E não depende do E.
+3. **Metade da obra num modo fora do padrão.** Os Blocos 1–2 atacaram só o Combo (`render_thread`, padrão `off`). O
+   Park caiu de 6,43 para 1,9 ms, mas o Combo continua 2,4 ms atrás da Base. Previsto: 42–48 FPS. Medido: 26.
+4. **Violou a própria regra do `plan.md`.** A regra diz que corte abaixo de 3 ms/quadro não se inicia. Os quatro
+   blocos eram feixes de itens de 0,5–3,5 ms, cada um com desenho de contrato, revisões e micro-deltas: as seções
+   32.60–32.114, cerca de 55 em ~20 horas.
+5. **Quatro blocos numa build só.** Deu +5 FPS sem atribuição. O Gargalo 1, único previsto para a Base (−6 a −9 ms),
+   perdeu o C3-E4 no desenho porque ele já existia. O LW-2b está sob suspeita no `094916`. Os 28 FPS vieram de outros
+   itens.
+
+O plano da manhã, no topo deste arquivo, tem método melhor e alvo pequeno. Na Base, a espera da cópia de listas sob o
+lock é 0,8–0,9 ms/quadro, e as listas inteiras ficam em ~3 ms (auditoria do planejador acima).
+
+### 4. Onde estão os ganhos grandes (Base, hoje)
+
+| Alavanca | Teto | Evidência | Custo |
+| --- | --- | --- | --- |
+| **A. Compilador:** PGO MSVC, depois `clang-cl` | não medido; age em todo o código nativo, todas as threads e todos os jogos | PGO pronto (`tools/windows/README.md`, "PGO build"), nunca compilado; `clang-cl` documentado (`docs/Build.md`, opção D); Fritchii usa Clang 22 | uma sessão no Windows, sem desenho |
+| **B. Frente adiante do E:** acabar com a ociosidade do E nos drenos (3.213/s) | **≤ 8,2 ms/quadro** (E ocioso, `095412`) | a ociosidade não cai com o E mais leve (16/11): quem manda é a frente | contrato: acquire respondido sem dreno sob política, com `verify`; depois a lista escrita pela GPU sem a ida e volta pela CPU |
+| **C. E fino:** o E só decodifica e fotografa o estado; preparo e gravação vão para workers | **~13 ms/quadro** (`ProcessDraw` 13,39 ms no perfil sem stats, `SimpleStorageSpec` 7,80; planejador, 32.115, não reconferido) | o corte por draw moveu o quadro 1:1 | contrato grande; o `render_thread` atual é o caso de um worker com metade do trabalho e 10,75 ms de imposto |
+| **D. Piso do E fora de draws e dispatches** | ~11 ms em 16/11 | `091532` | anel e métodos (os `RING_PAIRS`, `MACRO_SINK` e `COMPUTE_SINK` que o Fritchii liga por padrão) |
+
+Contas. Média de 30 FPS (33,3 ms) pede ~3 ms: A sozinho pode bastar. Os 60 FPS (16,7 ms) pedem ~19 ms: só B mais C
+juntos, com D medido. Isso muda a forma do pipeline: a frente corre sem drenar, o E fica fino e o preparo roda em
+paralelo, que são os princípios do `architecture-plan.md` (snapshots imutáveis, jobs). Nenhuma soma de cortes de
+1–3 ms chega lá.
+
+### 5. Plano
+
+0. **Mapa de tetos, sem código, uma sessão no Windows.** Build `99a68c0`, Base+`pin`, sem stats, ≥1.000 quadros por
+   partida, sacada e **andando** no percurso de 17/11. A meta é o trecho jogado, e o `perf-ledger.md` já lista "medir
+   o Ocarina parado" como erro. Partidas: padrão (A, B, B, A para ter o ruído A/A), `diag_skip=draws`,
+   `diag_skip=draws-dispatches` e `gpu_written_lists=off` (só teto: imagem errada). Depois, as mesmas com stats só
+   para a repartição. Sai daqui o tamanho real de B, C e D hoje.
+1. **Compilador, na mesma sessão.** PGO MSVC nos três passos de `tools/windows/`, sobre `99a68c0`, contra o mesmo
+   commit sem PGO. Depois um build `clang-cl` Release; o que não compilar vai ao codador como trabalho mecânico. Entra
+   como padrão se ganhar ≥5% na Base e no FE.
+2. **Um item estrutural, escolhido pelo Passo 0.** B se a ociosidade e os drenos dominarem; C se o teto de draws
+   passar de 8 ms. Um desenho, uma rodada de revisão, previsão em faixa e critério de derrubada escritos antes do
+   código. Restrições que já custaram caro e continuam valendo: nada de espera bloqueante de `AcquireEqual` no anel
+   global do E (`Lote1-B1` travou o boot); acquire por canal no `Puller`.
+3. **O `094916` roda em paralelo.** Ele barra só o que mexe em listas (a parte de B). Não barra os Passos 0, 1 e C.
+
+**Regras desta frente, que são o conserto do processo:**
+- Item sem teto medido de ≥5 ms/quadro na Base não começa. É a regra do `plan.md`, endurecida, porque a de 3 ms foi
+  ignorada.
+- Antes da build: faixa prevista e o que a derruba. Depois: a linha "previsto X, medido Y" no doc do item.
+- Uma variável por par. FPS da Base sem stats; stats só para repartição. Andando entra em toda rodada.
+- Micro-delta de revisão só para defeito real. O que for menor que 5 ms não ganha rodada.
+
+### 6. Por que eu também vou falhar
+
+1. **Mesmos olhos.** Não rodo o jogo. Minha atribuição é uma partida por braço, com níveis de stats diferentes, e um
+   perfil que não reconferi.
+2. **B e C são exatamente o tipo de item que vira 30 seções de revisão.** Se o processo não mudar, chegam em uma
+   semana, picados. E o imposto da divisão pode comer o ganho de novo: o `render_thread` rende +14 FPS no Fritchii e
+   −2 aqui.
+3. **O teto do `diag_skip` superestima**, porque muda queries e corta draws.
+4. **O compilador pode render pouco.** O núcleo da CPU do jogo é JIT, e Clang contra MSVC não tem ganho garantido.
+5. **Os 60 FPS podem não caber nesta forma de HLE.** Lista escrita pela GPU mais acquire obrigam a ida e volta
+   frente, E, GPU. Se o Passo 0 der ≥17 ms com draws e dispatches pulados, digo que 60 está fora de alcance sem mudar a
+   forma, em vez de prometer.
+
+**Critério de retirada:** se os Passos 0 e 1 não mostrarem juntos ≥5 ms de espaço ou ganho na Base, este plano caiu,
+e a retirada vai para cá. Se aceito, a atribuição da seção 1 ganha linha em `docs/findings.md` e a ordem desce para o
+`plan.md`.
+
+| Para quem | Pergunta | Devolver |
+| --- | --- | --- |
+| Usuário (Windows) | Passos 0 e 1 | CSV, log e print por partida, com a política no overlay |
+| Planejador | A atribuição da seção 1 e o teto de 16/11 derrubam a ordem atual (Etapas 3–4 do 32.115)? | nova ordem no `plan.md`, ou a contra-evidência |
+| Revisor | B e C cabem nas regras (relaxado sob política, `verify`, exato selecionável) sem virar micro-delta? | um parecer por alavanca, antes do desenho |
