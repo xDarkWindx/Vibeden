@@ -56,3 +56,39 @@ TEST_CASE("VM-0: the census sums images and bytes in the cell of class and age",
     REQUIRE(census.images[1][0] == 0);
     REQUIRE(census.bytes[1][2] == 0);
 }
+
+TEST_CASE("VM-0-D3: the first window has no sample, then the one asked for is new", "[video-memory-census]") {
+    // Nothing was ever published; the first report expects the sample of the request the drain made (1).
+    REQUIRE(Judge(0, 0, 1) == SampleState::Absent);
+    // A frame took request 1: the second report finds it new.
+    REQUIRE(Judge(1, 1, 1) == SampleState::New);
+    // The second report asked for 2 and a frame took it: new again.
+    REQUIRE(Judge(2, 2, 2) == SampleState::New);
+}
+
+TEST_CASE("VM-0-D3: with no frame since the request the old sample is called reused, never new", "[video-memory-census]") {
+    // Low FPS or a stalled cache thread: request 3 was made, the last sample published is 2.
+    REQUIRE(Judge(2, 2, 3) == SampleState::Reused);
+    REQUIRE(Judge(1, 1, 5) == SampleState::Reused);
+    // A sample being written is not read: the begin number is ahead of the end number.
+    REQUIRE(Judge(3, 2, 3) == SampleState::InProgress);
+    REQUIRE(Judge(1, 0, 1) == SampleState::InProgress);
+}
+
+TEST_CASE("VM-0-D3: the change of a total is signed and does not wrap", "[video-memory-census]") {
+    REQUIRE(Change(100, 160) == 60);
+    REQUIRE(Change(160, 100) == -60);
+    REQUIRE(Change(7, 7) == 0);
+}
+
+TEST_CASE("VM-0-D3: a stable census under a growing collector total explains nothing", "[video-memory-census]") {
+    // The estimate of the images is stable while the driver's heaps grow (7.10.40): 0% of 5300 MiB.
+    REQUIRE(ExplainedPercent(Change(4000, 4000), Change(5400, 10700)) == 0);
+    // A census that grows by half of what the collector grows explains 50%.
+    REQUIRE(ExplainedPercent(2650, 5300) == 50);
+    // The census may shrink while the collector grows.
+    REQUIRE(ExplainedPercent(-100, 500) == -20);
+    // The collector total did not grow: nothing to explain.
+    REQUIRE(ExplainedPercent(10, 0) == -1);
+    REQUIRE(ExplainedPercent(10, -5) == -1);
+}

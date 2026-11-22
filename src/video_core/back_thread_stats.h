@@ -656,6 +656,13 @@ struct Shared {
     std::array<std::atomic<u64>, 12> video_memory_images{}, video_memory_bytes{};
     std::array<std::atomic<u64>, 4> video_memory_created_bytes{}, video_memory_deleted_bytes{};
     std::atomic<u64> video_memory_census_ticks{}, video_memory_census_passes{};
+    /// VM-0-D3 (7.10.40): the sample is taken on request. `requested` counts the report's requests; the cache's thread
+    /// writes `sample_begin` = the request before the cells and `sample_end` = it after them (VideoMemoryCensus::Judge),
+    /// with the Stamp of the pass, the scaled copies apart from the cells, and the total the collector used in that frame
+    /// and whether it came from the driver's heaps (true) or from the estimate (false).
+    std::atomic<u64> video_memory_requested{}, video_memory_sample_begin{}, video_memory_sample_end{};
+    std::atomic<u64> video_memory_sample_stamp{}, video_memory_scaled_bytes{}, video_memory_collector_total{};
+    std::atomic<bool> video_memory_collector_from_driver{};
     /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
     /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
     std::atomic<u64> image_memory_budget{};

@@ -392,21 +392,20 @@ u64 TextureCache<P>::AccountedImageSize(const ImageBase& image) const noexcept {
 
 template <class P>
 void TextureCache<P>::MaybeRunVideoMemoryCensus() {
-    // VM-0 (docs/gpu-contract-inventory.md 7.10.38), statistics only, under the cache lock that the caller of TickFrame
-    // holds: one pass over the image slots per report interval (the clock is read every 64 frames, not every frame).
-    // Its own cost is stored with the result, to be read beside it: the pass stops mattering above 0.2 ms.
-    if ((++video_memory_census_check & 63) != 0) {
+    // VM-0 (docs/gpu-contract-inventory.md 7.10.38, 7.10.40), statistics only, under the cache lock that the caller of
+    // TickFrame holds: one pass over the image slots per request of the report, in the first frame after it (a frame
+    // costs one atomic load here). Its own cost is stored with the result: the pass stops mattering above 0.2 ms. The
+    // begin number is written before the cells and the end number after them, so the report can tell a sample being
+    // written (VideoMemoryCensus::Judge).
+    const u64 request = BackStats::shared.video_memory_requested.load(std::memory_order_acquire);
+    if (request == BackStats::shared.video_memory_sample_begin.load(std::memory_order_relaxed)) {
         return;
     }
-    const auto now = std::chrono::steady_clock::now();
-    if (video_memory_census_taken && now - video_memory_census_time < std::chrono::seconds{4}) {
-        return;
-    }
-    video_memory_census_taken = true;
-    video_memory_census_time = now;
     namespace VM = VideoMemoryCensus;
+    BackStats::shared.video_memory_sample_begin.store(request, std::memory_order_release);
     const u64 start = BackStats::Stamp();
     VM::Census census;
+    u64 scaled_bytes = 0;
     const size_t capacity = slot_images.capacity();
     for (size_t slot = 0; slot < capacity; ++slot) {
         const ImageId image_id{static_cast<u32>(slot)};
@@ -416,6 +415,8 @@ void TextureCache<P>::MaybeRunVideoMemoryCensus() {
         const Image& image = slot_images[image_id];
         census.Add(ClassOfImage(image), VM::AgeOf(frame_tick, lru_cache.Tick(image.lru_index)),
                    AccountedImageSize(image));
+        // The scaled copy is not in the base the collector adds at registration: apart, so that the two are told.
+        scaled_bytes += image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
     }
     for (size_t cls = 0; cls < VM::ClassCount; ++cls) {
         for (size_t age = 0; age < VM::AgeCount; ++age) {
@@ -425,8 +426,15 @@ void TextureCache<P>::MaybeRunVideoMemoryCensus() {
                                                                                  std::memory_order_relaxed);
         }
     }
+    BackStats::shared.video_memory_scaled_bytes.store(scaled_bytes, std::memory_order_relaxed);
+    // What the collector decides on in this frame (set at the top of TickFrame) and where it came from.
+    BackStats::shared.video_memory_collector_total.store(total_used_memory, std::memory_order_relaxed);
+    BackStats::shared.video_memory_collector_from_driver.store(runtime.CanReportMemoryUsage(),
+                                                               std::memory_order_relaxed);
+    BackStats::shared.video_memory_sample_stamp.store(start, std::memory_order_relaxed);
     BackStats::shared.video_memory_census_ticks.store(BackStats::Stamp() - start, std::memory_order_relaxed);
     BackStats::shared.video_memory_census_passes.fetch_add(1, std::memory_order_relaxed);
+    BackStats::shared.video_memory_sample_end.store(request, std::memory_order_release);
 }
 
 template <class P>

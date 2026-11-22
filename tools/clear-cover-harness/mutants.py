@@ -324,6 +324,13 @@ CENSUS_MUTATIONS = {
     "vmc-middle-strict": ("idle <= MiddleFrames ? Age::Middle", "idle < MiddleFrames ? Age::Middle"),
     "vmc-age-wraps": ("frame_tick > last_use ? frame_tick - last_use : 0", "frame_tick - last_use"),
     "vmc-bytes-not-summed": ("        bytes[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)] += size_bytes;", "        bytes[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)] = size_bytes;"),
+    "vmc-reused-printed-as-new": ("    return end == expected ? SampleState::New : SampleState::Reused;", "    return SampleState::New;"),
+    "vmc-absent-as-reused": ("    if (end == 0) {\n        return SampleState::Absent;\n    }", "    if (end == 0) {\n        return SampleState::Reused;\n    }"),
+    "vmc-in-progress-ignored": ("    if (begin != end) {\n        return SampleState::InProgress;\n    }\n", ""),
+    "vmc-expected-off-by-one": ("end == expected ?", "end + 1 == expected ?"),
+    "vmc-change-wraps": ("    return after >= before ? static_cast<std::int64_t>(after - before) : -static_cast<std::int64_t>(before - after);", "    return after >= before ? static_cast<std::int64_t>(after - before) : 0;"),
+    "vmc-explained-no-guard": ("    return collector_change > 0 ? census_change * 100 / collector_change : -1;", "    return collector_change != 0 ? census_change * 100 / collector_change : -1;"),
+    "vmc-explained-percent-lost": ("census_change * 100 / collector_change", "census_change / collector_change"),
     "vmc-images-in-wrong-age": ("        ++images[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)];", "        ++images[static_cast<std::size_t>(cls)][0];"),
 }
 
