@@ -4,8 +4,10 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 // VM-0 (docs/gpu-contract-inventory.md 7.10.38): what the images the texture cache keeps alive are, by class and by age
 // since their last use, to tell which part of a memory that only grows the collector may not take. Diagnostic only
@@ -44,24 +46,24 @@ inline constexpr std::uint64_t MiddleFrames = 600;
     return idle <= RecentFrames ? Age::Recent : idle <= MiddleFrames ? Age::Middle : Age::Old;
 }
 
-/// VM-0-D3 (7.10.40): a sample is taken on request. The report asks (request number n, counted from 1); the cache's thread
-/// takes it in its next frame and publishes it under that number, with the begin number written before the cells and the
-/// end number after them. What the report finds, given the request it made in the previous report (`expected`):
+/// VM-0-D3 and D4 (7.10.40, 7.10.42): a sample is taken on request. The report asks (request number n, counted from 1);
+/// the cache's thread takes it in its next frame and publishes it whole, under that number (SampleBox). What the report
+/// finds, given the request it made in the previous report (`expected`) and whether it could read a coherent sample:
 enum class SampleState : std::uint8_t {
     Absent,     ///< No sample was ever published (the first window, or no frame since the first request).
     New,        ///< The sample answers the request of the previous report.
     Reused,     ///< An older sample: no frame took the request since (low FPS, or a stalled cache thread).
-    InProgress, ///< The cache's thread is writing one: the cells may mix two samples and are not read.
+    InProgress, ///< The sample kept changing while it was read: nothing of it is printed.
 };
 
-[[nodiscard]] constexpr SampleState Judge(std::uint64_t begin, std::uint64_t end, std::uint64_t expected) {
-    if (begin != end) {
+[[nodiscard]] constexpr SampleState Judge(bool coherent, std::uint64_t request, std::uint64_t expected) {
+    if (!coherent) {
         return SampleState::InProgress;
     }
-    if (end == 0) {
+    if (request == 0) {
         return SampleState::Absent;
     }
-    return end == expected ? SampleState::New : SampleState::Reused;
+    return request == expected ? SampleState::New : SampleState::Reused;
 }
 
 /// A signed change between two samples of one quantity (the totals are unsigned and may shrink).
@@ -70,10 +72,114 @@ enum class SampleState : std::uint8_t {
 }
 
 /// How much of the collector's change the census change explains, in percent (the reading rule of 7.10.40: under 50 and
-/// the class hypothesis is inconclusive). Nothing to explain when the collector total did not grow: -1.
-[[nodiscard]] constexpr std::int64_t ExplainedPercent(std::int64_t census_change, std::int64_t collector_change) {
-    return collector_change > 0 ? census_change * 100 / collector_change : -1;
+/// the class hypothesis is inconclusive). There is something to explain only when the collector total grew; the
+/// percentage is then negative when the census shrank (the growth is all outside it). No growth: nothing.
+[[nodiscard]] constexpr std::optional<std::int64_t> ExplainedPercent(std::int64_t census_change,
+                                                                     std::int64_t collector_change) {
+    if (collector_change <= 0) {
+        return std::nullopt;
+    }
+    return census_change * 100 / collector_change;
 }
+
+/// Ticks from the stamp of a sample to the report's, 0 for a sample published after the report took its stamp.
+[[nodiscard]] constexpr std::uint64_t AgeTicks(std::uint64_t report_stamp, std::uint64_t sample_stamp) {
+    return report_stamp > sample_stamp ? report_stamp - sample_stamp : 0;
+}
+
+/// Everything a sample says, taken in one frame of the cache: the cells (classes by age), the scaled copies apart, the
+/// total the collector decides on in that frame (after the superseded target sweep, before its pass) and where it came
+/// from, the Stamp of the pass, its length and the number of passes so far.
+struct Sample {
+    std::uint64_t request{};
+    std::uint64_t stamp{};
+    std::uint64_t pass_ticks{};
+    std::uint64_t passes{};
+    std::uint64_t scaled_bytes{};
+    std::uint64_t collector_total{};
+    bool collector_from_driver{};
+    std::array<std::uint64_t, ClassCount * AgeCount> images{};
+    std::array<std::uint64_t, ClassCount * AgeCount> bytes{};
+};
+
+/// One writer at a time (the cache's thread, under the cache lock) and a reader on another thread, with atomics only:
+/// the version is odd while a sample is written, and a reader that saw it change copies again, so a sample that is read
+/// has all its fields from one generation.
+class SampleBox {
+public:
+    void Publish(const Sample& sample) {
+        BeginPublish();
+        EndPublish(sample);
+    }
+
+    /// The two halves of Publish, apart so that a test can read between them: the version is odd from Begin to End.
+    void BeginPublish() {
+        version_.store(version_.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+
+    void EndPublish(const Sample& sample) {
+        request_.store(sample.request, std::memory_order_relaxed);
+        stamp_.store(sample.stamp, std::memory_order_relaxed);
+        pass_ticks_.store(sample.pass_ticks, std::memory_order_relaxed);
+        passes_.store(sample.passes, std::memory_order_relaxed);
+        scaled_bytes_.store(sample.scaled_bytes, std::memory_order_relaxed);
+        collector_total_.store(sample.collector_total, std::memory_order_relaxed);
+        collector_from_driver_.store(sample.collector_from_driver, std::memory_order_relaxed);
+        for (std::size_t cell = 0; cell < images_.size(); ++cell) {
+            images_[cell].store(sample.images[cell], std::memory_order_relaxed);
+            bytes_[cell].store(sample.bytes[cell], std::memory_order_relaxed);
+        }
+        version_.store(version_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
+    }
+
+    /// Copies the sample; false when it kept changing for `tries` copies. `between` runs after each copy and before the
+    /// check (empty in the report; the tests change the sample there).
+    template <typename Between>
+    [[nodiscard]] bool Read(Sample& out, Between&& between, int tries = 4) const {
+        for (int attempt = 0; attempt < tries; ++attempt) {
+            const std::uint64_t before = version_.load(std::memory_order_acquire);
+            if ((before & 1) != 0) {
+                continue;
+            }
+            Sample copy;
+            copy.request = request_.load(std::memory_order_relaxed);
+            copy.stamp = stamp_.load(std::memory_order_relaxed);
+            copy.pass_ticks = pass_ticks_.load(std::memory_order_relaxed);
+            copy.passes = passes_.load(std::memory_order_relaxed);
+            copy.scaled_bytes = scaled_bytes_.load(std::memory_order_relaxed);
+            copy.collector_total = collector_total_.load(std::memory_order_relaxed);
+            copy.collector_from_driver = collector_from_driver_.load(std::memory_order_relaxed);
+            for (std::size_t cell = 0; cell < images_.size(); ++cell) {
+                copy.images[cell] = images_[cell].load(std::memory_order_relaxed);
+                copy.bytes[cell] = bytes_[cell].load(std::memory_order_relaxed);
+            }
+            between();
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (version_.load(std::memory_order_relaxed) == before) {
+                out = copy;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool Read(Sample& out) const {
+        return Read(out, [] {});
+    }
+
+    /// A new session: nothing published (no producer or reader runs).
+    void Reset() {
+        Publish(Sample{});
+        version_.store(0, std::memory_order_relaxed);
+    }
+
+private:
+    std::atomic<std::uint64_t> version_{0};
+    std::atomic<std::uint64_t> request_{0}, stamp_{0}, pass_ticks_{0}, passes_{0}, scaled_bytes_{0}, collector_total_{0};
+    std::atomic<bool> collector_from_driver_{false};
+    std::array<std::atomic<std::uint64_t>, ClassCount * AgeCount> images_{}, bytes_{};
+};
 
 struct Census {
     std::array<std::array<std::uint64_t, AgeCount>, ClassCount> images{};

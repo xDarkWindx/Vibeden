@@ -599,6 +599,9 @@ private:
     /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
     /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).
     u32 superseded_cursor = 0;
+    /// VM-0: the last request of the report that a census pass answered, and the passes made.
+    u64 video_memory_census_taken = 0;
+    u64 video_memory_census_passes = 0;
     u64 superseded_alive_pass = 0;
     u64 superseded_alive_pass_bytes = 0;
     /// The first sweep refused because the record of discarded ranges was full has logged.

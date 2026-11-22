@@ -395,14 +395,15 @@ void TextureCache<P>::MaybeRunVideoMemoryCensus() {
     // VM-0 (docs/gpu-contract-inventory.md 7.10.38, 7.10.40), statistics only, under the cache lock that the caller of
     // TickFrame holds: one pass over the image slots per request of the report, in the first frame after it (a frame
     // costs one atomic load here). Its own cost is stored with the result: the pass stops mattering above 0.2 ms. The
-    // begin number is written before the cells and the end number after them, so the report can tell a sample being
-    // written (VideoMemoryCensus::Judge).
+    // sample is published whole (VideoMemoryCensus::SampleBox), so the report never reads cells of two passes. Called
+    // after the superseded target sweep and before the collector's pass: the images it counts and the total it stores
+    // are what the collector is about to decide on.
     const u64 request = BackStats::shared.video_memory_requested.load(std::memory_order_acquire);
-    if (request == BackStats::shared.video_memory_sample_begin.load(std::memory_order_relaxed)) {
+    if (request == video_memory_census_taken) {
         return;
     }
+    video_memory_census_taken = request;
     namespace VM = VideoMemoryCensus;
-    BackStats::shared.video_memory_sample_begin.store(request, std::memory_order_release);
     const u64 start = BackStats::Stamp();
     VM::Census census;
     u64 scaled_bytes = 0;
@@ -418,23 +419,22 @@ void TextureCache<P>::MaybeRunVideoMemoryCensus() {
         // The scaled copy is not in the base the collector adds at registration: apart, so that the two are told.
         scaled_bytes += image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
     }
+    VM::Sample sample;
     for (size_t cls = 0; cls < VM::ClassCount; ++cls) {
         for (size_t age = 0; age < VM::AgeCount; ++age) {
-            BackStats::shared.video_memory_images[cls * VM::AgeCount + age].store(census.images[cls][age],
-                                                                                  std::memory_order_relaxed);
-            BackStats::shared.video_memory_bytes[cls * VM::AgeCount + age].store(census.bytes[cls][age],
-                                                                                 std::memory_order_relaxed);
+            sample.images[cls * VM::AgeCount + age] = census.images[cls][age];
+            sample.bytes[cls * VM::AgeCount + age] = census.bytes[cls][age];
         }
     }
-    BackStats::shared.video_memory_scaled_bytes.store(scaled_bytes, std::memory_order_relaxed);
-    // What the collector decides on in this frame (set at the top of TickFrame) and where it came from.
-    BackStats::shared.video_memory_collector_total.store(total_used_memory, std::memory_order_relaxed);
-    BackStats::shared.video_memory_collector_from_driver.store(runtime.CanReportMemoryUsage(),
-                                                               std::memory_order_relaxed);
-    BackStats::shared.video_memory_sample_stamp.store(start, std::memory_order_relaxed);
-    BackStats::shared.video_memory_census_ticks.store(BackStats::Stamp() - start, std::memory_order_relaxed);
-    BackStats::shared.video_memory_census_passes.fetch_add(1, std::memory_order_relaxed);
-    BackStats::shared.video_memory_sample_end.store(request, std::memory_order_release);
+    sample.request = request;
+    sample.stamp = start;
+    sample.scaled_bytes = scaled_bytes;
+    // What the collector decides on in this frame (after the sweep, before its pass) and where it came from.
+    sample.collector_total = total_used_memory;
+    sample.collector_from_driver = runtime.CanReportMemoryUsage();
+    sample.passes = ++video_memory_census_passes;
+    sample.pass_ticks = BackStats::Stamp() - start;
+    BackStats::shared.video_memory_sample.Publish(sample);
 }
 
 template <class P>
@@ -453,9 +453,6 @@ void TextureCache<P>::TickFrame() {
     if (runtime.CanReportMemoryUsage()) {
         total_used_memory = sentenced_image_bytes.Exclude(runtime.GetDeviceMemoryUsage());
     }
-    if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
-        MaybeRunVideoMemoryCensus();
-    }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 7): the memory the collector decides on, as it sees it this frame.
         BackStats::shared.image_memory_used.store(total_used_memory, std::memory_order_relaxed);
@@ -465,6 +462,10 @@ void TextureCache<P>::TickFrame() {
     // Before the collector: what the sweep deletes needs no download, and the collector then decides on less.
     if (Core::Policy::Session().superseded_targets_sweep) {
         SweepSupersededTargets();
+    }
+    if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
+        // VM-0 (7.10.42): after the sweep, before the collector's pass, so that the sample is what the collector decides on.
+        MaybeRunVideoMemoryCensus();
     }
     if (total_used_memory > minimum_memory) {
         RunGarbageCollector();

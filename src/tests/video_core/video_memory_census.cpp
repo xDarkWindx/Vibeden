@@ -59,20 +59,19 @@ TEST_CASE("VM-0: the census sums images and bytes in the cell of class and age",
 
 TEST_CASE("VM-0-D3: the first window has no sample, then the one asked for is new", "[video-memory-census]") {
     // Nothing was ever published; the first report expects the sample of the request the drain made (1).
-    REQUIRE(Judge(0, 0, 1) == SampleState::Absent);
+    REQUIRE(Judge(true, 0, 1) == SampleState::Absent);
     // A frame took request 1: the second report finds it new.
-    REQUIRE(Judge(1, 1, 1) == SampleState::New);
-    // The second report asked for 2 and a frame took it: new again.
-    REQUIRE(Judge(2, 2, 2) == SampleState::New);
+    REQUIRE(Judge(true, 1, 1) == SampleState::New);
+    REQUIRE(Judge(true, 2, 2) == SampleState::New);
 }
 
 TEST_CASE("VM-0-D3: with no frame since the request the old sample is called reused, never new", "[video-memory-census]") {
     // Low FPS or a stalled cache thread: request 3 was made, the last sample published is 2.
-    REQUIRE(Judge(2, 2, 3) == SampleState::Reused);
-    REQUIRE(Judge(1, 1, 5) == SampleState::Reused);
-    // A sample being written is not read: the begin number is ahead of the end number.
-    REQUIRE(Judge(3, 2, 3) == SampleState::InProgress);
-    REQUIRE(Judge(1, 0, 1) == SampleState::InProgress);
+    REQUIRE(Judge(true, 2, 3) == SampleState::Reused);
+    REQUIRE(Judge(true, 1, 5) == SampleState::Reused);
+    // A sample that could not be read coherently is not read at all, whatever its number.
+    REQUIRE(Judge(false, 3, 3) == SampleState::InProgress);
+    REQUIRE(Judge(false, 0, 1) == SampleState::InProgress);
 }
 
 TEST_CASE("VM-0-D3: the change of a total is signed and does not wrap", "[video-memory-census]") {
@@ -84,11 +83,122 @@ TEST_CASE("VM-0-D3: the change of a total is signed and does not wrap", "[video-
 TEST_CASE("VM-0-D3: a stable census under a growing collector total explains nothing", "[video-memory-census]") {
     // The estimate of the images is stable while the driver's heaps grow (7.10.40): 0% of 5300 MiB.
     REQUIRE(ExplainedPercent(Change(4000, 4000), Change(5400, 10700)) == 0);
-    // A census that grows by half of what the collector grows explains 50%.
     REQUIRE(ExplainedPercent(2650, 5300) == 50);
-    // The census may shrink while the collector grows.
-    REQUIRE(ExplainedPercent(-100, 500) == -20);
-    // The collector total did not grow: nothing to explain.
-    REQUIRE(ExplainedPercent(10, 0) == -1);
-    REQUIRE(ExplainedPercent(10, -5) == -1);
+}
+
+TEST_CASE("VM-0-D4: a falling census under a growing total is a negative share, not 'nothing to explain'",
+          "[video-memory-census]") {
+    // Heap +50 MiB, census -10 MiB: there is growth to explain and the census explains -20% of it (7.10.41 B1).
+    const auto explained = ExplainedPercent(Change(110, 100), Change(1000, 1050));
+    REQUIRE(explained.has_value());
+    REQUIRE(*explained == -20);
+}
+
+TEST_CASE("VM-0-D4: whether there is growth to explain follows the total, not the census", "[video-memory-census]") {
+    REQUIRE_FALSE(ExplainedPercent(10, 0).has_value());
+    REQUIRE_FALSE(ExplainedPercent(10, -5).has_value());
+    REQUIRE_FALSE(ExplainedPercent(-10, -5).has_value());
+    REQUIRE(ExplainedPercent(-10, 1).has_value());
+}
+
+namespace {
+Sample MakeSample(std::uint64_t generation) {
+    // Every field carries the generation, so a mix of two generations shows in the copy.
+    Sample sample;
+    sample.request = generation;
+    sample.stamp = generation * 10;
+    sample.pass_ticks = generation * 11;
+    sample.passes = generation * 12;
+    sample.scaled_bytes = generation * 13;
+    sample.collector_total = generation * 14;
+    sample.collector_from_driver = (generation & 1) != 0;
+    for (std::size_t cell = 0; cell < sample.images.size(); ++cell) {
+        sample.images[cell] = generation * 100 + cell;
+        sample.bytes[cell] = generation * 1000 + cell;
+    }
+    return sample;
+}
+
+bool SameGeneration(const Sample& sample, std::uint64_t generation) {
+    const Sample expected = MakeSample(generation);
+    return sample.request == expected.request && sample.stamp == expected.stamp &&
+           sample.pass_ticks == expected.pass_ticks && sample.passes == expected.passes &&
+           sample.scaled_bytes == expected.scaled_bytes && sample.collector_total == expected.collector_total &&
+           sample.collector_from_driver == expected.collector_from_driver && sample.images == expected.images &&
+           sample.bytes == expected.bytes;
+}
+} // namespace
+
+TEST_CASE("VM-0-D4: a sample that is read has every field of one generation", "[video-memory-census]") {
+    SampleBox box;
+    Sample out;
+    box.Publish(MakeSample(1));
+    REQUIRE(box.Read(out));
+    REQUIRE(SameGeneration(out, 1));
+    box.Publish(MakeSample(2));
+    REQUIRE(box.Read(out));
+    REQUIRE(SameGeneration(out, 2));
+}
+
+TEST_CASE("VM-0-D4: a generation change during the copy makes the reader copy again", "[video-memory-census]") {
+    SampleBox box;
+    box.Publish(MakeSample(1));
+    Sample out;
+    int copies = 0;
+    // The frame publishes generation 2 right after the reader's first copy: that copy is thrown away.
+    REQUIRE(box.Read(out, [&] {
+        if (++copies == 1) {
+            box.Publish(MakeSample(2));
+        }
+    }));
+    REQUIRE(copies == 2);
+    REQUIRE(SameGeneration(out, 2));
+}
+
+TEST_CASE("VM-0-D4: a sample that keeps changing is not read", "[video-memory-census]") {
+    SampleBox box;
+    box.Publish(MakeSample(1));
+    Sample out = MakeSample(99);
+    std::uint64_t generation = 1;
+    REQUIRE_FALSE(box.Read(out, [&] { box.Publish(MakeSample(++generation)); }, 3));
+    // A failed read leaves the caller's copy alone: nothing of a torn sample is handed over.
+    REQUIRE(SameGeneration(out, 99));
+}
+
+TEST_CASE("VM-0-D4: a sample completed between the request and the report's read is read whole", "[video-memory-census]") {
+    SampleBox box;
+    // The report asked for request 2 while sample 1 was the last; the frame publishes 2 before the report reads.
+    box.Publish(MakeSample(1));
+    box.Publish(MakeSample(2));
+    Sample out;
+    REQUIRE(box.Read(out));
+    REQUIRE(Judge(true, out.request, 2) == SampleState::New);
+    REQUIRE(SameGeneration(out, 2));
+}
+
+TEST_CASE("VM-0-D4: a reset box reads as absent", "[video-memory-census]") {
+    SampleBox box;
+    box.Publish(MakeSample(5));
+    box.Reset();
+    Sample out;
+    REQUIRE(box.Read(out));
+    REQUIRE(Judge(true, out.request, 1) == SampleState::Absent);
+}
+
+TEST_CASE("VM-0-D4: a sample stamped after the report's clock has age zero, not a wrapped one", "[video-memory-census]") {
+    REQUIRE(AgeTicks(1000, 400) == 600);
+    REQUIRE(AgeTicks(1000, 1000) == 0);
+    REQUIRE(AgeTicks(1000, 1500) == 0);
+}
+
+TEST_CASE("VM-0-D4: a sample being written is not read, and is read once written", "[video-memory-census]") {
+    SampleBox box;
+    box.Publish(MakeSample(1));
+    box.BeginPublish();
+    Sample out = MakeSample(99);
+    REQUIRE_FALSE(box.Read(out));
+    REQUIRE(SameGeneration(out, 99));
+    box.EndPublish(MakeSample(2));
+    REQUIRE(box.Read(out));
+    REQUIRE(SameGeneration(out, 2));
 }

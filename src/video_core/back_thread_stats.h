@@ -38,6 +38,7 @@
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/forced_wait_slice.h"
+#include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
 #include "video_core/guest_callback_stats.h"
@@ -660,16 +661,12 @@ struct Shared {
     /// VM-0 (7.10.38; medium level of the textures group): the live images and their accounted bytes by class and by age
     /// since the last use, [class * 3 + age] (video_memory_census.h), as of the last census pass (a gauge); the
     /// bytes created and deleted per class in the window; the ticks the last pass took and the passes made.
-    std::array<std::atomic<u64>, 12> video_memory_images{}, video_memory_bytes{};
     std::array<std::atomic<u64>, 4> video_memory_created_bytes{}, video_memory_deleted_bytes{};
-    std::atomic<u64> video_memory_census_ticks{}, video_memory_census_passes{};
-    /// VM-0-D3 (7.10.40): the sample is taken on request. `requested` counts the report's requests; the cache's thread
-    /// writes `sample_begin` = the request before the cells and `sample_end` = it after them (VideoMemoryCensus::Judge),
-    /// with the Stamp of the pass, the scaled copies apart from the cells, and the total the collector used in that frame
-    /// and whether it came from the driver's heaps (true) or from the estimate (false).
-    std::atomic<u64> video_memory_requested{}, video_memory_sample_begin{}, video_memory_sample_end{};
-    std::atomic<u64> video_memory_sample_stamp{}, video_memory_scaled_bytes{}, video_memory_collector_total{};
-    std::atomic<bool> video_memory_collector_from_driver{};
+    /// VM-0-D3 and D4 (7.10.40, 7.10.42): the sample is taken on request. `requested` counts the report's requests; the
+    /// cache's thread publishes the sample whole in `video_memory_sample` (cells, scaled copies, the collector's total and
+    /// its source, the stamp, the pass's cost and count), which the report reads as one coherent copy or not at all.
+    std::atomic<u64> video_memory_requested{};
+    VideoMemoryCensus::SampleBox video_memory_sample;
     /// docs/speed-round.md V4.3 item 6: the heapBudget sum of the same heaps at the last frame (Vulkan texture runtime;
     /// 0 when nothing stored it: another backend, or a driver without VK_EXT_memory_budget).
     std::atomic<u64> image_memory_budget{};

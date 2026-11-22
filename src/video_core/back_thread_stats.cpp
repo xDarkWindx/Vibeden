@@ -102,8 +102,7 @@ void BeginSession() {
     shared.forced_wait_slice.open.store(false, std::memory_order_relaxed);
     census_prev_seq = census_prev_total = census_prev_collector = 0;
     shared.video_memory_requested.store(0, std::memory_order_relaxed);
-    shared.video_memory_sample_begin.store(0, std::memory_order_relaxed);
-    shared.video_memory_sample_end.store(0, std::memory_order_relaxed);
+    shared.video_memory_sample.Reset();
     // Smell-D4: every LogBudget starts again with this game.
     Common::BeginLogSession();
     // docs/gpu-produced-data-plan.md 15.25 item 7 (CL-D5): the indicators of the GPU-written command lists are levels,
@@ -624,9 +623,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             flow_deleted[cls] = Take(shared.video_memory_deleted_bytes[cls]);
         }
         if (census_line) {
-            const u64 sample_begin = shared.video_memory_sample_begin.load(std::memory_order_acquire);
-            const u64 sample_end = shared.video_memory_sample_end.load(std::memory_order_acquire);
-            const auto state = VideoMemoryCensus::Judge(sample_begin, sample_end, census_expected);
+            // One coherent copy of the sample or none (VideoMemoryCensus::SampleBox): every field printed, the history and
+            // the comparison below are of the generation named in the line, reused or new.
+            VideoMemoryCensus::Sample sample;
+            const bool coherent = shared.video_memory_sample.Read(sample);
+            const auto state = VideoMemoryCensus::Judge(coherent, sample.request, census_expected);
             const char* const state_name = state == VideoMemoryCensus::SampleState::New          ? "new"
                                            : state == VideoMemoryCensus::SampleState::Reused     ? "reused"
                                            : state == VideoMemoryCensus::SampleState::InProgress ? "in progress"
@@ -642,8 +643,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                     u64 images_total = 0, bytes_total = 0;
                     for (size_t age = 0; age < VideoMemoryCensus::AgeCount; ++age) {
                         const size_t cell = cls * VideoMemoryCensus::AgeCount + age;
-                        const u64 n = shared.video_memory_images[cell].load(std::memory_order_relaxed);
-                        const u64 b = shared.video_memory_bytes[cell].load(std::memory_order_relaxed);
+                        const u64 n = sample.images[cell];
+                        const u64 b = sample.bytes[cell];
                         images_total += n;
                         bytes_total += b;
                         ages += fmt::format("{}{}/{}", age == 0 ? "" : " ", n, b >> 20);
@@ -653,43 +654,36 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                            cls == 0 ? "" : "; ", class_names[cls], images_total, bytes_total >> 20, ages,
                                            flow_created[cls] >> 20, flow_deleted[cls] >> 20);
                 }
-                const u64 scaled = shared.video_memory_scaled_bytes.load(std::memory_order_relaxed);
-                const u64 collector = shared.video_memory_collector_total.load(std::memory_order_relaxed);
-                const bool from_driver = shared.video_memory_collector_from_driver.load(std::memory_order_relaxed);
                 std::string change = "no earlier sample to compare";
-                if (census_prev_seq != 0 && census_prev_seq != sample_end) {
+                if (census_prev_seq != 0 && census_prev_seq != sample.request) {
                     const s64 census_change = VideoMemoryCensus::Change(census_prev_total, census_total);
-                    const s64 collector_change = VideoMemoryCensus::Change(census_prev_collector, collector);
-                    const s64 explained = VideoMemoryCensus::ExplainedPercent(census_change, collector_change);
-                    change = fmt::format("since sample {}: census {:+d} MiB, collector total {:+d} MiB, census explains {}",
-                                         census_prev_seq, census_change >> 20, collector_change >> 20,
-                                         explained < 0 ? std::string{"nothing to explain (the total did not grow)"}
-                                                       : fmt::format("{}%", explained));
+                    const s64 collector_change = VideoMemoryCensus::Change(census_prev_collector, sample.collector_total);
+                    const auto explained = VideoMemoryCensus::ExplainedPercent(census_change, collector_change);
+                    change = fmt::format("since sample {}: census {:+d} MiB, collector total {:+d} MiB, {}", census_prev_seq,
+                                         census_change >> 20, collector_change >> 20,
+                                         explained ? fmt::format("census explains {}% of the growth", *explained)
+                                                   : std::string{"the collector total did not grow: nothing to explain"});
                 }
-                census_prev_seq = sample_end;
+                // The history advances only with a coherent sample (this branch), once per generation.
+                census_prev_seq = sample.request;
                 census_prev_total = census_total;
-                census_prev_collector = collector;
-                const double age_s = static_cast<double>(now_stamp - shared.video_memory_sample_stamp.load(
-                                                                         std::memory_order_relaxed)) /
+                census_prev_collector = sample.collector_total;
+                const double age_s = static_cast<double>(VideoMemoryCensus::AgeTicks(now_stamp, sample.stamp)) /
                                      (ticks_per_us * 1e6);
-                body = fmt::format("{}; census total {} MiB, scaled copies apart {} MiB, collector total {} MiB ({}); {}; "
-                                   "last pass {:.0f} us",
-                                   classes, census_total >> 20, scaled >> 20, collector >> 20,
-                                   from_driver ? "from the driver's heaps, less the sentenced images" : "estimate",
-                                   change,
-                                   static_cast<double>(shared.video_memory_census_ticks.load(std::memory_order_relaxed)) /
-                                       ticks_per_us);
-                if (state == VideoMemoryCensus::SampleState::New || state == VideoMemoryCensus::SampleState::Reused) {
-                    body += fmt::format("; taken {:.1f} s before this report", age_s);
-                }
+                body = fmt::format("{}; census total {} MiB, scaled copies apart {} MiB, collector total {} MiB (taken in "
+                                   "the sample's frame after the superseded target sweep and before the collector's pass; {}); "
+                                   "{}; last pass {:.0f} us; taken {:.1f} s before this report; census passes {}",
+                                   classes, census_total >> 20, sample.scaled_bytes >> 20, sample.collector_total >> 20,
+                                   sample.collector_from_driver ? "from the driver's heaps, less the sentenced images"
+                                                                : "estimate",
+                                   change, static_cast<double>(sample.pass_ticks) / ticks_per_us, age_s, sample.passes);
             }
             ::Common::Log::FmtLogMessage(::Common::Log::Class::Render_Vulkan, ::Common::Log::Level::Info, __FILE__, __LINE__,
                                          __func__,
                                          "Video memory by class (VM-0, accounted bytes as the collector sums them, images/MiB "
-                                         "by age <=50, 51-600, >600 frames since the last use): sample {} ({}; the previous report asked "
-                                         "for sample {}): {}; census passes {}",
-                                         sample_end, state_name, census_expected, body,
-                                         shared.video_memory_census_passes.load(std::memory_order_relaxed));
+                                         "by age <=50, 51-600, >600 frames since the last use): sample {} ({}; the previous "
+                                         "report asked for sample {}): {}",
+                                         sample.request, state_name, census_expected, body);
         }
         // The request for the next report's sample, from the report that reads this one: a drain asks too, so that the
         // first window has one. The cache's thread takes the pass only while the line prints (Probes), so a run without
