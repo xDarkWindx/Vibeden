@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (BC3-B7, 32.109); Bloco 4: TC-M1 `bloqueado` (BC4-B1, 32.109), QC-1 `bloqueado` (BC4-B5, 32.111)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `aprovado` (32.113), Windows pendente; Bloco 4: TC-M1 `aprovado` (32.113), Windows pendente, QC-1 `bloqueado` (BC4-B5, 32.111)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -741,3 +741,30 @@ Parei por: fim da entrega.
   para o teste pôr um vetor com o crescimento do STL do VS 2022 17.14. O `assign` em faixa contada cresce por
   `_Calculate_growth` e o `reserve` por `_At_least` (verificado no `stl/inc/vector` da tag `vs-2022-17.14`, linhas 1420–1434
   e 1723–1731). Que `_Allocate_at_least_helper` com `std::allocator` devolve exatamente o pedido é hipótese: não abri o `xmemory`.
+
+### 32.113 Parecer do micro-delta de BC-U2 e TC-M1 sobre `6b0d1f85` (revisor, 2026-11-22)
+
+**Veredito:** BC-U2 e TC-M1 aprovados no diff. [B] abertos: nenhum.
+
+- **BC3-B7 fechado (`ab6dd495`):** regenerei os includes. O teste compila o `else` real do download de
+  buffer e o ramo real de `remap_const`, da condição de entrada ao aviso, com memória e rasterizador
+  substitutos. Os casos verificam endereço e extensão por segmento, página sem endereço de dispositivo,
+  componentes de 1/2 B, e o encaminhamento de 4 B ao clear acelerado. Os nove mutantes relatados incluem os
+  dois escapes de 32.109: comentário e chamada desativada. `keep_sites.py` continua só na ligação do
+  rasterizador ao buffer cache. Conferi CRLF nas 3.990 linhas de `texture_cache.h`, com conteúdo idêntico
+  ao pai após normalizar as terminações.
+- **BC4-B1 fechado (`df7e877f`):** no STL alvo, `reserve` chama `_Allocate_at_least_helper`. Em C++20
+  (configuração do projeto), o helper usa `allocate(_Count)` sem mudar a capacidade pedida; o próprio
+  `std::allocator::allocate_at_least` também devolve a contagem exata no ramo C++23. Assim o `assign`
+  da via pequena já cabe e não aciona o crescimento geométrico. O modelo exerce o `Fill` real e
+  reproduz 72 KiB sem a correção. A sonda adicional injetou falha no novo `reserve`: a via afetada
+  fica inválida, outra via mantém o hit e a tentativa seguinte publica normalmente. BC4-B2 preservado.
+  [vector::reserve](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L1723) · [Helper no STL](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/xmemory#L2292)
+- **Caminho crítico:** o micro-delta não adiciona espera, pacote ou refresh de orçamento nos pontos
+  da seção 7 de `critical-path-study.md`. Rodar `keep-verify` na Base+`pin` e no Combo com WFI.
+  Em TC-M1, conferir reconstruções/alocações, tempo de quadro e cauda na Base+`pin`, saldo no Combo
+  e pares no FE, conforme 32.96/32.100.
+
+**Rodou:** extração (14 funções e 2 blocos), controle de CRLF, autochecagem de `keep_sites.py`,
+sonda C++ de falha na reserva e leitura do STL. **Não rodou:** baterias já relatadas em 32.110, build MSVC
+e A/B em jogo.
