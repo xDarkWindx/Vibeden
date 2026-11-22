@@ -6,7 +6,8 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 - **SP, pipeline sem parada global (`draw-path-plan.md` 32.116):** `em desenho`, com o revisor (`inbox/reviewer.md`). Duas
   grandezas de saída por build: fome do E e maior estágio, em ms por quadro. Camada 1: entrega ordenada (1A), acquire
   respondido pelo E com latch (1B), listas sem leitura de volta (1C, se o teto pagar). Camada 2: o corte E/R.
-- **Etapa 0 do SP com o usuário:** 6 partidas sem código (perfis na tabela do 32.116), 2 opcionais.
+- **Etapa 0 do SP com o usuário:** 4 partidas sem código (perfis na tabela do 32.116), 2 opcionais; os controles
+  são `095412` (Base) e `095246` (Combo), já arquivadas.
 - **Etapa 1 do `32.115` (divergência `094916` em `gpu_list_reads=verify`):** segue aberta; controle seguro
   `gpu_written_lists=cut,gpu_list_reads=entry`.
 - Próxima ação: ler o parecer, fechar o desenho de 1A e 1B (4.5 do modelo) e escrever o pedido ao codador; ler a
