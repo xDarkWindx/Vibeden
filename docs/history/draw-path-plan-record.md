@@ -6869,3 +6869,36 @@ Parei por: fim do delta.
   entrega FIFO e que o report coalescido usa uma fence. Os casos de render conferem o dreno de carried e o orçamento de
   samples. As taxas e os tempos medidos no estudo continuam sendo portões do A/B local.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.107 Parecer do diff de QC-1 sobre `ddd21ab` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: BC4-B3 e BC4-B4.
+
+- **[B] BC4-B3:** quando a piscina está vazia, `PullSpareOperations` faz a nova reserva de 64 elementos depois de
+  transferir a lista para `pending_operations`, mas antes de enfileirar a fence (`fence_manager.h:141–153,389–393`).
+  A falha deixa uma lista sem fence e, no modo assíncrono, também mantém `guard` travado. Com falha única injetada
+  nessa reserva, o modo assíncrono capturou `bad_alloc` e excedeu o prazo de 2 s ao sair de escopo. No modo síncrono,
+  um segundo envio seguido de dreno executou a operação da fence abortada e deixou a da fence válida pendente
+  (contagens 1 e 0). No pai, houve encerramento normal e contagens 1 e 1. **Fecha quando:** uma falha no caminho frio
+  mantém o par fence/lista, a contagem e o trabalho coalescido coerentes, e libera o lock. Reproduzir o erro e
+  conferir progresso e publicação em ordem nos dois modos.
+- **[B] BC4-B4:** devolver uma lista pode alocar em `spare_operations.push_back` (`fence_manager.h:308,400–404`).
+  A falha injetada no primeiro crescimento da piscina chamou `std::terminate` na thread de fences. No pai a
+  thread sobreviveu. No modo síncrono, a mesma devolução fica depois de consumir a lista e antes de retirar a
+  fence (`:278–292`), deixando as filas desalinhadas se propagar a exceção. **Fecha quando:** o retorno de uma lista
+  à piscina pode falhar sem interromper a retirada da fence, com cap preservado e sem devolver callables vivos
+  sob o lock. Cobrir o crescimento da piscina nos dois modos.
+- **BC4-D3 e BC4-D4 conferidos:** o teste usa o gestor real, com E e R alternando a produção e a thread de fences
+  concorrente; o relato registra TSan sem corridas. O item 3 de `ring_shortcuts` mudou no mesmo commit.
+  A operação guarda `QueryLocation::raw`, usa o índice que o produtor atribuiu e só é construída nas rotas de
+  entrega. O retorno imediato de `Payload` não a constrói. Os três `static_assert` constam no template.
+- **[D] BC4-D6:** os 1.000 ciclos de alocação usam só `SyncOperation`, no modo síncrono, e contam pedidos de
+  pelo menos 1 KiB. Isso cobre a reserva do vetor, mas não mede a disponibilidade das listas recicladas quando
+  o produtor e a thread de fences disputam o avanço nem alocações menores do callable no MSVC. Conferir no
+  perfil de Ocarina sem stats (32.96 e 32.100), incluindo `Accurate` e `Low`.
+
+**Rodou:** leitura do diff e três sondas de falha de alocação em C++ com o `FenceManager` real, cada uma com
+o pai como controle e as dependências do harness. **Não rodou:** baterias relatadas em 32.103, build MSVC e jogo.
+
