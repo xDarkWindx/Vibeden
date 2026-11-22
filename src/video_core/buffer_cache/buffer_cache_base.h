@@ -315,6 +315,10 @@ public:
     void WriteMemory(DAddr device_addr, u64 size);
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
+    /// Caller holds mutex. A guest write that bypassed the CPU dirty-bit path.
+    void NoteGuestWrite(DAddr device_addr, u64 size) {
+        memory_tracker.RaiseDirtyGenerationRange(device_addr, size);
+    }
 
     bool OnCPUWrite(DAddr device_addr, u64 size);
 
@@ -759,6 +763,8 @@ private:
     using StreamUniformTable =
         VideoCommon::UniformStreamReuse::Table<typename VideoCommon::UniformStreamReuse::StreamRefOf<Runtime>::type>;
     std::unique_ptr<StreamUniformTable> uniform_reuse;
+    using UniformKeepTable = UniformStreamReuse::UniformKeepTable<typename UniformStreamReuse::StreamRefOf<Runtime>::type>;
+    std::unique_ptr<UniformKeepTable> uniform_keep;
     VideoCommon::UniformStreamReuse::Mode uniform_reuse_mode{VideoCommon::UniformStreamReuse::Mode::Off};
     std::array<u8, VideoCommon::UniformStreamReuse::MaxBytes> uniform_reuse_scratch{};
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos (policy geometry_bind_memo, read once), keyed by
@@ -781,6 +787,8 @@ private:
     /// BC-U1: binds the fast uniform from the reused copies; false when the table did not take the bind (the caller binds
     /// as before). Verify compares what a hit would bind and returns false.
     bool BindStreamUniformReused(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size);
+    bool BindStreamUniformKept(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size,
+                               bool needs_alignment_stream);
     Common::RangeSet<DAddr> uncommitted_gpu_modified_ranges;
     /// CQ4 (docs/perf-ledger.md 9.2): the exact set with a bit per 4 KiB page in front of it, so that
     /// IsRegionGpuModified answers the (mostly negative) one-page queries without the tree.

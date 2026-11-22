@@ -2411,8 +2411,12 @@ TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no
     CHECK(P::kEntries[34].parse_alias == nullptr);
 }
 
-TEST_CASE("policy uniform_stream_reuse: off by default, on and verify selectable; no alias", "[policy-pure]") {
+TEST_CASE("policy uniform_stream_reuse: off by default, four selectable modes; no alias", "[policy-pure]") {
     CHECK(Resolve().uniform_stream_reuse == P::UniformStreamReuse::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=keep"}}).uniform_stream_reuse ==
+          P::UniformStreamReuse::Keep);
+    CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=keep-verify"}}).uniform_stream_reuse ==
+          P::UniformStreamReuse::KeepVerify);
     CHECK(Resolve().resolution.selected[35].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}}).uniform_stream_reuse == P::UniformStreamReuse::On);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=verify"}}).uniform_stream_reuse ==
@@ -2439,10 +2443,12 @@ TEST_CASE("policy uniform_stream_reuse: off by default, on and verify selectable
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[35].name == "uniform_stream_reuse");
-    CHECK(P::kEntries[35].modes.size() == 3);
+    CHECK(P::kEntries[35].modes.size() == 5);
     CHECK(P::kEntries[35].modes[0].name == "off");
     CHECK(P::kEntries[35].modes[1].name == "on");
     CHECK(P::kEntries[35].modes[2].name == "verify");
+    CHECK(P::kEntries[35].modes[3].name == "keep");
+    CHECK(P::kEntries[35].modes[4].name == "keep-verify");
     CHECK(P::kEntries[35].modes[0].classification == "compat");
     CHECK(P::kEntries[35].modes[1].classification == "experimental");
     CHECK(P::kEntries[35].default_mode == 0);

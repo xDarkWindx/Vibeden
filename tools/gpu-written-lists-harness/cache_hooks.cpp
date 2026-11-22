@@ -201,6 +201,8 @@ struct HookCache {
         return registered && address < Base + Size && address + size > Base;
     }
     void ClearDownload(u64, u64) {}
+    std::vector<std::pair<DAddr, u64>> guest_writes;
+    void NoteGuestWrite(DAddr addr, u64 size) { guest_writes.emplace_back(addr, size); }
     void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
         for (std::size_t i = 0; i < size; ++i) {
             host[At(address + i)] = bytes[i];
@@ -494,6 +496,7 @@ TEST_CASE("cache hooks: held CPU writes retire the words of the applied range, t
         CHECK(c.Provenance(page, Page) == Ranges{{page, page + Page}});
         const auto applied = c.ApplyHeld(manager);
         CHECK(applied == expect.applied);
+        CHECK(c.guest_writes == expect.applied);
         CHECK(c.Provenance(page, Page) == expect.provenance);
         // The composition: retired bytes from the submission, the others from memory after the download.
         const auto words = c.Read(page, 0x80, submitted);

@@ -77,22 +77,34 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         }
     }
     if constexpr (!IS_OPENGL && requires { runtime.StreamEpoch(); }) {
-        // docs/draw-path-plan.md 32.30 item 1 (BC-U1): the uniform stream copies, read once; off allocates nothing.
-        uniform_reuse_mode =
-            static_cast<VideoCommon::UniformStreamReuse::Mode>(Core::Policy::Session().uniform_stream_reuse);
-        if (uniform_reuse_mode != VideoCommon::UniformStreamReuse::Mode::Off) {
+        namespace U = VideoCommon::UniformStreamReuse;
+        uniform_reuse_mode = static_cast<U::Mode>(Core::Policy::Session().uniform_stream_reuse);
+        switch (uniform_reuse_mode) {
+        case U::Mode::Off:
+            LOG_INFO(HW_GPU, "[UniformStreamReuse] uniform_stream_reuse=off: stream every bind");
+            break;
+        case U::Mode::On:
+        case U::Mode::Verify:
             uniform_reuse = std::make_unique<StreamUniformTable>();
             LOG_INFO(HW_GPU,
                      "[UniformStreamReuse] uniform_stream_reuse={}: a uniform buffer of up to {} bytes whose guest bytes "
                      "equal an earlier stream copy of the same scheduler tick rebinds that copy (exact: the bytes are "
                      "compared){} (docs/draw-path-plan.md 32.30)",
-                     uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify ? "verify" : "on",
-                     VideoCommon::UniformStreamReuse::MaxBytes,
-                     uniform_reuse_mode == VideoCommon::UniformStreamReuse::Mode::Verify
+                     U::ModeName(uniform_reuse_mode), U::MaxBytes,
+                     uniform_reuse_mode == U::Mode::Verify
                          ? "; verify binds as off and counts a reused copy that differs (must be 0); its interference: it reads "
                            "the reused copy back from mapped (write-combined) GPU memory, hundreds of microseconds per "
                            "draw, so times measured under verify are not the mode's"
                          : "");
+            break;
+        case U::Mode::Keep:
+        case U::Mode::KeepVerify:
+            uniform_keep = std::make_unique<UniformKeepTable>();
+            LOG_INFO(HW_GPU,
+                     "[UniformStreamReuse] uniform_stream_reuse={}: relaxed mitigation, based on tracked guest writes "
+                     "and the stream tick (docs/draw-path-plan.md 32.92/32.94)",
+                     U::ModeName(uniform_reuse_mode));
+            break;
         }
     }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, read once and said.
@@ -253,6 +265,7 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
     device_memory.ReadBlockUnsafe(device_addr, tmp_buffer.data(), size);
 
     InlineMemoryImplementation(device_addr, size, tmp_buffer);
+    NoteGuestWrite(device_addr, size);
 }
 
 template <class P>
@@ -426,6 +439,7 @@ bool BufferCache<P>::DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 am
     Tegra::Memory::DeviceGuestMemoryScoped<u8, Tegra::Memory::GuestMemoryFlags::UnsafeReadWrite>
         tmp(device_memory, *cpu_src_address, amount, &tmp_buffer);
     tmp.SetAddressAndSize(*cpu_dest_address, amount);
+    NoteGuestWrite(*cpu_dest_address, amount);
     return true;
 }
 
@@ -450,6 +464,7 @@ bool BufferCache<P>::DMAClear(GPUVAddr dst_address, u64 amount, u32 value) {
     Buffer& dest_buffer = slot_buffers[buffer];
     const u32 offset = dest_buffer.Offset(*cpu_dst_address);
     runtime.ClearBuffer(dest_buffer, offset, size, value);
+    NoteGuestWrite(*cpu_dst_address, size);
     NoteListPageBufferMutation(*cpu_dst_address, size, VideoCommon::ListPageCopies::MutationKind::Clear); // LW-2
     VideoCommon::CmdDiag::Producer(*cpu_dst_address, size, "buffer-clear", true);
     dest_buffer.MarkUsage(offset, size);
@@ -970,6 +985,7 @@ void BufferCache<P>::PopAsyncBuffers() {
             VideoCommon::ListDiag::NotePopHook(start, end, &read_mapped_memory[start - device_addr]);
             device_memory.WriteBlockUnsafe(start, &read_mapped_memory[start - device_addr],
                                            end - start);
+            NoteGuestWrite(start, end - start);
             if (VideoCommon::BackStats::Enabled()) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.delivered_buffer_bytes_total, end - start);
@@ -1376,6 +1392,10 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
         // BC-U1 (docs/draw-path-plan.md 32.30 item 1): an earlier copy of the same bytes in this tick is rebound.
         if constexpr (!IS_OPENGL) {
+            if (uniform_keep && BindStreamUniformKept(stage, index, binding_index, device_addr, size,
+                                                     needs_alignment_stream)) {
+                return;
+            }
             if (uniform_reuse && BindStreamUniformReused(stage, index, binding_index, device_addr, size)) {
                 return;
             }
@@ -1434,6 +1454,82 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         runtime.BindUniformBuffer(buffer, offset, size);
     }
     channel_state->fast_bound_uniform_buffers[stage] &= ~(1u << binding_index);
+}
+
+template <class P>
+bool BufferCache<P>::BindStreamUniformKept(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size,
+                                           bool needs_alignment_stream) {
+    if constexpr (IS_OPENGL || !requires { runtime.StreamEpoch(); }) {
+        return false;
+    } else {
+        namespace U = VideoCommon::UniformStreamReuse;
+        namespace BackStats = VideoCommon::BackStats;
+        using Group = VideoCommon::BackStatsSelection::Group;
+        using Level = VideoCommon::BackStatsSelection::Level;
+        using Verdict = typename UniformKeepTable::Verdict;
+        auto& counters = BackStats::shared.uniform_stream_keep;
+        const bool stats = BackStats::Enabled();
+        if (BackStats::Probes(Group::Descriptors, Level::Full) || BackStats::Probes(Group::Storage, Level::Full) ||
+            !uniform_keep->CheckBinding(stage, index, size) ||
+            (needs_alignment_stream && memory_tracker.IsRegionGpuModified(device_addr, size))) {
+            if (stats) {
+                BackStats::Add(counters.bypassed, 1);
+            }
+            return false;
+        }
+
+        const u64 epoch = runtime.StreamEpoch();
+        const bool tracked = !memory_tracker.IsRegionCpuModified(device_addr, size);
+        u64 sum{};
+        const bool has_sum = tracked && memory_tracker.DirtyGenerationSum(device_addr, size, sum);
+        const auto verdict = uniform_keep->Lookup(stage, index, device_addr, size, epoch, tracked, has_sum, sum);
+        auto& slot = uniform_keep->At(stage, index);
+        const bool verify = uniform_reuse_mode == U::Mode::KeepVerify;
+        if (stats) {
+            switch (verdict) {
+            case Verdict::Provable: BackStats::Add(counters.provable, 1); break;
+            case Verdict::Untracked: BackStats::Add(counters.miss_untracked, 1); break;
+            case Verdict::Range: BackStats::Add(counters.miss_range, 1); break;
+            case Verdict::Tick: BackStats::Add(counters.miss_tick, 1); break;
+            case Verdict::Generation: BackStats::Add(counters.miss_gen, 1); break;
+            }
+        }
+        if (verdict == Verdict::Provable && !verify) {
+            runtime.RebindStreamUniform(slot.ref, size);
+            if (stats) {
+                BackStats::Add(counters.kept, 1);
+            }
+            return true;
+        }
+        if (!has_sum) {
+            slot.valid = false;
+            return false;
+        }
+
+        const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index, size);
+        u64 ram_hash{};
+        if (verify) {
+            static thread_local std::vector<u8> verify_bytes;
+            verify_bytes.resize(size);
+            device_memory.ReadBlockUnsafe(device_addr, verify_bytes.data(), size);
+            ram_hash = Common::CityHash64(reinterpret_cast<const char*>(verify_bytes.data()), size);
+            if (verdict == Verdict::Provable && !U::VerifyKeepHash(slot.ram_hash, ram_hash, counters)) {
+                static Common::LogBudget budget{8};
+                if (const auto note = budget.Next(); note.log) {
+                    LOG_ERROR(HW_GPU, "[UniformStreamReuse] keep-verify: stage {} slot {} ({:#x}, {} bytes, tick {}) "
+                                      "differs from the guest's bytes; {} in this session",
+                              stage, index, device_addr, size, epoch, note.total);
+                }
+            }
+            std::memcpy(mapped.data(), verify_bytes.data(), size);
+        } else {
+            device_memory.ReadBlockUnsafe(device_addr, mapped.data(), size);
+        }
+        if (verdict != Verdict::Provable) {
+            slot = {runtime.LastStreamUniformRef(), epoch, device_addr, sum, ram_hash, size, tracked, has_sum};
+        }
+        return true;
+    }
 }
 
 template <class P>
@@ -3335,6 +3431,7 @@ bool BufferCache<P>::InlineMemory(DAddr dest_address, size_t copy_size,
     }
 
     InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);
+    NoteGuestWrite(dest_address, copy_size);
 
     return true;
 }
@@ -3472,6 +3569,7 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
             const u64 dst_offset = copy.dst_offset - download_staging.offset;
             const u8* copy_mapped_memory = mapped_memory + dst_offset;
             device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);
+            NoteGuestWrite(copy_device_addr, copy.size);
         }
     } else {
         const std::span<u8> immediate_buffer = ImmediateBuffer(largest_copy);
@@ -3479,6 +3577,7 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
             buffer.ImmediateDownload(copy.src_offset, immediate_buffer.subspan(0, copy.size));
             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
             device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);
+            NoteGuestWrite(copy_device_addr, copy.size);
         }
     }
     return copied_bytes;

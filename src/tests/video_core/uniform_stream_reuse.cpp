@@ -5,12 +5,25 @@
 // tools/frame-stats-harness and its uniform-stream-reuse-mutants.py.
 
 #include <array>
+#include <barrier>
 #include <cstdint>
 #include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+// The intrusive list's splice checks use the source only in debug builds.
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#endif
+#include "video_core/buffer_cache/memory_tracker_base.h"
+#if defined(__GNUC__) || defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
+#include "video_core/render_thread.h"
 
 namespace {
 namespace U = VideoCommon::UniformStreamReuse;
@@ -193,4 +206,159 @@ TEST_CASE("uniform stream reuse counters: taken per window and the line says the
           "Uniform stream reuse (BC-U1, draw-path-plan 32.30): uniform_stream_reuse=on; hits 15/s, misses 5/s, bound "
           "directly 2/s, bytes saved 1000/s; verify mismatches (must be 0) 1 in the window");
     CHECK(U::Format(t, 2.0, U::Mode::Verify).find("uniform_stream_reuse=verify") != std::string::npos);
+}
+
+namespace {
+struct CachePageSink {
+    void UpdatePagesCachedCount(DAddr, std::size_t, s32) {}
+    void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, std::size_t>>, s32) {}
+};
+
+using KeepTable = U::UniformKeepTable<Ref>;
+using KeepVerdict = KeepTable::Verdict;
+
+struct KeepFixture {
+    static constexpr DAddr Address = (u64{4} << 20) - 16;
+    static constexpr u32 Size = 32;
+    CachePageSink sink;
+    VideoCommon::MemoryTrackerBase<CachePageSink> tracker{sink};
+    KeepTable table;
+
+    KeepFixture() {
+        tracker.UnmarkRegionAsCpuModified(Address, Size); // a tracked range spanning two managers
+    }
+
+    KeepVerdict Lookup(u64 epoch) {
+        u64 sum{};
+        const bool tracked = !tracker.IsRegionCpuModified(Address, Size);
+        const bool has_sum = tracked && tracker.DirtyGenerationSum(Address, Size, sum);
+        const auto result = table.Lookup(0, 0, Address, Size, epoch, tracked, has_sum, sum);
+        if (result != KeepVerdict::Provable) {
+            table.At(0, 0) = {Ref{1}, epoch, Address, sum, 0, Size, tracked, has_sum};
+        }
+        return result;
+    }
+};
+}
+
+TEST_CASE("uniform keep requires matching tracking, range, generation and tick", "[uniform-stream-reuse]") {
+    KeepTable table;
+    table.At(0, 0) = {Ref{2}, 3, 0x1000, 91, 0, 8, true, true};
+    CHECK(table.Lookup(0, 0, 0x1000, 8, 3, true, true, 91) == KeepVerdict::Provable);
+    CHECK(table.Lookup(0, 0, 0x1000, 8, 3, false, true, 91) == KeepVerdict::Untracked);
+    CHECK(table.Lookup(0, 0, 0x1000, 8, 3, true, false, 91) == KeepVerdict::Untracked);
+    CHECK(table.Lookup(0, 0, 0x1004, 8, 3, true, true, 91) == KeepVerdict::Range);
+    CHECK(table.Lookup(0, 0, 0x1000, 4, 3, true, true, 91) == KeepVerdict::Range);
+    CHECK(table.Lookup(0, 0, 0x1000, 8, 3, true, true, 92) == KeepVerdict::Generation);
+    table.At(0, 0).tracked = false;
+    CHECK(table.Lookup(0, 0, 0x1000, 8, 3, true, true, 91) == KeepVerdict::Untracked);
+}
+
+TEST_CASE("uniform keep bypasses dirty tracking for 64 binds after eight misses", "[uniform-stream-reuse]") {
+    KeepTable table;
+    for (unsigned i = 0; i < U::MissStreakLimit; ++i) {
+        REQUIRE(table.CheckBinding(0, 0, 8));
+        CHECK(table.Lookup(0, 0, 0x1000, 8, 3, false, false, 0) == KeepVerdict::Untracked);
+    }
+    for (unsigned i = 0; i < U::BypassBinds; ++i) {
+        CHECK_FALSE(table.CheckBinding(0, 0, 8));
+        CHECK(table.CheckBinding(0, 1, 8));
+    }
+    CHECK(table.CheckBinding(0, 0, 8));
+}
+
+TEST_CASE("uniform keep sees writes bypassing CPU dirty bits in both tracked managers", "[uniform-stream-reuse]") {
+    struct Write {
+        const char* path;
+        DAddr address;
+        u64 size;
+    };
+    constexpr auto address = KeepFixture::Address;
+    constexpr std::array writes{
+        Write{"InlineMemory", address, 4},
+        Write{"CachedWriteMemory upload", address + 3, 5},
+        Write{"DownloadMemory", address + 8, 10},
+        Write{"ClearBuffer", address + 16, 4},
+        Write{"CopyBuffer", address + 12, 12},
+        Write{"texture buffer download at a fence", address + 20, 5},
+        Write{"MaxwellDMA remap_const", address + 15, 2},
+    };
+    for (const auto& write : writes) {
+        DYNAMIC_SECTION(write.path) {
+            KeepFixture cache;
+            REQUIRE(cache.Lookup(1) == KeepVerdict::Range);
+            REQUIRE(cache.Lookup(1) == KeepVerdict::Provable);
+            cache.tracker.RaiseDirtyGenerationRange(write.address, write.size);
+            CHECK_FALSE(cache.tracker.IsRegionCpuModified(KeepFixture::Address, KeepFixture::Size));
+            CHECK(cache.Lookup(1) == KeepVerdict::Generation);
+            CHECK(cache.Lookup(1) == KeepVerdict::Provable);
+        }
+    }
+}
+
+TEST_CASE("uniform keep notices cached CB data after flush and cap advancement", "[uniform-stream-reuse]") {
+    KeepFixture cache;
+    VideoCommon::RenderThread::CappedTicks ticks;
+    ticks.Arm(10);
+    REQUIRE(cache.Lookup(ticks.Cap()) == KeepVerdict::Range);
+    cache.tracker.CachedCpuWrite(KeepFixture::Address, KeepFixture::Size);
+    cache.tracker.FlushCachedWrites();
+    CHECK(cache.Lookup(ticks.Cap()) == KeepVerdict::Untracked);
+    cache.tracker.UnmarkRegionAsCpuModified(KeepFixture::Address, KeepFixture::Size);
+    REQUIRE(cache.Lookup(ticks.Cap()) == KeepVerdict::Range);
+    REQUIRE(cache.Lookup(ticks.Cap()) == KeepVerdict::Provable);
+    ticks.Publish(11);
+    CHECK(cache.Lookup(ticks.Cap()) == KeepVerdict::Tick);
+}
+
+TEST_CASE("uniform keep serializes generation checks with fences and direct DMA writes", "[uniform-stream-reuse]") {
+    KeepFixture cache;
+    std::mutex buffer_cache_mutex;
+    std::barrier start{2};
+    bool correct = true;
+    unsigned version = 0;
+    constexpr unsigned iterations = 128;
+    REQUIRE(cache.Lookup(1) == KeepVerdict::Range);
+    std::thread binder([&] {
+        start.arrive_and_wait();
+        unsigned last_seen = 0;
+        do {
+            {
+                std::scoped_lock lock{buffer_cache_mutex};
+                const auto expected = last_seen == version ? KeepVerdict::Provable : KeepVerdict::Generation;
+                correct &= cache.Lookup(1) == expected;
+                correct &= cache.Lookup(1) == KeepVerdict::Provable;
+                last_seen = version;
+            }
+            std::this_thread::yield();
+        } while (last_seen != iterations);
+    });
+    std::thread writer([&] {
+        start.arrive_and_wait();
+        for (unsigned i = 0; i < iterations; ++i) {
+            {
+                std::scoped_lock lock{buffer_cache_mutex};
+                cache.tracker.RaiseDirtyGenerationRange(KeepFixture::Address + (i % 2) * 20, 1);
+                ++version;
+            }
+            std::this_thread::yield();
+        }
+    });
+    binder.join();
+    writer.join();
+    CHECK(correct);
+}
+
+TEST_CASE("uniform keep verifies RAM hashes and reports mismatches", "[uniform-stream-reuse]") {
+    U::KeepCounters counters;
+    CHECK(U::VerifyKeepHash(333, 333, counters));
+    CHECK_FALSE(U::VerifyKeepHash(333, 334, counters));
+    counters.provable.store(2);
+    counters.miss_tick.store(4);
+    const auto totals = U::Take(counters);
+    CHECK(totals.verify_mismatches == 1);
+    CHECK(U::Take(counters).verify_mismatches == 0);
+    const auto line = U::Format(totals, 1.0, U::Mode::KeepVerify);
+    CHECK(line.find("uniform_stream_reuse=keep-verify; relaxed mitigation, provable 2/s") != std::string::npos);
+    CHECK(line.find("tick 4/s") != std::string::npos);
 }

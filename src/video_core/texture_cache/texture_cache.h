@@ -1319,7 +1319,8 @@ void TextureCache<P>::CommitAsyncFlushes() {
 }
 
 template <class P>
-void TextureCache<P>::PopAsyncFlushes() {
+template <class NoteGuestWrite>
+void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
     if (committed_downloads.empty()) {
         return;
     }
@@ -1354,6 +1355,11 @@ void TextureCache<P>::PopAsyncFlushes() {
                     download_buffer.mapped_span.subspan(download_buffer.offset);
                 gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
                                              buffer_info.size);
+                for (const auto& [gpu_addr, size] : gpu_memory->GetSubmappedRange(buffer_info.address, buffer_info.size)) {
+                    if (const auto addr = gpu_memory->GpuToCpuAddress(gpu_addr)) {
+                        note_guest_write(*addr, size);
+                    }
+                }
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_buffer_bytes_total, buffer_info.size); // D5
                 }

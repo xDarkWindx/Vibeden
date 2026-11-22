@@ -23,6 +23,13 @@ TEST = ROOT / "src/tests/video_core/uniform_stream_reuse.cpp"
 
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
+    "keep-ignores-tracking": ("if (!tracked || !has_sum || (slot.valid && !slot.tracked)) {",
+                              "if ((void(tracked), !has_sum)) {"),
+    "keep-ignores-epoch": ("if (slot.tick != epoch) {", "if ((void(epoch), false)) {"),
+    "keep-ignores-generation": ("if (slot.dirty_gen_sum != dirty_gen_sum) {", "if ((void(dirty_gen_sum), false)) {"),
+    "keep-ignores-bypass": ("direct_left[key] = BypassBinds;", "direct_left[key] = 0;"),
+    "keep-verify-ignores-hash": ("if (saved == current) {", "if ((void(saved), void(current), true)) {"),
+
     "epoch-ignored": ("candidate->valid && candidate->tick == epoch && candidate->address", "candidate->valid && candidate->address"),
     "epoch-older-ok": ("candidate->tick == epoch &&", "candidate->tick <= epoch &&"),
     "bytes-not-compared": ("candidate->size == size &&\n                std::memcmp(candidate->data, current, size) == 0) {", "candidate->size == size && ((void)current, true)) {"),

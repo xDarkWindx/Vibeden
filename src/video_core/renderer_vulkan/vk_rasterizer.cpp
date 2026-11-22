@@ -3434,6 +3434,12 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
     return new_area;
 }
 
+void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
+    std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark;
+    buffer_cache.NoteGuestWrite(addr, size);
+}
+
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     CatchUpRenderUnlessGuarded();
     DRAW_SIDE_BACK_ONLY(Memory, InvalidateRegion(addr, size, which));

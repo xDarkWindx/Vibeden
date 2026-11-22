@@ -276,7 +276,8 @@ public:
     void CommitAsyncFlushes();
 
     /// Pop asynchronous downloads
-    void PopAsyncFlushes();
+    template <class NoteGuestWrite>
+    void PopAsyncFlushes(NoteGuestWrite&& note_guest_write);
 
     [[nodiscard]] ImageId DmaImageId(const Tegra::DMA::ImageOperand& operand, bool is_upload);
 

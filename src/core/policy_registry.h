@@ -466,12 +466,14 @@ inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
 // uniform buffers a draw streams to the GPU. "off" (the default, BC-U1-R) requests and fills a stream copy at every bind, as before. "on"
 // (exact: the bytes are compared) rebinds the copy of an earlier bind of the same guest bytes in the same stream epoch. "verify" binds as off and compares the reused copy with the guest's bytes, counting a difference (must be
 // 0). Read once by the buffer cache. No alias.
-inline constexpr std::array<Machine::Mode, 3> kUniformStreamReuseModes{{
+inline constexpr std::array<Machine::Mode, 5> kUniformStreamReuseModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same tick rebinds "
      "that copy; counted; A/B against off owed before main"},
     {"verify", "experimental", "diagnostic: binds as off and compares what on would reuse with the guest's bytes"},
+    {"keep", "experimental", "relaxed, declared: reuses a clean uniform by tracked guest writes and stream tick"},
+    {"keep-verify", "experimental", "diagnostic: binds as off and checks keep's prediction using hashes in RAM"},
 }};
 // geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1; video_core/buffer_cache/geometry_binding_memo.h): the
 // vertex and index bindings of the buffer cache, and (BC-S1) the synchronization of a storage binding's window. "off"
@@ -553,7 +555,7 @@ enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
 enum class VkPipelineCacheOwner : std::uint8_t { Auto = 0, Driver = 1, App = 2 };
 
 /// Projection of uniform_stream_reuse, in the order of its modes.
-enum class UniformStreamReuse : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+enum class UniformStreamReuse : std::uint8_t { Off = 0, On = 1, Verify = 2, Keep = 3, KeepVerify = 4 };
 
 /// Projection of geometry_bind_memo, in the order of its modes.
 enum class GeometryBindMemo : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -648,7 +650,7 @@ struct Snapshot {
     bool capture_compat;
     /// macro_query_reads (docs/draw-path-plan.md 32.20 item 3): true for "stale", false for "exact".
     bool macro_query_reads_stale;
-    /// uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1): the mode index, 0 off, 1 on, 2 verify
+    /// uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1): the mode index, including BC-U2 keep and keep-verify
     /// (video_core/buffer_cache/uniform_stream_reuse.h Mode takes the same values).
     UniformStreamReuse uniform_stream_reuse;
     /// geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2): the mode index, 0 off, 1 on, 2 verify
@@ -742,9 +744,7 @@ Snapshot Resolve(Reader&& reader) {
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
     const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;
     const bool macro_query_reads_stale = resolution.selected[34].mode == 1;
-    const UniformStreamReuse uniform_stream_reuse = resolution.selected[35].mode == 1   ? UniformStreamReuse::On
-                                                    : resolution.selected[35].mode == 2 ? UniformStreamReuse::Verify
-                                                                                        : UniformStreamReuse::Off;
+    const auto uniform_stream_reuse = static_cast<UniformStreamReuse>(resolution.selected[35].mode);
     const GeometryBindMemo geometry_bind_memo = resolution.selected[36].mode == 1   ? GeometryBindMemo::On
                                                 : resolution.selected[36].mode == 2 ? GeometryBindMemo::Verify
                                                                                     : GeometryBindMemo::Off;

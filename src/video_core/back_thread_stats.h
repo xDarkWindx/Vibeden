@@ -523,6 +523,7 @@ struct Shared {
     RingShortcuts::Counters ring_shortcuts;
     /// docs/draw-path-plan.md 32.30 item 1 (BC-U1, policy uniform_stream_reuse): the uniform stream copies reused.
     UniformStreamReuse::Counters uniform_stream_reuse;
+    UniformStreamReuse::KeepCounters uniform_stream_keep;
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): the geometry bindings kept and syncs skipped.
     GeometryBindingMemo::Counters geometry_bind_memo;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.

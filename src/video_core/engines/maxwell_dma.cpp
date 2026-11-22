@@ -104,7 +104,15 @@ void MaxwellDMA::Launch() {
             }
             read_buffer.resize_destructive(regs.line_length_in * sizeof(u32));
             std::ranges::fill(std::span<u32>(reinterpret_cast<u32*>(read_buffer.data()), regs.line_length_in), regs.remap_const.remap_consta_value);
-            memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), static_cast<size_t>(regs.line_length_in) * component_size);
+            const auto size = static_cast<size_t>(regs.line_length_in) * component_size;
+            memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), size);
+            if (component_size != 4 && size != 0) {
+                for (const auto& [gpu_addr, mapped_size] : memory_manager.GetSubmappedRange(regs.offset_out, size)) {
+                    if (const auto addr = memory_manager.GpuToCpuAddress(gpu_addr)) {
+                        rasterizer->NoteDirectGuestWrite(*addr, mapped_size);
+                    }
+                }
+            }
         } else {
             memory_manager.FlushCaching();
             const auto convert_linear_2_blocklinear_addr = [](u64 address) {

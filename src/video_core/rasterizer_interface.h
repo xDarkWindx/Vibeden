@@ -148,6 +148,9 @@ public:
     virtual RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) = 0;
 
     /// Notify rasterizer that any caches of the specified region should be invalidated
+    /// Guest write at a device address which bypassed ordinary cache invalidation.
+    virtual void NoteDirectGuestWrite(DAddr addr, u64 size) {}
+
     virtual void InvalidateRegion(DAddr addr, u64 size,
                                   VideoCommon::CacheType which = VideoCommon::CacheType::All) = 0;
 

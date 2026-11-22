@@ -181,6 +181,21 @@ public:
         return true;
     }
 
+    /// Record a guest write that does not set CPU dirty bits. Only managers already tracking the range are raised.
+    void RaiseDirtyGenerationRange(VAddr address, u64 size) {
+        constexpr u64 address_limit = u64{1} << MAX_CPU_PAGE_BITS;
+        if (size == 0 || address >= address_limit) {
+            return;
+        }
+        const auto first = address >> HIGHER_PAGE_BITS;
+        const auto last = (address + (std::min)(size, address_limit - address) - 1) >> HIGHER_PAGE_BITS;
+        for (auto page = first; page <= last; ++page) {
+            if (auto* const manager = top_tier[page]) {
+                manager->RaiseDirtyGeneration();
+            }
+        }
+    }
+
     /// Call 'func' for each CPU modified range and unmark those pages as CPU modified
     template <typename Func>
     void ForEachUploadRange(VAddr query_cpu_range, u64 query_size, Func&& func) {

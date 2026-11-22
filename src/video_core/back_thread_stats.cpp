@@ -1191,9 +1191,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // mismatch raises the line at every level.
     if (const auto reuse_mode = static_cast<UniformStreamReuse::Mode>(Core::Policy::Session().uniform_stream_reuse);
         reuse_mode != UniformStreamReuse::Mode::Off) {
-        const UniformStreamReuse::Totals reuse = UniformStreamReuse::Take(shared.uniform_stream_reuse);
-        STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
-                   UniformStreamReuse::Format(reuse, seconds, reuse_mode));
+        if (reuse_mode == UniformStreamReuse::Mode::Keep || reuse_mode == UniformStreamReuse::Mode::KeepVerify) {
+            const auto reuse = UniformStreamReuse::Take(shared.uniform_stream_keep);
+            STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
+                       UniformStreamReuse::Format(reuse, seconds, reuse_mode));
+        } else {
+            const auto reuse = UniformStreamReuse::Take(shared.uniform_stream_reuse);
+            STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
+                       UniformStreamReuse::Format(reuse, seconds, reuse_mode));
+        }
     }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, while the policy is not off.
     if (const auto memo_mode = static_cast<GeometryBindingMemo::Mode>(Core::Policy::Session().geometry_bind_memo);

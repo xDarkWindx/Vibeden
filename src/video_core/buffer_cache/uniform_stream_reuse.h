@@ -27,7 +27,18 @@
 namespace VideoCommon::UniformStreamReuse {
 
 /// The policy's modes, in the order of Core::Policy::UniformStreamReuse.
-enum class Mode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+enum class Mode : std::uint8_t { Off = 0, On = 1, Verify = 2, Keep = 3, KeepVerify = 4 };
+
+[[nodiscard]] constexpr const char* ModeName(Mode mode) {
+    switch (mode) {
+    case Mode::Off: return "off";
+    case Mode::On: return "on";
+    case Mode::Verify: return "verify";
+    case Mode::Keep: return "keep";
+    case Mode::KeepVerify: return "keep-verify";
+    }
+    return "unknown";
+}
 
 inline constexpr std::size_t NumStages = 5;
 inline constexpr std::size_t NumSlots = 18;
@@ -154,6 +165,115 @@ private:
     std::uint32_t next_way{};
 };
 
+/// BC-U2. One entry per binding, outside BC-U1's byte arena. All accesses use the buffer cache mutex.
+template <class Ref>
+class UniformKeepTable {
+public:
+    enum class Verdict : std::uint8_t { Provable, Untracked, Range, Tick, Generation };
+    struct Slot {
+        Ref ref{};
+        std::uint64_t tick{};
+        std::uint64_t address{};
+        std::uint64_t dirty_gen_sum{};
+        std::uint64_t ram_hash{}; ///< filled only in KeepVerify
+        std::uint32_t size{};
+        bool tracked{};
+        bool valid{};
+    };
+
+    /// Bypass before reading either the dirty bits or the generations.
+    [[nodiscard]] bool CheckBinding(std::size_t stage, std::uint32_t index, std::uint32_t size) {
+        if (stage >= NumStages || index >= NumSlots || size == 0) {
+            return false;
+        }
+        auto& remaining = direct_left[stage * NumSlots + index];
+        if (remaining == 0) {
+            return true;
+        }
+        --remaining;
+        return false;
+    }
+
+    [[nodiscard]] Verdict Lookup(std::size_t stage, std::uint32_t index, std::uint64_t address, std::uint32_t size,
+                                 std::uint64_t epoch, bool tracked, bool has_sum, std::uint64_t dirty_gen_sum) {
+        const auto key = stage * NumSlots + index;
+        const auto& slot = entries[key];
+        const auto verdict = Classify(slot, address, size, epoch, tracked, has_sum, dirty_gen_sum);
+        auto& streak = miss_streak[key];
+        if (verdict == Verdict::Provable) {
+            streak = 0;
+        } else if (++streak >= MissStreakLimit) {
+            direct_left[key] = BypassBinds;
+            streak = 0;
+        }
+        return verdict;
+    }
+
+    [[nodiscard]] Slot& At(std::size_t stage, std::uint32_t index) {
+        return entries[stage * NumSlots + index];
+    }
+
+private:
+    [[nodiscard]] static Verdict Classify(const Slot& slot, std::uint64_t address, std::uint32_t size,
+                                          std::uint64_t epoch, bool tracked, bool has_sum, std::uint64_t dirty_gen_sum) {
+        if (!tracked || !has_sum || (slot.valid && !slot.tracked)) {
+            return Verdict::Untracked;
+        }
+        if (!slot.valid || slot.address != address || slot.size != size) {
+            return Verdict::Range;
+        }
+        if (slot.tick != epoch) {
+            return Verdict::Tick;
+        }
+        if (slot.dirty_gen_sum != dirty_gen_sum) {
+            return Verdict::Generation;
+        }
+        return Verdict::Provable;
+    }
+
+    std::array<Slot, NumPrivate> entries{};
+    std::array<std::uint8_t, NumPrivate> miss_streak{};
+    std::array<std::uint8_t, NumPrivate> direct_left{};
+};
+
+/// Counters are kept apart from the exact BC-U1 modes.
+struct KeepCounters {
+    std::atomic<std::uint64_t> provable{}, kept{}, bypassed{}, miss_untracked{}, miss_gen{}, miss_tick{}, miss_range{};
+    std::atomic<std::uint64_t> verify_mismatches{};
+};
+
+[[nodiscard]] inline bool VerifyKeepHash(std::uint64_t saved, std::uint64_t current, KeepCounters& counters) {
+    if (saved == current) {
+        return true;
+    }
+    counters.verify_mismatches.fetch_add(1, std::memory_order_relaxed);
+    return false;
+}
+
+struct KeepTotals {
+    std::uint64_t provable{}, kept{}, bypassed{}, miss_untracked{}, miss_gen{}, miss_tick{}, miss_range{};
+    std::uint64_t verify_mismatches{};
+};
+
+[[nodiscard]] inline KeepTotals Take(KeepCounters& counters) {
+    const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+    return {take(counters.provable), take(counters.kept), take(counters.bypassed), take(counters.miss_untracked),
+            take(counters.miss_gen), take(counters.miss_tick), take(counters.miss_range), take(counters.verify_mismatches)};
+}
+
+[[nodiscard]] inline std::string Format(const KeepTotals& t, double seconds, Mode mode) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::fixed << std::setprecision(0);
+    const auto rate = [&](std::uint64_t value) { return seconds > 0 ? static_cast<double>(value) / seconds : 0.0; };
+    out << "Uniform stream reuse (BC-U2, draw-path-plan 32.92/32.94): uniform_stream_reuse=" << ModeName(mode)
+        << "; relaxed mitigation, provable " << rate(t.provable) << "/s, kept " << rate(t.kept) << "/s, bypassed "
+        << rate(t.bypassed) << "/s, misses: untracked " << rate(t.miss_untracked) << "/s, generation "
+        << rate(t.miss_gen) << "/s, tick " << rate(t.miss_tick) << "/s, range " << rate(t.miss_range)
+        << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
+    return out.str();
+}
+
 /// The line (Perf group, basic level), printed while the policy is not off.
 [[nodiscard]] inline std::string Format(const Totals& t, double seconds, Mode mode) {
     std::ostringstream out;
@@ -161,7 +281,7 @@ private:
     out << std::fixed << std::setprecision(0);
     const auto rate = [&](std::uint64_t value) { return seconds > 0 ? static_cast<double>(value) / seconds : 0.0; };
     out << "Uniform stream reuse (BC-U1, draw-path-plan 32.30): uniform_stream_reuse="
-        << (mode == Mode::Verify ? "verify" : mode == Mode::On ? "on" : "off") << "; hits " << rate(t.hits)
+        << ModeName(mode) << "; hits " << rate(t.hits)
         << "/s, misses " << rate(t.misses) << "/s, bound directly " << rate(t.direct_skips) << "/s, bytes saved "
         << rate(t.bytes_saved) << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
     return out.str();

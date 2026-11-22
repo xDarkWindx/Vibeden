@@ -327,7 +327,9 @@ private:
     void PopAsyncFlushes() {
         {
             std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
-            texture_cache.PopAsyncFlushes();
+            texture_cache.PopAsyncFlushes([this](DAddr addr, u64 size) {
+                buffer_cache.NoteGuestWrite(addr, size);
+            });
             buffer_cache.PopAsyncFlushes();
         }
         query_cache.PopAsyncFlushes();

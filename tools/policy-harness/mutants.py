@@ -309,8 +309,9 @@ MUTATIONS = [
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[34].mode == 1 || resolution.selected[29].mode == 3;'),
     # uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1), the registry entry and the projection.
     ("usr-default-on", REGISTRY, r'kUniformStreamReuseModes, 0,', 'kUniformStreamReuseModes, 1,'),
-    ("usr-verify-as-on", REGISTRY, r'resolution\.selected\[35\]\.mode == 2 \? UniformStreamReuse::Verify', 'resolution.selected[35].mode == 2 ? UniformStreamReuse::On'),
-    ("usr-projection-reads-macro-query", REGISTRY, r'resolution\.selected\[35\]\.mode == 1   \? UniformStreamReuse::On', 'resolution.selected[34].mode == 1   ? UniformStreamReuse::On'),
+    ("usr-verify-as-on", REGISTRY, r'static_cast<UniformStreamReuse>\(resolution\.selected\[35\]\.mode\)', 'static_cast<UniformStreamReuse>(resolution.selected[35].mode == 2 ? 1 : resolution.selected[35].mode)'),
+    ("usr-keep-verify-as-keep", REGISTRY, r'static_cast<UniformStreamReuse>\(resolution\.selected\[35\]\.mode\)', 'static_cast<UniformStreamReuse>(resolution.selected[35].mode == 4 ? 3 : resolution.selected[35].mode)'),
+    ("usr-projection-reads-macro-query", REGISTRY, r'static_cast<UniformStreamReuse>\(resolution\.selected\[35\]\.mode\)', 'static_cast<UniformStreamReuse>(resolution.selected[34].mode)'),
     ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "exact: a small uniform', '{"on", "compat",\n     "exact: a small uniform'),
     # geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1), the registry entry and the projection.
     ("gbm-default-off", REGISTRY, r'kGeometryBindMemoModes, 1,', 'kGeometryBindMemoModes, 0,'),
