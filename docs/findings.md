@@ -99,7 +99,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O perfil `095547` (`99a68c0`) é Base+`pin`+`keep`? | Não: a linha `[Policy]` do log diz `uniform_stream_reuse=off`; é Base+`pin`. | verificado (log) | `PlanoCompartilhado.md` "Vetor" 3 |
 | Quais os tetos do Ocarina em `99a68c0` (Base, stats)? | Controle 37,5 ms; sem listas 34,4 (~1,1 ms são draws a menos); sem gravar draws 26,9 (E 14,9, fome 12,1); sem draws nem dispatches 18,6 (53,8 FPS, Frente 88,7% ocupada); `EDEN_GPU_SPLIT=0` 50,2. | medido (1 partida por braço, mesmo dia) | `draw-path-plan.md` 32.119 |
 | Qual o piso do quadro do Ocarina hoje e quem o segura? | 18,6 ms, a Frente (sem draws nem dispatches ela fica 88,7% ocupada e o E 6,8 ms sem trabalho); as idas e voltas à GPU dos dispatches custam 8,3 ms por quadro. | medido (`165313`, `165110`) | `draw-path-plan.md` 32.119 |
-| A espera forçada do acquire pode deixar de bloquear a Frente sem perder a entrega? | Desenho SP-T: o mesmo fence vira tíquete; o canal só retoma com ele entregue e a Frente segue nos outros canais. Teto do `idle`: 3,5 ms (Base). Não medido. | hipótese (desenho com o revisor) | `draw-path-plan.md` 32.119 |
+| A espera forçada do acquire pode deixar de bloquear a Frente sem perder a entrega? | O tíquete permite sobrepor outros canais; a palavra pode mudar durante a espera, e o modo síncrono depende do próprio dono para concluir. Teto observado de `idle`: 3,5 ms (Base). | código, sonda de predicados e hipótese de ganho | `draw-path-plan.md` 32.119–32.120 |
 
 ## Desempenho: o que os forks fazem
 

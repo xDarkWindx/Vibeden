@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | `em desenho`; delta 32.119 (SP-T) com o revisor. 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.119 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` no desenho (SP-T-B1 a B3, 32.120). 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.120 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -626,3 +626,57 @@ Os quatro procedem; não há contra-evidência.
    o E do Combo não cai (`TryPostDraw`, 39,7% das amostras do E em `100521`).
 3. **1A e 1B** `parado`; **1C** atrás (teto de ~2 ms).
 4. **Piso da Frente** (18,6 ms): vira item quando o quadro chegar perto de 22 ms.
+
+### 32.120 Parecer do delta SP-T (32.119 §3) sobre `3043e75e` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: SP-T-B1 a SP-T-B3. A direção do tíquete vale para o gargalo medido.
+
+- **[B] SP-T-B1 — Fixar o corte em que a palavra autoriza a retomada.** Em `force`, o acquire não atendido
+  espera e relê a palavra na mesma chamada, antes de poder suspender (`puller.cpp:273–278,578–617`).
+  No SP-T literal, a palavra pode satisfazer no poll, ser zerada por um callback ainda à frente do tíquete
+  e o canal retomar pelo valor antigo. A sonda com `NativeSemaphoreWait::Matches` confirmou a mudança
+  de resposta para Equal, Mask e Gequal. Há também acesso concorrente novo para esse prefixo:
+  `ReadNativeSemaphoreWord` pode acabar em `TryRead` com `memcpy`, enquanto o callback pousa um report
+  por `memcpy` (`puller.cpp:43–57`, `memory_manager.cpp:331–346`, `query_cache.h:253–267`).
+  `noted` tem um retorno antecipado no poll e `DmaPusher::Step` revalida por `ResumeNativeAcquire`
+  (`puller.cpp:406–418,472–486`, `dma_pusher.cpp:145`).
+  **Fecha quando:** os dois caminhos de retomada conferem o mesmo tíquete e obtêm decisão válida após
+  entrega, com leitura prévia somente onde há prova de segurança. Tratar o acquire satisfeito pela própria
+  entrega, que hoje pode seguir sem passar pelo escalonador. Se o modo aceitar essa mudança de intercalação,
+  declarar o alcance além dos outros canais e cobrir com comparação contra `force`. Testar sobrescrita antes
+  da entrega, satisfação pelo próprio fence e retorno por `noted`.
+
+- **[B] SP-T-B2 — Garantir que o tíquete alcance o ponto de entrega e que haja quem o complete.**
+  `WaitPendingFences(true)` pode fechar o lote coalescido antes de inserir seu marcador e, no modo
+  síncrono, chama `TryReleasePendingFences<true>` no próprio dono (`fence_manager.h:199–225,293–308`).
+  OpenGL tem gerente, mas `HAS_ASYNC_CHECK=false`. Emitir um callback e esperar pela thread de fences ali
+  pode parar o único consumidor. Em Vulkan, o marcador roda depois de `PopAsyncFlushes` e das operações
+  anteriores, inclusive atrás de fences stub, pela fila FIFO (`:338–357`).
+  **Fecha quando:** especificar o prefixo coberto, inclusive lote coalescido, e reutilizar a ordem ou
+  demonstrar equivalência. Definir backend/configuração efetiva e fallback exato quando faltar consumidor.
+  Publicar conclusão com visibilidade aos leitores, casar tíquete com geração/lifetime e acordar por
+  entrega, comando ou parada sem perder a notificação entre testar e dormir. Conferir o produtor real
+  `PushCommand` e `NotifyShutdown` (`gpu_thread.cpp:179–203`). Testar conclusão antecipada, dois canais,
+  stub após fence real, parada/reinício e caminho sem consumidor assíncrono.
+
+- **[B] SP-T-B3 — Completar a decisão da mitigação.** `quiet` é o padrão vigente
+  (`env-switches.md`, `native_acquire_fences`). 32.119 indica `force`, log, contadores e condições de
+  retirada, e deixa o padrão inicial do tíquete e sua justificativa em aberto. `planner.md` §5 exige
+  essa decisão e sua linha em `plan.md` §4. **Fecha quando:** registrar o padrão/opt-in antes do A/B e
+  o modo efetivo nas combinações suportadas. Conservar `force` selecionável.
+
+- **[D] SP-T-D1 — O ganho depende de trabalho sobreposto à entrega.** O SP-T ataca a pausa de F que deixa E
+  sem entrada. Em `095412` os 130 ms/s equivalem a ~4,9 ms por quadro de **tempo bruto** com stats.
+  O teto observado de `idle` é de 3,5 ms na Base e ~5 ms no Combo, com brilho incorreto. Em
+  `idle`, o código ainda libera fences sem forçar e pode forçar numa volta ociosa
+  (`native_acquire_fences.h:44–78`); a hipótese é entrega tardia. O SP-T conserva o dreno, o custo de
+  emitir o fence (Vulkan chama `scheduler.Flush`) e a espera quando o prefixo ainda é necessário.
+  Os 20% contam incidência, não tempo: poucos tíquetes lentos podem dominar a cauda. Medir tempo de emissão,
+  espera residual em F, espera interna de E, trabalho útil durante o intervalo, latência até o present e
+  imagem. Usar `force` para equivalência, o padrão `quiet` para ganho líquido, e o trajeto fixo para
+  1% low e quadros acima de 40 ms. Tratar a faixa prevista como hipótese até esse A/B. Os 26,9 e 18,6 ms
+  de `diag_skip` vieram com draws e queries diferentes e ajudam a localizar o próximo limite; não somar
+  esses ganhos ao teto do tíquete.
+
+**Rodou** leitura do desenho, código e medições registradas, mais sonda C++ com três predicados do código real.
+**Não rodou** a Etapa 0 já relatada, harnesses do SP-T ou A/B de uma implementação ainda inexistente.
