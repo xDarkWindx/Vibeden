@@ -135,4 +135,86 @@ struct Tracker {
     }
 };
 
+// NAF-M (docs/draw-path-plan.md 32.131): the forced wait of the front is the marker fence SignalFence(func, true) of
+// FenceManager::WaitPendingFences. Its wait is the fences queued ahead of it plus what the marker adds by closing a new
+// batch at the end of the queue. Per forced wait, stamps of the same clock: the front's start and end of the wait, when
+// the marker was queued (`queued`, after SignalFence returned), when the fence thread finished the fence before it
+// (`prev_finished`, 0 if none yet) and when it ran the marker's operation (`done`).
+struct Tail {
+    std::uint64_t start{};
+    std::uint64_t queued{};
+    std::uint64_t prev_finished{};
+    std::uint64_t done{};
+    std::uint64_t end{};
+    bool stubbed{}; ///< the marker's fence was a stub (no backend fence: it follows the one before it at once)
+};
+
+/// What a Tail says, in ticks. `emission` is the front's time up to the marker queued (the coalesced fence, the flush of
+/// commands). `ahead` is how long the marker waited for the fences before it: from queued to the previous fence finished,
+/// 0 when that finished earlier. `tail` is what is left up to the marker's operation: the part of the wait that exists
+/// only because the marker closes a new batch at the end of the queue. `rest` is the front's wake after the operation.
+struct TailSplit {
+    std::uint64_t total{};
+    std::uint64_t emission{};
+    std::uint64_t ahead{};
+    std::uint64_t tail{};
+    std::uint64_t rest{};
+    bool queue_empty{}; ///< nothing was ahead of the marker when it was queued (the previous fence had finished)
+};
+
+[[nodiscard]] constexpr TailSplit SplitTail(const Tail& tail) {
+    TailSplit split;
+    split.total = Elapsed(tail.start, tail.end);
+    split.emission = Elapsed(tail.start, tail.queued);
+    const std::uint64_t ahead_until = tail.prev_finished > tail.queued ? tail.prev_finished : tail.queued;
+    split.ahead = Elapsed(tail.queued, ahead_until);
+    split.tail = Elapsed(ahead_until, tail.done);
+    split.rest = Elapsed(tail.done, tail.end);
+    split.queue_empty = tail.prev_finished <= tail.queued;
+    return split;
+}
+
+/// The totals of a window of forced waits (the report takes and zeroes them); the front writes them.
+struct TailTotals {
+    std::atomic<std::uint64_t> waits{}, stubs{}, queue_empty{}, total{}, emission{}, ahead{}, tail{}, rest{};
+    std::array<std::atomic<std::uint64_t>, BucketCount> tail_buckets{};
+
+    void Note(const Tail& tail_stamps, double ticks_per_us) {
+        const TailSplit split = SplitTail(tail_stamps);
+        waits.fetch_add(1, std::memory_order_relaxed);
+        stubs.fetch_add(tail_stamps.stubbed ? 1 : 0, std::memory_order_relaxed);
+        queue_empty.fetch_add(split.queue_empty ? 1 : 0, std::memory_order_relaxed);
+        total.fetch_add(split.total, std::memory_order_relaxed);
+        emission.fetch_add(split.emission, std::memory_order_relaxed);
+        ahead.fetch_add(split.ahead, std::memory_order_relaxed);
+        tail.fetch_add(split.tail, std::memory_order_relaxed);
+        rest.fetch_add(split.rest, std::memory_order_relaxed);
+        const std::uint64_t tail_us =
+            ticks_per_us > 0.0 ? static_cast<std::uint64_t>(static_cast<double>(split.tail) / ticks_per_us) : 0;
+        tail_buckets[BucketOf(tail_us)].fetch_add(1, std::memory_order_relaxed);
+    }
+
+    struct Taken {
+        std::uint64_t waits{}, stubs{}, queue_empty{}, total{}, emission{}, ahead{}, tail{}, rest{};
+        std::array<std::uint64_t, BucketCount> tail_buckets{};
+    };
+
+    [[nodiscard]] Taken Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Taken taken;
+        taken.waits = take(waits);
+        taken.stubs = take(stubs);
+        taken.queue_empty = take(queue_empty);
+        taken.total = take(total);
+        taken.emission = take(emission);
+        taken.ahead = take(ahead);
+        taken.tail = take(tail);
+        taken.rest = take(rest);
+        for (std::size_t bucket = 0; bucket < BucketCount; ++bucket) {
+            taken.tail_buckets[bucket] = take(tail_buckets[bucket]);
+        }
+        return taken;
+    }
+};
+
 } // namespace VideoCommon::ForcedWaitSlice

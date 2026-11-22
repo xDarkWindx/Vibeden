@@ -1127,6 +1127,25 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const auto mean_us = [&](u64 ticks) {
             return slice.waits != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(slice.waits) : 0.0;
         };
+        // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:
+        // the emission (until the marker is queued: the coalesced fence and the flush of commands), the fences queued ahead
+        // of the marker, what is left up to the marker's operation (the part that exists only because the marker closes a
+        // new batch at the end of the queue), and the front's wake. Per second, in ms/s: divide by the frame rate for ms per
+        // frame. Interference: three stamps per forced wait, one per fence finished.
+        const ForcedWaitSlice::TailTotals::Taken naf = shared.forced_wait_tail.Take();
+        const auto naf_mean_us = [&](u64 ticks) {
+            return naf.waits != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(naf.waits) : 0.0;
+        };
+        STATS_LINE(Split, Medium, false,
+                   "Forced fence wait tail (NAF-M): {:.0f} waits/s (marker fence real {:.0f}/s, stub {:.0f}/s; nothing "
+                   "ahead of it {:.0f}% of the waits); per wait: total {:.0f} us = emission {:.0f} + fences ahead {:.0f} + "
+                   "tail after them {:.0f} (p95 {} us) + wake {:.0f}; per second: total {:.2f} ms/s, emission {:.2f}, "
+                   "ahead {:.2f}, tail {:.2f}, wake {:.2f} ms/s",
+                   per_s(naf.waits), per_s(naf.waits - naf.stubs), per_s(naf.stubs),
+                   naf.waits != 0 ? 100.0 * static_cast<double>(naf.queue_empty) / static_cast<double>(naf.waits) : 0.0,
+                   naf_mean_us(naf.total), naf_mean_us(naf.emission), naf_mean_us(naf.ahead), naf_mean_us(naf.tail),
+                   ForcedWaitSlice::PercentileUs(naf.tail_buckets, 95), naf_mean_us(naf.rest), ms_per_s(naf.total),
+                   ms_per_s(naf.emission), ms_per_s(naf.ahead), ms_per_s(naf.tail), ms_per_s(naf.rest));
         STATS_LINE(Split, Medium, false,
                    "Forced fence wait slice (SP-T-M): {:.0f} waits/s (closed by a next word read; {:.0f}/s cut by another "
                    "forced wait first); per wait: wait {:.0f} us, gap to the next word read {:.0f} us (p95 {} us), slice "

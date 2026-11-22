@@ -381,6 +381,8 @@ struct Shared {
     /// totals of the tracker each window.
     std::atomic<u64> back_consumed_ticks{};
     ForcedWaitSlice::Tracker forced_wait_slice;
+    /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
+    ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
     /// quiet, on the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
     /// what they delivered.

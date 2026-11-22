@@ -149,6 +149,7 @@ public:
         last_coalesced_fence = std::chrono::steady_clock::now();
         const bool delay_fence = force_delay || (Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate());
         const bool should_flush = ShouldFlush();
+        last_signal_stubbed = !should_flush; // NAF-M: read by the same thread right after, in WaitPendingFences
         if constexpr (!can_async_check) {
             TryReleasePendingFences<false>();
         }
@@ -211,18 +212,39 @@ public:
             if (!force) {
                 return;
             }
+            // NAF-M (draw-path-plan.md 32.131), statistics only: where the time of this wait goes. The marker's
+            // operation runs on the fence thread and writes `tail` before it raises the flag the front waits on.
+            const bool tail_probe = BackStats::ForcedWaitSliceProbe();
+            ForcedWaitSlice::Tail tail;
+            if (tail_probe) {
+                tail.start = BackStats::Stamp();
+            }
             std::mutex wait_mutex;
             std::condition_variable wait_cv;
             std::atomic<bool> wait_finished{};
             std::function<void()> func([&] {
+                if (tail_probe) {
+                    tail.done = BackStats::Stamp();
+                    tail.prev_finished = last_finished_stamp.load(std::memory_order_relaxed);
+                }
                 std::scoped_lock lk(wait_mutex);
                 wait_finished.store(true, std::memory_order_relaxed);
                 wait_cv.notify_all();
             });
             SignalFence(std::move(func), true);
+            if (tail_probe) {
+                // The front's own fields only: the fence thread may be writing `done` and `prev_finished` now, and its
+                // writes are ordered before the front's read of the flag below.
+                tail.stubbed = last_signal_stubbed;
+                tail.queued = BackStats::Stamp();
+            }
             std::unique_lock lk(wait_mutex);
             wait_cv.wait(
                 lk, [&wait_finished] { return wait_finished.load(std::memory_order_relaxed); });
+            if (tail_probe) {
+                tail.end = BackStats::Stamp();
+                BackStats::shared.forced_wait_tail.Note(tail, BackStats::TicksPerMicrosecond());
+            }
         }
     }
 
@@ -355,6 +377,9 @@ private:
             // After its downloads and operations: until then the fence still has work to deliver. Release: they
             // happen before a reader's acquire load that sees the count drop (PendingFenceWork).
             fences_in_flight.fetch_sub(1, std::memory_order_release);
+            if (BackStats::ForcedWaitSliceProbe()) {
+                last_finished_stamp.store(BackStats::Stamp(), std::memory_order_relaxed); // NAF-M
+            }
         }
     }
 
@@ -395,6 +420,10 @@ private:
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};
+    /// NAF-M (draw-path-plan.md 32.131), statistics only: when the fence thread finished its last fence (written there),
+    /// and whether the fence the owner signalled last was a stub (the owner thread only).
+    std::atomic<u64> last_finished_stamp{};
+    bool last_signal_stubbed{};
 
     std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
     std::queue<TFence> fences;
