@@ -33,6 +33,7 @@
 #include "video_core/render_view.h"
 #include "video_core/texture_cache/buffer_texture_record.h"
 #include "video_core/texture_cache/compact_texture_table.h"
+#include "video_core/texture_cache/handle_table_cache.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace VideoCore {
@@ -263,24 +264,10 @@ private:
 
     std::array<Shader::Info, NUM_STAGES> stage_infos;
 
-    /// Handles of a buffer-backed texture array as read at its last draw (see ConfigureImpl).
-    /// Pure function of the inputs kept here, so a draw whose handle records are byte-identical
-    /// reuses them; the texture and sampler lookups still run on every draw.
-    struct BufferTextureHandles {
-        const Shader::TextureDescriptor* desc{};
-        Shader::BufferTextureSource source{};
-        u32 count{};
-        bool via_header_index{};
-        u32 tic_limit{};
-        u32 tsc_limit{};
-        bool cacheable{};
-        std::vector<u8> bytes;
-        std::vector<std::pair<u32, u32>> handles;
-        std::vector<u8> excluded;
-        VideoCommon::CompactTextureTable compact; ///< handles/excluded as distinct pairs
-    };
-    /// A deque: draws keep pointers to these (compact blocks) while other arrays are added.
-    std::deque<BufferTextureHandles> buffer_texture_handles;
+    /// Handles of the buffer-backed (and constant buffer array) texture arrays as read at their last draws (see ConfigureImpl),
+    /// four tables per descriptor (TC-M1, docs/draw-path-plan.md 32.96). Pure function of the inputs kept with each, so a draw
+    /// whose handle records are byte-identical reuses them; the texture and sampler lookups still run on every draw.
+    VideoCommon::HandleTableCache<4> buffer_texture_handles;
     /// The one record a one-element buffer-backed descriptor read at its last draw (S13c): its pair, and the table of
     /// one element built from it, kept while the pair is the same. Same lifetime rules as above.
     struct SingleRecordHandle {

@@ -499,7 +499,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             // the table did not change and the banks are the same.
             const bool patchable = cache.generation == generation &&
                                    cache.words.size() == size_t{desc.count} * words_per_entry &&
-                                   cache.keys.size() == desc.count;
+                                   cache.keys.size() == desc.count &&
+                                   cache.rescaled_elements.size() == desc.count; // TC-M1: kept across rebuilds in place
             const bool same_banks = patchable && cache.current && reusable &&
                                     cache.view_stamp == block.view_stamp &&
                                     cache.sampler_stamp == block.sampler_stamp;
