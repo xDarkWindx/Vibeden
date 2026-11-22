@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3 `entregue` (32.97), revisão e Windows pendentes** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (32.104); TC-M1 do Bloco 4 `bloqueado` (32.105)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -541,3 +541,65 @@ aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
 
 **Rodou:** só leitura do commit, do teste e do mutante contra 32.98 e 32.100. Não repeti a suíte e os mutantes de
 32.101. **Não rodou:** build completo, jogo e A/B (Windows).
+
+### 32.104 Parecer dos diffs do Bloco Crítico 3 sobre `5100ba39` (revisor, 2026-11-22)
+
+**Veredito:** LW-2b e FM-1 aprovados no diff. BC-U2 bloqueado. [B] aberto: BC3-B7.
+
+- **LW-2b:** `ListPageCopies::NoteMutation` arredonda a escrita de CPU para fora em palavras de 4 B.
+  `RecordCopy` desconta as palavras tocadas desde o produtor. `ServeListPagesFromCopies` exige cobertura
+  de todas as palavras com proveniência da GPU, e `Compose` mantém o resto da cópia de submissão.
+  Os testes relatados cobrem sobreposição alinhada e desalinhada, escrita antes de `RecordCopy` e os stales integrais.
+- **FM-1:** os três pontos de `maxwell_3d.cpp` e o de `macro.cpp` emprestam lambdas nomeados durante a execução.
+  O construtor de `MemoryReadView` recusa temporários e exclui o próprio tipo do overload genérico. `FrontRunMacro`
+  e `FrontRunOnBack` usam `params` da escolha da rota até execução, enfileiramento, verificação e consumo. A fila
+  copia os argumentos em `DeferWords` antes de o span expirar. O relato inclui 1-shot para `on` e `verify`.
+- **[B] BC3-B7 (BC-U2):** os testes de geração por escritor exigidos em 32.92 item 3 não protegem quase nenhum
+  dos novos sítios. `uniform_stream_reuse.cpp` passa sete rótulos/faixas à mesma chamada direta de
+  `RaiseDirtyGenerationRange`. Retirar a chamada de produção em `InlineMemory`, `DMAClear`, `DMACopy`,
+  `DownloadBufferMemory`, no download de textura ou em `remap_const` deixa essas asserções intactas.
+  `cache_hooks.cpp` verifica a chamada do corpo extraído de `CachedWriteMemory`. Os mutantes novos do keep
+  alteram as condições do lookup/hash/bypass, sem passar pelos outros escritores. **Fecha quando:** há um caso
+  por escritor exigido que passa pelo caminho integrado ou corpo de produção extraído e falha se sua notificação
+  for removida, com endereço e extensão conferidos para os caminhos de DMA e texturas.
+- **BC3-D17 conferido:** o caso concorrente usa `MemoryTrackerBase` e `UniformKeepTable` reais com mutex e
+  threads de teste. O bypass `8/64` precede as consultas de `BindStreamUniformKept`; o log diferencia `keep`
+  de `keep-verify` e registra a mitigação. O padrão permanece `off`.
+- **[D] BC3-D18:** as subidas novas de geração também rodam com `keep` desligado. O custo no caminho
+  comum ainda é hipótese e entra no A/B com `off`. O ganho do modo depende da taxa de acerto de 32.92.
+- **Fora do diff:** a marcação de destinos WFI em E foi retirada em 32.100. Vale o contrato de propriedade
+  revisado em 32.102 e permanece a conferência de `keep-verify` com WFI no Combo após o delta.
+
+**Rodou:** leitura dos três diffs, chamadores, casos e mutantes registrados em 32.97. **Não rodou:** baterias
+já relatadas, build MSVC, Vulkan e jogo.
+
+### 32.105 Parecer do diff de TC-M1 sobre `ee013c23` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: BC4-B1 e BC4-B2.
+
+- **[B] BC4-B1:** o limite de uma via grande por grupo não é invariante do cache. `HandleTableCache::Fill`
+  promove o LRU nas pequenas e sobrescreve a via atualmente MRU nas grandes (`handle_table_cache.h:127`).
+  Alternar entradas pequenas e grandes leva conteúdo grande a cada via promovida. Uma sonda no cabeçalho real
+  deixou quatro vias com 65.537 B cada no mesmo grupo. O teste existente alterna apenas tamanhos grandes até a
+  última inserção grande e passa para pequenas na sequência. Os chamadores atuais normalmente calculam um span
+  fixo por descritor. O contraexemplo é do contrato de retenção `32.96` no helper. **Fecha quando:** no máximo
+  uma via por grupo retém storage de tabela acima do cap, inclusive em alternância com pequenas. Cubra a
+  sequência mista e a retenção de capacidade.
+- **[B] BC4-B2:** o miss expõe a entrada antes de terminar `CompactTextureTable::Build`. `Fill` publica chave,
+  bytes e `valid` (`handle_table_cache.h:133–139`) e os corpos Vulkan chamam `Build` em seguida
+  (`vk_graphics_pipeline.cpp`, lambdas `buffer_handles` e `cbuf_handles`). Com falha na primeira reserva
+  de `Build`, a sonda obteve hit com `element_tics` vazio. R pode continuar a fila após uma exceção de pacote
+  (`render_thread.h:562–570`), portanto a entrada incompleta pode ser consumida pelo próximo draw. A proteção
+  contra `InvalidExclusion` funciona porque o erro vem antes de `Fill`. **Fecha quando:** um erro em `Fill` ou
+  `Build` deixa o slot anterior coerente ou o invalida até uma construção completa. Cubra exceção, nova busca
+  da mesma chave e preservação do caminho de patch no sucesso.
+- **BC4-D2 conferido:** o MRU usa comparação direta antes de hash. O limite de bytes da decodificação satura
+  em `u64`, `InvalidExclusion` preserva o LRU e a reconstrução bem-sucedida preserva `descriptor_cache` com
+  `current = false`. `patchable` confere `rescaled_elements` e o memo compacto ocupa 8 B por entrada, com
+  limpeza dos tags no wrap `u16` e fallback largo para tabelas grandes.
+- **[D] BC4-D5:** a decodificação içou os limites, e a verificação de exclusões ainda usa o laço genérico por
+  elemento no caso `active_count == 0`. O perfil de R e a inflação de pares no FE continuam nos portões de 32.96.
+- **Fora do diff:** `QC-1` segue em implementação.
+
+**Rodou:** leitura do diff e duas sondas C++ no cabeçalho real, com 4 vias grandes e 1 hit após falha de alocação.
+**Não rodou:** suíte nativa completa, mutantes, build MSVC, Vulkan e jogo.
