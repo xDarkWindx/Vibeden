@@ -1,10 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-22. Delta do SP-T revisto sobre `aad4f0ec` (32.122).
+Atualizado em 2026-11-22. VM-0-D3 revisto sobre `b28161a4` (7.10.41).
 
 ## 1. Agora
 
-- VM-0 bloqueado por VM-0-B1/B2 (7.10.39): cobertura da memória e janela do censo.
+- VM-0-D3 bloqueado por VM-0-B1 e B2 (7.10.41). Corrigir a comparação com o coletor e garantir uma só
+  geração por retrato antes da caminhada.
 - SP-T bloqueado por SP-T-B1 e B2 (32.122). Proteger o despacho sobreposto e a transição com o split
   parando e o gerente vivo. SP-T-B3 fechado.
 - 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
