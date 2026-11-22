@@ -11,8 +11,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Blocos 1, 2, 3 e `TC-M1` (Bloco 4) 100% aprovados** (`32.87`, `32.102`, `32.104`, `32.113`); micro-delta final **`BC4-B5`** (`QC-1`, `0991ef8`, `32.112`) em **revisão de diff** (`inbox/reviewer.md`) | revisor / usuário (Windows) | `draw-path-plan.md` 32.96–32.113; `critical-path-study.md` 1–7; `inbox/` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`), **Blocos 1–3** (`32.87`, `32.102`, `32.104`, `32.113`) e **`TC-M1`** (`32.113`) | planejador | `draw-path-plan.md` 32.58–32.113 |
+| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Blocos Críticos 1, 2, 3 e 4 100% aprovados no diff** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) → prontos para **build MSVC e A/B no Windows** (`windows-pending.md`) | usuário (Windows) | `draw-path-plan.md` 32.96–32.114; `critical-path-study.md` 1–7; `windows-pending.md` |
+| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.114 |
 | 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` aprovado no diff (`4850e0a7`, `32.104`), Windows pendente | usuário (Windows) | `draw-path-plan.md` 32.89, 32.104; `critical-path-study.md` 2, 4 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -22,15 +22,15 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Blocos 1, 2, 3 e `TC-M1` 100% aprovados** (`32.87`, `32.102`, `32.104`, `32.113`); **`BC4-B5`** (`QC-1`, `0991ef8`, `32.112`) em revisão de diff (`inbox/reviewer.md`).
+- **Blocos Críticos 1–4 100% aprovados no diff** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`); todas as caixas livres aguardando **build MSVC e A/B no Windows** (Ocarina sacada: Base+`pin`, Combo, `gpu_list_reads=verify`, `uniform_stream_reuse=keep-verify`, e FE para `TC-M1`).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Nenhum pedido em aberto (todos os 4 blocos entregues; aguarda build/A/B Windows dos Blocos 1–4) | `inbox/coder.md` |
-| Revisor | Diff do micro-delta final **`BC4-B5`** (`QC-1`, `0991ef8`, relato `32.112`) | `inbox/reviewer.md`; `draw-path-plan.md` 32.111–32.112 |
-| Usuário (Windows) | Build e A/B dos **Blocos Críticos 1–4** (`BC4-B5` em revisão final); pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
+| Codador | Nenhum pedido em aberto (`inbox/coder.md` limpa; aguarda A/B Windows dos Blocos 1–4) | `inbox/coder.md` |
+| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa após `32.114`) | `inbox/reviewer.md` |
+| Usuário (Windows) | **Build MSVC e A/B dos Blocos Críticos 1–4** (`24a8236`+, todos 100% aprovados); pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
 
 Sem pedido nem dono: `backlog.md`.
 
