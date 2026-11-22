@@ -12,28 +12,28 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | Desenho `em desenho`, com o revisor (rascunho 32.116: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta; depois o corte E/R). Saída por build: fome do E e maior estágio, em ms por quadro. Etapa 0 (4 partidas sem código; controles já arquivados) com o usuário. As Etapas 2 a 4 do `32.115` ficam suspensas até o parecer | revisor / usuário (Windows) / planejador | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor"; `windows-pending.md` |
-| 3 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
-| 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
-| 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
+| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | Desenho 32.116 `bloqueado` no parecer 32.117 (SP-B1 a SP-B4, aceitos); delta 32.119 com o revisor: **SP-T**, a espera forçada do acquire vira tíquete (teto 3,5 ms na Base); 1A e 1B `parado`. Etapa 0 lida: escada 37,5 → 26,9 (E sem gravar draw) → 18,6 ms (piso, a Frente). Em seguida, o desenho da camada 2 (teto de 10,6 ms) | revisor / planejador | `draw-path-plan.md` 32.116 a 32.119 |
+| 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`); a varredura funciona e não basta; falta medir de que classe é o que fica vivo: pedido de medida VM-0 ao codador | codador | `gpu-contract-inventory.md` 7.10.38; `inbox/coder.md` |
+| 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
+| 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
+| 6 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
 ## 2. Em foco
 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **SP (`draw-path-plan.md` 32.116):** parecer do revisor sobre o rascunho; fechamento do desenho de 1A e 1B em seguida.
-- **Etapa 0 do SP:** os tetos sem código, para anotar "previsto X, medido Y" antes de qualquer build.
-- **Etapa 1 do `32.115`:** isolar as `>= 1.024` divergências de `gpu_list_reads=verify` em `094916`; segue valendo para a
-  correção das listas enquanto o item 1C do SP não abre.
+- **SP-T (`draw-path-plan.md` 32.119, seção 3):** parecer do delta; depois, desenho fechado e pedido ao codador.
+- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** a medida da composição da memória de vídeo, com o codador.
+- **Camada 2 do SP:** desenho próprio, começando por que o E do Combo não cai; o teto medido é o maior (10,6 ms).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Nenhum pedido em aberto (espera o desenho fechado de SP 1A e 1B) | `inbox/coder.md` |
-| Revisor | Parecer do desenho SP (rascunho 32.116), classe contrato | `inbox/reviewer.md` |
-| Usuário (Windows) | **SP Etapa 0:** 4 partidas sem código (perfis na tabela do 32.116), mais 2 opcionais. **Etapa 1 do `32.115`:** reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.116 e 32.115 |
+| Codador | VM-0: linha `Video memory by class` (medida, classe localizada) | `inbox/coder.md`; `gpu-contract-inventory.md` 7.10.38 |
+| Revisor | Parecer do delta do desenho SP (32.119, seção 3: SP-T), classe contrato | `inbox/reviewer.md` |
+| Usuário (Windows) | Nada novo do SP até o SP-T ser entregue. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 

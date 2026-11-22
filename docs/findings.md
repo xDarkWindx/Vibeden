@@ -97,6 +97,9 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Uma sonda no E e um latch preservam a resposta e a ordem do acquire? | A leitura de semáforo pode alcançar R e readback; na sonda de dois canais, A altera a palavra antes do turno de B e um latch anterior retoma B a mais. | código + sonda do helper real | `draw-path-plan.md` 32.117 |
 | A espera forçada do acquire espera fences sem download? | Não: fence sem flush é stub e não é esperado; o da cauda é real quase sempre porque `ShouldFlush()` inclui o cache de queries (68,8 mil reports/s). | verificado | `draw-path-plan.md` 32.116 1A |
 | O perfil `095547` (`99a68c0`) é Base+`pin`+`keep`? | Não: a linha `[Policy]` do log diz `uniform_stream_reuse=off`; é Base+`pin`. | verificado (log) | `PlanoCompartilhado.md` "Vetor" 3 |
+| Quais os tetos do Ocarina em `99a68c0` (Base, stats)? | Controle 37,5 ms; sem listas 34,4 (~1,1 ms são draws a menos); sem gravar draws 26,9 (E 14,9, fome 12,1); sem draws nem dispatches 18,6 (53,8 FPS, Frente 88,7% ocupada); `EDEN_GPU_SPLIT=0` 50,2. | medido (1 partida por braço, mesmo dia) | `draw-path-plan.md` 32.119 |
+| Qual o piso do quadro do Ocarina hoje e quem o segura? | 18,6 ms, a Frente (sem draws nem dispatches ela fica 88,7% ocupada e o E 6,8 ms sem trabalho); as idas e voltas à GPU dos dispatches custam 8,3 ms por quadro. | medido (`165313`, `165110`) | `draw-path-plan.md` 32.119 |
+| A espera forçada do acquire pode deixar de bloquear a Frente sem perder a entrega? | Desenho SP-T: o mesmo fence vira tíquete; o canal só retoma com ele entregue e a Frente segue nos outros canais. Teto do `idle`: 3,5 ms (Base). Não medido. | hipótese (desenho com o revisor) | `draw-path-plan.md` 32.119 |
 
 ## Desempenho: o que os forks fazem
 
@@ -238,6 +241,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O que é a terceira thread de GPU do Fritchii v6? | Um estágio novo (`GPURender`) entre a trás e o worker do Vulkan: um pacote por draw, a trás corre à frente sem junta; a trás fica com pipeline e buffers (por valor), a de render com texturas, descritores, alvos, queries e todo `Record`. Geral, não por título. | verificado no código dele (subagente; não rodado) | `draw-path-plan.md` 29; `xFritchx` `c36d853` `one_follower.*` |
 | A render do Fritchii v6 lê memória do jogo adiantada com segurança? | Não por inteiro: `GuardStreamWrite` cobre páginas que já tinham imagem, shader ou pool; página que vira imagem para um draw ainda não tocado só é contada depois (`Check::TextureReadAhead`). Aqui a E4 entra como modo relaxado declarado, com o mesmo contador. | verificado (leitura do codador, `one_follower_view.cpp`) | `draw-path-plan.md` 29.4 |
 | `render_thread=on` (PD-2 E4) rende no Zelda? | Ainda não: 65,0 ms por quadro contra 49 a 52 sem ela (sacada, uma partida). Imagem certa. O alarme de dono contou entradas após dreno. A trás alcança a render 23 mil vezes/s (empréstimos por tabela de handle e entradas da E5), então as threads quase não se sobrepõem. | medido (usuário, 1 partida) | `draw-path-plan.md` 29.18 |
+| A memória de vídeo ainda enche andando no Ocarina em `99a68c0`? | Sim: 5,4 → 10,7 GB em 68 s (`165700`), 140 a 420 imagens/s; a varredura apaga 100 a 230 MiB/s e não basta. O coletor só pega alvo da GPU acima de 11,8 GB e `CostlyLoad` acima de 13,4 GB; a classe do que fica vivo não é medida (VM-0). | medido (1 partida); causa: hipótese | `gpu-contract-inventory.md` 7.10.38 |
 
 ## Command lists e macros
 

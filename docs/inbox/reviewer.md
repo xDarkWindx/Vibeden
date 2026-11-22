@@ -1,17 +1,14 @@
 # Pedido em aberto ao revisor
 
 ```text
-Papel: revisor. Traga `8abaeb01` ou posterior do `dev`.
-Peça: SP, desenho; nova.
+Papel: revisor. Traga o topo do `dev` (o commit deste pedido ou posterior).
+Peça: SP, desenho; delta de SP-B1 a SP-B4.
 Faixa: não há (desenho). Classe: contrato.
-Desenho ou fechamento: `draw-path-plan.md` 32.116 (rascunho). Relato: não há (desenho); a evidência está em
-`PlanoCompartilhado.md`, seção "Vetor".
-Já rodou, não repetir: `validation-log.md`, linha de 2026-11-22 sobre `976d487b` (SP).
+Desenho ou fechamento: `draw-path-plan.md` 32.119 (seção 2: decisão dos bloqueios; seção 3: SP-T). Relato: não há (desenho).
+Já rodou, não repetir: `validation-log.md`, linhas de 2026-11-22 da Etapa 0 e do delta SP.
 Mecânicas desde o último lote: nenhuma.
 Resposta: modelo 4.4; a resposta é o commit do parecer.
 ```
 
-O rascunho pede parecer sobretudo em três pontos: (1) item 1A, quem mais depende hoje da espera forçada sem dizer
-(lista "A fechar no desenho fechado"); (2) item 1B, se a sonda lida pelo E dá a mesma resposta do dreno em todos os
-casos e se o modo `ordered` preserva a ordem entre canais; (3) se a regra 4 cobre todo leitor da Frente de dado
-produzido pela GPU. A camada 2 só precisa de parecer de direção: o desenho dela fecha depois da camada 1 medida.
+O delta aceita os quatro bloqueios, decide SP-D1 a SP-D4 (32.117 e 32.118) e deixa 1A e 1B `parado`. O que pede parecer é só o SP-T (seção 3): a espera
+forçada do acquire como tíquete, mitigação declarada com `force` como exato.

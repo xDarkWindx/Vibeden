@@ -4413,3 +4413,23 @@ fora do uso que decide o coletor. **Contadores (linha P8):** apagadas pela varre
 motivo, substituídas ainda vivas (quantas e MiB).
 **O que derrubaria:** o alarme de leitura de faixa descartada acima de zero; sombra ou imagem errada que volta com `keep`.
 **Esperado (hipótese):** andando, a memória para de subir e as deleções do coletor acima do esperado vão a ~0.
+
+#### 7.10.38 Memória de vídeo andando em `99a68c0` e a medida que falta, VM-0 (planejador, 2026-11-22; classe localizada)
+
+- **Medido (`165700`, Base andando ~68 s, `Aggressive`, `Bc3`; `logs/2026-11-22-etapa0-99a68c0/`).** O cache de texturas
+  vai de 5,4 a 10,7 GB (~78 MiB/s). O jogo cria 140 a 420 imagens/s; a varredura apaga 20 a 70/s (100 a 230 MiB/s), o
+  coletor 0 a 26/s; nenhum alarme. É o resultado de 2026-11-17 repetido: a varredura de 7.10.37 funciona e não basta.
+  No trecho jogado: 329 quadros acima de 40 ms por minuto, `1% low` 8,2 FPS.
+- **Verificado (`texture_cache.h`, `RunGarbageCollector`).** Abaixo de `expected_memory` (11,8 GB aqui) o coletor não
+  apaga imagem que precisa de download, e abaixo de `critical_memory` (13,4 GB) não apaga imagem `CostlyLoad`. A
+  memória enche até esses tetos por construção. **Não se sabe de que classe é o que fica vivo.**
+- **Hipótese (não medida).** A maior parte é textura ASTC recomprimida (`CostlyLoad`) que o jogo deixou de usar.
+- **VM-0 (medida; não muda comportamento).** Com as estatísticas em `medium`, uma linha `Video memory by class` por
+  relatório: imagens vivas e MiB por classe (`CostlyLoad`; precisa de download e não é `BadOverlap`; `BadOverlap`;
+  demais) e por idade desde o último uso (até 50 quadros; 51 a 600; acima de 600), mais os MiB criados e apagados por
+  classe na janela. A classificação é função pura, com teste por flag e a mutação que troca duas classes.
+- **Interferência a declarar (`measurement.md` 2):** uma passada pelos slots de imagem a cada relatório de 4 s, sob a
+  trava do cache.
+- **Decide.** `CostlyLoad` com mais de 600 quadros sem uso como maior fatia: política de idade para essa classe (hoje
+  só morre acima do crítico). Alvo escrito pela GPU: o que a varredura exclui. `BadOverlap`: o descarte.
+- **Pare se:** a passada custar mais de 0,2 ms por relatório.

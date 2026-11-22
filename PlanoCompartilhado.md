@@ -540,3 +540,14 @@ A Etapa 0 do 32.116 é uma rodada sem código que fixa os tetos que faltam antes
 
 **Critério de retirada:** se a camada 1 baixar a fome do E para até 2 ms e o quadro da Base não descer de 33 ms, cai a
 leitura "quadro = trabalho do E + fome do E".
+
+### 6. Etapa 0 medida e parecer do desenho (2026-11-22, noite; já como planejador)
+
+- A rodada sem código está lida em `draw-path-plan.md` 32.119: 37,5 ms hoje → 26,9 ms sem gravar draws → 18,6 ms sem
+  draws nem dispatches. **O piso de hoje é a Frente: 18,6 ms, 54 FPS.**
+- **Correção à seção 1:** os ~13 ms da Frente são só o trabalho; com as esperas, o estágio dela tem 18,6 a 21 ms.
+  `EDEN_GPU_SPLIT=0` deu 50,2 ms, contra os 41 a 45 ms que o modelo previa.
+- O revisor bloqueou o desenho em quatro pontos (32.117), todos aceitos. Entrega ordenada e acquire respondido pelo E
+  ficam parados. O primeiro passo passa a ser o SP-T: a espera forçada do acquire vira tíquete, com `force` como
+  exato e teto medido de 3,5 ms na Base.
+- O teto maior é o da camada 2 (10,6 ms): ela deixa de esperar a camada 1 e ganha desenho próprio.

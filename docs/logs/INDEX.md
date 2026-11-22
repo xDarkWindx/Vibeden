@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 38933 KiB em 51 pastas, 157 partidas.
+- Total guardado: 40891 KiB em 52 pastas, 163 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -64,6 +64,12 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
 | Mario Tennis Fever | `2026-11-13-dev-6423987` | `221142` | `6423987` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 43 | 2181 | 60.0 | 2 | 51.4 (21) | 0 | 0 | `native-shader-gaps.md` S16.36 | `04c77473` | 91 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `165700` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 110 | 3276 | 36.3 | 258 | 4.8 (32) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `f748a450` | 115 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `165445` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_GPU_SPLIT=0; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 1871 | 59.2 | 791 | 3.2 (18) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `cabf6c6d` | 80 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `165313` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,diag_skip=draws-dispatches; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 114 | 4988 | 57.8 | 38 | 7.8 (49) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `32dc8554` | 67 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `165110` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,diag_skip=draws; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 86 | 2837 | 39.7 | 56 | 5.3 (28) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `4c6ae3a3` | 72 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `164933` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep-verify,gpu_written_lists=off` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 76 | 1913 | 59.3 | 812 | 3.5 (19) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `bfad6a40` | 87 |
+| Ocarina | `2026-11-22-etapa0-99a68c0` | `164805` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,gpu_written_lists=off; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 88 | 2621 | 36.8 | 137 | 4.3 (26) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `13158811` | 82 |
 | Ocarina | `2026-11-22-blocos1-4-99a68c0` | `100521` | `99a68c0` | `Main` `custom`: `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 95 | — | — | — | — | 0 | 0 | `draw-path-plan.md` 32.115 | `d3cad059` | 41 |
 | Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095547` | `99a68c0` | `Main` `custom`: `EDEN_POLICY=gpu_thread_placement=pin` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 77 | — | — | — | — | 0 | 0 | `draw-path-plan.md` 32.115 | `e2a1434a` | 39 |
 | Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095412` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 75 | 2020 | 35.0 | 145 | 3.7 (20) | 0 | 0 | `draw-path-plan.md` 32.115 | `cea5570b` | 81 |
@@ -201,14 +207,14 @@ está na linha da pasta no `README.md`.
 | --- | --- | --- | --- | --- | --- |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `cf439973` | 662 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-inline-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `37a701d9` | 266 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-idle-semstats-31fps.webp` | webp | `draw-path-plan.md` 32.115 | `675a5359` | 337 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `6f124549` | 659 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `b8d7c64c` | 686 |
-| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-idle-semstats-31fps.webp` | webp | `PlanoCompartilhado.md`, revisão geral 4 | `675a5359` | 338 |
-| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-a.webp` | webp | `PlanoCompartilhado.md`, revisão geral 4 | `f8f1383e` | 353 |
-| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-b.webp` | webp | `PlanoCompartilhado.md`, revisão geral 4 | `a3aebe16` | 323 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-b.webp` | webp | `draw-path-plan.md` 32.115 | `a3aebe16` | 322 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-idle-semstats-29fps-a.webp` | webp | `draw-path-plan.md` 32.115 | `f8f1383e` | 352 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-sincronizacao-janela-3522-3627.csv` | csv | `draw-path-plan.md` 32.115 | `2d42a910` | 63 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads.csv` | csv | `draw-path-plan.md` 32.115 | `4bd8dcf2` | 2 |
-| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-sincronizacao-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md`, revisão geral 3 | `2d42a910` | 64 |
-| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md`, revisão geral 3 | `0331508d` | 3 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads-janela-3522-3627.csv` | csv | `draw-path-plan.md` 32.115 | `0331508d` | 2 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6448-kernel-svc.png` | png | `draw-path-plan.md` 32.115 | `15d7ff95` | 137 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6136-present-worker.png` | png | `draw-path-plan.md` 32.115 | `773e6955` | 134 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-3680-servermanager.png` | png | `draw-path-plan.md` 32.115 | `592eb5ef` | 150 |
