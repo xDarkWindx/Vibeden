@@ -266,6 +266,80 @@ O compilador continua como aposta barata em paralelo, não como explicação.
 diferentes, uma medida de cada). Se uma medida das duas com o mesmo instrumento mostrar o E do Fritchii bem mais leve
 que o nosso, a leitura "sobreposição, não trabalho" cai e C sobe para primeiro.
 
+### 8. O que as capturas do Concurrency Visualizer mostram, lidas pixel a pixel (corrige a ordem da seção 7)
+
+As seções 1–7 foram escritas sem abrir os prints do `CvTrace`; esta seção corrige isso.
+
+**Método.** Em cada print, li o estado de cada thread pixel a pixel: verde é execução, vermelho é sincronização, roxo
+é E/S. A escala é de 7,15 px por ms, cerca de 0,14 ms por pixel. Depois alinhei as threads de prints que mostram a
+mesma janela.
+
+- **Janela A, 3.522–3.627 ms:** prints de F, VulkanWorker, FenceManager, E e R.
+- **Janela B, 3.416–3.522 ms:** prints de E, R e apresentação.
+
+Contexto da captura: Combo, `99a68c0`, profiler ligado, quadro de ~45 ms.
+
+**1. Uma vez por quadro, tudo para junto, e só a GPU do host trabalha.** Janela A, tempos em ms:
+
+| Parada | F | FenceManager | E | R | VulkanWorker | Núcleo do jogo |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.524–3.531 | E/S 6,7 | E/S 8,0 | parado 6,7 | parado 7,7 | sem trabalho 8,1 | `30468` parado 10,6 |
+| 3.569–3.579 | E/S 9,2 (`WaitSubmittedListCopyTick`) | E/S 10,3 | parado 9,4 | parado 9,5 | sem trabalho 10,3 | `25712` parado 11,5 |
+| 3.619–3.626 | E/S 7,0 | E/S 7,8 | parado 7,0 | parado 7,3 | sem trabalho 7,8 | `30468` parado 8,0 |
+
+- **Período:** 45–50 ms, ou seja, uma parada por quadro.
+- **Quem está esperando o quê:** F e o FenceManager esperam fences da GPU. O VulkanWorker não tem o que enviar. E e R
+  ficaram sem trabalho: F drenou o E e segura o mutex do cache durante a espera. Os núcleos do jogo também param no
+  mutex: a pilha de `31072` mostra o desbloqueio por `HandleRasterizerDownload → OnCPURead → GetFlushArea`.
+- **Janela B:** as apresentações (PresentWorker acordado pelo VulkanWorker) caem em ~3.443 e ~3.487. Isso é 1–3 ms
+  depois das paradas do FenceManager, que vão de 3.433 a 3.439 e de 3.478 a 3.486.
+- **Na captura inteira (10,56 s):** F passa 13,7% do tempo em E/S e o FenceManager, 30,8%.
+
+**2. Nenhuma thread está saturada.** Na captura inteira:
+
+| Thread | Execução |
+| --- | ---: |
+| E | 70,7%, contando a espera ativa |
+| R | 53% |
+| F | 52% |
+| VulkanWorker | 35% |
+
+Preempção é 0%. O limite é uma cadeia de dependências, não uma thread.
+
+**Leitura: CPU e GPU andam em série, uma vez por quadro.**
+
+1. A CPU monta o quadro até precisar de uma command list escrita pela GPU.
+2. Aí ela espera a GPU executar tudo o que está na fila antes da cópia da lista.
+3. Só então segue até o present.
+
+Enquanto a CPU trabalha, a GPU fica ociosa (Nsight, 20/11: motor 3D ativo 32,7% do tempo). Enquanto a GPU trabalha,
+a CPU inteira para.
+
+- **Por que o Combo sofre mais:** com R, a cópia é enviada mais tarde, e a parada aumenta (5–10 ms aqui). Na Base,
+  as stats dão 2,7–2,9 ms/quadro para o caminho inteiro das listas. A Base não tem `CvTrace`, então o tamanho real lá
+  está aberto.
+- **Os drenos de acquire** existem, mas aparecem como hachurado abaixo de 0,14 ms. F fica 34% do tempo em
+  sincronização, e isso continua sendo alavanca. Só que **a parada visível é a ida e volta à GPU**.
+- **O que a referência faz** (`performance-roadmap.md`, leitura do Lichii; `findings.md`, recomps):
+  - **Lichii:** copia a lista no produtor e **suspende só o canal**. O corte espera só o compute e a cópia, e o
+    `Nx2ListIndirect` deixa a trás despachar indireto, sem a CPU ler a lista.
+  - **Recomps do Switch 2:** deixam o draw indireto na GPU, sem leitura de volta.
+
+**Ordem corrigida:**
+
+1. **Primeiro, tirar a lista escrita pela GPU do caminho crítico do quadro.**
+   - **Curto prazo:** enviar a cópia do produtor na hora e não segurar o mutex do cache nem o E drenado enquanto
+     espera a GPU.
+   - **Estrutural:** executar a lista na GPU (indireto), sem ler de volta na CPU.
+   - **Medida, sem código:** um `CvTrace` da Base na mesma cena, para saber o tamanho dessa parada no braço
+     principal.
+2. **Drenos de acquire**, o item B da seção 7.
+3. **E fino**, o item C.
+
+**Limites.** Uma captura só, do Combo, com profiler. Num quadro de 38,5 ms sem profiler, a parada deve encolher.
+Mesmo eliminada, ela sozinha vale ~5–10 ms no Combo, não os 20 FPS inteiros. O resto é o trabalho do E nos outros
+~30 ms do quadro.
+
 ## Abertura a 48–60 FPS — primeira captura na Base
 
 O jogador observa a oscilação desde antes dos blocos recentes. Em `382d5611a8`, a Frente já drenava a Engine ao ler listas escritas pela GPU, e o snapshot podia chamar `DownloadMemory` e `Finish`. A mudança `a9bcbbd4` introduziu a espera pela cópia do produtor. Um segundo candidato é o acquire de semáforo. As medidas de ambos na sacada servem para escolher as pilhas a procurar. Falta medir o custo de cada um na abertura.
