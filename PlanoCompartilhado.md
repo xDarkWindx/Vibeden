@@ -96,7 +96,7 @@ Evidência verificada em [`20261122-094916_Main_custom_99a68c0.txt.gz`](docs/log
 
 ---
 
-## Revisão geral: o gargalo medido e o plano (sessão de revisão geral, 2026-11-22)
+## Revisão geral: o gargalo medido e o plano (Auditor Extra, 2026-11-22)
 
 Esta seção consolida a revisão da semana feita nesta sessão. Substitui as 15 subseções que a sessão escreveu ao
 longo do dia; cada número abaixo é o valor atual. O que caiu no caminho está em **7. Retiradas**.
