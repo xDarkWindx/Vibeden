@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro. SP-T-M `bloqueado` como diagnóstico mantido (32.132); próxima medida, NAF-M. Em paralelo: desenho da camada 2 | 32.116 a 32.132 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro. Retirada de SP-T-M em 32.134. NAF-M `bloqueado` no diff (32.135). Em paralelo: desenho da camada 2 | 32.116 a 32.135 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -811,3 +811,50 @@ SP-T-M-B1 e SP-T-M-B2 procedem. Em vez de consertar, a medida sai: o SP-T que el
 `Forced fence wait tail` (NAF-M, 32.133) já conta a espera forçada por partes. Pedido ao codador: remover
 `forced_wait_slice.h`, a linha `Forced fence wait slice`, as chamadas e os casos e mutantes dela, sem tocar a NAF-M.
 SP-T-M-D1 fica registrada: a fatia de `181128` valeu como triagem.
+
+### 32.135 Parecer do diff NAF-M sobre `2e7f322a` (revisor, 2026-11-22; sobre `604db688`)
+
+**Veredito:** bloqueado como medida da espera de acquire. [B] abertos: NAF-M-B1 a B3.
+
+- **[B] NAF-M-B1 — Os campos da mesma espera voltaram a se dividir entre janelas.**
+  `TailTotals::Note` soma cada campo separadamente e `Take` zera cada um em paralelo com a
+  Frente (`forced_wait_slice.h:178–216`, `back_thread_stats.cpp:1135–1148`; mesma causa da 32.132).
+  Com a coleta após o incremento de esperas, a sonda deixou 1 espera sem tempo na primeira
+  janela e 1 stub com 0 esperas na segunda. `naf.waits - naf.stubs` então dá
+  `UINT64_MAX` antes da conversão para taxa. **Fecha quando** tipo, tempos e balde de uma espera
+  pertencem à mesma janela, com um teste de troca concorrente. Eu faria o fechamento e a coleta
+  trocarem o agregado inteiro sob a mesma exclusão, só com a sonda ligada, e fora do mutex da
+  entrega. Um buffer limitado de registros completos com descarte contado também serve.
+
+- **[B] NAF-M-B2 — A emissão e o despertar podem contar o mesmo tempo.** A thread de fences já
+  pode executar o callback assim que `SignalFence` solta `guard`, antes de o produtor voltar de
+  `InvalidateGPUCache`. `queued` só é carimbado depois desse retorno
+  (`fence_manager.h:171–191,225–246`). Com início 100, conclusão anterior 120, callback 150,
+  retorno 180 e fim 200, a sonda deu total 100, emissão 80 e despertar 50. A soma dá 130.
+  Uma conclusão anterior que ocorre entre a publicação e o retorno ainda pode aparecer como
+  “nothing ahead”. Além disso, `start` vem depois do primeiro `SignalFence` coalescido
+  (`fence_manager.h:200–220`), embora o relato inclua esse fence na emissão. **Fecha quando**
+  a publicação do marcador é carimbada na transição que o torna consumível e as parcelas
+  fecham o total mesmo com callback antecipado. Começar antes da emissão coalescida ou
+  explicitar e medir esse trecho em separado. Cobrir marcador antecipado, fila com trabalho
+  e emissão coalescida.
+
+- **[B] NAF-M-B3 — A linha soma outros caminhos de espera à espera que se quer reduzir.** A sonda
+  liga em todo `WaitPendingFences(true)`. O argumento padrão de `ReleaseFences` é `true`
+  (`rasterizer_interface.h:128`). `ProcessFenceActionMethod` pode aguardar em E e
+  `RequestGuestHostSync` também passa pelo gerente (`puller.cpp:370–375`,
+  `query_cache.h:700–703`). A linha junta tudo como se fosse espera da Frente por acquire.
+  **Fecha quando** a origem é identificada e o limiar de 1,5 ms/quadro usa apenas a população
+  da hipótese. Instrumentar a origem em `ForceFencesForAcquire` e testar duas origens na mesma
+  janela é uma opção.
+
+- **[D] NAF-M-D1 — Cauda observada ainda precisa ser explicada pelo lote novo.** Até o stub passa
+  por `PopAsyncFlushes` e pelo laço de callbacks (`fence_manager.h:365–381`). Só o fence real
+  tem `scheduler.Flush` e espera pelo tick (`vk_fence_manager.cpp:23–45`). A contagem de stubs
+  sem a separação dos tempos não diz quem compõe a cauda. Para julgar o Gargalo 1 de
+  `critical-path-study.md` §4, comparar a cauda real e stub e os dados efetivamente entregues.
+  Se o tempo vier de trabalho de entrega necessário ou de acordar a thread, esperar só o que
+  já estava comitado não tem o ganho que a cauda bruta sugere.
+
+**Rodou:** leitura do diff, produtores, consumidores e sonda C++ de publicação antecipada e troca
+de janela. **Não rodou:** baterias já relatadas ou a partida Windows com NAF-M.
