@@ -890,3 +890,20 @@ confere a saída de dentro de `DispatchCalls` e `ResumePending` após cancelamen
 
 **Rodou:** leitura dos caminhos de acquire, macro, lista, agendamento, fence e parada, e conferência da hipótese
 contra o Gargalo 1. **Não rodou:** SP-T-M, harness ou A/B, que dependem da instrumentação ou da implementação.
+
+### 32.126 Relato: SP-T-M entregue, a linha `Forced fence wait slice` (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
+
+- **O que mede (grupo `split`, nível `medium`).** Por espera forçada (`ForceFencesForAcquire`): o tempo da espera, o intervalo até a
+  próxima leitura de palavra da Frente (`ReadNativeSemaphoreWord` e a leitura direta do acquire: acquire com dreno ou poll,
+  de qualquer canal), a fatia (o menor dos dois) e o trabalho que o E consumiu no intervalo (ticks das entradas que o E
+  terminou; a entrada em curso no fim do intervalo fica de fora). Por espera: média e p95 do intervalo (p95 é a borda
+  superior do balde de potência de dois em us). Por segundo: ms/s de cada um; **por quadro = ms/s ÷ FPS** (o relatório não
+  tem contagem de quadros).
+- **Lacunas decididas.** (1) A fatia é a observada após o retorno do `force` (triagem, como 32.125 SP-T-D3 pede para ler). Não
+  separa por sítio e não conta acessos vivos de macro e lista (SP-T-B1 de 32.125): o pedido era só a janela de 32.123/32.124.
+  (2) Uma espera cortada por outra antes de qualquer leitura é contada à parte. (3) Na primeira janela da sessão a
+  conversão do intervalo em us usa um relógio ainda não calibrado (balde 0).
+- **Interferência (`measurement.md` 2).** Com o grupo e o nível ligados: dois relógios por espera forçada, um por leitura
+  de palavra (só testa um atômico), uma escrita sem leitura-modificação por entrada de anel que o E termina. Desligado: um
+  carregamento relaxado por leitura de palavra e por entrada de anel; sem relógio nem trava.
+

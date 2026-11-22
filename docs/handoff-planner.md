@@ -4,7 +4,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **SP-T retomado (usuário, 2026-11-22):** delta 32.124 (portão global nas leituras de palavra, espera obrigatória
-  separada da ociosa) com o revisor. A implementação espera a medida SP-T-M (32.123), a pedir ao codador depois do
+  separada da ociosa) com o revisor. A implementação espera a medida SP-T-M (32.123), entregue (linha `Forced fence wait slice`); falta a partida; vinha depois do
   VM-0-D3.
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
 - **VM-0 (`gpu-contract-inventory.md` 7.10.38 a 7.10.40):** VM-0 e VM-0-D1 entregues; o parecer 7.10.39 bloqueou

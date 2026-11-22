@@ -25,13 +25,13 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 - **Camada 2 do SP (`draw-path-plan.md` 32.116 e 32.119 §4):** desenho próprio; é o maior teto medido (10,6 ms).
 - **VM-0 (`gpu-contract-inventory.md` 7.10.40):** delta VM-0-D3 entregue; segue a revisão do delta e a partida.
-- **SP-T-M (`draw-path-plan.md` 32.123):** a medida que decide se o tíquete volta; ao codador (VM-0-D3 entregue).
+- **SP-T-M (`draw-path-plan.md` 32.123):** a medida que decide se o tíquete volta; entregue, falta a partida no Windows.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | SP-T-M: a medida da fatia entre a espera forçada e a próxima leitura de palavra | `inbox/coder.md`; `draw-path-plan.md` 32.123 |
+| Usuário (Windows) | SP-T-M: uma partida andando na Base com `EDEN_BACK_THREAD_STATS=2` para ler a linha `Forced fence wait slice` (slice por quadro = ms/s ÷ FPS; 1,5 ms ou mais por quadro: o desenho do SP-T volta) | `windows-pending.md`; `draw-path-plan.md` 32.123 |
 | Revisor | Delta VM-0-D3 (`b28161a4`), que libera a partida andando. Em seguida, o delta do SP-T (32.124), classe contrato | `inbox/reviewer.md` |
 | Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 espera o parecer do VM-0-D3. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
