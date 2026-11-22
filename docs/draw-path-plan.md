@@ -921,3 +921,18 @@ Tudo age só com `render_thread=on` (opt-in); com a política no padrão o camin
      escrita veria as palavras novas. `EDEN_INLINE_DEFER` ligado mantém o caminho de antes.
   4. Os contadores do C2-5 (dispatches postados e no E) estão na linha e ficam em zero.
 
+### 32.143 Leitura: Base com XP-1 e XP-2 travou aos 26 s (planejador, 2026-11-22; `3dd39272`, `docs/logs/2026-11-22-xp-3dd3927/`)
+
+- **Verificado no log (uma partida, sem stats).** `[Policy]` confirma `native_acquire_fences=posted` e
+  `acquire_answer=direct`, `render_thread=off`. A imagem 512 sai aos 23,2 s; a sessão fecha com 707 imagens; a última
+  linha do jogo é de 25,98 s e a seguinte é o `ForceStop` aos 104,1 s. 8.192 retomadas de canal até 24,6 s, sem erro
+  nem alarme. O jogo parou logo depois do vídeo de abertura, em silêncio.
+- **Hipótese (não confirmada).** Com `posted`, o release com download pendente fica em `uncommitted_operations` à
+  espera de um fence; a Frente pede esse fence uma vez por suspensão (32.141). Se o fence não nasce, o release não
+  pousa, o latch de `direct` não acende e o canal fica suspenso para sempre.
+- **Falta saber qual dos dois trava:** uma partida só com `posted` e uma só com `direct`.
+- **Regra violada pelo experimento:** nada falha em silêncio (`AGENTS.md` 5.1). Canal suspenso por mais de 2 s tem de
+  virar erro no log, com o canal, a palavra e o que está pendente, em qualquer nível de stats.
+- **C2-5 (32.142):** `parado`; a razão do codador vale (pede retrato do estado do compute e ordem do cache de buffers).
+  Retoma se, depois da medida do XP-3, o dispatch for o maior resto do E.
+

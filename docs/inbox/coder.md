@@ -1,26 +1,20 @@
 # Pedido em aberto ao codador
 
-**XP-1 e XP-2 entregues (32.141); XP-3 C2-1 a C2-4 entregues (32.142); o C2-5 espera decisão (32.142).**
-
 ```text
-Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior). As regras mudaram em `5c61ed2f`: leia
-`AGENTS.md` 4.1 e `docs/roles/coder.md` 1 antes de começar.
-Item: lote XP, três experimentos de desempenho do Ocarina.
-Classe: experimento (`AGENTS.md` 4.1), sem desenho fechado.
-Especificação: `draw-path-plan.md` 32.140 (o quê, a referência e a política de cada um). O que já foi levantado do
-nosso código está em 32.116 (1A e 1B) e 32.136 (C2-1 a C2-5). Ordem, cada experimento atrás da sua política:
-  1. XP-1: `native_acquire_fences=posted`.
-  2. XP-2: `acquire_answer=direct`.
-  3. XP-3: C2-1 a C2-5, só com `render_thread=on`.
-Em cada um: com a política no padrão, o caminho de hoje fica intacto; o modo aparece na linha `[Policy]`; um contador
-de quando o modo age (esperas evitadas, suspensões sem dreno, retomadas pelo latch); a linha em
-`docs/env-switches.md`; a seção 6 (`msvc-check` com 0 achados e os harnesses da área). Teste do mecanismo e mutação
-ficam para a promoção. Lacuna de thread, dono ou lifetime não para: decida do jeito mais simples que funciona e
-liste na entrega. Se XP-1 e XP-2 não se separarem sem custo, entregue juntos e diga por quê.
-Não fazer: mudar padrão; `if` por jogo; copiar arquivo inteiro da referência (porta-se o mecanismo, não a árvore).
-Pare: no fim de XP-2, com relato, para o usuário já medir; XP-3 vem em outra entrega. Antes disso, só se não der para
-manter o caminho antigo intacto com a política desligada.
-Resposta: modelo 4.2, mais a lista das lacunas decididas.
+Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
+Item: delta do lote XP: o travamento de XP-1 com XP-2 (`draw-path-plan.md` 32.143).
+Classe: experimento (`AGENTS.md` 4.1).
+Especificação:
+  1. Alarme (vale para os dois modos e para o padrão): canal suspenso num acquire nativo por mais de 2 s escreve um
+     erro no log, uma vez por suspensão, com canal, palavra, valor lido e esperado, modo das duas políticas, se há
+     release adiado pendente, o estado do gerente de fences e se o latch existe. Sem depender das estatísticas.
+  2. Ache o travamento. Hipótese de 32.143, a conferir: release adiado à espera de um fence que ninguém pede de novo.
+     Se for isso: enquanto houver canal suspenso e release adiado pendente, a Frente pede o fence a cada turno
+     ocioso e a cada abertura da válvula de 1 ms, não uma vez por suspensão.
+  3. Se não der para provar a causa pelo código, entregue só o alarme: a partida seguinte diz.
+Não fazer: mudar padrão; mexer no C2-5 (`parado`, 32.143).
+Pare: no fim da entrega.
+Resposta: modelo 4.2.
 ```
 
 **Tempo dos harnesses (usuário, 2026-11-22):** o `tools/frame-stats-harness/run.sh` já compila um objeto por arquivo,

@@ -148,6 +148,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Como o Lichii evita ler de volta as listas escritas pela GPU no Ocarina? | Marcadores na frente e despacho indireto de um slot no host (`nx2_list_indirect.h`; cita ~145 ms/s de espera antes). Não existe aqui. | verificado por amostra | `draw-path-plan.md` 32.116 1C; `xLichx` `1d471c6` |
 | Onde o Fritchii v6 corta E e R? | "One follower": o E aplica registradores, memória, buffers e pipeline; o R mantém visão por deltas e roda o `Draw`; fence postado. O `FRITCHII_ESPLIT` (E2) vem desligado. | verificado por amostra (subagente) | `draw-path-plan.md` 32.116 2B; `xFritchx` `c36d853` |
 | Como as referências evitam a espera forçada de fence no acquire? | Fritchii posta `ReleaseFences()` no anel e não espera (`ReleaseFencesForReadable`, ramo `no_wait`); Lichii atrasa só o report marcado como fence. Aqui o report não sincronizado já vai adiado (`SignalFenceCoalescedDeferred`); falta não parar a Frente (XP-1). | verificado | `draw-path-plan.md` 32.140 |
+| `native_acquire_fences=posted` com `acquire_answer=direct` roda o Ocarina? | Não em `3dd39272`: trava aos 26 s, depois do vídeo de abertura, sem erro no log. Causa em aberto (hipótese: release adiado à espera de fence). | medido, 1 partida | `draw-path-plan.md` 32.143 |
 
 ## Desempenho: ideias avaliadas e descartadas
 
