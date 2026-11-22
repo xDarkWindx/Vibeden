@@ -1,11 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-22. VM-0 e VM-0-D1 revistos sobre `513f0239`.
+Atualizado em 2026-11-22. Delta do SP-T revisto sobre `aad4f0ec` (32.122).
 
 ## 1. Agora
 
 - VM-0 bloqueado por VM-0-B1/B2 (7.10.39): cobertura da memória e janela do censo.
-- SP-T bloqueado por SP-T-B1 a B3 (32.120). Fechar a decisão pós-entrega, o progresso do tíquete e a política.
+- SP-T bloqueado por SP-T-B1 e B2 (32.122). Proteger o despacho sobreposto e a transição com o split
+  parando e o gerente vivo. SP-T-B3 fechado.
 - 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
 - Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
 
@@ -16,4 +17,4 @@ Atualizado em 2026-11-22. VM-0 e VM-0-D1 revistos sobre `513f0239`.
 
 ## 3. Passagens em aberto
 
-- O planejador encaminha o próximo delta de SP-T e atualiza a caixa do revisor.
+- A próxima passagem do SP-T é o delta de SP-T-B1 e B2 (32.122).

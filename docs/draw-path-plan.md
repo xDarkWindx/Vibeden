@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | `em desenho`; delta 32.121 (SP-T-B1 a B3) com o revisor. 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.121 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), depois entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` (SP-T-B1 e B2, 32.122). 1A e 1B `parado` (SP-B1 a SP-B4, 32.117). Etapa 0 lida (32.119) | 32.116 a 32.122 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -739,3 +739,52 @@ ativo e canal nativo dão `ticket`; qualquer outra dá `force`, dito no log. A l
 - **Faixa prevista, agora hipótese:** −1 a −3 ms na Base. O teto de 3,5 ms era do `idle`, que não espera; aqui a
   espera só se sobrepõe a um despacho.
 - **Pare se** (troca a incidência por tempo): a espera residual do passo 3b passar de 60% da latência da entrega.
+
+### 32.122 Parecer do delta SP-T (32.121) sobre `aad4f0ec` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: SP-T-B1 e SP-T-B2. SP-T-B3 fechado pelo opt-in, padrão `quiet`,
+exato `force` e modo efetivo por configuração em `plan.md` §4.
+
+- **[B] SP-T-B1 — O tíquete de A só protege as retomadas de A.** O primeiro despacho pode executar
+  um acquire novo de B sobre os mesmos bytes antes do callback do prefixo de A. Esse caminho drena E
+  e lê a palavra em `ProcessSemaphoreTriggerMethod`, fora das duas portas do delta
+  (`engines/puller.cpp:540–549`). O dreno de E não espera a thread que roda `PopAsyncFlushes` e os
+  callbacks (`fence_manager.h:338–349`). Um report ainda pode escrever os bytes por `memcpy`
+  (`query_cache.h:253–267`) enquanto B lê. O mesmo vale para um poll de B sem tíquete, ou com um tíquete
+  anterior já concluído (`engines/puller.cpp:431–434`). Em `force`, o prefixo de A termina antes de B
+  alcançar esses sítios. Relaxar a intercalação no convidado não autoriza uma corrida de memória no host.
+  O escalonador também testa e despacha cada canal antes de testar o próximo (`native_semaphore.h:30–42`).
+  Num roteiro com A já satisfeito pela entrega e B pronto, o delta permite B antes de A, mesmo dentro de
+  uma chamada de `ResumePending`. A sonda com o helper real deu A→B com entrega prévia e B→A com entrega
+  no despacho de B. A exigência de sequência igual à de `force` precisa distinguir esse caso da ordem
+  que se pretende preservar. **Fecha quando** o desenho define onde a primeira fatia pode correr com o
+  prefixo aberto, como ficam protegidas as leituras que podem alcançar bytes do relatório e em que ponto se
+  cobra a espera de A. Cobrir acquire novo e poll de B sobre a mesma palavra, a reentrada
+  `Scheduler::Push → ResumePending` (`control/scheduler.cpp:44–64`) e o caso em que B passa A.
+  Testar separadamente a ordem preservada e a intercalação declarada.
+
+- **[B] SP-T-B2 — Parar o split não completa a entrega.** Uma mudança de precisão em jogo pode chamar
+  `Drain(); Stop(false)` (`gpu_split.cpp:83–95`). O join em `Stop` só aguarda E (`:175–195`).
+  O gerente e a thread de fences seguem vivos. Se um report ainda estiver no prefixo, a regra
+  “parada do split conta como entregue” permite ao canal voltar ao poll sem o `release` do marcador,
+  com o mesmo risco de ler enquanto o callback escreve. Parar a sessão pode cancelar o consumidor,
+  pois ele deixa de executar. **Fecha quando** a transição com o canal vivo honra o prefixo antigo ou
+  demonstra que ele terminou antes de voltar ao poll. O callback precisa conservar um destino válido
+  até publicar ou ser descartado. Distinguir a espera ociosa (comando, conclusão ou parada) da espera
+  obrigatória do passo 3b (conclusão ou cancelamento). Uma fila não vazia satisfaz o primeiro predicado
+  mesmo com o tíquete pendente, e não pode liberar nem fazer girar o segundo.
+  Cobrir parada/reinício com o mesmo gerente e o callback retido, fila não vazia em 3b e
+  `NotifyShutdown` durante a espera (`gpu_thread.cpp:179–203`).
+
+- **[D] SP-T-D2 — Medir a fatia que chega ao Engine antes da entrega.** SP-T atua na fome de E do
+  Gargalo 1 de `critical-path-study.md` §4. A emissão ainda pode chamar `CatchUpRender(ReleaseFences)`
+  e `scheduler.Flush` (`vk_rasterizer.cpp:3879–3882`, `vk_fence_manager.cpp:23–45`), e o primeiro
+  despacho pode drenar E ou encontrar um canal já suspenso. Contar trabalho consumido por E antes da
+  entrega, além de trabalho que F publicou. Se os 130 ms/s brutos de `095412` reaparecerem no poll,
+  em E ou na cauda do quadro, o gargalo continua. No A/B do trajeto fixo, `force` é o controle de brilho,
+  folhagem e ordem, `quiet` é a referência de ganho. Manter `gpu_list_reads=verify` como controle de
+  divergência nova e conferir também a meta de pelo menos 1,5 ms na Base, o `1% low` e os quadros acima
+  de 40 ms.
+
+**Rodou:** leitura dos caminhos de acquire, escalonador, split e fences, e sonda C++ com três predicados
+de acquire e dois roteiros de ordem. **Não rodou:** Etapa 0 já relatada, harness e A/B do SP-T ainda sem implementação.
