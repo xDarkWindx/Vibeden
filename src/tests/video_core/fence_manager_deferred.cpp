@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <functional>
+#include <type_traits>
 #include <new>
 #include <vector>
 #include <chrono>
@@ -80,8 +82,35 @@ struct FakeCache {
     void AccumulateFlushes() {}
 };
 
+/// BC4-B5 (docs/draw-path-plan.md 32.111): stands for the proxy MSVC's debug iterators allocate whenever a list is constructed
+/// (default, copy, move, or from another allocator): every construction of the allocator is counted while `counting`. swap
+/// with equal allocators and move assignment construct none, as they allocate no proxy there.
+thread_local bool counting_list_constructions{};
+thread_local int list_constructions{};
+template <typename T>
+struct ListAllocator {
+    using value_type = T;
+    using propagate_on_container_move_assignment = std::true_type;
+    using is_always_equal = std::true_type;
+    ListAllocator() noexcept { Count(); }
+    ListAllocator(const ListAllocator&) noexcept { Count(); }
+    template <typename U>
+    ListAllocator(const ListAllocator<U>&) noexcept { Count(); }
+    ListAllocator& operator=(const ListAllocator&) noexcept = default;
+    T* allocate(std::size_t count) { return std::allocator<T>{}.allocate(count); }
+    void deallocate(T* pointer, std::size_t count) noexcept { std::allocator<T>{}.deallocate(pointer, count); }
+    template <typename U>
+    bool operator==(const ListAllocator<U>&) const noexcept { return true; }
+    static void Count() noexcept {
+        if (counting_list_constructions) {
+            ++list_constructions;
+        }
+    }
+};
+
 template <bool Async>
 struct Traits {
+    using OperationAllocator = ListAllocator<std::function<void()>>;
     using FenceType = FencePtr;
     using TextureCacheType = FakeCache;
     using BufferCacheType = FakeCache;
@@ -538,4 +567,40 @@ TEST_CASE("A texture download delivered at a fence is told to the buffer cache w
     CHECK(rig.buffer.noted.empty()); // the fence has not been released yet
     manager.SignalFence([] {});      // the next one releases the first: PopAsyncFlushes, with the buffer cache's notice
     CHECK(rig.buffer.noted == std::vector<std::pair<DAddr, u64>>{{0x1000, 64}, {0x7000, 8}});
+}
+
+TEST_CASE("Operation lists: taking the next list under the lock constructs none, from an empty pool or a warm one (BC4-B5)",
+          "[fence-deferred][qc1]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.buffer.wait = true; // no fence is released inside the SignalFence measured: only the take and the push run
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    int ran = 0;
+    // The one construction left is the list moved into pending_operations (deque::emplace_back), not the take.
+    const auto signal_constructions = [&] {
+        list_constructions = 0;
+        counting_list_constructions = true;
+        manager.SignalFence([] {});
+        counting_list_constructions = false;
+        return list_constructions;
+    };
+    // Cold: the pool is empty, the producer keeps an empty list (prewarmed after the lock).
+    REQUIRE(manager.SpareOperations().lists == 0);
+    manager.SyncOperation([&ran] { ++ran; });
+    CHECK(signal_constructions() == 1);
+    // Release it: its list comes back to the pool.
+    manager.CompleteAll();
+    manager.SignalOrdering();
+    manager.WaitPendingFences(true);
+    REQUIRE(ran == 1);
+    const auto warm = manager.SpareOperations().lists;
+    REQUIRE(warm >= 1);
+    // Hot: the list comes out of the pool by swap.
+    manager.SyncOperation([&ran] { ++ran; });
+    CHECK(signal_constructions() == 1);
+    CHECK(manager.SpareOperations().lists == warm - 1); // the warm list was taken, not left in the pool
+    manager.CompleteAll();
+    manager.SignalOrdering();
+    manager.WaitPendingFences(true);
+    CHECK(ran == 2);
 }

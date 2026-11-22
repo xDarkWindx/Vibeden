@@ -14,6 +14,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <queue>
@@ -45,6 +46,18 @@ public:
 
 protected:
     bool is_stubbed;
+};
+
+/// The allocator of the operation lists: std::allocator, or Traits::OperationAllocator where a test counts what the lists
+/// construct (BC4-B5, docs/draw-path-plan.md 32.111: under MSVC's debug iterators every list constructed allocates a proxy).
+template <typename Traits>
+struct FenceOperationAllocator {
+    using type = std::allocator<std::function<void()>>;
+};
+template <typename Traits>
+    requires requires { typename Traits::OperationAllocator; }
+struct FenceOperationAllocator<Traits> {
+    using type = typename Traits::OperationAllocator;
 };
 
 template <typename Traits>
@@ -149,7 +162,7 @@ public:
             uncommitted_operations.emplace_back(std::move(func));
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
-        uncommitted_operations = PullSpareOperations();
+        TakeSpareOperations();
         QueueFence(new_fence);
         if (!delay_fence) {
             func();
@@ -387,7 +400,7 @@ private:
     std::queue<TFence> fences;
     /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
     /// per element), recycled through `spare_operations`.
-    using OperationList = std::vector<std::function<void()>>;
+    using OperationList = std::vector<std::function<void()>, typename FenceOperationAllocator<Traits>::type>;
     static constexpr size_t kMaxSpareLists = 16;
     static constexpr size_t kMaxRetainedCapacity = 4096;
     static constexpr size_t kInitialReserve = 64;
@@ -398,12 +411,15 @@ private:
     std::array<OperationList, kMaxSpareLists> spare_operations;
     size_t num_spare_operations{};
 
-    /// A warm list, or an empty list the producer can prewarm after releasing `guard`.
-    [[nodiscard]] OperationList PullSpareOperations() noexcept {
-        if (num_spare_operations == 0) {
-            return {};
+    /// Makes `uncommitted_operations` (just moved into pending_operations) a warm list from the pool, or leaves it empty
+    /// for the producer to prewarm after releasing `guard`. No list is constructed here, under `guard` (BC4-B5, 32.111):
+    /// with MSVC's debug iterators a construction allocates a proxy inside a noexcept constructor, and a failure there
+    /// terminates. swap and clear allocate nothing; the slot keeps the empty list until RecycleOperations assigns it.
+    void TakeSpareOperations() noexcept {
+        uncommitted_operations.clear(); // moved from: empty in practice, cleared so it is by contract
+        if (num_spare_operations != 0) {
+            uncommitted_operations.swap(spare_operations[--num_spare_operations]);
         }
-        return std::exchange(spare_operations[--num_spare_operations], OperationList{});
     }
     /// Returns an already emptied list to the fixed pool if its capacity fits and there is a slot.
     void RecycleOperations(OperationList&& list) noexcept {
