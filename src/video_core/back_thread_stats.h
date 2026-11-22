@@ -650,7 +650,7 @@ struct Shared {
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
-    /// VM-0 (7.10.38; medium level of the textures group): the live images and their guest bytes by class and by age
+    /// VM-0 (7.10.38; medium level of the textures group): the live images and their accounted bytes by class and by age
     /// since the last use, [class * 3 + age] (video_memory_census.h), as of the last census pass (a gauge); the
     /// bytes created and deleted per class in the window; the ticks the last pass took and the passes made.
     std::array<std::atomic<u64>, 12> video_memory_images{}, video_memory_bytes{};

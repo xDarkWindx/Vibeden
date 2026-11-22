@@ -377,6 +377,20 @@ void TextureCache<P>::SweepSupersededTargets() {
 }
 
 template <class P>
+u64 TextureCache<P>::AccountedImageSize(const ImageBase& image) const noexcept {
+    // The one size the collector's total (total_used_memory) adds on RegisterImage and takes off on DeleteImage, and
+    // that the VM-0 census reads (7.10.38, VM-0-D1): the larger of the guest and the unswizzled size, transcoded when the
+    // image is ASTC uploaded by the accelerated path or converted, aligned to 1 KiB. The scaled copy is not in it: it
+    // comes and goes with ScaleUp and is accounted apart.
+    u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
+    if ((IsPixelFormatASTC(image.info.format) && True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
+        True(image.flags & ImageFlagBits::Converted)) {
+        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
+    }
+    return Common::AlignUp(tentative_size, 1024);
+}
+
+template <class P>
 void TextureCache<P>::MaybeRunVideoMemoryCensus() {
     // VM-0 (docs/gpu-contract-inventory.md 7.10.38), statistics only, under the cache lock that the caller of TickFrame
     // holds: one pass over the image slots per report interval (the clock is read every 64 frames, not every frame).
@@ -401,7 +415,7 @@ void TextureCache<P>::MaybeRunVideoMemoryCensus() {
         }
         const Image& image = slot_images[image_id];
         census.Add(ClassOfImage(image), VM::AgeOf(frame_tick, lru_cache.Tick(image.lru_index)),
-                   image.guest_size_bytes);
+                   AccountedImageSize(image));
     }
     for (size_t cls = 0; cls < VM::ClassCount; ++cls) {
         for (size_t age = 0; age < VM::AgeCount; ++age) {
@@ -2223,9 +2237,9 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
     const ImageId image_id = JoinImages(storage_info, gpu_addr, *cpu_addr, target);
     const Image& image = slot_images[image_id];
     if (census_probe) {
-        // VM-0: the class it has when it is created (the flags the collector will read), in guest bytes.
+        // VM-0: the class it has when it is created (the flags the collector will read), in accounted bytes.
         BackStats::Add(BackStats::shared.video_memory_created_bytes[static_cast<size_t>(ClassOfImage(image))],
-                       image.guest_size_bytes);
+                       AccountedImageSize(image));
     }
     if (BackStats::Enabled()) {
         // Statistics (P8, metric 8): whether an image was deleted lately at the address of this one (the overlaps this
@@ -3010,13 +3024,7 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
                         image.cpu_addr, image.guest_size_bytes);
         }
     }
-    u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
-    if ((IsPixelFormatASTC(image.info.format) &&
-         True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
-        True(image.flags & ImageFlagBits::Converted)) {
-        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
-    }
-    total_used_memory += Common::AlignUp(tentative_size, 1024);
+    total_used_memory += AccountedImageSize(image);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
 
     ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
@@ -3184,9 +3192,9 @@ template <class P>
 void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, FramebufferRemoval fb_removal) {
     ImageBase& image = slot_images[image_id];
     if (BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium)) {
-        // VM-0: the class it has when it dies, in guest bytes.
+        // VM-0: the class it has when it dies, in accounted bytes.
         BackStats::Add(BackStats::shared.video_memory_deleted_bytes[static_cast<size_t>(ClassOfImage(image))],
-                       image.guest_size_bytes);
+                       AccountedImageSize(image));
     }
     if (BackStats::Enabled()) {
         // Statistics (P8): an image created later at this address starts with a first upload; who deleted this one, and
@@ -3213,15 +3221,10 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     }
     const u64 scaled_bytes = image.HasScaled() ? GetScaledImageSizeBytes(image) : 0;
     total_used_memory -= scaled_bytes;
-    u64 tentative_size = (std::max)(image.guest_size_bytes, image.unswizzled_size_bytes);
-    if ((IsPixelFormatASTC(image.info.format) &&
-         True(image.flags & ImageFlagBits::AcceleratedUpload)) ||
-        True(image.flags & ImageFlagBits::Converted)) {
-        tentative_size = TranscodedAstcSize(tentative_size, image.info.format);
-    }
-    total_used_memory -= Common::AlignUp(tentative_size, 1024);
+    const u64 accounted_bytes = AccountedImageSize(image);
+    total_used_memory -= accounted_bytes;
     // What the ring below holds until it frees the image, for the collector's figure (TickFrame).
-    const u64 sentenced_bytes = Common::AlignUp(tentative_size, 1024) + scaled_bytes;
+    const u64 sentenced_bytes = accounted_bytes + scaled_bytes;
     const GPUVAddr gpu_addr = image.gpu_addr;
     const auto alloc_it = image_allocs_table.find(gpu_addr);
     if (alloc_it == image_allocs_table.end()) {

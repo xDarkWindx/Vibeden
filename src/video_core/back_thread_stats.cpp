@@ -623,7 +623,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                        Take(shared.video_memory_deleted_bytes[cls]) >> 20);
             }
             STATS_LINE(Textures, Medium, false,
-                       "Video memory by class (VM-0, guest bytes, images/MiB by age <=50, 51-600, >600 frames since the "
+                       "Video memory by class (VM-0, accounted bytes as the collector sums them, images/MiB by age <=50, 51-600, >600 frames since the "
                        "last use): {}; census passes {}, last pass {:.0f} us (a walk over the image slots under the "
                        "cache lock, once per interval)",
                        classes, shared.video_memory_census_passes.load(std::memory_order_relaxed),

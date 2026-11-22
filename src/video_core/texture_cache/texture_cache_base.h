@@ -377,6 +377,8 @@ private:
     void SweepSupersededTargets();
     /// VM-0 (7.10.38), statistics only: the census of the live images by class and age, once per report interval.
     void MaybeRunVideoMemoryCensus();
+    /// The size of an image in the collector's total (RegisterImage, DeleteImage) and in the census.
+    [[nodiscard]] u64 AccountedImageSize(const ImageBase& image) const noexcept;
     [[nodiscard]] VideoMemoryCensus::Class ClassOfImage(const ImageBase& image) const noexcept;
 
     /// Find or create an image view in the guest descriptor table
