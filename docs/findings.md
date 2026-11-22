@@ -377,6 +377,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O que fecha a revisão do Bloco 3 e de TC-M1? | LW-2b/FM-1 aprovados. BC-U2 aguarda teste dos avisos de geração em produção. TC-M1 aguarda limite de uma via grande e publicação após Build. | verificado por leitura e duas sondas do cache | `draw-path-plan.md` 32.104–32.105 |
 | O que acontece se a reserva ou a devolução de uma lista de fences falha em QC-1? | Na reserva, o modo assíncrono trava ao encerrar e o síncrono pode deixar uma operação sem publicação. Na devolução, a thread de fences pode terminar o processo. | três sondas de falha de alocação com o pai como controle | `draw-path-plan.md` 32.107 |
 | O delta final de BC-U2 e TC-M1 fecha os bloqueios? | BC4-B2 fecha. BC3-B7 ainda depende de execução dos avisos de textura e remap; BC4-B1 ainda falha no crescimento geométrico do STL alvo. | sonda do cache, controles do script e leitura do STL | `draw-path-plan.md` 32.109 |
+| O delta de QC-1 fecha as falhas na reserva e na devolução? | Sim para a reserva de 64 operações e para a devolução. A retirada ainda aloca proxies sob o lock no MSVC Debug (BC4-B5). | sondas Linux e leitura do STL alvo | `draw-path-plan.md` 32.111 |
 
 ## Lacunas desta versão
 

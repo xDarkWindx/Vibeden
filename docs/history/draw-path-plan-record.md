@@ -6802,3 +6802,26 @@ modelada, controle e delta. Controle 3/4 WFIs aceitos, três débitos e um selo.
 selo. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão de desenho. Jogo e A/B no Windows
 pendem da implementação.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.103 Relato: `QC-1`, o último commit do Bloco Crítico 4 (codador, 2026-11-22; sobre `5100ba3`)
+
+```text
+Item: QC-1 (Bloco Crítico 4, item 1; BC4-D3, BC4-D4). Commits: `a2b6d7b..ddd21ab` (1 commit de código). Relato: `draw-path-plan.md` 32.103.
+Harnesses: query-publication-harness `fence.sh`: 12 casos / 152 asserções, em `O2`, `ASan/UBSan` e `TSan` (declarada e ordem aleatória, sementes 11 e 12), 0 falhas e 0 data races. frame-stats-harness: 487 casos / 1.347.100 asserções em `O2`, `TSan` e `ASan/UBSan` (com fmt 10 por `CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`: o fmt 9 do apt não compila `uniform_stream_reuse.cpp`, do Bloco 3, no `dev`; o `ring_publish.cpp:181`, sensível a tempo, falhou 1 vez no `O2` e passou na repetição). query-segments-harness: 36 casos / 1.412.666 asserções e 13 / 96, nas 3 builds.
+Mutações: 11 mutantes novos `qc1-*` (`mutants.py` da pasta, sobre `fence_manager.h`) derrubados por asserção; 1 mutante só de TSan (a devolução à piscina fora do `guard`) rodado à mão: o TSan acusa data race. Dois mutantes equivalentes que achei no caminho viraram código (ver abaixo).
+msvc-check (base `5100ba3`): `query_cache.h` e `fence_manager.h` sem achado; os 28 achados são todos de `fence_manager_deferred.cpp`, que o `msvc-check` compila sem o `stub/` do harness (arquivo de teste de harness, sem `Settings::FenceMode`); o harness real compila e passa.
+Não compilou na nuvem: nenhum no `msvc-check` (só sintaxe); `query_cache.h` é template que a nuvem não instancia com o `vk_query_cache.cpp` real, então os `static_assert` de `ReportOperation` só valem de verdade no build do Windows.
+Só o Windows confirma: `sizeof(ReportOperation) == 48` e `is_trivially_copyable` com o MSVC; `operator new` e `std::deque::emplace_back` sob `CounterReportAt` zerados no perfil de `R` e da `GPUFencingThread`; queries e imagem sob `Accurate` + `Low` sem regressão (A/B de 32.96, seção 3, passo 1).
+Custo esperado: toca o caminho por report (55.000/s no Ocarina) e por fence. Por report: 1 functor de 48 B sem captura do streamer e nenhuma construção no retorno rápido de `Payload`. Por fence: 0 travas novas. Nada medido (a nuvem não roda o jogo).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Decisões:** `ReportOperation` é uma struct local de `CounterReportAt` (usa `impl` privado) e guarda `QueryLocation::raw` (`u32`), não o `QueryLocation`, para a trivialidade não depender do `BitField`. A chave `ring_shortcuts` deixa de escolher a captura (`BC4-D4`: `docs/env-switches.md`).
+- **`RecycleOperations` não limpa a lista:** quem chama a esvazia, fora do `guard` (um `clear()` dentro dela era equivalente e escondia o mutante).
+- **Acessor de teste novo em produção:** `FenceManager::SpareOperations()` (contagem e maior capacidade da piscina), só para o teste da piscina.
+- **Contagem de alocações:** o teste conta alocações de 1 KiB ou mais (a lista nasce com 2 KiB) com `operator new` substituído no próprio binário; um primeiro valor 5 veio de o `DelayedDestructionRing` guardar as fences até `TickFrame`, não da piscina (o teste chama `TickFrame`).
+- **Não testado:** o retorno rápido de `Payload` sem construir a operação (está na ordem do código de `query_cache.h`; instanciar o `QueryCacheBase` não cabe na nuvem).
+

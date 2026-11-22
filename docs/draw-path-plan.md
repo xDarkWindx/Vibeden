@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (BC3-B7, 32.109); Bloco 4: TC-M1 `bloqueado` (BC4-B1, 32.109), QC-1 delta `entregue` (32.108)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (BC3-B7, 32.109); Bloco 4: TC-M1 `bloqueado` (BC4-B1, 32.109), QC-1 `bloqueado` (BC4-B5, 32.111)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -178,26 +178,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Medidas e validação:** Windows Zelda sacada com `render_thread=on` (`EDEN_BACK_THREAD_STATS=1`): conferir que `CatchUpSite` cai drasticamente, todos os alarmes ficam em 0 (`owner_third`, `e_wait_holding_lock`, `waits_without_cap`, `two_threads`) e medir FPS contra `render_thread=off` no mesmo build.
 - **Deixas do revisor:** nenhuma específica.
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
-
-### 32.103 Relato: `QC-1`, o último commit do Bloco Crítico 4 (codador, 2026-11-22; sobre `5100ba3`)
-
-```text
-Item: QC-1 (Bloco Crítico 4, item 1; BC4-D3, BC4-D4). Commits: `a2b6d7b..ddd21ab` (1 commit de código). Relato: `draw-path-plan.md` 32.103.
-Harnesses: query-publication-harness `fence.sh`: 12 casos / 152 asserções, em `O2`, `ASan/UBSan` e `TSan` (declarada e ordem aleatória, sementes 11 e 12), 0 falhas e 0 data races. frame-stats-harness: 487 casos / 1.347.100 asserções em `O2`, `TSan` e `ASan/UBSan` (com fmt 10 por `CXX="g++ -isystem /tmp/native-ir/fmtinc -DFMT_HEADER_ONLY"`: o fmt 9 do apt não compila `uniform_stream_reuse.cpp`, do Bloco 3, no `dev`; o `ring_publish.cpp:181`, sensível a tempo, falhou 1 vez no `O2` e passou na repetição). query-segments-harness: 36 casos / 1.412.666 asserções e 13 / 96, nas 3 builds.
-Mutações: 11 mutantes novos `qc1-*` (`mutants.py` da pasta, sobre `fence_manager.h`) derrubados por asserção; 1 mutante só de TSan (a devolução à piscina fora do `guard`) rodado à mão: o TSan acusa data race. Dois mutantes equivalentes que achei no caminho viraram código (ver abaixo).
-msvc-check (base `5100ba3`): `query_cache.h` e `fence_manager.h` sem achado; os 28 achados são todos de `fence_manager_deferred.cpp`, que o `msvc-check` compila sem o `stub/` do harness (arquivo de teste de harness, sem `Settings::FenceMode`); o harness real compila e passa.
-Não compilou na nuvem: nenhum no `msvc-check` (só sintaxe); `query_cache.h` é template que a nuvem não instancia com o `vk_query_cache.cpp` real, então os `static_assert` de `ReportOperation` só valem de verdade no build do Windows.
-Só o Windows confirma: `sizeof(ReportOperation) == 48` e `is_trivially_copyable` com o MSVC; `operator new` e `std::deque::emplace_back` sob `CounterReportAt` zerados no perfil de `R` e da `GPUFencingThread`; queries e imagem sob `Accurate` + `Low` sem regressão (A/B de 32.96, seção 3, passo 1).
-Custo esperado: toca o caminho por report (55.000/s no Ocarina) e por fence. Por report: 1 functor de 48 B sem captura do streamer e nenhuma construção no retorno rápido de `Payload`. Por fence: 0 travas novas. Nada medido (a nuvem não roda o jogo).
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **Decisões:** `ReportOperation` é uma struct local de `CounterReportAt` (usa `impl` privado) e guarda `QueryLocation::raw` (`u32`), não o `QueryLocation`, para a trivialidade não depender do `BitField`. A chave `ring_shortcuts` deixa de escolher a captura (`BC4-D4`: `docs/env-switches.md`).
-- **`RecycleOperations` não limpa a lista:** quem chama a esvazia, fora do `guard` (um `clear()` dentro dela era equivalente e escondia o mutante).
-- **Acessor de teste novo em produção:** `FenceManager::SpareOperations()` (contagem e maior capacidade da piscina), só para o teste da piscina.
-- **Contagem de alocações:** o teste conta alocações de 1 KiB ou mais (a lista nasce com 2 KiB) com `operator new` substituído no próprio binário; um primeiro valor 5 veio de o `DelayedDestructionRing` guardar as fences até `TickFrame`, não da piscina (o teste chama `TickFrame`).
-- **Não testado:** o retorno rápido de `Payload` sem construir a operação (está na ordem do código de `query_cache.h`; instanciar o `QueryCacheBase` não cabe na nuvem).
 
 ### 32.106 Relato: delta final `BC3-B7` (BC-U2) e `BC4-B1`/`BC4-B2`/`BC4-D5` (TC-M1) (codador, 2026-11-22; `d0d09c1..aee3412`)
 
@@ -727,3 +707,32 @@ Parei por: fim do delta.
 **Rodou:** checagem estrutural e dois controles com aviso desativado; sonda C++ de falha em dois pontos
 e nova tentativa; O2 de fences e helper (16 casos / 175 asserções); leitura do STL do MSVC.
 **Não rodou:** baterias completas já relatadas em 32.106, build MSVC/Vulkan e A/B em jogo.
+
+### 32.111 Parecer do delta de QC-1 sobre `abade68e` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: BC4-B5 (tardio). BC4-B3 e BC4-B4 fechados.
+
+- **BC4-B3 fechado:** a reserva de 64 operações roda após enfileirar e contabilizar a fence e, no assíncrono,
+  liberar `guard` e notificar a thread. Injetar falha preservou FIFO e progresso nos dois modos. Uma sonda
+  nova parou o alocador durante a reserva: a fence publicou ainda com o produtor parado no delta e só depois
+  de soltá-lo no pai. Conferi o teste de duas fences, com `FlushCoalesced`, e o mutante que propaga a falha.
+- **BC4-B4 fechado:** devolver a lista usa atribuição entre vetores já construídos com o mesmo alocador, sem
+  crescimento do pool. O limite é de 16 listas e capacidade de 4.096 operações em cada. Os callables são
+  destruídos antes da devolução e fora de `guard` nos dois modos. Conferi a sonda de falha na antiga primeira
+  alocação do pool e o mutante que volta a alocar ao devolver.
+- **[B] BC4-B5 (tardio):** retirar uma lista ainda aloca sob `guard` em MSVC Debug. `PullSpareOperations`
+  cria `OperationList{}` na via fria e usa `std::exchange(slot, OperationList{})` na via quente
+  (`fence_manager.h:149–152,402–406`). Com `_ITERATOR_DEBUG_LEVEL=2`, o STL aloca um proxy no construtor
+  padrão e outro no construtor de movimento de `vector`. A remoção quente ganhou pelo menos o proxy do
+  vetor vazio passado ao `exchange`. Uma falha em qualquer desses construtores `noexcept` termina o
+  processo antes do tratamento de `bad_alloc` da reserva. Debug usa o runtime de depuração
+  (`CMakeLists.txt:198–207`). Evidência por leitura da implementação do STL, sem execução no MSVC.
+  **Fecha quando:** a retirada fria e a quente usam apenas objetos já construídos (por exemplo, troca direta
+  entre vetores existentes), sem alocar proxy no caminho do pool sob `guard`. Verificar ambas com iteradores
+  de depuração. [Construtores no STL 17.14](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L670) · [Alocação do proxy](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/xmemory#L1219) · [Padrão de Debug](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/yvals.h#L103)
+- A seção 7 de `critical-path-study.md` segue coberta pelos mesmos pontos de chamada. O delta reutiliza
+  a aquisição de `guard` e não adiciona pacotes nem esperas F/E/R. O perfil de alocações, `E + Park` e
+  cauda no Ocarina continuam pendentes conforme 32.108.
+
+**Rodou:** três modos da sonda de 32.107; sonda nova da reserva parada com o pai como controle; leitura do
+diff, testes, mutantes e STL do MSVC. **Não rodou:** baterias completas de 32.108, MSVC e A/B no jogo.
