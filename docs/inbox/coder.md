@@ -1,5 +1,7 @@
 # Pedido em aberto ao codador
 
+**Delta do lote XP entregue (`draw-path-plan.md` 32.144): alarme e correção do travamento.**
+
 ```text
 Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
 Item: delta do lote XP: o travamento de XP-1 com XP-2 (`draw-path-plan.md` 32.143).

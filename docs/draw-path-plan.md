@@ -936,3 +936,22 @@ Tudo age só com `render_thread=on` (opt-in); com a política no padrão o camin
 - **C2-5 (32.142):** `parado`; a razão do codador vale (pede retrato do estado do compute e ordem do cache de buffers).
   Retoma se, depois da medida do XP-3, o dispatch for o maior resto do E.
 
+### 32.144 Relato: o travamento do XP-1 e o alarme de 2 s (codador, 2026-11-22; causa verificada no código, não medida em jogo)
+
+- **Causa (verificado no código).** Com `native_acquire_fences=posted`, o release de um report final na criação
+  (`is_synced`, `QueryCacheBase::CounterReportAt`) ia a `FenceManager::SignalFenceCoalesced`, que o adiava para depois de um
+  fence quando havia download pendente (32.141). Logo depois da chamada o produtor faz `streamer->Free(new_query_id)`: a
+  operação adiada lia `query_base->value` de um slot liberado, que outro report reaproveita. A palavra recebia outro
+  valor, o latch do `direct` não acendia e o canal ficava suspenso para sempre. Era um defeito do XP-1, com ou sem XP-2.
+- **Correção.** O query cache pergunta antes (`RasterizerInterface::PostedReleaseMustWait`) e, com download pendente, toma
+  o caminho adiado que já existe (`SignalFenceCoalescedDeferred`, a query fica registrada até a operação rodar). O
+  `SignalFenceCoalesced` só adia o que não tem slot (o release de QMD com soma, uma closure). E a hipótese de 32.143
+  também foi atendida: em `posted`, a Frente pede o fence a cada turno ocioso e a cada checagem drenada que acha
+  release esperando fence (`DeferredReleasePending`), não uma vez por suspensão.
+- **Alarme.** Em todo modo e sem estatísticas: canal suspenso num acquire nativo por mais de 2 s escreve
+  `[AcquireAlarm]`, uma vez por suspensão, com canal, palavra lida (depois de um dreno, só nesse caminho de erro) e a
+  última vista, operação e valor esperado, os dois modos, release adiado pendente, o estado do gerente de fences e o
+  latch (`none`, `armed`, `lit`). Custo no caminho comum: um relógio por checagem de canal suspenso.
+- **Não provado em jogo:** que não haja outra causa. A partida seguinte com `posted,direct` diz: sem travar, ou com o
+  alarme apontando o que falta.
+

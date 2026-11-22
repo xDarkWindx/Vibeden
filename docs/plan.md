@@ -30,7 +30,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Lote XP (32.140): XP-1 e XP-2 entregues (32.141); XP-3 C2-1 a C2-4 entregues, C2-5 espera decisão (32.142). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
+| Codador | Lote XP (32.140): XP-1 e XP-2 entregues (32.141); XP-3 C2-1 a C2-4 entregues, C2-5 `parado` (32.143); delta do travamento e alarme entregue (32.144). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
 | Usuário (Windows) | XP-1 e XP-2 entregues (32.141): build e as quatro partidas de 32.140 (o quadro de comandos vem com a leitura da entrega). Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.140 |
 
