@@ -868,6 +868,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 [](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); }, std::memory_order_release);
             render_thread_verify = mode == RT::Mode::Verify;
             render_thread_on = mode == RT::Mode::On;
+            // XP-3 C2-3: the handle words in stream order, only where draws are posted (before any capture).
+            VideoCommon::RenderView::capture_stream_order = render_thread_on;
             if (render_thread_on) {
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.

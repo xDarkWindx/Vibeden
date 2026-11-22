@@ -665,6 +665,13 @@ struct RecordCapture {
     }
 };
 
+/// XP-3 C2-3 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): the captured words stay in the order E read them
+/// (the descriptor order) instead of being sorted by address on E; R reads them in the same order, so its lookup is the
+/// next word of the stream, and only a read out of that order sorts a copy, on R, once per draw. Set at the rasterizer's
+/// construction from the policy, before any capture; the counters are R's (relaxed).
+inline bool capture_stream_order{false};
+inline std::atomic<std::uint64_t> capture_stream_hits{}, capture_stream_sorts{};
+
 class HandleCapture {
 public:
     void Clear() {
@@ -780,6 +787,12 @@ public:
     }
     /// E, after the last Add: sorts for the lookups (a duplicate address keeps its first value: the same word read twice).
     void Seal() {
+        if (capture_stream_order) {
+            cursor = 0;
+            sorted_ready = false;
+            sealed = true;
+            return;
+        }
         std::stable_sort(words.begin(), words.end(),
                          [](const auto& a, const auto& b) { return a.first < b.first; });
         words.erase(std::unique(words.begin(), words.end(),
@@ -792,9 +805,29 @@ public:
         if (!sealed) {
             return false;
         }
-        const auto it = std::lower_bound(words.begin(), words.end(), address,
+        const std::vector<std::pair<std::uint64_t, std::uint32_t>>* table = &words;
+        if (capture_stream_order) {
+            if (!sorted_ready) {
+                if (cursor < words.size() && words[cursor].first == address) {
+                    value = words[cursor++].second;
+                    capture_stream_hits.fetch_add(1, std::memory_order_relaxed);
+                    return true;
+                }
+                // Out of the stream's order: the sorted copy Seal used to make, made here once for this draw.
+                sorted = words;
+                std::stable_sort(sorted.begin(), sorted.end(),
+                                 [](const auto& a, const auto& b) { return a.first < b.first; });
+                sorted.erase(std::unique(sorted.begin(), sorted.end(),
+                                         [](const auto& a, const auto& b) { return a.first == b.first; }),
+                             sorted.end());
+                sorted_ready = true;
+                capture_stream_sorts.fetch_add(1, std::memory_order_relaxed);
+            }
+            table = &sorted;
+        }
+        const auto it = std::lower_bound(table->begin(), table->end(), address,
                                           [](const auto& entry, std::uint64_t key) { return entry.first < key; });
-        if (it == words.end() || it->first != address) {
+        if (it == table->end() || it->first != address) {
             return false;
         }
         value = it->second;
@@ -806,6 +839,10 @@ public:
 
 private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;
+    /// C2-3, R only: the position of the next word of the stream, and the sorted copy made at the first read out of order.
+    mutable std::size_t cursor{};
+    mutable bool sorted_ready{};
+    mutable std::vector<std::pair<std::uint64_t, std::uint32_t>> sorted;
     std::vector<BlockCapture> blocks;
     std::vector<RecordCapture> records;
     std::unique_ptr<std::uint8_t[]> arena;
