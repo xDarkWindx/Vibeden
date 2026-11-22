@@ -72,8 +72,8 @@ TEST_CASE("list page copies: a page written twice before its copy is queued once
     CHECK(table.CanUseCopy(PageIndex, Words(0, 32)) == V::Hit); // both writes are inside the one copy
 }
 
-TEST_CASE("list page copies: each non-producer path makes the copy stale, by kind (LW2-B1)", "[list-page-copies]") {
-    for (const Kind kind : {Kind::Draw, Kind::Inline, Kind::Clear, Kind::Upload, Kind::Cpu, Kind::Delete}) {
+TEST_CASE("list page copies: each other GPU mutation makes the copy stale, by kind (LW2-B1)", "[list-page-copies]") {
+    for (const Kind kind : {Kind::Draw, Kind::Inline, Kind::Clear, Kind::Upload, Kind::Delete}) {
         INFO(static_cast<int>(kind));
         Table table;
         Produce(table, 10, 1);
@@ -86,6 +86,45 @@ TEST_CASE("list page copies: each non-producer path makes the copy stale, by kin
         Produce(table, 20, 2);
         CHECK(table.CanUseCopy(PageIndex, Words(0, 16)) == V::Hit);
     }
+}
+
+TEST_CASE("list page copies: CPU writes trim only touched GPU words", "[list-page-copies]") {
+    Table table;
+    Produce(table, 10, 1);
+    const auto writes = table.Find(PageIndex)->writes;
+
+    table.NoteMutation(Page + 64, 4, Kind::Cpu);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 4)) == V::Hit);
+    CHECK(table.Find(PageIndex)->cpu_touched_copy);
+
+    table.NoteMutation(Page + 4, 4, Kind::Cpu); // The aligned write retires that word from provenance.
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 1) | Words(2, 2)) == V::Hit);
+
+    table.NoteMutation(Page + 9, 2, Kind::Cpu); // An unaligned write may leave the whole word in provenance.
+    CHECK(table.CanUseCopy(PageIndex, Words(2, 1)) == V::FallbackIncomplete);
+    CHECK(table.CanUseCopy(PageIndex, Words(3, 1)) == V::Hit);
+    CHECK(table.Find(PageIndex)->writes == writes);
+    CHECK(table.TakePending().empty());
+}
+
+TEST_CASE("list page copies: CPU writes after a producer also trim its pending copy", "[list-page-copies]") {
+    Table table;
+    table.NoteMutation(Page, 4, Kind::ProducerCopy);
+    table.NoteMutation(Page + C::PageSize, 4, Kind::ProducerCopy);
+    table.NoteMutation(Page + C::PageSize - 1, 2, Kind::Cpu);
+    CHECK(table.TakePending().size() == 2);
+    REQUIRE(table.RecordCopy(PageIndex, 10, C::WordSet{}.set(), true, 1));
+    REQUIRE(table.RecordCopy(PageIndex + 1, 10, C::WordSet{}.set(), true, 2));
+    CHECK(table.CanUseCopy(PageIndex, Words(C::WordsPerPage - 1, 1)) == V::FallbackIncomplete);
+    CHECK(table.CanUseCopy(PageIndex + 1, Words(0, 1)) == V::FallbackIncomplete);
+    CHECK(table.Find(PageIndex + 1)->cpu_touched_copy);
+    CHECK(table.Find(PageIndex + 1)->cpu_cleared_since_producer.none());
+
+    table.NoteMutation(Page, 4, Kind::ProducerCopy);
+    table.NoteMutation(Page, 4, Kind::Cpu);
+    Produce(table, 20, 3);
+    CHECK(table.CanUseCopy(PageIndex, Words(0, 1)) == V::Hit);
+    CHECK_FALSE(table.Find(PageIndex)->cpu_touched_copy);
 }
 
 TEST_CASE("list page copies: a mutation between the producer and its copy keeps the page stale", "[list-page-copies]") {

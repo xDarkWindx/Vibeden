@@ -31,7 +31,7 @@ for build in o2 tsan asan; do
     esac
     echo "== build $build (recipe + actual pusher/puller/ring)"
     rm -f "$out/cmd-$build" "$out/integration-$build"
-    $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" $libs -o "$out/cmd-$build"
+    $CXX $common $flags -I "$root/src" "$root/src/tests/video_core/command_list_diag.cpp" "$root/src/tests/video_core/list_page_copies.cpp" $libs -o "$out/cmd-$build"
     $CXX $common $flags -I "$here/fakes" -I "$out" -I "$root/src" "$root/src/video_core/dma_pusher.cpp" "$root/src/video_core/gpu_split.cpp" "$root/src/video_core/gpu_thread_placement.cpp" "$out/puller.cpp" "$here/integration.cpp" $libs -Wl,--gc-sections -o "$out/integration-$build"
     echo "== run $build"
     for binary in "$out/cmd-$build" "$out/integration-$build"; do

@@ -2637,6 +2637,7 @@ bool BufferCache<P>::ServeListPagesFromCopies() {
             u64 page;
             const ListCopyStaging* staging;
             u64 tick;
+            bool cpu_touched_copy;
         };
         boost::container::small_vector<Candidate, 32> candidates;
         gpu_written_registry.ForEachListRun([&](u64 begin, u64 end) {
@@ -2657,7 +2658,8 @@ bool BufferCache<P>::ServeListPagesFromCopies() {
                 switch (list_page_copies.CanUseCopy(page, gpu_words)) {
                 case C::Verdict::Hit: {
                     const auto* const entry = list_page_copies.Find(page);
-                    candidates.push_back(Candidate{page, &entry->staging, entry->copy_tick});
+                    candidates.push_back(Candidate{page, &entry->staging, entry->copy_tick,
+                                                   stats && entry->cpu_touched_copy});
                     break;
                 }
                 case C::Verdict::FallbackNew:
@@ -2712,6 +2714,9 @@ bool BufferCache<P>::ServeListPagesFromCopies() {
             // CL-B4: a download staging that is not host-coherent is invalidated before the host reads it.
             runtime.InvalidateStaging(*candidate.staging);
             list_copy_served.emplace_back(candidate.page, candidate.staging->mapped_span.data());
+            if (candidate.cpu_touched_copy) {
+                BackStats::Add(lists.copy_hits_after_cpu, 1);
+            }
         }
         if (stats) {
             BackStats::Add(lists.copy_hits, list_copy_served.size());

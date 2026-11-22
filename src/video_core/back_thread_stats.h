@@ -300,6 +300,7 @@ struct GpuWrittenListCounters {
     std::atomic<u64> copy_pages{};                ///< ... the pages they copied
     std::atomic<u64> copy_skipped_unordered{};    ///< AUD-D1: producers inside a posted packet or a draw scope (no copy)
     std::atomic<u64> copy_hits{};                 ///< Snapshot pages read from a copy (no download)
+    std::atomic<u64> copy_hits_after_cpu{};       ///< Served copies whose coverage was trimmed by the CPU
     std::atomic<u64> copy_fallbacks_new{};        ///< ... downloaded: no copy of the page yet
     std::atomic<u64> copy_fallbacks_incomplete{}; ///< ... downloaded: the copy does not hold every GPU word
     /// ... downloaded: a mutation since the producer, by video_core/buffer_cache/list_page_copies.h MutationKind.

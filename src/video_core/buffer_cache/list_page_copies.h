@@ -27,7 +27,7 @@ inline constexpr std::size_t WordsPerPage = PageSize / 4;
 using WordSet = std::bitset<WordsPerPage>;
 
 /// Every path that changes the content of a buffer over a list page (32.42 LW2-B1). ProducerCopy is the only one a copy
-/// of the producer can follow; the others make the page stale until a producer writes it again.
+/// of the producer can follow. CPU writes clear coverage by word, and other writes stale the page.
 enum class MutationKind : std::uint8_t { ProducerCopy, Draw, Inline, Clear, Upload, Cpu, Delete };
 inline constexpr std::size_t NumMutationKinds = 7;
 
@@ -49,12 +49,14 @@ template <class Staging>
 class Table {
 public:
     struct Entry {
-        std::uint64_t writes{};          ///< every mutation of the page's content, of any kind
+        std::uint64_t writes{};          ///< mutations that can invalidate the whole copy
         std::uint64_t producer_writes{}; ///< `writes` as of the last ProducerCopy mutation
         std::uint64_t copy_writes{};     ///< `writes` the copy stands for (the copy was recorded after that mutation)
         std::uint64_t copy_tick{};
         WordSet covered{};               ///< the words of the page the copy holds
+        WordSet cpu_cleared_since_producer{};
         bool has_copy{};
+        bool cpu_touched_copy{};
         bool complete{};
         bool stale{};
         MutationKind stale_kind{MutationKind::Draw};
@@ -67,12 +69,32 @@ public:
             return;
         }
         const std::uint64_t first = address / PageSize;
-        const std::uint64_t last = (address + size - 1) / PageSize;
+        const std::uint64_t last_byte = address + size - 1;
+        const std::uint64_t last = last_byte / PageSize;
         for (std::uint64_t page = first; page <= last; ++page) {
             Entry& entry = entries[page];
+            if (kind == MutationKind::Cpu) {
+                const auto from = page == first ? address % PageSize : 0;
+                const auto to = page == last ? last_byte % PageSize + 1 : PageSize;
+                const auto word_from = from / 4;
+                const auto word_to = (to + 3) / 4;
+                if (entry.has_copy) {
+                    entry.cpu_touched_copy = true;
+                    for (auto word = word_from; word < word_to; ++word) {
+                        entry.covered.reset(word);
+                    }
+                }
+                if (entry.producer_writes > entry.copy_writes) {
+                    for (auto word = word_from; word < word_to; ++word) {
+                        entry.cpu_cleared_since_producer.set(word);
+                    }
+                }
+                continue;
+            }
             ++entry.writes;
             if (kind == MutationKind::ProducerCopy) {
                 entry.producer_writes = entry.writes;
+                entry.cpu_cleared_since_producer.reset();
                 if (std::find(pending.begin(), pending.end(), page) == pending.end()) {
                     pending.push_back(page);
                 }
@@ -108,7 +130,9 @@ public:
         }
         entry.staging = std::move(staging);
         entry.copy_tick = tick;
-        entry.covered = covered;
+        entry.covered = covered & ~entry.cpu_cleared_since_producer;
+        entry.cpu_touched_copy = entry.cpu_cleared_since_producer.any();
+        entry.cpu_cleared_since_producer.reset();
         entry.complete = complete;
         entry.has_copy = true;
         entry.copy_writes = entry.producer_writes;
