@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 40891 KiB em 52 pastas, 163 partidas.
+- Total guardado: 41116 KiB em 53 pastas, 164 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -64,6 +64,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
 | Mario Tennis Fever | `2026-11-13-dev-6423987` | `221142` | `6423987` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 43 | 2181 | 60.0 | 2 | 51.4 (21) | 0 | 0 | `native-shader-gaps.md` S16.36 | `04c77473` | 91 |
+| Ocarina | `2026-11-22-fatia-censo-2a7dfb7` | `181128` | `2a7dfb7` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 164 | 4487 | 29.1 | 168 | 5.3 (44) | 0 | 0 | `draw-path-plan.md` 32.131; `gpu-contract-inventory.md` 7.10.43 | `c4beca06` | 133 |
 | Ocarina | `2026-11-22-etapa0-99a68c0` | `165700` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 110 | 3276 | 36.3 | 258 | 4.8 (32) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `f748a450` | 115 |
 | Ocarina | `2026-11-22-etapa0-99a68c0` | `165445` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_GPU_SPLIT=0; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 81 | 1871 | 59.2 | 791 | 3.2 (18) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `cabf6c6d` | 80 |
 | Ocarina | `2026-11-22-etapa0-99a68c0` | `165313` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,diag_skip=draws-dispatches; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 114 | 4988 | 57.8 | 38 | 7.8 (49) | 0 | 0 | `draw-path-plan.md` 32.119; `gpu-contract-inventory.md` 7.10.38 | `32dc8554` | 67 |

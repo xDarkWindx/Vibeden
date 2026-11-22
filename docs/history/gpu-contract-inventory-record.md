@@ -6933,3 +6933,96 @@ conjunto só perde faixas em `TextureCache::UnmapMemory`.
 **Rodou:** só leitura (`discard_watch.h`, `nvhost_gpu.cpp`, `dma_pusher.cpp`, `texture_cache.h`, `buffer_cache.h` em
 `7c84528`). **Não rodou:** nenhum harness nem medida; é desenho sem código. Próximos ids: 7.10-B10 e 7.10-D12.
 
+
+<!-- moved from docs/gpu-contract-inventory.md -->
+
+#### 7.10.39 Parecer de VM-0 e VM-0-D1 sobre `13b66f8a` e `bc158b7e` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado como diagnóstico para decidir a causa do crescimento. [B] abertos: VM-0-B1 e VM-0-B2.
+
+- **[B] VM-0-B1 — Falta mostrar que parte do crescimento o censo explica.** O delta corrige os MiB de ASTC
+  e reaproveita a mesma fórmula-base de registro e deleção. A soma das classes cobre imagens registradas
+  e exclui cópias escaladas (`texture_cache.h:380–390,410–418,3222–3228`). Com suporte ao orçamento do
+  Vulkan, o coletor substitui o seu total por uso dos heaps consultado ao driver, descontadas as imagens
+  sentenciadas (`texture_cache.h:445–453`, `vulkan_device.cpp:1704–1714`). Portanto o maior grupo do
+  censo pode explicar uma fração pequena dos 5,3 GB de crescimento mesmo estando corretamente medido.
+  A linha atual sugere o mesmo total do coletor. **Fecha quando:** a linha explicita a base medida e
+  permite comparar sua evolução com o total do coletor da mesma amostra. Se o restante dominar, a hipótese
+  sobre a classe fica inconclusiva. Cobrir caso com estimativa das imagens estável e heap crescente, e
+  distinguir cópias escaladas da base estimada. Não precisa atribuir cada byte do driver a uma classe.
+
+- **[B] VM-0-B2 — A janela do censo é diferente da janela do relatório.** A cada 64 frames o código só
+  verifica se já passaram 4 s (`texture_cache.h:394–406`); o relatório imprime as células e a duração da
+  passada anterior junto com fluxos da janela atual (`back_thread_stats.cpp:612–631`). A 8 FPS, o primeiro
+  relatório aos 4 s sai zerado e aos 12 s ainda pode repetir a amostra dos 8 s. Mesmo a 28 FPS, o intervalo
+  entre passadas pode ser 4,57 s. **Fecha quando:** há um censo fresco por janela, ou a cadência fica explícita
+  no contrato e a linha identifica amostra ausente, nova ou reaproveitada, seu instante e a janela dos fluxos.
+  Cobrir a primeira janela, FPS baixo e relatório sem passada nova.
+
+- **[D] VM-0-D2 — Interpretação e custo.** Imagens podem mudar de classe durante a vida. Os MiB criados
+  e apagados registram a classe em cada extremo e não explicam sozinhos a variação do estoque por classe.
+  Para a hipótese ASTC, comparar crescimento de `CostlyLoad` antigo, total do censo e total do coletor
+  durante o trajeto. O custo medido cobre a passada sob a trava, não a formatação; o relatório monta
+  as strings mesmo quando a seleção suprime a linha. Conferir o limite de 200 µs na caminhada e ler a cauda
+  em rodada com o diagnóstico desligado antes de atribuí-la à pressão de memória.
+
+**Rodou** leitura dos diffs, do caminho de coleta e relatório, e simulação da cadência a 8 e 28 FPS.
+**Não rodou** baterias já registradas, o build MSVC ou a caminhada no Windows.
+
+#### 7.10.40 Decisão dos bloqueios de 7.10.39 e delta VM-0-D3 ao codador (planejador, 2026-11-22; sobre `4b8e37a6`)
+
+Os dois bloqueios procedem; a partida no Windows espera este delta.
+
+- **VM-0-B1 (a base do censo não é a do coletor).** A linha passa a trazer, da mesma amostra: o total do censo
+  (imagens registradas, tamanho contabilizado), os MiB das cópias escaladas em separado, e o total que o coletor usou
+  naquele quadro (`total_used_memory`), dizendo se veio do orçamento do driver ou da estimativa. Com isso a leitura
+  compara a evolução dos três. Regra de leitura: se o censo explicar menos da metade do crescimento do total do
+  coletor no trajeto, a hipótese por classe fica inconclusiva e o item seguinte é o que o driver conta fora das imagens.
+- **VM-0-B2 (janela do censo e janela do relatório).** Um censo fresco por janela: o relatório pede a amostra e a
+  thread dona do cache a tira no quadro seguinte. A linha diz o número da amostra, o instante dela e se é nova,
+  ausente (primeira janela ou nenhum quadro desde o pedido) ou reaproveitada; os fluxos criados e apagados seguem a
+  janela do relatório, e a linha diz isso.
+- **VM-0-D2:** incorporada. As strings só são montadas quando a linha sai. Na leitura, o crescimento de `CostlyLoad`
+  antigo se compara ao do censo e ao do coletor, não aos fluxos; a cauda se lê numa partida sem o diagnóstico.
+- **Testes:** caso com a estimativa das imagens estável e o total do coletor crescendo (a linha mostra a diferença);
+  primeira janela, FPS baixo e relatório sem amostra nova; mutação que imprime a amostra velha como nova.
+- **Pare se:** a amostra por pedido exigir trava nova entre a thread do relatório e a do cache além de um atômico.
+- **Entregue (codador, 2026-11-22; verificado no código e no harness, não medido em jogo).** A amostra é por pedido: o
+  relatório pede (`video_memory_requested`) e a thread do cache a tira no primeiro quadro seguinte
+  (`MaybeRunVideoMemoryCensus`; a cadência por relógio saiu). A linha diz o número da amostra, `new`, `reused`, `absent`
+  ou `in progress` (`VideoMemoryCensus::Judge`, com número de início antes das células e de fim depois, só atômicos), quanto
+  antes do relatório foi tirada, o total do censo, as cópias escaladas à parte, o total do coletor naquele quadro (driver
+  ou estimativa) e a variação de cada um desde a amostra anterior com a porcentagem que o censo explica. Os fluxos seguem
+  a janela do relatório, e a linha diz isso. **Decisão local:** "em andamento" omite as células em vez de lê-las; a
+  primeira janela é `absent` até um quadro tomar o pedido do descarte da sessão.
+
+#### 7.10.41 Parecer do delta VM-0-D3 sobre `b28161a4` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado como diagnóstico da caminhada. [B] abertos: VM-0-B1 e VM-0-B2.
+
+- **[B] VM-0-B1 — O comparativo imprime uma conclusão errada quando o heap cresce e o censo diminui.**
+  `ExplainedPercent(-10, 50)` dá −20; o formatador testa `explained < 0` e imprime que o total não cresceu,
+  embora tenha crescido 50 MiB (`video_memory_census.h`, `ExplainedPercent`; `back_thread_stats.cpp:658–665`).
+  Isso encobre justamente o crescimento fora do censo. As três bases aparecem agora, mas o total vem de antes
+  de `SweepSupersededTargets`, que pode abater imagens antes de o coletor conferir os limites
+  (`texture_cache.h:447–470,3230–3235`). **Fecha quando** o relatório usa a direção do total para decidir se
+  há crescimento a explicar, cobre a mensagem com censo em queda e total em alta e identifica com precisão
+  o instante do total em relação à varredura e à decisão do coletor.
+
+- **[B] VM-0-B2 — A geração validada pode ser diferente da geração lida.** Com o pedido 2 aberto, o
+  relatório pode ler `begin=end=1`, classificar `reused` e ler parte das células. Se o quadro começar
+  a publicar 2 nesse ponto, o restante das células, o total ou o carimbo pode vir de 2. A identidade é
+  conferida apenas antes das cargas (`back_thread_stats.cpp:624–672`, `texture_cache.h:401–437`).
+  O relatório roda no caminho de draw (`vk_rasterizer.cpp:1174,1743`), enquanto o censo sai de
+  `Composite` (`renderer_vulkan.cpp:278–283`), que também pode rodar fora do dono
+  (`gpu.cpp:478–493,498–526`). Os atômicos evitam corrida C++ sobre os campos, mas não garantem um retrato
+  coerente. Também pode haver amostra válida publicada após a captura de `now_stamp`: a subtração
+  sem sinal dá volta e imprime uma idade enorme (`back_thread_stats.cpp:670–672,1459–1474`).
+  **Fecha quando** uma amostra impressa, inclusive a reaproveitada, tem todos os campos da geração
+  anunciada, a idade tem referência temporal válida e o histórico só avança com retrato coerente.
+  Testar a troca de geração durante a cópia e a conclusão entre a abertura e a leitura do relatório.
+  Os casos puros de `Judge` já relatados dão estados corretos para dois números fixos.
+
+**Rodou:** leitura da faixa e sonda C++ de três casos (troca de geração, carimbo posterior e contribuição negativa).
+**Não rodou:** harness e MSVC já relatados nem caminhada e custo de 200 µs, que dependem da partida no Windows.
+

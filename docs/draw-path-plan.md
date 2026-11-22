@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.130): falta provar que a entrada liberada não executa draw adiado. Guardas de leitura, B2 e B3 fechados no desenho. A implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.130 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro: próxima medida, NAF-M. Em paralelo: desenho da camada 2 | 32.116 a 32.131 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -731,3 +731,24 @@ cobre o hit do MD, a composição e a lista retomada. DMA declarado espera. B2 e
 
 **Rodou:** leitura dos caminhos de publicação, consumo e fim de lista, e sonda C++ com dois estados de draw
 adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete ainda sem implementação.
+
+### 32.131 SP-T retirado: leitura da partida `181128` e do parecer 32.130 (planejador, 2026-11-22; sobre `558694d8`)
+
+- **Medido (`181128`, `2a7dfb7b`, Base parada, janela 55 a 75 s, 27,1 FPS; `logs/2026-11-22-fatia-censo-2a7dfb7/`).**
+  130 esperas forçadas por segundo, 1,08 ms cada: **139 ms/s, 5,1 ms por quadro**. A próxima leitura de palavra vem
+  10 µs depois (p95 16 µs) e o E consome 0,15 ms/s nesse intervalo: fatia de 1,3 ms/s, 0,05 ms por quadro.
+- **O que a medida vale.** Esses 10 µs são o poll da mesma submissão, que o desenho pularia (32.130 SP-T-D3): o número
+  sozinho não é teto do desenho. Quem fecha a questão é o próprio 32.130: a chamada adiada de fim de lista, enviada
+  quando o `Step` para no acquire, já é portão, e só a escrita escalar que entra no `method_sink` passa antes da
+  entrega. O E não recebe draw, dispatch nem consumo do sink com o marcador aberto.
+- **Decisão: SP-T `retirado`.** SP-T-B1 de 32.130 procede e não ganha delta: com as guardas que a segurança exige, o
+  passo não alimenta o E, e é o E com fome o que ele atacava. O que o retomaria: uma prova por efeito que libere draw
+  ou dispatch antes da entrega, que é o desenho parado de 1A (32.117).
+- **O que fica de útil.** A espera forçada custa 5,1 ms por quadro, mais do que os 3,5 ms do teste com `idle`. A linha
+  `Forced fence wait slice` fica como contador dessa espera.
+- **Próxima medida, NAF-M (sem mudar comportamento; classe localizada).** Em cada espera forçada, na thread de fences:
+  quanto tempo passa entre a conclusão do último fence que já estava na fila antes do marcador e a conclusão do
+  marcador, e se o fence do marcador era real ou stub. É a parte da espera que existe só porque o marcador fecha um
+  lote novo no fim da fila. Se ela for 1,5 ms por quadro ou mais, cabe um desenho pequeno: esperar só o que já estava
+  comitado, com a Frente bloqueada como hoje (sem concorrência nova), e conferir a imagem. Abaixo disso, a espera
+  forçada só cai com 1A.
