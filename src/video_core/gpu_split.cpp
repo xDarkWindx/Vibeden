@@ -701,6 +701,12 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();
                 BackStats::draw_thread.ring_ticks[kind] += now - entry_start;
+                // SP-T-M: E's running total for the front to read (E is the only writer: no read-modify-write).
+                if (BackStats::ForcedWaitSliceProbe()) {
+                    BackStats::shared.back_consumed_ticks.store(
+                        BackStats::shared.back_consumed_ticks.load(std::memory_order_relaxed) + (now - entry_start),
+                        std::memory_order_relaxed);
+                }
                 ++BackStats::draw_thread.ring_count[kind];
                 if (ring_probes) {
                     if (kind < 3) {
