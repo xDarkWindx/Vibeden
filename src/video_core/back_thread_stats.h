@@ -375,12 +375,6 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
-    /// SP-T-M (draw-path-plan.md 32.123): the slice between a forced fence wait and the front's next read of a semaphore
-    /// word, with the work E consumed in it (medium level of the split group). `back_consumed_ticks` is E's running total
-    /// of ticks in finished ring entries, stored by E alone and never zeroed, read by the front; the report takes the
-    /// totals of the tracker each window.
-    std::atomic<u64> back_consumed_ticks{};
-    ForcedWaitSlice::Tracker forced_wait_slice;
     /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
     ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
@@ -754,8 +748,8 @@ inline void StoreAutoGauges(double entries_per_epoch, double snapshot_ticks, dou
 /// counter of the report); 0 before the first report of the process (always with the statistics off).
 [[nodiscard]] double TicksPerMicrosecond();
 
-/// Whether the SP-T-M probes run (the split group at the medium level): the forced waits and the front's word reads note
-/// themselves, and E stores its consumed ticks. One relaxed load when the statistics are off.
+/// Whether the NAF-M probes run (the split group at the medium level): the forced waits and the fence thread note
+/// themselves. One relaxed load when the statistics are off.
 [[nodiscard]] inline bool ForcedWaitSliceProbe() {
     return Probes(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium);
 }

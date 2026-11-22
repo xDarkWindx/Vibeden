@@ -40,18 +40,7 @@ namespace {
 constexpr u32 Gf100BindClassMask = 0xffff;
 constexpr u32 Gf100BindValidMask =  0x1f0000 | Gf100BindClassMask;
 
-// SP-T-M: the front is about to read a semaphore word, which closes the gap that a forced wait left open.
-void NoteWordRead() {
-    namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::ForcedWaitSliceProbe()) {
-        BackStats::shared.forced_wait_slice.OnWordRead(
-            BackStats::Stamp(), BackStats::shared.back_consumed_ticks.load(std::memory_order_relaxed),
-            BackStats::TicksPerMicrosecond());
-    }
-}
-
 u32 ReadNativeSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
-    NoteWordRead();
     const auto cpu_address = dma_pusher.memory_manager.GpuToCpuAddress(address);
     if (cpu_address && dma_pusher.rasterizer->MustFlushRegion(*cpu_address, sizeof(u32), VideoCommon::CacheType::BufferCache)) {
         namespace BackStats = VideoCommon::BackStats;
@@ -282,19 +271,10 @@ u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, s
         start = BackStats::Stamp();
     }
     u32 word;
-    // SP-T-M: the wait alone (not the read after it), and the clock where the gap starts.
-    const bool slice_probe = BackStats::ForcedWaitSliceProbe();
-    u64 slice_wait = 0;
     {
         const BackStats::ScopedSharedTime fence_time{ticks};
-        const u64 slice_start = slice_probe ? BackStats::Stamp() : 0;
         dma_pusher.rasterizer->ReleaseFences(true);
-        slice_wait = slice_probe ? BackStats::Stamp() - slice_start : 0;
         word = ReadNativeSemaphoreWord(dma_pusher, address);
-    }
-    if (slice_probe) {
-        BackStats::shared.forced_wait_slice.OnForcedWaitEnd(
-            slice_wait, BackStats::Stamp(), BackStats::shared.back_consumed_ticks.load(std::memory_order_relaxed));
     }
     if (probe) {
         const u64 wait_ticks = BackStats::Stamp() - start;
@@ -564,7 +544,6 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         const bool probe = VideoCommon::BackStats::Enabled() && dma_pusher.channel_state.native_abi;
         DrainBack(VideoCommon::BackStats::DrainSemaphoreAcquire);
         do {
-            NoteWordRead();
             u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
             if (dma_pusher.channel_state.native_abi) {
                 word = ReadNativeSemaphoreWord(dma_pusher, regs.semaphore_address.SemaphoreAddress());

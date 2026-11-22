@@ -356,18 +356,9 @@ CENSUS_MUTATIONS = {
 }
 
 SLICE_REL = "video_core/forced_wait_slice.h"
-# docs/draw-path-plan.md 32.123 (SP-T-M): the slice of a forced fence wait. Each pattern occurs once.
+# docs/draw-path-plan.md 32.131 (NAF-M): the split of a forced fence wait and the shared buckets. Each pattern occurs once.
 SLICE_MUTATIONS = {
-    "fws-slice-is-larger": ("    return wait_ticks < gap_ticks ? wait_ticks : gap_ticks;", "    return wait_ticks < gap_ticks ? gap_ticks : wait_ticks;"),
-    "fws-slice-is-wait": ("    return wait_ticks < gap_ticks ? wait_ticks : gap_ticks;", "    return wait_ticks;"),
     "fws-elapsed-wraps": ("    return to > from ? to - from : 0;", "    return to - from;"),
-    "fws-read-without-wait-counts": ("        if (!open.exchange(false, std::memory_order_acq_rel)) {\n            return;\n        }\n", "        open.store(false, std::memory_order_acq_rel);\n"),
-    "fws-wait-not-closed": ("        if (!open.exchange(false, std::memory_order_acq_rel)) {", "        if (!open.load(std::memory_order_acquire)) {"),
-    "fws-replace-not-counted": ("        if (open.exchange(true, std::memory_order_acq_rel)) {\n            open_replaced.fetch_add(1, std::memory_order_relaxed);\n        }", "        open.store(true, std::memory_order_acq_rel);"),
-    "fws-gap-from-start": ("Elapsed(end_stamp.load(std::memory_order_relaxed), now)", "now"),
-    "fws-e-not-subtracted": ("Elapsed(e_at_end.load(std::memory_order_relaxed), e_now)", "e_now"),
-    "fws-beyond-strict": ("        if (gap >= wait) {", "        if (gap > wait) {"),
-    "fws-take-keeps-totals": ("        totals.wait_ticks = take(total_wait);", "        totals.wait_ticks = total_wait.load(std::memory_order_relaxed);"),
     "fws-tail-from-queued": ("    split.tail = Elapsed(ahead_until, tail.done);", "    split.tail = Elapsed(tail.queued, tail.done);"),
     "fws-tail-from-prev": ("    split.tail = Elapsed(ahead_until, tail.done);", "    split.tail = Elapsed(tail.prev_finished, tail.done);"),
     "fws-ahead-from-start": ("    split.ahead = Elapsed(tail.queued, ahead_until);", "    split.ahead = Elapsed(tail.start, ahead_until);"),
