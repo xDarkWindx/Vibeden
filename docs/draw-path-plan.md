@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.127 (acessos vivos da Frente no portão) com o revisor; SP-T-B2 fechado (32.125); a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.127 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.128); B2 e B3 fechados no desenho; a implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.128 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -929,3 +929,50 @@ SP-T-B1 procede: macro e lista também leem memória viva do jogo. A regra de 32
 - **A SP-T-M entregue (32.126) é teto, não a fatia.** Ela mede até a próxima leitura de palavra e não vê os
   portões de macro e de lista deste delta, então superestima. Leitura: teto abaixo de 1,5 ms por quadro na Base,
   SP-T `retirado`; teto acima, a medida ganha os sítios novos antes de qualquer implementação.
+
+### 32.128 Parecer do delta SP-T (32.127) sobre `40f89b3a` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: SP-T-B1 (reincidente). SP-T-B2 e B3 fechados no desenho.
+
+- **[B] SP-T-B1 — Classificar pelo acesso real aos bytes, inclusive no Engine.** O delta põe os ramos
+  `ReadUnsafe` e `ReadMacroMemory` atrás do portão e ao mesmo tempo isenta o acerto do MD como dado copiado.
+  `macro_read_md.h:618–648` mostra que a foto registra a validade, e um `Hit` em `snapshot` chama
+  `ReadUnsafe`. Só o ramo de encaminhamento em `snapshot` devolve `read_forward` diretamente.
+  `verify` faz a leitura comparativa e a drenada (`:651–659`). A sonda com `AnswerRead` real obteve 5 no
+  miss, depois 7 no hit após alterar o modelo de memória, com uma chamada a `ReadUnsafe` e sem segundo dreno.
+  A cópia da submissão também prova apenas de onde vêm as palavras da lista. Decodificá-las pode publicar
+  um método DMA que escreve memória viva em E (`dma_pusher.cpp:809–842`, `gpu_split.cpp:561–570`).
+  O preenchimento por constante de 1 ou 2 bytes de `MaxwellDMA::Launch` chama `WriteBlockUnsafe` sobre o
+  endereço do convidado (`maxwell_dma.cpp:96–115`). Se esse destino sobrepõe o report retido, pode escrever
+  enquanto o callback copia o report (`memory_manager.cpp`, `WriteBlockImpl`; `query_cache.h:253–267`).
+  `force` fecha esse prefixo antes de publicar o método seguinte. **Fecha quando** o desenho cobre o
+  `Hit` real e define quais operações podem ser publicadas antes da entrega, considerando o que E fará
+  ao consumi-las. Um teste precisa segurar o callback e mostrar o que ocorre com o hit de macro e com um
+  DMA disparado por uma lista já copiada sobre a mesma faixa. Tirar cada guarda deve derrubar o caso.
+
+  **Como eu faria, para o planejador.** Começaria conservador. Usaria o mesmo `SettleDelivery` antes de
+  `ReadEnv::ReadUnsafe`, do primeiro `FlushPages` ou `ReadSafe` de um ramo vivo e antes de construir o
+  leitor de lista viva ou pedir a composição que toca memória. Com o tíquete aberto, a Frente pode
+  decodificar cópias próprias e preparar trabalho. Antes de publicar uma operação de E que possa tocar
+  memória do convidado ou cujo efeito seja desconhecido, esperaria o marcador na Frente, fora das travas
+  de cache, da fila e do escalonador. Liberaria publicação antecipada só para operações com efeito provado
+  independente do prefixo. A suspensão fica pendente enquanto o marcador está aberto, inclusive quando
+  há nota. No poll sem despacho, a conclusão já publicada tem precedência: poll com entrega confirmada
+  decide, poll com tíquete ainda aberto devolve pendente. Propagaria cancelamento sem tocar os bytes.
+  Usaria um teste com callback retido que registra `marker → leitura/escrita` na faixa comum e verifica
+  progresso para uma operação independente. Uma nota de acquire novo pode continuar sendo calculada
+  na Frente, sujeita à mesma guarda antes de publicar os efeitos.
+
+- **[D] SP-T-D3 — A medida atual pode errar para os dois lados.** A SP-T-M de 32.126 ignora acessos de
+  macro, lista e publicação que podem encurtar a fatia. No sentido oposto, `Scheduler::Push` faz
+  `ResumePending` antes de outra submissão (`control/scheduler.cpp:44–64`). No `force` esse poll pode ler e
+  fechar a amostra de 32.126. O delta pula esse poll enquanto a entrega estiver pendente e pode alcançar
+  um despacho seguinte. Assim, o valor atual pode servir à triagem, mas ficar abaixo de 1,5 ms/quadro
+  por si só não demonstra que o desenho fica abaixo do limiar. Mediria por causa do primeiro corte,
+  incluindo o poll que seria pulado e os novos pontos protegidos, e quanto trabalho E poderia
+  realmente consumir antes da entrega. O SP-T só ajuda o Gargalo 1 de `critical-path-study.md` §4 se
+  esse trabalho reduzir a fome de E sem devolver a espera no próximo acesso. No A/B, conferir tempo de
+  quadro e cauda contra `quiet`, e imagem e ordem contra `force`.
+
+**Rodou:** leitura do desenho, dos caminhos reais de macro, DMA, agendamento e fence, e sonda C++ de miss seguido
+de hit com `AnswerRead` real. **Não rodou:** baterias já relatadas, SP-T-M no Windows ou A/B do tíquete ainda sem implementação.
