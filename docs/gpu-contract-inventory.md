@@ -4447,3 +4447,36 @@ motivo, substituídas ainda vivas (quantas e MiB).
   `Video memory`, e a hipótese a decidir é justamente sobre essa classe. **VM-0-D1 (ao codador):** o censo e os MiB
   criados e apagados usam o tamanho contabilizado, por uma função única com o registro. A partida no Windows espera
   esse delta.
+
+#### 7.10.39 Parecer de VM-0 e VM-0-D1 sobre `13b66f8a` e `bc158b7e` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado como diagnóstico para decidir a causa do crescimento. [B] abertos: VM-0-B1 e VM-0-B2.
+
+- **[B] VM-0-B1 — Falta mostrar que parte do crescimento o censo explica.** O delta corrige os MiB de ASTC
+  e reaproveita a mesma fórmula-base de registro e deleção. A soma das classes cobre imagens registradas
+  e exclui cópias escaladas (`texture_cache.h:380–390,410–418,3222–3228`). Com suporte ao orçamento do
+  Vulkan, o coletor substitui o seu total por uso dos heaps consultado ao driver, descontadas as imagens
+  sentenciadas (`texture_cache.h:445–453`, `vulkan_device.cpp:1704–1714`). Portanto o maior grupo do
+  censo pode explicar uma fração pequena dos 5,3 GB de crescimento mesmo estando corretamente medido.
+  A linha atual sugere o mesmo total do coletor. **Fecha quando:** a linha explicita a base medida e
+  permite comparar sua evolução com o total do coletor da mesma amostra. Se o restante dominar, a hipótese
+  sobre a classe fica inconclusiva. Cobrir caso com estimativa das imagens estável e heap crescente, e
+  distinguir cópias escaladas da base estimada. Não precisa atribuir cada byte do driver a uma classe.
+
+- **[B] VM-0-B2 — A janela do censo é diferente da janela do relatório.** A cada 64 frames o código só
+  verifica se já passaram 4 s (`texture_cache.h:394–406`); o relatório imprime as células e a duração da
+  passada anterior junto com fluxos da janela atual (`back_thread_stats.cpp:612–631`). A 8 FPS, o primeiro
+  relatório aos 4 s sai zerado e aos 12 s ainda pode repetir a amostra dos 8 s. Mesmo a 28 FPS, o intervalo
+  entre passadas pode ser 4,57 s. **Fecha quando:** há um censo fresco por janela, ou a cadência fica explícita
+  no contrato e a linha identifica amostra ausente, nova ou reaproveitada, seu instante e a janela dos fluxos.
+  Cobrir a primeira janela, FPS baixo e relatório sem passada nova.
+
+- **[D] VM-0-D2 — Interpretação e custo.** Imagens podem mudar de classe durante a vida. Os MiB criados
+  e apagados registram a classe em cada extremo e não explicam sozinhos a variação do estoque por classe.
+  Para a hipótese ASTC, comparar crescimento de `CostlyLoad` antigo, total do censo e total do coletor
+  durante o trajeto. O custo medido cobre a passada sob a trava, não a formatação; o relatório monta
+  as strings mesmo quando a seleção suprime a linha. Conferir o limite de 200 µs na caminhada e ler a cauda
+  em rodada com o diagnóstico desligado antes de atribuí-la à pressão de memória.
+
+**Rodou** leitura dos diffs, do caminho de coleta e relatório, e simulação da cadência a 8 e 28 FPS.
+**Não rodou** baterias já registradas, o build MSVC ou a caminhada no Windows.
