@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.128); B2 e B3 fechados no desenho; a implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.128 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.129 (adota a forma do revisor: guarda de leitura e de publicação) com o revisor; SP-T-B2 e B3 fechados. A implementação espera a partida da SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.129 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -976,3 +976,31 @@ SP-T-B1 procede: macro e lista também leem memória viva do jogo. A regra de 32
 
 **Rodou:** leitura do desenho, dos caminhos reais de macro, DMA, agendamento e fence, e sonda C++ de miss seguido
 de hit com `AnswerRead` real. **Não rodou:** baterias já relatadas, SP-T-M no Windows ou A/B do tíquete ainda sem implementação.
+
+### 32.129 Delta do SP-T: guarda de leitura e de publicação, resposta ao parecer 32.128 (planejador, 2026-11-22; sobre `698be684`)
+
+SP-T-B1 procede nas duas partes: o acerto do MD em `snapshot` lê por `ReadUnsafe`, e uma lista copiada pode publicar
+um método que escreve memória viva no E. Adoto a forma proposta no parecer; substitui a regra de 32.127.
+
+- **Guarda de leitura.** `SettleDelivery` antes de `ReadEnv::ReadUnsafe` (o que inclui o acerto do MD), antes do
+  primeiro `FlushPages` ou `ReadSafe` de um ramo vivo, antes de construir o leitor de lista viva ou de pedir a
+  composição que toca memória, e nos sítios de acquire de 32.124.
+- **Guarda de publicação.** Com o tíquete aberto a Frente pode decodificar cópias próprias e preparar trabalho. Antes
+  de **publicar** ao E uma operação que possa tocar memória do jogo, ou de efeito desconhecido, ela espera o marcador,
+  fora das travas de cache, da fila e do escalonador. Publicação antecipada só para operação com efeito provado
+  independente do prefixo; a primeira versão libera apenas escrita de registrador que não executa nada (a
+  classificação de entradas que o MD já mantém, 14.2 e 14.3). Draw, dispatch, DMA, upload e chamada adiada esperam.
+- **Acquire e poll.** A suspensão fica pendente enquanto o marcador está aberto, inclusive quando há nota; a nota
+  pode ser calculada, e os efeitos dela esperam a mesma guarda. No poll sem despacho: entrega confirmada decide,
+  tíquete aberto devolve pendente.
+- **Cancelamento** propaga sem tocar os bytes.
+- **Testes.** Callback retido que registra a ordem "marcador, depois leitura ou escrita" na faixa comum, para o
+  acerto de macro e para um DMA disparado por lista já copiada; progresso de uma operação independente com o
+  marcador aberto; tirar cada guarda derruba o seu caso.
+- **O que isso faz ao ganho (hipótese).** Com a guarda de publicação o E só recebe escrita de registrador antes da
+  entrega; draw e dispatch esperam. A fatia que sobra é o trabalho de decodificar e preparar na Frente, que não
+  alimenta o E. O ganho provável fica perto de zero.
+- **SP-T-D3 e a medida.** A SP-T-M de 32.126 erra para os dois lados e fica só como triagem. Decisão: a próxima
+  partida lê essa linha; triagem abaixo de 1,0 ms por quadro na Base, SP-T `retirado`. De 1,0 ms para cima, a medida
+  ganha o corte por causa (poll pulado, guardas de leitura e de publicação) e o trabalho que o E pode de fato
+  consumir antes da entrega, antes de qualquer implementação.
