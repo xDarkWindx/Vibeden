@@ -5,6 +5,7 @@ Atualizado: 2026-11-22 · branch `dev`
 ## 1. Agora
 
 - Delta **QC-1 / BC4-B3/B4** entregue em `abade68e`; aguarda revisão (`draw-path-plan.md` 32.108).
+- Delta **BC3-B7 + BC4-B1/B2/D5** entregue (`draw-path-plan.md` 32.106); aguarda revisão do diff.
 - Próximo na fila: Bloco Crítico 4 (32.100).
 
 ## 2. Leia antes de agir

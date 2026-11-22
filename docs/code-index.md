@@ -178,6 +178,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
 | `src/tests/video_core/frame_stats_setting.cpp` | The FrameStats window option from the configuration file to the session's window (docs/ocarina-walk-design.md 21 and |
 | `src/tests/video_core/list_page_copies.cpp` | uma regra por caminho de mutação, uso da cópia, aposentadoria e guarda de tick de `list_page_copies.h` (`gpu-written-lists-harness`) |
+| `src/video_core/buffer_cache/guest_write_notice.h`, `src/tests/video_core/guest_write_notice.cpp` | aviso por segmento mapeado de uma escrita do guest feita por trás dos bits sujos da CPU (download de textura, `remap_const`), BC3-B7 (`gpu-written-lists-harness`) |
+| `tools/gpu-written-lists-harness/keep_sites.py` | confere por texto as chamadas do aviso que a nuvem não compila (BC3-B7), com autoteste que remove cada uma |
 | `src/tests/video_core/gpu_written_list.cpp` | composição de 15.13 passo 5(c) contra oráculo por byte (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.25 com o `RangeSet` real e as sequências de 15.21, 15.24, CL-D6 e 15.34 (retirada pela escrita da CPU, 15.36) num modelo do cache com o `PlanNativeStorageUse` real (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_wait_origins.cpp` | GW: contadores e linha (`[gpu-wait-origins]`, `frame-stats-harness`) |

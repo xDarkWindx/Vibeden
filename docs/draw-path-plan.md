@@ -199,6 +199,25 @@ Parei por: fim da entrega.
 - **Contagem de alocações:** o teste conta alocações de 1 KiB ou mais (a lista nasce com 2 KiB) com `operator new` substituído no próprio binário; um primeiro valor 5 veio de o `DelayedDestructionRing` guardar as fences até `TickFrame`, não da piscina (o teste chama `TickFrame`).
 - **Não testado:** o retorno rápido de `Payload` sem construir a operação (está na ordem do código de `query_cache.h`; instanciar o `QueryCacheBase` não cabe na nuvem).
 
+### 32.106 Relato: delta final `BC3-B7` (BC-U2) e `BC4-B1`/`BC4-B2`/`BC4-D5` (TC-M1) (codador, 2026-11-22; `dbf8685..ff98093`)
+
+```text
+Item: BC3-B7 + BC4-B1/B2/D5. Commits: `dbf8685..ff98093` (2 de código, na ordem do pedido: `fda3d1f` BC3-B7, `ff98093` BC4). Relato: `draw-path-plan.md` 32.106.
+Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 asserções (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12) e 20 casos de hooks / 583.384; 4 casos novos `[keep-writers]` e 2 `[guest-write-notice]`. fence.sh: 13 casos, O2, ASan, TSan, 0 races. frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan (fmt 10, como em 32.103). native-shader `ir_suite.sh` (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture]`, `[buffer-texture-view]`): 30 casos / 5.655.796 asserções.
+Mutações: BC3-B7: 10 `keep-*` em `hooks_mutants.py` (remover a notificação e errar endereço ou extensão, nos 4 escritores e nos 2 ramos do download), 5 `gwn-*` no helper, 2 `bc3-fence-*` na fence, todos derrubados por asserção; `keep_sites.py --self-test` derruba cada remoção e cada faixa trocada nos 3 sítios que a nuvem não compila. BC4: 61 mutantes (29 do cache, 10 do compact, 22 `tc-*` do record), todos derrubados, 11 deles novos de BC4-B1/B2/D5.
+msvc-check (base `dbf8685`): sem achado nos arquivos de produção; os 6 achados são de `fence_manager_deferred.cpp` (o `msvc-check` compila sem o `stub/` do harness).
+Não compilou na nuvem: nenhum no `msvc-check`; `texture_cache.h`, `maxwell_dma.cpp` e `vk_graphics_pipeline.cpp` só passam por sintaxe; o link é do Windows.
+Só o Windows confirma: o build de `texture_cache.h` e `maxwell_dma.cpp` com `NoteMappedGuestWrite`; `uniform_stream_reuse=keep-verify` zerado em jogo; os gates de TC-M1 (32.96 seção 3).
+Custo esperado: BC3-B7 não muda o caminho comum (mesmas chamadas, agora por um helper inline); BC4: `Fill` troca a via grande no lugar e o laço de decode sem exclusão perde o laço interno. Nada medido.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **BC3-B7, o que cobre e o que não:** os 4 escritores do `buffer_cache.h` (`InlineMemory`, `DMAClear`, `DMACopy`, `DownloadBufferMemory` nos dois ramos de `USE_MEMORY_MAPS`) rodam pelos **corpos reais**, extraídos sem mudança por `extract_hooks.py` (o download imediato, como segunda cópia do corpo num stand-in sem memory maps). O lambda da fence roda no `FenceManager` real. O download de textura (`texture_cache.h`) e o `remap_const` (`maxwell_dma.cpp`) não têm corpo extraível na nuvem; passaram a chamar um helper de 1 função (`guest_write_notice.h`, `NoteMappedGuestWrite`), testado com um modelo da memória (endereço e extensão por segmento, segmento sem endereço, faixa pedida), e a **presença da chamada** nos dois sítios (e na `NoteDirectGuestWrite` do rasterizador) é conferida por texto em `keep_sites.py`. Isso é verificação estrutural, não execução: o grau para esses dois sítios é `verificado` (texto) e não `medido`.
+- **`BC4-B1`:** o grupo guarda `large_way`; tabela grande vai sempre a essa via (a menos usada na primeira vez) e a pequena que a toma devolve o armazenamento (`ReleaseStorage`: bytes e o compact inteiro, descriptors incluídos). A tabela grande também acerta fora da via mais recente (via conhecida, sem hash). Mutante equivalente achado e retirado: forçar o laço com exclusões num table sem exclusões.
+- **`BC4-B2`:** `Fill` ganhou o `build` como parâmetro e só marca `valid` depois de ele voltar; exceção deixa a via inválida (a chave antiga da via se perde). `vk_graphics_pipeline.cpp` passa o `Build` por lambda nos 4 sítios.
+- **Erro meu no caminho (sem efeito no resultado):** rodei um `git stash` com mutantes em andamento; refiz toda a bateria de BC4 depois.
+
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
 ### 32.88 Relato: Bloco Crítico 2 (codador, 2026-11-21; `605a7814..e5037e25`)
 
