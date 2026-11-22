@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; `RT-M1` aprovado (32.98), micro-delta de `PD2-WFI` `entregue` (32.101), revisão do delta e Windows pendentes** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3 `entregue` (32.97), revisão e Windows pendentes** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -413,6 +413,22 @@ entrar no `dev`.
   2. `TC-M1`: conferir `CompactTextureStats` (`reused / (reused + decoded)`, `descriptor_hits`, `descriptor_patches`, `unique_views`/`pairs` sem inflação no FE) e perfil de `R` sem stats (`DecodeTableElements` + `CompactTextureTable::Build` + `PushImageDescriptors`).
   3. **Pare se:** `TC-M1` não derrubar `DecodeTableElements + Build` em ≥ 50% no perfil de `R`, ou inflar `unique_views`/`pairs` em > 2% no FE (sinal de colisões no `SlotMemo` de 1024 TICs — nesse caso subir só `tic_slots` para `2048` mantendo 8 B = `33 KiB`).
 - **Fora do Bloco 4 por enquanto:** `PD2-COMPUTE` (`DispatchCompute` em `R`) só abre desenho depois que o A/B dos Blocos 1–3+4 mostrar se `E` ainda é mais lento que `R`.
+
+### 32.97 Relato: Bloco Crítico 3 (codador, 2026-11-22; `86c48b76..36c4a504`)
+
+```text
+Item: LW-2b, FM-1 e BC-U2. Commits: `4850e0a7`, `3392ab8c`, `36c4a504` (3 de código). Relato: `draw-path-plan.md` 32.97.
+Harnesses: frame-stats 487/1.347.100 (casos/asserções) em O2, TSan e ASan/UBSan. O caso concorrente usa MemoryTrackerBase e UniformKeepTable reais.
+Command-list: 31/383 receita e cópias, 16/161 integração, 2/24 fences-idle (casos/asserções), três ordens em O2, TSan e ASan/UBSan. O TU isolado de FM-1 contou zero alocações nos três builds.
+Outros harnesses: back-stats 38/1.104 em O2 e ASan/UBSan nas três ordens. Asserções de taxa em ASan oscilaram e passaram ao repetir o binário. GPU-written-lists 72/63.073.720 e hooks 16/451.768 em O2 e ASan/UBSan. Fences 9/42 e query-segments 36/1.412.666 + progresso 13/96 em O2, TSan e ASan/UBSan.
+Mutações: 15 de 15 derrubadas por asserção. Controles sem falhas em 11 casos de cópias, 38 de command lists, 12 de uniformes e 108 de política.
+msvc-check: sobre e5275aa3, 25 arquivos checados, 1 parcial, 0 achados. A fixture de fence_manager_deferred.cpp exige os stubs do harness, onde passou nos três builds. docs_check e code_index sem problemas.
+Não compilou na nuvem: build completo, incluindo caminhos Vulkan, OpenGL e os templates do buffer cache.
+Só o Windows confirma: imagem e A/B no Ocarina em 32.89/32.92. keep-verify primeiro na Base+pin e no Combo com WFI.
+Custo esperado: LW-2b acrescenta 128 bytes de máscara por página e opera por palavra tocada. Os avisos de escrita elevam gerações de managers existentes também com keep desligado. A tabela ocupa cerca de 6,5 KiB no Vulkan x64, incluindo referências de stream e hashes. FM-1 não aloca o callback de DMA. O perfil 103726 mediu stage buffers em 7,4%, ~3,3 ms/quadro. Ganho do bloco ainda sem medida.
+Lacunas locais decididas: os avisos de escrita cobrem as subfaixas mapeadas de DMA/texturas e os downloads assíncronos do buffer cache. KeepVerify usa CityHash64 em RAM. Os testes de memória usam rastreador e slots reais com escritores simulados, exceto CachedWriteMemory, exercitado pelo corpo extraído. O teste 1-shot executa FrontCallMultiMethod, FrontRunMacro, FrontRunOnBack e a thunk extraídos, com receptores de teste no back e no dry run. Base 86c48b76 só acrescentou docs sobre e5275aa3.
+Parei por: fim da entrega.
+```
 
 ### 32.98 Parecer do diff do Bloco Crítico 2 (`8c6d838f`, `e5037e25`; relato 32.88) (revisor, 2026-11-22)
 
