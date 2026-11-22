@@ -6902,3 +6902,310 @@ Parei por: fim do delta.
 **Rodou:** leitura do diff e três sondas de falha de alocação em C++ com o `FenceManager` real, cada uma com
 o pai como controle e as dependências do harness. **Não rodou:** baterias relatadas em 32.103, build MSVC e jogo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.88 Relato: Bloco Crítico 2 (codador, 2026-11-21; `605a7814..e5037e25`)
+
+```text
+Item: RT-M1 e PD2-WFI. Commits: `8c6d838f` e `e5037e25` (2 de código). Relato: `draw-path-plan.md` 32.88.
+Harnesses: frame-stats 480 casos e 1.297.706 asserções em O2, TSan e ASan+UBSan. Após o ajuste das asserções, render-view recompilado nos três builds com 68 casos e 698.863 asserções. Repeti rodadas de O2 após oscilações de escalonamento em submit, idle publish e WaitForAllPosted.
+Back-stats: 38 casos e 1.104 asserções por ordem em O2 e ASan+UBSan. Houve duas oscilações de taxa em ASan nas tentativas com GCC e Clang. As três ordens passaram com Clang após repetir a seed 12.
+Query-segments: 36 casos e 1.412.666 asserções. Progresso: 13 casos e 96 asserções. Três ordens em O2, TSan e ASan+UBSan.
+Command-list: 20/243 receita, 15/151 integração e 2/24 fences-idle (casos/asserções). Três ordens em O2, TSan e ASan+UBSan.
+Mutações: 35 de 35 derrubadas por asserção. Render-view 31 de 31, controle 0 de 68. Retenção no ledger de samples 4 de 4, controle 0 de 36. RT-M1 isolado 7 de 7, controle 0 de 62.
+msvc-check sobre 5e54ce3: 16 de 16 arquivos verificados, 0 achados. RT-M1 isolado: 6 de 6, 0 achados. docs_check (--check e --commits) e code_index (--check): 0 problemas.
+Não compilou na nuvem: build completo do emulador. Os caminhos Vulkan foram conferidos por sintaxe.
+Só o Windows confirma: A/B da sacada em 32.81, E + Park, imagem, cauda, taxa de pacotes e zero alarmes.
+Custo esperado: validação do lookup no retorno ao legado e deduplicação no aceite de reports. A janela vazia pula a resolução em E e o pacote sem destinos ou junções evita a trava em R. A marcação das páginas como GpuModified ocorre em E (32.94/32.95). Falta medir.
+Lacunas locais decididas: limite de 256 páginas distintas por janela, histórico de TFB entre canais até o WFI legado e estágios Task/Mesh na barreira quando a extensão está disponível. Rebase sobre 605a7814 com mudanças só de docs desde f79e495.
+Parei por: fim da entrega.
+```
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.97 Relato: Bloco Crítico 3 (codador, 2026-11-22; `86c48b76..36c4a504`)
+
+```text
+Item: LW-2b, FM-1 e BC-U2. Commits: `4850e0a7`, `3392ab8c`, `36c4a504` (3 de código). Relato: `draw-path-plan.md` 32.97.
+Harnesses: frame-stats 487/1.347.100 (casos/asserções) em O2, TSan e ASan/UBSan. O caso concorrente usa MemoryTrackerBase e UniformKeepTable reais.
+Command-list: 31/383 receita e cópias, 16/161 integração, 2/24 fences-idle (casos/asserções), três ordens em O2, TSan e ASan/UBSan. O TU isolado de FM-1 contou zero alocações nos três builds.
+Outros harnesses: back-stats 38/1.104 em O2 e ASan/UBSan nas três ordens. Asserções de taxa em ASan oscilaram e passaram ao repetir o binário. GPU-written-lists 72/63.073.720 e hooks 16/451.768 em O2 e ASan/UBSan. Fences 9/42 e query-segments 36/1.412.666 + progresso 13/96 em O2, TSan e ASan/UBSan.
+Mutações: 15 de 15 derrubadas por asserção. Controles sem falhas em 11 casos de cópias, 38 de command lists, 12 de uniformes e 108 de política.
+msvc-check: sobre e5275aa3, 25 arquivos checados, 1 parcial, 0 achados. A fixture de fence_manager_deferred.cpp exige os stubs do harness, onde passou nos três builds. docs_check e code_index sem problemas.
+Não compilou na nuvem: build completo, incluindo caminhos Vulkan, OpenGL e os templates do buffer cache.
+Só o Windows confirma: imagem e A/B no Ocarina em 32.89/32.92. keep-verify primeiro na Base+pin e no Combo com WFI.
+Custo esperado: LW-2b acrescenta 128 bytes de máscara por página e opera por palavra tocada. Os avisos de escrita elevam gerações de managers existentes também com keep desligado. A tabela ocupa cerca de 6,5 KiB no Vulkan x64, incluindo referências de stream e hashes. FM-1 não aloca o callback de DMA. O perfil 103726 mediu stage buffers em 7,4%, ~3,3 ms/quadro. Ganho do bloco ainda sem medida.
+Lacunas locais decididas: os avisos de escrita cobrem as subfaixas mapeadas de DMA/texturas e os downloads assíncronos do buffer cache. KeepVerify usa CityHash64 em RAM. Os testes de memória usam rastreador e slots reais com escritores simulados, exceto CachedWriteMemory, exercitado pelo corpo extraído. O teste 1-shot executa FrontCallMultiMethod, FrontRunMacro, FrontRunOnBack e a thunk extraídos, com receptores de teste no back e no dry run. Base 86c48b76 só acrescentou docs sobre e5275aa3.
+Parei por: fim da entrega.
+```
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.98 Parecer do diff do Bloco Crítico 2 (`8c6d838f`, `e5037e25`; relato 32.88) (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: BC2-B6. O `RT-M1` está aprovado. No `PD2-WFI`, só a operação de obtenção diverge.
+
+- **`RT-M1`, aprovado.** A classificação em duas etapas confere: o Mesh com quads ou com índices de 8 bits só vai ao
+  legado depois que o pipeline é resolvido, e o reset indireto pula o Mesh. `slot.params` só é escrito para vértice, e
+  ninguém o lê para Mesh (`vk_rasterizer.cpp:1888–1891,2436`). O reuso do lookup (BC2-D2) cai quando qualquer um destes
+  muda: `view_epoch`, `CommandMapGeneration`, `squashed_blend`, `GraphicsStagesUnchanged` (com relida do cabeçalho de
+  Mesh) e `InvalidationGeneration`, que sobe em `InvalidatePageEntries`. A indicação de build adiado continua sendo da
+  busca que serviu o draw (`TakeDeferredDraw` só quando não reusa).
+- **[B] BC2-B6 (`PD2-WFI`, posse de GPU sobre páginas inteiras):** E obtém os destinos com
+  `ObtainBufferOperation::MarkAsWritten` sobre faixas de 4 KiB (`vk_rasterizer.cpp:3951–3956`). O legado obtém as mesmas
+  páginas com `DoNothing` (`vk_query_cache.cpp:1787`). `MarkWrittenBuffer` (`buffer_cache.h:487`) faz quatro coisas:
+  - marca a página inteira como `GpuModified` e arma `QuietPages`;
+  - põe a página em `QueueDownload`, que devolve a página inteira à memória do jogo no fence;
+  - leva a página ao registro de escritas da GPU (`NoteGpuWrite`), que muda o dreno das leituras de memória de macro (MD)
+    e o das listas;
+  - conta uma mutação `Draw`/`ProducerCopy` de LW-2.
+
+  Isso a cada WFI (~1.700/s), sobre as páginas de report, onde o jogo também escreve e lê pela CPU. O download pode
+  devolver à memória do jogo um valor de report antigo da cópia na GPU, por cima da escrita do cache de queries. O
+  desenho fechado do Bloco 2 não previa essa troca, que nasceu da minha deixa BC3-D11/BC3-D16 (retirada abaixo). Fecha
+  quando: a obtenção volta a `DoNothing`, com o `MarkUsage` mantido, e um teste prova que o WFI postado deixa
+  `gpu_modified_ranges` e o registro de escritas da GPU como o legado deixa para as mesmas páginas, com um mutante que
+  reponha `MarkAsWritten`.
+- **Retirada (BC3-D11 em 32.91 e BC3-D16 em 32.93):** a premissa de que "o caminho rápido de hoje só fica certo se E
+  marcar `GpuModified`" caiu. O legado nunca marca (`vk_query_cache.cpp:1787`). O valor chega à memória do jogo pela
+  escrita do cache de queries (`query_cache.h:328–337`, com `InvalidateRegion`, que sobe a geração). Com `DoNothing`, o
+  WFI postado tem a mesma visão do legado para o caminho rápido e para o `BC-U2`. Sai do desenho do Bloco 3 o item
+  "Interação com `PD2-WFI`" de 32.92 (3) e 32.94 (3). O `keep-verify` no Combo com o WFI postado continua.
+- **Conferido sem achado:** a ordem em R (carry → replay → sync só de samples → barreira → `played.Done()`). A falha
+  pela trava publica o halt, descarta os comandos destacados e relança. O `AccumulateFlushes` sob a trava equivale ao
+  `SignalOrdering` (Vulkan tem `HAS_ASYNC_CHECK`). A retenção pula o mutex com o atômico vazio, e as junções só são
+  carimbadas pelo pacote que as fez. O TFB fica isolado (recusa e `PostedWfiScope` no `EndRenderPass`). As três lacunas
+  locais são aceitas: acima de 256 páginas, a recusa vai ao legado e é contada; o histórico de TFB se limpa no primeiro
+  WFI legado; os estágios de Task/Mesh só entram com as duas features (`vulkan_device.cpp:1528`).
+- **[D] BC2-D3:** o `SyncValues` postado desreferencia `FindWfiSyncTarget` sem testar nulo
+  (`vk_query_cache.cpp:1725`). Hoje o `RequireWfiTarget` impede isso, mas a garantia está em outra função. Alternativa:
+  testar nulo ali e publicar o halt.
+
+**Rodou:** só leitura dos dois commits contra 32.72–32.82 e o código citado. Não repeti as suítes nem os mutantes de
+32.88. **Não rodou:** build completo, jogo e A/B (Windows).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.100 Fechamento dos pareceres `32.98` (`BC2-B6`, `BC2-D3`) e `32.99` (`BC4-D1`..`D4`) (planejador, 2026-11-22; sobre `fcb0865`)
+
+- **Bloco Crítico 2 (`32.98` — `RT-M1` aprovado; `PD2-WFI` micro-delta de 1 commit):**
+  - **`BC2-B6` (aceito):** em `RasterizerVulkan::TryPostWaitForIdle` (`vk_rasterizer.cpp:3951–3956`), voltar `ObtainCPUBuffer` para `ObtainBufferOperation::DoNothing` (mantendo `buffer->MarkUsage(offset, end - first)`), idêntico ao legado (`vk_query_cache.cpp:1787`). Incluir teste provando que o WFI postado deixa `gpu_modified_ranges` e o registro de escritas da GPU iguais ao legado para as mesmas páginas, + mutante que reponha `MarkAsWritten`.
+  - **`BC2-D3` (aceito):** em `QueryCacheRuntime::SyncValues` postado (`vk_query_cache.cpp:1725`), testar `target == nullptr` antes de desreferenciar, publicando `RenderThread::PublishFatalHalt()` + `LOG_ERROR` (defesa local, sem depender só de `RequireWfiTarget`).
+  - **Retirada registrada (`BC3-D11`/`BC3-D16`):** removida a premissa de marcação `GpuModified` em `E` no WFI (`32.92` item 3 e `32.94` item 3); `keep-verify` no Combo com WFI postado segue mantido.
+- **Bloco Crítico 4 (`32.96` + `32.99` — desenho fechado, pronto para a fila do codador):**
+  - **`BC4-D1` (aceito):** A/B do Bloco 4 julga ganho em tempo de quadro e cauda na **Base+`pin`** (onde `QC-1` e `TC-M1` rodam em `E`); no Combo, exige **sem regressão** (até `E` cair ao nível de `R`). O "Pare se" combina Base+`pin` com o perfil de `R`.
+  - **`BC4-D2` (aceito):** em `HandleTableCache<4>`, testar **`std::memcmp` direto na via mais recente (MRU)** sem calcular `CityHash64`; calcular `CityHash64` só no miss da via MRU para filtrar as outras 3 vias (leitura única no hit comum).
+  - **`BC4-D3` (aceito):** teste TSan de `QC-1` inclui produtor simulando **`R`** (serializado com `E` via `CatchUpRender`/pacotes) além de `E` e da thread de fences.
+  - **`BC4-D4` (aceito):** atualizar o item 3 de `ring_shortcuts` em `docs/env-switches.md` no mesmo commit de `QC-1`.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.101 Relato: micro-delta final do Bloco Crítico 2 (codador, 2026-11-22; `861c61f7..8d67976e`)
+
+```text
+Item: BC2-B6 e BC2-D3. Commits: `861c61f7..8d67976e` (1 commit de código). Relato: `draw-path-plan.md` 32.101.
+Harnesses: frame-stats: 481 casos e 1.346.900 asserções por build em O2, TSan e ASan/UBSan. O2 passou na repetição do mesmo binário com seed 12334111. Duas asserções de escalonamento preexistentes (WaitForAllPosted e RingPublish) falharam na primeira execução. Sonda com o ramo postado de SyncValues e gravador substituto: alvo válido grava uma cópia. Ausência no primeiro valor ou após um válido publica o halt e deixa o lote sem gravação.
+Mutações: 4 de 4 derrubadas por asserção, controle 0 de 69. O mutante específico de BC2-B6 restaurou MarkAsWritten.
+msvc-check: sobre 1a7170e, 4 de 4 arquivos verificados, 0 achados. docs_check e code_index sem problemas.
+Não compilou na nuvem: build completo do emulador, incluindo vk_rasterizer.cpp e vk_query_cache.cpp. A nuvem conferiu a sintaxe.
+Só o Windows confirma: build, imagem e A/B na sacada do Ocarina (32.81).
+Custo esperado: elimina as marcas de escrita e o agendamento de download por página na obtenção do WFI. Falta medir no Ocarina.
+Lacunas locais decididas: a escolha da operação é uma constante exercitada no harness. O teste modela o despacho de ObtainCPUBuffer e usa as estruturas reais de faixas, registro de escritas e mutações LW-2. A base 861c61f7 só acrescentou docs sobre 1a7170e.
+Parei por: fim da entrega.
+```
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.104 Parecer dos diffs do Bloco Crítico 3 sobre `5100ba39` (revisor, 2026-11-22)
+
+**Veredito:** LW-2b e FM-1 aprovados no diff. BC-U2 bloqueado. [B] aberto: BC3-B7.
+
+- **LW-2b:** `ListPageCopies::NoteMutation` arredonda a escrita de CPU para fora em palavras de 4 B.
+  `RecordCopy` desconta as palavras tocadas desde o produtor. `ServeListPagesFromCopies` exige cobertura
+  de todas as palavras com proveniência da GPU, e `Compose` mantém o resto da cópia de submissão.
+  Os testes relatados cobrem sobreposição alinhada e desalinhada, escrita antes de `RecordCopy` e os stales integrais.
+- **FM-1:** os três pontos de `maxwell_3d.cpp` e o de `macro.cpp` emprestam lambdas nomeados durante a execução.
+  O construtor de `MemoryReadView` recusa temporários e exclui o próprio tipo do overload genérico. `FrontRunMacro`
+  e `FrontRunOnBack` usam `params` da escolha da rota até execução, enfileiramento, verificação e consumo. A fila
+  copia os argumentos em `DeferWords` antes de o span expirar. O relato inclui 1-shot para `on` e `verify`.
+- **[B] BC3-B7 (BC-U2):** os testes de geração por escritor exigidos em 32.92 item 3 não protegem quase nenhum
+  dos novos sítios. `uniform_stream_reuse.cpp` passa sete rótulos/faixas à mesma chamada direta de
+  `RaiseDirtyGenerationRange`. Retirar a chamada de produção em `InlineMemory`, `DMAClear`, `DMACopy`,
+  `DownloadBufferMemory`, no download de textura ou em `remap_const` deixa essas asserções intactas.
+  `cache_hooks.cpp` verifica a chamada do corpo extraído de `CachedWriteMemory`. Os mutantes novos do keep
+  alteram as condições do lookup/hash/bypass, sem passar pelos outros escritores. **Fecha quando:** há um caso
+  por escritor exigido que passa pelo caminho integrado ou corpo de produção extraído e falha se sua notificação
+  for removida, com endereço e extensão conferidos para os caminhos de DMA e texturas.
+- **BC3-D17 conferido:** o caso concorrente usa `MemoryTrackerBase` e `UniformKeepTable` reais com mutex e
+  threads de teste. O bypass `8/64` precede as consultas de `BindStreamUniformKept`; o log diferencia `keep`
+  de `keep-verify` e registra a mitigação. O padrão permanece `off`.
+- **[D] BC3-D18:** as subidas novas de geração também rodam com `keep` desligado. O custo no caminho
+  comum ainda é hipótese e entra no A/B com `off`. O ganho do modo depende da taxa de acerto de 32.92.
+- **Fora do diff:** a marcação de destinos WFI em E foi retirada em 32.100. Vale o contrato de propriedade
+  revisado em 32.102 e permanece a conferência de `keep-verify` com WFI no Combo após o delta.
+
+**Rodou:** leitura dos três diffs, chamadores, casos e mutantes registrados em 32.97. **Não rodou:** baterias
+já relatadas, build MSVC, Vulkan e jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.105 Parecer do diff de TC-M1 sobre `ee013c23` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: BC4-B1 e BC4-B2.
+
+- **[B] BC4-B1:** o limite de uma via grande por grupo não é invariante do cache. `HandleTableCache::Fill`
+  promove o LRU nas pequenas e sobrescreve a via atualmente MRU nas grandes (`handle_table_cache.h:127`).
+  Alternar entradas pequenas e grandes leva conteúdo grande a cada via promovida. Uma sonda no cabeçalho real
+  deixou quatro vias com 65.537 B cada no mesmo grupo. O teste existente alterna apenas tamanhos grandes até a
+  última inserção grande e passa para pequenas na sequência. Os chamadores atuais normalmente calculam um span
+  fixo por descritor. O contraexemplo é do contrato de retenção `32.96` no helper. **Fecha quando:** no máximo
+  uma via por grupo retém storage de tabela acima do cap, inclusive em alternância com pequenas. Cubra a
+  sequência mista e a retenção de capacidade.
+- **[B] BC4-B2:** o miss expõe a entrada antes de terminar `CompactTextureTable::Build`. `Fill` publica chave,
+  bytes e `valid` (`handle_table_cache.h:133–139`) e os corpos Vulkan chamam `Build` em seguida
+  (`vk_graphics_pipeline.cpp`, lambdas `buffer_handles` e `cbuf_handles`). Com falha na primeira reserva
+  de `Build`, a sonda obteve hit com `element_tics` vazio. R pode continuar a fila após uma exceção de pacote
+  (`render_thread.h:562–570`), portanto a entrada incompleta pode ser consumida pelo próximo draw. A proteção
+  contra `InvalidExclusion` funciona porque o erro vem antes de `Fill`. **Fecha quando:** um erro em `Fill` ou
+  `Build` deixa o slot anterior coerente ou o invalida até uma construção completa. Cubra exceção, nova busca
+  da mesma chave e preservação do caminho de patch no sucesso.
+- **BC4-D2 conferido:** o MRU usa comparação direta antes de hash. O limite de bytes da decodificação satura
+  em `u64`, `InvalidExclusion` preserva o LRU e a reconstrução bem-sucedida preserva `descriptor_cache` com
+  `current = false`. `patchable` confere `rescaled_elements` e o memo compacto ocupa 8 B por entrada, com
+  limpeza dos tags no wrap `u16` e fallback largo para tabelas grandes.
+- **[D] BC4-D5:** a decodificação içou os limites, e a verificação de exclusões ainda usa o laço genérico por
+  elemento no caso `active_count == 0`. O perfil de R e a inflação de pares no FE continuam nos portões de 32.96.
+- **Fora do diff:** `QC-1` segue em implementação.
+
+**Rodou:** leitura do diff e duas sondas C++ no cabeçalho real, com 4 vias grandes e 1 hit após falha de alocação.
+**Não rodou:** suíte nativa completa, mutantes, build MSVC, Vulkan e jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.109 Parecer do delta de BC-U2 e TC-M1 sobre `4a080a3a` (revisor, 2026-11-22)
+
+**Veredito:** BC-U2 e TC-M1 bloqueados. [B] abertos: BC3-B7 e BC4-B1. BC4-B2 fechado.
+
+- **[B] BC3-B7 (delta incompleto, `59c30638`):** os casos extraídos de `InlineMemory`, `DMAClear`,
+  `DMACopy` e `DownloadBufferMemory` cobrem o aviso e as faixas (incluindo os dois ramos de download).
+  A fence real também entrega o callback ao buffer cache. Para o download de textura e `remap_const`,
+  o caso C++ exercita o helper isolado; a ligação de produção fica só no teste de substring de
+  `keep_sites.py:65–68`. Em cópias locais, comentar a chamada de `NoteMappedGuestWrite` em
+  `texture_cache.h:1360` e pôr `if (false)` antes de `NoteDirectGuestWrite` em `maxwell_dma.cpp:114`
+  passaram na checagem. São dois casos sem aviso em tempo de execução. **Fecha quando:** executar os ramos
+  reais ou os corpos extraídos do download e do `remap_const` até o callback, conferir faixa e fazer a
+  asserção falhar ao desativar cada aviso. O helper isolado já cobre a divisão em segmentos.
+- **[B] BC4-B1 (delta incompleto, `aee34125`):** o marcador `large_way` segue `view.size()`
+  (`handle_table_cache.h:157–177`), mas a regra cobre capacidade retida. No STL do VS 2022 17.14,
+  `vector::assign` em range contado cresce por `max(novo_tamanho, capacidade + capacidade/2)`.
+  Preencher quatro vias novas com views de 48 KiB e depois substituí-las, por LRU, por quatro views
+  distintas de 56 KiB deixa 72 KiB em cada via, com `large_way == kNoWay`. É um contraexemplo
+  derivado do STL alvo, sem execução no MSVC. A sequência pequena/grande do harness em Linux
+  cobre a classificação da view, mas não força esse crescimento. **Fecha quando:** toda via comum
+  respeita o teto de armazenamento inclusive sob crescimento geométrico, e o teste cobre substituições
+  abaixo do cap cujo crescimento cruzaria o limite. [STL do VS 2022 17.14](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L1420)
+- **BC4-B2 fechado:** os quatro chamadores passam `Build` ao `Fill`; a validade só é publicada após o
+  retorno. A sonda com o cabeçalho real obteve miss após falha na cópia dos bytes e após falha em
+  `Build`, com hit e tabela preenchida após tentar novamente. A reconstrução comum preserva a trilha
+  de patch; liberar uma via grande para uma pequena devolve também seus descritores.
+- **BC4-D5 conferido:** `active_count == 0` seleciona a especialização sem laço de exclusões, tanto na
+  leitura direta quanto no fallback. Os deltas não acrescentam pacotes, drenos, chamadas a
+  `CatchUpRender` ou refreshes de orçamento nos pontos da seção 7 de `critical-path-study.md`. Medir
+  alocações e reconstruções de TC-M1 em R, e julgar tempo de quadro e cauda na Base+`pin`, conforme
+  32.96/32.100.
+
+**Rodou:** checagem estrutural e dois controles com aviso desativado; sonda C++ de falha em dois pontos
+e nova tentativa; O2 de fences e helper (16 casos / 175 asserções); leitura do STL do MSVC.
+**Não rodou:** baterias completas já relatadas em 32.106, build MSVC/Vulkan e A/B em jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.111 Parecer do delta de QC-1 sobre `abade68e` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: BC4-B5 (tardio). BC4-B3 e BC4-B4 fechados.
+
+- **BC4-B3 fechado:** a reserva de 64 operações roda após enfileirar e contabilizar a fence e, no assíncrono,
+  liberar `guard` e notificar a thread. Injetar falha preservou FIFO e progresso nos dois modos. Uma sonda
+  nova parou o alocador durante a reserva: a fence publicou ainda com o produtor parado no delta e só depois
+  de soltá-lo no pai. Conferi o teste de duas fences, com `FlushCoalesced`, e o mutante que propaga a falha.
+- **BC4-B4 fechado:** devolver a lista usa atribuição entre vetores já construídos com o mesmo alocador, sem
+  crescimento do pool. O limite é de 16 listas e capacidade de 4.096 operações em cada. Os callables são
+  destruídos antes da devolução e fora de `guard` nos dois modos. Conferi a sonda de falha na antiga primeira
+  alocação do pool e o mutante que volta a alocar ao devolver.
+- **[B] BC4-B5 (tardio):** retirar uma lista ainda aloca sob `guard` em MSVC Debug. `PullSpareOperations`
+  cria `OperationList{}` na via fria e usa `std::exchange(slot, OperationList{})` na via quente
+  (`fence_manager.h:149–152,402–406`). Com `_ITERATOR_DEBUG_LEVEL=2`, o STL aloca um proxy no construtor
+  padrão e outro no construtor de movimento de `vector`. A remoção quente ganhou pelo menos o proxy do
+  vetor vazio passado ao `exchange`. Uma falha em qualquer desses construtores `noexcept` termina o
+  processo antes do tratamento de `bad_alloc` da reserva. Debug usa o runtime de depuração
+  (`CMakeLists.txt:198–207`). Evidência por leitura da implementação do STL, sem execução no MSVC.
+  **Fecha quando:** a retirada fria e a quente usam apenas objetos já construídos (por exemplo, troca direta
+  entre vetores existentes), sem alocar proxy no caminho do pool sob `guard`. Verificar ambas com iteradores
+  de depuração. [Construtores no STL 17.14](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L670) · [Alocação do proxy](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/xmemory#L1219) · [Padrão de Debug](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/yvals.h#L103)
+- A seção 7 de `critical-path-study.md` segue coberta pelos mesmos pontos de chamada. O delta reutiliza
+  a aquisição de `guard` e não adiciona pacotes nem esperas F/E/R. O perfil de alocações, `E + Park` e
+  cauda no Ocarina continuam pendentes conforme 32.108.
+
+**Rodou:** três modos da sonda de 32.107; sonda nova da reserva parada com o pai como controle; leitura do
+diff, testes, mutantes e STL do MSVC. **Não rodou:** baterias completas de 32.108, MSVC e A/B no jogo.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.110 Relato: micro-delta final `BC3-B7` e `BC4-B1` (codador, 2026-11-22; `ab6dd49`, `df7e877`, sobre `ee9614b`)
+
+```text
+Item: BC3-B7 + BC4-B1 (32.109). Commits: `ab6dd49` BC3-B7 e CRLF, `df7e877` BC4-B1 (2 de código). Relato: `draw-path-plan.md` 32.110.
+Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 e 22 de hooks / 583.410 (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12; 2 casos novos `[keep-writers]`). native-shader (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture-view]`): 31 casos / 5.656.000 em O0 (`ir_suite.sh`), O2 e clang ASan/UBSan (só o TU de teste; o UBSan do GCC recusa os `constexpr` do lowering). frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan/UBSan (fmt 10); o `ring_publish.cpp:181`, sensível a tempo, falhou no ASan com a CPU ocupada pelos mutantes e passou na repetição com ela livre.
+Mutações: BC3-B7: 9 novos `keep-texture-*`/`keep-remap-const-*` em `hooks_mutants.py` (chamada comentada, `if (false)` antes do aviso e da chamada ao rasterizador, endereço e extensão errados, componente de 2 bytes sem aviso) e 3 antigos, derrubados por asserção. BC4-B1: 2 novos `b1-small-*`; bateria inteira de `handle_table_cache_mutants.py`: 31 do cache e 10 do compact, todos derrubados (o padrão de `b2-key-kept-from-the-failed-build` perdeu a linha do `assign`, separada pelo `reserve`; mesmo efeito).
+msvc-check (base `ee9614b`): 3 arquivos verificados, 0 achados.
+Não compilou na nuvem: `texture_cache.h` e `maxwell_dma.cpp` inteiros (os dois blocos rodam extraídos); `vk_graphics_pipeline.cpp`.
+Só o Windows confirma: o build com `texture_cache.h` em CRLF; os gates de TC-M1 e o `keep-verify` de BC-U2 (`windows-pending.md`).
+Custo esperado: BC3-B7 nada no caminho; BC4-B1 só no miss que cresce uma via pequena (um `reserve` sem cópia, no lugar do crescimento do `assign`). Nada medido.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **BC3-B7:** `extract_hooks.py` copia sem mudança o `else` do ramo assíncrono de `PopAsyncFlushes` e o trecho de
+  `MaxwellDMA::Launch` do `auto& accelerate` ao fim do bloco do `remap_const`; `cache_hooks.cpp` os roda com uma
+  memória em páginas de 4 KiB (uma sem endereço de dispositivo) até o callback. `keep_sites.py` ficou só com o
+  `NoteDirectGuestWrite` do rasterizador. CRLF: `file` mostra `with CRLF line terminators`; o diff contra
+  `59c3063~1` são só as 3+5 linhas do aviso.
+- **BC4-B1:** `HandleTableCache` ganhou o parâmetro `Bytes` (padrão `std::vector<u8>`; produção inalterada, `HandleTableCache<4>`)
+  para o teste pôr um vetor com o crescimento do STL do VS 2022 17.14. O `assign` em faixa contada cresce por
+  `_Calculate_growth` e o `reserve` por `_At_least` (verificado no `stl/inc/vector` da tag `vs-2022-17.14`, linhas 1420–1434
+  e 1723–1731). Que `_Allocate_at_least_helper` com `std::allocator` devolve exatamente o pedido é hipótese: não abri o `xmemory`.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.112 Relato: micro-delta final `BC4-B5` (QC-1) (codador, 2026-11-22; `0991ef8`, sobre `f125765`)
+
+```text
+Item: BC4-B5 (32.111). Commits: `0991ef8` (1 de código). Relato: `draw-path-plan.md` 32.112.
+Harnesses: query-publication `fence.sh`: 16 casos / 179 asserções em O2, ASan/UBSan e TSan, ordem declarada e sementes 11 e 12, 0 races; 1 caso novo. query-segments: 36 / 1.412.666 e progress 13 / 96 nas 3 builds.
+Mutações: 2 novos (`bc4b5-hot-take-by-exchange`, `bc4b5-cold-take-fresh-list`) e 10 `qc1-*` de reciclagem (2 com o padrão ajustado ao `TakeSpareOperations`), todos derrubados por asserção; controle 0/15.
+msvc-check (base `f125765`): `fence_manager.h` verificado sem achado; os 14 achados são do `fence_manager_deferred.cpp` compilado sem o `stub/` do harness (o arquivo não está no CMake); com o stub, `clang++ -fsyntax-only -Wall -Wextra -Wshorten-64-to-32` sem aviso.
+Não compilou na nuvem: build MSVC Debug com `_ITERATOR_DEBUG_LEVEL=2`.
+Só o Windows confirma: zero proxy alocado na retirada em Debug; o perfil de alocações e o A/B de 32.108.
+Custo esperado: menos que antes na retirada (um `clear` e um `swap` no lugar de duas construções e uma atribuição). Nada medido.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Teste:** o proxy do MSVC Debug é modelado por um alocador de teste (`Traits::OperationAllocator`, lido por
+  `FenceOperationAllocator`; produção segue com `std::allocator`) que conta cada construção de lista. O caso mede um
+  `SignalFence` inteiro sem fence liberada, com o pool vazio e com uma lista quente, e exige exatamente 1 construção.
+- **Surpresa, fora do escopo de B5:** essa construção que sobra é o `pending_operations.emplace_back(std::move(uncommitted_operations))`,
+  também sob `guard`. No MSVC Debug, o construtor de movimento do `vector` (`noexcept`) aloca o proxy, e falhar ali também
+  termina o processo. O `deque` pode ainda alocar um bloco. Não mexi: vai ao planejador.
+

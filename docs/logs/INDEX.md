@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 33561 KiB em 50 pastas, 150 partidas.
+- Total guardado: 38933 KiB em 51 pastas, 157 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -32,6 +32,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | Bananza | `2026-11-13-b4-c5ab548` | `212759` | `c5ab548` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 108 | 4359 | 60.0 | 45 | 5.1 (43) | 0 | 0 | `native-shader-gaps.md` S15.58 | `4e370f99` | 209 |
 | Bananza | `2026-11-12-s13d-shaders-d89f3c5` | `064330` | `d89f3c5` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 139 | 2924 | 60.0 | 289 | 5.0 (29) | 22 | 22 | `native-shader-gaps.md` S13.46 | `4be038e2` | 170 |
 | Bananza | `2026-11-12-noite-23e3908` | `172143` | `23e3908` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 91 | 2880 | 60.0 | 62 | 6.9 (28) | 0 | 0 | `perf-ledger.md` 2, "Noite de 2026-11-12" e "Bananza e Pokopia" | `ab57e54e` | 142 |
+| FE | `2026-11-22-blocos1-4-99a68c0` | `100842` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_TEXTURE_TABLE_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 144 | 2887 | 30.0 | 224 | 2.9 (28) | 0 | 0 | `draw-path-plan.md` 32.115 | `fdb8b8bd` | 48 |
 | FE | `2026-11-18-macro-on-back-c11d0ec` | `080340` | `c11d0ec` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=macro_on_back=on` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 114 | 2591 | 27.1 | 196 | 3.8 (25) | 0 | 0 | Zelda na sacada, nível 1, mods ligados, memória `Conservative` (`performance-roadmap.md` 0): `075131` com `macro_on_back=on` (48,9 ms) e `075456` com `off` (52,1 ms), mesmo build. `080005`: Zelda com `on` e memória em `Aggressive` (45,3 ms). `080340`: FE na praça com `on` (37,6 ms; nenhuma macro elegível, sem efeito). | `c12c01ee` | 38 |
 | FE | `2026-11-17-auto-c3a-c2502df` | `065626` | `c2502df` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 92 | 2043 | 29.6 | 126 | 2.9 (20) | 0 | 0 | Rodada padrão, 60 s parado, nível 1 (`draw-path-plan.md` 27.1): FE `065626`, Zelda `065841`, DK `070024`; conferência do acquire, Zelda com `native_acquire_answer=verify`, `070301`. | `18227d34` | 36 |
 | FE | `2026-11-16-paralelo-f49ab9a` | `194750` | `f49ab9a` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=draw_sides=parallel,gpu_written_lists=cut` | force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 84 | 1741 | 30.0 | 80 | 2.5 (17) | 0 | 0 | PD-1b e o custo do `cut` (`draw-path-plan.md` 26.2; `gpu-produced-data-plan.md` 15.57). Todas no nível 1 (`EDEN_BACK_THREAD_STATS=1`). Ocarina na sacada com `cut`: `194041` (`split`, padrão) e `194434` (`draw_sides=parallel`). FE na praça com `cut` e `parallel`: `194750`. Bananza na caverna: `195421` (`cut`, `parallel`) e `195639` (sem `cut`, `split`; o usuário: metade das coisas não aparece). | `7e6d0b42` | 35 |
@@ -63,6 +64,12 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091337` | `c95aa82` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 1017 | 21.1 | 864 | 1.9 (10) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `f4ef40ab` | 60 |
 | FE | `2026-11-10-pai-alcance-8dc7044` | `091218` | `8dc7044` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | — | 73 | 912 | 20.6 | 799 | 1.7 (9) | 0 | 0 | `gpu-contract-inventory.md` 7.9.34 e 7.5.26; `ocarina-plan.md` O0.21 | `956044ea` | 42 |
 | Mario Tennis Fever | `2026-11-13-dev-6423987` | `221142` | `6423987` | `Main` `base`: `EDEN_BACK_THREAD_STATS=1` | astc_recompression=Bc3, force_max_clock=true, use_asynchronous_shaders=true, gpu_accuracy=Low | 43 | 2181 | 60.0 | 2 | 51.4 (21) | 0 | 0 | `native-shader-gaps.md` S16.36 | `04c77473` | 91 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `100521` | `99a68c0` | `Main` `custom`: `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 95 | — | — | — | — | 0 | 0 | `draw-path-plan.md` 32.115 | `d3cad059` | 41 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095547` | `99a68c0` | `Main` `custom`: `EDEN_POLICY=gpu_thread_placement=pin` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 77 | — | — | — | — | 0 | 0 | `draw-path-plan.md` 32.115 | `e2a1434a` | 39 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095412` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin; EDEN_TEXTURE_TABLE_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 75 | 2020 | 35.0 | 145 | 3.7 (20) | 0 | 0 | `draw-path-plan.md` 32.115 | `cea5570b` | 81 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095246` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep-verify` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 92 | 2582 | 59.9 | 738 | 4.0 (25) | 0 | 0 | `draw-path-plan.md` 32.115 | `ecbd384e` | 95 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `095104` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep-verify` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 95 | 2719 | 40.3 | 333 | 3.5 (27) | 0 | 0 | `draw-path-plan.md` 32.115 | `49f9e292` | 107 |
+| Ocarina | `2026-11-22-blocos1-4-99a68c0` | `094916` | `99a68c0` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=2; EDEN_POLICY=gpu_thread_placement=pin,gpu_list_reads=verify` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 111 | 3485 | 38.0 | 159 | 3.9 (34) | 0 | 0 | `draw-path-plan.md` 32.115 | `6ae768b7` | 113 |
 | Ocarina | `2026-11-21-ab-semana-824fb44` | `105625` | `970b780` | `Pai` `play` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 128 | — | — | — | — | 0 | 0 | `critical-path-study.md` 1 a 6 | `09f32c87` | 38 |
 | Ocarina | `2026-11-21-ab-semana-824fb44` | `105258` | `970b780` | `Pai` `base`: `EDEN_BACK_THREAD_STATS=1` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 111 | 2778 | 24.0 | 901 | 4.1 (27) | 0 | 0 | `critical-path-study.md` 1 a 6 | `f0deeb93` | 50 |
 | Ocarina | `2026-11-21-ab-semana-824fb44` | `103726` | `824fb44` | `Main` `custom`: `EDEN_BACK_THREAD_STATS=1; EDEN_POLICY=gpu_thread_placement=pin` | vram_usage_mode=Aggressive, astc_recompression=Bc3, use_asynchronous_shaders=true, gpu_accuracy=Low | 86 | 2147 | 26.6 | 880 | 3.5 (21) | 0 | 0 | `critical-path-study.md` 1 a 6 | `edceb9cf` | 61 |
@@ -173,6 +180,8 @@ daquela ferramenta. "Threads" são as quatro que mais usaram CPU, em % do proces
 
 | Pasta | Perfil | Processo | Duração (s) | Amostras | Núcleos ocupados | PDB casado | Threads | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `2026-11-22-blocos1-4-99a68c0` | `perfil-cpu-20261122-100521_Main_custom_99a68c0_combo-sem-stats.json.gz` | vibeden.exe | 15.6 | 100545 | 6.4 | sim | CPUCore_0 14%, CPUCore_4 12%, CPUCore_5 12%, GPUBack 11% | `draw-path-plan.md` 32.115 | `d20f2c66` | 56 |
+| `2026-11-22-blocos1-4-99a68c0` | `perfil-cpu-20261122-095547_Main_custom_99a68c0_base-pin-keep-sem-stats.json.gz` | vibeden.exe | 16.3 | 96110 | 5.9 | sim | CPUCore_0 15%, CPUCore_4 13%, CPUCore_5 13%, GPUBack 13% | `draw-path-plan.md` 32.115 | `12fe3bee` | 51 |
 | `2026-11-21-ab-semana-824fb44` | `perfil-cpu-20261121-105625_Pai_play_970b780_ocarina.json.gz` | vibeden-pai.exe | 15.7 | 92738 | 5.9 | sim | CPUCore_0 16%, GPUBack 14%, CPUCore_4 14%, CPUCore_5 13% | `critical-path-study.md` 1 a 6 | `798a4195` | 48 |
 | `2026-11-21-ab-semana-824fb44` | `perfil-cpu-20261121-103343_Main_custom_824fb44_combo-sem-stats.json.gz` | vibeden.exe | 15.9 | 103007 | 6.5 | sim | CPUCore_0 14%, CPUCore_4 12%, CPUCore_5 12%, GPUBack 11% | `critical-path-study.md` 1 a 6 | `013be80a` | 52 |
 | `2026-11-15-perfis-dbbc07c` | `perfil-cpu-20261115-132327_Main_custom_dbbc07c_ocarina.json.gz` | vibeden.exe | 20.7 | 126301 | 6.1 | sim | CPUCore_0 15%, CPUCore_4 13%, GPUBack 13%, CPUCore_5 13% | `draw-path-plan.md` 7.4 | `f2780fd2` | 53 |
@@ -190,6 +199,26 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `cf439973` | 662 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-inline-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `37a701d9` | 266 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `6f124549` | 659 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `b8d7c64c` | 686 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads.csv` | csv | `draw-path-plan.md` 32.115 | `4bd8dcf2` | 2 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6448-kernel-svc.png` | png | `draw-path-plan.md` 32.115 | `15d7ff95` | 137 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6136-present-worker.png` | png | `draw-path-plan.md` 32.115 | `773e6955` | 134 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-3680-servermanager.png` | png | `draw-path-plan.md` 32.115 | `592eb5ef` | 150 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-31740-coretiming-18480.png` | png | `draw-path-plan.md` 32.115 | `84fc1519` | 136 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-31072-getflusharea.png` | png | `draw-path-plan.md` 32.115 | `84535b83` | 137 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-28936-fencemanager.png` | png | `draw-path-plan.md` 32.115 | `d020c148` | 133 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-27272-timedwait.png` | png | `draw-path-plan.md` 32.115 | `5f07f53a` | 138 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-26496-channel-loop-8ms.png` | png | `draw-path-plan.md` 32.115 | `fcbd721c` | 138 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-25116-vulkanworker.png` | png | `draw-path-plan.md` 32.115 | `77f3725a` | 146 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-22904-swapchain-present.png` | png | `draw-path-plan.md` 32.115 | `5e538ef4` | 132 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-22832-kernel-dummy.png` | png | `draw-path-plan.md` 32.115 | `eafdf0de` | 134 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-18112-wait-list-copy-9ms.png` | png | `draw-path-plan.md` 32.115 | `38c8b1a0` | 143 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-13976-front-18112-io.png` | png | `draw-path-plan.md` 32.115 | `dd3ae3ca` | 141 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-13908-unblock-by-18112.png` | png | `draw-path-plan.md` 32.115 | `85185121` | 136 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-combo-nostats-frametimes.csv` | csv | `draw-path-plan.md` 32.115 | `ea73b623` | 193 |
 | `2026-11-21-ab-semana-824fb44` | `anexo-oot-970b780-sem-stats-21fps.jpg` | jpg | `critical-path-study.md` 1 a 6 | `98ddb703` | 657 |
 | `2026-11-21-ab-semana-824fb44` | `anexo-oot-824fb44-pin-sem-stats-24fps.jpg` | jpg | `critical-path-study.md` 1 a 6 | `93a575ae` | 679 |
 | `2026-11-21-ab-semana-824fb44` | `anexo-oot-824fb44-combo-sem-stats-20fps.jpg` | jpg | `critical-path-study.md` 1 a 6 | `ae80cf9a` | 685 |

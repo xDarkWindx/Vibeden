@@ -11,9 +11,9 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **Desempenho do Ocarina rumo a 60 FPS (Grafo do Caminho Crítico: Gargalos 1 → 2 → 3 → 4)** | **Blocos Críticos 1, 2, 3 e 4 100% aprovados no diff** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) → prontos para **build MSVC e A/B no Windows** (`windows-pending.md`) | usuário (Windows) | `draw-path-plan.md` 32.96–32.114; `critical-path-study.md` 1–7; `windows-pending.md` |
-| 2 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.114 |
-| 3 | **Custo de command lists escritas pela GPU (`gpu_written_lists=cut`, `LW-2b`)** | `LW-2` passo (a) **validado no Windows (`103534`, `verify` 0 divergências em 1.130/s)**; `LW-2b` aprovado no diff (`4850e0a7`, `32.104`), Windows pendente | usuário (Windows) | `draw-path-plan.md` 32.89, 32.104; `critical-path-study.md` 2, 4 |
+| 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
+| 2 | **Desempenho do Ocarina (`28 FPS` Base+`pin`+`keep` → meta `1% low >= 25 FPS` e rumo a 60 FPS) — Etapas 2–4** | **Blocos 1–4 validados em `99a68c06`** (`Base+pin+keep` `28 FPS / 35,71 ms`, `1% low 24,2`; Combo `26 FPS`, opt-in; FE `TC-M1` `99,7%`). **`CvTrace`** provou **`9,26 ms/f` em `WaitSubmittedListCopyTick`** congelando `F/E/R/VulkanWorker` (`32.115`). Próximo após Etapa 1: A/B limpo Base vs Combo vs `keep` (Etapa 2), matar `9,26 ms` de `WaitSubmittedListCopyTick` + espera `F ↔ E` (Etapa 3), cortar `ConfigureSplitImpl` (Etapa 4) | planejador / usuário (Windows) | `draw-path-plan.md` 32.115; `windows-pending.md` |
+| 3 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
 
@@ -22,15 +22,16 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Blocos Críticos 1–4 100% aprovados no diff** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`); todas as caixas livres aguardando **build MSVC e A/B no Windows** (Ocarina sacada: Base+`pin`, Combo, `gpu_list_reads=verify`, `uniform_stream_reuse=keep-verify`, e FE para `TC-M1`).
+- **Etapa 1 (prioridade #1):** isolar e fechar as `>= 1.024` divergências de `gpu_list_reads=verify` em `094916` (`draw-path-plan.md` `32.115`).
+- **Base como braço principal (`28 FPS`), Combo opt-in (`26 FPS`):** após Etapa 1, A/B limpo (Etapa 2) e ataque ao bloqueio de **`9,26 ms/f` em `WaitSubmittedListCopyTick`** (`CvTrace`, Etapa 3).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Nenhum pedido em aberto (`inbox/coder.md` limpa; aguarda A/B Windows dos Blocos 1–4) | `inbox/coder.md` |
-| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa após `32.114`) | `inbox/reviewer.md` |
-| Usuário (Windows) | **Build MSVC e A/B dos Blocos Críticos 1–4** (`24a8236`+, todos 100% aprovados); pendentes antigos quando quiser: FE `acquire_answer=verify`, Bananza padrões novos, Nsight `capture_compat=on` | `windows-pending.md`; `critical-path-study.md` 6 |
+| Codador | Nenhum pedido em aberto (`inbox/coder.md` limpa; aguarda isolamento da Etapa 1) | `inbox/coder.md` |
+| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa) | `inbox/reviewer.md` |
+| Usuário (Windows) | **Etapa 1:** reproduzir transição `80–100 s` em `824fb44e` (`Pai`) vs `99a68c06` (`Main`) com `gpu_list_reads=verify`; depois Etapa 2 (`off→on→on→off` + `keep` isolado) e Bananza | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 
