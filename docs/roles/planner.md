@@ -20,7 +20,8 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
 - **Desempenho começa por experimento** (`AGENTS.md` 4.1; usuário, 2026-11-22): o planejador não abre rodada de
   desenho nem de revisão para item de desempenho sem medida de ganho. O pedido é curto: o que a referência faz (arquivo
   e símbolo), a política e o padrão desligado, a grandeza que move e a faixa prevista, o que o derruba, a partida que o
-  usuário roda. Experimentos independentes vão juntos num build, uma política cada. Com ganho e imagem certa: desenho
+  usuário roda. Experimentos vão juntos num build, uma política cada; peças que só rendem juntas medem-se juntas primeiro e
+  separadas depois. Com ganho e imagem certa: desenho
   curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada.
   Diagnóstico novo só quando o experimento não responde mais barato.
 - **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a

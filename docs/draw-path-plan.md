@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.136, com o revisor). SP-T `retirado` (32.131). 1A e 1B `parado` (32.117). Espera forçada: 5 ms por quadro, toda de fences já na fila (32.139); falta a partida da linha D5 | 32.116 a 32.139 |
+| SP | pipeline sem parada global: espera de fence postada, acquire lido direto, listas sem leitura de volta e corte E/R | **Lote XP `em implementação`** (32.140): XP-1 `native_acquire_fences=posted`, XP-2 `acquire_answer=direct`, XP-3 camada 2 (32.136), cada um atrás de política desligada por padrão, sem rodada de desenho (`AGENTS.md` 4.1). SP-T `retirado` (32.131). SP-B1 a SP-B4 (32.117) valem na promoção | 32.116 a 32.140 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -832,3 +832,27 @@ Os três bloqueios procedem. Delta **NAF-M-D1**, no lote de diagnósticos (`inbo
   há download pendente (`OneFollowerFenceClean`). A linha `Acquire fence waits (D5)` já conta isso no nível `full` do
   grupo `split`: **uma partida parada, sem código**, com `EDEN_BACK_THREAD_STATS=2,split`.
 - **NAF-M-D1** continua no lote do codador só para a linha ficar correta; não decide mais nada.
+
+### 32.140 Lote XP: as paradas e a camada 2 viram experimentos (planejador, 2026-11-22; sobre `5c61ed2f`)
+
+Regra nova (`AGENTS.md` 4.1): desempenho começa por experimento desligado por padrão, sem desenho nem revisão prévia.
+
+- **1A e 1B saem de `parado`.** O desenho de 32.116 recusou o mecanismo da referência (leitura direta da palavra,
+  release de fence postado) e pôs um próprio no lugar; foi o próprio que SP-B1 a SP-B4 bloquearam. Os dois voltam na
+  forma da referência, como XP-1 e XP-2. SP-B1 a SP-B4 passam a valer na promoção, com a medida na mão.
+- **A camada 2 (32.136) vai ao codador sem esperar o parecer:** já age só com `render_thread=on`, que é opt-in.
+- **A partida da linha D5 e o NAF-M-D1 (32.137) saem da fila:** o XP-1 responde mais barato o que eles iam medir.
+
+| | O que faz, como a referência | Política (padrão desligado) | Grandeza e previsão (hipótese) | Derruba |
+| --- | --- | --- | --- | --- |
+| XP-1 | O acquire não atendido deixa de parar F e E: a Frente posta `ReleaseFences()` no anel e suspende o canal (`xFritchx` `c36d853`, `engines/puller.cpp`, `ReleaseFencesForReadable`, ramo `no_wait`). Para a imagem, o release que o jogo espera só pousa depois do fence que leva os downloads comitados antes dele (`xLichx` `1d471c6`, `query_cache/query_cache.h:399-402`, `fence_manager.h:88-97`), ou na hora quando não há download de buffer pendente (`xFritchx`, `RasterizerVulkan::OneFollowerFenceClean`). O codador escolhe a que couber no nosso gerente de fences | `native_acquire_fences=posted` | fome do E: −3,5 ms na Base e −5 ms no Combo, o que `idle` já mediu com a imagem quebrada (32.116) | brilho ou folhagem mudam (roteiro de `speed-round.md` V1.5); menos de 1,5 ms na Base |
+| XP-2 | O acquire que a Frente não prova suspende o canal sem dreno. A Frente lê a palavra direto da memória do jogo, sem trava (valor velho só atrasa a retomada em uma volta), com latch aceso na escrita da trás e válvula de 1 ms (`xFritchx`, `engines/puller.cpp` 2540 a 2600; `nx2.h`, `Nx2SemaphoreWaiters::OnWrite`; `gpu_thread.cpp:92`) | `acquire_answer=direct` | fome do E: −1 a −2 ms na Base; no Combo cada dreno evitado também deixa de esperar o R (~3 ms) | canal preso; imagem errada |
+| XP-3 | C2-1 a C2-5 de 32.136, na ordem de lá, um commit cada | `render_thread=on` (já opt-in) | maior estágio: E do Combo de ~22 para ~17 ms | o E do Combo não cai 3 ms |
+
+- **Medida.** As peças só rendem juntas (Etapa 0: no Combo, tirar só as listas piorou), então medem-se juntas primeiro
+  e separadas depois: 60 s parado na sacada, sem stats, Base e Combo de hoje (36,1 e 39,5 ms) contra os mesmos com as
+  políticas novas. Previsto para o conjunto: Combo em 27 a 31 ms (32 a 37 FPS).
+- **O que fica para depois deste lote:** as listas sem leitura de volta (1C de 32.116, cerca de 2 ms) e o que a fome
+  do E ainda mostrar. O piso é a Frente, 18,6 ms (32.119 §1).
+- **Promoção** de cada política: com ganho e imagem certa, desenho curto do que ficou, testes, revisão do diff e A/B.
+  Sem ganho, o código sai no commit seguinte e a linha vai a `plan.md` 5.
