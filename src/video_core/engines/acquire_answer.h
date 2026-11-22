@@ -367,6 +367,20 @@ public:
         }
     }
 
+    /// Whether `owner` has a waiter (the 2 s alarm, 32.143).
+    [[nodiscard]] bool Has(const void* owner) {
+        if (count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        for (const auto& w : waiters) {
+            if (w.owner == owner) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] bool Latched(const void* owner) {
         if (count.load(std::memory_order_acquire) == 0) {
             return false;

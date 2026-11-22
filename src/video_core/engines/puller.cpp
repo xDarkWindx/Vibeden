@@ -404,10 +404,56 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     }
 }
 
+void Puller::BeginSuspension() {
+    suspended_since_ns = NowNanoseconds();
+    suspension_alarmed = false;
+}
+
+// docs/draw-path-plan.md 32.143 (AGENTS.md 5.1, nothing fails in silence): a channel suspended on a native acquire for
+// more than 2 s logs an error, once per suspension, in every mode and with the statistics off. The front drains the back
+// first (an error path: it may then ask the fence manager), and reads the word through the drained path's read.
+void Puller::CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns) {
+    constexpr u64 AlarmNanoseconds = 2'000'000'000;
+    if (suspension_alarmed || now_ns - suspended_since_ns < AlarmNanoseconds || dma_pusher.memory_manager.IsShuttingDown()) {
+        return;
+    }
+    suspension_alarmed = true;
+    DrainBack(VideoCommon::BackStats::DrainNativeAcquire);
+    const u32 word = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
+    const auto work = dma_pusher.rasterizer->PendingFenceWork();
+    const auto& policy = Core::Policy::Session();
+    static constexpr std::array<const char*, 4> fence_modes{"idle", "force", "quiet", "posted"};
+    static constexpr std::array<const char*, 4> answer_modes{"drain", "noted", "verify", "direct"};
+    const auto fence_mode = static_cast<std::size_t>(policy.native_acquire_fences);
+    const auto answer_mode = static_cast<std::size_t>(policy.acquire_answer);
+    static std::atomic<u64> alarms{};
+    LOG_ERROR(HW_GPU,
+              "[AcquireAlarm] channel {} suspended for {:.1f} s on semaphore {:#x}: word {:#x} (last seen {:#x}), waits "
+              "for {} {:#x}; native_acquire_fences={}, acquire_answer={}; a deferred release waits for a fence: {}; fence "
+              "manager: {}; latch: {}; {} alarm(s) in this session",
+              dma_pusher.channel_state.bind_id, static_cast<double>(now_ns - suspended_since_ns) / 1e9,
+              native_acquire->address, word, acquire_observed,
+              native_acquire->operation == AA::OpAcquireEqual     ? "=="
+              : native_acquire->operation == AA::OpAcquireGequal  ? ">="
+                                                                  : "mask",
+              native_acquire->value, fence_mode < fence_modes.size() ? fence_modes[fence_mode] : "?",
+              answer_mode < answer_modes.size() ? answer_modes[answer_mode] : "?",
+              dma_pusher.rasterizer->DeferredReleasePending() ? "yes" : "no",
+              work ? fmt::format("fences in flight {}, uncommitted operations {}, committed flushes {}, uncommitted "
+                                 "flushes {}, coalesced pending {}",
+                                 work->fences_in_flight, work->uncommitted_operations, work->committed_flushes,
+                                 work->uncommitted_flushes, work->coalesced_pending)
+                   : std::string{"not given by the backend"},
+              AA::SessionDirectWaiters().Has(this) ? (AA::SessionDirectWaiters().Latched(this) ? "lit" : "armed")
+                                                   : "none",
+              alarms.fetch_add(1, std::memory_order_relaxed) + 1);
+}
+
 bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (!native_acquire) {
         return false;
     }
+    CheckSuspensionAlarm(dma_pusher, NowNanoseconds());
     namespace BackStats = VideoCommon::BackStats;
     // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted resumes the channel without the drain when a queued
     // release meets the acquire, and a busy poll whose queued release falls short waits without the drain until the
@@ -630,6 +676,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                             BackStats::Add(BackStats::shared.direct_suspended, 1);
                         }
                         native_acquire = NativeSemaphoreWait{address, target, static_cast<u32>(op)};
+                        BeginSuspension();
                         acquire_fences.Begin();
                         acquire_valve.Drained(NowNanoseconds()); // the first drain of a poll comes 1 ms from here
                         acquire_observed = *word;
@@ -720,6 +767,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         LOG_ERROR(HW_GPU, "Unsupported native semaphore operation {}", static_cast<u32>(op));
                     } else {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
+                        BeginSuspension();
                         acquire_fences.Begin(); // a new suspension owes its forced wait (V1.2)
                         if (answer_mode != AA::Mode::Drain) {
                             acquire_valve.Drained(NowNanoseconds()); // the drain above opens the 1 ms window

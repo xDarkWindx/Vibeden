@@ -150,6 +150,12 @@ private:
     /// not from memory).
     AcquireAnswer::Valve acquire_valve;
     u32 acquire_observed{};
+    /// docs/draw-path-plan.md 32.143 (the 2 s alarm, every mode): when the pending acquire suspended, and whether its
+    /// suspension already logged the alarm.
+    u64 suspended_since_ns{};
+    bool suspension_alarmed{};
+    void BeginSuspension();
+    void CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns);
 
     /// Mapping of command subchannels to their bound engine ids
     std::array<EngineID, 8> bound_engines{};
