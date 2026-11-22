@@ -559,3 +559,71 @@ entrar no `dev`.
   2. `TC-M1`: conferir `CompactTextureStats` (`reused / (reused + decoded)`, `descriptor_hits`, `descriptor_patches`, `unique_views`/`pairs` sem inflação no FE) e perfil de `R` sem stats (`DecodeTableElements` + `CompactTextureTable::Build` + `PushImageDescriptors`).
   3. **Pare se:** `TC-M1` não derrubar `DecodeTableElements + Build` em ≥ 50% no perfil de `R`, ou inflar `unique_views`/`pairs` em > 2% no FE (sinal de colisões no `SlotMemo` de 1024 TICs — nesse caso subir só `tic_slots` para `2048` mantendo 8 B = `33 KiB`).
 - **Fora do Bloco 4 por enquanto:** `PD2-COMPUTE` (`DispatchCompute` em `R`) só abre desenho depois que o A/B dos Blocos 1–3+4 mostrar se `E` ainda é mais lento que `R`.
+
+### 32.98 Parecer do diff do Bloco Crítico 2 (`8c6d838f`, `e5037e25`; relato 32.88) (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: BC2-B6. O `RT-M1` está aprovado. No `PD2-WFI`, só a operação de obtenção diverge.
+
+- **`RT-M1`, aprovado.** A classificação em duas etapas confere: o Mesh com quads ou com índices de 8 bits só vai ao
+  legado depois que o pipeline é resolvido, e o reset indireto pula o Mesh. `slot.params` só é escrito para vértice, e
+  ninguém o lê para Mesh (`vk_rasterizer.cpp:1888–1891,2436`). O reuso do lookup (BC2-D2) cai quando qualquer um destes
+  muda: `view_epoch`, `CommandMapGeneration`, `squashed_blend`, `GraphicsStagesUnchanged` (com relida do cabeçalho de
+  Mesh) e `InvalidationGeneration`, que sobe em `InvalidatePageEntries`. A indicação de build adiado continua sendo da
+  busca que serviu o draw (`TakeDeferredDraw` só quando não reusa).
+- **[B] BC2-B6 (`PD2-WFI`, posse de GPU sobre páginas inteiras):** E obtém os destinos com
+  `ObtainBufferOperation::MarkAsWritten` sobre faixas de 4 KiB (`vk_rasterizer.cpp:3951–3956`). O legado obtém as mesmas
+  páginas com `DoNothing` (`vk_query_cache.cpp:1787`). `MarkWrittenBuffer` (`buffer_cache.h:487`) faz quatro coisas:
+  - marca a página inteira como `GpuModified` e arma `QuietPages`;
+  - põe a página em `QueueDownload`, que devolve a página inteira à memória do jogo no fence;
+  - leva a página ao registro de escritas da GPU (`NoteGpuWrite`), que muda o dreno das leituras de memória de macro (MD)
+    e o das listas;
+  - conta uma mutação `Draw`/`ProducerCopy` de LW-2.
+
+  Isso a cada WFI (~1.700/s), sobre as páginas de report, onde o jogo também escreve e lê pela CPU. O download pode
+  devolver à memória do jogo um valor de report antigo da cópia na GPU, por cima da escrita do cache de queries. O
+  desenho fechado do Bloco 2 não previa essa troca, que nasceu da minha deixa BC3-D11/BC3-D16 (retirada abaixo). Fecha
+  quando: a obtenção volta a `DoNothing`, com o `MarkUsage` mantido, e um teste prova que o WFI postado deixa
+  `gpu_modified_ranges` e o registro de escritas da GPU como o legado deixa para as mesmas páginas, com um mutante que
+  reponha `MarkAsWritten`.
+- **Retirada (BC3-D11 em 32.91 e BC3-D16 em 32.93):** a premissa de que "o caminho rápido de hoje só fica certo se E
+  marcar `GpuModified`" caiu. O legado nunca marca (`vk_query_cache.cpp:1787`). O valor chega à memória do jogo pela
+  escrita do cache de queries (`query_cache.h:328–337`, com `InvalidateRegion`, que sobe a geração). Com `DoNothing`, o
+  WFI postado tem a mesma visão do legado para o caminho rápido e para o `BC-U2`. Sai do desenho do Bloco 3 o item
+  "Interação com `PD2-WFI`" de 32.92 (3) e 32.94 (3). O `keep-verify` no Combo com o WFI postado continua.
+- **Conferido sem achado:** a ordem em R (carry → replay → sync só de samples → barreira → `played.Done()`). A falha
+  pela trava publica o halt, descarta os comandos destacados e relança. O `AccumulateFlushes` sob a trava equivale ao
+  `SignalOrdering` (Vulkan tem `HAS_ASYNC_CHECK`). A retenção pula o mutex com o atômico vazio, e as junções só são
+  carimbadas pelo pacote que as fez. O TFB fica isolado (recusa e `PostedWfiScope` no `EndRenderPass`). As três lacunas
+  locais são aceitas: acima de 256 páginas, a recusa vai ao legado e é contada; o histórico de TFB se limpa no primeiro
+  WFI legado; os estágios de Task/Mesh só entram com as duas features (`vulkan_device.cpp:1528`).
+- **[D] BC2-D3:** o `SyncValues` postado desreferencia `FindWfiSyncTarget` sem testar nulo
+  (`vk_query_cache.cpp:1725`). Hoje o `RequireWfiTarget` impede isso, mas a garantia está em outra função. Alternativa:
+  testar nulo ali e publicar o halt.
+
+**Rodou:** só leitura dos dois commits contra 32.72–32.82 e o código citado. Não repeti as suítes nem os mutantes de
+32.88. **Não rodou:** build completo, jogo e A/B (Windows).
+
+### 32.99 Parecer do desenho do Bloco Crítico 4 (32.96) sobre `36b0443` (revisor, 2026-11-22)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Conferi no código o desperdício do `operation` antes do retorno de
+`Payload` (`query_cache.h:334–384`), os `streamers` fixos desde o construtor (`:131–135`), o `deque` em
+`fence_manager.h:285,353–354`, a regra antiga de `cacheable` e o `*cached = std::move(decoded)` que apaga o
+`descriptor_cache` (`vk_graphics_pipeline.cpp:1061,1095,2113,2147`). O limite de 48 B é o do callable: o espaço inline
+de 56 B do MSVC inclui o ponteiro de vtable da implementação, por isso a captura de 56 B aloca.
+
+- **[D] BC4-D1 (Fenômeno 2, `critical-path-study.md` 2):** no Combo, R espera E (17,0 contra 26,8 ms/f). Cortar R rende
+  0× no quadro até que E caia ao nível de R. Na Base+`pin`, os dois itens rodam em E e rendem. Alternativa: o A/B julga
+  o ganho na Base+`pin` pelo tempo de quadro e pela cauda. No Combo, só exigir que não haja regressão. O "Pare se" pelo
+  perfil de R sozinho não decide.
+- **[D] BC4-D2 (`TC-M1`, caminho de hit):** o hash `CityHash64` da view a cada chamada, seguido de `memcmp` quando o hash
+  bate, lê os bytes duas vezes no hit. Hoje há um `memcmp` só. Com 54–70% de hits e grupos de uma via comuns, o hit fica
+  mais caro. Alternativa: `memcmp` primeiro na via mais recente; o hash só para escolher entre as outras.
+- **[D] BC4-D3 (`QC-1`, threads):** `SyncOperation` e `SignalFenceCoalescedDeferred` escrevem em
+  `uncommitted_operations` sem `guard`. Isso só é seguro porque `RasterizerVulkan` faz `CatchUpRender` antes de cada
+  entrada (`vk_rasterizer.cpp:3843–3864`) e R escreve dentro dos pacotes. O desenho cita essa serialização, e o teste com
+  TSan inclui o produtor em R, não só E e a thread de fences.
+- **[D] BC4-D4 (`QC-1`, política):** a `ReportOperation` única tira a escolha de `ring_shortcuts` sobre a captura
+  (`query_cache.h:330–354`). O efeito é o mesmo, porque `early_page` e `early_offset` vêm de `cpu_addr`. Atualizar
+  `env-switches.md` (o item 3 de `ring_shortcuts`) no mesmo commit.
+
+**Rodou:** só leitura (32.96 e o código citado). **Não rodou:** harnesses e mutantes (desenho).

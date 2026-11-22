@@ -1,16 +1,16 @@
 # Handoff: revisor
 
-Atualizado: 2026-11-21 · `dev` no commit deste handoff
+Atualizado: 2026-11-22 · `dev` no commit deste handoff
 
 ## 1. Agora
-- **Bloco Crítico 3 aprovado no desenho** (32.95 sobre `e4a0ed7`; desenho = 32.89 + 32.92 + 32.94). Vai ao codador só
-  depois de 32.88. Na revisão do diff do Bloco 2, conferir BC3-D16 (`GpuModified` dos destinos do WFI em E).
-- **Bloco Crítico 2 aprovado para o codador.** RT-M1 em 32.73 e PD2-WFI em 32.82, sobre `8ff7262`.
-  `BC2-B5` fechado e nenhum `[B]` aberto no desenho. Próxima revisão é do diff.
-- **Bloco Crítico 1 aprovado na revisão do diff** (32.87, micro-delta `53a880fd`, relato 32.86).
-  `BC1-B4` e `BC1-B5` fechados. Windows e A/B pendentes.
+- **Diff do Bloco Crítico 2 bloqueado** (32.98): `RT-M1` aprovado; `PD2-WFI` com BC2-B6 (`MarkAsWritten` em páginas
+  inteiras → voltar a `DoNothing` como o legado). Retirei BC3-D11/D16; o item sai do desenho do Bloco 3 (já com o codador).
+- **Bloco Crítico 4 aprovado no desenho** (32.99), só [D]. Entra após o Bloco 3.
+- **Bloco Crítico 3** aprovado (32.95) e com o codador; relato em 32.97.
+- **Bloco Crítico 1** aprovado no diff (32.87). Windows e A/B pendentes.
 
 ## 2. Leia antes de agir
+- `draw-path-plan.md` 32.98–32.99 para os pareceres do diff do Bloco 2 e do desenho do Bloco 4.
 - `draw-path-plan.md` 32.81–32.82 para o delta e parecer de PD2-WFI. 32.65/32.67 para o orçamento e o carry do Bloco 1.
 - `draw-path-plan.md` 32.80 para a auditoria do caminho comum e o A/B do lote contra a base com o Bloco 1.
 - `draw-path-plan.md` 32.83 para os testes dirigidos e o A/B do Bloco 1.

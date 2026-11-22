@@ -22,7 +22,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Bloco Crítico 4 (`QC-1` + `TC-M1`):** desenho em `draw-path-plan.md` `32.96` na caixa do revisor (`inbox/reviewer.md`); entra no codador após o Bloco 3.
+- **Bloco Crítico 4 (`QC-1` + `TC-M1`):** desenho **aprovado** em `32.99` (só [D]); entra no codador após o Bloco 3. Diff do Bloco 2: `RT-M1` aprovado, `PD2-WFI` bloqueado por BC2-B6 (`32.98`).
 
 ## 3. Esperando
 
