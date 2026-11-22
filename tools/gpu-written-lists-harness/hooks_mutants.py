@@ -26,6 +26,23 @@ TAG = "[gpu-written-hooks]"
 CPU_WRITE_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    WriteMemory(device_addr, size);\n    return false;\n"
 CACHED_CALL = "    NoteCpuWriteApplied(device_addr, size);\n    // EDEN_LIST_DIAG (part blkcmp)"
 MUTATIONS = {
+    # BC3-B7 (docs/draw-path-plan.md 32.104): each writer that bypasses the CPU dirty bits tells the uniform keep table.
+    "keep-inline-memory-not-noted": ("    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size);\n",
+                                     "    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n"),
+    "keep-inline-memory-wrong-extent": ("    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size);\n",
+                                        "    InlineMemoryImplementation(dest_address, copy_size, inlined_buffer);\n    NoteGuestWrite(dest_address, copy_size + 1);\n"),
+    "keep-dma-clear-not-noted": ("    NoteGuestWrite(*cpu_dst_address, size);\n", ""),
+    "keep-dma-clear-notes-words": ("    NoteGuestWrite(*cpu_dst_address, size);\n", "    NoteGuestWrite(*cpu_dst_address, amount);\n"),
+    "keep-dma-copy-not-noted": ("    NoteGuestWrite(*cpu_dest_address, amount);\n    return true;", "    return true;"),
+    "keep-dma-copy-notes-the-source": ("    NoteGuestWrite(*cpu_dest_address, amount);\n    return true;", "    NoteGuestWrite(*cpu_src_address, amount);\n    return true;"),
+    "keep-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                "            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n"),
+    "keep-download-wrong-extent": ("            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                   "            device_memory.WriteBlockUnsafe(copy_device_addr, copy_mapped_memory, copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size + 1);\n"),
+    "keep-immediate-download-not-noted": ("            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                          "            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n"),
+    "keep-immediate-download-wrong-address": ("            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(copy_device_addr, copy.size);\n",
+                                              "            device_memory.WriteBlockUnsafe(copy_device_addr, immediate_buffer.data(), copy.size);\n            NoteGuestWrite(buffer.CpuAddr(), copy.size);\n"),
     # CL-B9: the retirement in the common WriteMemory, which preservations also call.
     "retire-in-write-memory": ("void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n",
                                "void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {\n"

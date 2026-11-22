@@ -28,6 +28,7 @@
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/guest_memory.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/texture_cache/image_view_base.h"
 #include "video_core/texture_cache/compact_texture_table.h"
 #include "video_core/texture_cache/depth_color_conversion.h"
@@ -1355,11 +1356,8 @@ void TextureCache<P>::PopAsyncFlushes(NoteGuestWrite&& note_guest_write) {
                     download_buffer.mapped_span.subspan(download_buffer.offset);
                 gpu_memory->WriteBlockUnsafe(buffer_info.address, download_span.data(),
                                              buffer_info.size);
-                for (const auto& [gpu_addr, size] : gpu_memory->GetSubmappedRange(buffer_info.address, buffer_info.size)) {
-                    if (const auto addr = gpu_memory->GpuToCpuAddress(gpu_addr)) {
-                        note_guest_write(*addr, size);
-                    }
-                }
+                // BC3-B7: the bytes landed behind the CPU dirty bits; the buffer cache's generation of them goes up.
+                VideoCommon::NoteMappedGuestWrite(*gpu_memory, buffer_info.address, buffer_info.size, note_guest_write);
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.delivered_buffer_bytes_total, buffer_info.size); // D5
                 }

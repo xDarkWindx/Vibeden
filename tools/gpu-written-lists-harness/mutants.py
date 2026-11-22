@@ -190,6 +190,22 @@ GROUPS = [
         },
     },
     {
+        # BC3-B7 (32.104): the notice of a guest write behind the CPU dirty bits, per mapped segment.
+        "name": "guest-write-notice",
+        "header": "video_core/buffer_cache/guest_write_notice.h",
+        "test": "src/tests/video_core/guest_write_notice.cpp",
+        "tag": "[guest-write-notice]",
+        "mutations": {
+            "gwn-first-segment-only": ("        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n        }",
+                                       "        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n            break;\n        }"),
+            "gwn-notes-the-gpu-address": ("            note(*device_address, segment_size);", "            note(segment_gpu, segment_size);"),
+            "gwn-notes-the-whole-size": ("            note(*device_address, segment_size);", "            note(*device_address, size);"),
+            "gwn-notes-unmapped-segments": ("        if (const auto device_address = memory.GpuToCpuAddress(segment_gpu)) {\n            note(*device_address, segment_size);\n        }",
+                                            "        const auto device_address = memory.GpuToCpuAddress(segment_gpu);\n        note(device_address.value_or(0), segment_size);"),
+            "gwn-asks-another-range": ("memory.GetSubmappedRange(gpu_address, size)", "memory.GetSubmappedRange(gpu_address, size + 1)"),
+        },
+    },
+    {
         # docs/draw-path-plan.md 32.42 (LW-2, step a): the producer copies of the list pages.
         "name": "list-page-copies",
         "header": "video_core/buffer_cache/list_page_copies.h",

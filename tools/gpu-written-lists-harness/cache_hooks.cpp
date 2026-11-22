@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include <boost/container/small_vector.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "common/alignment.h"
@@ -79,6 +80,8 @@ struct StubShared {
     std::atomic<u64> cpu_write_written{};
 };
 inline StubShared shared;
+/// UM-1 statistics hook of DMACopy and DMAClear: nothing here.
+inline void NoteUnifiedMemoryWrite(std::uint64_t, std::uint64_t) {}
 inline bool enabled = true;
 inline u64 clock = 0;
 [[nodiscard]] inline bool Enabled() {
@@ -110,6 +113,55 @@ struct BlkcmpScope {
     ~BlkcmpScope() {}
 };
 } // namespace VideoCommon::ListDiag
+
+// BC3-B7 (docs/draw-path-plan.md 32.104): what the extracted writers (InlineMemory, DMAClear, DMACopy, DownloadBufferMemory)
+// use besides the members of HookCache: the diagnostics, the settings, the quiet pages and the guest memory scope.
+namespace VideoCommon::CmdDiag {
+inline void Producer(std::uint64_t, std::uint64_t, const char*, bool) {}
+} // namespace VideoCommon::CmdDiag
+namespace Settings {
+inline bool IsGPUFenceBehaviorBalanced() {
+    return false;
+}
+inline bool IsGPUFenceBehaviorAccurate() {
+    return false;
+}
+} // namespace Settings
+namespace Tegra::Memory {
+enum class GuestMemoryFlags { UnsafeReadWrite };
+/// The scope DMACopy opens over the source, then points at the destination: only the two calls matter here.
+template <typename T, GuestMemoryFlags Flags>
+struct DeviceGuestMemoryScoped {
+    template <typename Memory, typename Scratch>
+    DeviceGuestMemoryScoped(Memory&, std::uint64_t, std::uint64_t, Scratch*) {}
+    void SetAddressAndSize(std::uint64_t, std::uint64_t) {}
+};
+} // namespace Tegra::Memory
+namespace VideoCommon {
+/// The download a flush waits for: the stand-in's staging holds the bytes already.
+template <typename Runtime, typename Staging, typename Finish>
+std::span<const std::uint8_t> ReadDownload(Runtime&, Staging& staging, Finish&&) {
+    return staging.mapped_span;
+}
+} // namespace VideoCommon
+
+namespace {
+struct QuietPages {
+    void Arm(std::uint64_t, std::uint64_t) {}
+};
+[[nodiscard]] QuietPages* SessionQuietPages() {
+    return nullptr;
+}
+using GPUVAddr = std::uint64_t;
+struct BufferId {
+    std::uint32_t index{};
+};
+struct BufferCopy {
+    std::uint64_t src_offset;
+    std::uint64_t dst_offset;
+    std::uint64_t size;
+};
+} // namespace
 
 namespace {
 
@@ -155,6 +207,27 @@ struct HookCache {
         int Exact() const {
             return 0;
         }
+        /// `fn(start, end)` for each run of GPU-modified bytes inside [address, address + size).
+        template <typename Fn>
+        void ForEachInRange(u64 address, u64 size, Fn&& fn) {
+            u64 i = 0;
+            while (i < size) {
+                if (!cache->gpu_mod[At(address + i)]) {
+                    ++i;
+                    continue;
+                }
+                const u64 start = address + i;
+                while (i < size && cache->gpu_mod[At(address + i)]) {
+                    ++i;
+                }
+                fn(start, address + i);
+            }
+        }
+        void Add(u64 address, u64 size) {
+            for (u64 i = 0; i < size; ++i) {
+                cache->gpu_mod[At(address + i)] = true;
+            }
+        }
     } gpu_modified_ranges{this};
     struct Tracker {
         HookCache* cache;
@@ -166,12 +239,29 @@ struct HookCache {
         bool IsRegionGpuModified(u64 address, u64 size) const {
             return cache->AnyGpu(address, size);
         }
+        void MarkRegionAsGpuModified(u64 address, u64 size) {
+            cache->gpu_modified_ranges.Add(address, size);
+        }
+        /// `fn(address, size)` for each run of GPU-modified bytes of the range; the runs are the caller's now.
+        template <typename Fn>
+        void ForEachDownloadRangeAndClear(u64 address, u64 size, Fn&& fn) {
+            std::vector<std::pair<u64, u64>> runs;
+            cache->gpu_modified_ranges.ForEachInRange(address, size, [&](u64 start, u64 end) { runs.emplace_back(start, end - start); });
+            for (const auto& [start, length] : runs) {
+                fn(start, length);
+            }
+        }
     } memory_tracker{this};
     struct DeviceMemory {
         HookCache* cache;
         void ReadBlockUnsafe(u64 address, u8* out, std::size_t size) const {
             for (std::size_t i = 0; i < size; ++i) {
                 out[i] = cache->guest[At(address + i)];
+            }
+        }
+        void WriteBlockUnsafe(u64 address, const u8* data, std::size_t size) {
+            for (std::size_t i = 0; i < size; ++i) {
+                cache->guest[At(address + i)] = data[i];
             }
         }
     } device_memory{this};
@@ -201,6 +291,70 @@ struct HookCache {
         return registered && address < Base + Size && address + size > Base;
     }
     void ClearDownload(u64, u64) {}
+    // BC3-B7: the members the extracted writers use. One buffer (the whole stand-in) and an identity GPU mapping.
+    static constexpr bool USE_MEMORY_MAPS = true;
+    struct Buffer {
+        HookCache* cache;
+        u64 CpuAddr() const { return Base; }
+        u64 SizeBytes() const { return Size; }
+        u32 Offset(u64 address) const { return static_cast<u32>(At(address)); }
+        void MarkUsage(u64, u64) {}
+        void ImmediateDownload(u64 offset, std::span<u8> out) {
+            for (std::size_t i = 0; i < out.size(); ++i) {
+                out[i] = cache->host[offset + i];
+            }
+        }
+    } the_buffer{this};
+    struct SlotBuffers {
+        HookCache* cache;
+        Buffer& operator[](BufferId) { return cache->the_buffer; }
+    } slot_buffers{this};
+    struct Channel {
+        bool has_deleted_buffers{};
+    } channel_state_storage;
+    Channel* channel_state = &channel_state_storage;
+    struct GpuMemory {
+        std::optional<DAddr> GpuToCpuAddress(GPUVAddr address) const { return address; }
+    } gpu_memory_storage;
+    GpuMemory* gpu_memory = &gpu_memory_storage;
+    bool list_copy_producer = false;
+    BufferId FindBuffer(u64, u32, bool) { return {}; }
+    void SynchronizeBuffer(Buffer&, u64, u32) {}
+    std::vector<std::pair<u64, u64>> queued_downloads;
+    void QueueDownload(u64 address, u64 size) { queued_downloads.emplace_back(address, size); }
+    void NoteGpuWrite(u64, u64) {}
+    std::vector<u8> immediate_storage;
+    std::span<u8> ImmediateBuffer(u64 size) {
+        immediate_storage.resize(size);
+        return immediate_storage;
+    }
+    struct StagingRef {
+        Buffer* buffer{};
+        u64 offset{};
+        std::span<u8> mapped_span;
+    };
+    struct Runtime {
+        explicit Runtime(HookCache* cache_) : cache{cache_} {}
+        HookCache* cache;
+        std::vector<u8> staging_bytes;
+        StagingRef DownloadStagingBuffer(u64 size) {
+            staging_bytes.assign(size, 0);
+            return StagingRef{&cache->the_buffer, 0, std::span<u8>{staging_bytes}};
+        }
+        /// DMACopy's buffer to buffer copy: the stand-in has one buffer and the bytes are not what is checked.
+        void CopyBuffer(Buffer&, Buffer&, const std::array<BufferCopy, 1>&, bool) {}
+        /// DownloadBufferMemory's copy to the staging: the host bytes of the ranges, at the offsets the body chose.
+        void CopyBuffer(Buffer*, Buffer&, std::span<BufferCopy> copies, bool) {
+            for (const BufferCopy& copy : copies) {
+                for (u64 i = 0; i < copy.size; ++i) {
+                    staging_bytes[copy.dst_offset + i] = cache->host[copy.src_offset + i];
+                }
+            }
+        }
+        void ClearBuffer(Buffer&, u32, u64, u32) {}
+        void Finish() {}
+    } runtime{this};
+
     std::vector<std::pair<DAddr, u64>> guest_writes;
     void NoteGuestWrite(DAddr addr, u64 size) { guest_writes.emplace_back(addr, size); }
     void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
@@ -230,6 +384,10 @@ struct HookCache {
 
     void WriteMemory(DAddr device_addr, u64 size);
     void CachedWriteMemory(DAddr device_addr, u64 size);
+    bool InlineMemory(DAddr dest_address, std::size_t copy_size, std::span<const u8> inlined_buffer);
+    bool DMAClear(GPUVAddr dst_address, u64 amount, u32 value);
+    bool DMACopy(GPUVAddr src_address, GPUVAddr dest_address, u64 amount);
+    u64 DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 size);
     bool OnCPUWrite(DAddr device_addr, u64 size);
     void NoteCpuWriteApplied(DAddr device_addr, u64 size);
     u32 RegisterGpuWrittenListPages(std::span<const VideoCommon::GpuWrittenList::Chunk> chunks);
@@ -403,6 +561,12 @@ struct HookRasterizer {
         }
         return out;
     }
+};
+
+/// BC3-B7: the same cache with the platform without memory maps, so that DownloadBufferMemory runs its other branch.
+struct HookCacheImmediate : HookCache {
+    static constexpr bool USE_MEMORY_MAPS = false;
+    u64 DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 size);
 };
 
 namespace DrawSides = VideoCommon::DrawSides; // the extracted hooks are spelled inside namespace VideoCommon
@@ -944,5 +1108,83 @@ TEST_CASE("cache hooks: a snapshot taken between the mirror's held answer and th
         const u64 settled = Generation();
         VideoCommon::CompleteGuestCpuWrite();
         CHECK(Generation() == settled);
+    }
+}
+
+// ---- BC3-B7 (docs/draw-path-plan.md 32.92 item 3, 32.104): every writer that changes guest memory behind the CPU dirty bits
+// tells the uniform keep table, with the address and the extent it wrote. The bodies are the real ones of buffer_cache.h.
+
+namespace {
+void GpuModify(HookCache& c, u64 address, u64 size) {
+    for (u64 i = 0; i < size; ++i) c.gpu_mod[HookCache::At(address + i)] = true;
+}
+using Writes = std::vector<std::pair<DAddr, u64>>;
+} // namespace
+
+TEST_CASE("keep writers: InlineMemory over GPU-modified bytes notes the range it wrote, and nothing when it does not write",
+          "[gpu-written-hooks][keep-writers]") {
+    HookCache c;
+    const u64 at = HookCache::Base + 0x230;
+    const std::vector<u8> bytes{1, 2, 3, 4, 5, 6, 7, 8};
+    // Not GPU-modified: the CPU path writes, the body returns false and notes nothing.
+    CHECK_FALSE(c.InlineMemory(at, bytes.size(), bytes));
+    CHECK(c.guest_writes.empty());
+    GpuModify(c, at, 1);
+    REQUIRE(c.InlineMemory(at, bytes.size(), bytes));
+    CHECK(c.guest_writes == Writes{{at, bytes.size()}});
+    CHECK(c.host[HookCache::At(at + 3)] == 4); // and the bytes went to the host buffer
+}
+
+TEST_CASE("keep writers: DMAClear notes the bytes of the clear (the amount is in words)", "[gpu-written-hooks][keep-writers]") {
+    HookCache c;
+    const u64 at = HookCache::Base + 0x340;
+    CHECK(c.DMAClear(at, 5, 0));
+    CHECK(c.guest_writes == Writes{{at, 5 * sizeof(u32)}});
+    HookCache unregistered;
+    unregistered.registered = false; // no buffer: the clear is the guest's, nothing of the cache's to note
+    CHECK_FALSE(unregistered.DMAClear(at, 5, 0));
+    CHECK(unregistered.guest_writes.empty());
+}
+
+TEST_CASE("keep writers: DMACopy notes the destination, with the amount it copied", "[gpu-written-hooks][keep-writers]") {
+    HookCache c;
+    const u64 source = HookCache::Base + 0x100;
+    const u64 destination = HookCache::Base + 0x520;
+    GpuModify(c, source + 4, 8); // some of the source is GPU-modified: the destination becomes so, and is still noted
+    CHECK(c.DMACopy(source, destination, 24));
+    CHECK(c.guest_writes == Writes{{destination, 24}});
+    CHECK(c.queued_downloads == Writes{{destination + 4, 8}});
+    HookCache unregistered;
+    unregistered.registered = false;
+    CHECK_FALSE(unregistered.DMACopy(source, destination, 24));
+    CHECK(unregistered.guest_writes.empty());
+}
+
+TEST_CASE("keep writers: DownloadBufferMemory notes each range it brings to guest memory, in both download branches",
+          "[gpu-written-hooks][keep-writers]") {
+    const auto run = [](auto& c) {
+        const u64 first = HookCache::Base + 0x20;
+        const u64 second = HookCache::Base + 0x1100;
+        for (u64 i = 0; i < 8; ++i) c.host[HookCache::At(first + i)] = static_cast<u8>(0x10 + i);
+        for (u64 i = 0; i < 4; ++i) c.host[HookCache::At(second + i)] = static_cast<u8>(0x80 + i);
+        GpuModify(c, first, 8);
+        GpuModify(c, second, 4);
+        const u64 copied = c.DownloadBufferMemory(c.the_buffer, HookCache::Base, HookCache::Size);
+        CHECK(copied == 12);
+        CHECK(c.guest_writes == Writes{{first, 8}, {second, 4}});
+        CHECK(c.guest[HookCache::At(first + 5)] == 0x15);
+        CHECK(c.guest[HookCache::At(second + 3)] == 0x83);
+        // Nothing GPU-modified left: nothing to write and nothing noted.
+        c.guest_writes.clear();
+        CHECK(c.DownloadBufferMemory(c.the_buffer, HookCache::Base, HookCache::Size) == 0);
+        CHECK(c.guest_writes.empty());
+    };
+    SECTION("with memory maps") {
+        HookCache c;
+        run(c);
+    }
+    SECTION("without memory maps (immediate download)") {
+        HookCacheImmediate c;
+        run(c);
     }
 }

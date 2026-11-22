@@ -67,9 +67,15 @@ struct FakeCache {
     bool ShouldWaitAsyncFlushes() const { return wait; }
     bool HasUncommittedFlushes() const { return false; }
     void PopAsyncFlushes() {}
-    template <class NoteGuestWrite>
-    void PopAsyncFlushes(NoteGuestWrite&&) {}
-    void NoteGuestWrite(DAddr, u64) {}
+    /// BC3-B7: a texture cache that has downloaded buffers at this fence tells the callback where, and the buffer cache's
+    /// NoteGuestWrite (the keep table's generation) is what the manager gives it.
+    std::vector<std::pair<DAddr, u64>> downloaded_by_the_fence;
+    std::vector<std::pair<DAddr, u64>> noted;
+    template <class Note>
+    void PopAsyncFlushes(Note&& note) {
+        for (const auto& [address, size] : downloaded_by_the_fence) note(address, size);
+    }
+    void NoteGuestWrite(DAddr address, u64 size) { noted.emplace_back(address, size); }
     void CommitAsyncFlushes() {}
     void AccumulateFlushes() {}
 };
@@ -520,4 +526,16 @@ TEST_CASE("Operation lists under the fencing thread: E, a render thread serializ
     REQUIRE_FALSE(manager.InFlight());
     CHECK(ran.load() == produced);
     CHECK(produced > 10000);
+}
+
+TEST_CASE("A texture download delivered at a fence is told to the buffer cache with its address and extent (BC3-B7)",
+          "[fence-deferred][bc3]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    rig.texture.downloaded_by_the_fence = {{0x1000, 64}, {0x7000, 8}};
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    manager.SignalFence([] {});
+    CHECK(rig.buffer.noted.empty()); // the fence has not been released yet
+    manager.SignalFence([] {});      // the next one releases the first: PopAsyncFlushes, with the buffer cache's notice
+    CHECK(rig.buffer.noted == std::vector<std::pair<DAddr, u64>>{{0x1000, 64}, {0x7000, 8}});
 }

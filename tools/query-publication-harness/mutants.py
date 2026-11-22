@@ -114,6 +114,9 @@ FENCE_MUTATIONS = {
     "qc1-recycle-allocates": ("        spare_operations[num_spare_operations++] = std::move(list);",
                              "        std::vector<OperationList> staged;\n        staged.push_back(std::move(list));\n"
                              "        spare_operations[num_spare_operations++] = std::move(staged.back());"),
+    # BC3-B7 (32.104): the texture download delivered at a fence is told to the buffer cache.
+    "bc3-fence-texture-write-not-noted": ("                buffer_cache.NoteGuestWrite(addr, size);\n", ""),
+    "bc3-fence-texture-write-wrong-extent": ("                buffer_cache.NoteGuestWrite(addr, size);", "                buffer_cache.NoteGuestWrite(addr, size + 1);"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
 if __name__ == "__main__":

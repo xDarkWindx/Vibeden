@@ -19,8 +19,8 @@ out=${GPU_WRITTEN_LISTS_OUT:-"${TMPDIR:-/tmp}/gpu-written-lists-harness"}
 mkdir -p "${out:?}"
 CXX=${CXX:-g++}
 tests="$here/../../src/tests/video_core"
-src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp"
-tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies]'
+src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp $tests/guest_write_notice.cpp"
+tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies],[guest-write-notice]'
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 rm -f -- "${out:?}/gwl" "${out:?}/gwl-asan"
 echo "== build: -O2"
@@ -60,4 +60,6 @@ done
 hooks_total=$("$out/hooks" '[gpu-written-hooks]' --list-tests --verbosity quiet | grep -c . || true)
 echo "== cache hook cases: $hooks_total listed"
 [ "$hooks_total" -gt 0 ] || { echo "FAIL: no cache hook case listed" >&2; exit 1; }
+echo "== keep writers: the call sites the cloud cannot compile (BC3-B7)"
+python3 -I "$here/keep_sites.py" --self-test
 echo "gpu-written-lists-harness: all runs passed"

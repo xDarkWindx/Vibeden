@@ -16,7 +16,10 @@ import sys
 from pathlib import Path
 
 NAMES = ['WriteMemory', 'CachedWriteMemory', 'OnCPUWrite', 'NoteCpuWriteApplied', 'RegisterGpuWrittenListPages',
-         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists']
+         'ReadGpuWrittenList', 'SnapshotGpuWrittenLists', 'InlineMemory', 'DMAClear', 'DMACopy']
+# BC3-B7 (docs/draw-path-plan.md 32.104): the writers that tell the uniform keep table about a guest write the CPU dirty bits
+# never saw (NoteGuestWrite); the overload with three arguments of DownloadBufferMemory (the other one calls it).
+EXTRA = [('DownloadBufferMemory', r'Buffer& buffer, DAddr device_addr, u64 size\)')]
 RASTERIZER_NAMES = ['ReadGpuWrittenList', 'TakeGpuWrittenListSnapshot']
 
 
@@ -64,6 +67,18 @@ def main():
         text = source[match.start():end + 1]
         text = text.replace('template <class P>\n', '', 1).replace('BufferCache<P>::', 'HookCache::', 1)
         chunks.append(f'// ---- extracted unchanged from buffer_cache.h: BufferCache<P>::{name}\n{text}\n\n')
+    for name, signature in EXTRA:
+        found = list(re.finditer(r'template <class P>\n([^\n]*?)BufferCache<P>::' + name + r'\(' + signature, source))
+        if len(found) != 1:
+            raise SystemExit(f'extract_hooks: BufferCache<P>::{name}({signature}) found {len(found)} times, expected 1')
+        match = found[0]
+        end = body_end(source, source.index('{', match.end()))
+        text = source[match.start():end + 1]
+        text = text.replace('template <class P>\n', '', 1).replace('BufferCache<P>::', 'HookCache::', 1)
+        chunks.append(f'// ---- extracted unchanged from buffer_cache.h: BufferCache<P>::{name}\n{text}\n\n')
+        # The same body again as a member of the stand-in without memory maps (USE_MEMORY_MAPS is the platform's constant:
+        # one body, two branches, and each branch notes its own writes).
+        chunks.append(f'// ---- the same, for the immediate download (no memory maps)\n{text.replace("HookCache::", "HookCacheImmediate::", 1)}\n\n')
     for name in RASTERIZER_NAMES:
         found = list(re.finditer(r'\n([^\n]*?)RasterizerVulkan::' + name + r'\(', rasterizer))
         if len(found) != 1:

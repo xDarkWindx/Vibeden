@@ -13,6 +13,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -107,11 +108,11 @@ void MaxwellDMA::Launch() {
             const auto size = static_cast<size_t>(regs.line_length_in) * component_size;
             memory_manager.WriteBlockUnsafe(regs.offset_out, reinterpret_cast<u8*>(read_buffer.data()), size);
             if (component_size != 4 && size != 0) {
-                for (const auto& [gpu_addr, mapped_size] : memory_manager.GetSubmappedRange(regs.offset_out, size)) {
-                    if (const auto addr = memory_manager.GpuToCpuAddress(gpu_addr)) {
-                        rasterizer->NoteDirectGuestWrite(*addr, mapped_size);
-                    }
-                }
+                // BC3-B7: the store went behind the CPU dirty bits; the buffer cache's generation of it goes up.
+                VideoCommon::NoteMappedGuestWrite(memory_manager, regs.offset_out, size,
+                                                  [this](DAddr addr, u64 mapped_size) {
+                                                      rasterizer->NoteDirectGuestWrite(addr, mapped_size);
+                                                  });
             }
         } else {
             memory_manager.FlushCaching();
