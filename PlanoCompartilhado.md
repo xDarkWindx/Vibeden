@@ -398,6 +398,8 @@ verificados (`puller.cpp:256-257`, `:579-596`). O tamanho na Base é hipótese a
 
 ### 10. Medida precisa: 37 quadros do `kernel.merge.etl` (Combo sem stats, 2026-11-22 12:37)
 
+> **Correção na seção 12:** os ms de "espera pela GPU" desta seção estão superestimados. Parte deles era espera de dreno vencendo por tempo.
+
 **Fonte e método.** A captura `vibeden_2026-11-22_123722` do Concurrency Visualizer (1,67 s, processo 31808) não foi
 arquivada no repositório: o zip tem 13,8 MB e está com o usuário. Li os eventos do kernel direto do binário:
 
@@ -469,6 +471,8 @@ FPS, depois que a frente parar de esperar a GPU.
 
 ### 11. Base contra Combo, mesma build, medido pelo kernel: o gargalo muda de lugar
 
+> **Correção na seção 12:** os ms de "espera pela GPU" desta seção estão superestimados. Parte deles era espera de dreno vencendo por tempo.
+
 **Fontes.** Duas capturas do Concurrency Visualizer, lidas como na seção 10. Nenhuma das duas está no repositório:
 os zips estão com o usuário.
 
@@ -520,6 +524,44 @@ imagem quebrar, a correção é entregar só os fences que o jogo lê.
   - que os laços quentes (40% das amostras do R, 28% das da F, ~10% das do E) sejam espera ativa, porque não há
     símbolos;
   - as projeções de quadro.
+
+### 12. Correção das seções 10 e 11: as esperas da frente classificadas pelo ponto do código, não por quem acordou
+
+**Retirada.** Nas seções 10 e 11 contei como "frente esperando a GPU" toda espera em que a frente foi acordada por
+interrupção. Separando pelo ponto do código onde a frente parou (a pilha gravada na troca de contexto), o ponto
+dominante, `vibeden.exe+0xbfff0d ← +0xbfe0bb`, é acordado pelo E em 69% (Combo) e 93% (Base) do tempo. As acordadas
+"por interrupção" nesse ponto são a espera do dreno vencendo por tempo, não a GPU. O ponto bate com a espera do dreno
+(`GpuSplit::WaitForPosition` no CSV de sincronização da seção 9) e fica ao lado do bloco quente `+0xbfff40` das
+amostras da frente. Isso é hipótese até os símbolos.
+
+**Números corrigidos, média por quadro (correlação com o quadro):**
+
+| Medida | Combo (`123722`, 37 quadros) | Base (`125717`, 39 quadros) |
+| --- | ---: | ---: |
+| F esperando GPU ou fence (pontos acordados pelo FenceManager, `+0xbbcab2`, `+0x5a536e`) | **6,7 ms (+0,84)** | **5,1 ms (−0,02)** |
+| F esperando o E (pontos de dreno) | 13,1 ms (+0,37) | **19,3 ms (+0,94)** |
+| E com fome | 11,4 ms (+0,87) | 6,9 ms (+0,10) |
+| … durante a qual a F esperava GPU ou fence | **6,0 ms (+0,84)** | 4,5 ms (0,00) |
+
+**O que continua de pé:**
+- No Combo, o quadro acompanha a espera da frente pela GPU (0,84).
+- Na Base, o quadro acompanha o trabalho do E (0,94).
+
+**O que encolhe:** o ganho direto de tirar a GPU do caminho da frente passa a ser ~6 ms por quadro no Combo e
+~4,5 ms na Base, com profiler. A seção 11 projetava ~9 ms no Combo.
+
+**Pontos de espera da frente ligados ao FenceManager e à GPU** (endereços para nomear com o PDB):
+
+| Ponto (primeiras molduras em `vibeden.exe`) | ms/quadro, Combo | ms/quadro, Base | Quem acorda |
+| --- | ---: | ---: | --- |
+| `+0xc76cfc ← +0xc74e65 ← +0xc0d707 ← +0xc0ee1b` | 2,8 | 2,2 | FenceManager, 100% |
+| `+0xc0037d ← +0xbe4bfa ← +0xbe0588` | 1,2 | 1,1 | FenceManager 59–68%, E 32–38% |
+| `+0x5a536e ← +0xc1e2ea ← +0xc1f75d` | 0,9 | 0,4 | interrupção e FenceManager |
+| `+0xc707e5 ← +0xb45827` (só na Base) | — | 0,9 | FenceManager |
+| `+0x499e73 ← +0xcfc075` | 0,7 | — | FenceManager |
+| `+0xbbcab2 ← +0xbbbff3 ← +0xbdde9b` | 0,4 | 0,4 | interrupção (GPU) |
+
+Sem o PDB, nenhum desses pontos tem nome confirmado. O primeiro deve ser o `ReleaseFences(true)` do acquire (seção 9).
 
 ## Abertura a 48–60 FPS — primeira captura na Base
 
