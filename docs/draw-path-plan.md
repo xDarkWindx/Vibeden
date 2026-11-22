@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.129 (adota a forma do revisor: guarda de leitura e de publicação) com o revisor; SP-T-B2 e B3 fechados. A implementação espera a partida da SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.129 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.130): falta provar que a entrada liberada não executa draw adiado. Guardas de leitura, B2 e B3 fechados no desenho. A implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.130 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -687,3 +687,47 @@ um método que escreve memória viva no E. Adoto a forma proposta no parecer; su
   partida lê essa linha; triagem abaixo de 1,0 ms por quadro na Base, SP-T `retirado`. De 1,0 ms para cima, a medida
   ganha o corte por causa (poll pulado, guardas de leitura e de publicação) e o trabalho que o E pode de fato
   consumir antes da entrega, antes de qualquer implementação.
+
+### 32.130 Parecer do delta SP-T (32.129) sobre `2a7dfb7b` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: SP-T-B1, na exceção da guarda de publicação. A guarda de leitura
+cobre o hit do MD, a composição e a lista retomada. DMA declarado espera. B2 e B3 seguem fechados no desenho.
+
+- **[B] SP-T-B1 — A classe do método não garante que a entrada só escreva registrador.** O MD anota
+  efeitos depois do commit e trata métodos executáveis (`front_sim_note.h:12–24,35–56`). Ele não prova
+  o efeito de aplicar um registrador em E. Com `execution_mask[method]` falso, `Kind::Method` comum só
+  põe o par no `method_sink`. A variante `Direct` pode consumir a fila de métodos e entrar em
+  `ApplyQuietMacroWrite`, e `Kind::Multi` também consome o sink antes de aplicar a entrada
+  (`gpu_split.cpp:539–585`). Tanto `ApplyQuietMacroWrite` quanto `ConsumeSinkImpl` chegam a
+  `ProcessDirtyRegisters`, que dispara o draw de instâncias pendente numa escrita fora do loop,
+  mesmo com o mesmo valor (`maxwell_3d.cpp:441–463,518–538`, `draw_manager.cpp:98–112`). A sonda com o
+  corpo real de `ProcessDirtyRegisters` e draw manager simulado confirmou a diferença com a mesma
+  escrita e o estado do draw alternado. Há também consumo direto na Frente em `Maxwell3D::Front` ao
+  inicializar o estado (`maxwell_3d.cpp:986–992`). O dreno desse caminho não completa o marcador.
+  **Fecha quando** a exceção é definida pelo efeito da entrada real e por onde se aplica o sink,
+  com caso em que uma escrita fora do loop tenta disparar um draw adiado enquanto o callback
+  está retido. Testar também a operação permitida e a mutação que troca essa regra pelo teste do MD.
+
+  **Como eu faria, para o planejador.** Começaria com lista positiva: liberar somente a entrada
+  escalar não-`Direct` de um motor conhecido, com método não executável, no ramo que apenas
+  acrescenta ao `method_sink`. Antes de consumir esse sink na Frente, ou de enfileirar qualquer
+  entrada que possa consumi-lo em E, esperaria a entrega. `Direct`, `Multi` e chamadas adiadas
+  passam pelo portão. Conferiria a guarda antes de `Commit`, que já pode publicar por
+  `back-idle` (`gpu_split.h:367–384`). No teste com tíquete retido, o par deve chegar ao sink,
+  mas o draw adiado só pode sair depois do marcador. Se a primeira versão precisar de regras
+  por efeito para encontrar trabalho suficiente, eu mediria o corte primeiro.
+
+- **[D] SP-T-D3 — O fim da própria lista pode encerrar a fatia antes de qualquer poll.**
+  Quando `Step` para por acquire, `DispatchCalls` já manda uma chamada adiada de fim de lista
+  (`dma_pusher.cpp:95–110,362–366`). Ela pode fechar fences coalescidos por `OnCommandListEnd`
+  (`gpu.cpp:267–271`, `fence_manager.h:199–206`). Com a regra de 32.129 para chamadas adiadas,
+  esse pode ser o primeiro portão, antes do próximo comando e do `ResumePending`. Contar esse
+  sítio separadamente da leitura de semáforo e do poll pulado. A rodada atual é triagem para
+  priorização, inclusive com o limiar de 1,0 ms/quadro. O número bruto não demonstra um teto
+  para o desenho. O teste do gargalo é quanto trabalho útil E consegue consumir antes do marcador
+  e se a comparação com `quiet` reduz tempo de quadro e cauda. Se a espera migrar para fim de
+  lista e E continuar ocioso, a direção com maior teto medido segue sendo a camada 2
+  (`critical-path-study.md` §4 e 32.119).
+
+**Rodou:** leitura dos caminhos de publicação, consumo e fim de lista, e sonda C++ com dois estados de draw
+adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete ainda sem implementação.
