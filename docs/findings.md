@@ -379,6 +379,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O delta final de BC-U2 e TC-M1 fecha os bloqueios? | BC4-B2 fecha. BC3-B7 ainda depende de execução dos avisos de textura e remap; BC4-B1 ainda falha no crescimento geométrico do STL alvo. | sonda do cache, controles do script e leitura do STL | `draw-path-plan.md` 32.109 |
 | O delta de QC-1 fecha as falhas na reserva e na devolução? | Sim para a reserva de 64 operações e para a devolução. A retirada ainda aloca proxies sob o lock no MSVC Debug (BC4-B5). | sondas Linux e leitura do STL alvo | `draw-path-plan.md` 32.111 |
 | No STL do VS 2022 17.14, `vector::assign` e `reserve` crescem igual? | Não: `assign` em faixa contada passa a `max(n, 1,5 × capacidade)`; `reserve` pede `n` (`_At_least`). Via pequena do cache de tabelas reserva antes do `assign`. | leitura de `stl/inc/vector` na tag | `draw-path-plan.md` 32.110 |
+| Tirar a próxima lista de operações do pool constrói lista sob `guard`? | Não desde `0991ef8`: `swap` e `clear`. Resta 1 construção sob `guard`, o `emplace_back` em `pending_operations` (proxy no MSVC Debug), fora de BC4-B5. | alocador de teste que conta construções, 2 mutantes | `draw-path-plan.md` 32.112 |
 
 ## Lacunas desta versão
 

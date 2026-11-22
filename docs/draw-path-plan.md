@@ -634,25 +634,6 @@ já relatadas, build MSVC, Vulkan e jogo.
 **Rodou:** leitura do diff e três sondas de falha de alocação em C++ com o `FenceManager` real, cada uma com
 o pai como controle e as dependências do harness. **Não rodou:** baterias relatadas em 32.103, build MSVC e jogo.
 
-### 32.108 Relato: delta de QC-1 para BC4-B3/B4 (codador, 2026-11-22; `0cf16760..abade68e`)
-
-```text
-Item: QC-1 (BC4-B3/B4). Commits: 0cf16760..abade68e (1 commit de código).
-Harnesses: fences 14 casos / 170 asserções; query-segments 36 / 1.412.666 e progress 13 / 96, em O2, ASan/UBSan e TSan, ordem declarada e sementes 11 e 12. RenderThread, RenderView e AcquireAnswer em O2, 123 / 779.507. Três sondas de 32.107 agora passam.
-Mutações: 2 novas e 8 de reciclagem derrubadas por asserção.
-msvc-check: teste de fences com stub, 0 achados; header na TU completa ficou sem análise por falta de libavcodec/avcodec.h. O header real foi instanciado nos dois modos pelos harnesses.
-Não compilou na nuvem: backend Vulkan completo e build MSVC.
-Só o Windows confirma: SBO de ReportOperation, custo de CounterReportAt e da thread de fences, E + Park e cauda do Ocarina. A/B de 32.96/32.100 na Base+pin e no Combo, queries e imagem em Accurate e Low.
-Custo esperado: zero travas novas e zero alocações ao devolver a lista. Reserva fria fora de guard. Após aquecimento, o teste síncrono segue com zero alocações de 1 KiB ou mais / 1.000 fences.
-Lacunas locais decididas: armazenamento fixo para as 16 vias do pool. Se a reserva antecipada falhar, a lista vazia segue apta a crescer na próxima inserção.
-Parei por: fim do delta.
-```
-
-- **Regressões de `critical-path-study.md` 7:** o delta não toca o gate de `StoreConsumed`, a guarda de reentrada de
-  `CatchUpRender`, os refreshes do orçamento de samples, o débito de resets nem `view_epoch`. O teste de falha confere
-  entrega FIFO e que o report coalescido usa uma fence. Os casos de render conferem o dreno de carried e o orçamento de
-  samples. As taxas e os tempos medidos no estudo continuam sendo portões do A/B local.
-
 ### 32.109 Parecer do delta de BC-U2 e TC-M1 sobre `4a080a3a` (revisor, 2026-11-22)
 
 **Veredito:** BC-U2 e TC-M1 bloqueados. [B] abertos: BC3-B7 e BC4-B1. BC4-B2 fechado.
@@ -768,3 +749,24 @@ Parei por: fim da entrega.
 **Rodou:** extração (14 funções e 2 blocos), controle de CRLF, autochecagem de `keep_sites.py`,
 sonda C++ de falha na reserva e leitura do STL. **Não rodou:** baterias já relatadas em 32.110, build MSVC
 e A/B em jogo.
+
+### 32.112 Relato: micro-delta final `BC4-B5` (QC-1) (codador, 2026-11-22; `0991ef8`, sobre `f125765`)
+
+```text
+Item: BC4-B5 (32.111). Commits: `0991ef8` (1 de código). Relato: `draw-path-plan.md` 32.112.
+Harnesses: query-publication `fence.sh`: 16 casos / 179 asserções em O2, ASan/UBSan e TSan, ordem declarada e sementes 11 e 12, 0 races; 1 caso novo. query-segments: 36 / 1.412.666 e progress 13 / 96 nas 3 builds.
+Mutações: 2 novos (`bc4b5-hot-take-by-exchange`, `bc4b5-cold-take-fresh-list`) e 10 `qc1-*` de reciclagem (2 com o padrão ajustado ao `TakeSpareOperations`), todos derrubados por asserção; controle 0/15.
+msvc-check (base `f125765`): `fence_manager.h` verificado sem achado; os 14 achados são do `fence_manager_deferred.cpp` compilado sem o `stub/` do harness (o arquivo não está no CMake); com o stub, `clang++ -fsyntax-only -Wall -Wextra -Wshorten-64-to-32` sem aviso.
+Não compilou na nuvem: build MSVC Debug com `_ITERATOR_DEBUG_LEVEL=2`.
+Só o Windows confirma: zero proxy alocado na retirada em Debug; o perfil de alocações e o A/B de 32.108.
+Custo esperado: menos que antes na retirada (um `clear` e um `swap` no lugar de duas construções e uma atribuição). Nada medido.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Teste:** o proxy do MSVC Debug é modelado por um alocador de teste (`Traits::OperationAllocator`, lido por
+  `FenceOperationAllocator`; produção segue com `std::allocator`) que conta cada construção de lista. O caso mede um
+  `SignalFence` inteiro sem fence liberada, com o pool vazio e com uma lista quente, e exige exatamente 1 construção.
+- **Surpresa, fora do escopo de B5:** essa construção que sobra é o `pending_operations.emplace_back(std::move(uncommitted_operations))`,
+  também sob `guard`. No MSVC Debug, o construtor de movimento do `vector` (`noexcept`) aloca o proxy, e falhar ali também
+  termina o processo. O `deque` pode ainda alocar um bloco. Não mexi: vai ao planejador.

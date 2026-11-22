@@ -4,8 +4,7 @@ Atualizado: 2026-11-22 · branch `dev`
 
 ## 1. Agora
 
-- Delta **QC-1 / BC4-B3/B4** entregue em `abade68e`; aguarda revisão (`draw-path-plan.md` 32.108).
-- Micro-delta final **BC3-B7 + BC4-B1** entregue em `ab6dd49`, `df7e877` (`draw-path-plan.md` 32.110); aguarda revisão do diff.
+- Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).
 
 ## 2. Leia antes de agir
