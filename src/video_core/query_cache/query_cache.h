@@ -325,41 +325,48 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
-    // docs/draw-path-plan.md 23 (RR1 item 3): the operation is stored by value in the fence manager's queues as a
-    // std::function, which keeps a capture that does not fit its inline storage on the heap. With the policy on the capture
-    // is the six pointers and words below plus a flag and the location: 56 bytes, what the MSVC library keeps inline (a
-    // library with a smaller inline storage still allocates; hypothesis, the library is not in the cloud). The body is the
-    // same member function either way, so who owns what and when the value is written do not change.
-    static const bool compact_capture = Core::Policy::Session().ring_shortcuts_on;
-    std::function<void()> operation;
-    if (compact_capture) {
-        // The order is the layout: the two small members last, so that they share one word.
-        const auto compact = [this, streamer, query_base = query, pointer, pointer_timestamp, cpu_addr, query_location,
-                              is_synced] {
-            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp,
-                                cpu_addr >> Core::DEVICE_PAGEBITS, static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
-        };
-        static_assert(sizeof(compact) <= 7 * sizeof(void*));
-        static_assert(std::is_nothrow_move_constructible_v<decltype(compact)>);
+    // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a
+    // std::function, which keeps a capture that does not fit its inline storage on the heap (the lambda this replaces was 56
+    // bytes: one `operator new` per report, 55,000 a second, and one more when the fence manager's deque took it). This
+    // named functor is 48 bytes, what the MSVC library keeps inline (a library with a smaller inline storage still allocates;
+    // hypothesis, it is not in the cloud). The streamer is not captured: `impl->streamers` is filled once by the
+    // constructor and never changes, so the fencing thread reads it from the stream id of the location. Everything the
+    // value of the report is read from (`pointer`, `pointer_timestamp`, `query_base`) is still resolved here, on the
+    // producer: nothing of the device memory or of the query slots is looked up on the fencing thread. It is built only where
+    // it is handed over (a Payload report published at once never makes one).
+    struct ReportOperation {
+        QueryCacheBase* cache;
+        QueryBase* query_base;
+        u8* pointer;
+        u8* pointer_timestamp;
+        DAddr cpu_addr;
+        u32 location; ///< QueryLocation::raw; the two small members last, so that they share one word
+        bool is_synced;
+        void operator()() const {
+            QueryLocation query_location{};
+            query_location.raw = location;
+            auto* const op_streamer = cache->impl->streamers[query_location.stream_id.Value()];
+            cache->FinishCounterReport(is_synced, op_streamer, query_base, query_location, pointer, pointer_timestamp, cpu_addr >> Core::DEVICE_PAGEBITS,
+                                       static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
+        }
+    };
+    static_assert(sizeof(ReportOperation) <= 48);
+    static_assert(std::is_trivially_copyable_v<ReportOperation>);
+    static_assert(std::is_nothrow_move_constructible_v<ReportOperation>);
+    const auto make_operation = [&]() -> ReportOperation {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                            VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::RingShortcuts::NoteCompactReport(VideoCommon::BackStats::shared.ring_shortcuts);
         }
-        operation = compact;
-    } else {
-        operation = [this, is_synced, streamer, query_base = query, query_location, pointer, pointer_timestamp, early_page,
-                     early_offset] {
-            FinishCounterReport(is_synced, streamer, query_base, query_location, pointer, pointer_timestamp, early_page,
-                                early_offset);
-        };
-    }
+        return ReportOperation{this, query, pointer, pointer_timestamp, cpu_addr, query_location.raw, is_synced};
+    };
     if (is_fence) {
         if (is_synced) {
-            impl->rasterizer.SignalFenceCoalesced(std::move(operation));
+            impl->rasterizer.SignalFenceCoalesced(make_operation());
         } else {
             // Not final at creation (or no relaxed concession): the fence manager keeps the operation
             // until a fence covers it, and the fences the coalescing already has drive the progress.
-            impl->rasterizer.SignalFenceCoalescedDeferred(std::move(operation));
+            impl->rasterizer.SignalFenceCoalescedDeferred(make_operation());
         }
     } else {
         if (!VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) &&
@@ -382,7 +389,7 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
             streamer->Free(new_query_id);
             return;
         }
-        impl->rasterizer.SyncOperation(std::move(operation));
+        impl->rasterizer.SyncOperation(make_operation());
     }
     if (is_synced) {
         streamer->Free(new_query_id);

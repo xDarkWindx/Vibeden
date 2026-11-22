@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <vector>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -144,6 +145,7 @@ public:
             uncommitted_operations.emplace_back(std::move(func));
         }
         pending_operations.emplace_back(std::move(uncommitted_operations));
+        uncommitted_operations = PullSpareOperations(); // QC-1: a warmed list, under `guard` with the fence thread
         QueueFence(new_fence);
         if (!delay_fence) {
             func();
@@ -204,6 +206,19 @@ public:
     /// split, the one that then calls WaitPendingFences); every field is kept with the statistics off. A fence leaves
     /// the count only after its downloads and operations ran; the acquire load pairs with that release, so a zero
     /// count means what they wrote to guest memory is visible to this thread.
+    /// QC-1, for the tests: the recycled operation lists (count and the largest capacity). Quiescent manager only.
+    struct SpareOperationStats {
+        size_t lists{};
+        size_t max_capacity{};
+    };
+    [[nodiscard]] SpareOperationStats SpareOperations() const {
+        SpareOperationStats stats{spare_operations.size(), 0};
+        for (const OperationList& list : spare_operations) {
+            stats.max_capacity = (std::max)(stats.max_capacity, list.capacity());
+        }
+        return stats;
+    }
+
     FenceWaitStats::FenceWork PendingFenceWork() const {
         return {
             .fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,
@@ -267,6 +282,8 @@ private:
             for (auto& operation : operations) {
                 operation();
             }
+            operations.clear();
+            RecycleOperations(std::move(operations)); // one thread here: no guard
             {
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
@@ -282,10 +299,13 @@ private:
         Common::SetCurrentThreadToPerformanceCores();
 
         TFence current_fence;
-        std::deque<std::function<void()>> current_operations;
+        OperationList current_operations;
         while (!stop_token.stop_requested()) {
             {
                 std::unique_lock lock(guard);
+                // QC-1: the list the last fence ran (cleared outside the lock below) goes back to the pool under the lock
+                // this loop takes anyway: no mutex is added.
+                RecycleOperations(std::move(current_operations));
                 cv.wait(lock, [&] { return stop_token.stop_requested() || !fences.empty(); });
                 if (stop_token.stop_requested()) [[unlikely]] {
                     return;
@@ -302,6 +322,7 @@ private:
             for (auto& operation : current_operations) {
                 operation();
             }
+            current_operations.clear(); // the callables die here, outside `guard`
             {
                 std::unique_lock lock(ring_guard);
                 delayed_destruction_ring.Push(std::move(current_fence));
@@ -352,8 +373,36 @@ private:
 
     std::chrono::steady_clock::time_point last_coalesced_fence{std::chrono::steady_clock::now()};
     std::queue<TFence> fences;
-    std::deque<std::function<void()>> uncommitted_operations;
-    std::deque<std::deque<std::function<void()>>> pending_operations;
+    /// QC-1 (docs/draw-path-plan.md 32.96 item 1): vectors, not deques (an MSVC deque of 32-byte elements allocates a block
+    /// per element), recycled through `spare_operations`.
+    using OperationList = std::vector<std::function<void()>>;
+    static constexpr size_t kMaxSpareLists = 16;
+    static constexpr size_t kMaxRetainedCapacity = 4096;
+    static constexpr size_t kInitialReserve = 64;
+    OperationList uncommitted_operations;
+    std::deque<OperationList> pending_operations;
+    /// Emptied lists with their capacity, taken by SignalFence for the next uncommitted list. Under `guard` with the fence
+    /// thread (SignalFence holds it where it pulls, the thread where it pushes); one thread without it.
+    std::vector<OperationList> spare_operations;
+
+    /// A warm list, or a fresh one with room for a burst.
+    [[nodiscard]] OperationList PullSpareOperations() {
+        if (spare_operations.empty()) {
+            OperationList fresh;
+            fresh.reserve(kInitialReserve);
+            return fresh;
+        }
+        OperationList list = std::move(spare_operations.back());
+        spare_operations.pop_back();
+        return list;
+    }
+    /// Keeps a list the caller emptied (its callables die there, never under `guard`), unless the pool is full or the list grew past kMaxRetainedCapacity (a burst does not stay).
+    void RecycleOperations(OperationList&& list) {
+        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || spare_operations.size() >= kMaxSpareLists) {
+            return;
+        }
+        spare_operations.push_back(std::move(list)); // emptied by the caller, outside `guard`
+    }
 
     std::mutex guard;
     std::mutex ring_guard;

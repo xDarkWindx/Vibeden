@@ -100,6 +100,16 @@ FENCE_MUTATIONS = {
         "                pending_operations.pop_front();\n",
         "                pending_operations.pop_front();\n                fences_in_flight.fetch_sub(1, std::memory_order_release);\n").replace(
         "            fences_in_flight.fetch_sub(1, std::memory_order_release);\n        }\n", "        }\n")),
+    # QC-1 (docs/draw-path-plan.md 32.96 item 1): the operation lists are recycled through a bounded pool.
+    "qc1-never-recycled": ("        if (list.capacity() == 0 || list.capacity() > kMaxRetainedCapacity || spare_operations.size() >= kMaxSpareLists) {\n            return;",
+                           "        if (true) {\n            return;"),
+    "qc1-never-pulled": ("        if (spare_operations.empty()) {\n            OperationList fresh;", "        if (true) {\n            OperationList fresh;"),
+    "qc1-pool-unbounded": ("list.capacity() > kMaxRetainedCapacity || spare_operations.size() >= kMaxSpareLists", "list.capacity() > kMaxRetainedCapacity"),
+    "qc1-burst-retained": ("list.capacity() > kMaxRetainedCapacity || spare_operations.size() >= kMaxSpareLists", "spare_operations.size() >= kMaxSpareLists"),
+    "qc1-cap-off-by-one": ("spare_operations.size() >= kMaxSpareLists", "spare_operations.size() > kMaxSpareLists"),
+    "qc1-thread-list-not-cleared": ("            current_operations.clear(); // the callables die here, outside `guard`\n", ""),
+    "qc1-sync-list-not-cleared": ("            operations.clear();\n            RecycleOperations(std::move(operations));", "            RecycleOperations(std::move(operations));"),
+    "qc1-pulled-list-not-taken": ("        uncommitted_operations = PullSpareOperations();", "        uncommitted_operations.clear();"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
 if __name__ == "__main__":
