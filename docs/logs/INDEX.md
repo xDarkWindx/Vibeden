@@ -204,6 +204,8 @@ está na linha da pasta no `README.md`.
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `6f124549` | 659 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-combo-keep-semstats-26fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `b8d7c64c` | 686 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads.csv` | csv | `draw-path-plan.md` 32.115 | `4bd8dcf2` | 2 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-sincronizacao-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md` 9 | `2d42a910` | 64 |
+| `2026-11-22-blocos1-4-99a68c0` | `anexo-cvtrace-resumo-threads-janela-3522-3627.csv` | csv | `PlanoCompartilhado.md` 9 | `0331508d` | 3 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6448-kernel-svc.png` | png | `draw-path-plan.md` 32.115 | `15d7ff95` | 137 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-6136-present-worker.png` | png | `draw-path-plan.md` 32.115 | `773e6955` | 134 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-cv-3680-servermanager.png` | png | `draw-path-plan.md` 32.115 | `592eb5ef` | 150 |

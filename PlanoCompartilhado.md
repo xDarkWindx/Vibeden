@@ -340,6 +340,62 @@ a CPU inteira para.
 Mesmo eliminada, ela sozinha vale ~5–10 ms no Combo, não os 20 FPS inteiros. O resto é o trabalho do E nos outros
 ~30 ms do quadro.
 
+### 9. O gargalo, pelas pilhas: a frente espera a GPU do host, em série, várias vezes por quadro
+
+**Fonte.** Os dois CSVs do `CvTrace` exportados pelo usuário para a janela A (3.522–3.627 ms, 105,5 ms, cerca de 2,3
+quadros do Combo com profiler): `anexo-cvtrace-sincronizacao-janela-3522-3627.csv`, a árvore de pilhas de todo o
+tempo bloqueado, e `anexo-cvtrace-resumo-threads-janela-3522-3627.csv`. O resumo bate com a leitura pixel a pixel da
+seção 8. Exemplo, F: 48,5 ms em execução, 30,6 ms em sincronização e 26,5 ms em E/S, contra 47, 30 e 29 ms na
+leitura por pixel.
+
+**F (frente) bloqueada 57,1 ms de 105,5 (54%):**
+
+| Onde F para (pilha) | Tempo | Vezes | Espera por |
+| --- | ---: | ---: | --- |
+| `ProcessGpuWrittenEntry → … → WaitSubmittedListCopyTick → MasterSemaphore::Wait` (E/S) | 26,5 ms | ~3 | **GPU do host** |
+| `ProcessSemaphoreTriggerMethod → ForceFencesForAcquire → ReleaseFences(true)` | 11,0 ms | 10 | **GPU do host**: o código diz que espera "a GPU do host terminar tudo o que recebeu" (`puller.cpp:256-257`) |
+| `ProcessSemaphoreTriggerMethod → Drain` e `CanResumeNativeAcquire → Drain` | 16,6 ms | 54 | E (drenos de acquire) |
+| `WaitListCutSlow` | 2,8 ms | 8 | E (corte de lista) |
+
+**As outras threads:**
+- **E** fica bloqueado 41,7 ms. Destes, 38,7 ms são o laço sem trabalho, esperando F publicar, e só 3,0 ms são
+  esperas dentro do próprio trabalho.
+- **R** espera o E (58 ms). O **VulkanWorker** fica sem trabalho (72 ms).
+- **Núcleos do jogo:** quase todo o bloqueio é `PhysicalCore::Idle` (180 ms somados entre os núcleos). O jogo tem
+  folga de CPU e não é o limite.
+
+**Leitura.** O quadro é ditado pela frente. A frente passa ~35% do tempo esperando **a GPU do host terminar**, por dois
+caminhos, e ~18% esperando o E. O E e o R passam fome atrás dela.
+
+- **A espera forçada no acquire** é feita por efeito colateral. O comentário em `puller.cpp:579-581` diz: "a liberação
+  que satisfaz um acquire nativo não atendido vem de command lists de outro canal ou da CPU do jogo, não da GPU
+  terminando". A espera existe para entregar o que o fence manager segura, que o jogo pode ler.
+- **O padrão `quiet` só pula a espera quando o fence manager não tem nada pendente**, e num quadro cheio quase sempre
+  tem.
+
+Na captura, isso dá ~16 ms/quadro de frente parada esperando a GPU, mais ~8 ms esperando o E. Enquanto isso, a GPU tem
+folga (Nsight, 20/11: motor 3D ativo 32,7%).
+
+**Testes, sem código, no `99a68c0` (Base+`pin`, sem stats, sacada e andando):**
+1. **`native_acquire_fences=idle` contra o padrão.** A política já existe: libera só o que a GPU terminou e move a
+   espera forçada para o turno ocioso. Mede o tamanho do primeiro caminho. O risco é imagem, pelo dado que o jogo lê
+   (V1.5): conferir a imagem.
+2. **`gpu_written_lists=off`, só como teto**, porque a imagem perde a folhagem. Mede o tamanho do segundo caminho.
+3. **Um `CvTrace` da Base**, a mesma janela de exportação (resumo por thread e sincronização), para os mesmos números
+   no braço principal.
+
+**Ordem que sai disto** (substitui a da seção 8):
+1. **Tirar a GPU do host do caminho da frente.**
+   - **Acquire:** não forçar a fila inteira da GPU por um acquire cuja liberação não vem dela. Entregar só os fences
+     que o jogo vai ler, ou só o que já terminou.
+   - **Lista escrita pela GPU:** enviar a cópia logo após o produtor, suspender só o canal e, como forma final,
+     despachar na GPU sem ler de volta (`Nx2ListIndirect` no Lichii; recomps).
+2. **Drenos de acquire para o E.**
+3. **E fino.**
+
+**Graus.** Uma captura, Combo, com profiler e janela de 2,3 quadros. As pilhas e o comentário do código foram
+verificados (`puller.cpp:256-257`, `:579-596`). O tamanho na Base é hipótese até os testes 1–3.
+
 ## Abertura a 48–60 FPS — primeira captura na Base
 
 O jogador observa a oscilação desde antes dos blocos recentes. Em `382d5611a8`, a Frente já drenava a Engine ao ler listas escritas pela GPU, e o snapshot podia chamar `DownloadMemory` e `Finish`. A mudança `a9bcbbd4` introduziu a espera pela cópia do produtor. Um segundo candidato é o acquire de semáforo. As medidas de ambos na sacada servem para escolher as pilhas a procurar. Falta medir o custo de cada um na abertura.
