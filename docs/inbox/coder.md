@@ -1,5 +1,7 @@
 # Pedido em aberto ao codador
 
+**XP-1 e XP-2 entregues (`draw-path-plan.md` 32.141); falta o XP-3**, na próxima entrega.
+
 ```text
 Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior). As regras mudaram em `5c61ed2f`: leia
 `AGENTS.md` 4.1 e `docs/roles/coder.md` 1 antes de começar.

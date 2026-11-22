@@ -856,3 +856,37 @@ Regra nova (`AGENTS.md` 4.1): desempenho começa por experimento desligado por p
   do E ainda mostrar. O piso é a Frente, 18,6 ms (32.119 §1).
 - **Promoção** de cada política: com ganho e imagem certa, desenho curto do que ficou, testes, revisão do diff e A/B.
   Sem ganho, o código sai no commit seguinte e a linha vai a `plan.md` 5.
+
+### 32.141 Relato: XP-1 e XP-2 entregues, experimentos desligados (codador, 2026-11-22; verificado no código e nos harnesses, não medido em jogo)
+
+- **XP-1 (`native_acquire_fences=posted`).** No acquire não atendido, depois do dreno, a Frente não faz a espera forçada:
+  posta à trás `OnGpuThreadIdle` (cria o fence da coalescência e submete) e `ReleaseFences(false)` e o canal suspende
+  (`PostFenceRelease`, `puller.cpp`); no turno ocioso da suspensão posta uma vez de novo, no lugar da espera forçada de
+  `idle`. No gerente de fences, `SignalFenceCoalesced` roda o release na hora só sem download pendente (`ShouldWait()` e
+  `ShouldFlush()` falsos); com download pendente, ele entra nas operações não comitadas e pousa depois do
+  `PopAsyncFlushes` do fence que o leva. Linha `Posted fence releases (XP-1)`. Referência: `xFritchx` `c36d853`
+  (`ReleaseFencesForReadable`, sem espera) e `xLichx` `1d471c6` (`fence_manager.h`, report com fence pousa depois dele).
+- **XP-2 (`acquire_answer=direct`).** Como `noted`; o que a Frente não prova ela lê direto da memória do jogo
+  (`ReadWordDirect`: carga atômica relaxada, sem trava, sem dreno). Atendido: segue. Não atendido: registra um waiter em
+  `AcquireAnswer::DirectWaiters` e suspende sem dreno, postando a liberação de fences como o XP-1. A escrita que pousa
+  (`PublishLanded`, `PublishLandedReport`, na trás ou na thread de fences) acende o latch. Poll: latch, palavra, e só com
+  a válvula de 1 ms aberta o caminho drenado de hoje. Linha `Direct acquires (XP-2)`. Referência: `xFritchx` `c36d853`
+  (`Nx2SemaphoreWaiters`, `SemaphoreReadableNow`, poll de `CanResumeAcquire`).
+- **Separação.** Saem separados, mas o XP-2 sozinho posta a liberação sem a ordem de pouso do XP-1: a imagem do XP-2 se
+  confere com `native_acquire_fences=posted` junto (sem ele, o pouso dos downloads fica como em `idle`).
+- **Lacunas decididas (viram o desenho da promoção).**
+  1. Thread: `ReadWordDirect` lê na Frente, sem trava, a palavra que a trás, a thread de fences ou a CPU do jogo podem
+     estar escrevendo; carga atômica relaxada de 4 bytes alinhados. Página marcada como escrita pela GPU cai no dreno.
+  2. Dono: `DirectWaiters` é global da sessão, chave = o `Puller` suspenso, até 64 waiters, sob um mutex (escrita na trás e
+     na thread de fences, registro e consulta na Frente); cheio, o acquire volta ao caminho drenado. Limpo a cada partida
+     do split (`GpuSplit::Start`). Não há remoção na destruição do `Puller`: um canal destruído suspenso deixa a entrada até
+     o próximo `Start` (o endereço é só chave).
+  3. Lifetime: o release adiado do XP-1 roda na thread de fences, fora do `PublishScope`: não é publicado para o `noted`
+     (`MetByPublished` não o vê); o latch do XP-2 vê.
+  4. `ReleasesLandAtOnce` continua verdadeiro em `posted`: um `MetByQueued` pode passar um acquire cujo release ainda vai
+     pousar depois; a ordem dos comandos na trás vale, só a CPU do jogo vê depois.
+  5. Custo do teste de download pendente: dois pares de travas (buffer e texturas) por release coalescido, só em `posted`.
+  6. `regs.acquire_*` não são escritos quando o XP-2 passa o acquire pela palavra lida, como no caminho `noted`.
+- **Harnesses:** o stub do `query-publication-harness` não tinha os ganchos da NAF-M (a entrega 32.133 não rodou esse
+  harness; corrigido em commit próprio). Os fakes do `command-list-harness` ganharam `OnGpuThreadIdle` e `GetPointer`.
+- **Não feito:** o item de tempo dos harnesses (pedido à parte em `inbox/coder.md`) e o XP-3 (próxima entrega).
