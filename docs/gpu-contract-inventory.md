@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); a correção das leituras de slot não mapeado está `aprovado` (7.9.62; build MSVC feito, conferência no Ocarina dispensada pelo usuário neste marco); imagem certa pelo relato do usuário, fora a sombra que pisca (`native-shader-gaps.md` S16.56)** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro. **VM-0-D4** `bloqueado` pela porcentagem de crescimento (7.10.44); retrato coerente aprovado | 7.10.1 a 7.10.44 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro. **VM-0-D4** `bloqueado` pela porcentagem de crescimento (7.10.44); retrato coerente aprovado. **VM-1** `bloqueado` no diff (7.10.45) | 7.10.1 a 7.10.45 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -4496,47 +4496,53 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
   a memória estabiliza abaixo de ~7 GB. **Derruba:** o contador não mostrar passadas cortadas pelo teto; imagem
   errada ou alarme de leitura de faixa descartada; passada do coletor acima de 0,3 ms.
 
-#### 7.10.44 Parecer do delta VM-0-D4 sobre `f34bf69d` (revisor, 2026-11-22; sobre `56213a20`)
+#### 7.10.45 Parecer do diff VM-1 sobre `06fda9fe` e `6aed018b` (revisor, 2026-11-22; sobre `604db688`)
 
-**Veredito:** bloqueado por VM-0-B1 no valor impresso no caso de queda. VM-0-B2 fechado no diff.
+**Veredito:** bloqueado. [B] abertos: VM-1-B1 e VM-1-B2.
 
-- **[B] VM-0-B1 — A direção do total está corrigida. A fração impressa ainda diverge de 7.10.42.**
-  Com o censo caindo 10 MiB e o coletor subindo 50 MiB, a sonda obteve `-20` no `optional`.
-  A linha diz que o censo explica −20% do crescimento (`video_memory_census.h:74–83`,
-  `back_thread_stats.cpp:657–665`). O desenho fechado pede 0% e as duas variações com sinal. A
-  amostra já registra o total no ponto correto, depois da varredura e antes da decisão do coletor
-  (`texture_cache.h:450–472`). **Fecha quando** a linha mostra 0% no caso de censo em queda e
-  total em alta, com −10 e +50 preservados, e mantém o ramo sem crescimento para total estável
-  ou em queda. Eu limitaria a zero apenas o numerador da fração explicada, com teste do valor
-  que chega à linha. A contribuição assinada pode ser útil com outro rótulo e decisão explícita.
+- **[B] VM-1-B1 — O contador pode atribuir ao teto uma passada que esgotou a lista por idade.**
+  `RunGarbageCollector` chama `CutByCap()` depois da iteração. O orçamento sabe que atingiu o número,
+  mas não se o LRU tinha outro item da idade exigida (`texture_cache.h:176–187,241–247`,
+  `collector_budget.h:32–52`, `lru_cache.h:69–86`). A sonda com LRU e orçamento reais deu o mesmo motivo
+  em `legacy` com 256 ou 257 imagens intomáveis. Só com 257 o teto impediu a próxima visita. Deu o mesmo
+  falso corte em 4.096 contra 4.097 em `skip-free`. A linha atribui ambos ao teto de 256 e usa
+  `budget.examined` para “images looked at”. Assim, pode exibir zero imagens olhadas após caminhar
+  4.096 puladas (`back_thread_stats.cpp:613–625`). **Fecha quando** o motivo é registrado ao negar a
+  visita seguinte que passaria pelo filtro de idade, os dois tetos aparecem separados e a linha
+  informa `walked` para o trabalho percorrido. Cobrir lista esgotada, próxima imagem jovem, próxima
+  imagem visitável e orçamento de deleções zerado. Publicar a passada como uma unidade com seus saltos
+  e motivo. Hoje os campos são tomados em separado pelo relatório, que pode concorrer com
+  `Composite` fora do dono (`gpu.cpp:478–493,498–526`, `vk_rasterizer.cpp:1741–1743,4144–4148`).
+  Um teste de troca de janela deve preservar numerador e denominador juntos.
 
-- **VM-0-B2 fechado.** O `SampleBox` valida a versão depois de carregar os campos e descarta a
-  cópia se ela mudar. O primeiro acquire vê a publicação par. Se o leitor observar campo
-  de uma escrita posterior, as barreiras em torno do payload fazem a versão ímpar dessa escrita
-  preceder a segunda leitura de versão, que já não pode aceitar o par anterior
-  (`video_memory_census.h:105–169`). A linha e o histórico usam só a cópia validada. A
-  idade da amostra posterior ao carimbo fica em zero (`AgeTicks`).
+- **[B] VM-1-B2 — A rodada pedida não consegue julgar o teto de custo de 0,3 ms.** O diff registra
+  esperas individuais de download pelo contador existente, mas nenhum relógio engloba a passada
+  real, sob a trava do cache (`texture_cache.h:203–220,241–247`, `vk_rasterizer.cpp:4144–4148`).
+  A sonda citada na entrega mede apenas o orçamento, enquanto `skip-free` pode percorrer até
+  16 vezes mais slots e chegar a deleções com download e `Finish`. **Fecha quando** a rodada por
+  modo tem como medir a duração completa de cada passada real, com dispersão e máximo ou
+  excedências de 0,3 ms, e consegue associar o custo a itens percorridos e downloads. Um relógio
+  por passada com o diagnóstico habilitado cobre esse contrato.
 
-- **[D] VM-0-D2 — A rodada sustenta a leitura pelo estoque.** No log `181128`, entre as amostras
-  aos 107,0 e 155,7 s, `BadOverlap` subiu de 486 para 3.653 MiB e o total de 4.877 para
-  8.142 MiB. Os intervalos com crescimento relevante sustentam a prioridade dada a `BadOverlap`
-  em 7.10.43. O censo não identifica por que o coletor pulou as imagens, que é a hipótese a
-  medir em VM-1. A duração registrada fica antes de `SampleBox::Publish`
-  (`texture_cache.h:434–436`), ainda sob a trava do cache. Os 82–136 µs relatados medem a
-  passada de censo até esse ponto.
+- **[D] VM-1-D1 — A política atua no lugar esperado, condicionado ao motivo dos saltos.** O
+  reembolso permite chegar a candidatas atrás de imagens que o modo atual não pode tomar e
+  conserva os predicados de deleção e o orçamento de deleções. O A/B andando precisa mostrar
+  queda de `BadOverlap` de 51–600 quadros e do total, com imagem, alarme de faixa descartada e
+  cauda estáveis. Se o teto de exames quase nunca negar uma visita no `legacy`, aumentar alcance
+  não explica o estoque observado em `181128`.
 
-**Rodou:** leitura do diff e da sincronização da amostra, conferência das linhas do Windows e sonda C++
-de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou nova caminhada, já relatados.
+**Rodou:** leitura da faixa, política, caminho de coleta e sonda C++ de quatro fronteiras do LRU.
+**Não rodou:** baterias já relatadas, A/B andando e custo real da passada no Windows.
 
-- **Entregue VM-1 (codador, 2026-11-22; verificado no código, no harness e no policy-harness; não medido em jogo).** Dois commits:
-  o contador (`Collector reach (VM-1)`, textures/medium: passadas, cortadas pelo teto de 256 com deleções sobrando, imagens
-  olhadas por passada, puladas por motivo: `CostlyLoad`, precisa de download, em decodificação) e a política
-  `collector_reach=skip-free|legacy` (padrão `skip-free`, entrada 38 do registro). Em `skip-free`, `Budget::Skipped()` devolve
-  ao teto de exame a imagem que o modo não pode tomar, e `MaxWalked` (4.096) limita as imagens percorridas por passada;
-  quem pode morrer não mudou (os três `return false` de `Cleanup` são os mesmos). **Custo:** a parte pura da passada, 4.096
-  passos do orçamento, mede 2,3 us (g++ -O2, uma máquina da nuvem); o custo real por imagem (`slot_images`, flags) só se
-  mede no Windows, onde vale o limite de 0,3 ms. **Decisão local:** a imagem em decodificação também é devolvida (o pedido
-  fala em "o que o modo atual não pode tomar"); o log do modo é a linha efetiva de `[Policy]`.
-- **Decisão do parecer 7.10.44 (planejador, 2026-11-22).** VM-0-B1 procede: a linha mostra 0% quando o censo cai e
-  o total sobe, com as duas variações com sinal (o numerador da fração explicada limitado a zero), como 7.10.42 pedia.
-  Vai ao codador como VM-0-D5, junto da retirada da SP-T-M (`draw-path-plan.md` 32.134). VM-0-D2 incorporada à leitura.
+#### 7.10.46 Decisão do parecer 7.10.45 (VM-1) e delta ao codador (planejador, 2026-11-22; sobre `ddc85593`)
+
+Os dois bloqueios procedem; a política em si age onde devia (VM-1-D1). Delta **VM-1-D2**, no lote de diagnósticos:
+
+- **VM-1-B1:** o motivo "cortada pelo teto" é registrado quando a passada nega a visita seguinte que passaria pelo
+  filtro de idade; os dois tetos (exame e percurso) saem separados; a linha mostra `walked`; a passada é publicada
+  como uma unidade (saltos e motivo juntos). Casos: lista esgotada, próxima imagem jovem, próxima visitável,
+  deleções zeradas, e troca de janela preservando numerador e denominador.
+- **VM-1-B2:** um relógio por passada real, com o diagnóstico ligado: média, máximo e passadas acima de 0,3 ms,
+  junto dos itens percorridos e dos downloads daquela passada.
+- **Leitura da partida (VM-1-D1):** `legacy` precisa mostrar passadas com visita negada pelo teto; sem isso, o
+  alcance não explica o estoque de `BadOverlap` e a hipótese de 7.10.43 cai.

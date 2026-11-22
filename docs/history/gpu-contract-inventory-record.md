@@ -7026,3 +7026,51 @@ Os dois bloqueios procedem; a partida no Windows espera este delta.
 **Rodou:** leitura da faixa e sonda C++ de três casos (troca de geração, carimbo posterior e contribuição negativa).
 **Não rodou:** harness e MSVC já relatados nem caminhada e custo de 200 µs, que dependem da partida no Windows.
 
+
+<!-- moved from docs/gpu-contract-inventory.md -->
+
+#### 7.10.44 Parecer do delta VM-0-D4 sobre `f34bf69d` (revisor, 2026-11-22; sobre `56213a20`)
+
+**Veredito:** bloqueado por VM-0-B1 no valor impresso no caso de queda. VM-0-B2 fechado no diff.
+
+- **[B] VM-0-B1 — A direção do total está corrigida. A fração impressa ainda diverge de 7.10.42.**
+  Com o censo caindo 10 MiB e o coletor subindo 50 MiB, a sonda obteve `-20` no `optional`.
+  A linha diz que o censo explica −20% do crescimento (`video_memory_census.h:74–83`,
+  `back_thread_stats.cpp:657–665`). O desenho fechado pede 0% e as duas variações com sinal. A
+  amostra já registra o total no ponto correto, depois da varredura e antes da decisão do coletor
+  (`texture_cache.h:450–472`). **Fecha quando** a linha mostra 0% no caso de censo em queda e
+  total em alta, com −10 e +50 preservados, e mantém o ramo sem crescimento para total estável
+  ou em queda. Eu limitaria a zero apenas o numerador da fração explicada, com teste do valor
+  que chega à linha. A contribuição assinada pode ser útil com outro rótulo e decisão explícita.
+
+- **VM-0-B2 fechado.** O `SampleBox` valida a versão depois de carregar os campos e descarta a
+  cópia se ela mudar. O primeiro acquire vê a publicação par. Se o leitor observar campo
+  de uma escrita posterior, as barreiras em torno do payload fazem a versão ímpar dessa escrita
+  preceder a segunda leitura de versão, que já não pode aceitar o par anterior
+  (`video_memory_census.h:105–169`). A linha e o histórico usam só a cópia validada. A
+  idade da amostra posterior ao carimbo fica em zero (`AgeTicks`).
+
+- **[D] VM-0-D2 — A rodada sustenta a leitura pelo estoque.** No log `181128`, entre as amostras
+  aos 107,0 e 155,7 s, `BadOverlap` subiu de 486 para 3.653 MiB e o total de 4.877 para
+  8.142 MiB. Os intervalos com crescimento relevante sustentam a prioridade dada a `BadOverlap`
+  em 7.10.43. O censo não identifica por que o coletor pulou as imagens, que é a hipótese a
+  medir em VM-1. A duração registrada fica antes de `SampleBox::Publish`
+  (`texture_cache.h:434–436`), ainda sob a trava do cache. Os 82–136 µs relatados medem a
+  passada de censo até esse ponto.
+
+**Rodou:** leitura do diff e da sincronização da amostra, conferência das linhas do Windows e sonda C++
+de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou nova caminhada, já relatados.
+
+- **Entregue VM-1 (codador, 2026-11-22; verificado no código, no harness e no policy-harness; não medido em jogo).** Dois commits:
+  o contador (`Collector reach (VM-1)`, textures/medium: passadas, cortadas pelo teto de 256 com deleções sobrando, imagens
+  olhadas por passada, puladas por motivo: `CostlyLoad`, precisa de download, em decodificação) e a política
+  `collector_reach=skip-free|legacy` (padrão `skip-free`, entrada 38 do registro). Em `skip-free`, `Budget::Skipped()` devolve
+  ao teto de exame a imagem que o modo não pode tomar, e `MaxWalked` (4.096) limita as imagens percorridas por passada;
+  quem pode morrer não mudou (os três `return false` de `Cleanup` são os mesmos). **Custo:** a parte pura da passada, 4.096
+  passos do orçamento, mede 2,3 us (g++ -O2, uma máquina da nuvem); o custo real por imagem (`slot_images`, flags) só se
+  mede no Windows, onde vale o limite de 0,3 ms. **Decisão local:** a imagem em decodificação também é devolvida (o pedido
+  fala em "o que o modo atual não pode tomar"); o log do modo é a linha efetiva de `[Policy]`.
+- **Decisão do parecer 7.10.44 (planejador, 2026-11-22).** VM-0-B1 procede: a linha mostra 0% quando o censo cai e
+  o total sobe, com as duas variações com sinal (o numerador da fração explicada limitado a zero), como 7.10.42 pedia.
+  Vai ao codador como VM-0-D5, junto da retirada da SP-T-M (`draw-path-plan.md` 32.134). VM-0-D2 incorporada à leitura.
+
