@@ -106,6 +106,7 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     // words it writes; a new ring starts the table empty (its positions are of the old ring). Before the back starts.
     if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain) {
         Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
+        Tegra::Engines::AcquireAnswer::SessionDirectWaiters().Clear(); // XP-2: the waiters of an earlier start
         Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
     }
     // front_publish (ring_publish.h): read at each start; the back has not waited anywhere yet.

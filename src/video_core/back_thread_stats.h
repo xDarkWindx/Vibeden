@@ -380,6 +380,11 @@ struct Shared {
     /// once (no download pending) or after their fence (downloads pending).
     std::atomic<u64> acquire_fences_posted{}, acquire_fences_posted_idle{};
     std::atomic<u64> posted_release_at_once{}, posted_release_deferred{};
+    /// XP-2 (draw-path-plan.md 32.140, acquire_answer=direct): acquires met by the word read without a drain, suspended
+    /// without a drain (and their fence releases posted), polls resumed by the latch or by the word, and polls that
+    /// waited for the valve instead of draining.
+    std::atomic<u64> direct_met_at_acquire{}, direct_suspended{}, direct_posted_releases{};
+    std::atomic<u64> direct_resumed_latch{}, direct_resumed_word{}, direct_poll_waits{};
     /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
     ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and

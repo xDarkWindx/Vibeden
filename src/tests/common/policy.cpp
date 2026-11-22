@@ -2210,7 +2210,9 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[30].name == "acquire_answer");
-    CHECK(P::kEntries[30].modes.size() == 3);
+    CHECK(P::kEntries[30].modes.size() == 4);
+    CHECK(P::kEntries[30].modes[3].name == "direct"); // XP-2, off by default
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=direct"}}).acquire_answer == P::AcquireAnswer::Direct);
     CHECK(P::kEntries[30].modes[0].name == "drain");
     CHECK(P::kEntries[30].modes[1].name == "noted");
     CHECK(P::kEntries[30].modes[2].name == "verify");

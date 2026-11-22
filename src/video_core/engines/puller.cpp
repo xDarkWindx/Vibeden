@@ -139,6 +139,7 @@ namespace AA = AcquireAnswer;
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Drain) == static_cast<u8>(AA::Mode::Drain));
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Noted) == static_cast<u8>(AA::Mode::Noted));
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Verify) == static_cast<u8>(AA::Mode::Verify));
+static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Direct) == static_cast<u8>(AA::Mode::Direct));
 
 // Policy acquire_answer, read once by the front.
 AA::Mode AnswerMode() {
@@ -219,6 +220,26 @@ void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, u32 op, G
                     decision.value, static_cast<u32>(decision.producer), decision.release_position, drained_word,
                     note.total);
     }
+}
+
+// XP-2 (docs/draw-path-plan.md 32.140, acquire_answer=direct; as xDarkWindx/xFritchx c36d853, SemaphoreReadableNow):
+// the word read by the front from guest memory, without the drain and without a lock. The back, a deferred fence
+// operation or the guest CPU may be writing it: a relaxed atomic load gives a whole value, old or new, and an old one
+// only moves the resume to a later poll. Not readable (empty): the address does not translate, is unaligned or in the
+// syncpoint shim, or its page was written by the GPU (the buffer cache may hold newer bytes than guest memory).
+std::optional<u32> ReadWordDirect(DmaPusher& dma_pusher, GPUVAddr address) {
+    if ((address & 3) != 0 || dma_pusher.memory_manager.OverlapsSyncpointShim(address, sizeof(u32))) {
+        return std::nullopt;
+    }
+    const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
+    if (!device || VideoCommon::SessionGpuWrittenPages().Test(*device)) {
+        return std::nullopt;
+    }
+    u32* const word = dma_pusher.memory_manager.GetPointer<u32>(address);
+    if (word == nullptr) {
+        return std::nullopt;
+    }
+    return std::atomic_ref<u32>{*word}.load(std::memory_order_relaxed);
 }
 
 [[nodiscard]] u64 NowNanoseconds() {
@@ -420,7 +441,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                 }
             }
         }
-        if (answer_mode == AA::Mode::Noted) {
+        if (answer_mode == AA::Mode::Noted || answer_mode == AA::Mode::Direct) {
             if (poll.step == AA::PollStep::Resume) {
                 // What the front reads after the acquire waits for the work sent before the release (queued) or for the
                 // entry that wrote it (published).
@@ -434,7 +455,33 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                 }
                 return true;
             }
-            if (poll.step == AA::PollStep::Wait) {
+            if (poll.step == AA::PollStep::Wait && answer_mode == AA::Mode::Noted) {
+                return false;
+            }
+        }
+        if (answer_mode == AA::Mode::Direct) {
+            // XP-2: the latch a landed write lit, then the word read without the drain; unmet, the poll waits without a
+            // drain until the 1 ms valve opens (the release may sit in a fence operation or in the back's ring).
+            if (AA::SessionDirectWaiters().Latched(this)) {
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.direct_resumed_latch, 1);
+                }
+                acquire_observed = native_acquire->value;
+                return true;
+            }
+            if (const auto word = ReadWordDirect(dma_pusher, native_acquire->address)) {
+                if (native_acquire->Matches(*word)) {
+                    if (BackStats::Enabled()) {
+                        BackStats::Add(BackStats::shared.direct_resumed_word, 1);
+                    }
+                    acquire_observed = *word;
+                    return true;
+                }
+            }
+            if (!acquire_valve.Open(now)) {
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.direct_poll_waits, 1);
+                }
                 return false;
             }
         }
@@ -506,6 +553,7 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
                     native_acquire->value, count);
     }
     native_acquire.reset();
+    AA::SessionDirectWaiters().Remove(this); // XP-2 (nothing while nothing waits)
     return true;
 }
 
@@ -557,6 +605,35 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 // What the front reads after the acquire waits for the work sent before the release.
                 split.NoteQueuedRelease(noted->release_position);
                 return;
+            }
+            if (answer_mode == AA::Mode::Direct && AA::OpSupported(static_cast<u32>(op))) {
+                // XP-2: what the front does not prove it reads from guest memory, without the drain. Met: the channel
+                // goes on. Unmet: it suspends without the drain on a latch (AA::DirectWaiters); the fence release is
+                // posted to the back as native_acquire_fences=posted does (no forced wait: the back is not drained).
+                const GPUVAddr address = regs.semaphore_address.SemaphoreAddress();
+                const u32 target = regs.semaphore_sequence;
+                if (const auto word = ReadWordDirect(dma_pusher, address)) {
+                    const bool met = AA::DirectWaiters::Meets(static_cast<u32>(op), target, *word);
+                    const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
+                    if (met) {
+                        if (BackStats::Enabled()) {
+                            BackStats::Add(BackStats::shared.direct_met_at_acquire, 1);
+                        }
+                        // The value is in guest memory already: nothing to wait for on the back.
+                        return;
+                    }
+                    if (device && AA::SessionDirectWaiters().Add(this, *device, target, static_cast<u32>(op))) {
+                        if (BackStats::Enabled()) {
+                            BackStats::Add(BackStats::shared.direct_suspended, 1);
+                        }
+                        native_acquire = NativeSemaphoreWait{address, target, static_cast<u32>(op)};
+                        acquire_fences.Begin();
+                        acquire_valve.Drained(NowNanoseconds()); // the first drain of a poll comes 1 ms from here
+                        acquire_observed = *word;
+                        PostFenceRelease(dma_pusher, BackStats::shared.direct_posted_releases);
+                        return;
+                    }
+                }
             }
         }
         // Acquires read what the back may still have to write: let it finish first. From here

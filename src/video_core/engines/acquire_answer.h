@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 #include "video_core/map_generation.h"
@@ -30,7 +31,9 @@
 namespace Tegra::Engines::AcquireAnswer {
 
 /// The policy's modes, in the order of Core::Policy::AcquireAnswer.
-enum class Mode : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
+/// Direct (XP-2, docs/draw-path-plan.md 32.140; experiment): as noted, and what the front does not prove it reads from
+/// guest memory without the drain; unmet, the channel suspends without the drain and resumes on a latch the writes light.
+enum class Mode : std::uint8_t { Drain = 0, Noted = 1, Verify = 2, Direct = 3 };
 
 /// GpuSemaphoreOperation::AcquireGequal and AcquireEqual (puller.h; checked there with static_asserts).
 inline constexpr std::uint32_t OpAcquireEqual = 0x1;
@@ -319,6 +322,105 @@ private:
     static PublishedWords table;
     return table;
 }
+/// XP-2 (docs/draw-path-plan.md 32.140, acquire_answer=direct; as xDarkWindx/xFritchx c36d853, Nx2SemaphoreWaiters): the
+/// acquires suspended without a drain, each with a latch that the write of a value meeting it lights where it lands
+/// (PublishLanded, PublishLandedReport: the back, or the fence thread for a deferred report). A write of N+1 after N to
+/// an equal acquire's word is caught here even if the front never reads N. Experiment: a mutex, held for no callback;
+/// the writers pay one atomic load while nothing waits. Owner: the suspended channel's Puller (an opaque key).
+class DirectWaiters {
+public:
+    static constexpr std::size_t Capacity = 64;
+
+    /// The front suspends `owner` on the word at `device` (Add replaces an earlier entry of the same owner). False when
+    /// the table is full: the caller keeps the drained path for that acquire.
+    bool Add(const void* owner, std::uint64_t device, std::uint32_t value, std::uint32_t op) {
+        std::scoped_lock lock{mutex};
+        Waiter* free = nullptr;
+        for (auto& w : waiters) {
+            if (w.owner == owner || (free == nullptr && w.owner == nullptr)) {
+                free = &w;
+                if (w.owner == owner) {
+                    break;
+                }
+            }
+        }
+        if (free == nullptr) {
+            return false;
+        }
+        if (free->owner == nullptr) {
+            count.fetch_add(1, std::memory_order_release);
+        }
+        *free = {owner, device, value, op, false};
+        return true;
+    }
+
+    void Remove(const void* owner) {
+        if (count.load(std::memory_order_acquire) == 0) {
+            return;
+        }
+        std::scoped_lock lock{mutex};
+        for (auto& w : waiters) {
+            if (w.owner == owner) {
+                w = {};
+                count.fetch_sub(1, std::memory_order_release);
+            }
+        }
+    }
+
+    [[nodiscard]] bool Latched(const void* owner) {
+        if (count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        for (const auto& w : waiters) {
+            if (w.owner == owner) {
+                return w.latched;
+            }
+        }
+        return false;
+    }
+
+    /// A write of `value` landed at the word at `device`.
+    void OnWrite(std::uint64_t device, std::uint32_t value) {
+        if (count.load(std::memory_order_acquire) == 0) [[likely]] {
+            return;
+        }
+        std::scoped_lock lock{mutex};
+        for (auto& w : waiters) {
+            if (w.owner != nullptr && w.device == device && !w.latched && Meets(w.op, w.value, value)) {
+                w.latched = true;
+            }
+        }
+    }
+
+    void Clear() {
+        std::scoped_lock lock{mutex};
+        waiters = {};
+        count.store(0, std::memory_order_release);
+    }
+
+    [[nodiscard]] static constexpr bool Meets(std::uint32_t op, std::uint32_t target, std::uint32_t value) {
+        return op == OpAcquireEqual ? value == target : op == OpAcquireGequal ? value >= target : false;
+    }
+
+private:
+    struct Waiter {
+        const void* owner{};
+        std::uint64_t device{};
+        std::uint32_t value{};
+        std::uint32_t op{};
+        bool latched{};
+    };
+    std::mutex mutex;
+    std::array<Waiter, Capacity> waiters{};
+    std::atomic<std::size_t> count{};
+};
+
+[[nodiscard]] inline DirectWaiters& SessionDirectWaiters() {
+    static DirectWaiters waiters;
+    return waiters;
+}
+
 /// Set by the split's front at a start with the policy not drain (before the back thread starts), cleared after the
 /// back thread stopped: whether the back publishes.
 inline std::atomic<bool> publishing_enabled{};
@@ -356,6 +458,7 @@ private:
 
 /// Called where a write lands in guest memory (query cache, compute reduction): `value` at `device_address`.
 inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
+    SessionDirectWaiters().OnWrite(device_address, value); // XP-2: wherever it lands
     if (publishing.active) [[unlikely]] {
         SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer);
     }
@@ -370,6 +473,7 @@ inline void ForgetLanded(std::uint64_t device_address) {
 /// A query report landed at `device_address` (query_cache.h): `value` as one word, or (`long_report`) as two words
 /// followed by a timestamp, which is not a semaphore value and is forgotten.
 inline void PublishLandedReport(std::uint64_t device_address, std::uint64_t value, bool long_report) {
+    SessionDirectWaiters().OnWrite(device_address, static_cast<std::uint32_t>(value)); // XP-2: wherever it lands
     if (!publishing.active) [[likely]] {
         return;
     }
@@ -555,7 +659,7 @@ struct Decision {
 /// Whether the fresh acquire goes on without the drain: a release still queued or one the back published meets it, and
 /// only with noted (verify decides the same and drains anyway; drain decides nothing).
 [[nodiscard]] constexpr bool PassesWithoutDrain(Mode mode, const Decision& decision) {
-    return mode == Mode::Noted && Met(decision);
+    return (mode == Mode::Noted || mode == Mode::Direct) && Met(decision);
 }
 
 /// What a poll of a suspended acquire does with a decision.
@@ -776,6 +880,8 @@ inline void CountDecision(Counters::Site& site, const Decision& decision) {
         return "noted";
     case Mode::Verify:
         return "verify";
+    case Mode::Direct:
+        return "direct";
     case Mode::Drain:
         break;
     }

@@ -1122,6 +1122,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                                                                                                          : "other",
                per_s(Take(shared.acquire_fences_posted)), per_s(Take(shared.acquire_fences_posted_idle)),
                per_s(Take(shared.posted_release_at_once)), per_s(Take(shared.posted_release_deferred)));
+    // XP-2 (docs/draw-path-plan.md 32.140): only acquire_answer=direct moves these.
+    STATS_LINE(Split, Medium, false,
+               "Direct acquires (XP-2, acquire_answer={}): met by the word without a drain {:.0f}/s, suspended without a "
+               "drain {:.0f}/s (fence releases posted {:.0f}/s); polls resumed by the latch {:.0f}/s, by the word "
+               "{:.0f}/s, waiting for the 1 ms valve instead of draining {:.0f}/s",
+               Core::Policy::Session().acquire_answer == Core::Policy::AcquireAnswer::Direct ? "direct" : "other",
+               per_s(Take(shared.direct_met_at_acquire)), per_s(Take(shared.direct_suspended)),
+               per_s(Take(shared.direct_posted_releases)), per_s(Take(shared.direct_resumed_latch)),
+               per_s(Take(shared.direct_resumed_word)), per_s(Take(shared.direct_poll_waits)));
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

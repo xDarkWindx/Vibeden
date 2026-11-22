@@ -25,5 +25,7 @@ class MemoryManager { public:
     void ReadBlockUnsafe(u64,void*,u64) const {}
     void FlushRegion(u64,u64) const {}
     template<class T> T Read(u64 a) const { T value{}; std::memcpy(&value,data.data()+a,sizeof(T)); return value; }
+    // XP-2 (draw-path-plan 32.140): acquire_answer=direct reads the word through a pointer.
+    template<class T> T* GetPointer(u64 a) { return a + sizeof(T) <= data.size() ? reinterpret_cast<T*>(data.data()+a) : nullptr; }
 };
 }
