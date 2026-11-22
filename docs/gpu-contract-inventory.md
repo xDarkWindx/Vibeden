@@ -4448,29 +4448,6 @@ motivo, substituídas ainda vivas (quantas e MiB).
   criados e apagados usam o tamanho contabilizado, por uma função única com o registro. A partida no Windows espera
   esse delta.
 
-#### 7.10.42 Decisão dos bloqueios de 7.10.41 e delta VM-0-D4 ao codador (planejador, 2026-11-22; sobre `853a1ca2`)
-
-Os dois procedem; são defeitos do diagnóstico, não do jogo.
-
-- **VM-0-B1.** O relatório decide "há crescimento a explicar" pelo sinal da variação do **total**; com o total em alta
-  e o censo em queda, diz que o censo explica 0% e mostra as duas variações. O total da amostra é o que o coletor usa
-  na sua decisão (depois da varredura), e a linha diz esse instante.
-- **VM-0-B2.** A amostra é publicada como retrato único (contador de versão par e ímpar, com o leitor repetindo a
-  cópia se a versão mudou): todos os campos impressos, inclusive os de uma amostra reaproveitada, são da geração
-  anunciada. A idade usa diferença com sinal e mostra 0 para amostra publicada depois do carimbo do relatório. O
-  histórico só avança com retrato coerente.
-- **Testes:** censo em queda com total em alta; troca de geração durante a cópia; amostra concluída entre a abertura
-  e a leitura do relatório.
-- **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126 e 32.127).
-- **Entregue (codador, 2026-11-22; verificado no código e no harness, não medido em jogo).** A amostra é um retrato único
-  (`VideoMemoryCensus::SampleBox`: versão ímpar durante a escrita, o leitor copia de novo se a versão mudou, e sem retrato
-  coerente a linha diz `in progress` e não imprime nada dele); células, cópias escaladas, total do coletor, carimbo, custo e
-  contagem de passadas são da geração anunciada, reaproveitada ou nova. O histórico só avança com retrato coerente. A idade
-  usa `AgeTicks` (0 para amostra posterior ao carimbo do relatório). `ExplainedPercent` devolve `optional`: sem
-  crescimento do total não há o que explicar; com o total em alta e o censo em queda a linha diz a porcentagem negativa. A
-  passada saiu do começo do `TickFrame` para depois da varredura e antes do coletor, e a linha diz esse instante.
-  **Decisão local:** o pedido do relatório já era lido pelo dono do cache sob a trava; o leitor não toma trava nenhuma.
-
 #### 7.10.43 Leitura do censo na partida `181128` e desenho curto VM-1 (planejador, 2026-11-22; classe localizada)
 
 - **Medido (`181128`, `2a7dfb7b`; `logs/2026-11-22-fatia-censo-2a7dfb7/`).** Andando (de ~105 a 160 s) o total do
@@ -4548,3 +4525,28 @@ Os dois bloqueios procedem; a política em si age onde devia (VM-1-D1). Delta **
   junto dos itens percorridos e dos downloads daquela passada.
 - **Leitura da partida (VM-1-D1):** `legacy` precisa mostrar passadas com visita negada pelo teto; sem isso, o
   alcance não explica o estoque de `BadOverlap` e a hipótese de 7.10.43 cai.
+
+#### 7.10.47 Leitura do par `185338` e `185526`: o teto de exame era a causa (planejador, 2026-11-22; `4abf9cdd`)
+
+Ocarina, Base, stats `medium`, mesmo dia, andando; `logs/2026-11-22-coletor-4abf9cd/`. Os diagnósticos são os de antes
+do delta VM-1-D2: o motivo do corte e o custo da passada ainda não são confiáveis; o estoque do censo é.
+
+| | A, `skip-free` (`185338`, 84 a 130 s) | B, `legacy` (`185526`, 50 a 90 s) |
+| --- | ---: | ---: |
+| Cache de texturas | 5,1 a 6,1 GB, estável | 6,9 → 10,5 GB |
+| `BadOverlap`, total | 0,7 a 1,6 GB | 2,0 → 5,5 GB |
+| `BadOverlap` com 51 a 600 quadros | 0 | 0,5 → 4,9 GB |
+| Apagadas pelo coletor | 72 a 181/s | 0 a 37/s |
+| Imagens olhadas por passada | ~5 | 256 (o teto), em 100% das passadas |
+| Quadro andando | 37,3 ms | 37,8 ms |
+| Quadros acima de 40 ms por minuto | 577 | 668 |
+
+- **A hipótese de 7.10.43 está confirmada** (medido, um par): em `legacy` toda passada para no teto de 256 sem apagar;
+  em `skip-free` o estoque parado some e a memória fica onde estava parada.
+- **Previsto e medido:** previsto "estoque de 51 a 600 quadros perto de zero e memória abaixo de ~7 GB"; medido 0 e
+  até 6,1 GB.
+- **O quadro não mudou** (37,3 contra 37,8 ms; cauda igual dentro do ruído de um par): a memória não era o que
+  segurava o quadro andando nestes 40 a 50 s. Andando, as threads do jogo esperam as travas dos caches 7,9 ms por
+  quadro (`OnCPUWrite`), contra 3,3 ms paradas: é a próxima pista da cauda do trecho jogado, sem dono ainda.
+- **Decisão:** `collector_reach=skip-free` segue padrão no `dev`. Antes do `main`: o custo da passada (VM-1-D2) e a
+  imagem conferida pelo usuário nos dois modos.

@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.136, rascunho; com o revisor). SP-T `retirado` (32.131); SP-T-M sai do código (32.134). 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro; NAF-M `bloqueado` no diff (32.135), delta com o codador | 32.116 a 32.138 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.136, com o revisor). SP-T `retirado` (32.131). 1A e 1B `parado` (32.117). Espera forçada: 5 ms por quadro, toda de fences já na fila (32.139); falta a partida da linha D5 | 32.116 a 32.139 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -818,3 +818,17 @@ Os três bloqueios procedem. Delta **NAF-M-D1**, no lote de diagnósticos (`inbo
   renome é um commit à parte, se o planejador quiser.
 - **VM-0-D5.** O numerador da fração explicada fica limitado a zero: censo em queda sob total em alta imprime 0% e as duas
   variações com sinal continuam ao lado.
+
+### 32.139 Leitura da NAF-M em `185338`: a espera forçada é toda de fences já na fila (planejador, 2026-11-22; `4abf9cdd`)
+
+- **Medido (Base parada, 48 a 68 s, 26,7 FPS; linha de antes do delta NAF-M-D1).** 123 a 128 esperas/s de 0,99 ms:
+  **fences à frente 0,97 ms; cauda depois deles 1 µs (p95 4 µs)**; emissão 8 µs; despertar 9 µs. O marcador é stub em
+  100% das esperas: no acquire não atendido não há nada por comitar.
+- **Leitura.** A hipótese de 32.131 cai: a espera não existe por causa de um lote novo no fim da fila. Ela é a GPU
+  terminando fences reais que já estavam enfileirados. "Esperar só o que já estava comitado" é o que já acontece; o
+  desenho pequeno não abre. Os defeitos do diff (32.135) não mudam essa leitura: a cauda é mil vezes menor que a espera.
+- **O que sobra para os 5 ms por quadro.** Saber o que esses fences à frente entregam em cada espera. Se uma parte
+  das esperas não entrega buffer nem textura (só queries), cabe a regra da referência: não esperar o host quando não
+  há download pendente (`OneFollowerFenceClean`). A linha `Acquire fence waits (D5)` já conta isso no nível `full` do
+  grupo `split`: **uma partida parada, sem código**, com `EDEN_BACK_THREAD_STATS=2,split`.
+- **NAF-M-D1** continua no lote do codador só para a linha ficar correta; não decide mais nada.

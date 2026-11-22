@@ -103,6 +103,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Quanto custa a espera forçada do acquire no Ocarina, medida direto? | 130 esperas/s de 1,08 ms: 139 ms/s, 5,1 ms por quadro (Base parada, stats, `2a7dfb7b`); a próxima leitura de palavra vem 10 µs depois. | medido (`181128`) | `draw-path-plan.md` 32.131 |
 | O que a thread de render tira da trás no Ocarina, e o que acrescenta? | Tira 2,7 ms de draw do E (13,4 → 10,7) e põe 9,2 ms no R: +6,5 ms de CPU. O lado de buffers (4,9 ms) fica no E, como no Fritchii; o E ganha ~3,3 ms de captura de handles, cópia da visão e contabilidade. O R trabalha ~10,8 ms e gira o resto. | medido (2 perfis); mapa por subagente, conferido por amostra | `draw-path-plan.md` 32.136 |
 | Quanto a camada 2 (E mais leve com `render_thread=on`) pode render? | ~5 ms a menos de trabalho no E (prólogo, visão enxuta, handles em fluxo, upload inline sem alcançar o R, dispatch postado): Combo de 39,5 para 33 a 35 ms. **retirada:** os "18 a 22 ms" de 32.116; o lado de buffers não sai do E. | hipótese (desenho em revisão) | `draw-path-plan.md` 32.136 |
+| A espera forçada do acquire existe por fechar um lote novo no fim da fila? | Não: o marcador é stub em 100% das esperas e a cauda depois dos fences à frente é 1 µs de 0,99 ms; a espera é a GPU terminando fences reais já enfileirados. | medido (`185338`, NAF-M) | `draw-path-plan.md` 32.139 |
 
 ## Desempenho: o que os forks fazem
 
@@ -246,6 +247,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | `render_thread=on` (PD-2 E4) rende no Zelda? | Ainda não: 65,0 ms por quadro contra 49 a 52 sem ela (sacada, uma partida). Imagem certa. O alarme de dono contou entradas após dreno. A trás alcança a render 23 mil vezes/s (empréstimos por tabela de handle e entradas da E5), então as threads quase não se sobrepõem. | medido (usuário, 1 partida) | `draw-path-plan.md` 29.18 |
 | A memória de vídeo ainda enche andando no Ocarina em `99a68c0`? | Sim: 5,4 → 10,7 GB em 68 s (`165700`), 140 a 420 imagens/s; a varredura apaga 100 a 230 MiB/s e não basta. O coletor só pega alvo da GPU acima de 11,8 GB e `CostlyLoad` acima de 13,4 GB; **retirada:** "não é medida": o censo mostra `BadOverlap` (7.10.43). | medido (1 partida); causa: hipótese | `gpu-contract-inventory.md` 7.10.38 |
 | De que classe é a memória de vídeo que cresce andando no Ocarina? | `BadOverlap`: 0,5 → 3,7 GB enquanto o total vai de 4,9 a 8,9 GB; `CostlyLoad` fica em ~1,1 GB (a hipótese ASTC caiu). O censo explica 82 a 95%. Hipótese: o teto de 256 imagens examinadas por passada acaba antes de o coletor chegar nelas. | medido (`181128`); causa: hipótese | `gpu-contract-inventory.md` 7.10.43 |
+| O teto de exame do coletor explica a memória de vídeo que enche andando? | Sim: em `legacy` toda passada para no teto de 256 e o cache vai a 10,5 GB; em `skip-free` fica em 5,1 a 6,1 GB e o estoque `BadOverlap` parado some. O quadro andando não muda (37,3 contra 37,8 ms). | medido (1 par, `185338` e `185526`) | `gpu-contract-inventory.md` 7.10.47 |
 
 ## Command lists e macros
 

@@ -7,18 +7,19 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
   publicação, o E não recebe trabalho antes da entrega; a partida `181128` mediu fatia de 0,05 ms por quadro. A espera
   forçada custa 5,1 ms por quadro; a medida NAF-M (32.131) foi entregue (32.133).
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
-- **Diagnósticos (lote com o codador, `inbox/coder.md`):** VM-1-D2 (7.10.46, fecha VM-1-B1 e B2 de 7.10.45) e
-  NAF-M-D1 (32.137, fecha NAF-M-B1 a B3 de 32.135). VM-0-D5 e a retirada da SP-T-M já foram entregues (32.138). As duas
-  partidas do `windows-pending.md` esperam o lote. Quem cresce andando é `BadOverlap` (7.10.43).
+- **Memória de vídeo: resolvida no `dev`, medido num par (7.10.47).** `collector_reach=skip-free` segura o cache em 5,1
+  a 6,1 GB andando; `legacy` vai a 10,5 GB. O quadro não mudou. Antes do `main`: VM-1-D2 (custo da passada) e imagem.
+- **Espera forçada (32.139):** 0,99 ms por espera, toda de fences reais já na fila (marcador sempre stub; cauda de
+  1 µs). A hipótese do lote novo caiu. Falta a partida com a linha D5 (o que cada espera entrega).
 - **Etapa 1 do `32.115`** (divergência `094916` em `gpu_list_reads=verify`): segue aberta, com o usuário.
 - **Camada 2 (`draw-path-plan.md` 32.136):** rascunho escrito (C2-1 a C2-5 e a medida C2-M); previsão: Combo de 39,5
   para 33 a 35 ms. Com o revisor.
-- Próxima ação: ler as duas partidas (VM-1, NAF-M) quando chegarem; ler o parecer da camada 2 e fechar o lote C2-1 a
-  C2-3; decidir a espera forçada pela NAF-M.
+- Próxima ação: ler o parecer da camada 2 (32.136) e fechar o lote C2-1 a C2-3; ler a partida da linha D5 e decidir
+  se cabe a regra "não esperar sem download pendente"; a cauda andando tem pista nova: `OnCPUWrite` 7,9 ms por quadro.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.116 a 32.138; `PlanoCompartilhado.md`, seção "Vetor".
+- `draw-path-plan.md` 32.116 a 32.139; `PlanoCompartilhado.md`, seção "Vetor".
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
@@ -26,7 +27,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: lote de diagnósticos, VM-1-D2 e NAF-M-D1 (`inbox/coder.md`).
+- Para codador: VM-1-D2 e NAF-M-D1, só para fechar os diffs (`inbox/coder.md`).
 - Para revisor: desenho da camada 2, 32.136 (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

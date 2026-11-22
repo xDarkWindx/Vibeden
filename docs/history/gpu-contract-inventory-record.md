@@ -7074,3 +7074,29 @@ de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou 
   o total sobe, com as duas variações com sinal (o numerador da fração explicada limitado a zero), como 7.10.42 pedia.
   Vai ao codador como VM-0-D5, junto da retirada da SP-T-M (`draw-path-plan.md` 32.134). VM-0-D2 incorporada à leitura.
 
+
+<!-- moved from docs/gpu-contract-inventory.md -->
+
+#### 7.10.42 Decisão dos bloqueios de 7.10.41 e delta VM-0-D4 ao codador (planejador, 2026-11-22; sobre `853a1ca2`)
+
+Os dois procedem; são defeitos do diagnóstico, não do jogo.
+
+- **VM-0-B1.** O relatório decide "há crescimento a explicar" pelo sinal da variação do **total**; com o total em alta
+  e o censo em queda, diz que o censo explica 0% e mostra as duas variações. O total da amostra é o que o coletor usa
+  na sua decisão (depois da varredura), e a linha diz esse instante.
+- **VM-0-B2.** A amostra é publicada como retrato único (contador de versão par e ímpar, com o leitor repetindo a
+  cópia se a versão mudou): todos os campos impressos, inclusive os de uma amostra reaproveitada, são da geração
+  anunciada. A idade usa diferença com sinal e mostra 0 para amostra publicada depois do carimbo do relatório. O
+  histórico só avança com retrato coerente.
+- **Testes:** censo em queda com total em alta; troca de geração durante a cópia; amostra concluída entre a abertura
+  e a leitura do relatório.
+- **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126 e 32.127).
+- **Entregue (codador, 2026-11-22; verificado no código e no harness, não medido em jogo).** A amostra é um retrato único
+  (`VideoMemoryCensus::SampleBox`: versão ímpar durante a escrita, o leitor copia de novo se a versão mudou, e sem retrato
+  coerente a linha diz `in progress` e não imprime nada dele); células, cópias escaladas, total do coletor, carimbo, custo e
+  contagem de passadas são da geração anunciada, reaproveitada ou nova. O histórico só avança com retrato coerente. A idade
+  usa `AgeTicks` (0 para amostra posterior ao carimbo do relatório). `ExplainedPercent` devolve `optional`: sem
+  crescimento do total não há o que explicar; com o total em alta e o censo em queda a linha diz a porcentagem negativa. A
+  passada saiu do começo do `TickFrame` para depois da varredura e antes do coletor, e a linha diz esse instante.
+  **Decisão local:** o pedido do relatório já era lido pelo dono do cache sob a trava; o leitor não toma trava nenhuma.
+
