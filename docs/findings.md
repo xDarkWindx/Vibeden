@@ -376,6 +376,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Quanto custa o `Finish` de listas escritas pela GPU (`LW-2`) e os tetos do Lote 3? | `TakeGpuWrittenListSnapshot` faz 158–179 `Finishes/s` (67–72 ms/s = ~2,8 ms/quadro parando Front, `E` e GPU juntos). Tetos do lote: `BC-U1-R` -1,90 ms/f, `LW-2` ~2,8 ms/f, `BC-S1` ~0,6 ms/f, `TC-M1` exato ≤3,6 ms/f × acerto, `RING-P1` ≤2,9 ms/f. | medido (logs `083545`, `112520`, perfis CPU) | `draw-path-plan.md` 32.37–32.38 |
 | O que fecha a revisão do Bloco 3 e de TC-M1? | LW-2b/FM-1 aprovados. BC-U2 aguarda teste dos avisos de geração em produção. TC-M1 aguarda limite de uma via grande e publicação após Build. | verificado por leitura e duas sondas do cache | `draw-path-plan.md` 32.104–32.105 |
 | O que acontece se a reserva ou a devolução de uma lista de fences falha em QC-1? | Na reserva, o modo assíncrono trava ao encerrar e o síncrono pode deixar uma operação sem publicação. Na devolução, a thread de fences pode terminar o processo. | três sondas de falha de alocação com o pai como controle | `draw-path-plan.md` 32.107 |
+| O delta final de BC-U2 e TC-M1 fecha os bloqueios? | BC4-B2 fecha. BC3-B7 ainda depende de execução dos avisos de textura e remap; BC4-B1 ainda falha no crescimento geométrico do STL alvo. | sonda do cache, controles do script e leitura do STL | `draw-path-plan.md` 32.109 |
 
 ## Lacunas desta versão
 

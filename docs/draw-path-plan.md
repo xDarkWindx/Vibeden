@@ -26,7 +26,7 @@ estão em `history/draw-path-plan-record.md`.
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
-| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (32.104); Bloco 4: TC-M1 `bloqueado` (32.105), QC-1 delta `entregue` (32.108)** | 24, 29 (registro), 31, 32 |
+| PD | o draw em paralelo: lados de textura e de buffer, estado como dado, pacote de draw | PD-1a: `split` padrão (25.1); PD-1b: `parallel` opcional (26.2); PD-2 E1–E3 `aprovado`; E4 `aprovado` (B8 fechado, 29.21); **E4e (`handle_tables`) `bloqueado` (PD2-E4e-B1, 31.2); E5 `aprovado` (B1 32.5; B3/B4' 32.9); AUD-B1/AUD-D1..D7 e Lote 4 `aprovado` (32.58, 32.59); Bloco Crítico 1: diff `aprovado` (32.87), Windows pendente; Bloco Crítico 2 `aprovado` (32.102), Windows pendente; Bloco Crítico 3: LW-2b e FM-1 `aprovado`, BC-U2 `bloqueado` (BC3-B7, 32.109); Bloco 4: TC-M1 `bloqueado` (BC4-B1, 32.109), QC-1 delta `entregue` (32.108)** | 24, 29 (registro), 31, 32 |
 | C-3 | acquire respondido sem dreno (`acquire_answer`) e políticas `front_publish` / `quiet` | `verify` 0/0/0/0 e `noted` −3,1 ms em `71204fc` (30.7); `back-idle` −4,8 ms; `quiet` −2,0 ms; previsão de QMD na frente `retirado` (0–3/s); padrões virados no `dev`; `noted` `bloqueado` por C3-B3 (30.8); `back-idle` e `quiet` aprovados para `dev` | 27.1, 30–30.7 |
 | CLH | conserto do `command-list-harness` no `dev` | `aprovado` no lote mecânico; harness restabelecido (30.8) | 33 |
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
@@ -691,3 +691,39 @@ Parei por: fim do delta.
   `CatchUpRender`, os refreshes do orçamento de samples, o débito de resets nem `view_epoch`. O teste de falha confere
   entrega FIFO e que o report coalescido usa uma fence. Os casos de render conferem o dreno de carried e o orçamento de
   samples. As taxas e os tempos medidos no estudo continuam sendo portões do A/B local.
+
+### 32.109 Parecer do delta de BC-U2 e TC-M1 sobre `4a080a3a` (revisor, 2026-11-22)
+
+**Veredito:** BC-U2 e TC-M1 bloqueados. [B] abertos: BC3-B7 e BC4-B1. BC4-B2 fechado.
+
+- **[B] BC3-B7 (delta incompleto, `59c30638`):** os casos extraídos de `InlineMemory`, `DMAClear`,
+  `DMACopy` e `DownloadBufferMemory` cobrem o aviso e as faixas (incluindo os dois ramos de download).
+  A fence real também entrega o callback ao buffer cache. Para o download de textura e `remap_const`,
+  o caso C++ exercita o helper isolado; a ligação de produção fica só no teste de substring de
+  `keep_sites.py:65–68`. Em cópias locais, comentar a chamada de `NoteMappedGuestWrite` em
+  `texture_cache.h:1360` e pôr `if (false)` antes de `NoteDirectGuestWrite` em `maxwell_dma.cpp:114`
+  passaram na checagem. São dois casos sem aviso em tempo de execução. **Fecha quando:** executar os ramos
+  reais ou os corpos extraídos do download e do `remap_const` até o callback, conferir faixa e fazer a
+  asserção falhar ao desativar cada aviso. O helper isolado já cobre a divisão em segmentos.
+- **[B] BC4-B1 (delta incompleto, `aee34125`):** o marcador `large_way` segue `view.size()`
+  (`handle_table_cache.h:157–177`), mas a regra cobre capacidade retida. No STL do VS 2022 17.14,
+  `vector::assign` em range contado cresce por `max(novo_tamanho, capacidade + capacidade/2)`.
+  Preencher quatro vias novas com views de 48 KiB e depois substituí-las, por LRU, por quatro views
+  distintas de 56 KiB deixa 72 KiB em cada via, com `large_way == kNoWay`. É um contraexemplo
+  derivado do STL alvo, sem execução no MSVC. A sequência pequena/grande do harness em Linux
+  cobre a classificação da view, mas não força esse crescimento. **Fecha quando:** toda via comum
+  respeita o teto de armazenamento inclusive sob crescimento geométrico, e o teste cobre substituições
+  abaixo do cap cujo crescimento cruzaria o limite. [STL do VS 2022 17.14](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L1420)
+- **BC4-B2 fechado:** os quatro chamadores passam `Build` ao `Fill`; a validade só é publicada após o
+  retorno. A sonda com o cabeçalho real obteve miss após falha na cópia dos bytes e após falha em
+  `Build`, com hit e tabela preenchida após tentar novamente. A reconstrução comum preserva a trilha
+  de patch; liberar uma via grande para uma pequena devolve também seus descritores.
+- **BC4-D5 conferido:** `active_count == 0` seleciona a especialização sem laço de exclusões, tanto na
+  leitura direta quanto no fallback. Os deltas não acrescentam pacotes, drenos, chamadas a
+  `CatchUpRender` ou refreshes de orçamento nos pontos da seção 7 de `critical-path-study.md`. Medir
+  alocações e reconstruções de TC-M1 em R, e julgar tempo de quadro e cauda na Base+`pin`, conforme
+  32.96/32.100.
+
+**Rodou:** checagem estrutural e dois controles com aviso desativado; sonda C++ de falha em dois pontos
+e nova tentativa; O2 de fences e helper (16 casos / 175 asserções); leitura do STL do MSVC.
+**Não rodou:** baterias completas já relatadas em 32.106, build MSVC/Vulkan e A/B em jogo.
