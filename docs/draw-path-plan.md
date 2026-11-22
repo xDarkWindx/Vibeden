@@ -507,3 +507,21 @@ Custo esperado: elimina as marcas de escrita e o agendamento de download por pá
 Lacunas locais decididas: a escolha da operação é uma constante exercitada no harness. O teste modela o despacho de ObtainCPUBuffer e usa as estruturas reais de faixas, registro de escritas e mutações LW-2. A base 861c61f7 só acrescentou docs sobre 1a7170e.
 Parei por: fim da entrega.
 ```
+
+### 32.102 Parecer do micro-delta final do Bloco Crítico 2 (`8d67976e`; relato 32.101) (revisor, 2026-11-22)
+
+**Veredito:** aprovado. [B] abertos: nenhum. O diff do Bloco Crítico 2 (`8c6d838f`, `e5037e25`, `8d67976e`) está
+aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
+
+- **BC2-B6, fechado.** A obtenção dos destinos do WFI usa `WfiDestinationOperation`, que é `DoNothing`, como o legado.
+  O `MarkUsage` ficou (`vk_rasterizer.cpp:3951–3955`). O teste modela o despacho de `ObtainCPUBuffer` com as estruturas
+  reais de faixas, o registro de escritas e as mutações de LW-2, e lê a mesma constante que a produção. O mutante que
+  repõe `MarkAsWritten` na constante cai.
+- **BC2-D3, incorporado.** No `SyncValues` postado, um alvo nulo publica o halt, conta, registra no log e lança antes de
+  desreferenciar (`vk_query_cache.cpp:1732–1736`). O lote não grava nada.
+- **[D] BC2-D4:** o teste reproduz só três efeitos de `MarkWrittenBuffer` (faixas, registro, LW-2), e não o
+  `QueueDownload` nem o `QuietPages`. Hoje isso basta, porque a prova é a constante compartilhada. Se a escolha deixar
+  de ser uma constante, o teste tem de chamar o `ObtainCPUBuffer` real.
+
+**Rodou:** só leitura do commit, do teste e do mutante contra 32.98 e 32.100. Não repeti a suíte e os mutantes de
+32.101. **Não rodou:** build completo, jogo e A/B (Windows).

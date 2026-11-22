@@ -3,8 +3,7 @@
 Atualizado: 2026-11-22 · `dev` no commit deste handoff
 
 ## 1. Agora
-- **Diff do Bloco Crítico 2 bloqueado** (32.98): `RT-M1` aprovado; `PD2-WFI` com BC2-B6 (`MarkAsWritten` em páginas
-  inteiras → voltar a `DoNothing` como o legado). Retirei BC3-D11/D16; o item sai do desenho do Bloco 3 (já com o codador).
+- **Diff do Bloco Crítico 2 aprovado** (32.98 + micro-delta 32.102 sobre `8d67976e`): BC2-B6 fechado. Falta Windows/A/B.
 - **Bloco Crítico 4 aprovado no desenho** (32.99), só [D]. Entra após o Bloco 3.
 - **Bloco Crítico 3** aprovado (32.95) e com o codador; relato em 32.97.
 - **Bloco Crítico 1** aprovado no diff (32.87). Windows e A/B pendentes.
