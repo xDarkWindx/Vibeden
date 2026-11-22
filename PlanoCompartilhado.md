@@ -513,9 +513,10 @@ mais na Base (+33%) que no Combo (+17%). Por isso, compare a forma, não os ms a
 - **3,9–7,3 vezes por quadro:** espera direta por interrupção da GPU, total de 1,6–4,2 ms por quadro. A maior parte
   é a cópia da lista (seções 8 e 9).
 
-**Teste que decide, sem código.** `native_acquire_fences=idle` contra o padrão, no Combo e na Base. Se o FPS do
-Combo subir ~4–5 ms por quadro e o da Base ~3–4 ms, com imagem certa, a política vira candidata a padrão. Se a
-imagem quebrar, a correção é entregar só os fences que o jogo lê.
+**Teste que decide, sem código (corrigido na seção 14).** `native_acquire_fences=idle` contra o padrão `quiet`, no
+Combo e na Base, **só como teto de velocidade**. O `idle` já quebrou o brilho do Ocarina em 14/11 (`speed-round.md`
+V1.5) e não pode virar padrão. O conserto, se o teto for grande, é entregar o que a espera forçada entrega sem a
+frente esperar a GPU inteira.
 
 **Graus.**
 - **Verificado:** as contagens e durações do kernel; a mesma build nos dois braços.
@@ -599,6 +600,49 @@ Parte do "E na CPU" da seção 11 é, portanto, espera. Exemplo de trabalho real
 
 **Ainda em aberto:** por que `WaitListCutSlow` é acordado pela thread de fences em 59–68% das vezes. E
 `+0x499e73 ← +0xcfc075` (`DeduplicatePendingImageDownloads`, 0,7 ms no Combo) ainda não tem papel claro.
+
+### 14. Teste do fence forçado: especificação para o Windows
+
+**O que mede.** Quanto a espera forçada do acquire custa hoje, em ms por quadro. É a maior espera da frente pela GPU
+nas capturas: 2,2–2,8 ms/quadro com profiler (seção 13). Lembrete: o `idle` quebra o brilho do Ocarina
+(`speed-round.md` V1.5). O jogo lê sem sincronizar um buffer escrito pela GPU (hipótese: a exposição), e é a espera
+forçada que entrega esse buffer a tempo, junto com 0,4–20,9 MB/s de downloads e os lotes de queries. Por isso a
+imagem do braço `idle` não decide nada; só o tempo de quadro.
+
+**Build e cena.** `99a68c0626`, já compilado, sem recompilar. Ocarina na sacada, mesmo save, Link parado, mesma
+câmera. Configuração de sempre: 1×, SMAA, ScaleForce, Bc3, `vram_usage_mode=Aggressive`. Perfil `custom`, sem
+`EDEN_BACK_THREAD_STATS`.
+
+**Braços** (perfil `custom`, campo de variáveis):
+
+| Braço | Variáveis |
+| --- | --- |
+| B0, Base | `EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep` |
+| B1, Base sem a espera | `EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,native_acquire_fences=idle` |
+| C0, Combo | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep` |
+| C1, Combo sem a espera | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep,native_acquire_fences=idle` |
+
+B0 e C0 são as configurações dos prints de hoje: 28 e 26 FPS. O padrão de `native_acquire_fences` é `quiet` e não
+precisa ser escrito.
+
+**Ordem:** B0, B1, B1, B0, C0, C1, C1, C0. Fechar o jogo entre partidas. A ordem A–B–B–A cancela a deriva de
+temperatura e cache.
+
+**Em cada partida:** carregar o save e esperar o overlay sair de "settling", 60 s depois do carregamento. Tirar um
+print do overlay (Frametime avg, FPS, 1% low, >40 ms/min) e guardar o log com o `.info`. Conferir no log a linha
+`[Policy] effective` com `native_acquire_fences=idle (origin: EDEN_POLICY)` nos braços B1 e C1. No B1 e no C1, anotar
+se o brilho pisca: é esperado, só confirma que a espera foi tirada.
+
+**Opcional, uma partida por braço com `EDEN_BACK_THREAD_STATS=1` somado às variáveis.** As linhas
+`Acquire fence waits (D5)` e `Split drains by caller` mostram quantas esperas forçadas houve e o que entregaram.
+
+**Regra de decisão.** Compara-se a média dos dois B0 com a dos dois B1, e o mesmo para C0 e C1.
+
+| Diferença | Decisão |
+| --- | --- |
+| < ~1,5 ms/quadro nos dois braços | O fence forçado sai da lista. Próximo alvo na Base: o trabalho do E. |
+| ≥ ~3 ms/quadro no Combo ou na Base | Abre desenho: entregar à memória do jogo os downloads e queries que a espera forçada entrega, antes de o jogo ler, sem a frente esperar a fila inteira da GPU. O `idle` continua só como teto. |
+| Entre um e outro | Repetir os pares, para separar efeito de ruído. |
 
 ## Abertura a 48–60 FPS — primeira captura na Base
 
