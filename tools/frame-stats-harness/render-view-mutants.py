@@ -221,6 +221,9 @@ MUTATIONS = {
     "b5-line-as-resets": ("per_second(c.posted_fragment_barriers) + \", run on E", "per_second(c.posted_resets) + \", run on E"),
     "b5-kind-aliased": ('EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };', 'EndConditionalRendering, FragmentBarrier = EndConditionalRendering, CarriedOnly, WaitForIdle };'),
     # PD2-E5-M1: macro_query_reads=stale.
+    "wfi-destination-marked-as-written": (
+        "inline constexpr auto WfiDestinationOperation = Operation::DoNothing;",
+        "inline constexpr auto WfiDestinationOperation = Operation::MarkAsWritten;"),
     "wfi-no-detach": (
         "    SCOPE_EXIT { detach(); };\n    prepare();",
         "    (void)detach;\n    prepare();"),

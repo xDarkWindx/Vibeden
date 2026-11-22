@@ -18,6 +18,8 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "video_core/buffer_cache/gpu_written_registry.h"
+#include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_pages.h"
@@ -2852,6 +2854,59 @@ TEST_CASE("PD2-WFI: a report followed by four WFIs charges only the real seal", 
     CHECK(model.ledger.InFlight() == sealed + 1);
     budget.MarkCaughtUp();
     CHECK_FALSE(budget.TryReserveWfi());
+}
+
+TEST_CASE("PD2-WFI: obtaining report pages preserves legacy GPU write ownership", "[render-view][pd2-wfi]") {
+    namespace Copies = VideoCommon::ListPageCopies;
+    constexpr std::uint64_t first = 0x1000;
+    constexpr std::uint64_t end = 0x3000;
+    constexpr std::uint64_t written = first + 0x40;
+
+    // Model the operation dispatch in BufferCache::ObtainCPUBuffer. Both obtain calls see the same pages.
+    enum class Operation { DoNothing, MarkAsWritten };
+    struct Cache {
+        std::unique_ptr<VideoCommon::GpuWrittenPages> pages =
+            std::make_unique<VideoCommon::GpuWrittenPages>();
+        std::unique_ptr<VideoCommon::GpuWrittenPages> reach =
+            std::make_unique<VideoCommon::GpuWrittenPages>();
+        VideoCommon::GpuWrittenRegistry registry{*pages, *reach};
+        Common::RangeSet<std::uint64_t> gpu_modified_ranges;
+        Copies::Table<int> list_copies;
+
+        void Obtain(std::uint64_t address, std::size_t size, Operation operation) {
+            if (operation == Operation::MarkAsWritten) {
+                gpu_modified_ranges.Add(address, size);
+                registry.NoteWrite(address, size);
+                list_copies.NoteMutation(address, size, Copies::MutationKind::Draw);
+            }
+        }
+    };
+    Cache legacy;
+    Cache posted;
+    for (auto* cache : {&legacy, &posted}) {
+        cache->Obtain(written, 4, Operation::MarkAsWritten);
+    }
+    legacy.Obtain(first, end - first, Operation::DoNothing);
+    posted.Obtain(first, end - first, V::WfiDestinationOperation<Operation>);
+
+    CHECK(posted.gpu_modified_ranges.IntervalCount() == legacy.gpu_modified_ranges.IntervalCount());
+    CHECK(posted.gpu_modified_ranges.Intersects(written, 4));
+    CHECK(posted.gpu_modified_ranges.Intersects(written + 4, end - written - 4) ==
+          legacy.gpu_modified_ranges.Intersects(written + 4, end - written - 4));
+
+    const auto provenance = [](const Cache& cache) {
+        std::vector<std::pair<std::uint64_t, std::uint64_t>> result;
+        cache.registry.ForEachGpuWritten(first, end - first, [&](auto begin, auto end) {
+            result.emplace_back(begin, end);
+        });
+        return result;
+    };
+    CHECK(provenance(posted) == provenance(legacy));
+    REQUIRE(posted.list_copies.Find(first / Copies::PageSize));
+    CHECK(posted.list_copies.Find(first / Copies::PageSize)->writes ==
+          legacy.list_copies.Find(first / Copies::PageSize)->writes);
+    CHECK(posted.list_copies.Find(first / Copies::PageSize + 1) ==
+          legacy.list_copies.Find(first / Copies::PageSize + 1));
 }
 
 TEST_CASE("PD2-WFI: prepare detaches uploads from a recycled slot even on failure", "[render-view][pd2-wfi]") {

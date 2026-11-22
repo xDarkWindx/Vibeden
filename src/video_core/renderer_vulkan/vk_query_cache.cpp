@@ -160,6 +160,14 @@ struct HostSyncValues {
 // An empty span still identifies a posted WFI, for which a destination miss is terminal.
 thread_local const std::span<const WfiSyncTarget>* t_wfi_sync_targets{};
 
+void ReportMissingWfiTarget(DAddr address, std::size_t size) {
+    auto& misses = VideoCommon::RenderView::checks.wfi_sync_target_misses;
+    if (misses.fetch_add(1, std::memory_order_relaxed) < 8) {
+        LOG_ERROR(Render_Vulkan, "[RenderThread] WFI sync target missing for {:#x}, {} bytes",
+                  address, size);
+    }
+}
+
 class SamplesStreamer : public BaseStreamer {
     using Ledger = VideoCommon::Samples::Ledger;
     using Packet = VideoCommon::Samples::Packet;
@@ -435,10 +443,7 @@ public:
                 for (const auto& [report, write] : selected) {
                     if (write) {
                         RV::RequireWfiTarget(*t_wfi_sync_targets, *packet, report->address, report->width, [&] {
-                            if (RV::checks.wfi_sync_target_misses.fetch_add(1, std::memory_order_relaxed) < 8) {
-                                LOG_ERROR(Render_Vulkan, "[RenderThread] WFI sync target missing for {:#x}, {} bytes",
-                                          report->address, report->width);
-                            }
+                            ReportMissingWfiTarget(report->address, report->width);
                         });
                     }
                 }
@@ -1724,6 +1729,11 @@ void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer ba
             for (const auto& value : values) {
                 const auto* target = VideoCommon::RenderView::FindWfiSyncTarget(
                     *t_wfi_sync_targets, value.address, value.size);
+                if (target == nullptr) {
+                    VideoCommon::RenderThread::PublishFatalHalt();
+                    ReportMissingWfiTarget(value.address, value.size);
+                    VideoCommon::RenderThread::ThrowIfFatalHalt();
+                }
                 if (target != previous) {
                     destinations.emplace_back(target->handle, target->offset);
                     copies.emplace_back();

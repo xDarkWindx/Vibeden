@@ -1160,6 +1160,10 @@ private:
     bool uncertain{};
 };
 
+/// WFI obtains pages to copy query values into. Like the legacy query path, it leaves write ownership alone.
+template <class Operation>
+inline constexpr auto WfiDestinationOperation = Operation::DoNothing;
+
 template <class Handle>
 struct WfiSyncTarget {
     std::uint64_t first{}, end{};

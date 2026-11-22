@@ -3950,9 +3950,8 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
                         for (const auto& [first, end] : ranges) {
                             const auto [buffer, offset] = buffer_cache.ObtainCPUBuffer(
                                 first, static_cast<u32>(end - first), VideoCommon::ObtainBufferSynchronize::FullSynchronize,
-                                VideoCommon::ObtainBufferOperation::MarkAsWritten);
-                            // E publishes GPU ownership before a later bind. A CPU upload must also
-                            // stay behind the query write in this tick.
+                                RV::WfiDestinationOperation<VideoCommon::ObtainBufferOperation>);
+                            // A CPU upload must stay behind the query write in this tick.
                             buffer->MarkUsage(offset, end - first);
                             slot->wfi_targets.push_back({first, end, buffer->Handle(), offset});
                         }
