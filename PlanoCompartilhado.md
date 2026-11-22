@@ -622,21 +622,23 @@ câmera. Configuração de sempre: 1×, SMAA, ScaleForce, Bc3, `vram_usage_mode=
 | C0, Combo | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep` |
 | C1, Combo sem a espera | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep,native_acquire_fences=idle` |
 
-B0 e C0 são as configurações dos prints de hoje: 28 e 26 FPS. O padrão de `native_acquire_fences` é `quiet` e não
-precisa ser escrito.
+**B0 e C0 já existem e não se repetem.** São os prints de hoje, da mesma build, sem stats:
+`anexo-oot-pin-keep-semstats-28fps.jpg` (36,1 ms) e `anexo-oot-combo-keep-semstats-26fps.jpg` (26 FPS). As 7
+partidas de hoje rodaram com `native_acquire_fences=quiet` (origem: padrão, conferido nos `.info`); nenhuma usou
+`idle`. **Partidas novas: só B1 e C1, uma de cada.**
 
-**Ordem:** B0, B1, B1, B0, C0, C1, C1, C0. Fechar o jogo entre partidas. A ordem A–B–B–A cancela a deriva de
-temperatura e cache.
+A comparação com os prints da manhã é triagem. Só se a diferença cair entre 1,5 e 3 ms/quadro é que se pede o par no
+mesmo horário.
 
 **Em cada partida:** carregar o save e esperar o overlay sair de "settling", 60 s depois do carregamento. Tirar um
 print do overlay (Frametime avg, FPS, 1% low, >40 ms/min) e guardar o log com o `.info`. Conferir no log a linha
 `[Policy] effective` com `native_acquire_fences=idle (origin: EDEN_POLICY)` nos braços B1 e C1. No B1 e no C1, anotar
 se o brilho pisca: é esperado, só confirma que a espera foi tirada.
 
-**Opcional, uma partida por braço com `EDEN_BACK_THREAD_STATS=1` somado às variáveis.** As linhas
+**Opcional, só se o teto der grande: uma partida de B1 e uma de C1 com `EDEN_BACK_THREAD_STATS=1` somado às variáveis.** As linhas
 `Acquire fence waits (D5)` e `Split drains by caller` mostram quantas esperas forçadas houve e o que entregaram.
 
-**Regra de decisão.** Compara-se a média dos dois B0 com a dos dois B1, e o mesmo para C0 e C1.
+**Regra de decisão.** Compara-se B1 com B0 e C1 com C0.
 
 | Diferença | Decisão |
 | --- | --- |
