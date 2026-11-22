@@ -3919,6 +3919,14 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
     fence_manager.SignalFenceCoalescedDeferred(std::move(func));
 }
 
+bool RasterizerVulkan::PostedReleaseMustWait() {
+    return fence_manager.PostedReleaseMustWait();
+}
+
+bool RasterizerVulkan::DeferredReleasePending() {
+    return fence_manager.DeferredReleasePending();
+}
+
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SyncOperation(std::move(func));

@@ -322,7 +322,11 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     // Payload is. An accumulated report (samples) follows the normal path even with IsAFence: it is
     // registered, receives rewrites and invalidations, and publishes its final value in fencing order (7.5.9).
     const bool final_at_creation = True(query->flags & QueryFlagBits::IsFinalValueSynced);
-    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
+    // XP-1 (docs/draw-path-plan.md 32.140, 32.143; native_acquire_fences=posted): a release made while downloads are pending
+    // lands after their fence, through the deferred path below (registered until it runs), never as a synced operation
+    // the producer frees at once.
+    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation &&
+                           !(is_fence && impl->rasterizer.PostedReleaseMustWait());
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
     // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a

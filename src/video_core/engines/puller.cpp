@@ -505,7 +505,10 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
-        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle)) {
+        // 32.143: after the drain the front may ask the fence manager (the back is idle).
+        const bool deferred_pending =
+            AcquireFencesMode() == NativeAcquireFences::Mode::Posted && dma_pusher.rasterizer->DeferredReleasePending();
+        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle, deferred_pending)) {
         case NativeAcquireFences::Action::None:
             break;
         case NativeAcquireFences::Action::Release:

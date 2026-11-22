@@ -70,15 +70,23 @@ public:
 
     /// A check of the suspended acquire (Puller::CanResumeNativeAcquire), after its drain and with the word unmet.
     /// `idle`: the guest queue was empty on this turn of the front loop (nothing else to process).
-    [[nodiscard]] Action OnCheck(Mode mode, bool idle) {
-        if ((mode != Mode::Idle && mode != Mode::Posted) || !idle) {
+    /// `deferred_pending` (posted only, 32.143): releases wait in the fence manager for a fence nothing has made yet.
+    [[nodiscard]] Action OnCheck(Mode mode, bool idle, bool deferred_pending = false) {
+        if (mode == Mode::Posted) {
+            // 32.143: posted asks for the fence at every idle turn and at every check that finds a release still
+            // waiting for one (the poll's drain comes at most once per 1 ms with acquire_answer=direct, every poll
+            // otherwise), not once per suspension: a release that waits for a fence nobody makes again never lands.
+            forced = true;
+            return idle || deferred_pending ? Action::Post : Action::None;
+        }
+        if (mode != Mode::Idle || !idle) {
             // Force and quiet: before V1 a check neither waited nor released (quiet only changes the acquire). Idle
             // mode on a busy turn: the release most likely comes with the next guest command list.
             return Action::None;
         }
         if (!forced) {
             forced = true;
-            return mode == Mode::Posted ? Action::Post : Action::Force;
+            return Action::Force;
         }
         return Action::Release;
     }

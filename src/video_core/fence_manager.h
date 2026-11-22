@@ -111,10 +111,10 @@ public:
         // the downloads before the guest sees the release. A release made while downloads are committed or still to be
         // committed lands after the fence that carries them (after its PopAsyncFlushes), as xDarkWindx/xLichx 1d471c6
         // does for a fence-flagged report; with none pending it runs at once, as before.
-        if (posted_releases && (ShouldWait() || ShouldFlush())) {
-            if (BackStats::Enabled()) {
-                BackStats::Add(BackStats::shared.posted_release_deferred, 1);
-            }
+        // A report of the query cache does not come here deferred: the query cache asks PostedReleaseMustWait first and
+        // takes its deferred path, which keeps the query registered until the operation runs (32.143: deferred here, the
+        // report's slot was freed right after this call and reused, the word got another value and the channel hung).
+        if (PostedReleaseMustWait()) {
             uncommitted_operations.emplace_back(std::move(func));
             coalesced_pending = true;
             ++coalesced_count;
@@ -147,6 +147,21 @@ public:
         uncommitted_operations.emplace_back(std::move(func));
         coalesced_pending = true;
         ++coalesced_count;
+    }
+
+    /// XP-1 (native_acquire_fences=posted): whether a release made now must land after the fence of the downloads
+    /// committed or still to be committed (owner thread).
+    [[nodiscard]] bool PostedReleaseMustWait() const {
+        const bool must_wait = posted_releases && (ShouldWait() || ShouldFlush());
+        if (must_wait && BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.posted_release_deferred, 1); // counted once per release, where decided
+        }
+        return must_wait;
+    }
+
+    /// 32.143: operations wait for a fence that nothing has made yet (owner thread).
+    [[nodiscard]] bool DeferredReleasePending() const {
+        return coalesced_pending && !uncommitted_operations.empty();
     }
 
     /// Creates the fence that covers pending coalesced signals, if any.
