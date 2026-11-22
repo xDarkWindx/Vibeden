@@ -6641,3 +6641,164 @@ BC3-B5. Os [D] de 32.90 e 32.91 foram incorporados.
 
 **Rodou:** só leitura (32.92 e o código citado). **Não rodou:** harnesses e mutantes (desenho).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.72 Fechamento corrigido do Bloco Crítico 2 (`RT-M1` e `PD2-WFI`) — delta sobre `BC2-B1`..`BC2-B5` e `BC2-D1` (planejador, 2026-11-21; sobre `434431e`, substitui `32.70` no registro)
+
+Todos os cinco `[B]` (`BC2-B1`..`BC2-B5`) e o `[D]` (`BC2-D1`) de `32.71` aceitos e fechados abaixo; rótulo `32.69` segue reservado ao relato do Bloco Crítico 1.
+
+#### 1. Commit 1 — `RT-M1` (localizada): fecha `BC2-B1`
+- **Classificação em duas etapas (`BC2-B1`, `vk_rasterizer.cpp:1610–1656`):**
+  1. **Etapa 1 (pré-lookup de pipeline):** calcula `const bool raw_index_conversion = quads || byte_indices;`, mas deixa `facts.index_conversion = false` na primeira chamada a `RV::Classify(facts)` (mantendo `posting`, `view_seeded`, `diagnostic`, `inline_index`, `condition`, `transform_feedback`, `buffer_sync`). Assim, um draw de Mesh com quads ou índices de 8 bits **não** é recusado antes de `CurrentGraphicsPipeline()`.
+  2. **Etapa 2 (pós-lookup de pipeline):** após `pipeline = CurrentGraphicsPipeline()`, lê `const bool mesh = pipeline->IsMeshPipeline();`, atribui `facts.index_conversion = !mesh && raw_index_conversion;` (vértices continuam sendo emprestados em `IndexConversion`; Mesh não), pula `IsIndirectResetShader()` para Mesh, e roda a segunda `RV::Classify(facts)` (onde `facts.mesh` não gera mais empréstimo; `transform_feedback` e `texel_buffers` continuam emprestando).
+  3. **Limites de Task/Mesh e emissão:** para `mesh`, roda `MeshDraw::LaunchOf` + `MeshDraw::CheckDraw(device.MeshLimits(), mesh_draw)` exatamente como `PrepareDraw:1143–1158` (na recusa retorna `false` ao legado); grava `slot.is_mesh = true; slot.mesh_groups = mesh_launch.groups;` (sem conversão), emite os avisos únicos + `MeshStats::NoteDraw` em `E`, e em `PlayDraw` (`:2033`) chama `cmdbuf.DrawMeshTasksEXT(slot.mesh_groups, 1, 1)`.
+- **Teste + mutante obrigatórios (`render_view.cpp`):** função pura `ClassifyTwoStage` cobrindo Mesh + quads/8-bit indices (postado, `mesh_launch.groups` original preservado), vértices + quads/8-bit indices (emprestado `IndexConversion`), Mesh + limites Task/Mesh excedidos (recusado) e Mesh + TFB/texel buffers (emprestado); mutante recolocando `raw_index_conversion` na Etapa 1 tem de falhar.
+
+#### 2. Commit 2 — `PD2-WFI` (contrato): fecha `BC2-B2`, `BC2-B3`, `BC2-B4`, `BC2-B5` e `BC2-D1`
+- **Ordem de slot, `Detach` e `Played::Done()` (`BC2-B2`):**
+  1. Em `TryPostWaitForIdle()`: verificar elegibilidade (abaixo) e **chamar `BeginPostedPacket()` primeiro** (valida `OnLender()`, `!OnRender()`, `render_view->engine != nullptr`, `maxwell3d != nullptr`, aguarda slot livre e atribui `slot.number`) **antes** de `capped_ticks.Arm`, `submit_gate.BeginPrepare()` e `DrawCommandsScope`.
+  2. Sob `buffer_cache.mutex` + `CacheLockMark` + `SetDeferRetireWaits(true)` + `DrawCommandsScope`: após resolver destinos e `AccumulateFlushes()`, chamar explicitamente `buffer_cache.runtime.DetachDrawCommands(slot.cont.commands)` (e marcar `scope` como destacado). Em qualquer recusa ou exceção antes de `Post`, descartar `slot.cont.commands` de forma segura (sem deixar comandos pendentes em `buffer_cache.runtime`).
+  3. Em `PlayOutsideDraw` (`vk_rasterizer.cpp:1851`): para `PacketKind::WaitForIdle`, **não** chamar `played.Done()` antes do `switch`; chamar `played.Done()` **somente depois** de `PlayCarried(slot)` + `ReplayDetached(slot.cont.commands.For(slot.number))` + `NotifyWFISamplesOnly()` + barreira WFI.
+  - **Teste + mutantes:** slot reciclado + upload necessário no WFI; mutante sem `Detach` e mutante publicando `played.Done()` antes da gravação têm de falhar.
+- **Tentativa estável de `BufferOperations`, junção posterior e retenção por tick Vulkan (`BC2-B3`):**
+  1. Dentro de `buffer_cache.BufferOperations([&] { slot.wfi_targets.clear(); ... })`, limpar `slot.wfi_targets` no **topo** da lambda (como `vk_query_cache.cpp:1683`), publicando apenas os destinos da tentativa estável final.
+  2. **Retenção até conclusão Vulkan (`WfiTargetRetention`, cabeçalho puro em `render_view.h` + gancho em `BufferCacheRuntime::RetainCommandBuffer` chamado por `BufferCache::DeleteBuffer`, `buffer_cache.h:3538`):** `TryPostWaitForIdle` registra os `VkBuffer` de `slot.wfi_targets` como pinados para o pacote `slot.number`. Se um `DeleteBuffer` (em junção durante a preparação, em pacote posterior `N+1` ou em GC) apagar um buffer cujo handle esteja pinado por WFI não concluído, `RetainCommandBuffer` move o `Buffer` para `wfi_retained` (em vez de `delayed_destruction_ring`, que avança por quadro). Em `R`, logo após `SyncValues` gravar as cópias do pacote `N`, marca o tick Vulkan real (`scheduler.CurrentTick()`) nos pinos daquele pacote; `BufferCacheRuntime::TickFrame` só destrói entradas de `wfi_retained` quando `scheduler.IsFree(gpu_tick)` for `true`. E numa junção no pacote `N+1`, o `CopyBuffer(B_1 → B_2)` de `slot[N+1].cont.commands` repete **depois** do `SyncValues` do pacote `N` em `B_1`, preservando ordem e offsets.
+  - **Testes:** junção na preparação (retry de `BufferOperations`), junção no pacote seguinte (`N+1`) e conclusão Vulkan atrasada (não destrói enquanto `!IsFree(gpu_tick)`).
+- **Isolamento de `TFB` e demais streamers (`BC2-B4`):**
+  1. Em `R`, `PacketKind::WaitForIdle` **não** chama `query_cache.NotifyWFI()` sobre todos os streamers: chama **`query_cache.NotifyWFISamplesOnly()`**, que só consulta/presynca/sincroniza `SamplesStreamer` — **nunca** entra em `TFBCounterStreamer::SyncWrites`/`CloseCounter`/`pending_sync` nem em `Payload`/`Primitives`.
+  2. Em `TryPostWaitForIdle()`: além de `!OtherStreamersHavePendingSync()`, exige `maxwell3d->regs.transform_feedback_enabled == 0 && !tfb_active_since_wfi` (flag levantada quando `transform_feedback_enabled != 0` em qualquer draw/método e limpa quando `WaitForIdle` roda no legado em `E`). Qualquer transição de TFB entre o último draw e o WFI cai no caminho legado com `R` em dia; dois WFIs consecutivos com `R` atrasada nunca tocam `TFB::pending_sync`.
+  - **Testes:** dois WFIs consecutivos com `R` atrasada (zero acesso a TFB) e transição de `transform_feedback_enabled` caindo no legado.
+- **Cobertura completa de admissões de samples + faixa de 4/8 B + zero perda silenciosa em miss (`BC2-B5`):**
+  1. **Funil único `NoteSamplesSyncRange(DAddr addr, std::size_t width)`** em `PostedDraws`: chamado em **toda** admissão de `ZPassPixelCount64` — `TryPostQuery`, recusa/legado de `Query`, recusa/legado de `QueryAtDevice` (`vk_rasterizer.cpp:2785–2792`) e `DrainCarriedOnEngine` (idempotente). Adiciona todas as páginas de 4 KiB tocadas por `[addr, addr + width)` (`width` = 4 ou 8 B, `sample_segments.h:50`, incluindo ambas as páginas se cruzar borda de 4 KiB).
+  2. Em `SamplesStreamer::SyncWrites()` sob `t_wfi_sync_targets`: verificar cobertura em `t_wfi_sync_targets` **antes** de marcar `query->flags |= IsHostSynced` (`vk_query_cache.cpp:406`). Se algum intervalo faltar (invariante: deve ser 0), **não** marcar `IsHostSynced` e recolocar o pacote/report como pendente para a próxima sincronização em `E` (zero perda silenciosa do valor), emitindo `LOG_ERROR` com orçamento e incrementando `RV::checks.wfi_sync_target_misses` (alarme na linha `Render thread`).
+  - **Testes:** mistura de report postado + legado (`Query` e `QueryAtDevice`), report de 4/8 B cruzando borda de página de 4 KiB, e miss injetado preservando `IsHostSynced == false` e o valor pendente.
+- **Orçamento e `SealCause::Sync` (`BC2-D1`):** aceito — `TryReserveWfi` usa `!HasUnplayedWork()` e `UnbudgetedLedgerMutations()` (`32.67`), descontando `--room.packets` quando `room.tail_has_report`; `SealCause::Sync` é aceito em pacote postado **exclusivamente** no `Presync` do WFI postado; diferencial de 40 seeds estendido para cobrar selo real após carry + WFIs consecutivos no limite; contadores de recusas de reserva e páginas excedentes por report para o A/B Windows pós-Bloco 1.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.76 Delta de fechamento de `PD2-WFI` (`BC2-B2`, `BC2-B3`, `BC2-B5`) sobre `32.75` (planejador, 2026-11-21; sobre `480c756`)
+
+1. **[B] `BC2-B2` (janela entre consumir marca de CPU suja e gravar a cópia no staging):**
+   - Expor em `BufferCache` um helper de 1 linha `void MarkRegionAsCpuModified(DAddr addr, u64 size)` (`memory_tracker.MarkRegionAsCpuModified(addr, size)`).
+   - No `catch (...)` de `TryPostWaitForIdle()` (ainda sob `buffer_cache.mutex`, antes do `SCOPE_EXIT` que chama `DetachDrawCommands`): para cada intervalo coalescido `[first, second)` tocado pela preparação, chamar **`buffer_cache.MarkRegionAsCpuModified(first, second - first)`**. Em seguida o `SCOPE_EXIT` destaca o prefixo já gravado em `slot.cont.commands`, posta `slot.wfi_prepared = false` para `R` reproduzir o prefixo em ordem única, solta a trava, chama `CatchUpRender(WaitForIdle)` e roda o WFI legado — onde `FullSynchronize` encontra a página ainda marcada como CPU suja e grava a cópia cujo staging havia falhado (enquanto as cópias já codificadas no prefixo já foram reproduzidas por `R` uma única vez).
+   - **Teste obrigatório:** injetar falha no staging **entre** `SynchronizeBuffer` consumir a marca de CPU suja e `RecordCopy`: verificar que `MarkRegionAsCpuModified` restaura a marca, o prefixo roda uma vez em `R`, e o WFI legado envia os bytes reais sem perda.
+2. **[B] `BC2-B3` (retenção mesmo com `active_wfi_refs == 0` enquanto `max_gpu_tick` seguir pendente na GPU, com sincronização `E ↔ R`):**
+   - Proteger `WfiTargetRetention` com um `std::mutex retention_mutex` próprio (ordem estrita de trava: `buffer_cache.mutex → retention_mutex` em `E`; `R` só toma `retention_mutex`, nunca `buffer_cache.mutex` — zero deadlock).
+   - Uma entrada permanece na tabela até `TickFrame` confirmar **`active_wfi_refs == 0 && pending_delete_packet == 0 && scheduler.IsFree(max_gpu_tick)`** (só então é apagada).
+   - Em `RetainCommandBuffer(Buffer& b)` (chamado por `DeleteBuffer` em `E`): retém `b` sempre que **a entrada existir na tabela** (isto é, **`active_wfi_refs > 0 || !scheduler.IsFree(entry.max_gpu_tick)`**, cobrindo o caso em que `R` já gravou `N` e zerou `active_wfi_refs`, mas `tick_N` ainda está pendente na GPU quando `N+1` apaga `B1`!), movendo `b` para `entry.deleted_buffer` e gravando `entry.pending_delete_packet = current_posting_packet` (`N+1`).
+   - Em `R`, ao fim de `ReplayDetached` de `N+1`, toma `retention_mutex`, zera `pending_delete_packet = 0` e atualiza `entry.max_gpu_tick = max(entry.max_gpu_tick, scheduler.CurrentTick())`.
+   - **Teste obrigatório (além dos de `32.74`):** `N` já gravado em `R` (`active_wfi_refs == 0`), GPU atrasada (`!IsFree(tick_N)`), `N+1` apagando `B1` → `RetainCommandBuffer` retém `B1` e só destrói após `IsFree(max(tick_N, tick_{N+1}))`.
+3. **[B] `BC2-B5` (interrupção terminal explícita antes de QUALQUER consumidor — inclusive `DrawIndirect` e `cont.commands`):**
+   - Mantém a recusa antes de postar por `wfi_sync_pages_uncertain` e o pin `sync_missed_pin` impedindo `Ledger::Retire` de reciclar o snapshot.
+   - Em miss inesperado em `SamplesStreamer::SyncWrites` em `R` (invariante: 0): não marca `IsHostSynced`, grava `LOG_CRITICAL`, incrementa `RV::checks.wfi_sync_target_misses`, levanta `posted_draws->wfi_sync_miss_halt.store(true, std::memory_order_release)` e **retorna sem gravar a barreira WFI**.
+   - **Interrupção terminal explícita (zero trabalho pulado silenciosamente, zero consumidor lendo bytes antigos):**
+     - Em **`R` (`PlayPosted`, no topo antes de `PlayDraw`, `PlayOutsideDraw`, `ReplayDetached` e `PlayCarried`):** se `wfi_sync_miss_halt.load(acquire)` for `true`, retorna imediatamente **sem gravar absolutamente nada** (nem `cont.commands`, nem cópia de junção, nem draw, nem clear).
+     - Em **`E` (na saída de `CatchUpRender` após `WaitPlayedSlept` — o que cobre `DrawIndirect` via `LendDraw → CatchUpRender` e toda entrada legada — e no topo de `TryPost*`):** se `wfi_sync_miss_halt.load(acquire)` for `true`, lança exceção/interrupção terminal explícita (`std::runtime_error("[RenderThread] PD2-WFI sync target miss: halted before consumer")`) antes de devolver controle a qualquer consumidor (`DrawIndirect`, `LendDraw`, `TryPostDraw`, etc.).
+   - **Teste obrigatório:** injetar miss com `DrawIndirect` emprestado (`LendDraw → CatchUpRender`) **e** com cópia de junção da faixa afetada em `cont.commands` de pacote já enfileirado: verificar que o snapshot fica pinado (`sync_missed_pin`), `R` grava **0** comandos (nem `cont.commands` nem o draw), e `CatchUpRender` dispara a interrupção terminal explícita antes de o `DrawIndirect` executar.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.78 Delta final de `PD2-WFI` (`BC2-B2` e `BC2-B5`) sobre `32.77` (planejador, 2026-11-21; sobre `b488739`)
+
+`RT-M1` aprovado (`32.73`) e `BC2-B3` fechado (`32.77`). Abaixo o fechamento terminal unificado dos dois últimos `[B]` (`BC2-B2` e `BC2-B5`) usando um único atômico `std::atomic<bool> wfi_fatal_halt{false}` em `PostedDraws`:
+
+1. **[B] `BC2-B2` (encerramento explícito na falha inesperada após o ponto sem retorno, sem `MarkRegionAsCpuModified` e sem retomar pelo legado):**
+   - Retira-se a tentativa de restauração via `MarkRegionAsCpuModified` de `32.76` (evita subir bytes antigos de um report A já sincronizado na mesma página).
+   - Se `ObtainCPUBuffer` / alocação de staging lançar exceção dentro de `DrawCommandsScope` (após o ponto sem retorno): (i) o `SCOPE_EXIT` chama `buffer_cache.runtime.DetachDrawCommands(slot.cont.commands)` e encerra o escopo (impedindo `~DrawCommandsScope` de tentar `EndDrawCommands()` em `E` sob `buffer_cache.mutex`, zero espera por `R` sob a trava); (ii) o `catch (...)` grava `LOG_CRITICAL`, levanta `posted_draws->wfi_fatal_halt.store(true, std::memory_order_release)` (impedindo `R` e a Frente de continuar), limpa `slot.cont.commands` e `slot.wfi_targets` sem postar o slot, solta `buffer_cache.mutex` e `PrepareScope`, e **relança (`throw;`)** a exceção — encerrando explicitamente o stream sem retomar nem cair no WFI legado (como o `WaitForIdle` legado já faz ao propagar exceção de alocação).
+   - **Teste obrigatório (`render_view.cpp`):** injetar falha de staging entre `SynchronizeBuffer` consumir a marca de CPU suja e `RecordCopy`: verificar zero espera por `R` sob `CacheLockMark`, nenhum `EndDrawCommands()` em `E`, `wfi_fatal_halt == true`, e exceção propagada explicitamente sem retomar o stream nem executar o WFI legado.
+2. **[B] `BC2-B5` (interrupção terminal também na saída de `WaitForRenderAtDrain` para a Frente com `E` ociosa):**
+   - Mantém a recusa antes de postar por `wfi_sync_pages_uncertain` e o pin `sync_missed_pin` impedindo `Ledger::Retire` de reciclar o snapshot.
+   - Um miss inesperado em `SamplesStreamer::SyncWrites` em `R` levanta o mesmo `posted_draws->wfi_fatal_halt.store(true, std::memory_order_release)`, grava `LOG_CRITICAL`, incrementa `RV::checks.wfi_sync_target_misses` e retorna sem marcar `IsHostSynced` nem gravar a barreira WFI.
+   - **Todos os 4 pontos de saída/consumo verificam `wfi_fatal_halt.load(std::memory_order_acquire)`:**
+     1. **`R` (`PlayPosted`, topo):** retorna imediatamente sem gravar nada (nem `cont.commands` / cópia de junção, nem draw, nem clear), permitindo que `WaitForAllPosted()` termine sem deadlock.
+     2. **`Frente` (`front_drain_hook` / `WaitForRenderAtDrain()`, chamado em `GpuSplit::Drain:345`, `WaitUntil:372`, `WaitListCutSlow:412`):** imediatamente após `render_thread->WaitForAllPosted()`, se `wfi_fatal_halt.load(acquire)` for `true`, lança `std::runtime_error("[RenderThread] PD2-WFI fatal halt: front drain aborted before consumer")` **antes** de `GpuSplit::Drain` retornar ou chamar `EnterFrontDrain()` — bloqueando a leitura de semáforo em `puller.cpp:540–549` mesmo com `E` ociosa.
+     3. **`E` e `Frente` (`CatchUpRender`, na saída após esperar `R`, incluindo `!OnLender()`):** lança `std::runtime_error` antes de retornar a `LendDraw`/`DrawIndirect` ou qualquer entrada legada.
+     4. **`E` (topo de `TryPost*`):** lança `std::runtime_error`.
+   - **Teste obrigatório (`render_view.cpp`):** injetar miss com (a) `E` ociosa e Frente aguardando `WaitForRenderAtDrain()` / `GpuSplit::Drain` (aborta com exceção explícita antes de autorizar leitura de semáforo, sem deadlock), (b) `DrawIndirect` via `LendDraw → CatchUpRender`, e (c) cópia de junção em `cont.commands` de pacote já enfileirado em `R` (`0` comandos gravados e snapshot pinado por `sync_missed_pin`).
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.81 Delta final de `PD2-WFI` (`BC2-B5`) e incorporação da auditoria `32.80` (planejador, 2026-11-21; sobre `62a3a5d`)
+
+Fecha o único `[B]` restante do Bloco Crítico 2 (`BC2-B5` em `32.79`, nos três ramos do corte de command lists) e incorpora ao contrato todos os pontos da auditoria de caminho crítico `32.80` (`RT-M1` já aprovado em `32.73`; `BC2-B2`, `BC2-B3` e `BC2-B4` já fechados).
+
+1. **Fechamento de `BC2-B5` no corte de command lists e preservação da Frente/carry (`32.79` + `32.80` estudo 4, 7.1 e 7.2):**
+   - **Estado fatal único legível na Frente sem espera:** expor em `RenderThread` (`src/video_core/render_thread.h`) o flag atômico de halt terminal `inline std::atomic<bool> wfi_fatal_halt{false};` (resetado na criação/destruição de `RasterizerVulkan` e levantado com `memory_order_release` em qualquer miss/exceção terminal de `PD2-WFI`, `32.78`), junto ao helper inline:
+     ```cpp
+     inline void ThrowIfFatalHalt() {
+         if (wfi_fatal_halt.load(std::memory_order_acquire)) [[unlikely]] {
+             throw std::runtime_error("PD2-WFI: fatal halt published");
+         }
+     }
+     ```
+     No caso comum (`wfi_fatal_halt == false`), custa **1 leitura atômica** — **zero espera por `R`, zero consulta a caches e zero envio de carry**.
+   - **Os três ramos do corte (`gpu_split.h:284–288` e `gpu_split.cpp:404–432`):**
+     1. **Retorno rápido em `GpuSplit::WaitListCut()` (`cut_target <= consumed_cache`, `gpu_split.h:284–288`):** no ramo `else` (quando não chama `WaitListCutSlow()`), chamar `RenderThread::ThrowIfFatalHalt();` antes de retornar. Se o halt já foi publicado por `R` ou `E`, lança `std::runtime_error` antes de `DmaPusher` classificar ou ler a entrada (`dma_pusher.cpp:198–237`); sem halt, preserva a saída rápida sem esperar por `R` e sem publicar carry.
+     2. **Retorno cedo em `GpuSplit::WaitListCutSlow()` (`!active || consumed_cache >= cut_target`, `gpu_split.cpp:405–408`):** chamar `RenderThread::ThrowIfFatalHalt();` antes do `return;` (mesma garantia: zero espera por `R` e zero carry quando `wfi_fatal_halt == false`).
+     3. **Ramo que espera em `GpuSplit::WaitListCutSlow()` (`gpu_split.cpp:409–432`):** **remover o destrutor RAII `RenderToo`** (cujo `~RenderToo()` é implicitamente `noexcept` e chamaria `std::terminate` ao lançar) e chamar `(void)RenderThread::WaitForRenderAtDrain();` **explicitamente fora de destrutor** após `WaitForBack(...)` e a atualização de estatísticas. `WaitForRenderAtDrain()` (`front_drain_hook`, `32.78`) executa `WaitForAllPosted()` e em seguida `RenderThread::ThrowIfFatalHalt()`, propagando `std::runtime_error` normalmente pela pilha até abortar a entrada antes de `dma_pusher.cpp:202`.
+   - **Preservação do carry e dos drenos (`32.65`, `32.80`):**
+     - Nos drenos que já esperam (`GpuSplit::Drain`, `WaitUntil`, `gpu_split.cpp:332–376`), preservar integralmente o pedido de carry e a verificação final após `WaitForAllPosted()` (inclusive se o carry for publicado após a primeira espera, `BC1-TRAP-2` em `32.65`).
+     - `WFI` aceito leva o carry pendente no **próprio slot** em ordem FIFO (`PlayCarried(slot)` em `R`), sem `Fill`/`ApplyViewUpdate`.
+     - O caminho comum de `GpuSplit::StoreConsumed` segue **sem** publicar pacote.
+     - A recusa legada drena o carry uma vez e preserva a guarda de reentrada antes de sincronizar a view.
+   - **Testes obrigatórios (`render_view.cpp`):**
+     - Injetar `wfi_fatal_halt` nos **três ramos** de `WaitListCut`: (1) retorno rápido em `WaitListCut()`, (2) retorno cedo em `WaitListCutSlow()`, (3) ramo que espera (`WaitForRenderAtDrain()` fora de destrutor, comprovando captura de `std::runtime_error` sem `std::terminate`). Em todos os três, verificar que o consumo/leitura da entrada da command list não ocorre.
+     - No caso **sem halt**: testar lote comum, dreno e corte em dia nos dois retornos rápidos, contando esperas por `R` (`0` nos retornos rápidos de corte) e pacotes `CarriedOnly` (`0` nos retornos rápidos e no caminho comum de `StoreConsumed`).
+
+2. **Correção da reserva de `PD2-WFI` (`BC2-D1`, `32.80` estudo 7.3 e 7.4):**
+   - **Causa raiz confirmada pela sonda de `32.80`:** `TryReserveWfi()` em `32.72` debitava `--room.packets` quando `room.tail_has_report` era `true` sem atualizar a previsão após aceitar o WFI; em 4 WFIs consecutivos após 1 report (4 vagas iniciais, margem 1), o `Ledger` real fazia 1 selo, mas a previsão caía para 1 vaga e recusava o 4º WFI, podendo devolver `query`/`wait for idle` ao `Park`.
+   - **Contrato corrigido de `SamplesPostBudget::TryReserveWfi()` (`src/video_core/render_view.h`):**
+     - Mantém reancoragem sob demanda via `!HasUnplayedWork()` e contador de mutações `UnbudgetedLedgerMutations()` (`32.67`), e `SealCause::Sync` restrito ao `Presync` do WFI postado.
+     - Em `TryReserveQuery(...)`: ao aceitar um report, marcar `room.tail_has_report = true;`.
+     - Em `TryReserveWfi()`: exige `valid && room.packets > Margin`. Se `room.tail_has_report` for `true`, debita `--room.packets;` **e marca `room.tail_has_report = false;`** (em FIFO, o `Presync` do WFI aceito selará o tail corrente em `R` antes da próxima operação da fila, de modo que WFIs consecutivos sem novo report não selam de novo). Se `room.tail_has_report` já for `false`, **não** debita `--room.packets`.
+     - **Limites inferiores preservados:** ao limpar `room.tail_has_report`, **não** devolver `room.slices`, `room.bank_slots` nem `room.reports` (sem prova para devolução, permanecem conservadores; `regions` também permanece conservador até a próxima reancoragem).
+   - **Diferencial obrigatório (`render_view.cpp`):** manter as 40 seeds de segurança (zero estouro) e adicionar o **caso dirigido da sonda de `32.80`** (4 vagas iniciais, margem 1, 1 report seguido de 4 WFIs consecutivos sem novo report → 1 selo real no `Ledger`, 4 WFIs aceitos, `0` recusas falsas), além de reset + WFI consecutivo.
+
+3. **Custo por report, replay e lookup (`32.80` estudo 3.3, 4 e 7.5):**
+   - **Deduplicação por página na janela de sincronização (`NoteSamplesSyncRange`):** cada página distinta de 4 KiB é registrada **uma única vez** por janela de sincronização (deduplicação antes de inserir e antes de contar contra o limite da janela), cobrindo as **duas páginas** quando um report de 4/8 B cruza a borda de 4 KiB. `DrainCarriedOnEngine` **não** repete inserção já registrada na janela nem consome o limite por duplicata.
+   - **Caminho sem trabalho em `E` e no replay em `R`:**
+     - Em `E` (`TryPostWaitForIdle`): concentrar coalescência, resolução (`BufferOperations`) e pinagem (`WfiTargetRetention`) apenas quando há destinos pendentes na janela; com janela vazia, pular `BufferOperations` e deixar `slot.wfi_targets` vazio.
+     - Em `R` (replay de pacote): quando o pacote não tem `wfi_targets` nem junções retidas pendentes (verificado por flag/estado leve sem lock — ex.: `slot.wfi_targets.empty()` e contador atômico de entradas pendentes em `WfiTargetRetention == 0`), **não** varrer a tabela de retenção e **não** tomar `retention_mutex`.
+   - **`RT-M1` sem lookup duplo e com contador diagnóstico (`32.72` + `32.80`):**
+     - Quando a Etapa 2 de `TryPostDraw` (`vk_rasterizer.cpp`) já resolveu `pipeline = CurrentGraphicsPipeline()` e acaba recusando o draw para o legado (ex.: vértice com `IndexConversion`, `TFB`, `texel_buffers` ou limite Mesh excedido), **não** consultar nem construir o pipeline uma segunda vez no `PrepareDraw` legado: reutilizar o `GraphicsPipeline*` já resolvido (ou o ponteiro cacheado na mesma unidade de draw) ao cair no legado.
+     - Adicionar contador diagnóstico (somente com stats ligadas) para os casos em que `raw_index_conversion == true` chegou ao lookup de pipeline (separando Mesh aceito vs vértice devolvido ao legado).
+   - **Medição sem estatísticas:** verificar custo no caminho quente com `BackStats`/`DrawPathStats` desligadas.
+
+4. **Protocolo de A/B Windows do Bloco Crítico 2 (`32.80` estudo 2, 4 e 6):**
+   - Comparar **Combo com Bloco 1** contra **Combo com Blocos 1+2**, mesma política, cena (sacada) e dia (`docs/measurement.md`), visando tirar até ~2,9 ms/quadro de `Park` em WFI e Mesh.
+   - Critério de aceitação: queda no **total `E + Park`** (sem deslocar espera para `query`, `packet slot`, `draw slot` ou drenos da Frente), conferindo `CarriedOnly`, taxa de pacotes, recusas por causa, selos cobrados vs reais, páginas distintas/excedentes, alarmes de correção (`0`), imagem, tempo de quadro e cauda — e comparando também **sem estatísticas** se a atribuição do custo ficar ambígua.
+
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.82 Parecer de BC2-B5 e da auditoria de caminho crítico (32.81) sobre `8ff7262` (revisor, 2026-11-21)
+
+**Veredito** — BC2-B5 fechado. [B] abertos — nenhum. RT-M1 e PD2-WFI aprovados para implementação.
+Para o codador, 32.81 prevalece nas bordas que altera.
+
+- **BC2-B5.** Os dois retornos rápidos verificam o halt sem aguardar R nem pedir carry
+  (`gpu_split.h:284–287`, `gpu_split.cpp:404–408`). No ramo que espera, a chamada explícita ao hook substitui
+  a chamada em `~RenderToo` (`gpu_split.cpp:409–430`). Assim a exceção pode se propagar antes da leitura da
+  entrada (`dma_pusher.cpp:190–202`). Conferir no diff o teste dos três ramos, inclusive o retorno rápido que
+  ainda faz a leitura atômica, e a checagem fatal na saída final do dreno depois dos carries tardios.
+- **BC2-D1.** Em FIFO, `Presync` só sela se houver report no tail (`sample_segments.h:325–332`). Limpar a
+  previsão após WFI admitido elimina a recusa falsa da sonda. A guarda `!needs_refresh` do orçamento anterior
+  continua obrigatória junto de `valid` e da margem. A previsão limpa só pode valer para a fila se o WFI for
+  publicado. Caso uma recusa anterior à publicação mude o ledger, vale a reancoragem de 32.67.
+- **[D] `BC2-D2`, custo e validade no diff.** A deduplicação conta páginas distintas e o caminho sem destinos
+  pula o preparo dos buffers. Para evitar custo por replay enquanto há uma junção retida em outro slot, conferir
+  que o teste de trabalho identifica o pacote atual. Em RT-M1, reaproveitar o lookup enquanto o resultado ainda
+  vale para o mesmo draw depois de `FlushWork`/`FlushCaching` e preservar a indicação de build adiado
+  (`vk_rasterizer.cpp:1095–1134,1634–1643`, `vk_pipeline_cache.cpp:657–686`). Uma invalidação real tem de
+  continuar chegando ao lookup do caminho normal. A aceitação do ganho segue pelo A/B de 32.81, `E + Park`,
+  com o Bloco 1 nos dois braços, imagem e cauda conferidas.
+
+**Rodou** — leitura de 32.81 e caminhos citados. Sonda C++ com `Samples::Presync` real e a regra do delta
+modelada, controle e delta. Controle 3/4 WFIs aceitos, três débitos e um selo. Delta 4/4, um débito e um
+selo. **Não rodou** — harnesses, mutantes e `msvc-check` por ser revisão de desenho. Jogo e A/B no Windows
+pendem da implementação.
+
