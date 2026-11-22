@@ -17,23 +17,38 @@ namespace VideoCommon::CollectorBudget {
 /// Images one pass looks at, at most, deleted or skipped.
 inline constexpr std::size_t MaxExamined = 256;
 
+/// Images one pass walks, at most, in collector_reach=skip-free (7.10.43): the images it may not take no longer spend
+/// MaxExamined, so this second cap bounds what a pass costs.
+inline constexpr std::size_t MaxWalked = 4096;
+
 struct Budget {
     std::size_t deletions{};
     std::size_t examined{};
+    std::size_t walked{};
+    /// collector_reach=skip-free: an image the pass may not take is given back to `examined` (Skipped).
+    bool refund_skips{};
 
     /// Whether the pass looks at one more image; counts it.
     [[nodiscard]] constexpr bool Examine() {
-        if (deletions == 0 || examined == MaxExamined) {
+        if (deletions == 0 || examined == MaxExamined || (refund_skips && walked == MaxWalked)) {
             return false;
         }
         ++examined;
+        ++walked;
         return true;
+    }
+
+    /// The image looked at last may not be taken. In skip-free it did not spend the cap of images looked at.
+    constexpr void Skipped() {
+        if (refund_skips && examined != 0) {
+            --examined;
+        }
     }
 
     /// The pass ended because the cap on the images looked at was reached while deletions were left: images the pass
     /// might have taken further down the LRU were not reached (VM-1, docs/gpu-contract-inventory.md 7.10.43).
     [[nodiscard]] constexpr bool CutByCap() const {
-        return deletions != 0 && examined == MaxExamined;
+        return deletions != 0 && (examined == MaxExamined || (refund_skips && walked == MaxWalked));
     }
 
     /// The image looked at last is deleted.

@@ -17,6 +17,7 @@ using namespace VideoCommon::CollectorBudget;
 struct Walk {
     std::size_t examined{};
     std::size_t deleted{};
+    bool cut{};
 };
 Walk Run(Budget budget, const std::vector<bool>& takeable) {
     Walk walk;
@@ -28,8 +29,11 @@ Walk Run(Budget budget, const std::vector<bool>& takeable) {
         if (take) {
             budget.Deleted();
             ++walk.deleted;
+        } else {
+            budget.Skipped(); // as Cleanup does for an image it may not take (a no-op unless refund_skips)
         }
     }
+    walk.cut = budget.CutByCap();
     return walk;
 }
 } // namespace
@@ -93,6 +97,58 @@ TEST_CASE("collector budget: a pass cut by the cap with deletions left says so (
     // One image short of the cap is not a cut: the pass could still look at one more.
     const Budget almost{.deletions = 10, .examined = MaxExamined - 1};
     REQUIRE_FALSE(almost.CutByCap());
+}
+
+TEST_CASE("collector budget: 500 untakeable images ahead of the candidates (VM-1, 7.10.43)", "[collector-budget]") {
+    // The cold end of the LRU: 500 images the pass may not take, then candidates it may.
+    std::vector<bool> lru(500, false);
+    lru.insert(lru.end(), 30, true);
+    // legacy: the untakeable ones spend the cap of 256, nothing dies.
+    const Walk legacy = Run(Budget{.deletions = 10, .examined = 0}, lru);
+    REQUIRE(legacy.deleted == 0);
+    REQUIRE(legacy.examined == MaxExamined);
+    REQUIRE(legacy.cut);
+    // skip-free: they do not; the pass reaches the candidates and spends its deletions.
+    const Walk skip_free = Run(Budget{.deletions = 10, .examined = 0, .walked = 0, .refund_skips = true}, lru);
+    REQUIRE(skip_free.deleted == 10);
+    REQUIRE(skip_free.examined == 510);
+    REQUIRE_FALSE(skip_free.cut);
+}
+
+TEST_CASE("collector budget: the second cap stops a skip-free pass walking only untakeable images", "[collector-budget]") {
+    std::vector<bool> lru(MaxWalked + 1000, false);
+    lru.insert(lru.end(), 5, true);
+    const Walk walk = Run(Budget{.deletions = 10, .examined = 0, .walked = 0, .refund_skips = true}, lru);
+    REQUIRE(walk.examined == MaxWalked);
+    REQUIRE(walk.deleted == 0);
+    REQUIRE(walk.cut);
+    // The images it may take still spend the first cap in skip-free: 256 candidates behind 100 untakeable ones.
+    std::vector<bool> mixed(100, false);
+    mixed.insert(mixed.end(), 400, true);
+    const Walk capped = Run(Budget{.deletions = 1000, .examined = 0, .walked = 0, .refund_skips = true}, mixed);
+    REQUIRE(capped.deleted == MaxExamined);
+    REQUIRE(capped.examined == 100 + MaxExamined);
+    REQUIRE(capped.cut);
+}
+
+TEST_CASE("collector budget: giving back a skipped image does not wrap below zero", "[collector-budget]") {
+    Budget budget{.deletions = 10, .examined = 0, .walked = 0, .refund_skips = true};
+    budget.Skipped();
+    REQUIRE(budget.examined == 0);
+    REQUIRE(budget.Examine());
+    budget.Skipped();
+    REQUIRE(budget.examined == 0);
+    REQUIRE(budget.walked == 1);
+}
+
+TEST_CASE("collector budget: who is taken does not change with the policy", "[collector-budget]") {
+    // The same short LRU, within both caps: both modes delete exactly the same candidates.
+    const std::vector<bool> lru{false, true, false, false, true, true, false, true};
+    const Walk legacy = Run(Budget{.deletions = 10, .examined = 0}, lru);
+    const Walk skip_free = Run(Budget{.deletions = 10, .examined = 0, .walked = 0, .refund_skips = true}, lru);
+    REQUIRE(legacy.deleted == 4);
+    REQUIRE(skip_free.deleted == 4);
+    REQUIRE(legacy.examined == skip_free.examined);
 }
 
 TEST_CASE("collector budget: a deletion past the budget does not wrap", "[collector-budget]") {

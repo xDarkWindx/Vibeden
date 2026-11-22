@@ -475,6 +475,18 @@ inline constexpr std::array<Machine::Mode, 5> kUniformStreamReuseModes{{
     {"keep", "experimental", "relaxed, declared: reuses a clean uniform by tracked guest writes and stream tick"},
     {"keep-verify", "experimental", "diagnostic: binds as off and checks keep's prediction using hashes in RAM"},
 }};
+// collector_reach (docs/gpu-contract-inventory.md 7.10.43, VM-1; video_core/texture_cache/collector_budget.h): how far a
+// pass of the texture cache's garbage collector reaches. "legacy" is the pass of before: every image it looks at, taken or
+// not, spends a cap of 256, so the images it may not take (costly to load, to be downloaded, decoding) at the cold end of
+// the LRU can use the cap up before it reaches those it may. "skip-free" (the default on the dev; mitigation, who may be
+// deleted does not change): an image the pass may not take does not spend that cap, and a second cap of 4096 images walked
+// per pass bounds its cost. Read by the texture cache at every pass. No alias.
+inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
+    {"skip-free", "experimental",
+     "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
+     "of 4096 images walked bounds its cost; who may be deleted does not change; A/B against legacy owed before main"},
+    {"legacy", "compat", ""},
+}};
 // geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1; video_core/buffer_cache/geometry_binding_memo.h): the
 // vertex and index bindings of the buffer cache, and (BC-S1) the synchronization of a storage binding's window. "off"
 // computes and synchronizes them at every draw, as before. "on" (the
@@ -493,7 +505,7 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 37> kEntries{{
+inline constexpr std::array<Machine::Entry, 38> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -545,6 +557,7 @@ inline constexpr std::array<Machine::Entry, 37> kEntries{{
     {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_stream_reuse", kUniformStreamReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"geometry_bind_memo", kGeometryBindMemoModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -656,6 +669,8 @@ struct Snapshot {
     /// geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2): the mode index, 0 off, 1 on, 2 verify
     /// (video_core/buffer_cache/geometry_binding_memo.h Mode takes the same values).
     GeometryBindMemo geometry_bind_memo;
+    /// collector_reach (docs/gpu-contract-inventory.md 7.10.43): true for "skip-free", false for "legacy".
+    bool collector_reach_skip_free;
 };
 
 template <class Reader>
@@ -748,6 +763,7 @@ Snapshot Resolve(Reader&& reader) {
     const GeometryBindMemo geometry_bind_memo = resolution.selected[36].mode == 1   ? GeometryBindMemo::On
                                                 : resolution.selected[36].mode == 2 ? GeometryBindMemo::Verify
                                                                                     : GeometryBindMemo::Off;
+    const bool collector_reach_skip_free = resolution.selected[37].mode == 0;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -755,7 +771,7 @@ Snapshot Resolve(Reader&& reader) {
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
-            geometry_bind_memo};
+            geometry_bind_memo, collector_reach_skip_free};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

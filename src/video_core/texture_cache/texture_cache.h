@@ -156,15 +156,19 @@ void TextureCache<P>::RunGarbageCollector() {
     // at (collector_budget.h, docs/gpu-contract-inventory.md 7.10.37), so the oldest images it may not take no longer
     // keep it from the ones behind them.
     CollectorBudget::Budget budget{};
+    // collector_reach=skip-free (7.10.43): an image the pass may not take does not spend the cap of images looked at.
+    const bool skip_free = Core::Policy::Session().collector_reach_skip_free;
     const auto Configure = [&](bool allow_aggressive) {
         high_priority_mode = total_used_memory >= expected_memory;
         aggressive_mode = allow_aggressive && total_used_memory >= critical_memory;
         ticks_to_destroy = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
-        budget = {.deletions = aggressive_mode ? 40U : (high_priority_mode ? 20U : 10U), .examined = 0};
+        budget = {.deletions = aggressive_mode ? 40U : (high_priority_mode ? 20U : 10U), .examined = 0, .walked = 0,
+                  .refund_skips = skip_free};
     };
     // VM-1 (7.10.43), statistics only (medium level of the textures group): why the pass skips an image.
     const bool reach_stats = BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium);
-    const auto NoteSkipped = [reach_stats](size_t reason) {
+    const auto NoteSkipped = [reach_stats, &budget](size_t reason) {
+        budget.Skipped();
         if (reach_stats) {
             BackStats::Add(BackStats::shared.collector_skipped[reason], 1);
         }

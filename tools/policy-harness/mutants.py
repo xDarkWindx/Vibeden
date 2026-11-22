@@ -266,6 +266,12 @@ MUTATIONS = [
     ("sst-projection-reads-gpu-list-reads", REGISTRY, r'superseded_targets_sweep = resolution\.selected\[26\]\.mode == 0;', 'superseded_targets_sweep = resolution.selected[25].mode == 0;'),
     ("sst-sweep-classified-compat", REGISTRY, r'\{"sweep", "experimental",', '{"sweep", "compat",'),
     ("sst-mitigation-note-missing", REGISTRY, r'"mitigation: bytes of a superseded render target are not written back; a read of them through the GPU caches or "\n     "as a command logs an error"', '""'),
+    # collector_reach (docs/gpu-contract-inventory.md 7.10.43, VM-1), the registry entry and the projection.
+    ("cr-default-legacy", REGISTRY, r'kCollectorReachModes, 0,', 'kCollectorReachModes, 1,'),
+    ("cr-projection-inverted", REGISTRY, r'collector_reach_skip_free = resolution\.selected\[37\]\.mode == 0;', 'collector_reach_skip_free = resolution.selected[37].mode == 1;'),
+    ("cr-projection-reads-geometry-bind-memo", REGISTRY, r'collector_reach_skip_free = resolution\.selected\[37\]\.mode == 0;', 'collector_reach_skip_free = resolution.selected[36].mode == 0;'),
+    ("cr-skip-free-classified-compat", REGISTRY, r'\{"skip-free", "experimental",', '{"skip-free", "compat",'),
+    ("cr-mitigation-note-missing", REGISTRY, r'"mitigation: the collector\'s pass does not spend its cap of images looked at on images it may not take, and a cap "', '"the collector\'s pass does not spend its cap of images looked at on images it may not take, and a cap "'),
     # macro_on_back (video_core/macro_on_back.h), the registry entry and the projection.
     ("mob-default-off", REGISTRY, r'kMacroOnBackModes, 1,', 'kMacroOnBackModes, 0,'),
     ("mob-projection-verify-as-on", REGISTRY, r'resolution\.selected\[27\]\.mode == 2 \? MacroOnBack::Verify', 'resolution.selected[27].mode == 2 ? MacroOnBack::On'),

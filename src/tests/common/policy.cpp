@@ -69,12 +69,19 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The thirty-seventh (docs/draw-path-plan.md 32.30 item 2, geometry_bind_memo) at its default (on) is the last.
+// The thirty-eighth (docs/gpu-contract-inventory.md 7.10.43, VM-1, collector_reach) at its default (skip-free) is the last.
+const std::string collector_reach_skip_free_text =
+    "experimental: mitigation: the collector's pass does not spend its cap of images looked at on images it may not "
+    "take, and a cap of 4096 images walked bounds its cost; who may be deleted does not change; A/B against legacy owed "
+    "before main; boundary: process)";
+const std::string collector_reach_default = ", collector_reach=skip-free (origin: default; " + collector_reach_skip_free_text;
+// The thirty-seventh (docs/draw-path-plan.md 32.30 item 2, geometry_bind_memo) at its default (on) comes before it.
 const std::string geometry_bind_memo_on_text =
     "experimental: new default, exact: a vertex or index binding is kept for the same registers, mapping and buffers, "
     "and a clean range (vertex, index or storage window) is not synchronized again until a CPU bit is set; counted; A/B "
     "against off owed before main; boundary: process)";
-const std::string geometry_bind_memo_default = ", geometry_bind_memo=on (origin: default; " + geometry_bind_memo_on_text;
+const std::string geometry_bind_memo_default =
+    ", geometry_bind_memo=on (origin: default; " + geometry_bind_memo_on_text + collector_reach_default;
 // The thirty-sixth (docs/draw-path-plan.md 32.30 item 1, uniform_stream_reuse) at its default (off, BC-U1-R) comes before it.
 const std::string uniform_stream_reuse_on_text =
     "experimental: exact: a small uniform buffer whose guest bytes equal an earlier stream copy of the same "
@@ -1368,7 +1375,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 37);
+    CHECK(P::kEntries.size() == 38);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2462,10 +2469,10 @@ TEST_CASE("policy geometry_bind_memo: on by default, off and verify selectable; 
     CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).geometry_bind_memo == P::GeometryBindMemo::Off);
     CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=verify"}}).geometry_bind_memo == P::GeometryBindMemo::Verify);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}), {}, settings)[0].text.ends_with(
-        ", geometry_bind_memo=off (origin: EDEN_POLICY; compat; boundary: process)"));
+        ", geometry_bind_memo=off (origin: EDEN_POLICY; compat; boundary: process)" + collector_reach_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "geometry_bind_memo=verify"}}), {}, settings)[0].text.ends_with(
         ", geometry_bind_memo=verify (origin: EDEN_POLICY; experimental: diagnostic: computes as off and compares what "
-        "on would keep or skip; boundary: process)"));
+        "on would keep or skip; boundary: process)" + collector_reach_default));
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}}).geometry_bind_memo == P::GeometryBindMemo::On);
     CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).uniform_stream_reuse == P::UniformStreamReuse::Off);
     for (const char* raw : {"geometry_bind_memo=On", "geometry_bind_memo=", "geometry_bind_memo=1",
@@ -2482,6 +2489,36 @@ TEST_CASE("policy geometry_bind_memo: on by default, off and verify selectable; 
     CHECK(P::kEntries[36].modes[1].classification == "experimental");
     CHECK(P::kEntries[36].default_mode == 1);
     CHECK(P::kEntries[36].alias.empty());
+}
+
+TEST_CASE("policy collector_reach: skip-free by default, legacy selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().collector_reach_skip_free);
+    CHECK(Resolve().resolution.selected[37].origin == M::Origin::Default);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).collector_reach_skip_free);
+    CHECK(Resolve({{"EDEN_POLICY", "collector_reach=skip-free"}}).collector_reach_skip_free);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}), {}, settings)[0].text.ends_with(
+        ", collector_reach=legacy (origin: EDEN_POLICY; compat; boundary: process)"));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "collector_reach=skip-free"}}), {}, settings)[0].text.ends_with(
+        ", collector_reach=skip-free (origin: EDEN_POLICY; " + collector_reach_skip_free_text));
+    // Another entry's mode does not move this one, and this one does not move another.
+    CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).collector_reach_skip_free);
+    CHECK(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).geometry_bind_memo == P::GeometryBindMemo::On);
+    for (const char* raw : {"collector_reach=Legacy", "collector_reach=", "collector_reach=1",
+                            "collector_reach=legacy,collector_reach=skip-free"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.collector_reach_skip_free);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[37].name == "collector_reach");
+    CHECK(P::kEntries[37].modes.size() == 2);
+    CHECK(P::kEntries[37].modes[0].name == "skip-free");
+    CHECK(P::kEntries[37].modes[1].name == "legacy");
+    CHECK(P::kEntries[37].modes[0].classification == "experimental");
+    CHECK(P::kEntries[37].default_mode == 0);
+    CHECK(P::kEntries[37].alias.empty());
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
