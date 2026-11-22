@@ -396,6 +396,77 @@ folga (Nsight, 20/11: motor 3D ativo 32,7%).
 **Graus.** Uma captura, Combo, com profiler e janela de 2,3 quadros. As pilhas e o comentário do código foram
 verificados (`puller.cpp:256-257`, `:579-596`). O tamanho na Base é hipótese até os testes 1–3.
 
+### 10. Medida precisa: 37 quadros do `kernel.merge.etl` (Combo sem stats, 2026-11-22 12:37)
+
+**Fonte e método.** A captura `vibeden_2026-11-22_123722` do Concurrency Visualizer (1,67 s, processo 31808) não foi
+arquivada no repositório: o zip tem 13,8 MB e está com o usuário. Li os eventos do kernel direto do binário:
+
+| Evento | Quantidade |
+| --- | ---: |
+| Trocas de contexto (`CSwitch`) | 223 mil |
+| "Quem acordou quem" (`ReadyThread`) | 114 mil |
+| Pilhas | 450 mil |
+| Amostras de CPU | 14 mil |
+
+O ETL não traz nomes de thread, e não usei PDB. Os papéis saíram de quem acorda quem e do módulo das amostras:
+
+| Thread | Papel | Como foi identificada |
+| --- | --- | --- |
+| F | frente | acordada pelo E 1.108 vezes |
+| E | trás | acorda R e worker |
+| R | render thread | acordada pelo E |
+| VulkanWorker | envia ao driver | 75% das amostras em `nvoglv64.dll` |
+| Present | apresentação | acordada pelo worker 41 vezes, que é o FPS |
+| FenceManager | provável | acordada por E, F e interrupção |
+
+Os quadros vão de present a present: 37, média de 44,9 ms com o profiler.
+
+**Esperas por quadro, exatas pelo kernel:**
+
+| Quem espera | Por quem | ms/quadro | Vezes/quadro | Mediana por espera |
+| --- | --- | ---: | ---: | ---: |
+| F | GPU, via FenceManager (fence forçado no acquire) | 5,41 | 4,6 | 1,03 ms |
+| F | GPU, por interrupção (tick da cópia da lista e outras) | 4,15 | 7,3 | 0,12 ms (máx. 9,1) |
+| F | E (drenos) | 9,25 | 27,4 | 0,31 ms |
+| E | F (fome) | 10,50 | 13,8 | — |
+| R | E | 19,0 | 8,1 | — |
+| VulkanWorker | R e E | 23,2 | 78 | — |
+
+**Por quadro, as quatro linhas principais.** Mediana, mínimo e máximo, em ms:
+
+| Medida | Mediana | Mín. | Máx. |
+| --- | ---: | ---: | ---: |
+| Quadro | 43,5 | 38,9 | 70,1 |
+| F esperando a GPU | 9,7 | 4,4 | 36,0 |
+| F esperando o E | 9,2 | 7,7 | 17,3 |
+| E com fome | 10,6 | 6,4 | 36,0 |
+
+**O tempo do quadro acompanha a espera da frente pela GPU.**
+
+| Amostra | Correlação | Inclinação |
+| --- | ---: | ---: |
+| 37 quadros | 0,87 | 0,92 ms de quadro por ms de espera |
+| Sem o quadro de 70 ms | 0,58 | 0,74 |
+
+A espera da F pelo E não varia junto (de 7,7 a 17,3 ms).
+
+**Leitura.** Medido em 37 quadros, a frente para ~10 ms por quadro esperando a GPU do host, em ~12 esperas. Isso
+confirma, com a captura inteira, o que as seções 8 e 9 viram em 2,3 quadros. Por quadro, o E fica com fome ~11 ms.
+
+Pela inclinação, tirar essa espera devolveria uns 7–9 ms por quadro no Combo com profiler. Isso é extrapolação: a
+menor espera vista foi 4,4 ms.
+
+**Achado novo.** O VulkanWorker roda ~15 ms por quadro, quase tudo dentro do driver (`nvoglv64.dll`), e é serial até
+o present. Hoje ele fica ocioso ~29 ms por quadro esperando R e E, então não é o limite. Mas é o próximo piso, uns 65
+FPS, depois que a frente parar de esperar a GPU.
+
+**Graus e limites.**
+- **Verificado:** as contagens, durações e quem acordou quem.
+- **Hipótese:** o papel do FenceManager, deduzido do comportamento.
+- **O tempo "rodando" inclui espera ativa (spin):** o E, o R e a F giram antes de dormir.
+- **A captura é do Combo com o profiler ligado.** A Base precisa da mesma captura de 2–3 s.
+- **Os scripts de leitura** estão na sessão de revisão; viram ferramenta em `tools/` se o planejador pedir.
+
 ## Abertura a 48–60 FPS — primeira captura na Base
 
 O jogador observa a oscilação desde antes dos blocos recentes. Em `382d5611a8`, a Frente já drenava a Engine ao ler listas escritas pela GPU, e o snapshot podia chamar `DownloadMemory` e `Finish`. A mudança `a9bcbbd4` introduziu a espera pela cópia do produtor. Um segundo candidato é o acquire de semáforo. As medidas de ambos na sacada servem para escolher as pilhas a procurar. Falta medir o custo de cada um na abertura.
