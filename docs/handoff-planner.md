@@ -25,7 +25,6 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: VM-0-D1 (`inbox/coder.md`).
 - Para revisor: delta do SP-T, 32.121 (`inbox/reviewer.md`); o diff da VM-0 vai depois do VM-0-D1.
 
 ## 5. Armadilhas desta tarefa

@@ -24,16 +24,15 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **SP-T (`draw-path-plan.md` 32.121):** parecer do segundo delta; depois, desenho fechado e pedido ao codador.
-- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** delta VM-0-D1 com o codador; depois a revisão do diff e a partida.
+- **VM-0 (`gpu-contract-inventory.md` 7.10.38):** delta VM-0-D1 entregue; segue a revisão do diff e a partida.
 - **Camada 2 do SP:** desenho próprio, começando por que o E do Combo não cai; o teto medido é o maior (10,6 ms).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | VM-0-D1: o censo usa o tamanho que o coletor contabiliza | `inbox/coder.md`; `gpu-contract-inventory.md` 7.10.38 |
 | Revisor | Parecer do delta do SP-T (32.121), classe contrato. Em seguida, o diff da VM-0 quando o delta VM-0-D1 chegar | `inbox/reviewer.md` |
-| Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 espera o delta VM-0-D1. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 já pode rodar (VM-0-D1 entregue). Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 
