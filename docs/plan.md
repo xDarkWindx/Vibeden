@@ -31,8 +31,8 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Revisor | Delta do SP-T (32.129), classe contrato. Depois, os diffs da SP-T-M (`1a1982ed`) e do VM-0-D4 | `inbox/reviewer.md` |
-| Usuário (Windows) | Um build quando o VM-0-D4 chegar, sem esperar a revisão dele (diagnóstico, desligado por padrão): Base na sacada e Base andando com `EDEN_BACK_THREAD_STATS=2`, para ler `Forced fence wait slice` e `Video memory by class`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.126 e 32.127 |
+| Revisor | Delta do SP-T (32.129), classe contrato. Depois, os diffs da SP-T-M (`1a1982ed`) e do VM-0-D4 (`f34bf69d`) | `inbox/reviewer.md` |
+| Usuário (Windows) | **Uma partida no topo do `dev`** (VM-0-D4 e SP-T-M entregues): Ocarina, Base, 60 s parado na sacada e depois ~120 s andando, com `EDEN_BACK_THREAD_STATS=2;EDEN_TEXTURE_TABLE_STATS=1;EDEN_POLICY=gpu_thread_placement=pin`. Lê `Forced fence wait slice` (parado) e `Video memory by class` (andando). Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.129; `gpu-contract-inventory.md` 7.10.42 |
 
 Sem pedido nem dono: `backlog.md`.
 
