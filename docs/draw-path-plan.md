@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta, corte E/R | `em desenho`; rascunho de sessão de revisão, com o revisor; Etapa 0 (sem código) com o usuário | 32.116 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta, corte E/R | `bloqueado` para fechar o desenho (SP-B1 a B4); Etapa 0 (sem código) com o usuário | 32.116–32.117 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -696,3 +696,71 @@ da Base e ficam para depois da camada 1.
 **Pare se:** 1A em `ordered` mudar a imagem; 1B exigir que o E espere por um acquire; a fome do E cair para
 até 2 ms e o quadro da Base não descer de 33 ms (o modelo "quadro = trabalho do E + fome do E" cai, e a retirada vai
 para `PlanoCompartilhado.md`).
+
+### 32.117 Parecer do desenho SP (32.116) sobre `11bf501d` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] abertos: SP-B1 a SP-B4. Etapa 0 tem utilidade independente. Camada 2 aprovada
+como direção, com desenho próprio depois da medida.
+
+- **[B] SP-B1 — 1A precisa ordenar releases entre si e dar um valor coerente às operações dependentes.**
+  `SignalFenceCoalescedDeferred` põe a operação em `uncommitted_operations`; a thread de fences roda as
+  operações depois de `PopAsyncFlushes` (`fence_manager.h:124–132,338–357`). Se a contagem cobre só
+  downloads e resultados, D pode terminar enquanto o release L1 segue sem fence própria. L2 vê zero, escreve na
+  hora, e L1 pousa por último. Para QMD add há outra quebra: a operação lê e soma a palavra da RAM no callback
+  (`kepler_compute.cpp:193–215`), então separar execução e pouso exige a base da soma e a ordem contra resets
+  e escritas da CPU, além do payload. `PublishedWords` hoje publica o que **pousou**, via escopo TLS, e o
+  consumidor `Decide` usa essa prova. **Fecha quando:** o ponto de execução e o de entrega têm identidade
+  e ordem definidas, o caminho imediato considera releases anteriores ainda pendentes (incluindo callback em
+  curso), a prova rápida conserva seu significado, e o desenho dá uma rota exata para add e produtores
+  excluídos. Testar D → L1 → L2 na mesma palavra e set → add com pouso atrasado. Declarar como 1A funciona
+  sozinha com `acquire_answer=noted|drain` antes de 1B e quais combinações de políticas são efetivas.
+
+- **[B] SP-B2 — a posição do E prova só consumo do anel.** A leitura atual da palavra chama
+  `MustFlushRegion` e às vezes `FlushRegion` (`puller.cpp:43–57`); ambos passam por
+  `CatchUpRender` em Vulkan, e o segundo baixa a faixa (`vk_rasterizer.cpp:3283–3315,3381–3390`).
+  Copiá-la para E importaria a espera de R; ler RAM diretamente pode devolver o valor velho. O caminho atual
+  também lê o shim de syncpoint via host1x (`memory_manager.cpp:331–345`), admite MASK
+  (`native_semaphore.h:15–22`) e pode reler a palavra após `ReleaseFences(true)`. Um zero de
+  `ready after releasing fences` em `095412` vale para aquela partida. **Fecha quando:** matriz por
+  fonte — CPU, buffer escrito pela GPU, query/release de fence, shim e palavra remapeada — dá versão/posição,
+  dono e fallback exato para cada op (incluindo MASK). Tratar leitura concorrente com CPU e fencing, binding
+  de canal/espaço, geração e faixa inválida. O `verify` compara no mesmo corte ou marca amostras de cortes
+  diferentes, com caso em que um produtor posterior escreve entre sonda e dreno.
+
+- **[B] SP-B3 — posição da sonda inicial não preserva ordem nem garante progresso de waiters.**
+  `ResumeReadyNativeChannels` intercala testar B com despachar A, e a checagem exata de B drena o que
+  A acabou de enviar (`native_semaphore.h:30–43`, `scheduler.cpp:55–66`, `puller.cpp:428–434`).
+  Na sonda com esse helper, A zera uma palavra de B latched em 1: a checagem por turno despacha A;
+  o latch antigo despacha A e B. Além disso, `PublishScope` é TLS e o callback de fence normalmente fica
+  fora dele (`acquire_answer.h:322–375`); igualdade transitória escrita por fence ou CPU pode passar
+  entre sondas. A Frente hoje dorme 1 ms com canal pendente (`gpu_thread.cpp:51–69`); limitar sondas a
+  100 µs não cria um acordar, e o ramo idle que envia `OnGpuThreadIdle` é outro. **Fecha quando:**
+  definir versão do latch por suspensão, registro antes/publicação simultânea, cancelamento em reset/remap/
+  teardown, saturação da tabela/anel, acordar sem perder evento e progresso da entrega com todos os canais
+  suspensos. `ordered` tem de preservar a decisão no turno de cada canal ou explicitar a mudança como
+  experimento com exato selecionável. Cobrir A/B, N → N+1 na CPU e na fence, e publicação com a Frente dormindo.
+
+- **[B] SP-B4 — falta contrato de visibilidade para os consumidores que seguem o acquire.** Inventário mínimo:
+  (a) entrada **e sufixo de GPFIFO retomado**, incluindo argumentos de macro/inline já no span
+  (`DmaPusher::Step`, `dma_pusher.cpp:192–241,331–346,737–755`); (b) `ReadMacroMemory` e o hit do MD, com
+  seu escopo de flush/stale (`maxwell_3d.cpp:367–375,1320–1351`); (c) os consumidores fora da Frente,
+  em especial leitura/adição de QMD e a leitura reativa da CPU, cuja requisição aplica escritas retidas antes
+  do download (`kepler_compute.cpp:173–206`, `gpu.cpp:406–423`). `NoteQueuedRelease` já estende
+  `cut_target`, mas não muda a época do snapshot (`gpu_split.h:212–218`); esperar o E não entrega bytes de
+  GPU/host. **Fecha quando:** para cada caminho que perde a espera anterior, especificar a versão consumida,
+  o tíquete/flush preciso ou o fallback, mais invalidação por CPU, GPU e remap. Provar que 1A/1B podem
+  rodar antes de 1C com o corte exato e sem reusar snapshot de antes da dependência. Testar acquire no
+  meio da entrada com sufixo alterado, macro e CPU leitora. O QMD inline da Frente usa registradores,
+  não é hoje leitor de descritor na RAM (`kepler_compute.cpp:559–575`).
+
+- **[D] SP-D1 — medir esperas em E separadas da falta de entrada.** `Back thread: idle` vem do laço
+  sem comando (`gpu_split.cpp:646–682`); uma sonda que espera R/GPU dentro de uma entrada pode reduzir
+  idle só por deslocar a espera. Medir por quadro falta de entrada, espera interna e trabalho útil,
+  com custo de sondas/pacotes e cauda. Na Etapa 0, usar os controles arquivados `095412` e `095246`
+  como triagem de tetos, com a ressalva de dias diferentes da 32.116. Em camada 2, validar a propriedade
+  dos recursos e a versão dos
+  registradores por pacote antes de migrar cada trecho; manter as guardas de `critical-path-study.md` 7.
+  Os ~17 ms sem sobreposição são teto de investigação, sujeitos à medição após a camada 1.
+
+**Rodou** leitura do código e do log `095412`, e uma sonda C++ de dois canais com o helper de retomada real.
+**Não rodou** a Etapa 0, harnesses de uma implementação ainda inexistente ou sessões com os forks.

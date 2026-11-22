@@ -1,19 +1,18 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-22. Micro-delta de QC-1 revisto sobre `e13afcd6`.
+Atualizado em 2026-11-22. Desenho SP revisto sobre `11bf501d`.
 
 ## 1. Agora
 
-- Bloco Crítico 3: LW-2b e FM-1 aprovados (32.104); BC-U2 aprovado com BC3-B7 fechado (32.113).
-- TC-M1 aprovado com BC4-B1 fechado (32.113) e BC4-B2 fechado (32.109).
-- QC-1 aprovado, BC4-B5 fechado (32.114).
-- Blocos 1 e 2 aprovados no diff (32.87 e 32.102).
+- SP (32.116) bloqueado no desenho por SP-B1 a SP-B4 (32.117). O planejador fecha os contratos de entrega,
+  leitura, retomada e visibilidade. Camada 2 aprovada como direção.
+- Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
 
 ## 2. Aguardando validação
 
-- `windows-pending.md` para build e A/B dos Blocos Críticos 1 a 4.
-- Em BC-U2, `keep-verify` primeiro na Base+`pin` e no Combo com WFI.
+- SP Etapa 0 segue com o usuário, pelos perfis exatos de 32.116 e `windows-pending.md`.
+- A correção de listas de 32.115 segue na frente aplicável enquanto o desenho SP fecha.
 
 ## 3. Passagens em aberto
 
-- O planejador registra o fechamento de BC4-B5. A rodada dos Blocos Críticos 1 a 4 aguarda Windows.
+- O planejador encaminha o delta do desenho SP e atualiza a caixa do revisor.
