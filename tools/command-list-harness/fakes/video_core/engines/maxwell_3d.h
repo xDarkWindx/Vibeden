@@ -37,11 +37,24 @@ public:
     std::span<u32> GetNativeMacroPositions() { return positions; }
     void FrontCallMethod(Core::System&,VideoCommon::GpuSplit&,u32,u32,bool);
     void FrontCallMultiMethod(Core::System&,VideoCommon::GpuSplit&,u32,const u32*,u32,u32);
-    void FrontRunMacro(Core::System&,VideoCommon::GpuSplit&,FrontState&);
+    void FrontRunMacro(Core::System&,VideoCommon::GpuSplit&,FrontState&,std::span<const u32>);
     VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split,FrontState& fs,u32 method,u32 value,bool last,bool macro_write);
-    // macro_on_back (video_core/macro_on_back.h) is off in the harness: nothing is the back's, so no call is queued and
-    // no register is taken over. Its three entry points are reached only when `owner.Any()` or `on_back` is not Off.
-    bool FrontRunOnBack(Core::System&,VideoCommon::GpuSplit&,FrontState&,u32) { throw std::runtime_error("unexpected macro_on_back"); }
+    // The routing and ring thunk are extracted. The back execution and dry run capture their inputs here.
+    struct BackMacroState;
+    struct BackCallHead;
+    struct OwnerEnv;
+    std::unique_ptr<BackMacroState> back_macros;
+    std::vector<u32> back_parameters, verify_parameters;
+    bool FrontRunOnBack(Core::System&, VideoCommon::GpuSplit&, FrontState&, u32, std::span<const u32>);
+    void FrontHandleEscapes(VideoCommon::GpuSplit&, FrontState&) { throw std::runtime_error("unexpected macro escape"); }
+    void FrontVerifyBefore(VideoCommon::GpuSplit&, FrontState&) {}
+    void FrontVerifyAfter(VideoCommon::GpuSplit&, FrontState&, u32, std::span<const u32>, std::span<const u32> params) {
+        verify_parameters.assign(params.begin(), params.end());
+    }
+    static void RunOnBackThunk(const u64*);
+    void RunOnBack(Core::System&, BackMacroState&, u32, bool, std::span<const u32>, std::span<const u32> params) {
+        back_parameters.assign(params.begin(), params.end());
+    }
     u32 FrontOwnedRegister(VideoCommon::GpuSplit&,FrontState&,u32) { throw std::runtime_error("unexpected macro_on_back"); }
     bool FrontTakeOver(VideoCommon::GpuSplit&,FrontState&,u32) { throw std::runtime_error("unexpected macro_on_back"); }
     static bool FrontHandledOutsideDrawManager(u32) { return false; }
@@ -73,6 +86,27 @@ struct Maxwell3D::FrontState {
     VideoCommon::DrawPathStats::MacroRuns runs;
     VideoCommon::MacroOnBack::Mode on_back{VideoCommon::MacroOnBack::Mode::Off};
     VideoCommon::MacroOnBack::Ownership owner{Regs::NUM_REGS};
+    VideoCommon::MacroOnBack::FrontEscapes escapes;
+    VideoCommon::MacroOnBack::PlanTable plans;
+    u32 verify_count{};
+};
+struct Maxwell3D::BackMacroState {
+    bool valid{};
+    u64 generation{};
+    std::vector<u32> code;
+    std::vector<TuringMacroInterpreter::Instruction> decoded;
+    VideoCommon::MacroOnBack::EscapeLog escapes;
+};
+struct Maxwell3D::BackCallHead {
+    Maxwell3D* engine;
+    Core::System* system;
+    BackMacroState* back;
+    u32 start, writes, parameters, verify;
+};
+struct Maxwell3D::OwnerEnv {
+    Maxwell3D& engine;
+    VideoCommon::GpuSplit& split;
+    void Wait(u64, VideoCommon::MacroOnBack::WaitReason) { throw std::runtime_error("unexpected ownership wait"); }
 };
 inline VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuSplit& split,FrontState& fs,u32 method,u32 value,bool last,bool macro_write) {
     if (macro_write) { emitted.push_back(value); fs.macro_wrote=true; split.MacroWrite(this,method,value); }

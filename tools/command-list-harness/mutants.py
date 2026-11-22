@@ -76,6 +76,10 @@ MUTANTS={
  'bc1-d11-space-flushes-carry':('gpu_split.cpp','    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {',
                                 '    if (drain || front_waiting.load(std::memory_order_seq_cst) || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {'),
 
+ 'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',
+    'if (fs.parameters.empty() && amount == methods_pending) {',
+    'if (false && fs.parameters.empty() && amount == methods_pending) {'),
+
 }
 def build(directory,mutation=None):
     directory.mkdir(parents=True,exist_ok=True)

@@ -11,7 +11,8 @@
 #include <cstdlib>
 #include <span>
 #include <string_view>
-#include <functional>
+#include <memory>
+#include <type_traits>
 
 namespace Tegra {
 
@@ -25,11 +26,43 @@ inline bool TuringMacroJitEnabled() {
     return enabled;
 }
 
+/// Borrows a synchronous DMA reader for one native macro execution.
+class MemoryReadView {
+public:
+    constexpr MemoryReadView() noexcept = default;
+
+    template <class F>
+        requires (!std::is_same_v<std::remove_cvref_t<F>, MemoryReadView> &&
+                  std::is_object_v<F> &&
+                  std::is_invocable_r_v<bool, F&, std::uint64_t, std::span<std::uint32_t>>)
+    MemoryReadView(F& callable) noexcept
+        : context{std::addressof(callable)}, invoke{[](const void* pointer, std::uint64_t address,
+                                                       std::span<std::uint32_t> words) -> bool {
+              return (*static_cast<F*>(const_cast<void*>(pointer)))(address, words);
+          }} {}
+
+    template <class F>
+        requires (!std::is_lvalue_reference_v<F> && !std::is_same_v<std::remove_cvref_t<F>, MemoryReadView>)
+    MemoryReadView(F&&) = delete;
+
+    explicit constexpr operator bool() const noexcept { return invoke != nullptr; }
+    bool operator()(std::uint64_t address, std::span<std::uint32_t> words) const {
+        return invoke(context, address, words);
+    }
+
+private:
+    const void* context{};
+    bool (*invoke)(const void*, std::uint64_t, std::span<std::uint32_t>){};
+};
+
+static_assert(sizeof(MemoryReadView) <= 16);
+static_assert(std::is_trivially_copyable_v<MemoryReadView>);
+
 // TU104/GA10x MME has two ALUs and two outputs per 96-bit instruction.
 class TuringMacroInterpreter {
 public:
     using Word = std::uint32_t;
-    using MemoryRead = std::function<bool(std::uint64_t, std::span<Word>)>;
+    using MemoryRead = MemoryReadView;
     struct Result {
         bool success;
         Word pc;

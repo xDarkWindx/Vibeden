@@ -15,6 +15,7 @@ namespace Tegra::Engines {
 struct HarnessMacroEngine {
     bool native_turing{true}, native_execution_failed{};
     u32 native_code_generation{};
+    std::vector<u32> native_code;
     std::vector<TuringMacroInterpreter::Instruction> native_decoded_code;
     void ClearCode(u32) { throw std::runtime_error("unexpected macro upload"); }
     void AddCode(u32, u32) { throw std::runtime_error("unexpected macro upload"); }

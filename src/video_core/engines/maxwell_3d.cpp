@@ -1161,7 +1161,7 @@ void Maxwell3D::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& spl
         }
         fs.parameters.push_back(argument);
         if (is_last_call) {
-            FrontRunMacro(system, split, fs);
+            FrontRunMacro(system, split, fs, fs.parameters);
         }
         return;
     }
@@ -1179,9 +1179,13 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         if (fs.executing_macro == 0) {
             fs.executing_macro = method;
         }
-        fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);
-        if (amount == methods_pending) {
-            FrontRunMacro(system, split, fs);
+        if (fs.parameters.empty() && amount == methods_pending) {
+            FrontRunMacro(system, split, fs, std::span<const u32>{base_start, amount});
+        } else {
+            fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);
+            if (amount == methods_pending) {
+                FrontRunMacro(system, split, fs, fs.parameters);
+            }
         }
         return;
     }
@@ -1276,14 +1280,14 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
 }
 
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
-                              FrontState& fs) {
+                              FrontState& fs, std::span<const u32> params) {
     const u32 method = fs.executing_macro;
     fs.executing_macro = 0;
     auto& engine = GetNativeMacroEngine();
     const auto positions = GetNativeMacroPositions();
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
     if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
-        if (FrontRunOnBack(system, split, fs, start)) {
+        if (FrontRunOnBack(system, split, fs, start, params)) {
             return;
         }
     }
@@ -1396,7 +1400,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
         return verdict;
     };
-    const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+    const auto memory_read_fn = [&](u64 address, std::span<u32> words) {
         if (sim != nullptr) [[unlikely]] {
             sim->OnRead(address, words.size(), split.CommandCapturePosition());
         }
@@ -1410,6 +1414,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
         return answered;
     };
+    const MemoryReadView memory_read{memory_read_fn};
     auto& dram = native_interpreter.dram;
     const auto result = [&] {
 #ifdef ARCHITECTURE_x86_64
@@ -1417,15 +1422,17 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             engine.native_jit = std::make_shared<TuringMacroJit>();
         }
         if (engine.native_jit->Prepare(engine.native_code, engine.native_code_generation)) {
-            return engine.native_jit->Execute(start, fs.parameters, std::span<u32>{dram}, read,
+            return engine.native_jit->Execute(start, params, std::span<u32>{dram}, read,
                                               emit, memory_read);
         }
 #endif
-        return native_interpreter.ExecuteDecoded(engine.native_decoded_code, start, fs.parameters,
+        return native_interpreter.ExecuteDecoded(engine.native_decoded_code, start, params,
                                                  read, emit, memory_read);
     }();
-    const size_t consumed = fs.parameters.size();
-    fs.parameters.clear();
+    const size_t consumed = params.size();
+    if (!fs.parameters.empty()) {
+        fs.parameters.clear();
+    }
     if (sim != nullptr) [[unlikely]] {
         VideoCommon::MacroReadSim::Publish(*sim, VideoCommon::BackStats::shared.macro_reads);
     }
@@ -1488,7 +1495,8 @@ bool Maxwell3D::FrontTakeOver(VideoCommon::GpuSplit& split, FrontState& fs, u32 
     return VideoCommon::MacroOnBack::PrepareWrite(fs.owner, env, fs.shadow, method, static_cast<u32>(fs.control));
 }
 
-bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& fs, u32 start) {
+bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& fs, u32 start,
+                               std::span<const u32> params) {
     namespace MOB = VideoCommon::MacroOnBack;
     namespace BackStats = VideoCommon::BackStats;
     auto& engine = GetNativeMacroEngine();
@@ -1519,7 +1527,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         }
         return made;
     });
-    const auto route = MOB::Decide(fs.on_back, plan, fs.plans.Demoted(start), fs.parameters.size());
+    const auto route = MOB::Decide(fs.on_back, plan, fs.plans.Demoted(start), params.size());
     if (route != MOB::Route::Back) {
         if (route == MOB::Route::TooManyParameters) [[unlikely]] {
             if (BackStats::Enabled()) {
@@ -1529,7 +1537,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
             if (const auto note = budget.Next(); note.log) {
                 LOG_WARNING(HW_GPU, "[MacroOnBack] macro at {:#x} called with {} parameters (more than {}): run on the "
                                     "front; {} in this session",
-                            start, fs.parameters.size(), MOB::MaxParameters, note.total);
+                            start, params.size(), MOB::MaxParameters, note.total);
             }
         }
         return false;
@@ -1558,16 +1566,18 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
                             &back,
                             start,
                             static_cast<u32>(plan.writes.size()),
-                            static_cast<u32>(fs.parameters.size()),
+                            static_cast<u32>(params.size()),
                             check ? 1U : 0U};
-    split.DeferWords(&Maxwell3D::RunOnBackThunk, head, plan.writes, fs.parameters);
+    split.DeferWords(&Maxwell3D::RunOnBackThunk, head, plan.writes, params);
     // The registers the call may write are the back's from the end of its entry; shadow_ram_control is never
     // back-written, so the back runs it under the front's current control.
     fs.owner.MarkBack(plan.writes, static_cast<u32>(fs.control), split.CommandCapturePosition());
     if (check) [[unlikely]] {
-        FrontVerifyAfter(split, fs, start, plan.writes, fs.parameters);
+        FrontVerifyAfter(split, fs, start, plan.writes, params);
     }
-    fs.parameters.clear();
+    if (!fs.parameters.empty()) {
+        fs.parameters.clear();
+    }
     // The back's call ends as CallMacroMethod on one thread: the sink consumed first, the deferred draw issued, the
     // failure flags cleared (RunOnBack).
     fs.draw_pending = false;
@@ -1618,7 +1628,7 @@ void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start,
         CallMethod(system, address, value, true);
         return true;
     };
-    const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+    const auto memory_read_fn = [&](u64 address, std::span<u32> words) {
         // The read of one thread (ReadMacroMemory: a safe ReadBlock, which flushes the words it reads and nothing else) at
         // the same place in the stream: every entry before this call ran, and this thread owns the caches the flush
         // asks. NOT the whole pages, as the snapshot's drained arm flushes to store a page: a report still pending
@@ -1631,6 +1641,7 @@ void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start,
         }
         return ok;
     };
+    const MemoryReadView memory_read{memory_read_fn};
     const auto result = [&] {
         const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's, as CallMacroMethod's
 #ifdef ARCHITECTURE_x86_64
@@ -1785,7 +1796,7 @@ void Maxwell3D::FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& fs, u
         dry.Write(address, value);
         return true;
     };
-    const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+    const auto memory_read_fn = [&](u64 address, std::span<u32> words) {
         // The back is drained: the front may flush. The same read as the back's: the words, not their pages.
         const bool ok = ReadMacroMemory(address, words);
         if (ok) {
@@ -1793,6 +1804,7 @@ void Maxwell3D::FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& fs, u
         }
         return ok;
     };
+    const MemoryReadView memory_read{memory_read_fn};
     const auto result = [&] {
 #ifdef ARCHITECTURE_x86_64
         if (engine.native_jit && engine.native_jit->Prepare(engine.native_code, engine.native_code_generation)) {

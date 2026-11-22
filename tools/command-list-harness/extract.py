@@ -65,6 +65,9 @@ for engine, filename in [('Maxwell3D','maxwell_3d'), ('KeplerCompute','kepler_co
     s=read(f'video_core/engines/{filename}.cpp')
     for method in ['FrontCallMethod', 'FrontCallMultiMethod', 'FrontRunMacro']:
         front.append(function(f'void {engine}::{method}('))
+    if engine == 'Maxwell3D':
+        front.append(function('bool Maxwell3D::FrontRunOnBack('))
+        front.append(function('void Maxwell3D::RunOnBackThunk('))
     if engine == 'KeplerCompute':
         front.append(function('KeplerCompute::InlineQmdPlan KeplerCompute::FrontPrepareInlineQmd('))
         front.append(function('void KeplerCompute::FrontCommitInlineQmd('))

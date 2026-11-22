@@ -3403,7 +3403,7 @@ private:
     /// Returns what it did with the write (docs/speed-round.md V10.3 item 5; statistics only).
     VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
                                                         u32 argument, bool is_last_call, bool from_macro);
-    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, std::span<const u32> params);
     /// What an executable entry just sent writes in guest memory, for the MD-0 simulation and the MD mechanism
     /// (front_sim_note.h). `values`: the words of const_buffer.buffer writes. Called after the entry was committed.
     void NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values, u32 words);
@@ -3418,7 +3418,8 @@ private:
     struct BackCallHead;
     struct OwnerEnv;
     /// Queues the call to the back when the policy and its plan allow; false: the front runs it as before.
-    bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, u32 start);
+    bool FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, u32 start,
+                        std::span<const u32> params);
     /// A front read of a register a back-run call may have written: waits for that call and takes the back's value.
     u32 FrontOwnedRegister(VideoCommon::GpuSplit& split, FrontState& state, u32 method);
     /// Before a front write to a register (or its shadow word) a back-run call may have written; true: send it anyway.

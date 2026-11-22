@@ -328,6 +328,31 @@ void CheckRealFrontMacro(Tegra::Engines::EngineTypes type) {
 TEST_CASE("cmd real Maxwell front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
     CheckRealFrontMacro<Tegra::Engines::Maxwell3D>(Tegra::Engines::EngineTypes::Maxwell3D);
 }
+TEST_CASE("cmd one-shot Maxwell front macro passes the input span in both macro_on_back modes",
+          "[cmd-integration]") {
+    using Mode = VideoCommon::MacroOnBack::Mode;
+    for (const auto mode : {Mode::On, Mode::Verify}) {
+        Fixture f;
+        Tegra::Engines::Maxwell3D engine;
+        engine.state.on_back = mode;
+        const std::array<u32, 3> input{17, 23, 31};
+        (void)engine.state.plans.Find(0, engine.macro.native_code_generation, [] {
+            VideoCommon::MacroOnBack::Plan eligible;
+            eligible.eligibility = Tegra::MacroEffects::Eligibility::Eligible;
+            return eligible;
+        });
+        using H = VideoCommon::CommandListDiagnosticHarness;
+        const u64 start = H::WritePosition(f.split);
+        engine.FrontCallMultiMethod(f.system, f.split, 0xe00, input.data(), input.size(), input.size());
+        const u64 end = H::WritePosition(f.split);
+        REQUIRE(end > start);
+        CHECK(H::ExecuteAt(f.split, start) == end - start);
+        CHECK(engine.back_parameters == std::vector<u32>{17, 23, 31});
+        CHECK(engine.verify_parameters == (mode == Mode::Verify ? engine.back_parameters : std::vector<u32>{}));
+        CHECK(engine.state.parameters.capacity() == 0);
+    }
+}
+
 TEST_CASE("cmd real Kepler front macro ends in a batch across entries with a changing span", "[cmd-integration]") {
     CheckRealFrontMacro<Tegra::Engines::KeplerCompute>(Tegra::Engines::EngineTypes::KeplerCompute);
 }

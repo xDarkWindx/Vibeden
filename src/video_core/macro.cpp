@@ -1354,9 +1354,10 @@ void MacroEngine::Execute(Core::System& system, Engines::Maxwell3D& maxwell3d, u
             maxwell3d.CallMethod(system, address, value, true);
             return true;
         };
-        const TuringMacroInterpreter::MemoryRead memory_read = [&](u64 address, std::span<u32> words) {
+        const auto memory_read_fn = [&](u64 address, std::span<u32> words) {
             return maxwell3d.ReadMacroMemory(address, words);
         };
+        const MemoryReadView memory_read{memory_read_fn};
         const auto result = [&] {
 #ifdef ARCHITECTURE_x86_64
             if (TuringMacroJitEnabled()) {

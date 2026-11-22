@@ -590,8 +590,8 @@ TEST_CASE("Native MME FIFO barrier reads the captured memory comparison program"
         REQUIRE(result.consumed == 9);
         REQUIRE(reads == 1);
         REQUIRE(writes == std::vector<std::pair<u32, u32>>{{0x556, 0x55}});
-        const auto failed = interpreter.Execute(code, 0, params, [](u32) { return 0U; }, emit,
-                                                [](u64, std::span<u32>) { return false; });
+        const auto read_failure = [](u64, std::span<u32>) { return false; };
+        const auto failed = interpreter.Execute(code, 0, params, [](u32) { return 0U; }, emit, read_failure);
         REQUIRE_FALSE(failed.success);
         REQUIRE(failed.error == "FIFO DMA memory read failed");
     }
