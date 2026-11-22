@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho` de novo (usuário, 2026-11-22): delta 32.124 (portão global) com o revisor; a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.124 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.125); a implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.125 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -853,3 +853,40 @@ segue; a **implementação** só começa se a SP-T-M de 32.123 mostrar fatia de 
 publicou, e onde a espera reaparece (no portão, no E ou na cauda). No A/B do trajeto fixo: `force` é o controle de
 brilho, folhagem e ordem; `quiet` é a referência de ganho; `gpu_list_reads=verify` controla divergência nova;
 critérios: pelo menos 1,5 ms na Base, `1% low` e quadros acima de 40 ms.
+
+### 32.125 Parecer do delta SP-T (32.124) sobre `effc1f00` (revisor, 2026-11-22)
+
+**Veredito:** bloqueado. [B] aberto: SP-T-B1. SP-T-B2 fechado no desenho: a transição com sessão viva
+espera a entrega real, e o desmonte cancela a espera com o destino do callback ainda válido. A revisão do diff
+confere a saída de dentro de `DispatchCalls` e `ResumePending` após cancelamento, antes de qualquer leitura.
+
+- **[B] SP-T-B1 — Macros e listas podem ler os mesmos bytes do prefixo.**
+  O delta permite rodar macros e ler listas enquanto o prefixo está aberto. Uma macro na Frente pode tomar
+  o ramo `ReadUnsafe` de `MacroReadMd::AnswerRead`, que chama `ReadBlockUnsafe`, ou o ramo com dreno de E e
+  leitura por `ReadMacroMemory` (`maxwell_3d.cpp:367–375,1313–1340,1403–1415`). Uma lista retomada com
+  `command_resume_offset != 0` perde a elegibilidade da cópia de submissão e pode cair em `UnsafeRead`
+  (`dma_pusher.cpp:228–244,331–346`). As duas rotas aceitam endereços do convidado. O marcador espera a
+  cópia do callback, mas esses leitores passam fora de `SettleDelivery`. Um report pendente pode escrever
+  a mesma faixa por `memcpy` (`query_cache.h:253–267`, `memory_manager.cpp:482–522`). O dreno que espera E e R
+  não espera esse callback (`gpu_split.cpp:337–356`, `fence_manager.h:338–349`).
+  **Fecha quando** o desenho especifica quais operações podem passar com dados já copiados ou prova de
+  disjunção, e onde os acessos vivos sem prova encontram o portão antes de tocar os bytes. Cobrir macro e
+  lista retomada sobre a faixa de um callback retido, além dos casos de acquire da 32.124. Dizer se o
+  portão é obrigatório também para o acquire novo satisfeito por nota e para o retorno por nota de um canal
+  já suspenso. Isso fixa a janela que a SP-T-M deve medir.
+
+- **[D] SP-T-D3 — O próximo portão pode ser o poll da mesma submissão.** Na rota comum
+  `Scheduler::Push` → `DispatchCalls`, o acquire encerra o processamento da lista, o fim de lista
+  é enfileirado e publicado, e `Push` chama `ResumePending` antes de a Frente retirar outro comando
+  (`dma_pusher.cpp:95–110,362–366`, `control/scheduler.cpp:44–64`, `gpu_thread.cpp:49–60,86–105`).
+  Num roteiro com apenas A suspenso, se esse poll passa pelo portão, ele é o limite da fatia. Medir
+  até o primeiro portão efetivo, inclusive o poll da mesma submissão e os acessos vivos do B1.
+  Distinguir por sítio e pelo trabalho que E consumiu antes desse ponto. A fatia observada após o retorno
+  do `force` serve à triagem, limitada pela latência de cada entrega e pelo custo de emitir o marcador.
+  Uma medição até o próximo acquire com leitura que pule polls obrigatórios pode inflar a estimativa
+  frente aos 1,5 ms por quadro. O SP-T continua mirando a fome de E do Gargalo 1 de
+  `critical-path-study.md` §4. A medida decide se cabe implementação. O A/B com `quiet` decide se cai
+  o tempo de quadro e a cauda, e `force` continua como controle de imagem e ordem nos roteiros definidos.
+
+**Rodou:** leitura dos caminhos de acquire, macro, lista, agendamento, fence e parada, e conferência da hipótese
+contra o Gargalo 1. **Não rodou:** SP-T-M, harness ou A/B, que dependem da instrumentação ou da implementação.
