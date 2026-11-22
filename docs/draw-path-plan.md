@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `parado` (32.123): três pareceres encolheram o passo; retoma se a medida SP-T-M mostrar fatia de 1,5 ms por quadro ou mais. 1A e 1B `parado` (32.117). Próximo: desenho da camada 2 | 32.116 a 32.123 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho` de novo (usuário, 2026-11-22): delta 32.124 (portão global) com o revisor; a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.124 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -808,3 +808,48 @@ de acquire e dois roteiros de ordem. **Não rodou:** Etapa 0 já relatada, harne
 - **SP-T-D2:** incorporada à SP-T-M (conta o que o E consome, não o que a Frente publica).
 - **Ordem a partir daqui:** camada 2 do SP (teto medido de 10,6 ms), com desenho próprio; VM-0; SP-T-M quando o
   codador estiver livre.
+
+### 32.124 SP-T retomado: delta do portão global, resposta ao parecer 32.122 (planejador, 2026-11-22; sobre `319af4f7`)
+
+O usuário retomou o item (2026-11-22: rodadas de revisão não são custo se houver ganho sem colateral). O desenho
+segue; a **implementação** só começa se a SP-T-M de 32.123 mostrar fatia de 1,5 ms por quadro ou mais na Base.
+
+**SP-T-B1, onde a fatia corre com o prefixo aberto e onde se cobra a espera.**
+
+1. **Um tíquete aberto por vez, global.** "Prefixo aberto" é um tíquete emitido e ainda não entregue.
+2. **Com o prefixo aberto a Frente só faz o que não lê palavra de semáforo nem bytes de report:** ler listas, rodar
+   macros, enviar entradas e responder acquire por prova (nota na fila ou `gequal` publicado, que não leem memória).
+3. **Portão único antes de toda leitura.** Os sítios que leem a palavra ou decidem por ela chamam antes o mesmo
+   `SettleDelivery`: o acquire novo que precisa do dreno em `ProcessSemaphoreTriggerMethod`, `CanResumeNativeAcquire`
+   (qualquer canal, com ou sem tíquete próprio), `ResumeNativeAcquire` e a própria emissão de um tíquete novo. Com
+   prefixo aberto, `SettleDelivery` faz a espera obrigatória da entrega; sem prefixo, nada. Nenhuma leitura da Frente
+   corre com os callbacks do prefixo.
+4. **Onde A é decidido.** No primeiro ponto de poll do escalonador depois da entrega (o `ResumePending` do fim do
+   `Scheduler::Push` em curso, ou a volta ociosa). `SettleDelivery` chamado de dentro do despacho de B não reentra no
+   escalonador.
+- **Ordem preservada (testada à parte):** se A depende de um release que B envia, a sequência é a do `force`.
+- **Intercalação declarada (testada à parte):** se a entrega, a CPU ou outro canal já satisfizeram A, o despacho de
+  B em curso termina antes de A ser conferido; no `force` A viria antes. Em `095412` o caso de partida é 0 de 189/s.
+  Alcance: A e o canal despachado nesse intervalo. Contador: decisões de A depois de um despacho alheio com a palavra
+  já atendida na primeira leitura.
+- **Testes:** acquire novo de B e poll de B sobre a mesma palavra de A com o prefixo aberto (a leitura só acontece
+  depois da entrega); reentrada `Scheduler::Push` → `ResumePending`; os dois roteiros do parecer (A→B e B→A), cada um
+  no seu grupo; mutação que tira o portão de um dos sítios.
+
+**SP-T-B2, parada e as duas esperas.**
+
+- **Parar ou reiniciar o split com a sessão viva** (por exemplo `Drain(); Stop(false)` na mudança de precisão) passa
+  antes por `SettleDelivery`: o gerente e a thread de fences continuam vivos, então a entrega chega. Não existe mais
+  "parada do split conta como entregue".
+- **Fim de sessão:** o estado do tíquete é compartilhado entre a Frente e o marcador, que o mantém vivo até publicar
+  ou ser descartado; o desmonte marca o tíquete como cancelado e acorda quem espera.
+- **Duas esperas, dois predicados.** Ociosa: acorda por comando, entrega ou parada, com teto de 1 ms. Obrigatória
+  (`SettleDelivery`): acorda só por entrega ou cancelamento, na condição do próprio tíquete; fila não vazia não a
+  libera nem a faz girar. `NotifyShutdown` cancela o tíquete, a espera obrigatória retorna e o laço sai.
+- **Testes:** parada e reinício do split com o mesmo gerente e o callback retido; fila não vazia durante a espera
+  obrigatória; `NotifyShutdown` durante ela; marcador que roda depois do desmonte do estado.
+
+**SP-T-D2:** incorporada. Os contadores medem o trabalho que o E consumiu antes da entrega, além do que a Frente
+publicou, e onde a espera reaparece (no portão, no E ou na cauda). No A/B do trajeto fixo: `force` é o controle de
+brilho, folhagem e ordem; `quiet` é a referência de ganho; `gpu_list_reads=verify` controla divergência nova;
+critérios: pelo menos 1,5 ms na Base, `1% low` e quadros acima de 40 ms.

@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | SP-T `parado` (32.123): o parecer 32.122 pede um portão global que deixa o ganho provável abaixo de 1,5 ms; retoma só se a medida SP-T-M mostrar a fatia. 1A e 1B `parado` (32.117). Etapa 0: 37,5 → 26,9 (E sem gravar draw) → 18,6 ms (piso, a Frente). **Próximo: desenho da camada 2** (teto de 10,6 ms), pelo planejador | planejador | `draw-path-plan.md` 32.116 a 32.123 |
+| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | SP-T retomado a pedido do usuário: delta 32.124 (portão global nas leituras de palavra) com o revisor; a implementação espera a medida SP-T-M (fatia de 1,5 ms ou mais na Base). 1A e 1B `parado` (32.117). Etapa 0: 37,5 → 26,9 → 18,6 ms. Em paralelo, o desenho da camada 2 (teto de 10,6 ms), pelo planejador | revisor / planejador | `draw-path-plan.md` 32.116 a 32.124 |
 | 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`). VM-0 e VM-0-D1 entregues; o parecer 7.10.39 bloqueou (VM-0-B1 e B2, aceitos): delta VM-0-D3 com o codador (a linha compara o censo com o total do coletor; um censo por janela). Depois: revisão do delta e a partida andando | codador | `gpu-contract-inventory.md` 7.10.38 a 7.10.40; `inbox/coder.md` |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -32,7 +32,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | VM-0-D3: a linha compara o censo com o total do coletor; um censo por janela | `inbox/coder.md`; `gpu-contract-inventory.md` 7.10.40 |
-| Revisor | Nada em aberto; o delta VM-0-D3 vai quando o codador entregar | `inbox/reviewer.md` |
+| Revisor | Parecer do delta do SP-T (32.124), classe contrato. Depois, o delta VM-0-D3 | `inbox/reviewer.md` |
 | Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 espera o delta VM-0-D3. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
@@ -57,6 +57,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | `acquire_answer=noted`, `native_acquire_fences=quiet` e `front_publish=back-idle` são **padrões no `dev` desde `66f9a9b`** (`draw-path-plan.md` 30.7; exatos selecionáveis: `drain`, `force`, `batch`); A/B no FE/DK e revisão de `30.6` devidos antes do `main` | `draw-path-plan.md` 30.2–30.7; `speed-round.md` V9 |
 | `uniform_stream_reuse=keep` (`BC-U2`) é **mitigação relaxada declarada, padrão `off`** (só selecionável até inventário fechado de escritores e `keep-verify` zerado em jogo) | `draw-path-plan.md` 32.92 |
 | Item de desempenho do Ocarina diz qual grandeza move (**fome do E** ou **maior estágio**, ms por quadro), a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor" |
+| No Ocarina, rodadas de desenho e revisão não são motivo para parar um item com ganho possível e sem colateral (usuário, 2026-11-22); o que para um item é a medida | `draw-path-plan.md` 32.124 |
 | `native_acquire_fences=ticket` (SP-T) é **mitigação declarada, opt-in**: o padrão segue `quiet` até o A/B; exato selecionável `force`; só efetivo em Vulkan com split e canal nativo (senão `force`, dito no log). Derruba: imagem diferente do `force` ou menos de 1,5 ms na Base | `draw-path-plan.md` 32.119 §3 e 32.121 |
 
 ## 5. Retirado

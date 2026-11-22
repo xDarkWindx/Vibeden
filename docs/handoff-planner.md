@@ -3,9 +3,9 @@
 Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
-- **SP-T `parado` (`draw-path-plan.md` 32.123):** o terceiro parecer (32.122) pede um portão global nas leituras
-  de palavra; com ele o ganho provável fica abaixo de 1,5 ms. Retoma só com a medida SP-T-M (fatia entre a espera
-  forçada e a próxima leitura), a pedir ao codador depois do VM-0-D3.
+- **SP-T retomado (usuário, 2026-11-22):** delta 32.124 (portão global nas leituras de palavra, espera obrigatória
+  separada da ociosa) com o revisor. A implementação espera a medida SP-T-M (32.123), a pedir ao codador depois do
+  VM-0-D3.
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
 - **VM-0 (`gpu-contract-inventory.md` 7.10.38 a 7.10.40):** VM-0 e VM-0-D1 entregues; o parecer 7.10.39 bloqueou
   (VM-0-B1: a base do censo não é a do coletor; VM-0-B2: janela do censo). Delta VM-0-D3 com o codador
@@ -16,7 +16,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.116 a 32.123; `PlanoCompartilhado.md`, seção "Vetor".
+- `draw-path-plan.md` 32.116 a 32.124; `PlanoCompartilhado.md`, seção "Vetor".
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
@@ -24,7 +24,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para revisor: nada; o delta VM-0-D3 vai quando chegar.
+- Para revisor: delta do SP-T, 32.124 (`inbox/reviewer.md`); o delta VM-0-D3 vai quando chegar.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
