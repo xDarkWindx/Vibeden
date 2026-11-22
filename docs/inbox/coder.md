@@ -21,5 +21,12 @@ manter o caminho antigo intacto com a política desligada.
 Resposta: modelo 4.2, mais a lista das lacunas decididas.
 ```
 
+**Tempo dos harnesses (usuário, 2026-11-22), item à parte, classe localizada, pode entrar antes de XP-2:** os `run.sh`
+que compilam dezenas de arquivos numa chamada só do compilador (o `frame-stats-harness` tem 34, três vezes) passam a
+compilar um objeto por arquivo, em paralelo (`nproc`) e só o que mudou (objeto mais velho que a fonte ou que um header
+de `src/`). Durante a iteração roda-se só o build `o2` (`FRAME_STATS_ONLY=o2` já existe) com filtro de caso do Catch2;
+`tsan` e `asan` rodam uma vez, antes da entrega. Guarde a saída num arquivo e filtre o arquivo, em vez de rodar de
+novo. A contagem de casos e o resultado dos três builds na entrega não mudam. Diga o tempo antes e depois.
+
 Depois do lote XP: VM-1-D2 (`gpu-contract-inventory.md` 7.10.46), devido antes do `main`. O NAF-M-D1 (32.137) saiu da
 fila (32.140). Antes de numerar um relato, traga o topo do `dev` e use o número seguinte ao último.
