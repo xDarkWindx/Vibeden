@@ -9,6 +9,7 @@
 #include <optional>
 
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -352,7 +353,8 @@ template <typename ReadWord, typename Split, typename OnNull>
     handles.reserve(count);
     const bool direct = layout.in_bounds_count == 0 ||
                         u64{layout.in_bounds_count - 1} * source.stride + layout.element_end <= bytes.size();
-    const auto run = [&](auto&& read) {
+    // BC4-D5: the loop without exclusions (most tables) has no inner loop over them.
+    const auto run = [&](auto&& read, auto has_exclusions) {
         for (u32 index = 0; index < count; ++index) {
             if (index >= layout.in_bounds_count) {
                 ++result.outcomes[static_cast<size_t>(TableElementOutcome::OutsideBuffer)];
@@ -362,19 +364,21 @@ template <typename ReadWord, typename Split, typename OnNull>
                 continue;
             }
             const u64 start = u64{index} * source.stride;
-            bool is_excluded = false;
-            for (u32 field = 0; field < layout.active_count; ++field) {
-                if (layout.active[field].Matches(read(start + layout.active[field].offset))) {
-                    is_excluded = true;
-                    break;
+            if constexpr (decltype(has_exclusions)::value) {
+                bool is_excluded = false;
+                for (u32 field = 0; field < layout.active_count; ++field) {
+                    if (layout.active[field].Matches(read(start + layout.active[field].offset))) {
+                        is_excluded = true;
+                        break;
+                    }
                 }
-            }
-            if (is_excluded) {
-                ++result.outcomes[static_cast<size_t>(TableElementOutcome::Excluded)];
-                handles.emplace_back(0U, 0U);
-                excluded[index] = 1;
-                on_null(index, TableElementOutcome::Excluded);
-                continue;
+                if (is_excluded) {
+                    ++result.outcomes[static_cast<size_t>(TableElementOutcome::Excluded)];
+                    handles.emplace_back(0U, 0U);
+                    excluded[index] = 1;
+                    on_null(index, TableElementOutcome::Excluded);
+                    continue;
+                }
             }
             const auto [tic, tsc] = split(read(start + source.offset));
             if (tic > tic_limit || tsc > tsc_limit) {
@@ -388,14 +392,21 @@ template <typename ReadWord, typename Split, typename OnNull>
             handles.emplace_back(tic, tsc);
         }
     };
+    const auto run_with = [&](auto&& read) {
+        if (layout.active_count == 0) {
+            run(read, std::false_type{});
+        } else {
+            run(read, std::true_type{});
+        }
+    };
     if (direct) {
-        run([&bytes](u64 offset) {
+        run_with([&bytes](u64 offset) {
             u32 word;
             std::memcpy(&word, bytes.data() + offset, sizeof(word));
             return word;
         });
     } else {
-        run(fallback_read);
+        run_with(fallback_read);
     }
     return result;
 }

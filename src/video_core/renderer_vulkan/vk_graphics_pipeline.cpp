@@ -1089,8 +1089,11 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
             const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash);
-            entry.compact.Build(decode_handles, decode_excluded);
+            // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
             return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
@@ -1348,8 +1351,10 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             }
             decode_excluded.assign(desc.count, 0);
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash);
-            entry.compact.Build(decode_handles, decode_excluded);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
             return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {
@@ -2131,8 +2136,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             const VideoCommon::TableLayout layout = VideoCommon::PrepareTableLayout(desc.count, source, source.size);
             const bool cacheable = VideoCommon::TableBytesNeeded(desc.count, source, layout.element_end) <= view.size();
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash);
-            entry.compact.Build(decode_handles, decode_excluded);
+            // BC4-B2: the entry is valid only once the table is built; a failure inside Fill leaves it a miss.
+            auto& entry = buffer_texture_handles.Fill(group, table_key, cacheable, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
             return entry.compact;
         }};
         // S13c: a one-element descriptor reads the one record the draw uses (native-shader-gaps.md S13.28). The index is the
@@ -2438,8 +2446,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             }
             decode_excluded.assign(desc.count, 0);
             VideoCommon::DrawSides::OwnWrite(VideoCommon::DrawSides::Site::PipelineHandleCache);
-            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash);
-            entry.compact.Build(decode_handles, decode_excluded);
+            auto& entry = buffer_texture_handles.Fill(group, table_key, true, view, probe.hash,
+                                                      [&](VideoCommon::CompactTextureTable& compact) {
+                                                          compact.Build(decode_handles, decode_excluded);
+                                                      });
             return &entry.compact;
         }};
         const auto add_image{[&](const auto& desc, bool blacklist) LAMBDA_FORCEINLINE {

@@ -103,7 +103,7 @@ MUTATIONS = {
     'tc-decode-first-exclusion-only': ('field < layout.active_count; ++field', 'field < 1 && field < layout.active_count; ++field'),
     'tc-decode-limits-not-strict': ('            const auto [tic, tsc] = split(read(start + source.offset));\n            if (tic > tic_limit || tsc > tsc_limit) {', '            const auto [tic, tsc] = split(read(start + source.offset));\n            if (tic >= tic_limit || tsc > tsc_limit) {'),
     'tc-decode-limits-ignore-tsc': ('            const auto [tic, tsc] = split(read(start + source.offset));\n            if (tic > tic_limit || tsc > tsc_limit) {', '            const auto [tic, tsc] = split(read(start + source.offset));\n            if (tic > tic_limit) {'),
-    'tc-decode-excluded-not-marked': ('                handles.emplace_back(0U, 0U);\n                excluded[index] = 1;\n                on_null(index, TableElementOutcome::Excluded);', '                handles.emplace_back(0U, 0U);\n                on_null(index, TableElementOutcome::Excluded);'),
+    'tc-decode-excluded-not-marked': ('                    handles.emplace_back(0U, 0U);\n                    excluded[index] = 1;\n                    on_null(index, TableElementOutcome::Excluded);', '                    handles.emplace_back(0U, 0U);\n                    on_null(index, TableElementOutcome::Excluded);'),
     'tc-decode-outcomes-not-counted': ('                ++result.outcomes[static_cast<size_t>(TableElementOutcome::Excluded)];\n', ''),
     'tc-decode-null-not-told': ('                on_null(index, TableElementOutcome::OutsideBuffer);\n', ''),
     'tc-decode-handle-not-split': ('            handles.emplace_back(tic, tsc);\n        }\n    };', '            handles.emplace_back(tsc, tic);\n        }\n    };'),
@@ -111,6 +111,9 @@ MUTATIONS = {
     'tc-needed-of-no-elements': ('    if (count == 0) {\n        return 0;\n    }\n    const u64 last_start', '    const u64 last_start'),
     'tc-needed-ignores-the-size': ('    return (std::min)(u64{source.size}, end);', '    return end;'),
     'tc-needed-counts-one-more-element': ('const u64 last_start = u64{count - 1} * source.stride;', 'const u64 last_start = u64{count} * source.stride;'),
+    # BC4-D5: the specialised loop of a table with no exclusion.
+    'tc-decode-always-without-exclusions': ('        if (layout.active_count == 0) {\n            run(read, std::false_type{});', '        if (true) {\n            run(read, std::false_type{});'),
+    'tc-decode-no-exclusion-loop-reads-the-handle-first-word': ('            const auto [tic, tsc] = split(read(start + source.offset));\n            if (tic > tic_limit || tsc > tsc_limit) {', '            const auto [tic, tsc] = split(read(start));\n            if (tic > tic_limit || tsc > tsc_limit) {'),
     'table-stale-handles-kept': ('    handles.clear();\n    handles.reserve(count);', '    handles.reserve(count);'),
     'table-warnings-unlimited': ('        if (lines >= LIMIT) {\n            return false;\n        }', ''),
     'table-warnings-share-one-count': ('        u32& lines = logged_by_outcome[static_cast<size_t>(outcome)];', '        u32& lines = logged_by_outcome[0];'),

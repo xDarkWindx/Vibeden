@@ -19349,8 +19349,8 @@ TcResolved TcResolve(TcCache& cache, const void* desc, const Shader::BufferTextu
     }
     const auto layout = VideoCommon::PrepareTableLayout(count, source, source.size);
     const bool cacheable = VideoCommon::TableBytesNeeded(count, source, layout.element_end) <= view.size();
-    auto& entry = cache.Fill(group, key, cacheable, view, probe.hash);
-    entry.compact.Build(handles, excluded);
+    auto& entry = cache.Fill(group, key, cacheable, view, probe.hash,
+                             [&](VideoCommon::CompactTextureTable& compact) { compact.Build(handles, excluded); });
     return {&entry.compact, false};
 }
 std::vector<u8> TcTable(u32 count, u32 seed, u32 stride = 16) {
@@ -19597,4 +19597,123 @@ TEST_CASE("TC-M1 compact table: the 8-byte memos give the table every element as
             REQUIRE(second.unique_tics == std::vector<u32>{5, 0, 7});
         }
     }
+}
+
+TEST_CASE("TC-M1 cache BC4-B1: a group keeps the storage of at most one large table, whatever order small and large come in",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 small_count = 16;
+    constexpr u32 big_count = 5000; // 80,000 bytes: over the 64 KiB cap
+    const auto small_source = TcSource(small_count);
+    const auto big_source = TcSource(big_count);
+    std::vector<std::vector<u8>> smalls, bigs;
+    for (u32 i = 0; i < 6; ++i) smalls.push_back(TcTable(small_count, 10 + i));
+    for (u32 i = 0; i < 4; ++i) bigs.push_back(TcTable(big_count, 100 + i));
+    const auto large_ways = [&] { return TcCache::LargeStorageWays(cache.GroupOf(&desc)); };
+    // Large between small, in alternation, with every kind of hit and miss in between: never two ways with large storage.
+    const std::array<std::pair<bool, u32>, 24> sequence{{{false, 0}, {false, 1}, {true, 0}, {false, 2}, {true, 1}, {false, 3},
+                                                         {true, 1}, {false, 4}, {false, 0}, {true, 2}, {true, 0}, {false, 5},
+                                                         {false, 1}, {true, 3}, {false, 2}, {true, 3}, {true, 1}, {false, 3},
+                                                         {false, 4}, {false, 5}, {false, 0}, {true, 0}, {false, 1}, {false, 2}}};
+    for (const auto& [large, index] : sequence) {
+        (void)(large ? TcResolve(cache, &desc, big_source, big_count, bigs[index])
+                     : TcResolve(cache, &desc, small_source, small_count, smalls[index]));
+        REQUIRE(large_ways() <= 1);
+    }
+    // After small tables only, the storage of the large one is given back once its way is taken by a small table.
+    for (int round = 0; round < 3; ++round) {
+        for (u32 i = 0; i < 6; ++i) (void)TcResolve(cache, &desc, small_source, small_count, smalls[i]);
+    }
+    CHECK(large_ways() == 0);
+    // A large table found again after small ones went in between is a hit (its way is known), and stays alone.
+    (void)TcResolve(cache, &desc, big_source, big_count, bigs[0]);
+    (void)TcResolve(cache, &desc, small_source, small_count, smalls[0]);
+    (void)TcResolve(cache, &desc, small_source, small_count, smalls[1]);
+    CHECK(TcResolve(cache, &desc, big_source, big_count, bigs[0]).reused);
+    CHECK(large_ways() == 1);
+    // A second large table replaces the first in the same way.
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, bigs[1]).reused);
+    CHECK(large_ways() == 1);
+    CHECK_FALSE(TcResolve(cache, &desc, big_source, big_count, bigs[0]).reused);
+    // Small tables take the large way back, and a large one then comes: it evicts the least recently used way, not the small
+    // table that most recently took the old large way.
+    TcCache fresh;
+    const int other_desc = 1;
+    (void)TcResolve(fresh, &other_desc, big_source, big_count, bigs[0]); // the large way
+    for (u32 i = 0; i < 4; ++i) (void)TcResolve(fresh, &other_desc, small_source, small_count, smalls[i]); // 4th takes it
+    CHECK(TcCache::LargeStorageWays(fresh.GroupOf(&other_desc)) == 0);
+    (void)TcResolve(fresh, &other_desc, small_source, small_count, smalls[3]); // the most recent, in the old large way
+    (void)TcResolve(fresh, &other_desc, big_source, big_count, bigs[1]);
+    CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[3]).reused);
+    CHECK(TcResolve(fresh, &other_desc, small_source, small_count, smalls[2]).reused);
+}
+
+TEST_CASE("TC-M1 cache BC4-B2: a table that fails to build is never found, and a build that succeeds keeps the descriptors",
+          "[native-shader][handle-table-cache]") {
+    TcCache cache;
+    const int desc = 0;
+    constexpr u32 count = 32;
+    const auto source = TcSource(count);
+    const auto bytes = TcTable(count, 3);
+    const VideoCommon::HandleTableKey key{source, count, false, 0xfffff, 0xfff};
+    auto& group = cache.GroupOf(&desc);
+    // A first table, built, with descriptors written.
+    const auto first = cache.Find(group, key, bytes);
+    REQUIRE(first.hit == nullptr);
+    auto& built = cache.Fill(group, key, true, bytes, first.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {1, 1});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    built.compact.descriptor_cache.current = true;
+    built.compact.descriptor_cache.words.assign(count * 2, 77);
+    CHECK(cache.Find(group, key, bytes).hit == &built);
+    // The same bytes in another way (a different key), whose build fails half way: the lookup of that key finds nothing.
+    const auto other = TcTable(count, 9);
+    const VideoCommon::HandleTableKey other_key{source, count, true, 0xfffff, 0xfff};
+    const auto miss = cache.Find(group, other_key, other);
+    REQUIRE(miss.hit == nullptr);
+    CHECK_THROWS_AS(cache.Fill(group, other_key, true, other, miss.hash,
+                               [&](VideoCommon::CompactTextureTable& compact) {
+                                   compact.element_tics.assign(3, 5); // what a build leaves when it dies after some work
+                                   throw std::bad_alloc{};
+                               }),
+                    std::bad_alloc);
+    CHECK(cache.Find(group, other_key, other).hit == nullptr); // a miss, not a hit on an empty table
+    CHECK(cache.Find(group, other_key, other).hit == nullptr);
+    // The way the failure left is taken again by the next build, which then works and is found.
+    const auto again = cache.Find(group, other_key, other);
+    auto& ok = cache.Fill(group, other_key, true, other, again.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {2, 2});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    CHECK(ok.compact.element_tics.size() == count);
+    CHECK(cache.Find(group, other_key, other).hit == &ok);
+    CHECK(cache.Find(group, key, bytes).hit == &built); // the first table was not disturbed
+    // A refill of a table that had descriptors keeps them (not current) when the build succeeds: the patch path.
+    const auto changed = TcTable(count, 4);
+    const auto probe = cache.Find(group, key, changed);
+    REQUIRE(probe.hit == nullptr);
+    // Fill the three other ways so that the first table is the least recently used, then change it.
+    for (u32 i = 0; i < 3; ++i) {
+        const auto filler = TcTable(count, 20 + i);
+        const VideoCommon::HandleTableKey filler_key{source, count, false, 0xfffff, 0xfff - i};
+        const auto filler_probe = cache.Find(group, filler_key, filler);
+        (void)cache.Fill(group, filler_key, true, filler, filler_probe.hash, [&](VideoCommon::CompactTextureTable& compact) {
+            const std::vector<std::pair<u32, u32>> handles(count, {3 + i, 3});
+            const std::vector<u8> excluded(count, 0);
+            compact.Build(handles, excluded);
+        });
+    }
+    const auto last = cache.Find(group, key, changed);
+    auto& refilled = cache.Fill(group, key, true, changed, last.hash, [&](VideoCommon::CompactTextureTable& compact) {
+        const std::vector<std::pair<u32, u32>> handles(count, {9, 9});
+        const std::vector<u8> excluded(count, 0);
+        compact.Build(handles, excluded);
+    });
+    CHECK(&refilled == &built);                                  // in place
+    CHECK_FALSE(refilled.compact.descriptor_cache.current);       // built again
+    CHECK(refilled.compact.descriptor_cache.words.size() == count * 2); // and kept for PatchCompactElements
 }

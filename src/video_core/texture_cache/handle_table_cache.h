@@ -47,6 +47,7 @@ class HandleTableCache {
 
 public:
     static constexpr size_t kMaxMultiWayBytes = 64 * 1024;
+    static constexpr u8 kNoWay = 0xff;
 
     struct Entry {
         HandleTableKey key;
@@ -55,12 +56,22 @@ public:
         u64 bytes_hash{};    ///< CityHash64 of `bytes` (0 for a table that was not hashed: only the most recent way holds it)
         std::vector<u8> bytes;
         CompactTextureTable compact; ///< The handles as distinct pairs, and the descriptors written for them
+
+        /// Gives back what a large table held: the bytes and every vector of the compact table, descriptors included (they
+        /// were written for a table that is gone; a refill starts them again).
+        void ReleaseStorage() {
+            valid = false;
+            std::vector<u8>().swap(bytes);
+            compact = CompactTextureTable{};
+        }
     };
 
     struct Group {
         const void* desc{};
         std::array<Entry, kWays> ways;
         std::array<u8, kWays> order{}; ///< Way numbers, most recent first
+        /// The one way that may hold the storage of a table of more than kMaxMultiWayBytes (BC4-B1); kNoWay: none.
+        u8 large_way{kNoWay};
         Group() {
             for (size_t i = 0; i < kWays; ++i) {
                 order[i] = static_cast<u8>(i);
@@ -104,7 +115,20 @@ public:
             return {&mru, 0};
         }
         Probe probe;
-        if (view.size() <= kMaxMultiWayBytes) {
+        if (view.size() > kMaxMultiWayBytes) {
+            // A large table is not hashed, but its way is known: it may not be the most recent one.
+            if (group.large_way != kNoWay && group.large_way != group.order[0] && Matches(group.ways[group.large_way], key, view)) {
+                for (size_t rank = 1; rank < kWays; ++rank) {
+                    if (group.order[rank] == group.large_way) {
+                        Promote(group, rank);
+                        break;
+                    }
+                }
+                ++counters.other_hits;
+                probe.hit = &group.Mru();
+                return probe;
+            }
+        } else {
             probe.hash = Common::CityHash64(reinterpret_cast<const char*>(view.data()), view.size());
             ++counters.hashes;
             for (size_t rank = 1; rank < kWays; ++rank) {
@@ -121,22 +145,49 @@ public:
         return probe;
     }
 
-    /// After a miss and a decode that did not throw: claims the entry the table is built into. A table of more than
-    /// kMaxMultiWayBytes replaces the most recent way; any other replaces an unused way, or the least recently used. The entry
-    /// becomes the most recent, holds `view` and the key, and the caller builds its `compact` from the decoded handles.
-    [[nodiscard]] Entry& Fill(Group& group, const HandleTableKey& key, bool cacheable, std::span<const u8> view, u64 hash) {
-        if (view.size() <= kMaxMultiWayBytes) {
-            // The least recently used way: the ways never filled sit at the end of the order (it starts as 0, 1, 2, ...
-            // and a fill moves its way to the front), so they are taken before any table is evicted.
-            Promote(group, kWays - 1);
+    /// After a miss and a decode that did not throw: claims the entry the table is built into and calls `build(entry.compact)`
+    /// to build it. The entry is `valid` only after `build` returned (BC4-B2): an exception from it, or from the copy of the
+    /// bytes, leaves the way invalid, so the next lookup of the same key is a miss and never a table half built. A small
+    /// table replaces an unused way, or the least recently used; a table of more than kMaxMultiWayBytes goes to the group's
+    /// one large way (the least recently used the first time), so at most one way of a group ever holds that much storage
+    /// (BC4-B1): a small table that takes the large way gives its storage back first. The way becomes the most recent.
+    template <class Build>
+    [[nodiscard]] Entry& Fill(Group& group, const HandleTableKey& key, bool cacheable, std::span<const u8> view, u64 hash,
+                              Build&& build) {
+        const bool large = view.size() > kMaxMultiWayBytes;
+        size_t rank = kWays - 1; // the least recently used way: the ways never filled sit at the end of the order (it starts
+                                 // as 0, 1, 2, ... and a fill moves its way to the front), so they are taken before any
+                                 // table is evicted
+        if (large && group.large_way != kNoWay) {
+            for (rank = 0; group.order[rank] != group.large_way; ++rank) {
+            }
         }
+        Promote(group, rank);
         Entry& entry = group.Mru();
+        entry.valid = false; // until the table is built
+        if (group.large_way == group.order[0] && !large) {
+            entry.ReleaseStorage(); // the large way takes a small table: its large storage goes
+            group.large_way = kNoWay;
+        }
+        if (large) {
+            group.large_way = group.order[0];
+        }
         entry.key = key;
         entry.cacheable = cacheable;
         entry.bytes.assign(view.begin(), view.end());
-        entry.bytes_hash = view.size() <= kMaxMultiWayBytes ? hash : 0;
+        entry.bytes_hash = large ? 0 : hash;
+        build(entry.compact);
         entry.valid = true;
         return entry;
+    }
+
+    /// For the tests and the statistics: the ways of a group that keep storage of more than kMaxMultiWayBytes.
+    [[nodiscard]] static size_t LargeStorageWays(const Group& group) {
+        size_t ways = 0;
+        for (const Entry& entry : group.ways) {
+            ways += entry.bytes.capacity() > kMaxMultiWayBytes ? 1 : 0;
+        }
+        return ways;
     }
 
     [[nodiscard]] const Counters& Stats() const noexcept {
