@@ -760,6 +760,11 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
 
 template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
+    // XP-3 C2-1: E's half of a posted draw goes straight to the split body's buffer side; the VPRS check reads the
+    // texture side's engine and is made by the render thread's half of the same draw.
+    if (RenderHalves::phase == RenderHalves::Phase::EHalf && draw_sides_split && split_body) {
+        return ConfigureSplitImpl<Spec>(is_indexed);
+    }
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
             return info.stores[Shader::IR::Attribute::VprsTableIndex];
         })) {
@@ -1801,9 +1806,13 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     DrawScratch& scratch = back_scratch;
     auto& views = scratch.views;
     auto& samplers = scratch.samplers;
-    views.clear();
-    samplers.clear();
-    views.resize(num_image_elements);
+    // XP-3 C2-1 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on only): E's half runs the buffer side alone and
+    // goes straight to it; what only the texture side reads (the views, the samplers, the sampler memo) is not prepared.
+    if (run_texture) {
+        views.clear();
+        samplers.clear();
+        views.resize(num_image_elements);
+    }
     // Buffer-backed texture arrays bound as compact tables (compact_texture_table.h): per array, its
     // place in views/samplers and its resolved ids (one per distinct TIC and TSC).
     auto& compact_blocks = scratch.compact_blocks;
@@ -1835,7 +1844,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         }
         ++view_count;
     }};
-    samplers.resize(num_textures);
+    if (run_texture) {
+        samplers.resize(num_textures);
+    }
     size_t sampler_count{};
 
     // Called as body(stage) for each stage the specialization has, in stage order.
@@ -1889,7 +1900,9 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // Resolved banks reused between draws (texture_bank_reuse.h).
     const bool heap_reuse = VideoCommon::HeapReuseEnabled();
     auto& sampler_memo = scratch.sampler_memo;
-    sampler_memo.Reset();
+    if (run_texture) {
+        sampler_memo.Reset();
+    }
 
     const auto& regs{engine->regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
