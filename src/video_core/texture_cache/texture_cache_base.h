@@ -7,7 +7,6 @@
 #pragma once
 
 #include <atomic>
-#include <chrono>
 #include <deque>
 #include <limits>
 #include <mutex>
@@ -600,10 +599,6 @@ private:
     /// The superseded target sweep (7.10.37): the next image slot it visits, kept from frame to frame so that every
     /// image is visited once per pass, and the superseded images alive seen so far in this pass (statistics only).
     u32 superseded_cursor = 0;
-    /// VM-0: frames seen by the census check, when the last pass ran, and whether one ran at all.
-    u32 video_memory_census_check = 0;
-    bool video_memory_census_taken = false;
-    std::chrono::steady_clock::time_point video_memory_census_time{};
     u64 superseded_alive_pass = 0;
     u64 superseded_alive_pass_bytes = 0;
     /// The first sweep refused because the record of discarded ranges was full has logged.

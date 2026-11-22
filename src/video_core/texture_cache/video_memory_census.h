@@ -44,6 +44,37 @@ inline constexpr std::uint64_t MiddleFrames = 600;
     return idle <= RecentFrames ? Age::Recent : idle <= MiddleFrames ? Age::Middle : Age::Old;
 }
 
+/// VM-0-D3 (7.10.40): a sample is taken on request. The report asks (request number n, counted from 1); the cache's thread
+/// takes it in its next frame and publishes it under that number, with the begin number written before the cells and the
+/// end number after them. What the report finds, given the request it made in the previous report (`expected`):
+enum class SampleState : std::uint8_t {
+    Absent,     ///< No sample was ever published (the first window, or no frame since the first request).
+    New,        ///< The sample answers the request of the previous report.
+    Reused,     ///< An older sample: no frame took the request since (low FPS, or a stalled cache thread).
+    InProgress, ///< The cache's thread is writing one: the cells may mix two samples and are not read.
+};
+
+[[nodiscard]] constexpr SampleState Judge(std::uint64_t begin, std::uint64_t end, std::uint64_t expected) {
+    if (begin != end) {
+        return SampleState::InProgress;
+    }
+    if (end == 0) {
+        return SampleState::Absent;
+    }
+    return end == expected ? SampleState::New : SampleState::Reused;
+}
+
+/// A signed change between two samples of one quantity (the totals are unsigned and may shrink).
+[[nodiscard]] constexpr std::int64_t Change(std::uint64_t before, std::uint64_t after) {
+    return after >= before ? static_cast<std::int64_t>(after - before) : -static_cast<std::int64_t>(before - after);
+}
+
+/// How much of the collector's change the census change explains, in percent (the reading rule of 7.10.40: under 50 and
+/// the class hypothesis is inconclusive). Nothing to explain when the collector total did not grow: -1.
+[[nodiscard]] constexpr std::int64_t ExplainedPercent(std::int64_t census_change, std::int64_t collector_change) {
+    return collector_change > 0 ? census_change * 100 / collector_change : -1;
+}
+
 struct Census {
     std::array<std::array<std::uint64_t, AgeCount>, ClassCount> images{};
     std::array<std::array<std::uint64_t, AgeCount>, ClassCount> bytes{};
