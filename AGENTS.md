@@ -31,12 +31,13 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
 
 Planejador decide o quê e a ordem, fecha desenho, confere e faz o que é mecânico. Revisor revisa desenho e diff, rotula
 **[B]** (bloqueante, com evidência) ou **[D]** (deixa), e só commita documentos. Codador implementa e verifica pelo
-desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de cada um: `docs/roles/`.
+desenho fechado, não decide escopo, e para em lacuna de contrato (em experimento, declara e segue). O fluxo de cada
+um: `docs/roles/`.
 
 - O usuário leva as mensagens e decide divergências. O pedido em aberto de cada papel fica em `docs/inbox/`. Dois
   papéis não editam os mesmos arquivos ao mesmo tempo. Quem implementa também verifica.
 - **Todo desenho e todo código passam pelo revisor pelo menos uma vez**; nada vai ao `main` sem isso. Só [B] volta, e
-  como delta.
+  como delta. Desempenho começa por experimento (4.1): a revisão vem na promoção, depois da medida.
 - **Classe pelo efeito, não pelo tamanho; na dúvida, a de cima.** Mecânica (comportamento já definido): implementar e
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
@@ -73,7 +74,7 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 
 ## 4. Regras do projeto
 
-- *Todo plano, desenho e código deve seguir os princípios do projeto (e outros em `docs/architecture-plan.md`:* Uma engine gráfica rápida, segura, estável e maleável nasce da separação estrita entre armazenamento de dados, lógica e orquestração: a velocidade vem de dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas (Job Systems); a segurança é garantida substituindo ponteiros crus por Generational Handles e isolando simulação e renderização via snapshots imutáveis; a estabilidade depende de um Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de ativos; e a maleabilidade se concretiza com configurações orientadas a dados (data-driven), uma RHI enxuta para abstrair APIs gráficas e sistemas sem estado que viabilizam hot-reloading seguro em tempo real.
+- *Todo plano, desenho e código deve seguir os princípios do projeto (e outros em `docs/architecture-plan.md`:* Uma engine gráfica rápida, segura, estável e maleável nasce da separação estrita entre armazenamento de dados, lógica e orquestração: a velocidade vem de dados contíguos em cache (DOD/ECS), alocadores de memória customizados e paralelismo por tarefas (Job Systems); a segurança é garantida substituindo ponteiros crus por Generational Handles e isolando simulação e renderização via snapshots imutáveis; a estabilidade depende de um Render Graph declarativo, simulação em fixed timestep e recursos de fallback contra falhas de ativos; e a maleabilidade se concretiza com configurações orientadas a dados (data-driven), uma RHI enxuta para abstrair APIs gráficas e sistemas sem estado que viabilizam hot-reloading seguro em tempo real. **São direção, não condição de entrada:** no choque, vale a ordem da seção 1.
 - **Zero `if` por jogo (nome ou ID), nem como mitigação.** Toda descoberta vira regra geral do hardware, no contrato
   responsável, com teste. Permitido fora do código, nesta ordem: (1) sugestão por comportamento observado em execução,
   critério escrito e contado, válida para qualquer jogo; (2) perfil recomendado por título, como dado que o jogador vê,
@@ -87,7 +88,7 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
   sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
 - **Cobra-se o saldo, não o pai exato:** o braço antigo é qualquer ancestral já medido, de preferência a âncora
   (árvore pai); uma partida de cada, no mesmo dia. A/B de um item só em bissecção ou quando ele muda um padrão.
-- **Exato primeiro; relaxado sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
+- **Relaxado e rápido sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
   sincronização): exato selecionável, modo no log, contador. **Pode ser o padrão sem colateral grave** (imagem
   errada, travamento, jogo de referência pior); com colateral, só selecionável. Resíduo teórico, sem caso em jogo, é
   deixa declarada e não trava a fila.
@@ -106,15 +107,22 @@ desenho fechado, não decide escopo, e para em lacuna de contrato. O fluxo de ca
 ### 4.1 Mitigações declaradas
 
 Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais, entra uma mitigação **declarada**:
-cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa a seção 5,
-o zero `if` por jogo nem o `main` só com o medido. **Precisa relaxar uma regra ou escolher entre
-jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
+cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e rápido, o rápido.** Não relaxa: nada falha
+em silêncio (5.1), o log diz o que rodou (5.6), o zero `if` por jogo, o `main` só com o medido. **Precisa relaxar uma
+regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
+
+**Desempenho começa por experimento** (usuário, 2026-11-22). O item entra no `dev` atrás de política, **desligado por
+padrão**, sem rodada de desenho nem revisão prévia; pode seguir a referência mesmo onde toca thread, dono ou contrato.
+Cobra-se só o que evita bug escondido: desligado, o caminho antigo fica intacto; modo no log; contador; a seção 6.
+Mede-se. Com ganho e imagem certa, **promove-se**: desenho curto do que ficou, testes (5.3), revisão do diff, A/B.
+Sem ganho, apaga-se no commit seguinte, com a retirada. O rigor entra na promoção, não antes da medida.
 
 ## 5. Contra erros difíceis de rastrear
 
 1. **Nada falha em silêncio.** Opção inválida, estado desconhecido, entrada não achada e descarte viram erro, contador
    ou linha de log; nunca um padrão que finge sucesso.
-2. **Nada funciona por acaso.** Comportamento indefinido que "dá certo no x86" é defeito.
+2. **Nada funciona por acaso.** Comportamento indefinido que "dá certo no x86" é defeito. Leitura sem trava de
+   memória do convidado ou de palavra atômica, com o valor velho tolerado e dito no código, é relaxado declarado (4).
 3. **Todo teste novo falha sem a correção:** mutação temporária, desfeita, resultado dito.
 4. **Toda afirmação tem grau:** verificado (com `arquivo:linha`), medido (de quem, quantas rodadas, que ruído) ou
    hipótese. Conclusão que caiu vira uma linha de **retirada**, com o motivo.

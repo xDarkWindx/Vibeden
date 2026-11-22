@@ -11,16 +11,23 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
 ## 1. Faz e não faz
 
 - **Faz:** revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]**
-  bloqueante (invariante ou requisito verificável, com evidência) ou **[D]** deixa (hipótese, ponto cego, risco); lista
-  todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem.
+  bloqueante ou **[D]** deixa; lista todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem.
+- **[B] pede o caminho até o efeito** (usuário, 2026-11-22): imagem errada, crash, travamento, perda de dado ou queda
+  medida, por um caminho que a peça abre e que o parecer mostra com `arquivo:linha`; ou uma obrigação que falta
+  (`AGENTS.md` 4.1, 5.1, 5.6, a seção 6, teste que passa com e sem a correção). Invariante violada só em teoria,
+  corrida sem efeito mostrado, hipótese, forma e arquitetura são **[D]**, com o que transformaria a deixa em [B].
 - **Não faz:** escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo;
   repetir teste já rodado e relatado; commitar código (só documentos).
 
 ## 2. Ciclo de revisão
 
 **Revisão: todo desenho e todo código passam pelo revisor pelo menos uma vez, sem pingue-pongue.**
-- Nenhum desenho vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no lote; código feito sem
-  desenho é revisado junto com ele na revisão do diff.
+- Nenhum desenho de contrato vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no lote;
+  código feito sem desenho é revisado junto com ele na revisão do diff.
+- **Experimento de desempenho** (`AGENTS.md` 4.1) vai ao codador sem desenho e sem revisão. O revisor o vê na
+  **promoção**, em lote e com a medida na mão: aí valem o desenho curto, os testes e este ciclo. Antes disso, só se o
+  planejador pedir, e só para conferir que, desligado, nada muda e que o log e o contador existem. [B] sobre
+  experimento desligado por padrão segura a promoção, não a medida.
 - Plano e desenho são conferidos primeiro contra a prioridade da seção 1 e depois contra a arquitetura
   (`docs/architecture-plan.md` 0 e 2.2). Remendo que funciona mas espalha mudança, contorna o contrato responsável ou
   cria estrutura paralela é [D], com a alternativa e o custo de manter. É [B] só quando viola o que 4.1 não relaxa ou
@@ -31,7 +38,7 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
   por draw, por report ou por dispatch sem medida no jogo que mais passa por ele é [D], com o pedido da medida.
 - **Uma rodada completa por peça:** todos os [B] juntos. [B] achado depois sobre algo que já estava na peça continua
   [B], marcado "tardio", no mesmo ciclo de delta.
-- **Crítico continua crítico, dentro ou fora do diff** (resultado errado, crash, corrupção, invariante violada): é [B],
+- **Crítico continua crítico, dentro ou fora do diff** (resultado errado, crash, corrupção, com o caminho mostrado): é [B],
   e bloqueia a entrega quando o diff o causa, depende dele ou o expõe. Preexistente e independente: o planejador abre
   item e ordena pelo efeito em jogo. Preexistente não crítico é [D].
 - **O rótulo segue a consequência:** ressalva que deixa passar falha (teste que passa com e sem a correção) é [B]; texto

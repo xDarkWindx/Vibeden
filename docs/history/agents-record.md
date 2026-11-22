@@ -383,6 +383,25 @@ ferramenta da seção 7 já estavam em `measurement.md` 3. Entrou na seção 1 a
 rigor: "nao deve ser a principal medida. ele serve pro código nao sair de controle, nao produzirmos bugs que depois
 nao conseguimos encontrar, ou efeitos que só descobriremos la na frente durante o jogo".
 
+**Desempenho acima da rigidez: experimento antes do desenho (usuário, 2026-11-22).** Frases: "relaxa a nossas regras
+entao, inclusive ja tinha falado isso, mas alguma coisa deve ter ficado contraitório no agents e em outros docs";
+"o desempenho acima da rigidez"; "a rigidez era só pra evitar bugs escondidos, erros que só se descobrem semanas
+depois"; "ficam remendando coisa que nem da resultado"; "nao é pra copiar tudo, senao só fork ele todo". Caso: no
+Ocarina, a 28 FPS contra 50 a 55 das referências na mesma máquina, a SP-T consumiu cinco rodadas de desenho e
+revisão e saiu com 0,05 ms medidos (`draw-path-plan.md` 32.131); a SP 1A e a 1B pararam em SP-B1 a SP-B4 sem uma
+linha de código, porque o desenho recusou o mecanismo simples da referência (leitura direta da palavra, release de
+fence adiado) em nome de 5.2 e depois foi bloqueado pela complexidade do substituto; a camada 2 esperava revisão
+antes de existir medida. O que se contradizia e mudou: (1) 4.1 dizia "não relaxa a seção 5" inteira, contra a seção
+1; agora não relaxa 5.1, 5.6, o zero `if` por jogo e o `main` só com o medido, e 5.2 aceita leitura sem trava
+declarada; (2) "exato primeiro" (seção 4, `architecture-plan.md` princípio 6) contra "na dúvida, o rápido"; (3) os
+princípios de engine da seção 4 como obrigação, contra "vencem arquitetura rígida"; (4) "nenhum desenho vai ao
+codador sem revisão" (`roles/reviewer.md` 2, `roles/planner.md` 2) contra a decisão vigente do `plan.md` 4 de levar
+desempenho ao revisor em lote, no fim; (5) [B] por "invariante ou requisito verificável", que deixava resíduo
+teórico bloquear, contra a seção 4; (6) o codador parava em toda lacuna de thread, dono ou lifetime, inclusive em
+experimento; (7) mitigação exigia teste que falha antes da medida. Entrou "desempenho começa por experimento" (4.1):
+política desligada por padrão, sem desenho nem revisão prévia, e o rigor na promoção. O que derrubaria: um
+experimento desligado mudar o comportamento do padrão, ou promoção sem a revisão devida.
+
 ## 6. Verificação na nuvem
 
 **Mutantes só da área tocada (usuário, 2026-11-18).** O conserto de MDStat-B1 (duas funções de diagnóstico) levou uma

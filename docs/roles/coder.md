@@ -9,10 +9,15 @@ Carregado sob demanda: `AGENTS.md` manda ler este arquivo antes de agir no papel
 - **Não faz:** decidir escopo; ajustes "de passagem"; preencher lacuna de contrato (thread, dono, lifetime, erro,
   escopo): para e reporta com `arquivo:linha`.
 - Achou acesso entre threads, dono novo ou lifetime numa tarefa mecânica ou localizada: pare, ela virou contrato.
+- **Em experimento de desempenho (`AGENTS.md` 4.1) não para por lacuna** (usuário, 2026-11-22): segue o pedido ou a
+  referência, decide a lacuna do jeito mais simples que funciona e a lista na entrega (thread, dono, lifetime, o que
+  ficou sem trava e por quê); isso vira o desenho da promoção. Para só quando não dá para manter o caminho antigo
+  intacto com a política desligada, ou quando a seção 6 não passa.
 
 ## 2. Teste e entrega
 
 - **Codador:** o mínimo da seção 6, mais mutações para teste novo ou mudado, com achados corrigidos antes de entregar.
+  Em experimento, só o mínimo da seção 6: teste do mecanismo e mutação ficam para a promoção.
 - Verificação na nuvem, dependências e o que não compila lá: `tools/README.md`, "Cloud environment".
 - **Relato do codador** é o bloco de `docs/handoff-template.md` 4.2 e nada mais, salvo o que o diff não mostra: desvio
   do desenho e o motivo, lacuna decidida, o que foi tentado e não serviu, surpresa, número medido. **Não descreva o

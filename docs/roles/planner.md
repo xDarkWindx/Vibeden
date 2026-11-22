@@ -17,6 +17,12 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
 
 ## 2. Desenho, pedido e lote
 
+- **Desempenho começa por experimento** (`AGENTS.md` 4.1; usuário, 2026-11-22): o planejador não abre rodada de
+  desenho nem de revisão para item de desempenho sem medida de ganho. O pedido é curto: o que a referência faz (arquivo
+  e símbolo), a política e o padrão desligado, a grandeza que move e a faixa prevista, o que o derruba, a partida que o
+  usuário roda. Experimentos independentes vão juntos num build, uma política cada. Com ganho e imagem certa: desenho
+  curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada.
+  Diagnóstico novo só quando o experimento não responde mais barato.
 - **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a
   investigação pede código; (2) uma revisão, [B] e [D] juntos; (3) fechamento: o planejador confere as deixas no código,
   decide cada uma com motivo e grau e escreve o "desenho fechado", que **substitui** o rascunho; (4) pedido curto com o
@@ -58,7 +64,8 @@ entra uma mitigação **declarada**: cobra-se rastro, não pureza.
 
 - **Cabe quando, com evidência citada:** (1) ela faz um jogo de referência abrir, mostrar a imagem certa ou cumprir a
   meta; (2) o mecanismo exato não existe a curto prazo, ou custa acima do orçamento num jogo real, e o doc diz qual
-  seria. Pressa ou custo de implementar, sozinhos, não bastam.
+  seria. Pressa sozinha não basta; item parado em desenho ou revisão por duas rodadas sem medida conta como "não existe
+  a curto prazo".
 - **É encruzilhada quando ela piora outro jogo de forma medida.** A escolha é feita sem citar o jogo, nesta ordem:
   (1) escolha automática por propriedade observável, com o critério escrito e contado; (2) política ou chave (L4 quando
   duradouro); (3) opção do emulador, quando a escolha é do jogador.
@@ -66,8 +73,9 @@ entra uma mitigação **declarada**: cobra-se rastro, não pureza.
   exigência de L4 para escolha provisória; a forma (atalho fora do contrato responsável, com o destino dito).
 - **Comandos e sincronização também relaxam, sob política** (`AGENTS.md` 4): exato selecionável, modo no log,
   contador; padrão quando não tem colateral grave. Resíduo teórico vira deixa declarada, não [B] que trava a fila.
-- **Nenhuma relaxa:** nada se liga por nome ou ID do jogo; nada falha em silêncio; o `main`
-  só recebe o que foi medido; código novo tem teste que falha sem ele.
+- **Nenhuma relaxa:** nada se liga por nome ou ID do jogo; nada falha em silêncio; o log diz o que rodou; o `main`
+  só recebe o que foi medido; o que vira padrão ou vai ao `main` tem teste que falha sem ele (experimento desligado
+  mede antes).
 - **Obrigações de quem a abre** (subseção própria no doc da área, e uma linha em `docs/plan.md` 4): a evidência; o que
   fica relaxado e para quem; o padrão escolhido e por quê; como voltar ao exato, que continua selecionável; a linha de
   log com o valor efetivo e, onde couber, um contador de quando o relaxamento age; o que a derrubaria.
