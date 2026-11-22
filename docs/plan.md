@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina (`28 FPS` Base+`pin`+`keep` → meta `1% low >= 25 FPS` e rumo a 60 FPS) — Etapas 2–4** | **Blocos 1–4 validados em `99a68c06`** (`Base+pin+keep` `28 FPS / 35,71 ms`, `1% low 24,2`; Combo `26 FPS`, opt-in; FE `TC-M1` `99,7%`). **`CvTrace`** provou **`9,26 ms/f` em `WaitSubmittedListCopyTick`** congelando `F/E/R/VulkanWorker` (`32.115`). Próximo após Etapa 1: A/B limpo Base vs Combo vs `keep` (Etapa 2), matar `9,26 ms` de `WaitSubmittedListCopyTick` + espera `F ↔ E` (Etapa 3), cortar `ConfigureSplitImpl` (Etapa 4) | planejador / usuário (Windows) | `draw-path-plan.md` 32.115; `windows-pending.md` |
+| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | Desenho `em desenho`, com o revisor (rascunho 32.116: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta; depois o corte E/R). Saída por build: fome do E e maior estágio, em ms por quadro. Etapa 0 (6 partidas sem código) com o usuário. As Etapas 2 a 4 do `32.115` ficam suspensas até o parecer | revisor / usuário (Windows) / planejador | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor"; `windows-pending.md` |
 | 3 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 4 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 5 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -22,16 +22,18 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **Etapa 1 (prioridade #1):** isolar e fechar as `>= 1.024` divergências de `gpu_list_reads=verify` em `094916` (`draw-path-plan.md` `32.115`).
-- **Base como braço principal (`28 FPS`), Combo opt-in (`26 FPS`):** após Etapa 1, A/B limpo (Etapa 2) e ataque ao bloqueio de **`9,26 ms/f` em `WaitSubmittedListCopyTick`** (`CvTrace`, Etapa 3).
+- **SP (`draw-path-plan.md` 32.116):** parecer do revisor sobre o rascunho; fechamento do desenho de 1A e 1B em seguida.
+- **Etapa 0 do SP:** os tetos sem código, para anotar "previsto X, medido Y" antes de qualquer build.
+- **Etapa 1 do `32.115`:** isolar as `>= 1.024` divergências de `gpu_list_reads=verify` em `094916`; segue valendo para a
+  correção das listas enquanto o item 1C do SP não abre.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Nenhum pedido em aberto (`inbox/coder.md` limpa; aguarda isolamento da Etapa 1) | `inbox/coder.md` |
-| Revisor | Nenhum pedido em aberto (`inbox/reviewer.md` limpa) | `inbox/reviewer.md` |
-| Usuário (Windows) | **Etapa 1:** reproduzir transição `80–100 s` em `824fb44e` (`Pai`) vs `99a68c06` (`Main`) com `gpu_list_reads=verify`; depois Etapa 2 (`off→on→on→off` + `keep` isolado) e Bananza | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Codador | Nenhum pedido em aberto (espera o desenho fechado de SP 1A e 1B) | `inbox/coder.md` |
+| Revisor | Parecer do desenho SP (rascunho 32.116), classe contrato | `inbox/reviewer.md` |
+| Usuário (Windows) | **SP Etapa 0:** 6 partidas sem código (perfis na tabela do 32.116), mais 2 opcionais. **Etapa 1 do `32.115`:** reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.116 e 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -54,6 +56,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | `render_thread=on` (PD-2 E4–E5) é **mitigação declarada, padrão `off`** até imagem/FPS validados no Windows (exato selecionável: `lent`/`off`) | `draw-path-plan.md` 29.6–29.12, 31, 32 |
 | `acquire_answer=noted`, `native_acquire_fences=quiet` e `front_publish=back-idle` são **padrões no `dev` desde `66f9a9b`** (`draw-path-plan.md` 30.7; exatos selecionáveis: `drain`, `force`, `batch`); A/B no FE/DK e revisão de `30.6` devidos antes do `main` | `draw-path-plan.md` 30.2–30.7; `speed-round.md` V9 |
 | `uniform_stream_reuse=keep` (`BC-U2`) é **mitigação relaxada declarada, padrão `off`** (só selecionável até inventário fechado de escritores e `keep-verify` zerado em jogo) | `draw-path-plan.md` 32.92 |
+| Item de desempenho do Ocarina diz qual grandeza move (**fome do E** ou **maior estágio**, ms por quadro), a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide | `draw-path-plan.md` 32.116; `PlanoCompartilhado.md` "Vetor" |
 
 ## 5. Retirado
 
@@ -66,3 +69,4 @@ Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-
 | "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
 | "`C3-E1` corta ~985 polls/s de `AcquireEqual` via válvula e `C3-E2` (QMD inline) corta os ~1.650/s `fresh not met` no Ocarina" | `Wait` de 1 ms em `AcquireEqual` perde contador `N→N+1` e trava o boot (`Lote1-B1`); os ~1.650/s `fresh not met` vêm de **report 3D**, não de QMD (`draw-path-plan.md` 32.27) |
 | "`C3-E4` no Bloco Crítico 3 publica `Report3D` e reativa a válvula para `AcquireGequal`" | `ProcessQueryGet` já publica `Report3D` e `OnPoll` já usa a válvula em `AcquireGequal`; os `1.052 polls/s` em `103726` são `OpAcquireEqual`, proibido por `C3-E1-B1`/`Lote1-B1` (`draw-path-plan.md` 32.89) |
+| "`WaitSubmittedListCopyTick` congela F, E, R e o worker 9,26 ms por quadro" | era uma seleção de CvTrace no Combo, não uma medida por quadro; na Base essa espera é ~0,9 ms por quadro, e a fome do E é quase toda a espera forçada de fence (`PlanoCompartilhado.md`, Astra, "Opinião do planejador" 1 e "Vetor" 1) |

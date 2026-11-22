@@ -539,17 +539,27 @@ a linha `Back thread: idle`. Proposta mecânica ao planejador: o `tools/perf-rep
 4. **A Frente não lê palavra que a GPU ainda vai produzir:** a trás consome a referência, ou o canal suspende até o tick.
 5. Nada por jogo. Cada relaxamento é política com contador, modo no log e exato selecionável (`AGENTS.md` 4).
 
-#### Etapa 0 — rodada sem código (um build, `99a68c0` ou o topo; sem stats salvo dito)
+#### Etapa 0 — rodada sem código (um build, `99a68c0` ou o topo; todas no mesmo dia)
 
-| # | Partida | Decide |
-| --- | --- | --- |
-| 0.1 | Base e Combo com `gpu_written_lists=off` (só teto: a folhagem some) | teto do item 1C; abaixo de 1,5 ms por quadro na Base, 1C vai para o fim |
-| 0.2 | Base: `diag_skip=draws` e `diag_skip=draws-dispatches`, parado e **andando** | piso do trabalho do E hoje; dimensiona a camada 2 |
-| 0.3 | Base e Combo normais, andando, com stats `basic` | a fome do E e o quadro fora da sacada parada |
-| 0.4 | Opcional: Base com `EDEN_GPU_SPLIT=0` | o modelo prevê 40 a 44 ms; até 37 ms quer dizer que a divisão F/E não rende nada hoje e o teto da camada 1 é maior do que o estimado |
+Ocarina, save da sacada, 60 s parado, fechar pelo menu (`measurement.md` 1). Todas com `EDEN_BACK_THREAD_STATS=1`, para o
+CSV de quadros e a linha `Back thread` saírem nos dois braços de cada par. Base = `pin` + `keep`; Combo = Base +
+`render_thread=on` + `macro_query_reads=stale`. O texto da coluna "Perfil" é o que se cola no `Custom:` do
+`vibeden.ps1` (ou em `run -Profile "..."`).
 
-Já medido e reaproveitado: `native_acquire_fences=idle` rende 3,5 ms na Base e ~5 ms no Combo, com a imagem errada
-(`PlanoCompartilhado.md`, Auditor Extra 4): é o teto do item 1A.
+| # | Braço | Perfil | Decide |
+| --- | --- | --- | --- |
+| 1 | Base, controle | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep` | referência do dia para 3, 5, 6 e 7 |
+| 2 | Combo, controle | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,render_thread=on,macro_query_reads=stale` | referência do dia para 4 |
+| 3 | Base sem listas (a folhagem some: só teto) | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,gpu_written_lists=off` | teto do item 1C; abaixo de 1,5 ms por quadro contra a 1, 1C vai para o fim |
+| 4 | Combo sem listas | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,render_thread=on,macro_query_reads=stale,gpu_written_lists=off` | teto do item 1C no Combo |
+| 5 | Base sem gravar draws (imagem errada de propósito) | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,diag_skip=draws` | quanto do trabalho do E é gravar draw; dimensiona a camada 2 |
+| 6 | Base sem draws nem dispatches | `EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,diag_skip=draws-dispatches` | piso do E sem draw e sem compute |
+| 7 | Opcional: Base numa thread só | `EDEN_GPU_SPLIT=0;EDEN_BACK_THREAD_STATS=1;EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep` | o modelo prevê 40 a 44 ms; até 37 ms quer dizer que a divisão F/E não rende nada hoje e o teto da camada 1 é maior do que o estimado |
+| 8 | Opcional: Base andando (o perfil da 1, um trajeto fixo de ~60 s) | o da linha 1 | a fome do E e o quadro fora da sacada parada |
+
+O `diag_skip` zera as queries e o jogo corta ~1/3 dos draws (`env-switches.md`): as partidas 5 e 6 são teto, não
+previsão. Já medido e reaproveitado: `native_acquire_fences=idle` rende 3,5 ms na Base e ~5 ms no Combo, com a imagem
+errada (`PlanoCompartilhado.md`, Auditor Extra 4): é o teto do item 1A.
 
 #### Camada 1 — ninguém para o mundo (saída: fome do E até 2 ms por quadro)
 

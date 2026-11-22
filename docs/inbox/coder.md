@@ -1,3 +1,3 @@
 # Pedido em aberto ao codador
 
-Micro-delta final `BC4-B5` entregue em `draw-path-plan.md` 32.112 (`0991ef8`); aguarda revisão do diff.
+Nada em aberto. O próximo pedido sai do desenho fechado de SP 1A e 1B (`draw-path-plan.md` 32.116), depois do parecer.
