@@ -4533,6 +4533,8 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
 
 **Rodou:** leitura da faixa, política, caminho de coleta e sonda C++ de quatro fronteiras do LRU.
 **Não rodou:** baterias já relatadas, A/B andando e custo real da passada no Windows.
+- **Entregue VM-0-D5 (codador, 2026-11-22; verificado no código e no harness).** `ExplainedPercent` limita o numerador a zero:
+  censo em queda sob total em alta imprime 0% (o caso `VM-0-D5` do harness; dois mutantes novos mortos).
 
 #### 7.10.46 Decisão do parecer 7.10.45 (VM-1) e delta ao codador (planejador, 2026-11-22; sobre `ddc85593`)
 

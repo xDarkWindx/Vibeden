@@ -31,6 +31,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
+| Codador | Lote de diagnósticos: VM-1-D2 (7.10.46) e NAF-M-D1 (32.137) | `inbox/coder.md` |
 | Revisor | Desenho da camada 2 (32.136), classe contrato. Depois, o lote de diagnósticos quando chegar | `inbox/reviewer.md` |
 | Usuário (Windows) | As duas partidas (A padrão; B com `collector_reach=legacy`) esperam o lote de diagnósticos; se já rodaram, mandar assim mesmo: a comparação do censo entre A e B vale. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md` |
 

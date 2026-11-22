@@ -99,8 +99,6 @@ void BeginSession() {
     draw_thread = DrawThread{};
     report_number = 0;
     census_expected = 0;
-    (void)shared.forced_wait_slice.Take();
-    shared.forced_wait_slice.open.store(false, std::memory_order_relaxed);
     census_prev_seq = census_prev_total = census_prev_collector = 0;
     shared.video_memory_requested.store(0, std::memory_order_relaxed);
     shared.video_memory_sample.Reset();
@@ -1116,17 +1114,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
     {
-        // SP-T-M (docs/draw-path-plan.md 32.123): the slice a ticket could overlap with a forced fence wait. Per wait: the
-        // wait, the gap until the front's next read of a semaphore word (acquire with a drain, or a poll, any channel),
-        // the slice (the smaller of the two) and the work E consumed in the gap (E's ticks in the entries it finished
-        // there; the entry running when the gap ends is not in it). Per second, in ms/s: divide by the frame rate for
-        // ms per frame. The gap's mean and p95 come from power-of-two buckets in us (p95 is the upper edge of its bucket).
-        // Interference: one stamp at each forced wait and each read of a word, and one store per ring entry E finishes.
-        const ForcedWaitSlice::Totals slice = shared.forced_wait_slice.Take();
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
-        const auto mean_us = [&](u64 ticks) {
-            return slice.waits != 0 ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(slice.waits) : 0.0;
-        };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:
         // the emission (until the marker is queued: the coalesced fence and the flush of commands), the fences queued ahead
         // of the marker, what is left up to the marker's operation (the part that exists only because the marker closes a
@@ -1146,18 +1134,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    naf_mean_us(naf.total), naf_mean_us(naf.emission), naf_mean_us(naf.ahead), naf_mean_us(naf.tail),
                    ForcedWaitSlice::PercentileUs(naf.tail_buckets, 95), naf_mean_us(naf.rest), ms_per_s(naf.total),
                    ms_per_s(naf.emission), ms_per_s(naf.ahead), ms_per_s(naf.tail), ms_per_s(naf.rest));
-        STATS_LINE(Split, Medium, false,
-                   "Forced fence wait slice (SP-T-M): {:.0f} waits/s (closed by a next word read; {:.0f}/s cut by another "
-                   "forced wait first); per wait: wait {:.0f} us, gap to the next word read {:.0f} us (p95 {} us), slice "
-                   "(smaller of both) {:.0f} us, E work in the gap {:.0f} us; gap at least the wait in {:.0f}% of the waits; "
-                   "per second: wait {:.2f} ms/s, gap {:.2f} ms/s, slice {:.2f} ms/s, E work in the gaps {:.2f} ms/s",
-                   per_s(slice.waits), per_s(slice.open_replaced), mean_us(slice.wait_ticks), mean_us(slice.gap_ticks),
-                   ForcedWaitSlice::PercentileUs(slice.gap_buckets, 95), mean_us(slice.slice_ticks),
-                   mean_us(slice.e_ticks),
-                   slice.waits != 0 ? 100.0 * static_cast<double>(slice.gap_beyond_wait) / static_cast<double>(slice.waits)
-                                    : 0.0,
-                   ms_per_s(slice.wait_ticks), ms_per_s(slice.gap_ticks), ms_per_s(slice.slice_ticks),
-                   ms_per_s(slice.e_ticks));
     }
     {
         // docs/draw-path-plan.md 27 (C-3 relaxed): taken every window, printed at every level while the split runs with

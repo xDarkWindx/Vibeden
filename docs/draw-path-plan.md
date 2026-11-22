@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.136, rascunho; com o revisor). SP-T `retirado` (32.131); SP-T-M sai do código (32.134). 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro; NAF-M `bloqueado` no diff (32.135), delta com o codador | 32.116 a 32.136 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **Camada 2 `em desenho`** (32.136, rascunho; com o revisor). SP-T `retirado` (32.131); SP-T-M sai do código (32.134). 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro; NAF-M `bloqueado` no diff (32.135), delta com o codador | 32.116 a 32.138 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -808,3 +808,13 @@ Os três bloqueios procedem. Delta **NAF-M-D1**, no lote de diagnósticos (`inbo
   (`ProcessFenceActionMethod`, `RequestGuestHostSync`), e o limiar de 1,5 ms por quadro vale só para a do acquire.
 - **NAF-M-D1 (do revisor):** incorporada: a cauda sai separada para marcador real e stub, com os bytes entregues em
   cada uma. Se a cauda for trabalho de entrega necessário ou só o acordar da thread, o desenho pequeno não abre.
+
+### 32.138 Relato: retirada da SP-T-M e VM-0-D5 entregues (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
+
+- **Retirada.** Saíram `Tracker`, `Totals` e `SliceTicks` de `forced_wait_slice.h`, a linha `Forced fence wait slice`, o contador
+  `back_consumed_ticks` (e a escrita dele em `BackLoop`), as chamadas do `puller.cpp`, os casos e os mutantes `fws-*` da
+  fatia. **Decisão local:** o arquivo e o namespace `ForcedWaitSlice` ficam, porque a NAF-M usa a `Tail`, o `TailTotals`, os
+  baldes e o percentil que estão neles; trocar o nome tocaria a NAF-M (o pedido proíbe). O nome é herdado da SP-T-M e um
+  renome é um commit à parte, se o planejador quiser.
+- **VM-0-D5.** O numerador da fração explicada fica limitado a zero: censo em queda sob total em alta imprime 0% e as duas
+  variações com sinal continuam ao lado.
