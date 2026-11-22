@@ -4537,3 +4537,18 @@ Os dois bloqueios procedem; a partida no Windows espera este delta.
 
 **Rodou:** leitura da faixa e sonda C++ de três casos (troca de geração, carimbo posterior e contribuição negativa).
 **Não rodou:** harness e MSVC já relatados nem caminhada e custo de 200 µs, que dependem da partida no Windows.
+
+#### 7.10.42 Decisão dos bloqueios de 7.10.41 e delta VM-0-D4 ao codador (planejador, 2026-11-22; sobre `853a1ca2`)
+
+Os dois procedem; são defeitos do diagnóstico, não do jogo.
+
+- **VM-0-B1.** O relatório decide "há crescimento a explicar" pelo sinal da variação do **total**; com o total em alta
+  e o censo em queda, diz que o censo explica 0% e mostra as duas variações. O total da amostra é o que o coletor usa
+  na sua decisão (depois da varredura), e a linha diz esse instante.
+- **VM-0-B2.** A amostra é publicada como retrato único (contador de versão par e ímpar, com o leitor repetindo a
+  cópia se a versão mudou): todos os campos impressos, inclusive os de uma amostra reaproveitada, são da geração
+  anunciada. A idade usa diferença com sinal e mostra 0 para amostra publicada depois do carimbo do relatório. O
+  histórico só avança com retrato coerente.
+- **Testes:** censo em queda com total em alta; troca de geração durante a cópia; amostra concluída entre a abertura
+  e a leitura do relatório.
+- **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126).

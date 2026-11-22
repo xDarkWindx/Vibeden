@@ -12,8 +12,8 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | SP-T retomado a pedido do usuário: delta 32.124 (portão global nas leituras de palavra) com o revisor; a implementação espera a medida SP-T-M (fatia de 1,5 ms ou mais na Base). 1A e 1B `parado` (32.117). Etapa 0: 37,5 → 26,9 → 18,6 ms. Em paralelo, o desenho da camada 2 (teto de 10,6 ms), pelo planejador | revisor / planejador | `draw-path-plan.md` 32.116 a 32.124 |
-| 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`). VM-0 e VM-0-D1 entregues; o parecer 7.10.39 bloqueou (VM-0-B1 e B2, aceitos): delta VM-0-D3 com o codador (a linha compara o censo com o total do coletor; um censo por janela). Depois: revisão do delta e a partida andando | codador | `gpu-contract-inventory.md` 7.10.38 a 7.10.40; `inbox/coder.md` |
+| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | SP-T: SP-T-B2 fechado; SP-T-B1 de 32.125 aceito (macro e lista também leem memória viva); delta 32.126 com o revisor. A implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Etapa 0: 37,5 → 26,9 → 18,6 ms. Em paralelo, o desenho da camada 2 (teto de 10,6 ms), pelo planejador | revisor / codador / planejador | `draw-path-plan.md` 32.116 a 32.126 |
+| 3 | **Memória de vídeo andando no Ocarina (VM-0)** | 5,4 → 10,7 GB em 68 s em `99a68c0` (`165700`). VM-0, D1 e D3 entregues; o parecer 7.10.41 bloqueou o D3 (mensagem errada com o censo em queda; amostra sem retrato coerente), aceito: delta VM-0-D4 com o codador. A partida andando sai no mesmo build da SP-T-M | codador | `gpu-contract-inventory.md` 7.10.38 a 7.10.42; `inbox/coder.md` |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
 | 6 | **Lote A de estabilidade geral (A1–A6, Fritchii v6.2 / Lichii)** | Entregue (`153f33f`) e **aprovado** pelo revisor (`47e1440b`, 0 `[B]`, 4 `[D]`); já compilado em `824fb44e`, falta partida de estabilidade em outros jogos | usuário (Windows) | `architecture-plan.md` 14.6–14.7; `windows-pending.md` |
@@ -31,9 +31,9 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | SP-T-M: a medida da fatia entre a espera forçada e a próxima leitura de palavra | `inbox/coder.md`; `draw-path-plan.md` 32.123 |
-| Revisor | Delta VM-0-D3 (`b28161a4`), que libera a partida andando. Em seguida, o delta do SP-T (32.124), classe contrato | `inbox/reviewer.md` |
-| Usuário (Windows) | Nada novo por enquanto: a partida da VM-0 espera o parecer do VM-0-D3. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
+| Codador | VM-0-D4 (7.10.42) e, em seguida, SP-T-M (32.123, janela de 32.126) | `inbox/coder.md` |
+| Revisor | Delta do SP-T (32.126), classe contrato. Depois, o VM-0-D4 e a SP-T-M quando chegarem | `inbox/reviewer.md` |
+| Usuário (Windows) | Nada novo por enquanto: um build só, quando VM-0-D4 e SP-T-M estiverem entregues e revistos. Segue aberta a **Etapa 1 do `32.115`**: reproduzir a transição `80–100 s` em `824fb44e` contra `99a68c06` com `gpu_list_reads=verify` | `windows-pending.md`; `draw-path-plan.md` 32.115 |
 
 Sem pedido nem dono: `backlog.md`.
 

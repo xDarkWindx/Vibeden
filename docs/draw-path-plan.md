@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `bloqueado` por SP-T-B1 (32.125); a implementação também espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.125 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.126 (acessos vivos da Frente no portão) com o revisor; SP-T-B2 fechado (32.125); a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.126 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -890,3 +890,27 @@ confere a saída de dentro de `DispatchCalls` e `ResumePending` após cancelamen
 
 **Rodou:** leitura dos caminhos de acquire, macro, lista, agendamento, fence e parada, e conferência da hipótese
 contra o Gargalo 1. **Não rodou:** SP-T-M, harness ou A/B, que dependem da instrumentação ou da implementação.
+
+### 32.126 Delta do SP-T: os acessos vivos da Frente passam pelo portão, resposta ao parecer 32.125 (planejador, 2026-11-22; sobre `853a1ca2`)
+
+SP-T-B1 procede: macro e lista também leem memória viva do jogo. A regra de 32.124, item 2, fica assim.
+
+- **Com o prefixo aberto a Frente só usa dado já copiado ou não lê memória do jogo:** palavras de lista que vêm da
+  cópia da submissão; leitura de macro respondida pela foto (o acerto do MD); escrita e envio de entradas; acquire
+  novo atendido por nota e retorno por nota de canal suspenso (nenhum dos dois lê a palavra, por isso passam sem
+  portão).
+- **Todo acesso vivo chama `SettleDelivery` antes de tocar os bytes.** Além dos sítios de acquire de 32.124: os dois
+  ramos de `MacroReadMd::AnswerRead` que leem memória (`ReadUnsafe` e o dreno com `ReadMacroMemory`); a leitura de
+  lista sem cópia de submissão (`UnsafeRead` em `DmaPusher::Step`, inclusive a entrada retomada com
+  `command_resume_offset != 0`); e a leitura das listas escritas pela GPU (snapshot e leitura por entrada). O portão é
+  um ponto só no código, chamado por esses sítios; um sítio novo de leitura viva na Frente sem ele é erro de revisão.
+- **Poll sem leitura não é portão (SP-T-D3).** O poll do canal suspenso sem nenhum despacho desde a emissão (o
+  `ResumePending` do fim do mesmo `Scheduler::Push`) devolve "não pronto" sem ler e sem esperar. Poll depois de um
+  despacho passa pelo portão e então lê.
+- **Testes a mais:** macro com leitura viva e lista retomada sobre a faixa de um callback retido (a leitura só ocorre
+  depois da entrega); macro atendida pela foto e acquire por nota passam com o prefixo aberto; mutação que tira o
+  portão de cada sítio novo.
+- **A janela que a SP-T-M mede (SP-T-D3):** de cada retorno da espera forçada até o **primeiro portão efetivo** por
+  este delta, por sítio (acquire com leitura, poll depois de despacho, macro viva, lista viva, lista escrita pela
+  GPU), com o trabalho que o E consumiu até ali; limitada pela latência daquela entrega. O pedido ao codador passa a
+  apontar para esta seção.
