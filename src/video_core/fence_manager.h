@@ -28,6 +28,7 @@
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "core/policy_registry.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
@@ -105,6 +106,22 @@ public:
             }
             SignalFence(std::move(func));
             return;
+        }
+        // XP-1 (docs/draw-path-plan.md 32.140, native_acquire_fences=posted): with the forced wait gone, nothing delivers
+        // the downloads before the guest sees the release. A release made while downloads are committed or still to be
+        // committed lands after the fence that carries them (after its PopAsyncFlushes), as xDarkWindx/xLichx 1d471c6
+        // does for a fence-flagged report; with none pending it runs at once, as before.
+        if (posted_releases && (ShouldWait() || ShouldFlush())) {
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.posted_release_deferred, 1);
+            }
+            uncommitted_operations.emplace_back(std::move(func));
+            coalesced_pending = true;
+            ++coalesced_count;
+            return;
+        }
+        if (posted_releases && BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.posted_release_at_once, 1);
         }
         if (BackStats::Enabled()) {
             BackStats::Add(BackStats::shared.coalesced_now, 1);
@@ -420,6 +437,9 @@ private:
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};
+    /// XP-1: native_acquire_fences=posted, read once (SignalFenceCoalesced).
+    const bool posted_releases =
+        Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Posted;
     /// NAF-M (draw-path-plan.md 32.131), statistics only: when the fence thread finished its last fence (written there),
     /// and whether the fence the owner signalled last was a stub (the owner thread only).
     std::atomic<u64> last_finished_stamp{};

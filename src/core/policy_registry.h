@@ -157,7 +157,7 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
 // their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
-inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
+inline constexpr std::array<Machine::Mode, 4> kNativeAcquireFencesModes{{
     {"idle", "experimental",
      "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
      "selectable"},
@@ -165,6 +165,11 @@ inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"quiet", "experimental",
      "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
      "deliver); A/B against force owed before main"},
+    // XP-1 (docs/draw-path-plan.md 32.140; experiment, AGENTS.md 4.1): the unmet acquire posts the fence release to the
+    // back's ring and suspends, and a release lands after the fence that carries the downloads committed before it.
+    {"posted", "experimental",
+     "experiment XP-1: no forced fence wait at an unmet acquire, the fence release is posted to the back; a release "
+     "with downloads pending lands after their fence; off by default"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -598,7 +603,7 @@ enum class FrontPublish : std::uint8_t { Batch = 0, BackIdle = 1 };
 enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
-enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
+enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2, Posted = 3 };
 
 struct Snapshot {
     Machine::Resolution resolution;
@@ -713,6 +718,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
     const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
                                                : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
+                                               : resolution.selected[13].mode == 3 ? NativeAcquireFences::Posted
                                                                                    : NativeAcquireFences::Quiet;
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver

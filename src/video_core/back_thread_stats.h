@@ -375,6 +375,11 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
+    /// XP-1 (draw-path-plan.md 32.140, native_acquire_fences=posted): fence releases posted to the back in place of a
+    /// forced wait, at the acquire and on the idle turn of a suspension; and the fence manager's releases that landed at
+    /// once (no download pending) or after their fence (downloads pending).
+    std::atomic<u64> acquire_fences_posted{}, acquire_fences_posted_idle{};
+    std::atomic<u64> posted_release_at_once{}, posted_release_deferred{};
     /// NAF-M (draw-path-plan.md 32.131): the forced wait of the front split by where its time goes (FenceManager).
     ForcedWaitSlice::TailTotals forced_wait_tail;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and

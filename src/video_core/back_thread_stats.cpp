@@ -1113,6 +1113,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
+    // XP-1 (docs/draw-path-plan.md 32.140): only native_acquire_fences=posted moves these; the line says the mode.
+    STATS_LINE(Split, Medium, false,
+               "Posted fence releases (XP-1, native_acquire_fences={}): forced waits avoided {:.0f}/s at the acquire, "
+               "{:.0f}/s on an idle turn of a suspension; releases at once {:.0f}/s, after their fence (downloads "
+               "pending) {:.0f}/s",
+               Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Posted ? "posted"
+                                                                                                         : "other",
+               per_s(Take(shared.acquire_fences_posted)), per_s(Take(shared.acquire_fences_posted_idle)),
+               per_s(Take(shared.posted_release_at_once)), per_s(Take(shared.posted_release_deferred)));
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

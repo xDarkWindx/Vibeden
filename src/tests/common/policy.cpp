@@ -1173,7 +1173,8 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
                                       acquire_fences_quiet_text + pipeline_cache_default));
     }
     {
-        CHECK(P::kEntries[13].modes.size() == 3);
+        CHECK(P::kEntries[13].modes.size() == 4);
+        CHECK(P::kEntries[13].modes[3].name == "posted");
         CHECK(P::kEntries[13].modes[0].name == "idle");
         CHECK(P::kEntries[13].modes[1].name == "force");
         CHECK(P::kEntries[13].modes[2].name == "quiet");
@@ -1198,6 +1199,10 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
+    // XP-1 (draw-path-plan.md 32.140): posted is selectable and off by default.
+    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=posted"}}).native_acquire_fences ==
+          P::NativeAcquireFences::Posted);
+    CHECK(Resolve().native_acquire_fences != P::NativeAcquireFences::Posted);
     CHECK(P::kEntries[13].name == "native_acquire_fences");
     CHECK(P::kEntries[13].alias.empty());
     CHECK(P::kEntries[13].parse_alias == nullptr);

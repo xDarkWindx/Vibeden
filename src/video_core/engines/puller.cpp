@@ -245,12 +245,29 @@ NativeAcquireFences::Mode AcquireFencesMode() {
             return NativeAcquireFences::Mode::Idle;
         case Core::Policy::NativeAcquireFences::Quiet:
             return NativeAcquireFences::Mode::Quiet;
+        case Core::Policy::NativeAcquireFences::Posted:
+            return NativeAcquireFences::Mode::Posted;
         case Core::Policy::NativeAcquireFences::Force:
             break;
         }
         return NativeAcquireFences::Mode::Force;
     }();
     return mode;
+}
+
+// XP-1 (docs/draw-path-plan.md 32.140, native_acquire_fences=posted; as xDarkWindx/xFritchx c36d853,
+// ReleaseFencesForReadable without a wait): instead of the forced wait, the back is given the fence release in its ring
+// order: the fence that covers the coalesced operations is made and submitted (OnGpuThreadIdle), then what the GPU
+// finished is released. The front does not wait and does not read the word again: the channel suspends and its polls
+// read the word later. `counter` counts the posts (the forced waits avoided).
+void PostFenceRelease(DmaPusher& dma_pusher, std::atomic<u64>& counter) {
+    OnBack([rasterizer = dma_pusher.rasterizer] {
+        rasterizer->OnGpuThreadIdle();
+        rasterizer->ReleaseFences(false);
+    });
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(counter, 1);
+    }
 }
 
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
@@ -449,6 +466,11 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
             observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
             matched = native_acquire->Matches(observed);
             break;
+        case NativeAcquireFences::Action::Post:
+            // XP-1: once per suspension on an idle turn, in place of the forced wait of idle; the word is read again
+            // at a later check.
+            PostFenceRelease(dma_pusher, BackStats::shared.acquire_fences_posted_idle);
+            break;
         case NativeAcquireFences::Action::Force:
             if (BackStats::Enabled()) {
                 BackStats::Add(BackStats::shared.acquire_idle_forced, 1);
@@ -588,7 +610,11 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
                         fence_work = dma_pusher.rasterizer->PendingFenceWork();
                     }
-                    if (NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force) {
+                    const NativeAcquireFences::Action at_acquire = NativeAcquireFences::AtAcquire(fences_mode, fence_work);
+                    if (at_acquire == NativeAcquireFences::Action::Post) {
+                        // XP-1: the word stays unmet here; the acquire suspends.
+                        PostFenceRelease(dma_pusher, BackStats::shared.acquire_fences_posted);
+                    } else if (at_acquire == NativeAcquireFences::Action::Force) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
                                                      BackStats::shared.acquire_fence_ticks,
                                                      NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work
