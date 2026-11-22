@@ -25,6 +25,7 @@
 #include "video_core/mesh_stats.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/texture_cache/alias_cover.h"
+#include "video_core/texture_cache/collector_budget.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/list_diag.h"
 #include "video_core/texture_cache/resolve_stats.h"
@@ -606,6 +607,22 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    shared.image_memory_critical.load(std::memory_order_relaxed) >> 20, per_s(images_created_n),
                    per_s(images_deleted_n), per_s(deleted_by[1] + deleted_by[2] + deleted_by[3]), per_s(deleted_by[8]),
                    mib_per_s(superseded_bytes));
+
+        // VM-1 (7.10.43): how far the collector's passes reach: the passes, those cut by the cap of images looked at while
+        // deletions were left, the images looked at, and the images skipped by reason. Taken every window.
+        const u64 reach_passes = Take(shared.collector_passes);
+        const u64 reach_cut = Take(shared.collector_cut_by_cap);
+        const u64 reach_examined = Take(shared.collector_examined);
+        const std::array<u64, 3> reach_skipped{Take(shared.collector_skipped[0]), Take(shared.collector_skipped[1]),
+                                               Take(shared.collector_skipped[2])};
+        STATS_LINE(Textures, Medium, false,
+                   "Collector reach (VM-1): passes {:.0f}/s, cut by the cap of {} images looked at with deletions left "
+                   "{:.0f}/s ({:.0f}% of the passes), images looked at {:.1f} per pass; skipped: costly to load {:.0f}/s, "
+                   "must be downloaded {:.0f}/s, decoding {:.0f}/s",
+                   per_s(reach_passes), VideoCommon::CollectorBudget::MaxExamined, per_s(reach_cut),
+                   reach_passes != 0 ? 100.0 * static_cast<double>(reach_cut) / static_cast<double>(reach_passes) : 0.0,
+                   reach_passes != 0 ? static_cast<double>(reach_examined) / static_cast<double>(reach_passes) : 0.0,
+                   per_s(reach_skipped[0]), per_s(reach_skipped[1]), per_s(reach_skipped[2]));
 
         // VM-0 (docs/gpu-contract-inventory.md 7.10.38, 7.10.40): what the live images are, by class and by age since their
         // last use (images/MiB; frames: up to 50, 51 to 600, above 600), from a sample taken on request: this report asks

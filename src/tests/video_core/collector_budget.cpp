@@ -66,6 +66,35 @@ TEST_CASE("collector budget: the images looked at have their own cap, whatever i
     CHECK(MaxExamined == 256);
 }
 
+TEST_CASE("collector budget: a pass cut by the cap with deletions left says so (VM-1)", "[collector-budget]") {
+    // 500 images the pass may not take, then candidates: the cap ends the pass with every deletion still to spend.
+    Budget budget{.deletions = 10, .examined = 0};
+    while (budget.Examine()) {
+    }
+    REQUIRE(budget.examined == MaxExamined);
+    REQUIRE(budget.CutByCap());
+    // A pass that spent its deletions before the cap was not cut by it, and neither was one that ran out of images.
+    Budget spent{.deletions = 2, .examined = 0};
+    for (int image = 0; image < 2 && spent.Examine(); ++image) {
+        spent.Deleted();
+    }
+    REQUIRE_FALSE(spent.Examine());
+    REQUIRE_FALSE(spent.CutByCap());
+    Budget short_lru{.deletions = 10, .examined = 0};
+    for (int image = 0; image < 5; ++image) {
+        REQUIRE(short_lru.Examine());
+    }
+    REQUIRE_FALSE(short_lru.CutByCap());
+    // The cap reached with the last deletion spent is not a cut either.
+    Budget both{.deletions = 1, .examined = MaxExamined - 1};
+    REQUIRE(both.Examine());
+    both.Deleted();
+    REQUIRE_FALSE(both.CutByCap());
+    // One image short of the cap is not a cut: the pass could still look at one more.
+    const Budget almost{.deletions = 10, .examined = MaxExamined - 1};
+    REQUIRE_FALSE(almost.CutByCap());
+}
+
 TEST_CASE("collector budget: a deletion past the budget does not wrap", "[collector-budget]") {
     Budget budget{.deletions = 1, .examined = 0};
     budget.Deleted();

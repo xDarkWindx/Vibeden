@@ -30,6 +30,12 @@ struct Budget {
         return true;
     }
 
+    /// The pass ended because the cap on the images looked at was reached while deletions were left: images the pass
+    /// might have taken further down the LRU were not reached (VM-1, docs/gpu-contract-inventory.md 7.10.43).
+    [[nodiscard]] constexpr bool CutByCap() const {
+        return deletions != 0 && examined == MaxExamined;
+    }
+
     /// The image looked at last is deleted.
     constexpr void Deleted() {
         if (deletions != 0) {

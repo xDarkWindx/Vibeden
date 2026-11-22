@@ -658,6 +658,12 @@ struct Shared {
     /// before deleting), the time inside them, and the images it downloaded.
     std::atomic<u64> collector_gpu_waits{}, collector_gpu_wait_ticks{}, collector_downloads{};
     std::atomic<u64> image_memory_used{}, image_memory_expected{}, image_memory_critical{};
+    /// VM-1 (docs/gpu-contract-inventory.md 7.10.43; medium level of the textures group): the collector's passes, those
+    /// that ended on the cap of images looked at with deletions left, the images looked at, and those it skipped by reason
+    /// (VideoCommon::CollectorSkip: [0] costly to load below the critical memory, [1] must be downloaded below the
+    /// expected memory, [2] decoding).
+    std::atomic<u64> collector_passes{}, collector_cut_by_cap{}, collector_examined{};
+    std::array<std::atomic<u64>, 3> collector_skipped{};
     /// VM-0 (7.10.38; medium level of the textures group): the live images and their accounted bytes by class and by age
     /// since the last use, [class * 3 + age] (video_memory_census.h), as of the last census pass (a gauge); the
     /// bytes created and deleted per class in the window; the ticks the last pass took and the passes made.

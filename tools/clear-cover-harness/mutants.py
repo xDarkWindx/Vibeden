@@ -296,6 +296,9 @@ BUDGET_MUTATIONS = {
     "gcb-deleted-not-counted": ("        if (deletions != 0) {\n            --deletions;\n        }", "        (void)0;"),
     "gcb-deleted-wraps": ("        if (deletions != 0) {\n            --deletions;\n        }", "        --deletions;"),
     "gcb-cap-off-by-one": ("examined == MaxExamined) {", "examined > MaxExamined) {"),
+    "gcb-cutbycap-ignores-deletions": ("        return deletions != 0 && examined == MaxExamined;", "        return examined == MaxExamined;"),
+    "gcb-cutbycap-never": ("        return deletions != 0 && examined == MaxExamined;", "        return false;"),
+    "gcb-cutbycap-early": ("        return deletions != 0 && examined == MaxExamined;", "        return deletions != 0 && examined >= MaxExamined - 1;"),
     "gcb-cap-128": ("inline constexpr std::size_t MaxExamined = 256;", "inline constexpr std::size_t MaxExamined = 128;"),
     # The sentenced bytes.
     "gcb-slot-not-freed": ("        total -= bytes[index];\n", ""),

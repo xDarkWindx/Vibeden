@@ -162,16 +162,38 @@ void TextureCache<P>::RunGarbageCollector() {
         ticks_to_destroy = aggressive_mode ? 10ULL : high_priority_mode ? 25ULL : 50ULL;
         budget = {.deletions = aggressive_mode ? 40U : (high_priority_mode ? 20U : 10U), .examined = 0};
     };
-    const auto Cleanup = [this, &budget, &high_priority_mode, &aggressive_mode](ImageId image_id) {
+    // VM-1 (7.10.43), statistics only (medium level of the textures group): why the pass skips an image.
+    const bool reach_stats = BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium);
+    const auto NoteSkipped = [reach_stats](size_t reason) {
+        if (reach_stats) {
+            BackStats::Add(BackStats::shared.collector_skipped[reason], 1);
+        }
+    };
+    const auto NotePass = [&budget, reach_stats] {
+        if (reach_stats) {
+            BackStats::Add(BackStats::shared.collector_passes, 1);
+            BackStats::Add(BackStats::shared.collector_examined, budget.examined);
+            if (budget.CutByCap()) {
+                BackStats::Add(BackStats::shared.collector_cut_by_cap, 1);
+            }
+        }
+    };
+    const auto Cleanup = [this, &budget, &high_priority_mode, &aggressive_mode, &NoteSkipped](ImageId image_id) {
         if (!budget.Examine()) {
             return true;
         }
         auto& image = slot_images[image_id];
         if (True(image.flags & ImageFlagBits::IsDecoding)) {
+            NoteSkipped(2);
             return false;
         }
         const bool must_download = IsDownloadable(image) && False(image.flags & ImageFlagBits::BadOverlap);
-        if ((!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) || (!high_priority_mode && must_download)) {
+        if (!aggressive_mode && True(image.flags & ImageFlagBits::CostlyLoad)) {
+            NoteSkipped(0);
+            return false;
+        }
+        if (!high_priority_mode && must_download) {
+            NoteSkipped(1);
             return false;
         }
         budget.Deleted();
@@ -214,9 +236,11 @@ void TextureCache<P>::RunGarbageCollector() {
     };
     Configure(false);
     lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+    NotePass();
     if (total_used_memory >= critical_memory) {
         Configure(true);
         lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+        NotePass();
     }
 }
 
