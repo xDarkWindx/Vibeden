@@ -364,7 +364,7 @@ abertura de cada achado.
 | 7.8 | dono do `Composite` | `aberto`; o diagnóstico do passo 1 está no código e deu zero no FE e no Bananza; mudar o dono não tem desenho | 7.8, 7.8.3 |
 | 7.9 | binding de storage nativo, janelas, alcance, CQ2 e M17 | CQ2 e M17 fases 1/2 `aprovado`; 7.9-B9 fechado na árvore integrada (7.9.57), falta Windows/custo; janelas de 8 MiB mantêm a mitigação; 7.9-B6 continua crítico separado; **fase 2 de M17 no Windows: a primeira carga com o cache do driver frio para ~27 s por compute (7.9.57); com o cache quente o Ocarina carrega e chega à cena (7.9.58); a correção das leituras de slot não mapeado está `aprovado` (7.9.62; build MSVC feito, conferência no Ocarina dispensada pelo usuário neste marco); imagem certa pelo relato do usuário, fora a sombra que pisca (`native-shader-gaps.md` S16.56)** | 7.9.22, 7.9.33–7.9.34, 7.9.53–7.9.57 |
 | 7.9-B6 | escrita global em descritor classificado só lido | `bloqueado`; crítico preexistente independente do alcance escrito aprovado; com planejador para encaminhamento prioritário | 7.9.33 |
-| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro. **VM-0-D3** `bloqueado` (7.10.41) | 7.10.1 a 7.10.41 |
+| 7.10 | imagem recriada a cada mudança de tamanho, com upload da memória do jogo | **passos 1 e 2 `aprovado`** (7.10.14; 7.10.21 com 7.10-B7 fechado em 7.10.27); mitigação `contained_images=discard` no código, sem alarme no Ocarina e no FE. Medido: descarta 45 a 93 imagens/s e tira o envio dos alvos novos, mas a pressão de memória no teto de 7 GiB continua (7.10.22). Falta: par do FE com a âncora antes do `main`; passo 3c (deleção barata). O que trava o Ocarina passou a 7.11. Requisito: servir a placa de 8 GB (7.10.4). **Próximo:** envio pulado quando a cópia de um alias cobre a imagem nova (forks, 7.10.28), sem desenho ainda; o pingue-pongue do descarte existe e não custa (7.10.30); o custo andando é criar e enviar a sombra de resolução dinâmica, e o relógio de GPU dos títulos nativos comanda essa criação (7.10.31; medido em 7.10.32: `Normal` dá +24% andando); a memória cresce até o teto ao andar (7.10.32); a rodada dos diagnósticos decide P-2 (cópia que cobre), P-3 (S13d) e P-4 (7.10.33); ordem em `perf-ledger.md`, "Plano do quadro andando". **CQ1** (alarme de faixa descartada sem trava e sem conferir duas vezes): desenho `aprovado` no delta 7.10.36; 7.10-B8/B9 fechados; implementação depois do mapa do CQ4. **7.10.37** (alvo substituído): diff `aprovado`, 7.10.40 no registro. **VM-0-D4** `bloqueado` pela porcentagem de crescimento (7.10.44); retrato coerente aprovado | 7.10.1 a 7.10.44 |
 | 7.11 | ASTC: textura pequena e envio rápido | passo 1 `aprovado`; B4 fechado em 7.11.17, B1/B2/B3 fechados. Build e Ocarina com a correção rodaram em `e96dfaa` (7.10.30); custo do staging adiado, FE `Bc3`, imagem e `Bc1` continuam pendentes. D6 preservada; D7 adiada em 7.11.15 | 7.11.12 a 7.11.17; 7.10.30 |
 
 ### 7.1 Possível bug latente: escrita segurada contra download assíncrono pendente
@@ -4495,3 +4495,35 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
   passada do coletor e cauda do trecho. **Previsto:** o estoque de 51 a 600 quadros (~1,8 GB) cai para perto de zero e
   a memória estabiliza abaixo de ~7 GB. **Derruba:** o contador não mostrar passadas cortadas pelo teto; imagem
   errada ou alarme de leitura de faixa descartada; passada do coletor acima de 0,3 ms.
+
+#### 7.10.44 Parecer do delta VM-0-D4 sobre `f34bf69d` (revisor, 2026-11-22; sobre `56213a20`)
+
+**Veredito:** bloqueado por VM-0-B1 no valor impresso no caso de queda. VM-0-B2 fechado no diff.
+
+- **[B] VM-0-B1 — A direção do total está corrigida. A fração impressa ainda diverge de 7.10.42.**
+  Com o censo caindo 10 MiB e o coletor subindo 50 MiB, a sonda obteve `-20` no `optional`.
+  A linha diz que o censo explica −20% do crescimento (`video_memory_census.h:74–83`,
+  `back_thread_stats.cpp:657–665`). O desenho fechado pede 0% e as duas variações com sinal. A
+  amostra já registra o total no ponto correto, depois da varredura e antes da decisão do coletor
+  (`texture_cache.h:450–472`). **Fecha quando** a linha mostra 0% no caso de censo em queda e
+  total em alta, com −10 e +50 preservados, e mantém o ramo sem crescimento para total estável
+  ou em queda. Eu limitaria a zero apenas o numerador da fração explicada, com teste do valor
+  que chega à linha. A contribuição assinada pode ser útil com outro rótulo e decisão explícita.
+
+- **VM-0-B2 fechado.** O `SampleBox` valida a versão depois de carregar os campos e descarta a
+  cópia se ela mudar. O primeiro acquire vê a publicação par. Se o leitor observar campo
+  de uma escrita posterior, as barreiras em torno do payload fazem a versão ímpar dessa escrita
+  preceder a segunda leitura de versão, que já não pode aceitar o par anterior
+  (`video_memory_census.h:105–169`). A linha e o histórico usam só a cópia validada. A
+  idade da amostra posterior ao carimbo fica em zero (`AgeTicks`).
+
+- **[D] VM-0-D2 — A rodada sustenta a leitura pelo estoque.** No log `181128`, entre as amostras
+  aos 107,0 e 155,7 s, `BadOverlap` subiu de 486 para 3.653 MiB e o total de 4.877 para
+  8.142 MiB. Os intervalos com crescimento relevante sustentam a prioridade dada a `BadOverlap`
+  em 7.10.43. O censo não identifica por que o coletor pulou as imagens, que é a hipótese a
+  medir em VM-1. A duração registrada fica antes de `SampleBox::Publish`
+  (`texture_cache.h:434–436`), ainda sob a trava do cache. Os 82–136 µs relatados medem a
+  passada de censo até esse ponto.
+
+**Rodou:** leitura do diff e da sincronização da amostra, conferência das linhas do Windows e sonda C++
+de censo em queda com total em alta. **Não rodou:** harness, mutantes, MSVC ou nova caminhada, já relatados.

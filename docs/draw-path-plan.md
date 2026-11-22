@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro: próxima medida, NAF-M. Em paralelo: desenho da camada 2 | 32.116 a 32.131 |
+| SP | pipeline sem parada global: entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | **SP-T `retirado`** (32.131): com as guardas exigidas o E não recebe trabalho antes da entrega, e a partida `181128` mediu fatia de 0,05 ms por quadro. 1A e 1B `parado` (32.117). A espera forçada mede 5,1 ms por quadro. SP-T-M `bloqueado` como diagnóstico mantido (32.132); próxima medida, NAF-M. Em paralelo: desenho da camada 2 | 32.116 a 32.132 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -752,3 +752,37 @@ adiado. **Não rodou:** testes já relatados, partida SP-T-M ou A/B do tíquete 
   lote novo no fim da fila. Se ela for 1,5 ms por quadro ou mais, cabe um desenho pequeno: esperar só o que já estava
   comitado, com a Frente bloqueada como hoje (sem concorrência nova), e conferir a imagem. Abaixo disso, a espera
   forçada só cai com 1A.
+
+### 32.132 Parecer do diff SP-T-M `1a1982ed` (revisor, 2026-11-22; sobre `56213a20`)
+
+**Veredito:** bloqueado como diagnóstico mantido. [B] abertos: SP-T-M-B1 e SP-T-M-B2.
+
+- **[B] SP-T-M-B1 — Uma espera pode ser repartida entre dois relatórios.** A Frente fecha a amostra em
+  `Tracker::OnWordRead`, somando em atômicos separados o número de esperas, tempos e balde de p95.
+  Em paralelo, E pode chamar `Tracker::Take`, que zera cada campo isoladamente
+  (`forced_wait_slice.h:102–134`, `back_thread_stats.cpp:1108–1124`, `vk_rasterizer.cpp:1741–1743`).
+  A sonda com uma pausa após o incremento do contador deu uma janela com 1 espera e zero ticks, seguida
+  de outra com 0 esperas, 100 ticks de espera, 20 de intervalo e p95 positivo. As médias podem sair zeradas
+  mesmo com tempo acumulado. **Fecha quando** uma espera contada entra inteira em uma janela, incluindo o
+  balde, ou o relatório explicita descarte e o conta. Testar um fechamento concorrente com a troca de
+  janela. Eu publicaria cada espera fechada como um registro unido, com buffer limitado e descarte contado
+  se lotar, ou usaria a mesma exclusão no fechamento e na coleta com a sonda ligada.
+
+- **[B] SP-T-M-B2 — A próxima leitura de semáforo pode passar sem fechar a amostra.**
+  `BufferMethods::SemaphoreAcquire` chama `ProcessSemaphoreAcquire`, que lê a palavra antes do
+  laço e a relê nele sem `NoteWordRead` (`puller.cpp:694–703,760–763`). A linha promete a primeira leitura
+  de qualquer canal. Se a rota direta vier entre uma espera forçada e o próximo trigger inscrito,
+  o intervalo pode incluir o laço bloqueado inteiro. **Fecha quando** a primeira leitura direta
+  também encerra a amostra, ou a população é delimitada na especificação e na linha. Cobrir a
+  sequência espera forçada → acquire direto → leitura instrumentada.
+
+- **[D] SP-T-M-D1 — A janela observada serve à triagem.** Em cinco linhas de `181128`, entre 55 e
+  75 s, a espera ficou em 134–142 ms/s e a fatia em 1,32–1,36 ms/s. `back_consumed_ticks` soma
+  o tempo integral de entradas concluídas, que pode incluir espera dentro de `Execute`
+  (`gpu_split.cpp:698–708`). A linha não identifica o sítio que fechou o intervalo. Os números sustentam
+  investigar a espera de fence do Gargalo 1 de `critical-path-study.md` §4. A retirada do tíquete
+  em 32.131 continua sustentada pela guarda de fim de lista e pela falta de draws e dispatches antes
+  do marcador. A fatia da rodada, isoladamente, não prova o ganho nem identifica qual poll a encerrou.
+
+**Rodou:** leitura do diff, conferência de cinco janelas do log e sonda C++ de retenção entre atualizações.
+**Não rodou:** harness, mutantes, MSVC ou nova partida, já registrados no relato e na validação.
