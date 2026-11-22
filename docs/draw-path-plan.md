@@ -199,11 +199,11 @@ Parei por: fim da entrega.
 - **Contagem de alocações:** o teste conta alocações de 1 KiB ou mais (a lista nasce com 2 KiB) com `operator new` substituído no próprio binário; um primeiro valor 5 veio de o `DelayedDestructionRing` guardar as fences até `TickFrame`, não da piscina (o teste chama `TickFrame`).
 - **Não testado:** o retorno rápido de `Payload` sem construir a operação (está na ordem do código de `query_cache.h`; instanciar o `QueryCacheBase` não cabe na nuvem).
 
-### 32.106 Relato: delta final `BC3-B7` (BC-U2) e `BC4-B1`/`BC4-B2`/`BC4-D5` (TC-M1) (codador, 2026-11-22; `dbf8685..ff98093`)
+### 32.106 Relato: delta final `BC3-B7` (BC-U2) e `BC4-B1`/`BC4-B2`/`BC4-D5` (TC-M1) (codador, 2026-11-22; `d0d09c1..aee3412`)
 
 ```text
-Item: BC3-B7 + BC4-B1/B2/D5. Commits: `dbf8685..ff98093` (2 de código, na ordem do pedido: `fda3d1f` BC3-B7, `ff98093` BC4). Relato: `draw-path-plan.md` 32.106.
-Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 asserções (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12) e 20 casos de hooks / 583.384; 4 casos novos `[keep-writers]` e 2 `[guest-write-notice]`. fence.sh: 13 casos, O2, ASan, TSan, 0 races. frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan (fmt 10, como em 32.103). native-shader `ir_suite.sh` (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture]`, `[buffer-texture-view]`): 30 casos / 5.655.796 asserções.
+Item: BC3-B7 + BC4-B1/B2/D5. Commits: `d0d09c1..aee3412` (2 de código, na ordem do pedido: `59c3063` BC3-B7, `aee3412` BC4). Relato: `draw-path-plan.md` 32.106.
+Harnesses: gpu-written-lists-harness `run.sh`: 74 casos / 63.073.724 asserções (O2 e ASan/UBSan, ordem declarada e sementes 11 e 12) e 20 casos de hooks / 583.384; 4 casos novos `[keep-writers]` e 2 `[guest-write-notice]`. fence.sh: 14 casos, O2, ASan, TSan, 0 races. frame-stats-harness: 487 casos / 1.347.100 em O2, TSan e ASan (fmt 10, como em 32.103). native-shader `ir_suite.sh` (`[handle-table-cache]`, `[buffer-texture-record]`, `[buffer-texture]`, `[buffer-texture-view]`): 30 casos / 5.655.796 asserções.
 Mutações: BC3-B7: 10 `keep-*` em `hooks_mutants.py` (remover a notificação e errar endereço ou extensão, nos 4 escritores e nos 2 ramos do download), 5 `gwn-*` no helper, 2 `bc3-fence-*` na fence, todos derrubados por asserção; `keep_sites.py --self-test` derruba cada remoção e cada faixa trocada nos 3 sítios que a nuvem não compila. BC4: 61 mutantes (29 do cache, 10 do compact, 22 `tc-*` do record), todos derrubados, 11 deles novos de BC4-B1/B2/D5.
 msvc-check (base `dbf8685`): sem achado nos arquivos de produção; os 6 achados são de `fence_manager_deferred.cpp` (o `msvc-check` compila sem o `stub/` do harness).
 Não compilou na nuvem: nenhum no `msvc-check`; `texture_cache.h`, `maxwell_dma.cpp` e `vk_graphics_pipeline.cpp` só passam por sintaxe; o link é do Windows.
