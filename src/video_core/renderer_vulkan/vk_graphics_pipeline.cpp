@@ -2842,7 +2842,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         buffer_commands->Detach(continuation->commands.Target());
     } else if (phase == RenderHalves::Phase::RHalf) {
         continuation->replayed = true;
-        buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number));
+        buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number),
+                                            continuation->retained_wfi_joins, continuation->number);
     } else {
         buffer_commands->End();
     }

@@ -18,6 +18,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "video_core/buffer_commands.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
@@ -1545,6 +1546,8 @@ struct LedgerModel {
         }
     }
     void Seal() {
+        ledger.Retire();
+        REQUIRE(ledger.InFlight() < S::MaxPackets);
         (void)ledger.Seal();
         Note();
     }
@@ -1618,6 +1621,7 @@ struct LedgerModel {
         }
         return pressure;
     }
+    void Wfi() { S::Presync(ledger, [this] { ledger.Pause(); }, [this] { Seal(); }); }
     void Step() { // a draw or a clear: PrepareCounter, then a slice
         S::Prepare(ledger, [] {}, [this] { Seal(); }, [this] { ++drains; });
         ledger.Begin(0, 1, slot++);
@@ -1641,7 +1645,7 @@ struct LedgerModel {
     }
 };
 
-enum class Op : std::uint8_t { Draw, Clear, Report, Reset };
+enum class Op : std::uint8_t { Draw, Clear, Report, Reset, Wfi };
 struct Posted {
     Op op;
     std::uint64_t address;
@@ -1680,6 +1684,9 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
                     break;
                 case Op::Reset:
                     model.Reset();
+                    break;
+                case Op::Wfi:
+                    model.Wfi();
                     break;
                 }
                 REQUIRE(model.drains == 0);
@@ -1730,7 +1737,7 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
                     REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
                 }
             }
-            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(4));
+            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(5));
             // Addresses near each other: identical, A / A + 4 of 8 bytes, and distinct.
             const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
             const std::size_t width = pick(2) != 0 ? 8 : 4;
@@ -1754,6 +1761,12 @@ TEST_CASE("samples budget L4-1: every operation it accepts runs on R without a d
             }
             case Op::Reset:
                 ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Wfi:
+                ok = budget.TryReserveWfi(caught_up, model.unbudgeted, pressure);
+                if (ok) {
+                    budget.CommitWfi();
+                }
                 break;
             }
             if (ok) {
@@ -1996,6 +2009,9 @@ TEST_CASE("PD2-CARRY: with reports and resets carried, drained on E and flushed 
                     case Op::Clear:
                         model.Step();
                         break;
+                    case Op::Wfi:
+                        model.Wfi();
+                        break;
                     case Op::Report:
                     case Op::Reset:
                         FAIL("reports and resets are carried, never a packet of their own kind");
@@ -2070,7 +2086,7 @@ TEST_CASE("PD2-CARRY: with reports and resets carried, drained on E and flushed 
                     REQUIRE((!model.ledger.TailHasReport() || room.tail_has_report));
                 }
             }
-            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(4));
+            const Op op = static_cast<Op>(pick(10) < 5 ? 2 : pick(5));
             const std::uint64_t address = 0x8000 + std::uint64_t{pick(24)} * 4;
             const std::size_t width = pick(2) != 0 ? 8 : 4;
             const bool caught_up = !V::HasUnplayedWork(queue.empty(), pending.Empty());
@@ -2087,6 +2103,12 @@ TEST_CASE("PD2-CARRY: with reports and resets carried, drained on E and flushed 
                 break;
             case Op::Reset:
                 ok = budget.TryReserveReset(caught_up, model.unbudgeted, pressure);
+                break;
+            case Op::Wfi:
+                ok = budget.TryReserveWfi(caught_up, model.unbudgeted, pressure);
+                if (ok) {
+                    budget.CommitWfi();
+                }
                 break;
             }
             if (!ok) {
@@ -2595,6 +2617,8 @@ TEST_CASE("samples seals L4-1: by cause on R, only a crossing is not a defect, a
     CHECK(V::SealOnRenderIsDefect(V::SealCause::Slices));
     CHECK(V::SealOnRenderIsDefect(V::SealCause::Reset));
     CHECK(V::SealOnRenderIsDefect(V::SealCause::Other));
+    CHECK(V::SealOnRenderIsDefect(V::SealCause::Sync));
+    CHECK_FALSE(V::SealOnRenderIsDefect(V::SealCause::Sync, true));
     V::CheckCounters counters;
     V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Cross)], 40);
     V::CheckCounters::Add(counters.samples_seals_posted[static_cast<std::size_t>(V::SealCause::Reset)], 2);
@@ -2795,4 +2819,236 @@ TEST_CASE("RT-M1: classify again after discovering the pipeline kind", "[render-
         mesh.texel_buffers = true;
         CHECK(V::ClassifyTwoStage(mesh, true, true) == Reason::TexelBuffers);
     }
+}
+
+TEST_CASE("PD2-WFI: a report followed by four WFIs charges only the real seal", "[render-view][pd2-wfi]") {
+    LedgerModel model;
+    model.FillRing(4);
+    V::SamplesPostBudget budget;
+    budget.Refresh(model.Pressure(true));
+    REQUIRE(budget.TryReserveQuery(0x1000, 8));
+    const auto reserved = budget.Room();
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(budget.TryReserveWfi());
+        CHECK(budget.Room().packets == (i == 0 ? 4 : 3));
+        budget.CommitWfi();
+        CHECK(budget.Room().packets == 3);
+        CHECK(budget.Room().slices == reserved.slices);
+        CHECK(budget.Room().reports == reserved.reports);
+        CHECK(budget.Room().bank_slots == reserved.bank_slots);
+    }
+    model.Report(0x1000, 8);
+    const auto sealed = model.ledger.InFlight();
+    for (int i = 0; i < 4; ++i) {
+        model.Wfi();
+    }
+    CHECK(model.ledger.InFlight() == sealed + 1);
+    REQUIRE(budget.TryReserveReset());
+    model.Reset();
+    REQUIRE(budget.TryReserveWfi());
+    budget.CommitWfi();
+    model.Wfi();
+    CHECK(budget.Room().packets == 3);
+    CHECK(model.ledger.InFlight() == sealed + 1);
+    budget.MarkCaughtUp();
+    CHECK_FALSE(budget.TryReserveWfi());
+}
+
+TEST_CASE("PD2-WFI: prepare detaches uploads from a recycled slot even on failure", "[render-view][pd2-wfi]") {
+    namespace BC = VideoCommon::BufferCommands;
+    BC::SlotCommands slot;
+    slot.Begin(1);
+    slot.Target().FillWhole(99);
+    slot.Begin(65);
+    CHECK(slot.For(1).Empty());
+    BC::Packet pending;
+    bool open = true;
+    bool dirty = true;
+    bool fail = false;
+    const auto prepare = [&] {
+        V::PreparePostedWfi([&] {
+            dirty = false; // the memory tracker consumed the CPU write before staging
+            if (fail) {
+                throw std::runtime_error("staging refused");
+            }
+            const std::array<BC::Copy, 1> copies{{{0, 32, 8}}};
+            pending.CopyInOrder(4, 8, true, copies);
+        }, [&] {
+            open = false;
+            std::swap(pending, slot.Target());
+        });
+    };
+    SECTION("stable upload is owned by this slot") {
+        prepare();
+        CHECK_FALSE(open);
+        REQUIRE(slot.For(65).Commands().size() == 1);
+        CHECK(slot.For(65).Commands().front().kind == BC::Kind::CopyInOrder);
+        CHECK(slot.For(65).Commands().front().offset == 8);
+    }
+    SECTION("failure after consuming the dirty mark closes without replay or posting") {
+        const ResetFatalHalt reset;
+        fail = true;
+        CHECK_THROWS_AS(R::PublishHaltOnFailure(prepare), std::runtime_error);
+        CHECK_FALSE(dirty);
+        CHECK_FALSE(open);
+        CHECK(slot.For(65).Empty());
+        CHECK_THROWS_AS(R::ThrowIfFatalHalt(), std::runtime_error);
+    }
+}
+
+TEST_CASE("PD2-WFI: replay and barrier precede the cap, and TFB activity requires a legacy WFI",
+          "[render-view][pd2-wfi]") {
+    using Refusal = V::WfiRefusal;
+    unsigned other_checks = 0;
+    const auto idle = [&] { ++other_checks; return false; };
+    CHECK_FALSE(V::WfiReason(false, false, false, false, false, idle));
+    CHECK(V::WfiReason(false, false, true, false, false, idle) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(false, false, false, true, false, idle) == Refusal::TransformFeedback);
+    CHECK(V::WfiReason(true, false, false, false, false, idle) == Refusal::Accurate);
+    CHECK(V::WfiReason(false, true, false, false, false, idle) == Refusal::CpuSamples);
+    CHECK(V::WfiReason(false, false, false, false, true, idle) == Refusal::Uncertain);
+    CHECK(V::WfiReason(false, false, false, false, false, [] { return true; }) == Refusal::OtherSync);
+    CHECK(other_checks == 1); // E does not inspect another streamer while TFB may be active.
+    std::vector<int> recorded;
+    unsigned tfb_calls = 0;
+    const auto close_render_pass = [&] {
+        if (!V::PostedWfiScope::Active()) {
+            ++tfb_calls;
+        }
+    };
+    for (int wfi = 0; wfi < 2; ++wfi) {
+        V::PlayPostedWfi([&] { recorded.push_back(1); }, [&] { recorded.push_back(2); },
+                         [&] { close_render_pass(); recorded.push_back(3); },
+                         [&] { close_render_pass(); recorded.push_back(4); },
+                         [&] { recorded.push_back(5); });
+    }
+    CHECK(tfb_calls == 0);
+    CHECK_FALSE(V::PostedWfiScope::Active());
+    CHECK(recorded == std::vector<int>{1, 2, 3, 4, 5, 1, 2, 3, 4, 5});
+    close_render_pass();
+    CHECK(tfb_calls == 1);
+}
+
+TEST_CASE("PD2-WFI: distinct report pages share a window and spanning reports cover both pages",
+          "[render-view][pd2-wfi]") {
+    V::WfiSyncPages pages;
+    CHECK(pages.Empty());
+    pages.Note(0x5000, 4); // legacy QueryAtDevice
+    pages.Note(0x1ffc, 8); // posted report across two pages
+    pages.Note(0x3000, 4); // legacy Query
+    for (std::size_t i = 0; i < 2 * V::WfiSyncPages::MaxPages; ++i) {
+        pages.Note(0x1ffc, 8);
+    }
+    CHECK_FALSE(pages.Uncertain());
+    CHECK(pages.Size() == 4);
+    CHECK(pages.Coalesce() == std::vector<V::WfiSyncPages::Range>{{0x1000, 0x4000}, {0x5000, 0x6000}});
+    const std::array<V::WfiSyncTarget<int>, 2> resolved{{{0x1000, 0x4000, 2, 1024}, {0x5000, 0x6000, 3, 0}}};
+    const std::span<const V::WfiSyncTarget<int>> targets{resolved};
+    REQUIRE(V::FindWfiSyncTarget(targets, 0x1ffc, 8));
+    CHECK(V::FindWfiSyncTarget(targets, 0x1ffc, 8)->handle == 2);
+    CHECK_FALSE(V::FindWfiSyncTarget(targets, 0x3ffc, 8));
+    pages.Note(std::nullopt, 4);
+    CHECK(pages.Uncertain());
+    pages.Clear();
+    CHECK(pages.Empty());
+    CHECK_FALSE(pages.Uncertain());
+    for (std::size_t i = 0; i < V::WfiSyncPages::MaxPages; ++i) {
+        pages.Note((i + 1) * V::WfiSyncPages::PageSize, 4);
+    }
+    CHECK_FALSE(pages.Uncertain());
+    pages.Note(0x1000, 4);
+    CHECK_FALSE(pages.Uncertain());
+    CHECK(pages.Note((V::WfiSyncPages::MaxPages + 1) * V::WfiSyncPages::PageSize, 4));
+    CHECK(pages.Uncertain());
+}
+
+TEST_CASE("PD2-WFI: attempts publish only stable targets and a later join retains through its own tick",
+          "[render-view][pd2-wfi]") {
+    using Target = V::WfiSyncTarget<int>;
+    V::WfiTargetRetention<int, std::shared_ptr<int>> retained;
+    std::vector<Target> targets;
+    auto resolve = [&](int handle) {
+        targets.clear(); // BufferOperations retry replaces the attempted bindings
+        targets.push_back({0x1000, 0x2000, handle, 0});
+    };
+    resolve(1);
+    resolve(2);
+    retained.Pin(targets);
+    auto old = std::make_shared<int>(1);
+    auto buffer = std::make_shared<int>(2);
+    std::weak_ptr<int> lifetime = buffer;
+    std::vector<int> joins;
+    std::uint64_t completed = 0;
+    const auto free = [&](std::uint64_t tick) { return tick <= completed; };
+    CHECK_FALSE(retained.Retain(1, old, 1, 0, nullptr, free));
+    bool second_wfi = false;
+    SECTION("N records before N+1 deletes") {
+        retained.RecordedTargets(targets, 2);
+    }
+    SECTION("a second WFI still owns the handle after the first tick completes") {
+        second_wfi = true;
+        retained.Pin(targets);
+        retained.RecordedTargets(targets, 2);
+        completed = 2;
+        retained.Collect(free);
+    }
+    REQUIRE(retained.Retain(2, buffer, 3, 66, &joins, free));
+    if (second_wfi) {
+        retained.RecordedTargets(targets, 3);
+    }
+    CHECK_FALSE(buffer);
+    completed = 3;
+    retained.Collect(free);
+    REQUIRE_FALSE(lifetime.expired());
+    retained.RecordedJoins(joins, 66, 4);
+    retained.Collect(free);
+    CHECK_FALSE(lifetime.expired());
+    completed = 4;
+    retained.Collect(free);
+    CHECK(lifetime.expired());
+}
+
+TEST_CASE("PD2-WFI: a destination miss pins its snapshot and halts the front before subsequent replay",
+          "[render-view][pd2-wfi]") {
+    const ResetFatalHalt reset;
+    S::Ledger ledger;
+    ledger.AddReport(0, 0x1ffc, 8);
+    auto packet = ledger.Seal();
+    unsigned alarms = 0;
+    bool synced = false;
+    const std::array<V::WfiSyncTarget<int>, 1> resolved{{{0x1000, 0x2000, 2, 0}}};
+    const std::span<const V::WfiSyncTarget<int>> targets{resolved};
+    const auto sync = [&] {
+        V::RequireWfiTarget(targets, *packet, 0x1ffc, 8, [&] { ++alarms; });
+        synced = true;
+    };
+
+    R::Counters counters;
+    R::Channel<4> channel{counters};
+    channel.Start();
+    std::atomic<bool> ready{};
+    auto play = [&] {
+        ready.wait(false, std::memory_order_acquire);
+        V::PlayPostedWfi([] {}, [] {}, sync, [] {}, [] {});
+    };
+    channel.Post([](void* context) { (*static_cast<decltype(play)*>(context))(); }, &play);
+    unsigned replayed = 0;
+    const auto end = channel.Post([](void* context) { ++*static_cast<unsigned*>(context); }, &replayed);
+    ready.store(true, std::memory_order_release);
+    ready.notify_one();
+
+    const std::atomic<bool> pending{};
+    const auto front = [&] {
+        return R::WaitForPostedAndCarried(pending, [&] { return channel.WaitForAllPosted(); }, [](auto) {});
+    };
+    CHECK_THROWS_AS(front(), std::runtime_error);
+    CHECK(channel.Played() == end);
+    CHECK(alarms == 1);
+    CHECK_FALSE(synced);
+    CHECK(replayed == 0);
+    CHECK_THROWS_AS(R::ThrowIfFatalHalt(), std::runtime_error); // E before lending DrawIndirect
+    packet->cpu_done = packet->gpu_done = packet->published = true;
+    ledger.Retire();
+    CHECK(ledger.InFlight() == 1);
+    CHECK(ledger.Seal()->buffer != packet->buffer);
 }

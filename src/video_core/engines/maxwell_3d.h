@@ -3249,7 +3249,13 @@ public:
     /// PD2-SYNC-DIRTY (BC1-TRAP-5): counts every entry that can change the engine for the render thread's view
     /// (CallMethod, CallMultiMethod, ApplyQuietMacroWrite, SetConditionState, NoteDirectWrite, NoteHleMacroFields). A
     /// catch-up that saw the same epoch as the last view sync, with nothing written, has nothing to copy.
+    bool tfb_active_since_wfi{};
     u64 view_epoch{1};
+    [[nodiscard]] bool TransformFeedbackActiveSinceWfi() const noexcept {
+        return tfb_active_since_wfi;
+    }
+    void ClearTransformFeedbackSinceWfi() noexcept { tfb_active_since_wfi = false; }
+
     [[nodiscard]] u64 ViewEpoch() const noexcept {
         return view_epoch;
     }

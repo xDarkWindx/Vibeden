@@ -30,6 +30,7 @@
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
+#include "common/scope_exit.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
 #include "video_core/render_pages.h"
 #include "video_core/renderer_vulkan/vk_resource_pool.h"
@@ -155,6 +156,9 @@ struct HostSyncValues {
 
     static constexpr bool GeneratesBaseBuffer = false;
 };
+
+// An empty span still identifies a posted WFI, for which a destination miss is terminal.
+thread_local const std::span<const WfiSyncTarget>* t_wfi_sync_targets{};
 
 class SamplesStreamer : public BaseStreamer {
     using Ledger = VideoCommon::Samples::Ledger;
@@ -398,6 +402,7 @@ public:
     bool HasPendingSync() const override {
         return VideoCommon::Samples::SyncPending(ledger, !pending_sync.empty());
     }
+    [[nodiscard]] bool CpuOnly() const noexcept { return cpu_only; }
     void PresyncWrites() override {
         // A synchronization seals the tail if, and only if, it has a report (inventory 7.5.32, which replaces
         // 7.5.23's "no synchronization seals"): a tail without one is left open. HasUnsyncedQueries said so
@@ -405,7 +410,8 @@ public:
         // (WriteCounter reserved the slot); if it does, Presync throws instead of skipping the seal (7.5-B7).
         VideoCommon::Samples::Presync(ledger, [this] { PauseCounter(); }, [this] {
             Count(VideoCommon::BackStats::shared.sample_packets_sync);
-            CheckpointFor(VideoCommon::RenderView::SealCause::Other);
+            using VideoCommon::RenderView::SealCause;
+            CheckpointFor(t_wfi_sync_targets ? SealCause::Sync : SealCause::Other);
         });
         if (cpu_only && !pending_sync.empty()) {
             // Query results are requested only after EndQuery has actually been submitted.
@@ -424,6 +430,19 @@ public:
                     return True(GetQuery(report.query)->flags & (VideoCommon::QueryFlagBits::IsRewritten |
                                                                  VideoCommon::QueryFlagBits::IsInvalidated));
                 });
+            if (t_wfi_sync_targets != nullptr) {
+                namespace RV = VideoCommon::RenderView;
+                for (const auto& [report, write] : selected) {
+                    if (write) {
+                        RV::RequireWfiTarget(*t_wfi_sync_targets, *packet, report->address, report->width, [&] {
+                            if (RV::checks.wfi_sync_target_misses.fetch_add(1, std::memory_order_relaxed) < 8) {
+                                LOG_ERROR(Render_Vulkan, "[RenderThread] WFI sync target missing for {:#x}, {} bytes",
+                                          report->address, report->width);
+                            }
+                        });
+                    }
+                }
+            }
             std::vector<HostSyncValues> host_values;
             std::vector<CpuValue> cpu_values;
             for (const auto& [report, write] : selected) {
@@ -504,7 +523,7 @@ private:
             namespace RV = VideoCommon::RenderView;
             const u64 seen = RV::checks.samples_seals_posted[static_cast<std::size_t>(cause)].fetch_add(
                 1, std::memory_order_relaxed);
-            if (RV::SealOnRenderIsDefect(cause) && seen < 8) {
+            if (RV::SealOnRenderIsDefect(cause, t_wfi_sync_targets != nullptr) && seen < 8) {
                 LOG_ERROR(Render_Vulkan,
                           "[RenderThread] the samples counter sealed ({}) inside posted packet {} (render_thread=on): "
                           "the samples budget should have kept it on E",
@@ -1421,6 +1440,29 @@ std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {
     return impl->sample_streamer.UnbudgetedLedgerMutations();
 }
 
+bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {
+    return impl->sample_streamer.CpuOnly();
+}
+
+bool QueryCacheRuntime::OtherStreamersHavePendingSync() const {
+    return impl->guest_streamer.HasPendingSync() || impl->tfb_streamer.HasPendingSync() ||
+           impl->primitives_succeeded_streamer.HasPendingSync() ||
+           impl->primitives_needed_minus_succeeded_streamer.HasPendingSync();
+}
+
+void QueryCacheRuntime::NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets) {
+    auto& samples = impl->sample_streamer;
+    if (!samples.HasPendingSync()) {
+        return;
+    }
+    t_wfi_sync_targets = &targets;
+    SCOPE_EXIT { t_wfi_sync_targets = nullptr; };
+    samples.PresyncWrites();
+    Barriers(true);
+    samples.SyncWrites();
+    Barriers(false);
+}
+
 void QueryCacheRuntime::Bind3DEngine(Maxwell3D* maxwell3d) {
     impl->maxwell3d = maxwell3d;
 }
@@ -1672,6 +1714,34 @@ template <typename SyncValuesType>
 void QueryCacheRuntime::SyncValues(std::span<SyncValuesType> values, VkBuffer base_src_buffer) {
     if (values.size() == 0) {
         return;
+    }
+    if constexpr (!SyncValuesType::GeneratesBaseBuffer) {
+        if (t_wfi_sync_targets) {
+            // SamplesStreamer validated all writes before marking them host-synced.
+            std::vector<std::pair<VkBuffer, VkDeviceSize>> destinations;
+            std::vector<std::vector<VkBufferCopy>> copies;
+            const WfiSyncTarget* previous = nullptr;
+            for (const auto& value : values) {
+                const auto* target = VideoCommon::RenderView::FindWfiSyncTarget(
+                    *t_wfi_sync_targets, value.address, value.size);
+                if (target != previous) {
+                    destinations.emplace_back(target->handle, target->offset);
+                    copies.emplace_back();
+                    previous = target;
+                }
+                copies.back().push_back({
+                    .srcOffset = value.offset,
+                    .dstOffset = target->offset + value.address - target->first,
+                    .size = value.size,
+                });
+            }
+            impl->scheduler.RequestOutsideRenderPassOperationContext();
+            impl->scheduler.Record([base_src_buffer, destinations = std::move(destinations),
+                                    copies = std::move(copies)](vk::CommandBuffer cmdbuf) {
+                RecordQueryValueCopies(cmdbuf, base_src_buffer, destinations, copies);
+            });
+            return;
+        }
     }
     impl->redirect_cache.clear();
     impl->little_cache.clear();

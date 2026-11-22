@@ -23,6 +23,7 @@
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
+#include "video_core/renderer_vulkan/vk_graphics_pipeline.h"
 #include "video_core/renderer_vulkan/vk_scheduler.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
@@ -472,12 +473,32 @@ bool BufferCacheRuntime::DetachDrawCommands(BC::Packet& out) {
     return command_stager.Detach(out, executor);
 }
 
-void BufferCacheRuntime::ReplayDetached(const BC::Packet& packet) {
-    if (packet.Empty()) {
-        return;
+bool BufferCacheRuntime::RetainCommandBuffer(Buffer& buffer) {
+    if (posting) {
+        auto* const cont = RenderHalves::phase == RenderHalves::Phase::EHalf ? RenderHalves::continuation : nullptr;
+        if (wfi_retention.Retain(buffer.Handle(), buffer, scheduler.CurrentTick(), cont ? cont->number : 0,
+                                 cont ? &cont->retained_wfi_joins : nullptr,
+                                 [this](u64 tick) { return scheduler.IsFree(tick); })) {
+            return true;
+        }
     }
-    CommandExecutor executor{*this, scheduler};
-    BC::Replay(packet, executor);
+    return command_pin.Retain(buffer);
+}
+
+void BufferCacheRuntime::RecordWfiTargets(std::span<const WfiSyncTarget> targets) {
+    if (!targets.empty()) {
+        wfi_retention.RecordedTargets(targets, scheduler.CurrentTick());
+    }
+}
+
+void BufferCacheRuntime::ReplayDetached(const BC::Packet& packet, std::span<const VkBuffer> joins, u64 number) {
+    if (!packet.Empty()) {
+        CommandExecutor executor{*this, scheduler};
+        BC::Replay(packet, executor);
+    }
+    if (!joins.empty()) {
+        wfi_retention.RecordedJoins(joins, number, scheduler.CurrentTick());
+    }
 }
 
 BufferCacheRuntime::DrawCommandsScope::~DrawCommandsScope() {
@@ -879,6 +900,9 @@ u64 BufferCacheRuntime::GetMaxStorageBufferRange() const {
 }
 
 void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept {
+    if (posting) {
+        wfi_retention.Collect([this](u64 tick) { return scheduler.IsFree(tick); });
+    }
     VideoCommon::UploadFlow::ResetFreeBuffers(slot_buffers.begin(), slot_buffers.end(),
                                               [this](u64 tick) { return scheduler.IsFree(tick); });
 }

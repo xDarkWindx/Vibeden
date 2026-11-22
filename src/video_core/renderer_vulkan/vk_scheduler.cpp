@@ -20,6 +20,7 @@
 
 #include "common/logging.h"
 #include "common/scope_exit.h"
+#include "video_core/render_view.h"
 #include "common/settings.h"
 #include "common/thread.h"
 #include "core/policy_registry.h"
@@ -585,7 +586,10 @@ void Scheduler::EndRenderPass()
             return;
         }
 
-        query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+        // Posted WFIs require TFB to be inactive and have no access to its streamer on R.
+        if (!VideoCommon::RenderView::PostedWfiScope::Active()) {
+            query_cache->CounterClose(VideoCommon::QueryType::StreamingByteCount);
+        }
 
         // Log render pass end
         if (GPU::Logging::IsActive() &&

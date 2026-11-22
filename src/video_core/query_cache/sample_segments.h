@@ -87,10 +87,11 @@ struct Packet {
     std::atomic<bool> cpu_done{};
     std::atomic<bool> gpu_done{};
     std::atomic<bool> published{};
+    bool sync_missed_pin{}; ///< Producer-owned. A terminal coverage miss keeps this snapshot slot unavailable.
 
     bool IsZeroing(std::size_t step) const { return ((zero[step / 32] >> (step % 32)) & 1U) != 0; }
     bool Retirable() const {
-        return cpu_done.load(std::memory_order_acquire) &&
+        return !sync_missed_pin && cpu_done.load(std::memory_order_acquire) &&
                gpu_done.load(std::memory_order_acquire) && published.load(std::memory_order_acquire);
     }
 };

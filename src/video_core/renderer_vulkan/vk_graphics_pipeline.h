@@ -53,6 +53,7 @@ struct Continuation {
     DescriptorUpdateEntry* draw_start{};      ///< the first entry of the draw's ranges
     /// The buffer side's commands, replayed by R before its descriptors; only those of packet `number` (PD2-E4-B4).
     VideoCommon::BufferCommands::SlotCommands commands;
+    std::vector<VkBuffer> retained_wfi_joins;
     std::uint64_t number{};
     bool replayed{}; ///< R's half replayed them (an exception after the join must not replay them again)
 };

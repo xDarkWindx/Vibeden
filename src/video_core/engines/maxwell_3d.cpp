@@ -526,6 +526,9 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
         // D3 (docs/ocarina-walk-design.md 9.3): the write as applied, after the shadow RAM, once.
         VideoCommon::BackStats::NoteRegisterWrite(method, regs.reg_array[method] == argument);
     }
+    if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && argument != 0) {
+        tfb_active_since_wfi = true;
+    }
     regs.reg_array[method] = argument;
     if (written_words != nullptr) [[unlikely]] {
         written_words->Note(method);

@@ -518,6 +518,7 @@ struct RasterizerVulkan::PostedSlot {
     /// docs/draw-path-plan.md 32 (PD-2 E5): what R plays; a draw unless E posted an entry outside draws.
     VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
     u32 layer_count{}; ///< Clear
+    std::vector<WfiSyncTarget> wfi_targets;
     struct QueryArgs {
         DAddr address{};
         VideoCommon::QueryType type{};
@@ -534,6 +535,8 @@ struct RasterizerVulkan::PostedDraws {
     /// PD2-CARRY: the resets and reports E accepted that no packet carries yet (E's only), and whether any is pending, for
     /// the split's front (release on every change to or from empty). `draining_carried`: E is running them (BC1-B2).
     VideoCommon::RenderView::CarriedQueue<> pending_carried;
+    VideoCommon::RenderView::WfiSyncPages wfi_sync_pages;
+    bool tfb_active_since_wfi{}; ///< TFB activity follows the stream across channel switches.
     bool draining_carried{false};
     std::atomic<bool> has_pending_carried{false};
     VideoCommon::RenderPages::Marks marks;
@@ -1876,6 +1879,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.number = number;
     // PD2-E4-B4: the slot's previous commands go; R replays only what this packet's half detached.
     slot.cont.commands.Begin(number);
+    slot.cont.retained_wfi_joins.clear();
     slot.cont.number = number;
     slot.cont.replayed = false;
     slot.cont.descriptor_data = nullptr;
@@ -2023,6 +2027,7 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
     slot.pipeline = nullptr;
     // PD2-E4-B4: the slot's previous commands go; a packet outside draws replays none.
     slot.cont.commands.Begin(number);
+    slot.cont.retained_wfi_joins.clear();
     slot.cont.number = number;
     slot.cont.replayed = false;
     slot.configured = false;
@@ -2197,7 +2202,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     Tegra::Engines::Maxwell3D& engine = *render_view->engine;
     Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
-    if (slot.kind != RV::PacketKind::CarriedOnly) { // PD2-CARRY: a carried-only packet has no view update (its slot's is stale)
+    if (slot.kind != RV::PacketKind::CarriedOnly && slot.kind != RV::PacketKind::WaitForIdle) {
         ApplyViewUpdate(slot.update, engine);
     }
     RP::playing_packet = slot.number;
@@ -2210,6 +2215,22 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     // PD2-E4-B3: no E commands to replay here, so the packet's commands are complete as they are recorded: a wait inside
     // it (a samples drain, PrepareCounter's Finish) may publish the cap when nothing was posted after it.
     VideoCommon::RenderThread::RenderCap::Played played;
+    if (slot.kind == RV::PacketKind::WaitForIdle) {
+        VideoCommon::RenderThread::PublishHaltOnFailure([&] {
+            RV::PlayPostedWfi(
+                [&] { PlayCarried(slot); },
+                [&] { buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number),
+                                                           slot.cont.retained_wfi_joins, slot.number); },
+                [&] {
+                    query_cache_runtime.NotifyWFISamplesOnly(slot.wfi_targets);
+                    buffer_cache.runtime.RecordWfiTargets(slot.wfi_targets);
+                },
+                [&] { RecordWfiBarrier(); },
+                [&] { played.Done(); });
+        });
+        MaybeSubmitAfterPlay(slot.number);
+        return;
+    }
     played.Done();
     PlayCarried(slot); // PD2-CARRY: the resets and reports E accepted before this packet, in order
     SCOPE_EXIT {
@@ -2237,6 +2258,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     case RV::PacketKind::FragmentBarrier:
         scheduler.RequestOutsideRenderPassOperationContext();
         break;
+    case RV::PacketKind::WaitForIdle:
     case RV::PacketKind::Draw:
         break;
     }
@@ -2327,6 +2349,7 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     op.kind = RV::CarriedKind::Query;
     op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
                 static_cast<std::uint32_t>(flags), payload, subreport};
+    NoteSamplesSyncRange(device_addr, report_width);
     CarryOp(op); // PD2-CARRY: in the next packet, not a packet of its own
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
     return true;
@@ -2377,7 +2400,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
             // The texture side threw before the join: E's buffer commands still go in, at the draw's place, once.
             if (!slot.cont.replayed) {
                 slot.cont.replayed = true;
-                buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number));
+                buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number),
+                                                    slot.cont.retained_wfi_joins, slot.number);
             }
             static std::atomic<u64> failures{};
             if (const u64 count = ++failures; count <= 8 || std::has_single_bit(count)) {
@@ -2389,7 +2413,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         RenderHalves::continuation = nullptr;
         RV::active_capture = {};
     } else {
-        buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number));
+        buffer_cache.runtime.ReplayDetached(slot.cont.commands.For(slot.number),
+                                                    slot.cont.retained_wfi_joins, slot.number);
     }
     if (!drawn) {
         RV::CheckCounters::Add(RV::checks.played_failed, 1);
@@ -3158,6 +3183,14 @@ void RasterizerVulkan::ResetCounter(VideoCommon::QueryType type) {
     }
 }
 
+void RasterizerVulkan::NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width) {
+    static_assert(VideoCommon::RenderView::WfiSyncPages::PageSize == Core::DEVICE_PAGESIZE);
+    if (posted_draws->wfi_sync_pages.Note(address, width) && VideoCommon::BackStats::Enabled()) {
+        namespace RV = VideoCommon::RenderView;
+        RV::CheckCounters::Add(RV::checks.wfi_page_budget_exceeded, 1);
+    }
+}
+
 void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     if (render_thread_on) {
@@ -3169,6 +3202,15 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
         }
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
+        const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+        NoteSamplesSyncRange(device_addr,
+                             VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
+        if (device_addr) {
+            query_cache.CounterReportAt(*device_addr, type, flags, payload, subreport);
+        }
+        return;
+    }
     query_cache.CounterReport(gpu_addr, type, flags, payload, subreport);
 }
 
@@ -3178,6 +3220,10 @@ bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType t
         return true;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
+        NoteSamplesSyncRange(device_addr,
+                             VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
+    }
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
     return true;
 }
@@ -3844,8 +3890,137 @@ void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
     InvalidateRegion(addr, size, which);
 }
 
+bool RasterizerVulkan::TryPostWaitForIdle() {
+    namespace RV = VideoCommon::RenderView;
+    namespace RT = VideoCommon::RenderThread;
+    RT::ThrowIfFatalHalt();
+    const auto refuse = [](RV::WfiRefusal reason) {
+        if (VideoCommon::BackStats::Enabled()) {
+            RV::CheckCounters::Add(RV::checks.wfi_refusals[static_cast<std::size_t>(reason)], 1);
+        }
+        return false;
+    };
+    if (!CanPostPacket()) {
+        return refuse(RV::WfiRefusal::Context);
+    }
+
+    auto& posted = *posted_draws;
+    auto& pages = posted.wfi_sync_pages;
+    if (const auto reason = RV::WfiReason(
+            Settings::IsGPUFenceBehaviorAccurate(), query_cache_runtime.SamplesCpuOnly(),
+            maxwell3d->regs.transform_feedback_enabled != 0,
+            posted.tfb_active_since_wfi || maxwell3d->TransformFeedbackActiveSinceWfi(),
+            pages.Uncertain(), [this] { return query_cache_runtime.OtherStreamersHavePendingSync(); })) {
+        return refuse(*reason);
+    }
+    PostedSlot* const slot = BeginPostedPacket();
+    if (slot == nullptr) {
+        return refuse(RV::WfiRefusal::Context);
+    }
+    if (!samples_budget.TryReserveWfi(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(),
+                                      SamplesPressureSource())) {
+        return refuse(RV::WfiRefusal::Budget);
+    }
+
+    slot->kind = RV::PacketKind::WaitForIdle;
+    slot->wfi_targets.clear();
+    const auto ranges = pages.Empty() ? std::vector<RV::WfiSyncPages::Range>{} : pages.Coalesce();
+    if (render_thread->CaughtUp()) {
+        capped_ticks.Arm(scheduler.CurrentTick());
+    }
+    submit_gate.BeginPrepare();
+    auto end_prepare = SCOPE_GUARD { submit_gate.EndPrepare(); };
+    try {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const RT::CacheLockMark lock_mark;
+        RenderHalves::phase = RenderHalves::Phase::EHalf;
+        RenderHalves::continuation = &slot->cont;
+        buffer_cache.runtime.SetDeferRetireWaits(true);
+        SCOPE_EXIT {
+            buffer_cache.runtime.SetDeferRetireWaits(false);
+            RenderHalves::continuation = nullptr;
+            RenderHalves::phase = RenderHalves::Phase::Whole;
+        };
+        BufferCacheRuntime::DrawCommandsScope commands{buffer_cache.runtime};
+        RV::PreparePostedWfi(
+            [&] {
+                if (!ranges.empty()) {
+                    buffer_cache.BufferOperations([&] {
+                        slot->wfi_targets.clear();
+                        for (const auto& [first, end] : ranges) {
+                            const auto [buffer, offset] = buffer_cache.ObtainCPUBuffer(
+                                first, static_cast<u32>(end - first), VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                                VideoCommon::ObtainBufferOperation::MarkAsWritten);
+                            // E publishes GPU ownership before a later bind. A CPU upload must also
+                            // stay behind the query write in this tick.
+                            buffer->MarkUsage(offset, end - first);
+                            slot->wfi_targets.push_back({first, end, buffer->Handle(), offset});
+                        }
+                    });
+                    if (buffer_cache.any_buffer_uploaded) {
+                        buffer_cache.runtime.PostCopyBarrier();
+                        buffer_cache.any_buffer_uploaded = false;
+                    }
+                    buffer_cache.runtime.PinWfiTargets(slot->wfi_targets);
+                }
+                buffer_cache.AccumulateFlushes();
+            },
+            [&] { commands.Detach(slot->cont.commands.Target()); });
+    } catch (...) {
+        RT::PublishFatalHalt();
+        slot->cont.commands.Begin(slot->number);
+        slot->wfi_targets.clear();
+        LOG_CRITICAL(Render_Vulkan, "[RenderThread] WFI preparation failed after opening the buffer command scope");
+        throw;
+    }
+
+    for (const auto& [first, end] : ranges) {
+        posted.marks.MarkQuery(first, end - first);
+    }
+    const bool took_carried = !posted.pending_carried.Empty();
+    if (took_carried) {
+        posted.pending_carried.TakeAll(slot->carried);
+        RV::CheckCounters::Add(RV::checks.carried_in_other, slot->carried.Size());
+    } else {
+        slot->carried.Clear();
+    }
+    (void)render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+    if (took_carried) {
+        posted.has_pending_carried.store(false, std::memory_order_release);
+    }
+    submit_gate.EndPrepare();
+    end_prepare.Cancel();
+    if (VideoCommon::BackStats::Enabled()) {
+        RV::CheckCounters::Add(RV::checks.posted_wfis, 1);
+        RV::CheckCounters::Add(RV::checks.wfi_sync_pages, pages.Size());
+        RV::CheckCounters::Add(RV::checks.wfi_seals_charged, samples_budget.Room().tail_has_report ? 1 : 0);
+    }
+    samples_budget.CommitWfi();
+    pages.Clear();
+    return true;
+}
+
 void RasterizerVulkan::WaitForIdle() {
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
+    }
+    if (render_thread_on && TryPostWaitForIdle()) {
+        return;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::WaitForIdle);
+    query_cache.NotifyWFI();
+    RecordWfiBarrier();
+    fence_manager.SignalOrdering();
+    if (render_thread_on) {
+        posted_draws->wfi_sync_pages.Clear();
+        posted_draws->tfb_active_since_wfi = false;
+        if (maxwell3d) {
+            maxwell3d->ClearTransformFeedbackSinceWfi();
+        }
+    }
+}
+
+void RasterizerVulkan::RecordWfiBarrier() {
     // Everything but wait pixel operations. This intentionally includes FRAGMENT_SHADER_BIT because
     // fragment shaders can still write storage buffers.
     VkPipelineStageFlags flags =
@@ -3858,10 +4033,9 @@ void RasterizerVulkan::WaitForIdle() {
         flags |= VK_PIPELINE_STAGE_TRANSFORM_FEEDBACK_BIT_EXT;
     }
 
-    if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
+    if (device.IsExtMeshShaderSupported()) {
+        flags |= VK_PIPELINE_STAGE_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_MESH_SHADER_BIT_EXT;
     }
-    query_cache.NotifyWFI();
 
     scheduler.RequestOutsideRenderPassOperationContext();
     // S16.44 (docs/native-shader-gaps.md): the event pair waits for the stages but makes no write visible, and the event
@@ -3883,7 +4057,6 @@ void RasterizerVulkan::WaitForIdle() {
             cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
         });
     }
-    fence_manager.SignalOrdering();
 }
 
 bool RasterizerVulkan::TryPostFragmentBarrier() {
@@ -4425,6 +4598,9 @@ void RasterizerVulkan::HandleTransformFeedback() {
     static std::once_flag warn_unsupported;
 
     const auto& regs = maxwell3d->regs;
+    if (render_thread_on && regs.transform_feedback_enabled != 0) {
+        posted_draws->tfb_active_since_wfi = true;
+    }
     if (!device.IsExtTransformFeedbackSupported()) {
         if (regs.transform_feedback_enabled != 0) {
             std::call_once(warn_unsupported, [&] {
@@ -5276,6 +5452,11 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::BindChannel);
     Tegra::Engines::Maxwell3D* const previous_engine = maxwell3d;
+    if (render_thread_on && previous_engine != nullptr) {
+        posted_draws->tfb_active_since_wfi |= previous_engine->TransformFeedbackActiveSinceWfi() ||
+                                               previous_engine->regs.transform_feedback_enabled != 0;
+        previous_engine->ClearTransformFeedbackSinceWfi();
+    }
     BindToChannel(channel_id);
     if (render_view) [[unlikely]] {
         // docs/draw-path-plan.md 29 (PD-2 E3): the tracker follows the bound engine; the view is seeded at the next draw.

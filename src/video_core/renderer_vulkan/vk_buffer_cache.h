@@ -21,6 +21,7 @@
 #include "video_core/renderer_vulkan/vk_multi_range_buffer.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
+#include "video_core/render_view.h"
 #include "video_core/surface.h"
 #include "video_core/vulkan_common/vulkan_memory_allocator.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -104,6 +105,8 @@ class QuadStripIndexBuffer;
 /// records into the scheduler is written into a packet (video_core/buffer_commands.h) and replayed in order at the end of
 /// the scope or before any other scheduler entry (the scheduler's gate calls FlushPending). Outside a scope, and under
 /// direct, it records as before.
+using WfiSyncTarget = VideoCommon::RenderView::WfiSyncTarget<VkBuffer>;
+
 class BufferCacheRuntime final : public VideoCommon::BufferCommands::PendingHook {
     friend Buffer;
 
@@ -120,7 +123,9 @@ public:
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
     u64 CurrentTick();
-    bool RetainCommandBuffer(Buffer& buffer) { return command_pin.Retain(buffer); }
+    bool RetainCommandBuffer(Buffer& buffer);
+    void PinWfiTargets(std::span<const WfiSyncTarget> targets) { wfi_retention.Pin(targets); }
+    void RecordWfiTargets(std::span<const WfiSyncTarget> targets);
     VideoCommon::CmdDiag::AllocationPin<Buffer, VkBuffer> command_pin;
 
 
@@ -328,7 +333,8 @@ public:
     [[nodiscard]] bool CommandsPending() const noexcept {
         return command_stager.Pending();
     }
-    void ReplayDetached(const VideoCommon::BufferCommands::Packet& packet);
+    void ReplayDetached(const VideoCommon::BufferCommands::Packet& packet, std::span<const VkBuffer> joins,
+                        u64 number);
     /// The scheduler's gate: replay the pending packet now (a caller outside it reached the scheduler).
     void FlushPending(VideoCommon::BufferCommands::FlushReason reason) override;
 
@@ -357,6 +363,7 @@ public:
     };
 
 private:
+    VideoCommon::RenderView::WfiTargetRetention<VkBuffer, Buffer> wfi_retention;
     struct CommandExecutor;
     /// Every recording site: the call is staged inside a draw scope, recorded through CommandExecutor otherwise.
     template <class Call>

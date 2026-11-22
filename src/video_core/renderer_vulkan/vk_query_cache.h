@@ -42,6 +42,9 @@ public:
     void SyncValues(std::span<SyncValuesType> values, VkBuffer base_src_buffer = VkBuffer{});
 
     void Barriers(bool is_prebarrier);
+    [[nodiscard]] bool SamplesCpuOnly() const noexcept;
+    [[nodiscard]] bool OtherStreamersHavePendingSync() const;
+    void NotifyWFISamplesOnly(std::span<const WfiSyncTarget> targets);
 
     void EndHostConditionalRendering();
 

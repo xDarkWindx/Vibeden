@@ -134,7 +134,7 @@ MUTATIONS = {
     "acr-after-slow-ignores-answer": ("    return answered_active || ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;", "    (void)answered_active;\n    return ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;"),
     "acr-after-slow-ignores-unknown": ("    return answered_active || ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;", "    (void)override_mode; (void)render_mode;\n    return answered_active;"),
     "acr-after-slow-unknown-or-override": ("ClassifyAcrKind(override_mode, render_mode) == AcrKind::Unknown;\n}", "ClassifyAcrKind(override_mode, render_mode) != AcrKind::Conditional;\n}"),
-    "packet-end-merged": ('enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly };', 'enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering = ResetCounter, FragmentBarrier, CarriedOnly };'),
+    "packet-end-merged": ('enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };', 'enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering = ResetCounter, FragmentBarrier, CarriedOnly, WaitForIdle };'),
     "budget-invalidate-noop": ("    void Invalidate() {\n        valid = false;", "    void Invalidate() {\n        (void)valid;"),
     "line-resets-as-reports": ("\", counter resets posted \" + per_second(c.posted_resets)", "\", counter resets posted \" + per_second(c.posted_queries)"),
     "drains-posted-taken": ("s.samples_drains_posted = samples_drains_posted.load(std::memory_order_relaxed);",
@@ -219,8 +219,54 @@ MUTATIONS = {
     "b5-take-keeps": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", "s.posted_fragment_barriers = posted_fragment_barriers.load(std::memory_order_relaxed);"),
     "b5-take-dropped": ("s.posted_fragment_barriers = take(posted_fragment_barriers);", ""),
     "b5-line-as-resets": ("per_second(c.posted_fragment_barriers) + \", run on E", "per_second(c.posted_resets) + \", run on E"),
-    "b5-kind-aliased": ('EndConditionalRendering, FragmentBarrier, CarriedOnly };', 'EndConditionalRendering, FragmentBarrier = EndConditionalRendering, CarriedOnly };'),
+    "b5-kind-aliased": ('EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };', 'EndConditionalRendering, FragmentBarrier = EndConditionalRendering, CarriedOnly, WaitForIdle };'),
     # PD2-E5-M1: macro_query_reads=stale.
+    "wfi-no-detach": (
+        "    SCOPE_EXIT { detach(); };\n    prepare();",
+        "    (void)detach;\n    prepare();"),
+    "wfi-done-early": (
+        "    carry();\n    replay();\n    sync();\n    barrier();\n    done();",
+        "    done();\n    carry();\n    replay();\n    sync();\n    barrier();"),
+    "wfi-budget-recharges-the-same-tail": (
+        "            --room.packets;\n            room.tail_has_report = false;",
+        "            --room.packets;"),
+    "wfi-budget-ignores-refresh": (
+        "bool TryReserveWfi() const noexcept {\n        return valid && !needs_refresh && room.packets > Margin;",
+        "bool TryReserveWfi() const noexcept {\n        return valid && room.packets > Margin;"),
+    "wfi-pages-ignore-crossing": (
+        "const auto last = (*address + width - 1) & ~(PageSize - 1);",
+        "const auto last = first;"),
+    "wfi-page-limit-before-deduplication": (
+        """            if (pages.contains(page)) {
+                continue;
+            }
+            if (pages.size() == MaxPages) {""",
+        """            if (pages.size() == MaxPages) {"""),
+    "wfi-miss-ignores-range-end": (
+        "return address < target.end && size <= target.end - address ? &target : nullptr;",
+        "return (void(size), address < target.end) ? &target : nullptr;"),
+    "wfi-miss-releases-snapshot": ("        packet.sync_missed_pin = true;", "        (void)packet;"),
+    "wfi-miss-does-not-halt": (
+        "        RenderThread::PublishFatalHalt();\n        miss();\n        RenderThread::ThrowIfFatalHalt();",
+        "        miss();"),
+    "wfi-retention-loses-the-second-reference": (
+        "            ++entries[target.handle].active_wfi_refs;",
+        "            entries[target.handle].active_wfi_refs = 1;"),
+    "wfi-retention-ignores-incomplete-tick": (
+        "entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick))",
+        "entry.pending_delete_packet == 0 && (void(is_free), true))"),
+    "wfi-retention-ignores-join-tick": (
+        "entry.pending_delete_packet = 0;\n                entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);",
+        "entry.pending_delete_packet = 0;\n                (void)tick;"),
+    "wfi-retention-ignores-pending-join": (
+        "return entry.active_wfi_refs == 0 && entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick);",
+        "return entry.active_wfi_refs == 0 && is_free(entry.max_gpu_tick);"),
+    "wfi-ignores-tfb-history": (
+        "if (tfb_enabled || tfb_active_since_wfi) {",
+        "if (tfb_enabled || (void(tfb_active_since_wfi), false)) {"),
+    "wfi-r-touches-tfb": ("    const PostedWfiScope wfi;\n    carry();", "    carry();"),
+    "wfi-sync-seal-allowed-outside-wfi": (
+        "!(posted_wfi && cause == SealCause::Sync)", "!(void(posted_wfi), cause == SealCause::Sync)"),
     "mq-ignores-policy": ("const bool stale = in.render_thread_on && in.stale_policy && in.in_macro_read", "const bool stale = in.render_thread_on && in.in_macro_read"),
     "mq-ignores-render-thread": ("const bool stale = in.render_thread_on && in.stale_policy", "const bool stale = in.stale_policy"),
     "mq-ignores-scope": ("in.stale_policy && in.in_macro_read && in.on_lender", "in.stale_policy && in.on_lender"),

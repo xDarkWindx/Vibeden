@@ -11,13 +11,19 @@
 #include <cstring>
 #include <deque>
 #include <limits>
+#include <iterator>
+#include <mutex>
+#include <optional>
 #include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "common/scope_exit.h"
 #include "video_core/map_generation.h"
 #include "video_core/mesh_draw.h"
 #include "video_core/query_cache/sample_segments.h"
@@ -958,7 +964,7 @@ enum class CatchUpSite : std::uint8_t {
 
 /// E5 (step 4b): what a posted packet plays on R. Every kind shares the ring, the numbering and the view update of draws;
 /// R plays them in the order E posted them.
-enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly };
+enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndConditionalRendering, FragmentBarrier, CarriedOnly, WaitForIdle };
 
 /// PD2-CARRY (docs/draw-path-plan.md 32.65 2.4, 32.67): a samples-counter reset or report E accepted for R that rides in the
 /// next packet E posts, instead of a packet of its own. R plays them first, in the order E accepted them. The values are the
@@ -1095,6 +1101,235 @@ void CatchUpSteps(bool r_was_caught_up, bool carried_pending, Wait&& wait, Drain
 /// when fences are not delayed: a delayed one signals a real fence, whose commit takes the buffer cache's mutex.
 [[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed) {
     return samples_counter && !(is_fence && fences_delayed);
+}
+
+/// Reports are tracked by device page across posted and legacy admissions until a WFI takes the window.
+class WfiSyncPages {
+public:
+    static constexpr std::uint64_t PageSize = 4096;
+    static constexpr std::size_t MaxPages = 256;
+    using Range = std::pair<std::uint64_t, std::uint64_t>;
+
+    /// True when this call exceeded the number of distinct pages the window can hold.
+    bool Note(std::optional<std::uint64_t> address, std::size_t width) {
+        if (uncertain) {
+            return false;
+        }
+        if (!address || *address == 0 || width == 0 || width > 8 ||
+            *address > UINT64_MAX - width - PageSize) {
+            uncertain = true;
+            return false;
+        }
+        const auto first = *address & ~(PageSize - 1);
+        const auto last = (*address + width - 1) & ~(PageSize - 1);
+        for (auto page = first; page <= last; page += PageSize) {
+            if (pages.contains(page)) {
+                continue;
+            }
+            if (pages.size() == MaxPages) {
+                uncertain = true;
+                return true;
+            }
+            pages.insert(page);
+        }
+        return false;
+    }
+    [[nodiscard]] bool Uncertain() const noexcept { return uncertain; }
+    [[nodiscard]] bool Empty() const noexcept { return pages.empty(); }
+    [[nodiscard]] std::size_t Size() const noexcept { return pages.size(); }
+    [[nodiscard]] std::vector<Range> Coalesce() const {
+        std::vector<std::uint64_t> sorted(pages.begin(), pages.end());
+        std::ranges::sort(sorted);
+        std::vector<Range> ranges;
+        for (const auto page : sorted) {
+            if (!ranges.empty() && ranges.back().second == page) {
+                ranges.back().second += PageSize;
+            } else {
+                ranges.emplace_back(page, page + PageSize);
+            }
+        }
+        return ranges;
+    }
+    void Clear() {
+        pages.clear();
+        uncertain = false;
+    }
+
+private:
+    std::unordered_set<std::uint64_t> pages;
+    bool uncertain{};
+};
+
+template <class Handle>
+struct WfiSyncTarget {
+    std::uint64_t first{}, end{};
+    Handle handle{};
+    std::uint64_t offset{};
+};
+
+template <class Handle>
+[[nodiscard]] const WfiSyncTarget<Handle>* FindWfiSyncTarget(
+    std::span<const WfiSyncTarget<Handle>> targets, std::uint64_t address, std::uint64_t size) {
+    const auto it = std::ranges::upper_bound(targets, address, {}, &WfiSyncTarget<Handle>::first);
+    if (it == targets.begin()) {
+        return nullptr;
+    }
+    const auto& target = *std::prev(it);
+    return address < target.end && size <= target.end - address ? &target : nullptr;
+}
+
+/// E pins prepared destinations and transfers removed buffers. R stamps actual uses after recording.
+template <class Handle, class Buffer>
+class WfiTargetRetention {
+public:
+    void Pin(std::span<const WfiSyncTarget<Handle>> targets) {
+        std::scoped_lock lock{retention_mutex};
+        for (const auto& target : targets) {
+            ++entries[target.handle].active_wfi_refs;
+        }
+        has_entries.store(!entries.empty(), std::memory_order_release);
+    }
+
+    template <class IsFree>
+    bool Retain(Handle handle, Buffer& buffer, std::uint64_t tick, std::uint64_t packet,
+                std::vector<Handle>* joins, IsFree&& is_free) {
+        if (!has_entries.load(std::memory_order_acquire)) {
+            return false;
+        }
+        std::scoped_lock lock{retention_mutex};
+        const auto it = entries.find(handle);
+        if (it == entries.end()) {
+            return false;
+        }
+        auto& entry = it->second;
+        if (entry.active_wfi_refs == 0 && entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick)) {
+            entries.erase(it);
+            has_entries.store(!entries.empty(), std::memory_order_release);
+            return false;
+        }
+        if (joins) {
+            joins->push_back(handle);
+        }
+        entry.deleted_buffer.emplace(std::move(buffer));
+        entry.pending_delete_packet = packet;
+        entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+        return true;
+    }
+
+    void RecordedTargets(std::span<const WfiSyncTarget<Handle>> targets, std::uint64_t tick) {
+        if (targets.empty()) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        for (const auto& target : targets) {
+            auto& entry = entries.at(target.handle);
+            --entry.active_wfi_refs;
+            entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+        }
+    }
+
+    void RecordedJoins(std::span<const Handle> joins, std::uint64_t packet, std::uint64_t tick) {
+        if (joins.empty()) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        for (const auto handle : joins) {
+            auto& entry = entries.at(handle);
+            if (entry.pending_delete_packet == packet) {
+                entry.pending_delete_packet = 0;
+                entry.max_gpu_tick = (std::max)(entry.max_gpu_tick, tick);
+            }
+        }
+    }
+
+    template <class IsFree>
+    void Collect(IsFree&& is_free) {
+        if (!has_entries.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::scoped_lock lock{retention_mutex};
+        std::erase_if(entries, [&](const auto& pair) {
+            const auto& entry = pair.second;
+            return entry.active_wfi_refs == 0 && entry.pending_delete_packet == 0 && is_free(entry.max_gpu_tick);
+        });
+        has_entries.store(!entries.empty(), std::memory_order_release);
+    }
+
+private:
+    struct Entry {
+        std::uint32_t active_wfi_refs{};
+        std::uint64_t pending_delete_packet{};
+        std::uint64_t max_gpu_tick{};
+        std::optional<Buffer> deleted_buffer;
+    };
+    std::mutex retention_mutex;
+    std::unordered_map<Handle, Entry> entries;
+    std::atomic<bool> has_entries{};
+};
+
+/// A WFI can open or close a render pass while replaying its uploads and synchronizing samples.
+class PostedWfiScope {
+public:
+    PostedWfiScope() noexcept : previous{active} { active = true; }
+    ~PostedWfiScope() { active = previous; }
+    PostedWfiScope(const PostedWfiScope&) = delete;
+    PostedWfiScope& operator=(const PostedWfiScope&) = delete;
+    [[nodiscard]] static bool Active() noexcept { return active; }
+
+private:
+    bool previous;
+    static inline thread_local bool active{};
+};
+
+template <class Prepare, class Detach>
+void PreparePostedWfi(Prepare&& prepare, Detach&& detach) {
+    SCOPE_EXIT { detach(); };
+    prepare();
+}
+
+template <class Handle, class Miss>
+void RequireWfiTarget(std::span<const WfiSyncTarget<Handle>> targets, Samples::Packet& packet,
+                      std::uint64_t address, std::size_t width, Miss&& miss) {
+    if (!FindWfiSyncTarget(targets, address, width)) {
+        packet.sync_missed_pin = true;
+        RenderThread::PublishFatalHalt();
+        miss();
+        RenderThread::ThrowIfFatalHalt();
+    }
+}
+
+/// The packet cap becomes visible only after the WFI's last command.
+template <class Carry, class Replay, class Sync, class Barrier, class Done>
+void PlayPostedWfi(Carry&& carry, Replay&& replay, Sync&& sync, Barrier&& barrier, Done&& done) {
+    const PostedWfiScope wfi;
+    carry();
+    replay();
+    sync();
+    barrier();
+    done();
+}
+
+enum class WfiRefusal : std::uint8_t { Context, Accurate, CpuSamples, TransformFeedback, OtherSync, Uncertain, Budget, Count };
+
+template <class OtherSync>
+[[nodiscard]] std::optional<WfiRefusal> WfiReason(bool accurate, bool samples_cpu_only, bool tfb_enabled,
+                                                 bool tfb_active_since_wfi, bool uncertain, OtherSync&& other_sync) {
+    if (accurate) {
+        return WfiRefusal::Accurate;
+    }
+    if (samples_cpu_only) {
+        return WfiRefusal::CpuSamples;
+    }
+    if (tfb_enabled || tfb_active_since_wfi) {
+        return WfiRefusal::TransformFeedback;
+    }
+    if (uncertain) {
+        return WfiRefusal::Uncertain;
+    }
+    if (other_sync()) {
+        return WfiRefusal::OtherSync;
+    }
+    return {};
 }
 
 /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3, policy macro_query_reads=stale): armed by Maxwell3D::ReadMacroMemory
@@ -1285,6 +1520,27 @@ public:
         }
         return TryReserveQuery(address, width);
     }
+    template <class Pressure>
+    [[nodiscard]] bool TryReserveWfi(bool caught_up, std::uint64_t unbudgeted_mutations, Pressure&& pressure) {
+        RefreshIfNeeded(caught_up, unbudgeted_mutations, pressure);
+        if (!TryReserveWfi() && valid && caught_up) {
+            Refresh(pressure(true));
+        }
+        return TryReserveWfi();
+    }
+
+    [[nodiscard]] bool TryReserveWfi() const noexcept {
+        return valid && !needs_refresh && room.packets > Margin;
+    }
+
+    /// Debt from this WFI is visible to later admissions only after its slot is published.
+    void CommitWfi() noexcept {
+        if (room.tail_has_report) {
+            --room.packets;
+            room.tail_has_report = false;
+        }
+    }
+
     /// A path that cannot see the counter (startup, a channel bind): nothing is posted until the next refresh.
     void Invalidate() {
         valid = false;
@@ -1470,12 +1726,12 @@ enum class AcrPath : std::uint8_t { SlowCatchUp, FastSkipNoOp, FastPostEnd };
 /// sites): a report crossing a region of the tail, the tail's reports full, its steps full (PrepareCounter), a reset with
 /// a full tail, and the rest (a synchronization's Presync, a bank's seal). On R, only `cross` is possible; the others are
 /// 0 by the budget's contract and are logged when they happen.
-enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Count };
-inline constexpr std::array<const char*, 5> SealCauseNames{"cross", "full", "slices", "reset", "other"};
+enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Sync, Count };
+inline constexpr std::array<const char*, 6> SealCauseNames{"cross", "full", "slices", "reset", "other", "sync"};
 static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
 /// Whether a seal of this cause inside a posted packet breaks the contract (it is logged).
-[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause) noexcept {
-    return cause != SealCause::Cross;
+[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause, bool posted_wfi = false) noexcept {
+    return cause != SealCause::Cross && !(posted_wfi && cause == SealCause::Sync);
 }
 /// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
 enum class OtherWait : std::uint8_t {
@@ -1554,6 +1810,9 @@ struct CheckSnapshot {
     /// PD2-CARRY (only with BackStats::Enabled(), except the drains and the alone packets): the carried operations by where they
     /// went (the draw, the clear, any other packet that took them; a packet of their own; run on E by a drain), and the
     /// drains a catch-up skipped because one was running.
+    std::uint64_t posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
+    std::uint64_t wfi_sync_target_misses{}; ///< process alarm
+    std::array<std::uint64_t, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
     std::uint64_t mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
     std::uint64_t carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{}, carried_drained_on_e{},
         carried_drain_reentries{};
@@ -1579,6 +1838,9 @@ struct CheckCounters {
         acr_fast_posted{}, acr_fast_skipped{};
     std::atomic<std::uint64_t> macro_query_reads_stale{}, rt_mark_calls{}, rt_mark_segments{}, rt_mark_uncertain{};
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
+    std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
+    std::atomic<std::uint64_t> wfi_sync_target_misses{};
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
     std::atomic<std::uint64_t> mesh_posted_after_index_lookup{}, vertex_lent_after_index_lookup{};
     std::atomic<std::uint64_t> carried_in_draws{}, carried_in_clears{}, carried_in_other{}, carried_alone{},
         carried_drained_on_e{}, carried_drain_reentries{};
@@ -1658,6 +1920,14 @@ struct CheckCounters {
         s.rt_mark_range_hits = take(rt_mark_range_hits);
         s.rt_mark_range_collisions = take(rt_mark_range_collisions);
         s.rt_mark_range_gen_resets = take(rt_mark_range_gen_resets);
+        s.posted_wfis = take(posted_wfis);
+        for (std::size_t i = 0; i < wfi_refusals.size(); ++i) {
+            s.wfi_refusals[i] = take(wfi_refusals[i]);
+        }
+        s.wfi_page_budget_exceeded = take(wfi_page_budget_exceeded);
+        s.wfi_sync_pages = take(wfi_sync_pages);
+        s.wfi_seals_charged = take(wfi_seals_charged);
+        s.wfi_sync_target_misses = wfi_sync_target_misses.load(std::memory_order_relaxed);
         s.mesh_posted_after_index_lookup = take(mesh_posted_after_index_lookup);
         s.vertex_lent_after_index_lookup = take(vertex_lent_after_index_lookup);
         s.carried_in_draws = take(carried_in_draws);
@@ -1789,6 +2059,19 @@ inline CheckCounters checks;
         line += "; index conversion candidates after lookup: mesh posted " +
                 per_second(c.mesh_posted_after_index_lookup) + ", vertex lent " +
                 per_second(c.vertex_lent_after_index_lookup);
+    }
+    if (c.posted_wfis != 0 || c.wfi_page_budget_exceeded != 0 || c.wfi_sync_target_misses != 0 ||
+        std::ranges::any_of(c.wfi_refusals, [](auto count) { return count != 0; })) {
+        static constexpr std::array names{"context", "accurate", "CPU samples", "TFB", "other sync", "uncertain", "budget"};
+        static_assert(names.size() == static_cast<std::size_t>(WfiRefusal::Count));
+        line += "; WFI posted " + per_second(c.posted_wfis) + ", refused";
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            line += std::string{" "} + names[i] + " " + per_second(c.wfi_refusals[i]) + ",";
+        }
+        line += " distinct pages " + per_second(c.wfi_sync_pages) + ", page budget exceeded " +
+                per_second(c.wfi_page_budget_exceeded) + ", seals charged " + per_second(c.wfi_seals_charged) +
+                ", seals recorded " + per_second(c.samples_seals_posted[static_cast<std::size_t>(SealCause::Sync)]) +
+                ", target misses (must be 0, process) " + std::to_string(c.wfi_sync_target_misses);
     }
     return line;
 }

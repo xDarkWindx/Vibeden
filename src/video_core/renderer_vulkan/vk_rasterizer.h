@@ -288,6 +288,9 @@ private:
     /// PD2-CARRY (BC1-D7), the split's front at a drain or a rasterizer entry: R plays every posted packet, and E's pending
     /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
     bool WaitRenderAtFrontDrain();
+    bool TryPostWaitForIdle();
+    void RecordWfiBarrier();
+    void NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width);
     bool TryPostFragmentBarrier();
     /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
     void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
