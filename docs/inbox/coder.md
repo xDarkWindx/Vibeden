@@ -10,6 +10,3 @@ Pare: no fim da entrega; ou antes, se o retrato coerente exigir trava no caminho
 Resposta: modelo 4.2.
 ```
 
-Em seguida, se ainda não entregue: SP-T-M (medida, classe localizada), especificada em `draw-path-plan.md` 32.123
-com a janela de 32.126 (até o primeiro portão efetivo, por sítio, com o trabalho que o E consumiu). Não implementar o
-tíquete nem o portão.

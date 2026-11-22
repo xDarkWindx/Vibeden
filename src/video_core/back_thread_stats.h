@@ -37,6 +37,7 @@
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
+#include "video_core/forced_wait_slice.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
 #include "video_core/guest_callback_stats.h"
@@ -373,6 +374,12 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
+    /// SP-T-M (draw-path-plan.md 32.123): the slice between a forced fence wait and the front's next read of a semaphore
+    /// word, with the work E consumed in it (medium level of the split group). `back_consumed_ticks` is E's running total
+    /// of ticks in finished ring entries, stored by E alone and never zeroed, read by the front; the report takes the
+    /// totals of the tracker each window.
+    std::atomic<u64> back_consumed_ticks{};
+    ForcedWaitSlice::Tracker forced_wait_slice;
     /// D5 (docs/ocarina-walk-design.md 30): the forced fence waits of native acquires (at the acquire with force and
     /// quiet, on the idle turn with idle) by the fence manager's state at the call (FenceWaitStats::Totals, field by field), and
     /// what they delivered.
@@ -741,6 +748,12 @@ inline void StoreAutoGauges(double entries_per_epoch, double snapshot_ticks, dou
 /// Ticks of Stamp() per microsecond as the last report measured them over its window (the conversion of every tick
 /// counter of the report); 0 before the first report of the process (always with the statistics off).
 [[nodiscard]] double TicksPerMicrosecond();
+
+/// Whether the SP-T-M probes run (the split group at the medium level): the forced waits and the front's word reads note
+/// themselves, and E stores its consumed ticks. One relaxed load when the statistics are off.
+[[nodiscard]] inline bool ForcedWaitSliceProbe() {
+    return Probes(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium);
+}
 
 /// Callers of GpuSplit::Drain (the front waits for the back and the back then runs dry).
 enum DrainSite : u32 {

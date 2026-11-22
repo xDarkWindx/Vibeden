@@ -91,6 +91,7 @@ add_executable(tests
     video_core/superseded_target.cpp
     video_core/collector_budget.cpp
     video_core/video_memory_census.cpp
+    video_core/forced_wait_slice.cpp
     video_core/gpu_timestamp.cpp
     video_core/gpu_written_list.cpp
     video_core/gpu_written_pages.cpp

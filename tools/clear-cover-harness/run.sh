@@ -24,7 +24,7 @@ out=${CLEAR_COVER_OUT:-"${TMPDIR:-/tmp}/clear-cover-harness"}
 mkdir -p "$out"
 
 CXX=${CXX:-g++}
-src="$here/../../src/tests/video_core/cbuf_array_read.cpp $here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp $here/../../src/tests/video_core/superseded_target.cpp $here/../../src/tests/video_core/collector_budget.cpp $here/../../src/tests/video_core/video_memory_census.cpp"
+src="$here/../../src/tests/video_core/cbuf_array_read.cpp $here/../../src/tests/video_core/clear_cover.cpp $here/../../src/tests/video_core/discarded_ranges.cpp $here/../../src/tests/video_core/alias_cover.cpp $here/../../src/tests/video_core/superseded_target.cpp $here/../../src/tests/video_core/collector_budget.cpp $here/../../src/tests/video_core/video_memory_census.cpp $here/../../src/tests/video_core/forced_wait_slice.cpp"
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 libs="-lCatch2Main -lCatch2"
 
@@ -46,7 +46,7 @@ for bin in cch cch-asan; do
 done
 
 echo
-total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges\|alias cover\|superseded target\|collector budget\|VM-0' || true)
+total=$("$out/cch" --list-tests --verbosity quiet | grep -c 'clear cover\|range inside\|discard cover\|discarded set\|published ranges\|alias cover\|superseded target\|collector budget\|VM-0\|forced wait slice' || true)
 echo "== cases: $total listed"
 [ "$total" -gt 0 ] || { echo "FAIL: no case listed" >&2; exit 1; }
 echo "clear-cover-harness: all runs passed"

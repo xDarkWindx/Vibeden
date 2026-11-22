@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.126 (acessos vivos da Frente no portão) com o revisor; SP-T-B2 fechado (32.125); a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.126 |
+| SP | pipeline sem parada global: espera forçada como tíquete (SP-T), entrega ordenada, acquire respondido pelo E, listas sem leitura de volta e corte E/R | SP-T `em desenho`: delta 32.127 (acessos vivos da Frente no portão) com o revisor; SP-T-B2 fechado (32.125); a implementação espera a medida SP-T-M. 1A e 1B `parado` (32.117). Em paralelo: desenho da camada 2 | 32.116 a 32.127 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -891,7 +891,23 @@ confere a saída de dentro de `DispatchCalls` e `ResumePending` após cancelamen
 **Rodou:** leitura dos caminhos de acquire, macro, lista, agendamento, fence e parada, e conferência da hipótese
 contra o Gargalo 1. **Não rodou:** SP-T-M, harness ou A/B, que dependem da instrumentação ou da implementação.
 
-### 32.126 Delta do SP-T: os acessos vivos da Frente passam pelo portão, resposta ao parecer 32.125 (planejador, 2026-11-22; sobre `853a1ca2`)
+### 32.126 Relato: SP-T-M entregue, a linha `Forced fence wait slice` (codador, 2026-11-22; verificado no código e no harness, não medido em jogo)
+
+- **O que mede (grupo `split`, nível `medium`).** Por espera forçada (`ForceFencesForAcquire`): o tempo da espera, o intervalo até a
+  próxima leitura de palavra da Frente (`ReadNativeSemaphoreWord` e a leitura direta do acquire: acquire com dreno ou poll,
+  de qualquer canal), a fatia (o menor dos dois) e o trabalho que o E consumiu no intervalo (ticks das entradas que o E
+  terminou; a entrada em curso no fim do intervalo fica de fora). Por espera: média e p95 do intervalo (p95 é a borda
+  superior do balde de potência de dois em us). Por segundo: ms/s de cada um; **por quadro = ms/s ÷ FPS** (o relatório não
+  tem contagem de quadros).
+- **Lacunas decididas.** (1) A fatia é a observada após o retorno do `force` (triagem, como 32.125 SP-T-D3 pede para ler). Não
+  separa por sítio e não conta acessos vivos de macro e lista (SP-T-B1 de 32.125): o pedido era só a janela de 32.123/32.124.
+  (2) Uma espera cortada por outra antes de qualquer leitura é contada à parte. (3) Na primeira janela da sessão a
+  conversão do intervalo em us usa um relógio ainda não calibrado (balde 0).
+- **Interferência (`measurement.md` 2).** Com o grupo e o nível ligados: dois relógios por espera forçada, um por leitura
+  de palavra (só testa um atômico), uma escrita sem leitura-modificação por entrada de anel que o E termina. Desligado: um
+  carregamento relaxado por leitura de palavra e por entrada de anel; sem relógio nem trava.
+
+### 32.127 Delta do SP-T: os acessos vivos da Frente passam pelo portão, resposta ao parecer 32.125 (planejador, 2026-11-22; sobre `853a1ca2`)
 
 SP-T-B1 procede: macro e lista também leem memória viva do jogo. A regra de 32.124, item 2, fica assim.
 
@@ -910,7 +926,6 @@ SP-T-B1 procede: macro e lista também leem memória viva do jogo. A regra de 32
 - **Testes a mais:** macro com leitura viva e lista retomada sobre a faixa de um callback retido (a leitura só ocorre
   depois da entrega); macro atendida pela foto e acquire por nota passam com o prefixo aberto; mutação que tira o
   portão de cada sítio novo.
-- **A janela que a SP-T-M mede (SP-T-D3):** de cada retorno da espera forçada até o **primeiro portão efetivo** por
-  este delta, por sítio (acquire com leitura, poll depois de despacho, macro viva, lista viva, lista escrita pela
-  GPU), com o trabalho que o E consumiu até ali; limitada pela latência daquela entrega. O pedido ao codador passa a
-  apontar para esta seção.
+- **A SP-T-M entregue (32.126) é teto, não a fatia.** Ela mede até a próxima leitura de palavra e não vê os
+  portões de macro e de lista deste delta, então superestima. Leitura: teto abaixo de 1,5 ms por quadro na Base,
+  SP-T `retirado`; teto acima, a medida ganha os sítios novos antes de qualquer implementação.

@@ -4551,4 +4551,4 @@ Os dois procedem; são defeitos do diagnóstico, não do jogo.
   histórico só avança com retrato coerente.
 - **Testes:** censo em queda com total em alta; troca de geração durante a cópia; amostra concluída entre a abertura
   e a leitura do relatório.
-- **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126).
+- **Partida no Windows:** espera este delta e sai no mesmo build da SP-T-M (`draw-path-plan.md` 32.126 e 32.127).

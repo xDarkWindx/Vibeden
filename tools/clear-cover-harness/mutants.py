@@ -334,10 +334,28 @@ CENSUS_MUTATIONS = {
     "vmc-images-in-wrong-age": ("        ++images[static_cast<std::size_t>(cls)][static_cast<std::size_t>(age)];", "        ++images[static_cast<std::size_t>(cls)][0];"),
 }
 
+SLICE_REL = "video_core/forced_wait_slice.h"
+# docs/draw-path-plan.md 32.123 (SP-T-M): the slice of a forced fence wait. Each pattern occurs once.
+SLICE_MUTATIONS = {
+    "fws-slice-is-larger": ("    return wait_ticks < gap_ticks ? wait_ticks : gap_ticks;", "    return wait_ticks < gap_ticks ? gap_ticks : wait_ticks;"),
+    "fws-slice-is-wait": ("    return wait_ticks < gap_ticks ? wait_ticks : gap_ticks;", "    return wait_ticks;"),
+    "fws-elapsed-wraps": ("    return to > from ? to - from : 0;", "    return to - from;"),
+    "fws-read-without-wait-counts": ("        if (!open.exchange(false, std::memory_order_acq_rel)) {\n            return;\n        }\n", "        open.store(false, std::memory_order_acq_rel);\n"),
+    "fws-wait-not-closed": ("        if (!open.exchange(false, std::memory_order_acq_rel)) {", "        if (!open.load(std::memory_order_acquire)) {"),
+    "fws-replace-not-counted": ("        if (open.exchange(true, std::memory_order_acq_rel)) {\n            open_replaced.fetch_add(1, std::memory_order_relaxed);\n        }", "        open.store(true, std::memory_order_acq_rel);"),
+    "fws-gap-from-start": ("Elapsed(end_stamp.load(std::memory_order_relaxed), now)", "now"),
+    "fws-e-not-subtracted": ("Elapsed(e_at_end.load(std::memory_order_relaxed), e_now)", "e_now"),
+    "fws-beyond-strict": ("        if (gap >= wait) {", "        if (gap > wait) {"),
+    "fws-take-keeps-totals": ("        totals.wait_ticks = take(total_wait);", "        totals.wait_ticks = total_wait.load(std::memory_order_relaxed);"),
+    "fws-bucket-no-clamp": ("    while (gap_us != 0 && bucket + 1 < BucketCount) {", "    while (gap_us != 0) {"),
+    "fws-percentile-rank-floor": ("    const std::uint64_t rank = (total * percent + 99) / 100;", "    const std::uint64_t rank = (total * percent) / 100;"),
+    "fws-percentile-lower-edge": ("            return BucketUpperUs(bucket);\n        }\n    }\n    return BucketUpperUs(BucketCount - 1);", "            return bucket == 0 ? 0 : BucketUpperUs(bucket - 1);\n        }\n    }\n    return BucketUpperUs(BucketCount - 1);"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
     unknown = (set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS) -
-               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS) - set(CENSUS_MUTATIONS))
+               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS) - set(CENSUS_MUTATIONS) - set(SLICE_MUTATIONS))
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -352,6 +370,8 @@ if __name__ == "__main__":
         (BUDGET_REL, "collector_budget.cpp", "[collector-budget]", BUDGET_MUTATIONS, "budget", "collector budget mutants"),
         (CENSUS_REL, "video_memory_census.cpp", "[video-memory-census]", CENSUS_MUTATIONS, "census",
          "video memory census mutants"),
+        (SLICE_REL, "forced_wait_slice.cpp", "[forced-wait-slice]", SLICE_MUTATIONS, "slice",
+         "forced wait slice mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

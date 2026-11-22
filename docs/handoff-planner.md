@@ -4,8 +4,8 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **SP-T (retomado pelo usuário):** SP-T-B2 fechado; o parecer 32.125 abriu SP-T-B1 (macro e lista leem memória
-  viva com o prefixo aberto). Delta 32.126 com o revisor. A implementação espera a medida SP-T-M (com o codador,
-  depois do VM-0-D4; a janela é a de 32.126).
+  viva com o prefixo aberto). Delta 32.127 com o revisor. A medida SP-T-M foi entregue (32.126, linha
+  `Forced fence wait slice`): é teto da fatia; falta a partida.
 - **SP 1A e 1B** `parado` (SP-B1 a SP-B4, 32.117). **Etapa 0 lida (32.119 §1):** 37,5 → 26,9 → 18,6 ms.
 - **VM-0 (`gpu-contract-inventory.md` 7.10.38 a 7.10.42):** D3 bloqueado em 7.10.41 (aceito); delta VM-0-D4 com o
   codador. A partida andando sai no mesmo build da SP-T-M.
@@ -15,7 +15,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.116 a 32.126; `PlanoCompartilhado.md`, seção "Vetor".
+- `draw-path-plan.md` 32.116 a 32.127; `PlanoCompartilhado.md`, seção "Vetor".
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
