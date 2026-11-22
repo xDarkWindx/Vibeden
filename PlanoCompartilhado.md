@@ -96,596 +96,194 @@ Evidência verificada em [`20261122-094916_Main_custom_99a68c0.txt.gz`](docs/log
 
 ---
 
-## Revisão geral e plano de ganhos grandes (sessão de revisão, 2026-11-22, sobre `000511a7`)
+## Revisão geral: o gargalo medido e o plano (sessão de revisão geral, 2026-11-22)
 
-Pedido do usuário: ganho grande, não 0,1 FPS. Esta seção não discute a espera de 0,9 ms da cópia de listas. Ela
-pergunta onde estão 5 ms ou mais e por que dois planos seguidos prometeram 40–60 FPS e entregaram 23 e 28.
+Esta seção consolida a revisão da semana feita nesta sessão. Substitui as 15 subseções que a sessão escreveu ao
+longo do dia; cada número abaixo é o valor atual. O que caiu no caminho está em **7. Retiradas**.
 
-### 1. O que a semana entregou (sacada parada, sem stats salvo indicação)
+Fontes, todas da build `99a68c0626` salvo indicação:
+- logs e prints da rodada `docs/logs/2026-11-22-blocos1-4-99a68c0/`;
+- os CSVs de sincronização e de resumo por thread do `CvTrace` (janela 3.522–3.627 ms);
+- duas capturas ETL do kernel, lidas evento a evento: Combo, 37 quadros, e Base com perfil `play`, 39 quadros. Os
+  zips estão com o usuário;
+- os pontos de espera nomeados com o PDB da build, pelo `llvm-symbolizer` rodado pelo usuário.
 
-| Build | Base (+`pin` quando indicado) | Combo (`render_thread=on`) | Previsão feita antes |
+### 1. O que a semana entregou (sacada parada, overlay sem stats)
+
+| Build | Base (`pin`) | Combo (`render_thread=on`) | Previsão feita antes |
 | --- | --- | --- | --- |
 | `970b780` (15/11) | 22 FPS, 45,7 ms | — | — |
-| `382d561` (19/11) | 23 FPS, 43,7 ms | 22 FPS, 45,1 ms | ConversaDefinitiva: 50–55 FPS com os Blocos 1–4 |
-| `46b9b80` (20/11) | 24,06 FPS, 41,6 ms (`pin`) | 25 FPS | Rodada 14: Lote 3 leva a Base a 35–40 FPS |
-| `824fb44` (21/11) | 23–24 FPS, 43,0 ms (`pin`) | 20 FPS, 49,0 ms | critical-path-study: Base 31–34 FPS após o Gargalo 1; Combo 42–48 após o 3; 55–60 no fim |
-| `99a68c0` (22/11) | **28 FPS, 36,1 ms** (`pin`+`keep`) | **26 FPS, 39,5 ms** | — |
+| `382d561` (19/11) | 23 FPS, 43,7 ms | 22 FPS, 45,1 ms | ConversaDefinitiva: 50–55 FPS |
+| `46b9b80` (20/11) | 24,06 FPS, 41,6 ms | 25 FPS | Rodada 14: Base a 35–40 FPS |
+| `824fb44` (21/11) | 23–24 FPS, 43,0 ms | 20 FPS, 49,0 ms | critical-path-study: Base 31–34; Combo 42–48; 55–60 no fim |
+| `99a68c0` (22/11) | 28 FPS, 36,1 ms (`keep`) | 26 FPS, 39,6 ms (`stale`, `keep`) | — |
 
-Saldo: +6 FPS na Base em 7 dias, quase todo no último dia. Entre `824fb44` e `99a68c0` entraram 23 commits de código
-(+5,5 mil linhas) e +12,7 mil linhas de docs.
+**De onde vieram os 6,8 ms da Base em 21–22/11** (medido, uma partida por braço, mesmos ~2.900 draws/quadro,
+`keep` desligado nos dois):
 
-**Atribuição que faltava (medido, uma partida por braço).** As duas partidas Base+`pin` com stats têm a mesma cena
-(2.902 contra 2.882 draws/quadro) e `uniform_stream_reuse=off` nas duas (conferido nos `.info`). O `keep` não explica
-o ganho:
-
-| Partida | Quadro | E ocupado | E ocioso | µs/draw | Frente esperando o E |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `103726` (`824fb44`, stats `basic`, 63–83 s) | 44,3 ms | 33,4 ms | 10,9 ms | 11,50 | 15,3 ms |
-| `095412` (`99a68c0`, stats `medium` + texturas, 47–67 s) | **37,5 ms** | **29,2 ms** | **8,2 ms** | **10,14** | 16,1 ms |
-
-Na Base, **o quadro é a linha do tempo do E**: ocupado mais ocioso, 29,2 + 8,2 = 37,4 ms. O ganho de 6,8 ms veio de
-duas fontes. O trabalho do E por draw caiu 4,2 ms, por TC-M1, QC-1 e o que mais toca o draw na Base, sem atribuição
-individual. A ociosidade do E caiu 2,7 ms, porque a frente publica mais rápido depois de cada dreno: FM-1 e LW-2b. Os
-Blocos 1–2 só agem com `render_thread=on` e não explicam nada disso. A partida nova tinha mais instrumentação ligada,
-então o ganho não vem de stats.
-
-**O dado que já limitava as previsões (medido em 16/11, `6d70cdc`, `diag_skip`):**
-
-| Partida | Quadro | E ocupado | E ocioso | Draws/quadro |
+| Partida | Quadro | E ocupado | E ocioso | µs/draw |
 | --- | ---: | ---: | ---: | ---: |
-| padrão (`091353`) | 44,7 ms | 30,8 ms | 13,9 ms | 2.884 |
-| sem gravar draws (`091719`) | 29,1 ms | 15,4 ms | **13,7 ms** | 2.168 |
-| sem draws nem dispatches (`091532`) | **19,5 ms** | 11,4 ms | 8,1 ms | 1.929 |
+| `103726` (`824fb44`, stats) | 44,3 ms | 33,4 ms | 10,9 ms | 11,50 |
+| `095412` (`99a68c0`, stats) | 37,5 ms | 29,2 ms | 8,2 ms | 10,14 |
 
-Duas leituras. (1) Com draws de custo zero, o quadro era 29,1 ms. Sem draws nem dispatches, 19,5 ms: **51 FPS era o
-teto deste pipeline em 16/11**, mesmo com preparo de draw de graça. (2) A ociosidade do E não muda quando o E fica
-leve (13,9 → 13,7 ms). Ela é ditada pela frente e pelos drenos, não pelo E. O `diag_skip` muda a carga: zera queries e
-corta 25–33% dos draws. Os números são tetos, não previsões.
+- **4,2 ms** vieram do trabalho do E por draw.
+- **2,7 ms** vieram de menos ociosidade.
+- Os Blocos 1–2 só agem com `render_thread=on` e não explicam nada disso.
 
-### 2. Por que o ConversaDefinitiva.md falhou
+**Tetos já medidos em 16/11** (`6d70cdc`, `diag_skip`):
 
-1. **Conta aditiva.** O alvo do Fritchii é legítimo: ele prova que a máquina faz 41–55 FPS nesta cena (seção 7). O
-   erro foi tentar fechar a distância somando porcentagens de cortes de trabalho, tiradas de perfis de builds
-   diferentes. O teto de 16/11 acima, citado na própria conversa pelo Argon, dizia que cortar draw não chega lá.
-2. **Debate em vez de experimento.** Foram 15 rodadas e três "acordos fechados". A leitura virou a cada medida: GPU,
-   depois CPU, depois a trás. Nenhuma previsão saiu com o critério que a derrubaria antes da build.
-3. **Escolheu o pequeno e adiou o largo.** BC-U1, LW-2, G1, I2 e BC-S1 valiam 0,5–2,8 ms cada. As duas alavancas
-   largas que ela mesma nomeou ficaram para depois: o compilador (Bloco 4; o PGO está pronto em `tools/windows/` e
-   nunca foi compilado) e a forma do pipeline.
-   **Resultado:** BC-U1 regrediu +1,90 ms. A Base foi de 24,06 (`46b9b80`) a 23–24 FPS (`824fb44`): ganho zero.
-
-### 3. Por que o critical-path-study.md falhou
-
-1. **Tese errada para a Base.** O estudo diz que "cortar trabalho de uma thread não reduz o quadro". Na Base o E fica
-   75–78% ocupado e o quadro é a linha do tempo dele. O corte de 1,36 µs/draw moveu o quadro na hora (seção 1).
-2. **A "equação exata" é uma identidade.** Ela descreve a linha do tempo do E, não o caminho crítico. O estudo apagou
-   esperas da soma como se sumissem sem que o outro lado ficasse mais rápido. O teto de 16/11 já mostrava que a
-   ociosidade do E não depende do E.
-3. **Metade da obra num modo fora do padrão.** Os Blocos 1–2 atacaram só o Combo (`render_thread`, padrão `off`). O
-   Park caiu de 6,43 para 1,9 ms, mas o Combo continua 2,4 ms atrás da Base. Previsto: 42–48 FPS. Medido: 26.
-4. **Violou a própria regra do `plan.md`.** A regra diz que corte abaixo de 3 ms/quadro não se inicia. Os quatro
-   blocos eram feixes de itens de 0,5–3,5 ms, cada um com desenho de contrato, revisões e micro-deltas: as seções
-   32.60–32.114, cerca de 55 em ~20 horas.
-5. **Quatro blocos numa build só.** Deu +5 FPS sem atribuição. O Gargalo 1, único previsto para a Base (−6 a −9 ms),
-   perdeu o C3-E4 no desenho porque ele já existia. O LW-2b está sob suspeita no `094916`. Os 28 FPS vieram de outros
-   itens.
-
-O plano da manhã, no topo deste arquivo, tem método melhor e alvo pequeno. Na Base, a espera da cópia de listas sob o
-lock é 0,8–0,9 ms/quadro, e as listas inteiras ficam em ~3 ms (auditoria do planejador acima).
-
-### 4. Onde estão os ganhos grandes (Base, hoje)
-
-| Alavanca | Teto | Evidência | Custo |
-| --- | --- | --- | --- |
-| **A. Compilador:** PGO MSVC, depois `clang-cl` | não medido; age em todo o código nativo, todas as threads e todos os jogos | PGO pronto (`tools/windows/README.md`, "PGO build"), nunca compilado; `clang-cl` documentado (`docs/Build.md`, opção D); Fritchii usa Clang 22 | uma sessão no Windows, sem desenho |
-| **B. Frente adiante do E:** acabar com a ociosidade do E nos drenos (3.213/s) | **≤ 8,2 ms/quadro** (E ocioso, `095412`) | a ociosidade não cai com o E mais leve (16/11): quem manda é a frente | contrato: acquire respondido sem dreno sob política, com `verify`; depois a lista escrita pela GPU sem a ida e volta pela CPU |
-| **C. E fino:** o E só decodifica e fotografa o estado; preparo e gravação vão para workers | **~13 ms/quadro** (`ProcessDraw` 13,39 ms no perfil sem stats, `SimpleStorageSpec` 7,80; planejador, 32.115, não reconferido) | o corte por draw moveu o quadro 1:1 | contrato grande; o `render_thread` atual é o caso de um worker com metade do trabalho e 10,75 ms de imposto |
-| **D. Piso do E fora de draws e dispatches** | ~11 ms em 16/11 | `091532` | anel e métodos (os `RING_PAIRS`, `MACRO_SINK` e `COMPUTE_SINK` que o Fritchii liga por padrão) |
-
-Contas. Média de 30 FPS (33,3 ms) pede ~3 ms: A sozinho pode bastar. Os 60 FPS (16,7 ms) pedem ~19 ms: só B mais C
-juntos, com D medido. Isso muda a forma do pipeline: a frente corre sem drenar, o E fica fino e o preparo roda em
-paralelo, que são os princípios do `architecture-plan.md` (snapshots imutáveis, jobs). Nenhuma soma de cortes de
-1–3 ms chega lá.
-
-### 5. Plano
-
-0. **Mapa de tetos, sem código, uma sessão no Windows.** Build `99a68c0`, Base+`pin`, sem stats, ≥1.000 quadros por
-   partida, sacada e **andando** no percurso de 17/11. A meta é o trecho jogado, e o `perf-ledger.md` já lista "medir
-   o Ocarina parado" como erro. Partidas: padrão (A, B, B, A para ter o ruído A/A), `diag_skip=draws`,
-   `diag_skip=draws-dispatches` e `gpu_written_lists=off` (só teto: imagem errada). Depois, as mesmas com stats só
-   para a repartição. Sai daqui o tamanho real de B, C e D hoje.
-1. **Compilador, na mesma sessão.** PGO MSVC nos três passos de `tools/windows/`, sobre `99a68c0`, contra o mesmo
-   commit sem PGO. Depois um build `clang-cl` Release; o que não compilar vai ao codador como trabalho mecânico. Entra
-   como padrão se ganhar ≥5% na Base e no FE.
-2. **B primeiro, com desenho aberto já, sem esperar o Passo 0** (seção 7: é ele que explica a distância para o
-   Fritchii). C vem depois, se o Passo 0 der teto de draws acima de 8 ms. Um desenho, uma rodada de revisão, previsão
-   em faixa e critério de derrubada escritos antes do código. Restrições que já custaram caro e continuam valendo: nada de espera bloqueante de `AcquireEqual` no anel
-   global do E (`Lote1-B1` travou o boot); acquire por canal no `Puller`.
-3. **O `094916` roda em paralelo.** Ele barra só o que mexe em listas (a parte de B). Não barra os Passos 0, 1 e C.
-
-**Regras desta frente, que são o conserto do processo:**
-- Item sem teto medido de ≥5 ms/quadro na Base não começa. É a regra do `plan.md`, endurecida, porque a de 3 ms foi
-  ignorada.
-- Antes da build: faixa prevista e o que a derruba. Depois: a linha "previsto X, medido Y" no doc do item.
-- Uma variável por par. FPS da Base sem stats; stats só para repartição. Andando entra em toda rodada.
-- Micro-delta de revisão só para defeito real. O que for menor que 5 ms não ganha rodada.
-
-### 6. Por que eu também vou falhar
-
-1. **Mesmos olhos.** Não rodo o jogo. Minha atribuição é uma partida por braço, com níveis de stats diferentes, e um
-   perfil que não reconferi.
-2. **B e C são exatamente o tipo de item que vira 30 seções de revisão.** Se o processo não mudar, chegam em uma
-   semana, picados. E o imposto da divisão pode comer o ganho de novo: o `render_thread` rende +14 FPS no Fritchii e
-   −2 aqui.
-3. **O teto do `diag_skip` superestima**, porque muda queries e corta draws.
-4. **O compilador pode render pouco.** O núcleo da CPU do jogo é JIT, e Clang contra MSVC não tem ganho garantido.
-5. **Os 60 FPS podem não caber nesta forma de HLE.** Lista escrita pela GPU mais acquire obrigam a ida e volta
-   frente, E, GPU. Se o Passo 0 der ≥17 ms com draws e dispatches pulados, digo que 60 está fora de alcance sem mudar a
-   forma, em vez de prometer.
-
-**Critério de retirada:** se os Passos 0 e 1 não mostrarem juntos ≥5 ms de espaço ou ganho na Base, este plano caiu,
-e a retirada vai para cá. Se aceito, a atribuição da seção 1 ganha linha em `docs/findings.md` e a ordem desce para o
-`plan.md`.
-
-| Para quem | Pergunta | Devolver |
-| --- | --- | --- |
-| Usuário (Windows) | Passos 0 e 1 | CSV, log e print por partida, com a política no overlay |
-| Planejador | A atribuição da seção 1 e o teto de 16/11 derrubam a ordem atual (Etapas 3–4 do 32.115)? | nova ordem no `plan.md`, ou a contra-evidência |
-| Revisor | B e C cabem nas regras (relaxado sob política, `verify`, exato selecionável) sem virar micro-delta? | um parecer por alavanca, antes do desenho |
-
-### 7. A distância para o Fritchii é sobreposição, não trabalho (correção da seção 2, a pedido do usuário)
-
-A pergunta do usuário: "Clang e uns remendos que dão 5 FPS são a desculpa para 20 FPS de diferença?" Não são. Os
-números:
-
-| Braço (sacada) | Quadro | E (trás) | Frente | Leitura |
-| --- | ---: | ---: | ---: | --- |
-| Fritchii v6.2 `ONEF=0`, sem render thread (20/11, print, 32.32) | 24,4 ms (41 FPS) | 23,0 ms | 24,2 ms, "Limited by front" | as duas threads trabalham o quadro inteiro, em paralelo |
-| Vibeden Base+`pin`, `99a68c0` (sem stats) | 36,1 ms (28 FPS) | 22,6 ms de trabalho (perfil `095547`) | ~11,9 ms de trabalho (perfil) | trabalho igual ou menor, e o quadro é ~12 ms mais longo |
-| Vibeden Base+`pin`, `99a68c0` (stats, `095412`) | 37,5 ms | 29,2 ocupado + 8,2 ocioso | 16,1 ms esperando o E | o E para e a frente para, alternados: 3.213 drenos/s |
-
-- **Remendos por título: ~0.** Medido em 17/11, andando: com os mods Max Resolution e Dynamic FPS carregados, 24,5
-  FPS; sem eles, 23,8 (`084913` contra `083651`, `logs/INDEX.md`).
-- **Compilador: alguns ms no máximo.** Ele encurta trabalho, e o nosso trabalho já é igual ou menor que o do Fritchii
-  sem render thread.
-- **O resto, ~10–12 ms/quadro, é serialização.** O E do Fritchii trabalha 23,0 ms num quadro de 24,4 ms, e a frente
-  dele nunca para. O nosso trabalha ~22,6 ms num quadro de ~36 ms. Entre um e outro, a frente drena o E ~120 vezes por
-  quadro e os dois esperam um pelo outro. O Fritchii responde o acquire sem drenar: liberação na fila, `gequal` com
-  guarda, igual opcional, válvula de poll (`findings.md`; ConversaDefinitiva, Bloco 2). Também pula a espera da lista
-  escrita pela GPU (`LIST_WAIT_SKIP`). Aqui o igual é recusado desde o `Lote1-B1`, por exatidão, e o corte de lista
-  também drena.
-- **De 41 para 55 FPS, o salto é a render thread do Fritchii.** Aqui ela custa 2 FPS, por causa dos 10,75 ms de
-  imposto da divisão (seção 3). Esse é o C.
-
-**Consequência para o plano:** B não espera o Passo 0. É a escolha de "exato e lento" que o `AGENTS.md` 4.1 manda
-trocar por "relaxado sob política": resposta do acquire sem dreno, com modo `verify` contando respostas erradas e o
-exato selecionável. A trava de boot do `Lote1-B1` vira o caso a resolver no desenho, não o motivo para recusar o igual.
-O compilador continua como aposta barata em paralelo, não como explicação.
-
-**Graus:** Fritchii por print do usuário com as estatísticas dele; nosso trabalho por perfil de CPU (instrumentos
-diferentes, uma medida de cada). Se uma medida das duas com o mesmo instrumento mostrar o E do Fritchii bem mais leve
-que o nosso, a leitura "sobreposição, não trabalho" cai e C sobe para primeiro.
-
-### 8. O que as capturas do Concurrency Visualizer mostram, lidas pixel a pixel (corrige a ordem da seção 7)
-
-As seções 1–7 foram escritas sem abrir os prints do `CvTrace`; esta seção corrige isso.
-
-**Método.** Em cada print, li o estado de cada thread pixel a pixel: verde é execução, vermelho é sincronização, roxo
-é E/S. A escala é de 7,15 px por ms, cerca de 0,14 ms por pixel. Depois alinhei as threads de prints que mostram a
-mesma janela.
-
-- **Janela A, 3.522–3.627 ms:** prints de F, VulkanWorker, FenceManager, E e R.
-- **Janela B, 3.416–3.522 ms:** prints de E, R e apresentação.
-
-Contexto da captura: Combo, `99a68c0`, profiler ligado, quadro de ~45 ms.
-
-**1. Uma vez por quadro, tudo para junto, e só a GPU do host trabalha.** Janela A, tempos em ms:
-
-| Parada | F | FenceManager | E | R | VulkanWorker | Núcleo do jogo |
-| --- | --- | --- | --- | --- | --- | --- |
-| 3.524–3.531 | E/S 6,7 | E/S 8,0 | parado 6,7 | parado 7,7 | sem trabalho 8,1 | `30468` parado 10,6 |
-| 3.569–3.579 | E/S 9,2 (`WaitSubmittedListCopyTick`) | E/S 10,3 | parado 9,4 | parado 9,5 | sem trabalho 10,3 | `25712` parado 11,5 |
-| 3.619–3.626 | E/S 7,0 | E/S 7,8 | parado 7,0 | parado 7,3 | sem trabalho 7,8 | `30468` parado 8,0 |
-
-- **Período:** 45–50 ms, ou seja, uma parada por quadro.
-- **Quem está esperando o quê:** F e o FenceManager esperam fences da GPU. O VulkanWorker não tem o que enviar. E e R
-  ficaram sem trabalho: F drenou o E e segura o mutex do cache durante a espera. Os núcleos do jogo também param no
-  mutex: a pilha de `31072` mostra o desbloqueio por `HandleRasterizerDownload → OnCPURead → GetFlushArea`.
-- **Janela B:** as apresentações (PresentWorker acordado pelo VulkanWorker) caem em ~3.443 e ~3.487. Isso é 1–3 ms
-  depois das paradas do FenceManager, que vão de 3.433 a 3.439 e de 3.478 a 3.486.
-- **Na captura inteira (10,56 s):** F passa 13,7% do tempo em E/S e o FenceManager, 30,8%.
-
-**2. Nenhuma thread está saturada.** Na captura inteira:
-
-| Thread | Execução |
+| Partida | Quadro |
 | --- | ---: |
-| E | 70,7%, contando a espera ativa |
-| R | 53% |
-| F | 52% |
-| VulkanWorker | 35% |
+| Padrão | 44,7 ms |
+| Sem gravar draws | 29,1 ms |
+| Sem draws nem dispatches | 19,5 ms (51 FPS) |
 
-Preempção é 0%. O limite é uma cadeia de dependências, não uma thread.
+Cortar preparo de draw nunca chegaria aos 55–60 FPS previstos.
 
-**Leitura: CPU e GPU andam em série, uma vez por quadro.**
+### 2. Por que o ConversaDefinitiva.md e o critical-path-study.md erraram
 
-1. A CPU monta o quadro até precisar de uma command list escrita pela GPU.
-2. Aí ela espera a GPU executar tudo o que está na fila antes da cópia da lista.
-3. Só então segue até o present.
+**ConversaDefinitiva.md:**
+- **Conta aditiva.** Somou porcentagens de perfis de builds diferentes para fechar a distância até o Fritchii, com o
+  teto de 16/11 já na mão.
+- **Debate em vez de experimento.** Foram 15 rodadas e três "acordos fechados", sem previsão com critério de
+  derrubada.
+- **Itens pequenos, alavancas largas adiadas.** Ficou com itens de 0,5–2,8 ms e adiou o compilador e a forma do
+  pipeline.
+- **Resultado:** a Base foi de 24,06 a 23–24 FPS. O BC-U1 regrediu +1,90 ms.
 
-Enquanto a CPU trabalha, a GPU fica ociosa (Nsight, 20/11: motor 3D ativo 32,7% do tempo). Enquanto a GPU trabalha,
-a CPU inteira para.
+**critical-path-study.md:**
+- **A "equação exata" é uma identidade.** Ela descreve a linha do tempo do E, não o caminho crítico.
+- **Tese errada para a Base.** O estudo diz que cortar trabalho do E não reduz o quadro. Ele reduz: na Base o quadro
+  acompanha o E (seção 3).
+- **Metade da obra num modo fora do padrão.** Gastou os Blocos 1–2 no Combo, que vem desligado. Previu 42–48 FPS e
+  mediu 26.
+- **Violou a própria regra do `plan.md`** de não iniciar corte abaixo de 3 ms: foram 55 seções de desenho e revisão
+  em ~20 horas.
+- **Quatro blocos numa build só:** o ganho chegou sem atribuição.
 
-- **Por que o Combo sofre mais:** com R, a cópia é enviada mais tarde, e a parada aumenta (5–10 ms aqui). Na Base,
-  as stats dão 2,7–2,9 ms/quadro para o caminho inteiro das listas. A Base não tem `CvTrace`, então o tamanho real lá
-  está aberto.
-- **Os drenos de acquire** existem, mas aparecem como hachurado abaixo de 0,14 ms. F fica 34% do tempo em
-  sincronização, e isso continua sendo alavanca. Só que **a parada visível é a ida e volta à GPU**.
-- **O que a referência faz** (`performance-roadmap.md`, leitura do Lichii; `findings.md`, recomps):
-  - **Lichii:** copia a lista no produtor e **suspende só o canal**. O corte espera só o compute e a cópia, e o
-    `Nx2ListIndirect` deixa a trás despachar indireto, sem a CPU ler a lista.
-  - **Recomps do Switch 2:** deixam o draw indireto na GPU, sem leitura de volta.
+**Em comum: nenhum dos dois mediu o que atrasa o present.** Os dois mediram médias de thread, e nenhum mediu "quem
+espera quem" quadro a quadro. Os 55 FPS do Fritchii são um alvo legítimo: com o render thread desligado, ele faz 41
+FPS com a mesma quantidade de trabalho na trás (23,0 ms num quadro de 24,4 ms). A distância é de sobreposição, não de
+trabalho, de compilador ou de remendo por título (com os remendos carregados aqui, 24,5 contra 23,8 FPS).
 
-**Ordem corrigida:**
+### 3. Onde está o gargalo (medido pelo kernel, mesma build nos dois braços)
 
-1. **Primeiro, tirar a lista escrita pela GPU do caminho crítico do quadro.**
-   - **Curto prazo:** enviar a cópia do produtor na hora e não segurar o mutex do cache nem o E drenado enquanto
-     espera a GPU.
-   - **Estrutural:** executar a lista na GPU (indireto), sem ler de volta na CPU.
-   - **Medida, sem código:** um `CvTrace` da Base na mesma cena, para saber o tamanho dessa parada no braço
-     principal.
-2. **Drenos de acquire**, o item B da seção 7.
-3. **E fino**, o item C.
+**Valores por quadro, com o profiler ligado.** Média; entre parênteses, a correlação com o tempo do quadro.
 
-**Limites.** Uma captura só, do Combo, com profiler. Num quadro de 38,5 ms sem profiler, a parada deve encolher.
-Mesmo eliminada, ela sozinha vale ~5–10 ms no Combo, não os 20 FPS inteiros. O resto é o trabalho do E nos outros
-~30 ms do quadro.
-
-### 9. O gargalo, pelas pilhas: a frente espera a GPU do host, em série, várias vezes por quadro
-
-**Fonte.** Os dois CSVs do `CvTrace` exportados pelo usuário para a janela A (3.522–3.627 ms, 105,5 ms, cerca de 2,3
-quadros do Combo com profiler): `anexo-cvtrace-sincronizacao-janela-3522-3627.csv`, a árvore de pilhas de todo o
-tempo bloqueado, e `anexo-cvtrace-resumo-threads-janela-3522-3627.csv`. O resumo bate com a leitura pixel a pixel da
-seção 8. Exemplo, F: 48,5 ms em execução, 30,6 ms em sincronização e 26,5 ms em E/S, contra 47, 30 e 29 ms na
-leitura por pixel.
-
-**F (frente) bloqueada 57,1 ms de 105,5 (54%):**
-
-| Onde F para (pilha) | Tempo | Vezes | Espera por |
-| --- | ---: | ---: | --- |
-| `ProcessGpuWrittenEntry → … → WaitSubmittedListCopyTick → MasterSemaphore::Wait` (E/S) | 26,5 ms | ~3 | **GPU do host** |
-| `ProcessSemaphoreTriggerMethod → ForceFencesForAcquire → ReleaseFences(true)` | 11,0 ms | 10 | **GPU do host**: o código diz que espera "a GPU do host terminar tudo o que recebeu" (`puller.cpp:256-257`) |
-| `ProcessSemaphoreTriggerMethod → Drain` e `CanResumeNativeAcquire → Drain` | 16,6 ms | 54 | E (drenos de acquire) |
-| `WaitListCutSlow` | 2,8 ms | 8 | E (corte de lista) |
-
-**As outras threads:**
-- **E** fica bloqueado 41,7 ms. Destes, 38,7 ms são o laço sem trabalho, esperando F publicar, e só 3,0 ms são
-  esperas dentro do próprio trabalho.
-- **R** espera o E (58 ms). O **VulkanWorker** fica sem trabalho (72 ms).
-- **Núcleos do jogo:** quase todo o bloqueio é `PhysicalCore::Idle` (180 ms somados entre os núcleos). O jogo tem
-  folga de CPU e não é o limite.
-
-**Leitura.** O quadro é ditado pela frente. A frente passa ~35% do tempo esperando **a GPU do host terminar**, por dois
-caminhos, e ~18% esperando o E. O E e o R passam fome atrás dela.
-
-- **A espera forçada no acquire** é feita por efeito colateral. O comentário em `puller.cpp:579-581` diz: "a liberação
-  que satisfaz um acquire nativo não atendido vem de command lists de outro canal ou da CPU do jogo, não da GPU
-  terminando". A espera existe para entregar o que o fence manager segura, que o jogo pode ler.
-- **O padrão `quiet` só pula a espera quando o fence manager não tem nada pendente**, e num quadro cheio quase sempre
-  tem.
-
-Na captura, isso dá ~16 ms/quadro de frente parada esperando a GPU, mais ~8 ms esperando o E. Enquanto isso, a GPU tem
-folga (Nsight, 20/11: motor 3D ativo 32,7%).
-
-**Testes, sem código, no `99a68c0` (Base+`pin`, sem stats, sacada e andando):**
-1. **`native_acquire_fences=idle` contra o padrão.** A política já existe: libera só o que a GPU terminou e move a
-   espera forçada para o turno ocioso. Mede o tamanho do primeiro caminho. O risco é imagem, pelo dado que o jogo lê
-   (V1.5): conferir a imagem.
-2. **`gpu_written_lists=off`, só como teto**, porque a imagem perde a folhagem. Mede o tamanho do segundo caminho.
-3. **Um `CvTrace` da Base**, a mesma janela de exportação (resumo por thread e sincronização), para os mesmos números
-   no braço principal.
-
-**Ordem que sai disto** (substitui a da seção 8):
-1. **Tirar a GPU do host do caminho da frente.**
-   - **Acquire:** não forçar a fila inteira da GPU por um acquire cuja liberação não vem dela. Entregar só os fences
-     que o jogo vai ler, ou só o que já terminou.
-   - **Lista escrita pela GPU:** enviar a cópia logo após o produtor, suspender só o canal e, como forma final,
-     despachar na GPU sem ler de volta (`Nx2ListIndirect` no Lichii; recomps).
-2. **Drenos de acquire para o E.**
-3. **E fino.**
-
-**Graus.** Uma captura, Combo, com profiler e janela de 2,3 quadros. As pilhas e o comentário do código foram
-verificados (`puller.cpp:256-257`, `:579-596`). O tamanho na Base é hipótese até os testes 1–3.
-
-### 10. Medida precisa: 37 quadros do `kernel.merge.etl` (Combo sem stats, 2026-11-22 12:37)
-
-> **Correção na seção 12:** os ms de "espera pela GPU" desta seção estão superestimados. Parte deles era espera de dreno vencendo por tempo.
-
-**Fonte e método.** A captura `vibeden_2026-11-22_123722` do Concurrency Visualizer (1,67 s, processo 31808) não foi
-arquivada no repositório: o zip tem 13,8 MB e está com o usuário. Li os eventos do kernel direto do binário:
-
-| Evento | Quantidade |
-| --- | ---: |
-| Trocas de contexto (`CSwitch`) | 223 mil |
-| "Quem acordou quem" (`ReadyThread`) | 114 mil |
-| Pilhas | 450 mil |
-| Amostras de CPU | 14 mil |
-
-O ETL não traz nomes de thread, e não usei PDB. Os papéis saíram de quem acorda quem e do módulo das amostras:
-
-| Thread | Papel | Como foi identificada |
-| --- | --- | --- |
-| F | frente | acordada pelo E 1.108 vezes |
-| E | trás | acorda R e worker |
-| R | render thread | acordada pelo E |
-| VulkanWorker | envia ao driver | 75% das amostras em `nvoglv64.dll` |
-| Present | apresentação | acordada pelo worker 41 vezes, que é o FPS |
-| FenceManager | provável | acordada por E, F e interrupção |
-
-Os quadros vão de present a present: 37, média de 44,9 ms com o profiler.
-
-**Esperas por quadro, exatas pelo kernel:**
-
-| Quem espera | Por quem | ms/quadro | Vezes/quadro | Mediana por espera |
-| --- | --- | ---: | ---: | ---: |
-| F | GPU, via FenceManager (fence forçado no acquire) | 5,41 | 4,6 | 1,03 ms |
-| F | GPU, por interrupção (tick da cópia da lista e outras) | 4,15 | 7,3 | 0,12 ms (máx. 9,1) |
-| F | E (drenos) | 9,25 | 27,4 | 0,31 ms |
-| E | F (fome) | 10,50 | 13,8 | — |
-| R | E | 19,0 | 8,1 | — |
-| VulkanWorker | R e E | 23,2 | 78 | — |
-
-**Por quadro, as quatro linhas principais.** Mediana, mínimo e máximo, em ms:
-
-| Medida | Mediana | Mín. | Máx. |
-| --- | ---: | ---: | ---: |
-| Quadro | 43,5 | 38,9 | 70,1 |
-| F esperando a GPU | 9,7 | 4,4 | 36,0 |
-| F esperando o E | 9,2 | 7,7 | 17,3 |
-| E com fome | 10,6 | 6,4 | 36,0 |
-
-**O tempo do quadro acompanha a espera da frente pela GPU.**
-
-| Amostra | Correlação | Inclinação |
+| Medida | Combo (37 quadros) | Base (39 quadros) |
 | --- | ---: | ---: |
-| 37 quadros | 0,87 | 0,92 ms de quadro por ms de espera |
-| Sem o quadro de 70 ms | 0,58 | 0,74 |
-
-A espera da F pelo E não varia junto (de 7,7 a 17,3 ms).
-
-**Leitura.** Medido em 37 quadros, a frente para ~10 ms por quadro esperando a GPU do host, em ~12 esperas. Isso
-confirma, com a captura inteira, o que as seções 8 e 9 viram em 2,3 quadros. Por quadro, o E fica com fome ~11 ms.
-
-Pela inclinação, tirar essa espera devolveria uns 7–9 ms por quadro no Combo com profiler. Isso é extrapolação: a
-menor espera vista foi 4,4 ms.
-
-**Achado novo.** O VulkanWorker roda ~15 ms por quadro, quase tudo dentro do driver (`nvoglv64.dll`), e é serial até
-o present. Hoje ele fica ocioso ~29 ms por quadro esperando R e E, então não é o limite. Mas é o próximo piso, uns 65
-FPS, depois que a frente parar de esperar a GPU.
-
-**Graus e limites.**
-- **Verificado:** as contagens, durações e quem acordou quem.
-- **Hipótese:** o papel do FenceManager, deduzido do comportamento.
-- **O tempo "rodando" inclui espera ativa (spin):** o E, o R e a F giram antes de dormir.
-- **A captura é do Combo com o profiler ligado.** A Base precisa da mesma captura de 2–3 s.
-- **Os scripts de leitura** estão na sessão de revisão; viram ferramenta em `tools/` se o planejador pedir.
-
-### 11. Base contra Combo, mesma build, medido pelo kernel: o gargalo muda de lugar
-
-> **Correção na seção 12:** os ms de "espera pela GPU" desta seção estão superestimados. Parte deles era espera de dreno vencendo por tempo.
-
-**Fontes.** Duas capturas do Concurrency Visualizer, lidas como na seção 10. Nenhuma das duas está no repositório:
-os zips estão com o usuário.
-
-| Captura | Configuração | Quadros | Quadro com profiler |
-| --- | --- | ---: | ---: |
-| `123722` | Combo sem stats | 37 | 44,9 ms (38,5 ms sem ele) |
-| `125717` | Base, perfil `play` | 39 | 47,7 ms (~36 ms sem ele) |
-
-A build é a mesma: os endereços das amostras coincidem. O profiler grava uma pilha a cada troca de contexto e pesa
-mais na Base (+33%) que no Combo (+17%). Por isso, compare a forma, não os ms absolutos.
-
-**Valores por quadro.** Média; entre parênteses, a correlação com o tempo do quadro.
-
-| Medida | Combo | Base |
-| --- | ---: | ---: |
-| E na CPU, contando espera ativa (~10% das amostras dele) | 31,7 ms (+0,41) | 38,5 ms (+0,59) |
-| E com fome, esperando a F | **11,4 ms (+0,87)** | 6,9 ms (+0,10) |
-| … durante a qual a F esperava a GPU | **9,4 ms (+0,87)** | 5,5 ms (−0,02) |
-| … durante a qual a F rodava | 0,9 ms | 0,7 ms |
-| F esperando o E (drenos) | 10,0 ms (+0,37), 27 por quadro | **18,2 ms (+0,94)**, 44 por quadro |
-| F esperando a GPU, total | 10,3 ms | 6,2 ms |
-
-**Leitura.**
-
-1. **Combo: o limite é a frente presa na GPU.** O E passa fome 11,4 ms por quadro, e em 9,4 ms disso a frente está
-   esperando a GPU. Isso varia junto com o quadro (0,87). Hoje o trabalho do E nele (31,7 ms) é menor que o da Base.
-2. **Base: o limite é o trabalho do E.** O quadro acompanha quanto a frente espera o E (0,94). O E fica na CPU ~81%
-   do quadro e, desse tempo, ~10% é espera ativa. Os ~5,5 ms por quadro de fome causada pela GPU existem, mas são
-   constantes. Por isso não aparecem na correlação, e ainda assim estão no caminho, porque é o E que limita.
-3. **Consequência:** tirar a GPU do caminho da frente vale nos dois braços, e no Combo é o que manda.
-   - **Combo:** sem os ~9 ms de fome causada pela GPU, o quadro tenderia a ~E + resto: cerca de 34–36 ms com profiler,
-     contra 47,7 da Base com profiler. O Combo passaria a ser o braço rápido.
-   - **Base:** o ganho é menor, ~5 ms com profiler, e o resto exige cortar ou dividir o trabalho do E.
-
-**O que é a espera da frente pela GPU, nos dois braços:**
-- **~4,6–4,9 vezes por quadro:** espera pelo FenceManager. Mediana de 0,94–1,03 ms, total de 4,6–5,4 ms por quadro.
-  É o fence forçado do acquire (seção 9, `puller.cpp:256-257`, `:579-596`).
-- **3,9–7,3 vezes por quadro:** espera direta por interrupção da GPU, total de 1,6–4,2 ms por quadro. A maior parte
-  é a cópia da lista (seções 8 e 9).
-
-**Teste que decide, sem código (corrigido na seção 14).** `native_acquire_fences=idle` contra o padrão `quiet`, no
-Combo e na Base, **só como teto de velocidade**. O `idle` já quebrou o brilho do Ocarina em 14/11 (`speed-round.md`
-V1.5) e não pode virar padrão. O conserto, se o teto for grande, é entregar o que a espera forçada entrega sem a
-frente esperar a GPU inteira.
-
-**Graus.**
-- **Verificado:** as contagens e durações do kernel; a mesma build nos dois braços.
-- **Hipótese:**
-  - os papéis das threads, deduzidos de quem acorda quem e do módulo das amostras;
-  - que os laços quentes (40% das amostras do R, 28% das da F, ~10% das do E) sejam espera ativa, porque não há
-    símbolos;
-  - as projeções de quadro.
-
-### 12. Correção das seções 10 e 11: as esperas da frente classificadas pelo ponto do código, não por quem acordou
-
-**Retirada.** Nas seções 10 e 11 contei como "frente esperando a GPU" toda espera em que a frente foi acordada por
-interrupção. Separando pelo ponto do código onde a frente parou (a pilha gravada na troca de contexto), o ponto
-dominante, `vibeden.exe+0xbfff0d ← +0xbfe0bb`, é acordado pelo E em 69% (Combo) e 93% (Base) do tempo. As acordadas
-"por interrupção" nesse ponto são a espera do dreno vencendo por tempo, não a GPU. O ponto é a espera do dreno, `GpuSplit::WaitForPosition`; o nome foi confirmado na seção 13.
-
-**Números corrigidos, média por quadro (correlação com o quadro):**
-
-| Medida | Combo (`123722`, 37 quadros) | Base (`125717`, 39 quadros) |
-| --- | ---: | ---: |
-| F esperando GPU ou fence (pontos acordados pelo FenceManager, `+0xbbcab2`, `+0x5a536e`) | **6,7 ms (+0,84)** | **5,1 ms (−0,02)** |
-| F esperando o E (pontos de dreno) | 13,1 ms (+0,37) | **19,3 ms (+0,94)** |
-| E com fome | 11,4 ms (+0,87) | 6,9 ms (+0,10) |
+| Quadro com profiler (sem profiler) | 44,9 ms (38,5–39,6) | 47,7 ms (~36) |
+| E na CPU, com 10–12% de espera ativa | 31,7 ms (+0,41) | 38,5 ms (+0,59) |
+| E com fome, esperando a F | 11,4 ms (+0,87) | 6,9 ms (+0,10) |
 | … durante a qual a F esperava GPU ou fence | **6,0 ms (+0,84)** | 4,5 ms (0,00) |
+| F esperando GPU ou fence | **6,7 ms (+0,84)** | 5,1 ms (−0,02) |
+| F esperando o E (drenos) | 13,1 ms (+0,37) | **19,3 ms (+0,94)** |
 
-**O que continua de pé:**
-- No Combo, o quadro acompanha a espera da frente pela GPU (0,84).
-- Na Base, o quadro acompanha o trabalho do E (0,94).
+**Leitura:**
+- **Combo:** o quadro acompanha a frente presa na GPU, e o E passa fome atrás dela.
+- **Base:** o quadro acompanha o trabalho do E. A espera da frente pela GPU é constante (~5 ms) e soma em série.
+- **O VulkanWorker** roda ~15 ms por quadro dentro do driver, serial até o present. Ainda não é o limite, mas é o
+  próximo piso, uns 65 FPS.
 
-**O que encolhe:** o ganho direto de tirar a GPU do caminho da frente passa a ser ~6 ms por quadro no Combo e
-~4,5 ms na Base, com profiler. A seção 11 projetava ~9 ms no Combo.
+**Onde a frente para.** Nomes confirmados com o PDB; ms por quadro com o profiler ligado:
 
-**Pontos de espera da frente ligados ao FenceManager e à GPU** (endereços para nomear com o PDB):
+| Ponto | Função | Combo | Base |
+| --- | --- | ---: | ---: |
+| dreno | `GpuSplit::WaitForPosition` ← `Drain`, chamado por `ProcessSemaphoreTriggerMethod` (`puller.cpp:545`), `CanResumeNativeAcquire` (`:431`) e `ProcessGpuWrittenEntry` (`dma_pusher.cpp:510`) | 9,5 | 14,8 |
+| **fence forçado no acquire** | `ForceFencesForAcquire` (`puller.cpp:277`) → `ReleaseFences(true)` → `WaitPendingFences`: espera **todos** os fences pendentes, a fila inteira da GPU | **2,8** | **2,2** |
+| corte de lista | `GpuSplit::WaitListCutSlow` ← `DmaPusher::Step` | 1,2 | 1,1 |
+| envio ao worker | `notify_all` em `Scheduler::DispatchWork` ← `SubmitExecution` | 0,9 | 0,4 |
+| mutex do cache | `OnCachedWrites` (`buffer_cache.mutex`) ← `InvalidateGPUCache`, preso pela thread de fences | — | 0,9 |
 
-| Ponto (primeiras molduras em `vibeden.exe`) | ms/quadro, Combo | ms/quadro, Base | Quem acorda |
-| --- | ---: | ---: | --- |
-| `+0xc76cfc ← +0xc74e65 ← +0xc0d707 ← +0xc0ee1b` | 2,8 | 2,2 | FenceManager, 100% |
-| `+0xc0037d ← +0xbe4bfa ← +0xbe0588` | 1,2 | 1,1 | FenceManager 59–68%, E 32–38% |
-| `+0x5a536e ← +0xc1e2ea ← +0xc1f75d` | 0,9 | 0,4 | interrupção e FenceManager |
-| `+0xc707e5 ← +0xb45827` (só na Base) | — | 0,9 | FenceManager |
-| `+0x499e73 ← +0xcfc075` | 0,7 | — | FenceManager |
-| `+0xbbcab2 ← +0xbbbff3 ← +0xbdde9b` | 0,4 | 0,4 | interrupção (GPU) |
+**Espera ativa nas amostras de CPU:**
+- a frente gira em `WaitForPosition` em 27–29% das amostras;
+- o R gira em `Channel<64>::Loop` em 40%;
+- o E gira em `BackLoopImpl` em 10–12%.
 
-Os nomes destes pontos estão na seção 13.
+A espera de 9,26 ms na cópia da lista (`WaitSubmittedListCopyTick`), vista num print das 11:00, não aparece entre os
+pontos principais das capturas de 2 s.
 
-### 13. Nomes confirmados com o PDB da build `99a68c0626` (`llvm-symbolizer`, rodado pelo usuário)
+### 4. A espera forçada do acquire: teto medido
 
-Os endereços das seções 11 e 12 foram resolvidos com o PDB da mesma build. Isso confirma os papéis e os pontos de
-espera que eram hipótese.
+**Teste:** `native_acquire_fences=idle` contra o padrão `quiet`. Uma partida por braço, overlay sem stats, mesma
+cena. B0 e C0 são da manhã; B1 e C1, da tarde. Os prints `anexo-oot-*-idle-*.webp` estão na pasta da rodada.
 
-**Onde a frente para.** Valores em ms por quadro, com o profiler ligado:
+| Braço | Quadro médio | FPS | `1% low` | >40 ms/min |
+| --- | ---: | ---: | ---: | ---: |
+| Base (`pin`, `keep`) | 36,1 ms | 28 | 24,2 | 14,8 |
+| Base + `idle` | **32,6 ms** | **31** | 25,1 | 4,4 |
+| Combo (`pin`, `render_thread`, `stale`, `keep`) | 39,6 ms | 26 | 21,5 | 350,9 |
+| Combo + `idle` | **34,1–34,7 ms** | **29** | 21,8–23,9 | 19–54 |
 
-| Ponto | Função (arquivo:linha) | O que é | Combo | Base |
-| --- | --- | --- | ---: | ---: |
-| `+0xbfff0d ← +0xbfe0bb` | `GpuSplit::WaitForPosition` (`gpu_split.cpp:391`) ← `Drain` (`:345`), chamado por `ProcessSemaphoreTriggerMethod` (`puller.cpp:545`), `CanResumeNativeAcquire` (`:431`) e `ProcessGpuWrittenEntry` (`dma_pusher.cpp:510`) | **dreno**: a frente espera o E por acquire e por lista escrita pela GPU | 9,5 | 14,8 |
-| `+0xc76cfc ← +0xc74e65 ← +0xc0d707 ← +0xc0ee1b` | fence manager ← `RasterizerVulkan::ReleaseFences` (`vk_rasterizer.cpp:3881`, `WaitPendingFences(force)`) ← `ForceFencesForAcquire` (`puller.cpp:277`) ← `ProcessSemaphoreTriggerMethod` (`:592`) | **fence forçado no acquire**: a frente espera a thread de fences, que espera a GPU | 2,8 | 2,2 |
-| `+0xc0037d ← +0xbe4bfa` | `GpuSplit::WaitListCutSlow` (`gpu_split.cpp:422`) ← `DmaPusher::Step` (`:198`) | corte de lista, esperando o E | 1,2 | 1,1 |
-| `+0x5a536e ← +0xc1e2ea ← +0xc1f75d` | `condition_variable_any::notify_all` ← `Scheduler::DispatchWork` (`vk_scheduler.cpp:155`) ← `SubmitExecution` (`:558`) | a frente envia trabalho e espera o mutex da fila do worker | 0,9 | 0,4 |
-| `+0xc707e5 ← +0xb45827` | `RasterizerVulkan::OnCachedWrites` (`vk_rasterizer.cpp:3678`, `buffer_cache.mutex`) ← `GPU::Impl::InvalidateGPUCache` (`gpu.cpp:264`) | a frente espera o mutex do cache, segurado pela thread de fences | — | 0,9 |
-| `+0xbbcab2 ← +0xbbbff3` | `KeplerCompute::FrontRunMacro` (`kepler_compute.cpp:651`) ← `FrontCallMultiMethod` | macro de compute rodando na frente | 0,4 | 0,4 |
+**Ganho:**
+- **Base:** −3,5 ms por quadro.
+- **Combo:** −5 ms por quadro.
 
-**Espera ativa confirmada** (parcela das amostras de CPU de cada thread):
+**Imagem:** o `idle` quebra o brilho do Ocarina. Isso já estava registrado em 14/11 (`speed-round.md` V1.5) e os
+prints de hoje mostram o mesmo. O jogo lê, sem sincronizar, um buffer escrito pela GPU, e quem o entrega a tempo é a
+espera forçada. Por isso o `idle` é só teto e não pode virar padrão. Com a imagem certa, a Base na sacada cumpriria a
+meta do `AGENTS.md`.
 
-| Thread | Onde gira | Parcela |
-| --- | --- | ---: |
-| F | `WaitForPosition` (`gpu_split.cpp:391`) | 27–29% |
-| R | `Channel<64>::Loop` (`render_thread.h:548`) | 40% |
-| E | `BackLoopImpl` (`gpu_split.cpp:645`, `:688`) | 10–12% |
-| E, só no Combo | `Channel<64>::Park` (`render_thread.h:511`) | mais 6,8% |
+### 5. Plano, em ordem
 
-Parte do "E na CPU" da seção 11 é, portanto, espera. Exemplo de trabalho real nas amostras do E:
-`Maxwell3D::ProcessDirtyRegisters` com 2,1–2,4%.
+**Regra desta frente:** começa só item com teto medido de 3 ms/quadro ou mais em algum braço. Cada item diz, antes da
+build, a faixa prevista e o que a derruba. Depois da build, ganha a linha "previsto X, medido Y". Uma variável por
+par. O FPS vem sem stats; stats só para repartição.
 
-**O que muda na leitura:**
-- **O maior ponto de espera da frente pela GPU, nos dois braços, é o fence forçado do acquire** (2,2–2,8 ms por
-  quadro), não a cópia da lista. A espera de 9,26 ms em `WaitSubmittedListCopyTick`, vista na captura das 11:00, não
-  aparece entre os pontos principais destas duas capturas de 2 s.
-- **Somam-se a isso dois pontos de disputa de mutex** com a thread de fences e com o worker (0,4–0,9 ms cada).
-- **O dreno por acquire e por lista** (9,5 ms no Combo, 14,8 na Base) é espera pelo E. Na Base é o sintoma de o E
-  ser o limite.
+1. **Entregar sem a espera forçada.** Classe contrato: desenho, uma revisão, diff e medida.
+   - **Teto:** 3,5 ms (Base) e ~5 ms (Combo).
+   - **Problema:** o acquire não atendido espera a fila inteira da GPU para entregar os downloads de buffer
+     (0,4–20,9 MB/s) e os lotes de queries que o jogo lê.
+   - **Pergunta 1:** o jogo precisa só dos fences que carregam entrega, ou de todos?
+   - **Pergunta 2:** a entrega pode chegar cedo sem a frente esperar? Duas formas: enviar a cópia logo depois do
+     trabalho que escreve o buffer, ou deixar a thread de fences entregar assim que a GPU sinaliza.
+   - **O que derruba:** o brilho variar, ou o ganho medido ficar abaixo de 3 ms.
+2. **Base: o trabalho do E**, que é o limite dela.
+   - Primeiro, o mapa de tetos sem código: `diag_skip=draws`, `diag_skip=draws-dispatches` e `gpu_written_lists=off`
+     sobre `99a68c0`, na sacada e **andando**. A meta do projeto é sobre o trecho jogado, e o `perf-ledger.md` já
+     lista "medir o Ocarina parado" como erro.
+   - Depois, um item estrutural escolhido por esse mapa: dividir ou afinar o E. O render thread atual paga ~10 ms de
+     imposto de divisão.
+3. **Em paralelo, baratos e sem desenho:**
+   - PGO do MSVC, já pronto em `tools/windows/`, e um build `clang-cl`, contra o mesmo commit;
+   - uma captura ETL de 2–3 s da Base andando.
+4. **Correção:** o `094916` (divergência em `gpu_list_reads=verify`) segue com o planejador. Ele barra só o que mexe
+   em listas.
 
-**Ainda em aberto:** por que `WaitListCutSlow` é acordado pela thread de fences em 59–68% das vezes. E
-`+0x499e73 ← +0xcfc075` (`DeduplicatePendingImageDownloads`, 0,7 ms no Combo) ainda não tem papel claro.
+### 6. Por que esta revisão também pode falhar
 
-### 14. Teste do fence forçado: especificação para o Windows
+- **A leitura do gargalo mudou quatro vezes hoje:** drenos, depois a cópia da lista, depois a GPU em geral, depois o
+  fence forçado. Cada virada veio de um instrumento melhor. O próximo instrumento pode virar de novo.
+- **As capturas têm profiler,** que pesa +17% no Combo e +33% na Base, e duram 2 s.
+- **As medidas são fracas:** uma partida por braço, e prints em janela de "settling". Os papéis das threads foram
+  deduzidos pelo comportamento.
+- **O `idle` é teto, não previsão.** O desenho que entrega sem esperar pode recuperar só parte dos 3,5–5 ms.
+- **Na Base, o limite continua sendo o trabalho do E:** tirar a espera não resolve a Base sozinha.
+- **Tudo foi medido na sacada parada.**
 
-**O que mede.** Quanto a espera forçada do acquire custa hoje, em ms por quadro. É a maior espera da frente pela GPU
-nas capturas: 2,2–2,8 ms/quadro com profiler (seção 13). Lembrete: o `idle` quebra o brilho do Ocarina
-(`speed-round.md` V1.5). O jogo lê sem sincronizar um buffer escrito pela GPU (hipótese: a exposição), e é a espera
-forçada que entrega esse buffer a tempo, junto com 0,4–20,9 MB/s de downloads e os lotes de queries. Por isso a
-imagem do braço `idle` não decide nada; só o tempo de quadro.
+**Critério de retirada:** se o desenho do item 1, medido com a imagem certa, ganhar menos de 3 ms/quadro nos dois
+braços, a leitura "a frente presa na GPU é a alavanca" cai. A retirada é registrada aqui.
 
-**Build e cena.** `99a68c0626`, já compilado, sem recompilar. Ocarina na sacada, mesmo save, Link parado, mesma
-câmera. Configuração de sempre: 1×, SMAA, ScaleForce, Bc3, `vram_usage_mode=Aggressive`. Perfil `custom`, sem
-`EDEN_BACK_THREAD_STATS`.
+### 7. Retiradas desta sessão
 
-**Braços** (perfil `custom`, campo de variáveis):
-
-| Braço | Variáveis |
+| Conclusão | Por que caiu |
 | --- | --- |
-| B0, Base | `EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep` |
-| B1, Base sem a espera | `EDEN_POLICY=gpu_thread_placement=pin,uniform_stream_reuse=keep,native_acquire_fences=idle` |
-| C0, Combo | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep` |
-| C1, Combo sem a espera | `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,uniform_stream_reuse=keep,native_acquire_fences=idle` |
+| "Os 55 FPS do Fritchii vêm de Clang, render thread e remendos" | Remendos não mudam o FPS aqui. Com o render thread desligado, o Fritchii tem o mesmo trabalho na trás e um quadro 12 ms menor: é sobreposição. |
+| "Os drenos de acquire vêm primeiro" | Na Base eles são sintoma do E lento. No Combo, o quadro acompanha a espera pela GPU, não o dreno. |
+| "A parada é a cópia da lista, uma por quadro" | Nas capturas ETL de 2 s, a maior espera pela GPU é o fence forçado do acquire. |
+| "A frente espera a GPU ~10 ms/quadro no Combo" | Parte disso era o dreno vencendo por tempo; pelo ponto do código, são 6,7 ms. |
+| "Sem a espera, o Combo viraria o braço rápido" | Com `idle`, o Combo ficou 1,5–2 ms atrás da Base. |
+| "`native_acquire_fences=idle` pode virar padrão" | Quebra o brilho do Ocarina (`speed-round.md` V1.5). |
 
-**B0 e C0 já existem e não se repetem.** São os prints de hoje, da mesma build, sem stats:
-`anexo-oot-pin-keep-semstats-28fps.jpg` (36,1 ms) e `anexo-oot-combo-keep-semstats-26fps.jpg` (26 FPS). As 7
-partidas de hoje rodaram com `native_acquire_fences=quiet` (origem: padrão, conferido nos `.info`); nenhuma usou
-`idle`. **Partidas novas: só B1 e C1, uma de cada.**
+### 8. Para quem revisa
 
-A comparação com os prints da manhã é triagem. Só se a diferença cair entre 1,5 e 3 ms/quadro é que se pede o par no
-mesmo horário.
+| Quem | Pergunta | Devolver |
+| --- | --- | --- |
+| Planejador | O item 1 entra à frente das Etapas 3–4 do `draw-path-plan.md` 32.115? | A ordem no `plan.md`, ou a contra-evidência. |
+| Revisor | Quais fences o jogo precisa ver antes do acquire, e a entrega antecipada preserva a ordem que o V1.5 exige? | Parecer [B]/[D] sobre o desenho do item 1. |
+| Usuário (Windows) | O mapa de tetos andando, e uma captura ETL de 2–3 s da Base andando. | Prints, logs e o zip do ETL. |
 
-**Em cada partida:** carregar o save e esperar o overlay sair de "settling", 60 s depois do carregamento. Tirar um
-print do overlay (Frametime avg, FPS, 1% low, >40 ms/min) e guardar o log com o `.info`. Conferir no log a linha
-`[Policy] effective` com `native_acquire_fences=idle (origin: EDEN_POLICY)` nos braços B1 e C1. No B1 e no C1, anotar
-se o brilho pisca: é esperado, só confirma que a espera foi tirada.
-
-**Opcional, só se o teto der grande: uma partida de B1 e uma de C1 com `EDEN_BACK_THREAD_STATS=1` somado às variáveis.** As linhas
-`Acquire fence waits (D5)` e `Split drains by caller` mostram quantas esperas forçadas houve e o que entregaram.
-
-**Regra de decisão.** Compara-se B1 com B0 e C1 com C0.
-
-| Diferença | Decisão |
-| --- | --- |
-| < ~1,5 ms/quadro nos dois braços | O fence forçado sai da lista. Próximo alvo na Base: o trabalho do E. |
-| ≥ ~3 ms/quadro no Combo ou na Base | Abre desenho: entregar à memória do jogo os downloads e queries que a espera forçada entrega, antes de o jogo ler, sem a frente esperar a fila inteira da GPU. O `idle` continua só como teto. |
-| Entre um e outro | Repetir os pares, para separar efeito de ruído. |
-
-### 15. Resultado do teste 14: a espera forçada do acquire custa 3,5 ms/quadro na Base e ~5 ms no Combo
-
-**Fonte.** Prints do overlay sem stats, mesma build `99a68c0626` e mesma cena. Uma partida por braço. B0 e C0 são da
-manhã; B1 e C1, da tarde. Os arquivos estão na pasta da rodada:
-`anexo-oot-pin-keep-idle-semstats-31fps.webp`, `anexo-oot-combo-keep-idle-semstats-29fps-a.webp` e `-b.webp`.
-
-| Braço | Quadro médio | FPS | `1% low` | >40 ms/min | Janela do overlay |
-| --- | ---: | ---: | ---: | ---: | --- |
-| B0, Base (`pin`, `keep`) | 36,1 ms | 28 | 24,2 | 14,8 | settling, 32 s |
-| **B1, Base + `idle`** | **32,6 ms** | **31** | **25,1** | **4,4** | settling, 27 s |
-| C0, Combo (`pin`, `render_thread`, `stale`, `keep`) | 39,6 ms | 26 | 21,5 | 350,9 | settling, 38 s |
-| **C1, Combo + `idle`** (duas leituras) | **34,1–34,7 ms** | **29** | 21,8–23,9 | 19–54 | settled, metades diferem 1,2% e 2,9% |
-
-**Diferenças:**
-- **Base:** −3,5 ms/quadro, −9,7%.
-- **Combo:** −4,9 a −5,5 ms/quadro, −13 a −14%, com as quedas acima de 40 ms indo de 351 para 19–54 por minuto.
-
-As duas passam do limiar de 3 ms com folga, maior que o ruído de uma partida (~0,5 ms). Pela regra da seção 14,
-**abre-se o desenho.**
-
-**Imagem.** O brilho lavado aparece no B1 e na segunda leitura do C1: os prints estão mais claros e enevoados que os
-de B0 e C0. É o defeito conhecido do V1.5. **O `idle` continua sem poder ser padrão.** Com imagem certa, B1 cumpriria
-a meta do `AGENTS.md` na sacada parada: média ≥30 FPS, `1% low` ≥25 e quedas perto de zero.
-
-**Retirada.** "Sem a espera pela GPU, o Combo passaria a ser o braço rápido" (seção 11). Com `idle`, o Combo ficou em
-34,1–34,7 ms contra 32,6 ms da Base: continua 1,5–2 ms atrás.
-
-**O desenho a abrir (classe contrato; ordem do planejador, revisão do revisor).**
-
-- **Problema.** No acquire não atendido, `ForceFencesForAcquire` (`puller.cpp:277`) → `ReleaseFences(true)` →
-  `WaitPendingFences(force)` faz a frente esperar **todos** os fences pendentes. Isso é a fila inteira da GPU. A
-  espera existe para entregar à memória do jogo os downloads de buffer (0,4–20,9 MB/s) e os lotes de queries que os
-  fences carregam: o jogo lê um desses buffers sem sincronizar (V1.5).
-- **Pergunta 1:** o que exatamente o jogo precisa ver antes de seguir? Só os fences que carregam entrega, ou todos?
-- **Pergunta 2:** dá para a entrega chegar cedo, sem a frente esperar? Duas formas possíveis:
-  - **Cedo na GPU:** enviar a cópia de download logo depois do trabalho que escreve o buffer, para a GPU terminá-la
-    antes de a frente chegar ao acquire.
-  - **Cedo na memória do jogo:** a thread de fences entrega assim que a GPU sinaliza, sem depender de quem consulta.
-- **O que derruba o desenho:** o brilho variar com ele ligado, ou o ganho medido ficar abaixo de 3 ms/quadro, que é o
-  teto que o `idle` deu.
+---
 
 ## Abertura a 48–60 FPS — primeira captura na Base
 
