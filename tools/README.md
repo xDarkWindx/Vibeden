@@ -54,6 +54,9 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   descriptors compared too. A difference it lists is read on both sides before it is called a value difference.
 - `diagsession-json`: converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis
   (`diagsession-json/README.md`); a diagnosis tool, not a harness.
+- `etl-ledger/etl_ledger.py`: who waits for whom, from the context switches of a Windows kernel ETL capture: time on
+  the CPU and waits by waker for the GPU threads, and what the front did while the back waited
+  (`docs/critical-path-study.md` 8.1); a diagnosis tool, not a harness, with no test.
 - `perf-report`: the figures of a Windows round from its log and frame CSV (`perf-report/README.md`).
 - `dumps/shader_zip.py`: the single archive of dumped guest shaders, `docs/dumps/shaders.zip` (add an arrival, drop
   programs that are done with, extract all or one arrival, check against the manifest); its tests are

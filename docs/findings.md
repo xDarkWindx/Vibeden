@@ -104,6 +104,9 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O que a thread de render tira da trás no Ocarina, e o que acrescenta? | Tira 2,7 ms de draw do E (13,4 → 10,7) e põe 9,2 ms no R: +6,5 ms de CPU. O lado de buffers (4,9 ms) fica no E, como no Fritchii; o E ganha ~3,3 ms de captura de handles, cópia da visão e contabilidade. O R trabalha ~10,8 ms e gira o resto. | medido (2 perfis); mapa por subagente, conferido por amostra | `draw-path-plan.md` 32.136 |
 | Quanto a camada 2 (E mais leve com `render_thread=on`) pode render? | ~5 ms a menos de trabalho no E (prólogo, visão enxuta, handles em fluxo, upload inline sem alcançar o R, dispatch postado): Combo de 39,5 para 33 a 35 ms. **retirada:** os "18 a 22 ms" de 32.116; o lado de buffers não sai do E. | hipótese (desenho em revisão) | `draw-path-plan.md` 32.136 |
 | A espera forçada do acquire existe por fechar um lote novo no fim da fila? | Não: o marcador é stub em 100% das esperas e a cauda depois dos fences à frente é 1 µs de 0,99 ms; a espera é a GPU terminando fences reais já enfileirados. | medido (`185338`, NAF-M) | `draw-path-plan.md` 32.139 |
+| Onde está a distância do Ocarina para as referências (28 contra 41 a 55 FPS)? | Em tempo morto, não em trabalho: o E trabalha 23,3 ms num quadro de 36,1 (Fritchii sem render thread: 23,0 em 24,4). Fence forçado 5 ms, listas, e passo travado (121 drenos por quadro). | medido, 1 partida por braço | `critical-path-study.md` 8.1 |
+| O que a Frente fazia enquanto o E passava fome (Combo, kernel)? | De 11,55 ms por quadro: 5,62 esperando a thread de fences, 3,93 esperando o driver, 1,04 na CPU. O dreno não é tempo morto: o E trabalha em 92% dele. | medido, ETL de 37 quadros, `tools/etl-ledger` | `critical-path-study.md` 8.1 |
+| Por que a Frente drena em 73 acquires por quadro? | 51 são "maior ou igual" sobre QMD por sinal (sem nota na Frente), 15 são igualdade com o alvo já publicado, 7 legítimos; mais 33 rechecagens de igualdade, que drenam sempre. | medido (`095412`) e verificado no código | `critical-path-study.md` 8.3 |
 
 ## Desempenho: o que os forks fazem
 
@@ -151,6 +154,8 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | `native_acquire_fences=posted` roda o Ocarina? | Não: trava antes da cena, com ou sem `direct`, mesmo depois da correção de `57854473`; o alarme mostra canais à espera de um release que não está em fila nenhuma. Retirado. | medido, 3 partidas | `draw-path-plan.md` 32.143, 32.146 |
 | Ler a palavra do semáforo direto na Frente, sem dreno (`acquire_answer=direct`), acelera o Ocarina? | Não: +15 ms na Base (50,2 contra 35,3 ms) e vegetação e sombras somem ao girar a câmera. Retirado. | medido, 1 partida, overlay | `draw-path-plan.md` 32.145 |
 | A camada 2 (XP-3, C2-1 a C2-4) alivia o Combo? | Pouco: 40,7 → 38,2 ms com a imagem certa; o Combo segue mais lento que a Base (35,3 ms). | medido, 1 partida, overlay | `draw-path-plan.md` 32.145 |
+| O Lichii espera a GPU no acquire não atendido? | Abaixo de `High`, não: o aviso de `WaitPendingFences` roda na hora (`fence_manager.h:105`, `:136-138`); a ordem vem da liberação marcada como fence atrás de fence próprio (`query_cache.h:399-402`). Aqui `SignalFence(func, true)` espera a fila inteira. | verificado | `critical-path-study.md` 8.4 |
+| Por que `direct` custou 15 ms? | Sem dreno, o canal suspenso cai no `sleep_for(1 ms)` do laço da Frente, 7 vezes por quadro; a referência acorda por evento (`gpu_thread.cpp:102-178`, `nx2.h:485-503`). | verificado no código; efeito medido em 32.145 | `critical-path-study.md` 8.5 |
 
 ## Desempenho: ideias avaliadas e descartadas
 

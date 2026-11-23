@@ -4,19 +4,20 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **Regras (`5c61ed2f`; `AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
-- **Rodada do lote XP lida (`draw-path-plan.md` 32.145):** `acquire_answer=direct` `retirado` (+15 ms, imagem errada);
-  `posted` `retirado` (trava, 32.146); camada 2 (XP-3) fica atrás de `render_thread=on` (Combo 40,7 → 38,2 ms; Base
-  35,3 ms). A forma da referência não cabe numa política (mecanismo maior no `xFritchx`).
-- **XP-4, com o codador:** dois contadores de teto (draws com estado resolvido repetido; command lists repetidas).
-  Mecanismo só com teto de 70% ou mais. Ideia 3 (gravação Vulkan em paralelo) fica para depois.
-- **Etapa 0 (32.119 §1):** 37,5 → 26,9 → 18,6 ms; o piso é a Frente.
+- **Estudo 2 (`critical-path-study.md` 8) é o rumo:** o trabalho do E (23,3 ms) já é o quadro das referências de uma
+  thread de trás; a distância é tempo morto. Kernel, Combo: de 11,55 ms de fome do E, 5,62 com a F na espera forçada de
+  fence e 3,93 no driver. Base: 121 drenos por quadro (passo travado) e fence 5,0 ms.
+- **Plano SL-0 a SL-6 (8.6).** Com o codador: retirar `direct` e `posted`, depois SL-1 (Frente por evento) e SL-2
+  (liberação atrás do fence, sem espera forçada; teto medido 3,5 ms Base, 5 ms Combo). Com o usuário: SL-0, build PGO.
+- **Lote XP (32.145, 32.146):** `direct` e `posted` `retirado`; camada 2 fica atrás de `render_thread=on` (38,2 ms).
 - **Memória de vídeo: resolvida no `dev` (7.10.47).** Antes do `main`: VM-1-D2 e imagem.
-- **Etapa 1 do `32.115`**: segue aberta, com o usuário.
-- Próxima ação: ler a entrega do XP-4 e montar a partida com stats.
+- **Etapa 1 do `32.115`** (divergência `094916`): aberta, com o usuário; barra o SL-5 (listas).
+- Próxima ação: ler a entrega de SL-1 e SL-2, montar as partidas (Base e Combo, com e sem as duas políticas) e
+  escrever "previsto X, medido Y" em 8.6. Depois SL-3 (latch e igualdade), que é pequeno.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `draw-path-plan.md` 32.116, 32.119, 32.136, 32.139 e 32.140; `PlanoCompartilhado.md`, seção "Vetor".
+- `critical-path-study.md` 8; `draw-path-plan.md` 32.136, 32.145 e 32.146; `PlanoCompartilhado.md` (Extra, Argon).
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
@@ -24,7 +25,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: retirada do XP-1 e do XP-2 e XP-4, depois VM-1-D2 (`inbox/coder.md`).
+- Para codador: SL-1 e SL-2, depois VM-1-D2 (`inbox/coder.md`).
 - Para revisor: nada (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

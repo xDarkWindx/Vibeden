@@ -31,6 +31,7 @@ o seu índice em `docs/README.md`.
 | Números de uma rodada do Windows | `perf_report.py` | `tools/perf-report/` |
 | Índice e regras dos logs guardados | `logs_index.py --check` | `tools/logs-index/` |
 | Perfil de CPU do Visual Studio em JSON | `diagsession_json.py` | `tools/diagsession-json/` |
+| Quem espera quem numa captura ETL do kernel | `etl_ledger.py` | `tools/etl-ledger/` |
 | Build do MSVC aproximado na nuvem | `msvc-check/run.sh` | `tools/msvc-check/` |
 | Portes de fork já levantados | a lista por item, com SHA | `docs/perf-ledger.md` 6 e 6.1; `docs/future-optimizations-plan.md` 9 |
 
@@ -382,6 +383,7 @@ Uma linha por ferramenta; o que cada uma cobre e como rodar está no `README.md`
 | `sparse-vector-harness` | `SparseLargeVector` regions (game-notes.md G1) | `tools/sparse-vector-harness/run.sh` |
 | `hwacod-harness` | hwopus 100 (game-notes.md G4) | `tools/hwacod-harness/run.sh`, `tools/hwacod-harness/mutants.py`, `tools/hwacod-harness/stubs.cpp` |
 | `diagsession-json` | converts a Visual Studio CPU profile (`.diagsession`) into a compact JSON for diagnosis (`diagsession-json/README.md`); a diagnosis tool, not a harness. | `tools/diagsession-json/diagsession_json.py`, `tools/diagsession-json/test_diagsession_json.py` |
+| `etl-ledger` | who waits for whom, from the context switches of a Windows kernel ETL capture (`docs/critical-path-study.md` 8.1); a diagnosis tool, not a harness, with no test. | `tools/etl-ledger/etl_ledger.py` |
 | `code-index` | confere que este índice lista todo arquivo nosso de `src/` e `tools/` e nada que sumiu (`--check`); `--skeleton` dá as linhas que faltam | `tools/code-index/code_index.py` |
 | `back-stats-harness` | Stats-B1: o `Report` e o `BeginSession` reais de `back_thread_stats.cpp` com log capturado: duas partidas; níveis (`back-thread-split-plan.md` 3.29): analisador, linhas, alarmes, cabeçalho, um relatório básico lido pelo `perf_report.py`; `Guest callbacks by core` (19.1); não cobre chamadores nem `core.cpp` | `tools/back-stats-harness/cases.cpp`, `tools/back-stats-harness/mutants.py`, `tools/back-stats-harness/run.sh` |
 | `bc-encoder-harness` | shaders reais ASTC→RGBA8→BC1/BC3 na GPU, oráculo BC e layout `bc_transcode.h`; não cobre reserva, pool, cópia nem scheduler | `tools/bc-encoder-harness/gpu.cpp` |
