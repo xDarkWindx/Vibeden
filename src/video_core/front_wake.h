@@ -13,6 +13,8 @@
 #include <mutex>
 #include <thread>
 
+#include "common/thread_budget.h"
+
 // SL-1 (docs/critical-path-study.md 8.4 to 8.6, policy front_wake=event; own port of the mechanism of xDarkWindx/xLichx
 // 1d471c6, gpu_thread.cpp 102-178 and nx2.h Nx2PendingWake and Nx2SemaphoreWaiters::OnWrite): the front, with a channel
 // suspended and the guest queue empty, waits on an event instead of sleeping 1 ms. What wakes it: a new guest command
@@ -41,12 +43,16 @@ public:
 
     /// Spins (yielding) until `until` or a notification; true when notified.
     [[nodiscard]] bool Poll(std::chrono::steady_clock::time_point until) {
+        // The overlay's thread rows (common/thread_budget.h): this yield loop is the front's spin, stamped at its edges.
+        std::uint64_t spin = Common::ThreadBudget::SpinBegin();
         while (std::chrono::steady_clock::now() < until) {
             if (woken.load(std::memory_order_acquire)) {
+                Common::ThreadBudget::SpinEnd(spin);
                 return true;
             }
             std::this_thread::yield();
         }
+        Common::ThreadBudget::SpinEnd(spin);
         return woken.load(std::memory_order_acquire);
     }
 
