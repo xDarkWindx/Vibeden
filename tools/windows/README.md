@@ -84,7 +84,7 @@ replaced by the tracked one. The script itself is the part that does not follow 
 `status` says when the tree's script differs.
 
 The variables and their values are in `docs/env-switches.md`. The file keeps four groups: the pieces of the open
-performance rounds (`pin`, `combo`, `sl`, `ind`, and whole rounds such as `sl-todas` and `combo-sl`), everyday profiles,
+performance rounds (`pin`, `combo`, `sl`, `ind`, `bal`, and whole rounds such as `sl-todas`, `combo-sl` and `combo-bal`), everyday profiles,
 the arms of the open A/B runs and, commented, the ones already done. Among the everyday ones, `base` turns the statistics
 on at the basic level (the performance lines of the report) and `medio`, `full` and `verify` add a level or the check of
 the binding memos to it: `base medio`, `base full keep`, `base verify` (`docs/back-thread-split-plan.md` 3.29). A

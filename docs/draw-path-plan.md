@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Plano SL do estudo `critical-path-study.md` 8: **SL-1 a SL-4 e a parte de compute do SL-5 `entregue`** como políticas desligadas (32.149 a 32.153); falta a rodada do Windows. Falta no SL-5 o tipo draw. `posted`, `direct` e SP-T `retirado` | 32.116 a 32.153; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). SL-5 com o tipo draw e BAL-0 a BAL-2 `entregue` como políticas desligadas, sem build do Windows nem partida (32.158, 32.161). Falta a rodada BAL (BAL-M). `posted`, `direct` e SP-T `retirado` | 32.116 a 32.161; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -881,3 +881,32 @@ Pedido do usuário: desenhar o equilíbrio E ~17 ms e R ~16 ms. Dois mapas de c�
 Sem a BAL-M não sei onde estão hoje os ~37 ms do Combo com as políticas ligadas. A leitura de que são as listas e a
 espera da Frente pelo R é hipótese, apoiada no kernel de antes das políticas e no que aconteceu na Base (32.157).
 
+### 32.161 BAL-0, BAL-1 e BAL-2 entregues por subagente e juntos no `dev` (planejador, 2026-11-23; `641f7213`, `eeb30718`, `0cb18723`, merge `d05ef686`; relato, não medido em jogo)
+
+Experimentos de 4.1: desligados por padrão, sem revisão prévia. Estado: `entregue`, sem build do Windows e sem partida.
+
+- **Desvio do desenho (aceito):** o registro de políticas só tem modos fixos, então é uma política por linha móvel,
+  `route_<linha>`, e não `render_route=...`; a rota `e+r` é o modo `e-r`. São 12: onze drenos (`e-r`/`e`) e
+  `route_carried_draw` (`lend`/`post`). A tabela é `kTable` de `video_core/render_route.h`; mover uma parte é trocar
+  a rota da linha. Só agem com `render_thread=on`; o log diz `[RenderRoute] routes: ...`, ou avisa que estão inativas.
+- **Drenos que ficam em `e-r`** (a tabela nem lista `e`): `bind` (escreve estado que o R lê), `front_3d` (não
+  auditado), `front_compute` (uma vez por estado), `other`, `back_macro_verify`. As operações do E (`op_*`) estão na
+  tabela só com a rota de hoje: `lend` e `post` listados e recusados.
+- **BAL-1:** com a rota `e`, `GpuSplit::Drain`, `WaitUntil` e `WaitListCutSlow` não esperam o R; a Frente entra num
+  intervalo "E drenado" (`RenderThread::EnterFrontEDrain`) e a primeira entrada do rasterizador que toca estado do R
+  o alcança em `RasterizerVulkan::CatchUpRender` e promove o intervalo. Só `MustFlushRegion` com a parte do cache de
+  buffers deixou de alcançar. Relato do codador: fences, listas, slots e leituras de macro continuam alcançando, então o
+  ganho de `list_cut` e `gpu_written_list` deve ser pequeno; a marca `GuestWriteOpMark` da referência não foi portada,
+  porque report postado só escreve na memória do jogo por uma entrada de fence, que alcança o R.
+- **BAL-2:** `RasterizerVulkan::DrawCarried` posta pelo `TryPostDraw` com o slot; o R grava `vkCmdDrawIndirect`. O
+  que o `TryPostDraw` recusa é emprestado como antes. A cópia para o slot ficou no E.
+- **Conferido por mim no diff:** com tudo desligado, os três sítios de dreno chamam `WaitForRenderAtDrain` e
+  `EnterFrontDrain` como antes, `CatchUpRender` e `MustFlushRegion` não mudam de caminho, e `DrawCarried` empresta.
+- **Linha nova** `Routes (BAL)`, depois de `Render thread`: drenos por sítio com a rota e a espera pelo R, a espera
+  adiada ("later"), as esperas do E pelo R por operação, e postados e emprestados do draw levado.
+- **Resíduos declarados (hipótese, sem caso):** com `release_landing=fenced`, um acquire de rota `e` pode ler a
+  palavra velha uma vez e consultar de novo; sem streamer de samples, a escrita imediata no R não está coberta.
+- **Falta:** postar a cópia do slot ao R (hoje o E espera o R em cada entrada levada) e a BAL-M. Perfis prontos em
+  `tools/windows/vibeden.profiles.psd1`: `combo-sl` (controle) e `combo-bal`.
+- **O que derrubaria:** `Routes (BAL)` com a espera "later" igual à que saiu do dreno (a espera só mudou de lugar
+  pela terceira vez), ou quadro igual entre `combo-sl` e `combo-bal`.

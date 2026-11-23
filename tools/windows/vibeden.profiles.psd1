@@ -10,7 +10,7 @@
 @{
     Profiles = @{
         # The open performance rounds (docs/draw-path-plan.md 32.153 to 32.160), without statistics. Pieces, to compose:
-        # "pin" is the Base, "pin combo" the Combo, "pin sl", "pin combo sl ind"; with statistics, "medio pin combo sl".
+        # "pin" is the Base, "pin combo" the Combo, "pin sl", "pin combo sl ind"; with statistics, "medio combo-bal".
         pin      = @{ EDEN_POLICY = 'gpu_thread_placement=pin' }
         combo    = @{ EDEN_POLICY = 'render_thread=on,macro_query_reads=stale' }
         sl       = @{ EDEN_POLICY = 'front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all' }
@@ -18,6 +18,11 @@
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
+
+        # BAL (32.160 and 32.161; only acts with the Combo): the eleven front drains that may wait for E alone, and the
+        # carried list draw posted to R. "bal" is the piece; "combo-bal" is the Combo with every SL experiment and BAL.
+        bal      = @{ EDEN_POLICY = 'route_drain_native_acquire=e,route_drain_semaphore_acquire=e,route_drain_acquire=e,route_drain_macro_memory=e,route_drain_signal_sync=e,route_drain_list_cut=e,route_drain_gpu_written_list=e,route_drain_back_macro_read=e,route_drain_back_macro_replay=e,route_drain_back_macro_code=e,route_drain_back_macro_escape=e,route_carried_draw=post' }
+        'combo-bal' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect,route_drain_native_acquire=e,route_drain_semaphore_acquire=e,route_drain_acquire=e,route_drain_macro_memory=e,route_drain_signal_sync=e,route_drain_list_cut=e,route_drain_gpu_written_list=e,route_drain_back_macro_read=e,route_drain_back_macro_replay=e,route_drain_back_macro_code=e,route_drain_back_macro_escape=e,route_carried_draw=post' }
 
         play     = @{ }
         # The statistics at the basic level: the performance lines only (docs/back-thread-split-plan.md 3.29).

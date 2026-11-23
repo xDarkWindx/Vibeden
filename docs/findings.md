@@ -109,6 +109,8 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Por que a Frente drena em 73 acquires por quadro? | 51 são "maior ou igual" sobre QMD por sinal (sem nota na Frente), 15 são igualdade com o alvo já publicado, 7 legítimos; mais 33 rechecagens de igualdade, que drenam sempre. | medido (`095412`) e verificado no código | `critical-path-study.md` 8.3 |
 | `uniform_stream_reuse=keep` rende na Base? | Não foi demonstrado: sem stats, 37,2 ms com `keep` e 36,9 ms sem (`20167ffd`). Com stats o `keep` custa +2,5 ms em `stage buffers`, só da estatística. Saiu dos perfis de medida. | medido, 1 partida por braço, overlay | `draw-path-plan.md` 32.148 |
 | Por que tirar a espera forçada e os drenos de acquire não baixou o quadro? | A espera mudou de lugar: pouso atrás do fence (562 µs cada), depois listas (71 paradas e 10,5 ms por quadro contra 23 e 1,5). E a Base é limitada pelo E: quadro = E ocupado 29,8 + parado 6,1 ms. | medido, 1 partida por braço, stats | `draw-path-plan.md` 32.157 |
+| No Combo, a divisão do draw entre E e R é pior que a da referência? | Não: é a mesma; o E espera o R só 1,85 ms por quadro. O que difere é a Frente esperar o R em todo dreno, e o draw levado ser emprestado. | verificado no código dos dois; a espera, medida em 1 partida | `draw-path-plan.md` 32.160 |
+| Dá para a Frente drenar só o E, e postar o draw levado? | Está no `dev`, desligado: políticas `route_<linha>` (tabela em `video_core/render_route.h`). Ganho não medido; Windows não compilou. | relato de subagente, diff lido | `draw-path-plan.md` 32.161 |
 
 ## Desempenho: o que os forks fazem
 

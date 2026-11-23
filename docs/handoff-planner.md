@@ -14,8 +14,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **O usuário não quer mais rodadas de medida avulsas.** Não pedir partida sem um motivo forte e sem juntar tudo numa.
 - **Caíram (32.145 a 32.148):** `posted`, `direct`, reaproveitar draw, cache de listas; `keep` sem ganho.
 - **Por que não rendeu (32.157):** a espera mudou de lugar e a Base é limitada pelo E. SL-5 com draw no `dev` (32.158).
-- **Desenho BAL (32.160), rascunho:** o Combo perde por espera, não por divisão; C2-5 não entra. Próxima ação: com o
-  aval do usuário, pedir BAL-1 e BAL-2 como experimentos; a BAL-M (uma partida do Combo com stats e perfil) ordena o resto.
+- **BAL-0 a BAL-2 no `dev` (32.161), desligados, sem build do Windows:** políticas `route_<linha>`; perfis `combo-sl` e
+  `combo-bal` rastreados em `tools/windows/vibeden.profiles.psd1`. Próxima ação: a rodada BAL, uma só (`windows-pending.md`).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
