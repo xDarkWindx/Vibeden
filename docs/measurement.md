@@ -92,12 +92,36 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
 
 | Ferramenta | Liga com | Mostra | Interferência declarada |
 | --- | --- | --- | --- |
+| **Tempo por thread no overlay** (seção 2.1) | overlay de desempenho visível; nenhuma variável | trabalho e giro de cada thread da GPU e do núcleo do jogo mais ocupado, em ms por quadro; `limited by`; linha `[ThreadBudget]` no log a cada ~10 s | escondido: uma leitura relaxada onde um laço de espera começa a girar; visível: dois `rdtsc` por episódio de giro e uma chamada de sistema por thread a cada atualização do overlay; custo em FPS não medido |
 | Estatísticas da thread de trás e CSV de quadros | `EDEN_BACK_THREAD_STATS=1` (níveis `2`, `3` e grupos) | relatório por janela, repartição do quadro, alarmes | até ~0,5 FPS no FE saudável; ~1 FPS no Zelda (observação do usuário em semanas, sem A/B de método fixo); no nível `basic` liga `NoteHandleTableBytes` (CityHash por tabela) e o relógio por pacote do `render_thread` |
 | Coerência das escritas seguradas | `EDEN_LIST_DIAG=pop,blk[,blkcmp]` | o que a lista leu contra o que estava segurado | o `Finish` do `blkcmp` zera as queries de oclusão |
 | Configuração efetiva | `EDEN_POLICY`; linha `[Policy] effective` do log | o valor de cada política e de onde veio | nenhuma |
 | Releitura de macro do Switch 2 | `EDEN_NX2_MACRO_REFRESH=1` | — | muda o comportamento: é opt-in |
 | Saúde da tradução e dos bindings | `perf_report.py --summary`, linhas `health` | acesso global não rastreado, bindings e views nulos por motivo, políticas fora do padrão | nenhuma (lê o log) |
 | Captura de quadro | NVIDIA Nsight Graphics, Frame Debugger ao vivo (`EDEN_POLICY=capture_compat=on` no `vibeden-cli.exe`, seção 5) | draws, recursos e a lista de eventos (`events.csv`) | serializa o quadro; `capture_compat=on` desliga fastmem, descriptor buffer, aftermath, validation, apresentação/shaders assíncronos, `vk_pipeline_cache`, `render_thread`, `draw_sides=parallel` e `gpu_thread_placement=pin`; desmarcar "Coherent Memory Write Watches" no Nsight |
+
+### 2.1 Tempo por thread no overlay (planejador, 2026-11-23; `63c138d9`, `3e019424`, `89663f4b`, merge `43f7b198`; relato de subagente, diff lido; sem build do Windows)
+
+Pedido do usuário: ver no overlay quanto cada thread gasta, como o Fritchii, sem pagar o custo das estatísticas.
+Decisão de custo por camada: `plan.md` 4.
+
+- **Fonte:** as threads se registram pelo nome em `Common::SetCurrentThreadName` (`common/thread_budget.h`); o overlay lê
+  o tempo de CPU de cada uma ao atualizar (`QueryThreadCycleTime` no Windows, com queda para `GetThreadTimes`). Porte do
+  `frame_budget` do `xFritchx` `c36d853`.
+- **O que difere da referência:** tempo de CPU inclui o giro em `Pause`, que aqui é grande (a Render gira ~10 ms por
+  quadro, `draw-path-plan.md` 32.162). Cada thread soma o tempo em que girou esperando, carimbado só nas bordas do laço
+  de espera (`ThreadBudget::SpinBegin` e `SpinEnd` em `GpuSplit::WaitForBack`, `GpuSplit::BackLoopImpl`,
+  `FrontWake::Poll` e nas esperas do `Channel` da Render), e o overlay mostra **trabalho = CPU − giro**, com o giro ao lado.
+- **Linhas:** `front`, `back`, `render`, `worker`, `fence`, `game` (o núcleo mais ocupado), em ms por quadro
+  (fração × 1000 / FPS do jogo); `limited by <thread>` quando o trabalho de uma passa de 85% do quadro
+  (`ThreadBudgetView::LimitShare`). Grupo sem thread não aparece.
+- **Limites declarados:** o giro é medido em tempo de parede, então uma preempção no meio do giro baixa um pouco o
+  trabalho (satura em zero); worker, fence e os núcleos do jogo não têm carimbo de giro; dormir não conta em nenhum dos
+  dois. A linha de GPU ocupada da referência (timestamps por submissão) não foi portada.
+- **Não compilado por nada:** `src/yuzu/render/performance_overlay.{h,cpp}` e `src/yuzu/main_window.cpp` (Qt); o ramo
+  `_WIN32` de `thread_budget.cpp` só passou por mingw. O primeiro build do Windows é o teste.
+- **Uso na análise:** a captura do overlay responde "qual thread limita" e "a espera sumiu ou mudou de lugar" sem
+  partida com stats; o que derrubaria é a soma de trabalho e giro não bater com o perfil de CPU da mesma cena.
 
 Ainda não existe: o verificador por amostragem; o relatório de saúde dentro do emulador.
 
