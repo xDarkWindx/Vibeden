@@ -1,12 +1,11 @@
 # Itens abertos sem pedido nem dono
 
 O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e passa a valer o quadro do doc dele
-(`handoff-template.md`, regra da seção 6). Mudou de `handoff-planner.md` 6 para cá em 2026-11-12 (revisão de rotina,
-Rot-D4), sem mudar o texto. A ordem do trabalho de desempenho não mora aqui: está no mapa de `perf-ledger.md`.
+(`handoff-template.md`, regra da seção 6). A ordem do trabalho de desempenho não mora aqui: está em `plan.md` 1.
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | idem |
+| Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | `critical-path-study.md` 8.6 |
 | `storage-cache-harness` não compila no `dev` (`NoteGuestWrite`, `SynchronizeAndMarkStorageBinding`), já em `c9529fe3` | média: harness parado esconde regressão | `draw-path-plan.md` 32.153 |
 | Retirar `uniform_stream_reuse=keep` (mitigação relaxada sem ganho demonstrado na Base); antes, um par no Combo sem stats | baixa: limpeza | `draw-path-plan.md` 32.148 |
 | **Fritchii v6.2 — desempenho/AMD (sem `if` por jogo):** (1) occlusion flags sem host query via BDA em fragment shader (+9% FPS na RX 9070 XT, generalizar por propriedades do estado/pipeline em vez de por título, `c25af56d..c1c617d3`); (2) adiar submit de decode ASTC para fora do pacote de `render_thread` (`9e84842c`, `FRITCHII_ASTC_HELD_DEFER`) para destravar `render_thread=on` no driver proprietário AMD | média (alta quando a RX 9070 XT entrar nas medidas) | `findings.md` (Fritchii v6.2) |
@@ -38,7 +37,6 @@ Rot-D4), sem mudar o texto. A ordem do trabalho de desempenho não mora aqui: es
 | **Perda de dispositivo na AMD na primeira carga do Ocarina (usuário, RX 9070 XT):** com `use_asynchronous_shaders` ligado, o worker do Vulkan, que submete os comandos, espera um pipeline em compilação (`graphics-wait` 2.276,9 ms, compilações de driver de ~2,4 s em paralelo) e o driver estoura o tempo limite 0,5 s depois; na NVIDIA só demora. A corrigir: o worker não espera pipeline sem limite (adiar o draw, ou esperar fora da thread que submete) | alta quando a máquina AMD entrar nas medidas: o jogo não abre nela | `findings.md` (shaders), `logs/2026-11-15-amd-perda-dbbc07c/` |
 | Sugestão de configuração por comportamento observado e perfil recomendado por título (`AGENTS.md` 4, regra de 2026-11-11): sem desenho. Primeiro caso candidato: avisar quando o coletor de texturas aperta com memória de vídeo sobrando | média: ajuda quem tem 8 GB e quem distribui | `AGENTS.md` 4; `gpu-contract-inventory.md` 7.10.3 |
 | `JoinTextureInfo` não remapeia o `descriptor_index` das instruções do vértice B (preexistente; o S13c passa a recusar o caso que o expõe) | baixa: programa de dois vértices com textura de tabela é raro | `native-shader-gaps.md` S13.31 (S13c-B3), S13.33 |
-| Chaves da E1-C e `EDEN_NATIVE_SSBO_MARK_EXTENT`: apagar (M5, liberado) | mecânica | `history/mechanical-lot-2026-11-10.md` M5 |
 | VIC-B1 a VIC-B8: defeitos de correção do VIC e da apresentação, preexistentes | **alta** (`AGENTS.md` 2, "crítico continua crítico"); sem pedido; palpite comum no fim da seção | `video-plan.md` 7 |
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
 | 7.1, problema A (download antigo sobre escrita pendente); H1-b (`ObtainCPUBuffer` sem marca); resíduo do T4.3 | contrato; sem data | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |

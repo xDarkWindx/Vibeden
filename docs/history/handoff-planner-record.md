@@ -463,3 +463,17 @@ As anteriores: `history/handoff-planner-record.md`.
 - Para o `msvc-check` instanciar os gabaritos do cache, passar as unidades do Vulkan com `--all-lines -- <arquivos>`.
 
 As demais (Windows, `vibeden.ps1`, regras que já estão no `AGENTS.md`): `history/handoff-planner-record.md`.
+
+## Retirado do plano em 2026-11-23 (linhas tiradas de `plan.md` 5 na limpeza; a fonte de cada uma continua valendo)
+
+| Conclusão | Por que caiu |
+| --- | --- |
+| "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |
+| "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
+| "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
+| "`C3-E1` corta ~985 polls/s de `AcquireEqual` via válvula e `C3-E2` (QMD inline) corta os ~1.650/s `fresh not met` no Ocarina" | `Wait` de 1 ms em `AcquireEqual` perde contador `N→N+1` e trava o boot (`Lote1-B1`); os ~1.650/s `fresh not met` vêm de **report 3D**, não de QMD (`draw-path-plan.md` 32.27) |
+| "`C3-E4` no Bloco Crítico 3 publica `Report3D` e reativa a válvula para `AcquireGequal`" | `ProcessQueryGet` já publica `Report3D` e `OnPoll` já usa a válvula em `AcquireGequal`; os `1.052 polls/s` em `103726` são `OpAcquireEqual`, proibido por `C3-E1-B1`/`Lote1-B1` (`draw-path-plan.md` 32.89) |
+| "`WaitSubmittedListCopyTick` congela F, E, R e o worker 9,26 ms por quadro" | era uma seleção de CvTrace no Combo, não uma medida por quadro; na Base essa espera é ~0,9 ms por quadro, e a fome do E é quase toda a espera forçada de fence (`PlanoCompartilhado.md`, Astra, "Opinião do planejador" 1 e "Vetor" 1) |
+| "A espera forçada do acquire como tíquete (SP-T) recupera até 3,5 ms" | com as guardas de leitura e de publicação que a segurança exige, o E não recebe trabalho antes da entrega; fatia medida de 0,05 ms por quadro (`draw-path-plan.md` 32.130 e 32.131) |
+| "O que enche a memória de vídeo andando é textura ASTC recomprimida" | o censo mostra `BadOverlap`; `CostlyLoad` fica estável (`gpu-contract-inventory.md` 7.10.43) |
+| "A espera forçada do acquire existe por fechar um lote novo no fim da fila" | o marcador é stub em 100% das esperas e a cauda é 1 µs de 0,99 ms; a espera é de fences reais já enfileirados (`draw-path-plan.md` 32.139) |
