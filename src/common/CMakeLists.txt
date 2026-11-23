@@ -123,6 +123,9 @@ add_library(
     swap.h
     thread.cpp
     thread.h
+    thread_budget.cpp
+    thread_budget.h
+    thread_budget_view.h
     adpf.cpp
     adpf.h
     thread_queue_list.h
