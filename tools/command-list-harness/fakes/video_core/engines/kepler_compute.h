@@ -64,6 +64,14 @@ public:
     void FrontCallMethod(Core::System&,VideoCommon::GpuSplit&,u32,u32,bool,const GPUVAddr*);
     void FrontCallMultiMethod(Core::System&,VideoCommon::GpuSplit&,u32,const u32*,u32,u32,const GPUVAddr*);
     void FrontRunMacro(Core::System&,VideoCommon::GpuSplit&,FrontState&);
+    // SL-5 (gpu_written_lists=indirect): no carried words in the fixture, the macros run as before; the carried path
+    // (ComputeFront) is tested by tools/gpu-written-lists-harness.
+    void* list_front = nullptr;
+    VideoCommon::ListIndirect::FallBack FrontTakeListWords(VideoCommon::GpuSplit&, u32, u32, u32) {
+        return VideoCommon::ListIndirect::FallBack::Refused;
+    }
+    template <class Macro, class Emit>
+    bool FrontRunCarried(VideoCommon::GpuSplit&, FrontState&, u32, Macro&, const Emit&) { return false; }
     void CallMethod(Core::System&,u32,u32,bool) override {}
     void CallMultiMethod(Core::System&,u32,const u32*,u32,u32) override {}
 };

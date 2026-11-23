@@ -3692,7 +3692,8 @@ Binding BufferCache<P>::ComputeStorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf
             const auto& launch_desc = kepler_compute->launch_description;
             const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};
             std::optional<std::array<u32, 3>> grid;
-            if (!kepler_compute->GetIndirectComputeAddress()) {
+            // SL-5: a grid a list slot holds (docs/critical-path-study.md 8.6) is the host GPU's, as an indirect one.
+            if (!kepler_compute->GetIndirectComputeAddress() && !kepler_compute->GetIndirectListSlot()) {
                 grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};
             }
             const std::optional<u64> bytes = Shader::ResolveStorageWriteExtent(write_extent, block, grid);

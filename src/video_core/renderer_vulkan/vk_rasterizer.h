@@ -22,6 +22,7 @@
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_vulkan/blit_image.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
+#include "video_core/renderer_vulkan/vk_list_slots.h"
 #include "video_core/renderer_vulkan/vk_descriptor_buffer.h"
 #include "video_core/renderer_vulkan/vk_descriptor_pool.h"
 #include "video_core/renderer_vulkan/vk_fence_manager.h"
@@ -166,6 +167,11 @@ public:
     std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> TakeGpuWrittenListSnapshot(
         std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, u64 epoch,
         VideoCommon::GpuWrittenList::ListSnapshot& snapshot) override;
+    /// docs/critical-path-study.md 8.6, SL-5: the slots exist only with gpu_written_lists=indirect (vk_list_slots.h).
+    VideoCommon::ListIndirect::SlotTable* ListSlots() override;
+    void SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) override;
+    bool LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) override;
+    void ReadListSlots(std::span<const u32> slot_ids, std::span<u32> words) override;
     bool SupportsCommandCapture() const override { return true; }
     void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
         const std::shared_ptr<VideoCommon::CmdDiag::Request>& request,
@@ -376,6 +382,8 @@ private:
     PipelineCache pipeline_cache;
     AccelerateDMA accelerate_dma;
     FenceManager fence_manager;
+    /// SL-5 (gpu_written_lists=indirect): created by the constructor with the policy only; null otherwise.
+    std::unique_ptr<ListSlotBuffer> list_slots;
 
     void CollectCommandCapture();
     struct CommandCapture;
