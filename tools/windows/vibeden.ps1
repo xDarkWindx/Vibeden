@@ -1005,7 +1005,7 @@ function Show-Menu($cfg) {
         Show-Status $cfg
         Write-Host ''
         Write-Host ' 1) all (update + build + deploy)   2) build + deploy   3) build + deploy Pai'
-        Write-Host ' 4) run a profile                   5) run a profile on Pai'
+        Write-Host ' 4) run a profile                   4p) run a profile on Pai (the old build)'
         Write-Host ' c) custom run (NAME=value;...)     cp) custom run on Pai'
         Write-Host ' 6) list logs                       7) pack logs to send     p) push logs to origin (no zip)'
         Write-Host ' 8) build and run the tests (filter: Enter for the default)'
@@ -1017,7 +1017,9 @@ function Show-Menu($cfg) {
                 '2' { Invoke-Build $cfg 'Main'; Invoke-Deploy $cfg 'Main' }
                 '3' { Invoke-Build $cfg 'Pai'; Invoke-Deploy $cfg 'Pai' }
                 '4' { Invoke-Run $cfg 'Main' (Read-ProfileChoice $cfg) }
-                '5' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
+                '4p' { Invoke-Run $cfg 'Pai' (Read-ProfileChoice $cfg) }
+                # 5 ran the Pai tree and was typed by mistake for 4: it only says where that went.
+                '5' { Write-Host 'Nothing run: the Pai tree is 4p now (4 runs the main tree).' -ForegroundColor Yellow }
                 'c' { Invoke-Run $cfg 'Main' (Read-CustomSpec $cfg) }
                 'cp' { Invoke-Run $cfg 'Pai' (Read-CustomSpec $cfg) }
                 '6' { $script:Pack = $false; Invoke-Logs $cfg }
