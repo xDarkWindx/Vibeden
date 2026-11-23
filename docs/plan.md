@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina** (Base+`pin`+`keep` 35,3 ms; Combo com camada 2 38,2 ms em `fa696baa`) | **Estudo 2 fechado** (`critical-path-study.md` 8): o trabalho do E (23,3 ms) já é o quadro das referências de uma thread de trás; a distância é tempo morto (fence forçado 5 ms, listas, passo travado). Plano SL-0 a SL-6. **SL-1 e SL-2 `em implementação`** (Frente acordada por evento; liberação atrás do fence, sem espera forçada): teto medido 3,5 ms na Base e 5 ms no Combo. SL-0 (PGO) com o usuário, sem código | codador / usuário (Windows) / planejador | `critical-path-study.md` 8; `draw-path-plan.md` 32.140 a 32.146 |
+| 2 | **Desempenho do Ocarina** (Base `pin` 36,9 ms; Combo com camada 2 38,2 ms) | Estudo 2 (`critical-path-study.md` 8): a distância é tempo morto. **SL-1 a SL-4 e a parte de compute do SL-5 `entregue`**, cada um atrás de política desligada (32.149 a 32.153). **Falta a rodada do Windows** (quadro em 32.153), que é também a primeira compilação completa. Depois: o tipo draw do SL-5 e o SL-6 | usuário (Windows) / planejador | `critical-path-study.md` 8; `draw-path-plan.md` 32.149 a 32.153 |
 | 3 | **Memória de vídeo andando no Ocarina (VM-1)** | **Resolvido no `dev`, medido num par** (7.10.47): com `collector_reach=skip-free` o cache fica em 5,1 a 6,1 GB andando; em `legacy` vai a 10,5 GB. O quadro andando não mudou. Falta antes do `main`: custo da passada (VM-1-D2, com o codador) e imagem conferida nos dois modos | codador / usuário | `gpu-contract-inventory.md` 7.10.47 |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -24,16 +24,15 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47):** resolvido no `dev` com `collector_reach=skip-free`; antes do `main` faltam o VM-1-D2 e a imagem conferida.
-- **SL-1 e SL-2 (`critical-path-study.md` 8.6):** porte do modelo de fence do Lichii; entregues (32.149), falta a partida.
-- **XP-4 lido (`draw-path-plan.md` 32.148):** draws repetidos 0,0%, palavras de lista repetidas 33,7%; as duas ideias de reaproveitamento caem e os contadores saem.
+- **Rodada SL (`draw-path-plan.md` 32.153):** cinco políticas novas à espera de medida no Windows.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Retirar os contadores do XP-4 (32.148); SL-1 e SL-2 (`critical-path-study.md` 8.6). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
+| Codador | Nada em aberto; depois da rodada, o tipo draw do SL-5 | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | SL-1 e SL-2 entregues (32.149; opcional: SL-0, o build PGO): Base e Combo, com e sem as duas políticas, sem `keep`. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `critical-path-study.md` 8.6 |
+| Usuário (Windows) | **Build e a rodada SL** (32.153): controle e as políticas em escada, Base e Combo; duas partidas de conferência com stats. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.153 |
 
 Sem pedido nem dono: `backlog.md`.
 

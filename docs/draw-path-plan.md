@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Lote XP lido (32.145, 32.146): `posted` e `direct` `retirado`; camada 2 fica atrás de `render_thread=on`. **O rumo passou ao estudo `critical-path-study.md` 8** (plano SL-0 a SL-6): SL-1 e SL-2 `em implementação`. SP-T `retirado` (32.131) | 32.116 a 32.146; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL do estudo `critical-path-study.md` 8: **SL-1 a SL-4 e a parte de compute do SL-5 `entregue`** como políticas desligadas (32.149 a 32.153); falta a rodada do Windows. Falta no SL-5 o tipo draw. `posted`, `direct` e SP-T `retirado` | 32.116 a 32.153; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -954,4 +954,22 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   noite não tocou. **Resolvido em `ff388cae`:** era o teste (a Frente chegava à espera depois de o R já ter retirado o
   pacote); o canal não tem defeito. 0 falhas em 250 no ASan e no TSan (relato).
 - **Na partida:** `acquire_answer=verify` com as políticas novas tem de dar zero erros, e `mispredicted` zero.
+
+### 32.153 SL-5 (parte de compute) entregue por subagente e junto no `dev`; quadro da rodada (planejador, 2026-11-23; `2b068cec` a `f0417f70`; relato, não medido em jogo)
+
+- **`gpu_written_lists=indirect`** (padrão segue `cut`; `critical-path-study.md` 8.6, SL-5). **Levada sem leitura de volta:**
+  a entrada de 1 a 3 palavras que é toda a chamada de uma macro de compute (0xe74 no Ocarina); as palavras ficam num slot
+  no host (`renderer_vulkan/vk_list_slots`), o dispatch sai indireto do slot e a palavra tomada por upload inline pousa
+  no cache de buffers. **Cai no `cut`, contado por motivo:** a chamada de macro 3D de 2 palavras (0xe62, o draw) e todo o
+  resto. Linha `Indirect lists (SL-5)`. `gpu_list_reads=verify` compara cada entrada levada com a leitura do `cut`.
+- **Falta (decisão do codador de parar num ponto coerente):** o tipo draw. Enquanto ele não existe, um corte com entrada
+  0xe62 ainda drena e espera a cópia: o ganho é parcial (hipótese).
+- **Conferido pelo planejador na árvore junta:** `msvc-check` contra `dae6b1af`, 44 arquivos, 0 achados; `policy-harness`;
+  `back-stats-harness`; `frame-stats-harness` 506 casos nos três builds. Relato do subagente: `gpu-written-lists-harness`
+  89 casos e 22 de gancho; `command-list-harness`. **Não compilado na nuvem:** os arquivos Vulkan, `kepler_compute.cpp`,
+  `buffer_cache.h`. `storage-cache-harness` já não compilava em `c9529fe3` (preexistente; vai ao `backlog.md`).
+- **Rodada do Windows (uma política por vez sobre a anterior; Base e Combo; sem stats; 60 s na sacada):**
+  controle; `front_wake=event,release_landing=fenced`; mais `acquire_equal=latched`; mais `front_release_notes=all`; mais
+  `gpu_written_lists=indirect`. Uma partida com `acquire_answer=verify` e outra com `gpu_list_reads=verify`, com stats,
+  para os contadores de erro (têm de dar zero). Derruba cada passo: imagem, canal preso (`[AcquireAlarm]`), ou sem ganho.
 

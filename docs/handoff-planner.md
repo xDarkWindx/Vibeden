@@ -5,15 +5,16 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 ## 1. Agora
 - **Regras (`5c61ed2f`; `AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
 - **Estudo 2 (`critical-path-study.md` 8) é o rumo:** o trabalho do E (23,3 ms) já é o quadro das referências de uma
-  thread de trás; a distância é tempo morto. Kernel, Combo: de 11,55 ms de fome do E, 5,62 com a F na espera forçada de
-  fence e 3,93 no driver. Base: 121 drenos por quadro (passo travado) e fence 5,0 ms.
-- **Plano SL-0 a SL-6 (8.6).** Com o codador: SL-1 (Frente por evento) e SL-2 (liberação atrás do fence, sem espera
-  forçada; teto medido 3,5 ms Base, 5 ms Combo). XP-4 lido (32.148): as duas ideias de reaproveitamento caíram; `keep` sem ganho, fora dos perfis.
-- **Lote XP (32.145, 32.146):** `direct` e `posted` `retirado`; camada 2 fica atrás de `render_thread=on` (38,2 ms).
-- **Memória de vídeo: resolvida no `dev` (7.10.47).** Antes do `main`: VM-1-D2 e imagem.
-- **Etapa 1 do `32.115`** (divergência `094916`): aberta, com o usuário; barra o SL-5 (listas).
-- Próxima ação: ler a entrega de SL-1 e SL-2, montar as partidas (Base e Combo, com e sem as duas políticas) e
-  escrever "previsto X, medido Y" em 8.6. Depois SL-3 (latch e igualdade), que é pequeno.
+  thread de trás; a distância é tempo morto (fence forçado, listas, passo travado).
+- **No `dev`, desligados, sem medida:** SL-1 `front_wake=event`, SL-2 `release_landing=fenced` (32.149), SL-3
+  `acquire_equal=latched` (32.150), SL-4 `front_release_notes=all` (32.152), SL-5 `gpu_written_lists=indirect`, só a
+  parte de compute (32.153). Feitos por subagentes na noite de 2026-11-23, juntos e conferidos na nuvem pelo planejador.
+- **Falta a rodada do Windows (32.153):** é a primeira compilação completa; se o build quebrar, corrigir primeiro.
+- **Caíram (32.145 a 32.148):** `posted`, `direct`, reaproveitar draw, cache de listas; `keep` sem ganho.
+- **Memória de vídeo:** resolvida no `dev` (7.10.47); VM-1-D2 entregue (7.10.48); falta a partida por modo.
+- **Etapa 1 do `32.115`** (divergência `094916`): aberta, com o usuário.
+- Próxima ação: ler a rodada SL, escrever "previsto X, medido Y" em `critical-path-study.md` 8.6, promover ou apagar
+  cada política; depois o tipo draw do SL-5.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
@@ -25,7 +26,7 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: SL-1 e SL-2, depois VM-1-D2 (`inbox/coder.md`).
+- Para codador: nada (`inbox/coder.md`).
 - Para revisor: nada (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

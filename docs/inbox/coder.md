@@ -1,15 +1,5 @@
 # Pedido em aberto ao codador
 
-SL-1 e SL-2 entregues (`draw-path-plan.md` 32.149).
-
-
-**Tempo dos harnesses (usuário, 2026-11-22):** o `tools/frame-stats-harness/run.sh` já compila um objeto por arquivo,
-em paralelo e só o que mudou (planejador; do zero 3 min 50 s com 4 núcleos, mudando um header 2 min 36 s, sem mudança
-8 s no `o2`). Traga o topo do `dev`. Ao iterar: `FRAME_STATS_ONLY=o2` e `FRAME_STATS_FILTER='<caso>'`; os três builds
-uma vez, antes da entrega; guarde a saída num arquivo e filtre o arquivo. Item à parte, classe localizada, quando
-couber: o mesmo nos outros `run.sh` com vários arquivos (`policy-harness`, `clear-cover-harness`, `cq-harness`), e o
-caso `RingPublish model` (`src/tests/video_core/ring_publish.cpp`, `idle_publishes > 0`), que falhou 2 vezes em 6 no
-build ASan por depender do escalonamento.
-
-VM-1-D2 entregue (`gpu-contract-inventory.md` 7.10.48). Antes de numerar um relato, traga o topo do `dev` e use o número
-seguinte ao último.
+Nada em aberto. SL-1 a SL-4 e a parte de compute do SL-5 estão no `dev` (`draw-path-plan.md` 32.149 a 32.153); o próximo
+pedido sai da rodada do Windows. Antes de numerar um relato, traga o topo do `dev` e use o número seguinte ao último.
+Harnesses em paralelo: cada codador usa a sua pasta de saída (`FRAME_STATS_OUT`, `POLICY_OUT`, ...).
