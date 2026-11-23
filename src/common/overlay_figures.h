@@ -11,7 +11,6 @@
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 // Pure figures of the performance overlay's capture context (docs/performance-roadmap.md 0): the tail of the last 60 s
@@ -197,47 +196,65 @@ inline Settle ComputeSettle(const std::deque<Sample>& samples, double window = W
     return result;
 }
 
-/// The overlay's policies text from the ", "-separated list of non-default policies: the entries that share the prefix
-/// "route_drain_" and a mode become one ("route_drain_*=e (11)"), and past `max_entries` the rest is counted
-/// ("+3 more"), so a long experiment profile does not push the overlay off the window. The log's [Policy] line has all.
-[[nodiscard]] inline std::string CompactPolicies(std::string_view policies, std::size_t max_entries = 8) {
-    constexpr std::string_view family = "route_drain_";
+/// The non-default policies as the overlays show them, split from the ", "-separated text of
+/// Core::Policy::NonDefaultPolicies(): one entry per line in the policies panel. `non_default` counts the "name=mode"
+/// entries; anything else (the text is "invalid registry" when the registry failed) stays an entry, shown, never dropped.
+struct PolicyList {
     std::vector<std::string> entries;
-    std::vector<std::pair<std::string, std::size_t>> families; // mode, count; in order of first use
-    std::size_t family_at = 0;
+    std::size_t non_default{};
+};
+
+[[nodiscard]] inline PolicyList SplitPolicies(std::string_view policies) {
+    PolicyList list;
     while (!policies.empty()) {
         const std::size_t comma = policies.find(", ");
         const std::string_view entry = policies.substr(0, comma);
         policies = comma == std::string_view::npos ? std::string_view{} : policies.substr(comma + 2);
-        const std::size_t equals = entry.find('=');
-        if (entry.starts_with(family) && equals != std::string_view::npos) {
-            const std::string mode{entry.substr(equals + 1)};
-            const auto found = std::find_if(families.begin(), families.end(),
-                                            [&](const auto& item) { return item.first == mode; });
-            if (found != families.end()) {
-                ++found->second;
-            } else {
-                if (families.empty()) {
-                    family_at = entries.size();
-                }
-                families.emplace_back(mode, 1);
-            }
+        if (entry.empty()) {
             continue;
         }
-        entries.emplace_back(entry);
+        if (entry.find('=') != std::string_view::npos) {
+            ++list.non_default;
+        }
+        list.entries.emplace_back(entry);
     }
-    for (std::size_t i = 0; i < families.size(); ++i) {
-        entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(family_at + i),
-                       std::string{family} + "*=" + families[i].first + " (" + std::to_string(families[i].second) + ")");
+    return list;
+}
+
+/// The performance overlay's one-line summary (the policies panel has the whole list): "default", "N non-default", or
+/// the first entry that is not "name=mode" (an error text) verbatim, so a broken registry does not read as a count.
+[[nodiscard]] inline std::string PolicySummary(const PolicyList& list) {
+    if (list.entries.empty()) {
+        return "default";
     }
-    std::string text;
-    for (std::size_t i = 0; i < entries.size() && i < max_entries; ++i) {
-        text += (i == 0 ? "" : ", ") + entries[i];
+    if (list.non_default != list.entries.size()) {
+        return *std::find_if(list.entries.begin(), list.entries.end(),
+                             [](const std::string& entry) { return entry.find('=') == std::string::npos; });
     }
-    if (entries.size() > max_entries) {
-        text += ", +" + std::to_string(entries.size() - max_entries) + " more";
+    return std::to_string(list.non_default) + " non-default";
+}
+
+/// The policies panel's columns, each up to `max_rows` entries joined by '\n': as few columns as hold every entry,
+/// balanced (rows split evenly, the last column the shortest), never cutting one, so a screenshot shows the whole list.
+/// `max_rows` is how many lines fit in the height the panel has; 0 counts as 1.
+[[nodiscard]] inline std::vector<std::string> PolicyColumns(const std::vector<std::string>& entries,
+                                                             std::size_t max_rows) {
+    std::vector<std::string> columns;
+    if (entries.empty()) {
+        return columns;
     }
-    return text;
+    max_rows = std::max<std::size_t>(max_rows, 1);
+    const std::size_t count = (entries.size() + max_rows - 1) / max_rows;
+    const std::size_t rows = (entries.size() + count - 1) / count;
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (i % rows == 0) {
+            columns.emplace_back();
+        } else {
+            columns.back() += '\n';
+        }
+        columns.back() += entries[i];
+    }
+    return columns;
 }
 
 } // namespace Common::OverlayFigures
