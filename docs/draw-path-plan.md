@@ -922,3 +922,15 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   faz a Frente esperar o anel inteiro; no turno ocioso a igualdade espera a válvula; `puller.cpp` e `gpu_thread.cpp` não
   compilam na nuvem (o primeiro build no Windows é a primeira compilação real).
 
+### 32.151 Limpeza entregue por subagente e junta no `dev`: contadores do XP-4 fora, harnesses em paralelo, `RingPublish` estável (planejador, 2026-11-23; `50614682` a `20ea4e82`; relato)
+
+- **XP-4 retirado** (`50614682`): `repeat_ceiling.h`, o teste, a linha `Repeat ceiling`, os sítios de chamada e os mutantes
+  `rc-*`. Conferido pelo planejador: os arquivos sumiram e a junção não conflitou com o SL-3.
+- **Harnesses** (relato; mesmas contagens antes e depois): `policy-harness` 89 → 64 s, `clear-cover-harness` 38 → 17 s,
+  `cq-harness` 80 → 49 s; variáveis `POLICY_JOBS`, `CLEAR_COVER_JOBS`, `CQ_JOBS`.
+- **`RingPublish model`** (`20ea4e82`): a Frente tirava a primeira decisão antes de a trás ficar ociosa; o teste agora
+  espera esse estado antes de começar. Relato: 15 falhas em 30 antes, 0 em 40 depois (ASan e TSan); a mutação derruba.
+- **Achado, preexistente:** `back-stats-harness` falha 1 de 38 casos em `dae6b1af`: a tabela de linhas do relatório em
+  `tools/back-stats-harness/cases.cpp` não tem as linhas do SL-1 e do SL-2. Pedido a um subagente.
+- **Armadilha:** dois codadores em paralelo dividem `/tmp/frame-stats-harness`; cada um usa `FRAME_STATS_OUT` próprio.
+
