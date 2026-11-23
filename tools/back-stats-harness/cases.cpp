@@ -31,6 +31,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <fmt/format.h>
 
+#include "common/thread_budget.cpp"
 #include "video_core/back_thread_stats.cpp"
 
 namespace {
@@ -289,13 +290,14 @@ struct ExpectedLine {
 const std::array<ExpectedLine, 64> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
+    {"Threads: ", Level::Basic, Group::Perf}, // 3.38: from Common::ThreadBudget, the report's own reader
     {"Work outcomes:", Level::Medium, Group::Work},
     {"Draw ends (D4):", Level::Medium, Group::Work},
     {"Composite off-owner:", Level::Full, Group::Split},
-    {"Back thread draw spans", Level::Basic, Group::Perf},
+    {"Back thread draw spans", Level::Medium, Group::Perf}, // 3.38: the spans are measured from the medium level
     {"Texture spans by compact table (V10.3 item 3", Level::Full, Group::Textures},
     {"Draw sides (PD-0, draw-path-plan 24)", Level::Full, Group::Perf},
-    {"Draw sides parallel (PD-1b, draw-path-plan 26)", Level::Basic, Group::Perf},
+    // "Draw sides parallel (PD-1b" (perf, basic): printed only with draw_sides=parallel (3.38), off by default.
     {"Back thread ring", Level::Full, Group::Engine},
     {"Back thread ring by engine (V10.3", Level::Full, Group::Engine},
     {"Fences:", Level::Medium, Group::Queries},
@@ -348,10 +350,10 @@ const std::array<ExpectedLine, 64> LINES{{
     {"Dirty 2 KiB crossings:", Level::Full, Group::Held},
     {"held_write_grain", Level::Full, Group::Held},
     {"Held pieces by size and alignment", Level::Full, Group::Held},
-    {"Cache locks:", Level::Basic, Group::Perf},
+    {"Cache locks:", Level::Medium, Group::Perf}, // 3.38: the lock timers run from the medium level
     {"Lock waits by guest core (11.1;", Level::Full, Group::Held},
     {"Held write answers (11.3;", Level::Full, Group::Held},
-    {"Guest callbacks by core (draw-path-plan 19):", Level::Basic, Group::Perf},
+    {"Guest callbacks by core (draw-path-plan 19):", Level::Medium, Group::Perf}, // 3.38
     {"Shader builds:", Level::Medium, Group::Shaders},
 }};
 
@@ -369,10 +371,14 @@ std::vector<std::string> Window() {
     return RunReport();
 }
 
-/// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded.
+/// The head of the table each report line starts with ("?" for a line the table does not know), the header excluded, and
+/// the line right after it that says how the selection changes the run (3.38; its own case below).
 std::vector<std::string> Heads(const std::vector<std::string>& lines) {
     std::vector<std::string> heads;
     for (size_t i = 1; i < lines.size(); ++i) {
+        if (i == 1 && lines[i].rfind("Statistics change the run at this level:", 0) == 0) {
+            continue;
+        }
         std::string head = "?";
         for (const ExpectedLine& line : LINES) {
             if (lines[i].rfind(line.head, 0) == 0) {
@@ -486,20 +492,21 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 11}, {"2", Level::Medium, 31}, {"3", Level::Full, 64}}}) {
+             {{"1", Level::Basic, 8}, {"2", Level::Medium, 31}, {"3", Level::Full, 64}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
         const auto expected = ExpectedHeads([level](const ExpectedLine& line) { return line.level <= level; });
         CHECK(expected.size() == count);
         CHECK(Heads(lines) == expected);
-        CHECK(lines.size() == count + 1); // the header and the lines
+        // The header and the lines, and at the full level the line of what the statistics change.
+        CHECK(lines.size() == count + (level == Level::Full ? 2 : 1));
     }
     // A group adds all of its lines, of any level, to the level asked.
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 16);
+    CHECK(expected.size() == 13);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -582,8 +589,11 @@ TEST_CASE("BackStats levels: the per-pipeline Mesh program line follows the grou
     CHECK_FALSE(LinePrints(Group::Mesh, Level::Medium));
 }
 
-TEST_CASE("BackStats levels: a line out of the level still takes its counters, so no residue reaches a later window",
+TEST_CASE("BackStats levels: a line out of the level is not formatted and leaves its counters; the drain takes them",
           "[back-stats]") {
+    // 3.38: the probes of a line run only while it prints (Probes, the same question as Prints), so out of the level its
+    // counters stay at zero in a run; the report does not evaluate the line's arguments (its Takes among them). Set here
+    // by hand, they stay until a drain or a report that prints the line takes them.
     NewGame("1");
     Add(shared.download_invalidations, 40);  // full level
     Add(shared.fences_signaled, 70);         // medium level
@@ -591,11 +601,40 @@ TEST_CASE("BackStats levels: a line out of the level still takes its counters, s
     const std::vector<std::string> basic = Window();
     CHECK_FALSE(Has(basic, "Download staging:"));
     CHECK_FALSE(Has(basic, "Fences:"));
-    UseSelection("3");
+    CHECK(shared.download_invalidations.load() == 40);
+    CHECK(shared.fences_signaled.load() == 70);
+    CHECK(shared.native_ssbo_extent_unproven.load() == 90);
+    NewGame("3"); // the drain of the new game takes every counter of every line
+    CHECK(shared.download_invalidations.load() == 0);
+    CHECK(shared.fences_signaled.load() == 0);
+    CHECK(shared.native_ssbo_extent_unproven.load() == 0);
     const std::vector<std::string> full = Window();
     CHECK(Find(full, "Download staging:") == "Download staging: 0 non-coherent invalidations/s");
     CHECK(Contains(Find(full, "Fences:"), "; fences 0/s;"));
-    CHECK(Contains(Find(full, "Native storage windows (7.9.19):"), "no proven extent 0/s"));
+}
+
+TEST_CASE("BackStats levels: the line after the header says what the statistics change in the run, only when they do",
+          "[back-stats]") {
+    // 3.38: the probes of the full level of perf, descriptors, textures and storage change what the emulator does.
+    const auto second = [](const char* value) {
+        NewGame(value);
+        const std::vector<std::string> lines = Window();
+        return lines.size() > 1 ? lines[1] : std::string{};
+    };
+    for (const char* value : {"1", "2", "1,held,engine,upload,split,queries,work,mesh,shaders"}) {
+        INFO(value);
+        CHECK(second(value).rfind("Statistics change the run", 0) == std::string::npos);
+    }
+    const std::string full = second("3");
+    CHECK(full == "Statistics change the run at this level: with render_thread=on, draws are prepared on the back instead "
+                  "of being posted; with uniform_stream_reuse on, every uniform copy is made (the reuse is bypassed); with "
+                  "draw_sides=parallel, the sides of a draw run one after the other on the back");
+    CHECK(second("1,storage") == "Statistics change the run at this level: with uniform_stream_reuse on, every uniform "
+                                 "copy is made (the reuse is bypassed)");
+    CHECK(second("1,textures") == "Statistics change the run at this level: with render_thread=on, draws are prepared on "
+                                  "the back instead of being posted; with draw_sides=parallel, the sides of a draw run one "
+                                  "after the other on the back");
+    NewGame("3");
 }
 
 TEST_CASE("BackStats levels: every windowed report opens with its header and the drain writes nothing", "[back-stats]") {
@@ -678,14 +717,19 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     // 50000 draws/s over a window of ten seconds and the few microseconds the test itself takes.
     CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
     // The figures of the basic lines, with a value (not "not in this log").
-    for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
-                               "front waiting for guest submissions: [0-9.]+% of a second",
-                               "other threads in Wait\\(tick\\): [0-9.]+% of a second", "query prepare span: [0-9.]+%",
-                               "guest threads waiting for the cache locks \\(OnCPUWrite, all threads\\): [0-9.]+% of a second"}) {
+    for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting for guest submissions: [0-9.]+% of a second",
+                               "other threads in Wait\\(tick\\): [0-9.]+% of a second"}) {
         INFO(figure);
         CHECK(std::regex_search(output, std::regex{figure}));
     }
-    CHECK(Contains(output, "PrepareCounter (occlusion segments): not in this log (level basic"));
+    // 3.38: the spans and the cache locks (with the front's drain waits on the same line) are of the medium level.
+    for (const char* figure : {"PrepareCounter (occlusion segments): not in this log (level basic",
+                               "query prepare span: not in this log (level basic",
+                               "front waiting on the back (split drains): not in this log (level basic",
+                               "guest threads waiting for the cache locks (OnCPUWrite, all threads): not in this log (level basic"}) {
+        INFO(figure);
+        CHECK(Contains(output, figure));
+    }
 }
 
 TEST_CASE("BackStats levels: the basic GPU-written list line says the cost path counters and takes them (15.48, 15.51)",
@@ -984,8 +1028,10 @@ TEST_CASE("BackStats levels: the cache lock waits by guest core count by bucket 
     // A thread that never noted a core is not a guest core.
     std::thread{[&]() { timed(shared.cpu_write); }}.join();
     CHECK(row(Core::Hardware::NUM_CPU_CORES, 0).count.load() == 1);
-    // Without the line (levels 1 and 2, or off) the note and the accounting do not run, and the bucket still counts.
-    for (const char* value : {"1", "2", "1,descriptors", "0"}) {
+    // Without the line (levels 1 and 2, or off) the note and the accounting by core do not run; the bucket of the
+    // "Cache locks" line counts from the medium level only (3.38), at level 1 the timer does not run at all.
+    for (const auto& [value, bucket_counts] : std::array<std::pair<const char*, bool>, 4>{
+             {{"1", false}, {"2", true}, {"1,descriptors", false}, {"0", false}}}) {
         INFO(value);
         UseSelection(value);
         guest_core = Core::Hardware::NUM_CPU_CORES;
@@ -996,13 +1042,15 @@ TEST_CASE("BackStats levels: the cache lock waits by guest core count by bucket 
         const u64 bucket = shared.cpu_write.count.load();
         timed(shared.cpu_write);
         CHECK(total() == sum);
-        CHECK(shared.cpu_write.count.load() == bucket + 1); // mode is the one of the process
+        CHECK(shared.cpu_write.count.load() == bucket + (bucket_counts ? 1 : 0));
     }
-    // With the group alone at level 1 the line prints, so the accounting runs.
+    // With the group alone at level 1 the line by core prints, so its accounting runs; the medium bucket does not.
     UseSelection("1,held");
     guest_core = 4;
+    const u64 other_before = shared.other_locks.count.load();
     timed(shared.other_locks);
     CHECK(row(4, 1).count.load() == 1);
+    CHECK(shared.other_locks.count.load() == other_before);
     NewGame("3"); // drains
     guest_core = Core::Hardware::NUM_CPU_CORES;
 }
@@ -1057,16 +1105,17 @@ TEST_CASE("BackStats levels: the lock waits by guest core line prints per second
     CHECK(close_to(rest[2], 500));
     CHECK(rest[3] == "13");
     CHECK(close_to(rest[4], 3000));
-    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    // Out of the level the line is not printed and its counters are not taken (3.38: nothing counts them there).
     NewGame("1");
     shared.core_locks[1][0].count.store(5);
     const std::vector<std::string> basic = Window();
     CHECK_FALSE(Has(basic, "Lock waits by guest core"));
-    CHECK(shared.core_locks[1][0].count.load() == 0);
+    CHECK(shared.core_locks[1][0].count.load() == 5);
     NewGame("3");
+    CHECK(shared.core_locks[1][0].count.load() == 0); // the drain
 }
 
-TEST_CASE("BackStats levels: the guest callbacks line prints per second figures by core, at the basic level, and takes its "
+TEST_CASE("BackStats levels: the guest callbacks line prints per second figures by core, at the medium level, and takes its "
           "counters (draw-path-plan 19.1)",
           "[back-stats][guest-callbacks]") {
     namespace G = GuestCallbacks;
@@ -1112,7 +1161,7 @@ TEST_CASE("BackStats levels: the guest callbacks line prints per second figures 
           "0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 0/s; other threads: "
           "counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow writes 0/s, SVCs 2/s");
     CHECK(G::Format(totals, 0.0).find("counter reads 0/s") != std::string::npos); // no division by an empty window
-    // In the report: one line at the basic level, after the lines of 11.3, with the cells of the window taken.
+    // In the report: one line at the medium level (3.38), after the lines of 11.3, with the cells of the window taken.
     NewGame("3");
     G::Take(shared.guest_callbacks);
     shared.guest_callbacks.rows[1].cell[at(G::Kind::CounterRead)].store(5'000'000);
@@ -1148,12 +1197,16 @@ TEST_CASE("BackStats levels: the guest callbacks line prints per second figures 
                     "0/s, SVCs 0/s; core 1:") != std::string::npos);
     CHECK(line.rfind("other threads: counter reads 0/s, slow reads 0/s (cached pages 0/s, of them GPU-modified 0/s), slow "
                      "writes 0/s, SVCs 50/s") != std::string::npos);
-    // The window took them; the line prints at the basic level too (and the counters are taken whichever the level).
-    NewGame("1");
+    // The window took them; the line prints at the medium level and with the group perf, not at the basic level.
+    NewGame("2");
     shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].store(100'000);
     lines = Window();
     CHECK(Has(lines, "Guest callbacks by core (draw-path-plan 19):"));
     CHECK(shared.guest_callbacks.rows[4].cell[at(G::Kind::SlowRead)].load() == 0);
+    NewGame("1,perf");
+    CHECK(Has(Window(), "Guest callbacks by core (draw-path-plan 19):"));
+    NewGame("1");
+    CHECK_FALSE(Has(Window(), "Guest callbacks by core (draw-path-plan 19):"));
     NewGame("3");
 }
 
@@ -1167,7 +1220,11 @@ TEST_CASE("BackStats levels: the guest callback notes count by core, mark the th
     G::Take(shared.guest_callbacks);
     guest_read_core = no_guest_read;
     if (mode == 0) {
-        // Statistics off: nothing is counted, no thread is marked, and the notes made out of a scope count nothing.
+        // Statistics off: nothing is counted, no thread is marked, and the notes made out of a scope count nothing. The
+        // same at the basic level (3.38: the line is of the medium level).
+        for (const char* value : {"0", "1"}) {
+        INFO(value);
+        UseSelection(value);
         {
             const GuestReadScope scope{2, 1};
             CHECK(guest_read_core == no_guest_read);
@@ -1181,9 +1238,12 @@ TEST_CASE("BackStats levels: the guest callback notes count by core, mark the th
                 CHECK(cell(core, kind) == 0);
             }
         }
+        }
+        UseSelection("3");
         RunWithStatsOn("[guest-callbacks-scope]");
         return;
     }
+    UseSelection("2");
     // A slow read counts its reads on the core and marks the thread until the scope ends; what it causes counts there.
     {
         const GuestReadScope scope{3, 1};
@@ -1315,13 +1375,14 @@ TEST_CASE("BackStats levels: the macro memory read simulation line follows the f
     CHECK(shared.macro_reads.pages.load() == 12);
     line = Find(Window(), "Macro memory read simulation (MD-0,");
     CHECK(Contains(line, "reads 0/s, 0.0 words each; pages with a snapshot 12 "));
-    // Outside the selection the line is not printed (levels 1 and 2), and the counters are taken all the same.
+    // Outside the selection the line is not printed (levels 1 and 2), and its counters are not taken (3.38: the front
+    // publishes them only while the line prints, Probes; set here by hand, they wait for the drain).
     for (const char* value : {"1", "2"}) {
         INFO(value);
         NewGame(value);
         shared.macro_reads.reads.store(10);
         CHECK_FALSE(Has(Window(), "Macro memory read simulation"));
-        CHECK(shared.macro_reads.reads.load() == 0);
+        CHECK(shared.macro_reads.reads.load() == 10);
     }
     NewGame("1,engine");
     CHECK(Has(Window(), "Macro memory read simulation (MD-0,"));
@@ -1578,9 +1639,10 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
     CHECK(Contains(line, "replayed early by caller: scheduler record 0/s, render pass 200/s"));
     CHECK(Contains(line, "verify: commands 0/s, differences 0/s, so far 0 (must be 0)"));
-    { // Right after the draw sides parallel line.
+    { // Right after the Threads line at this level (3.38: the lines between are of higher levels, and the draw sides
+      // parallel line prints only with draw_sides=parallel).
         size_t position = 0;
-        while (position < lines.size() && lines[position].rfind("Draw sides parallel (PD-1b,", 0) != 0) {
+        while (position < lines.size() && lines[position].rfind("Threads: ", 0) != 0) {
             ++position;
         }
         REQUIRE(position + 1 < lines.size());
@@ -1825,7 +1887,8 @@ TEST_CASE("BackStats levels: the GPU waits by origin line follows the back threa
     REQUIRE(std::regex_search(line, rows, std::regex{"other threads ([0-9.]+)/s ([0-9]+) us/s \\| ([0-9.]+)/s ([0-9]+) us/s"}));
     CHECK(std::abs(std::stod(rows[3]) - 7.0) <= 0.2);
     CHECK(close_to(rows[4], 3000));
-    // The window took them: the next one is empty. Out of the level the line is not printed but the counters are taken.
+    // The window took them: the next one is empty. Out of the level the line is not printed and its counters are not
+    // taken (3.38: its timers run only while it prints; set here by hand, they wait for the drain).
     CHECK(origin(W::Origin::Fence).count.load() == 0);
     CHECK(shared.gpu_waits.sync[2][0].ticks.load() == 0);
     for (const char* value : {"1", "2"}) {
@@ -1833,7 +1896,7 @@ TEST_CASE("BackStats levels: the GPU waits by origin line follows the back threa
         NewGame(value);
         origin(W::Origin::Present).count.store(5);
         CHECK_FALSE(Has(Window(), "GPU waits off the back thread by origin"));
-        CHECK(origin(W::Origin::Present).count.load() == 0);
+        CHECK(origin(W::Origin::Present).count.load() == 5);
     }
     NewGame("1,held");
     CHECK(Has(Window(), "GPU waits off the back thread by origin (GW,"));
@@ -1981,7 +2044,7 @@ TEST_CASE("BackStats levels: Describe says off, or the level, groups and verify"
 // L4-0 (docs/draw-path-plan.md 32.49, 32.53, L4-D13): the post entry span of a posted draw has its name on the spans line,
 // between the lock wait and the setup.
 TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans line", "[back-stats]") {
-    NewGame("1");
+    NewGame("2");
     (void)Window();
     draw_thread.draw[BackStats::PostEntry] += 1000;
     const std::string line = Find(Window(), "Back thread draw spans");
@@ -1991,4 +2054,177 @@ TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans lin
     CHECK(line.find(", lock wait ") < line.find(", post entry "));
     CHECK(line.find(", post entry ") < line.find(", setup "));
     CHECK_FALSE(Contains(line, "(null)"));
+}
+
+// ---- docs/back-thread-split-plan.md 3.38: what each level measures ----------------------------------------------------
+
+TEST_CASE("BackStats cost: an alarm below its line's level prints the alarm's field only, never zeros for the rest",
+          "[back-stats]") {
+    // The rest of these lines is measured at their own level or group only: the short form says n/a instead.
+    struct Short {
+        const char* head;
+        std::function<void()> trip;
+        const char* field;
+        const char* not_there; ///< a field of the full line that must not print as a number
+    };
+    namespace O = MacroOnBack;
+    const std::vector<Short> shorts{
+        {"Draw ends (D4):",
+         [] { ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)]; },
+         "Draw ends (D4): execution failed 0/s (alarm; ", "not sent by the front"},
+        {"Upload path (P8, metric 13):", [] { Add(shared.astc_transcode_allocation_failures, 1); },
+         "temporary allocation failures so far ", "uploads/s timed"},
+        {"Native storage bindings (7.9.2):", [] { NoteBindingMemoMismatch(BindingMemoKind::Uniform); },
+         "memo mismatches so far (every hit checked): native storage ", "per draw"},
+        {"Native storage windows (7.9.19):", [] { Add(shared.native_ssbo_multi_range, 10); },
+         "(guard, expected 0) 1/s (alarm; ", "written bindings mark"},
+        {"[Mesh] pipelines:", [] { MeshStats::Add(MeshStats::Get().draw_refusals[1]); },
+         "[Mesh] pipelines: 1 task or mesh pipelines or draws refused (alarm; ", "task 0, mesh 0"},
+        {"Macros run on the back",
+         [] {
+             shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+             (void)Window(); // the report's memory of the process totals catches up with what earlier cases left
+             shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+             shared.macro_on_back.escapes_total.fetch_add(1);
+         },
+         "Macros run on the back (macro_on_back=on): escapes so far ", "calls "},
+    };
+    for (const Short& alarm : shorts) {
+        INFO(alarm.head);
+        NewGame("1");
+        alarm.trip();
+        const std::string line = Find(Window(), alarm.head);
+        INFO(line);
+        CHECK(Contains(line, alarm.field));
+        CHECK(Contains(line, "the rest of the line is not measured at this level: n/a)"));
+        CHECK_FALSE(Contains(line, alarm.not_there));
+        shared.macro_on_back.mode.store(0);
+    }
+    // The process total of the escapes goes back to what the other cases expect, and the report's memory of it with it.
+    shared.macro_on_back.escapes_total.fetch_sub(1);
+    shared.macro_on_back.mode.store(static_cast<std::uint8_t>(O::Mode::On));
+    (void)Window();
+    shared.macro_on_back.mode.store(0);
+    // At its own level the line is the full one, without the note.
+    NewGame("3");
+    ++draw_thread.draw_end.ends[static_cast<size_t>(DrawEndOutcomes::Outcome::ExecutionFailed)];
+    const std::string full = Find(Window(), "Draw ends (D4):");
+    CHECK(Contains(full, "not sent by the front"));
+    CHECK_FALSE(Contains(full, "not measured"));
+}
+
+TEST_CASE("BackStats cost: the spans field of the basic line is n/a unless the spans are measured", "[back-stats]") {
+    for (const auto& [value, measured] : std::array<std::pair<const char*, bool>, 4>{
+             {{"1", false}, {"1,textures", true}, {"2", true}, {"1,storage", false}}}) {
+        INFO(value);
+        NewGame(value);
+        draw_thread.draw[BackStats::Pipeline] += 3'000'000;
+        const std::string line = Find(Window(), "Back thread: ");
+        CHECK(Contains(line, "us/draw, spans n/a)") == !measured);
+        CHECK(SpanProbes() == measured);
+    }
+    NewGame("3");
+}
+
+TEST_CASE("BackStats cost: the census of the images is asked only while its line prints", "[back-stats]") {
+    // 3.38: the request makes the texture cache's thread walk every image at its next frame.
+    NewGame("1");
+    const u64 asked = shared.video_memory_requested.load();
+    (void)Window();
+    (void)Window();
+    CHECK(shared.video_memory_requested.load() == asked);
+    NewGame("1,textures");
+    const u64 asked_textures = shared.video_memory_requested.load();
+    (void)Window();
+    CHECK(shared.video_memory_requested.load() == asked_textures + 1);
+    NewGame("3");
+}
+
+TEST_CASE("BackStats cost: the probes of the header gates answer as the lines they feed", "[back-stats]") {
+    UseSelection("1");
+    CHECK_FALSE(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    CHECK_FALSE(GuestCallbackProbes());
+    UseSelection("2");
+    CHECK(SpanProbes());
+    CHECK(LockProbes());
+    CHECK(GuestCallbackProbes());
+    UseSelection("1,held");
+    CHECK_FALSE(SpanProbes());
+    CHECK(LockProbes());
+    UseSelection("1,textures");
+    CHECK(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    UseSelection("0");
+    CHECK_FALSE(SpanProbes());
+    CHECK_FALSE(LockProbes());
+    CHECK_FALSE(GuestCallbackProbes());
+    UseSelection("3");
+}
+
+TEST_CASE("BackStats cost: the policy lines print only with their policy", "[back-stats][policy-lines]") {
+    // 3.38: the draw sides parallel line with draw_sides=parallel only, the GPU-written list line with gpu_written_lists
+    // cut or indirect only. The policies are read once per process: the other case runs in a child.
+    const char* const child = std::getenv("BSH_POLICY_CHILD");
+    if (child == nullptr) {
+        NewGame("1");
+        const std::vector<std::string> lines = Window();
+        CHECK_FALSE(Has(lines, "Draw sides parallel")); // draw_sides=split by default
+        CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=cut by default
+        const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
+        const std::filesystem::path log =
+            std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
+        const int status = std::system(fmt::format("BSH_POLICY_CHILD=1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off "
+                                                   "'{}' '[policy-lines]' > '{}' 2>&1",
+                                                   exe.string(), log.string())
+                                           .c_str());
+        std::ifstream in{log};
+        const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+        std::filesystem::remove(log);
+        INFO(output);
+        CHECK(status == 0);
+        CHECK(Contains(output, "All tests passed"));
+        NewGame("3");
+        return;
+    }
+    REQUIRE(Core::Policy::Session().draw_sides_parallel);
+    REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);
+    NewGame("1");
+    const std::vector<std::string> lines = Window();
+    CHECK(Has(lines, "Draw sides parallel (PD-1b, draw-path-plan 26)"));
+    CHECK_FALSE(Has(lines, "GPU-written command lists (15.13):"));
+}
+
+TEST_CASE("BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines", "[back-stats][span-gate]") {
+    // 3.38: Mark stamps only while a line of the spans prints (SpanProbes, not the process mode); PrepareDraw then ends
+    // on its own stamp.
+    UseSelection("1");
+    draw_thread = DrawThread{};
+    draw_thread.last = 1;
+    Mark(BackStats::Pipeline);
+    CHECK(draw_thread.draw[BackStats::Pipeline] == 0);
+    CHECK(draw_thread.last == 1);
+    CHECK(PrepareEndStamp() > 1); // a stamp of its own
+    UseSelection("2");
+    Mark(BackStats::Pipeline);
+    CHECK(draw_thread.draw[BackStats::Pipeline] != 0);
+    const u64 last = draw_thread.last;
+    CHECK(last > 1);
+    CHECK(PrepareEndStamp() == last); // the last span's end
+    UseSelection("1,textures"); // the full texture split reads the spans too
+    Mark(BackStats::Handles);
+    CHECK(draw_thread.draw[BackStats::Handles] != 0);
+    draw_thread = DrawThread{};
+    UseSelection("3");
+}
+
+TEST_CASE("BackStats cost: a game with the statistics on asks the thread budget for the spin edges", "[back-stats]") {
+    // 3.38: the Threads line reads the spin the GPU threads stamp; the overlay's wish is its own (common/thread_budget.h).
+    Common::ThreadBudget::SetWanted(false);
+    NewGame("1");
+    CHECK(Common::ThreadBudget::Wanted());
+    NewGame("0");
+    CHECK_FALSE(Common::ThreadBudget::Wanted());
+    NewGame("3");
+    CHECK(Common::ThreadBudget::Wanted());
 }

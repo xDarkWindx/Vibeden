@@ -66,12 +66,16 @@ def generate(root=ROOT):
                   'struct { u64 draws; } d{draws};\n'
                   'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
                   'const auto avg = [](u64 n, u64 d) { return d ? double(n)/d : 0.; };\n'
+                  # docs/back-thread-split-plan.md 3.38: the harness captures every line in its full form.
+                  'const auto full_form = [](auto, auto) { return true; }; constexpr const char* NOT_MEASURED = ""; (void)NOT_MEASURED;\n'
                   + block(stats[stats.rfind('{', 0, pos):], '{') + '\n}')
     # The windows line (7.9.19, M6) is the block that holds it and its guard (docs/back-thread-split-plan.md 3.29).
-    pos = stats.index('"Native storage windows')
+    pos = stats.index('const u64 multi_range = Take(shared.native_ssbo_multi_range);')
     win = block(stats[stats.rfind('{', 0, pos):], '{')
     result.append('inline void ReportWindows(double seconds) { using namespace VideoCommon; using namespace VideoCommon::BackStats;\n'
-                  'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n' + win + '\n}')
+                  'const auto per_s = [seconds](u64 n) { return double(n)/seconds; };\n'
+                  'const auto full_form = [](auto, auto) { return true; }; constexpr const char* NOT_MEASURED = ""; (void)NOT_MEASURED;\n'
+                  + win + '\n}')
     vk = vk[vk.index('void RasterizerVulkan::DispatchCompute()'):]
     result.append('inline void VkOutcome(VideoCommon::WorkOutcomes::Event event, Engine& engine) {\n'
                   'namespace BackStats = VideoCommon::BackStats; using WorkEvent = VideoCommon::WorkOutcomes::Event;\n'

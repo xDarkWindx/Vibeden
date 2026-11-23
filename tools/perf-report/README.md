@@ -9,7 +9,11 @@ the back thread's time per frame and per draw, and what the other threads were w
 A log without that header (every build before the levels, all of `docs/logs` today) is read as before: 32 lines from the
 `Back thread:` line, with the same numbers. A figure that is absent below the level full prints `not in this log (level L, groups G)` instead
 of being dropped; at level `basic` that is `PrepareCounter`, whose line (`Sample segments`) is in `medium`. The script
-reads the level from the log and keeps no table of which line belongs to which level.
+reads the level from the log; since 3.38 (the level decides what is measured) the few figures of the run table carry the
+level of the line that prints them, and an absent one below it adds `; ask for level medium` (the draw spans, the cache
+locks and the split front's drain waits on the same line, and `PrepareCounter`). The basic `Threads:` line (the thread
+budget of `docs/measurement.md` 2.1) gives, over the window, each group's busiest thread: work and spin in % of a
+second, and ms of work per frame with the CSV.
 
 ```sh
 python3 -I tools/perf-report/perf_report.py docs/logs/<round>/<run>.txt.gz [more runs]

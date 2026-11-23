@@ -106,6 +106,39 @@ TEST_CASE("render thread: a lent call runs on R and returns after it ran; number
     CHECK(counters.Take().lent == 0); // the window is taken
 }
 
+TEST_CASE("render thread: with the packets not stamped, the counts stay and the per-packet times say n/a",
+          "[render-thread]") {
+    // docs/back-thread-split-plan.md 3.38: the basic level of the statistics gives the channel its clock for E's sleeps
+    // and the counts, without a stamp per packet.
+    R::Counters counters;
+    int value = 0;
+    {
+        R::Channel<8> channel{counters, &TestClock, 0, false};
+        channel.Start();
+        auto call = [&] { ++value; };
+        channel.LendCallable(call);
+        channel.LendCallable(call);
+        channel.Stop();
+    }
+    CHECK(value == 2);
+    const auto s = counters.Take();
+    CHECK_FALSE(s.packets_timed);
+    CHECK(s.lent == 2);
+    CHECK(s.high_water == 1);
+    CHECK(s.hop_in == 0);
+    CHECK(s.hop_out == 0);
+    CHECK(s.play == 0);
+    CHECK(s.r_busy == 0);
+    CHECK(s.r_idle == 0);
+    const std::string line = R::FormatLine(s, 8, 1.0, 1.0);
+    CHECK(line.find("draws lent 2/s") != std::string::npos);
+    CHECK(line.find("post to R start n/a, R running n/a, R end to E resumed n/a; R busy n/a, idle n/a, R slept ") !=
+          std::string::npos);
+    // Stamped (the medium level), the same channel's line has its numbers again.
+    R::Channel<8> timed{counters, &TestClock, 0};
+    CHECK(counters.Take().packets_timed);
+}
+
 TEST_CASE("render thread: without a running R, and on R itself, a lend runs in place, counted", "[render-thread]") {
     R::Counters counters;
     std::thread::id ran_on;

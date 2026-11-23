@@ -965,7 +965,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     if (range_address != expected || !range_size || !device_address)
                         throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                     namespace BackStats = VideoCommon::BackStats;
-                    const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                    const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                     buffer_cache.DownloadMemory(*device_address, range_size);
                     if (download_start != 0) {
                         auto& draw_stats = BackStats::draw_thread;
@@ -985,7 +985,8 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                 u64{desc.count} * source.stride + (std::max)(source.offset, source.stride) + 8);
             buffer_texture_bytes.resize(span);
             gpu_memory->ReadBlockUnsafe(base, buffer_texture_bytes.data(), span);
-            if (download && VideoCommon::BackStats::Enabled()) {
+            // docs/back-thread-split-plan.md 3.38: a hash per download, for the medium tables and ranges line.
+            if (download && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 NoteHandleTableBytes(base, buffer_texture_bytes);
             }
         }};
@@ -1081,7 +1082,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             if (decode.invalid_exclusion) {
                 throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 namespace BackStats = VideoCommon::BackStats;
                 const auto& outcomes = decode.outcomes;
                 BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
@@ -1114,7 +1115,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
             namespace BackStats = VideoCommon::BackStats;
             using Outcome = VideoCommon::SingleRecordOutcome;
             const auto count_case{[&](std::atomic<u64>& counter) {
-                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) BackStats::Add(counter, 1);
             }};
             const auto program{std::span<const u32>(info.index_programs.at(desc.index_program))};
             // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
@@ -1152,7 +1153,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                     for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
                         const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                         if (range_address != expected || !range_size || !device_address) return false;
-                        const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                        const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                         buffer_cache.DownloadMemory(*device_address, range_size);
                         if (download_start != 0) {
                             auto& draw_stats = BackStats::draw_thread;
@@ -2015,7 +2016,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 if (range_address != expected || !range_size || !device_address)
                     throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                 namespace BackStats = VideoCommon::BackStats;
-                const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                 buffer_cache.DownloadMemory(*device_address, range_size);
                 if (download_start != 0) {
                     auto& draw_stats = BackStats::draw_thread;
@@ -2050,7 +2051,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     CountCaptureResult(RV::CompareBlock(*active.capture, captured, base, 0, buffer_texture_view));
                 }
             }
-            if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) { // draw_thread is the back's
+            // draw_thread is the back's; docs/back-thread-split-plan.md 3.38: a hash per download, medium line.
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) && !VideoCommon::DrawSideWorker::OnHelper()) {
                 NoteHandleTableBytes(base, buffer_texture_view);
             }
         }};
@@ -2136,7 +2138,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (decode.invalid_exclusion) {
                 throw Shader::RuntimeError("Invalid buffer texture exclusion field");
             }
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 namespace BackStats = VideoCommon::BackStats;
                 const auto& outcomes = decode.outcomes;
                 BackStats::Add(BackStats::shared.table_element_outside, outcomes[static_cast<size_t>(Outcome::OutsideBuffer)]);
@@ -2169,7 +2171,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             namespace BackStats = VideoCommon::BackStats;
             using Outcome = VideoCommon::SingleRecordOutcome;
             const auto count_case{[&](std::atomic<u64>& counter) {
-                if (BackStats::Enabled()) BackStats::Add(counter, 1);
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) BackStats::Add(counter, 1);
             }};
             // A word of a buffer that is not bound, or past the size the buffer is bound with, reads zero and is said below:
             // the game's memory at that address is not what the shader reads there (S13c-B4, S13.35).
@@ -2223,7 +2225,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                         for (const auto& [range_address, range_size] : gpu_memory->GetSubmappedRange(address, bytes)) {
                             const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                             if (range_address != expected || !range_size || !device_address) return false;
-                            const u64 download_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                            const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
                             buffer_cache.DownloadMemory(*device_address, range_size);
                             if (download_start != 0) {
                                 auto& draw_stats = BackStats::draw_thread;
@@ -2938,7 +2940,9 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
     namespace BackStats = VideoCommon::BackStats;
     const u64 payload_bytes = u64{num_descriptor_entries} * sizeof(DescriptorUpdateEntry);
     auto& draw_stats = BackStats::draw_thread;
-    if (BackStats::Enabled()) {
+    // docs/back-thread-split-plan.md 3.38: the descriptor figures below feed the full descriptors line only.
+    const bool descriptor_stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full);
+    if (descriptor_stats) {
         const BackStats::DescriptorPath path =
             !descriptor_set_layout  ? BackStats::PathNone
             : uses_descriptor_buffer ? BackStats::PathBuffer
@@ -2958,7 +2962,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             same_generation &&
             std::memcmp(last_descriptor_payload.data(), entries,
                         num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0;
-        if (BackStats::Enabled() && same_generation) {
+        if (descriptor_stats && same_generation) {
             draw_stats.compared_bytes += payload_bytes;
         }
         BackStats::Mark(BackStats::DescCompare);
@@ -2966,7 +2970,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             descriptor_buffer_offset = last_descriptor_buffer_offset;
             descriptor_buffer_chunk = last_descriptor_buffer_chunk;
             descriptor_buffer_ring.TouchFrame(scheduler);
-            if (BackStats::Enabled()) {
+            if (descriptor_stats) {
                 ++draw_stats.buffer_reused;
             }
         } else {
@@ -2986,7 +2990,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
             last_descriptor_buffer_generation = alloc.generation;
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
             BackStats::Mark(BackStats::DescAssign);
-            if (BackStats::Enabled()) {
+            if (descriptor_stats) {
                 ++draw_stats.buffer_allocated;
                 draw_stats.buffer_entries += num_descriptor_entries;
                 draw_stats.assigned_bytes += payload_bytes;
@@ -3033,8 +3037,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         const auto* const entries = static_cast<const DescriptorUpdateEntry*>(descriptor_data);
         // The comparison runs only when the pipeline stays bound and the sizes match.
         const bool compares = !bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries;
-        if (BackStats::Enabled() && bind_pipeline &&
-            last_descriptor_payload.size() == num_descriptor_entries &&
+        if (descriptor_stats && bind_pipeline && last_descriptor_payload.size() == num_descriptor_entries &&
             std::memcmp(last_descriptor_payload.data(), entries,
                         num_descriptor_entries * sizeof(DescriptorUpdateEntry)) == 0) {
             // Statistics: a set this pipeline last wrote would have served (same entries).
@@ -3047,7 +3050,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
         if (update_descriptors) {
             last_descriptor_payload.assign(entries, entries + num_descriptor_entries);
         }
-        if (BackStats::Enabled()) {
+        if (descriptor_stats) {
             if (compares) {
                 draw_stats.compared_bytes += payload_bytes;
             }

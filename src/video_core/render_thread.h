@@ -134,6 +134,9 @@ private:
 /// The counters of the "Render thread" line. Relaxed atomics: E and R both write them (E2 serializes them anyway).
 struct Counters {
     std::atomic<std::uint8_t> mode{0};              ///< Mode while a channel runs (the line prints while not Off)
+    /// docs/back-thread-split-plan.md 3.38: whether the channel stamps each packet (hop_in, play, hop_out, r_busy,
+    /// r_idle); without, the line says n/a for them. Set by the channel; the counts do not depend on it.
+    std::atomic<bool> packets_timed{true};
     std::atomic<bool> refused_parallel{};           ///< asked with draw_sides=parallel: ran off (an error in the log)
     std::atomic<std::uint64_t> lent{};              ///< packets lent (E parked for each)
     std::atomic<std::uint64_t> posted{};            ///< packets posted without a park
@@ -160,6 +163,7 @@ struct Counters {
     struct Snapshot {
         Mode mode{Mode::Off};
         bool refused_parallel{};
+        bool packets_timed{true};
         std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{}, e_sleep_ticks{},
             high_water{}, ring_full{}, catch_up_waits{}, errors{}, errors_dropped{};
         std::uint64_t owner_on_e{}, owner_on_r{}, owner_third{}, draws_off_render{};
@@ -173,6 +177,7 @@ struct Counters {
         Snapshot s;
         s.mode = static_cast<Mode>(mode.load(std::memory_order_relaxed));
         s.refused_parallel = refused_parallel.load(std::memory_order_relaxed);
+        s.packets_timed = packets_timed.load(std::memory_order_relaxed);
         s.lent = take(lent);
         s.posted = take(posted);
         s.in_place = take(in_place);
@@ -249,8 +254,13 @@ template <std::size_t Capacity = RingCapacity>
 class Channel {
 public:
     /// `counters`: where the statistics and alarms go. `clock`: see Clock. `spins`: pauses before E or R sleeps.
-    explicit Channel(Counters& counters_, Clock clock_ = nullptr, std::uint32_t spins_ = DefaultSpins)
-        : counters{counters_}, clock{clock_}, spins{spins_} {}
+    /// `timed_packets_` (docs/back-thread-split-plan.md 3.38): with a clock, also stamp each packet (the R busy and idle
+    /// time and the hops of a lent draw, the medium level of the statistics); off, the clock times E's sleeps only.
+    explicit Channel(Counters& counters_, Clock clock_ = nullptr, std::uint32_t spins_ = DefaultSpins,
+                     bool timed_packets_ = true)
+        : counters{counters_}, clock{clock_}, spins{spins_}, timed_packets{clock_ != nullptr && timed_packets_} {
+        counters.packets_timed.store(timed_packets, std::memory_order_relaxed);
+    }
     ~Channel() {
         Stop();
     }
@@ -373,7 +383,7 @@ public:
             Detail::Add(counters.lent, 1);
         }
         Park(number);
-        if (clock != nullptr) {
+        if (timed_packets) {
             const std::uint64_t now = clock();
             const std::uint64_t end = last_end.load(std::memory_order_relaxed);
             Detail::Add(counters.hop_out, now > end ? now - end : 0);
@@ -477,7 +487,7 @@ public:
 private:
     std::uint64_t Push(void (*function)(void*), void* argument) {
         const std::uint64_t number = ++next_number;
-        const Packet packet{number, function, argument, clock != nullptr ? clock() : 0};
+        const Packet packet{number, function, argument, timed_packets ? clock() : 0};
         if (!ring.TryPush(packet)) {
             // Full (only with Post): wait for R to take one.
             Detail::Add(counters.ring_full, 1);
@@ -557,7 +567,7 @@ private:
 
     /// R: plays packets until Stop with nothing left.
     void Loop() {
-        std::uint64_t idle_start = clock != nullptr ? clock() : 0;
+        std::uint64_t idle_start = timed_packets ? clock() : 0;
         Packet packet;
         for (;;) {
             if (!ring.TryPop(packet)) {
@@ -572,8 +582,8 @@ private:
                 Retire(packet.number);
                 continue;
             }
-            const std::uint64_t start = clock != nullptr ? clock() : 0;
-            if (clock != nullptr) {
+            const std::uint64_t start = timed_packets ? clock() : 0;
+            if (timed_packets) {
                 Detail::Add(counters.r_idle, start - idle_start);
                 Detail::Add(counters.hop_in, start > packet.posted ? start - packet.posted : 0);
             }
@@ -589,7 +599,7 @@ private:
                 }
             }
             playing.store(0, std::memory_order_relaxed);
-            if (clock != nullptr) {
+            if (timed_packets) {
                 const std::uint64_t end = clock();
                 Detail::Add(counters.r_busy, end - start);
                 Detail::Add(counters.play, end - start);
@@ -632,6 +642,7 @@ private:
     Counters& counters;
     const Clock clock;
     const std::uint32_t spins;
+    const bool timed_packets; ///< clock != nullptr and the packets are stamped (see the constructor)
 
     Ring<Capacity> ring;
     std::uint64_t next_number{0}; ///< E's
@@ -1175,12 +1186,14 @@ private:
                      1) +
                "%";
     };
+    // docs/back-thread-split-plan.md 3.38: the per-packet times are n/a when the packets were not stamped.
+    const auto timed = [&](const std::string& text) { return s.packets_timed ? text : std::string{"n/a"}; };
     return std::string{"Render thread (PD-2 E2, draw-path-plan 29, render_thread="} + ModeName(s.mode) +
            (s.refused_parallel ? ", refused with draw_sides=parallel: ran off" : "") + "): draws lent " +
            per_second(s.lent) + ", posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
-           "; us per lent draw: post to R start " + us_per_lent(s.hop_in) + ", R running " + us_per_lent(s.play) +
-           ", R end to E resumed " + us_per_lent(s.hop_out) + "; R busy " + percent(s.r_busy) + ", idle " +
-           percent(s.r_idle) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) + " (" + ms_per_second(s.e_sleep_ticks) + " ms/s)" +
+           "; us per lent draw: post to R start " + timed(us_per_lent(s.hop_in)) + ", R running " +
+           timed(us_per_lent(s.play)) + ", R end to E resumed " + timed(us_per_lent(s.hop_out)) + "; R busy " +
+           timed(percent(s.r_busy)) + ", idle " + timed(percent(s.r_idle)) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) + " (" + ms_per_second(s.e_sleep_ticks) + " ms/s)" +
            "; ring high-water " + std::to_string(s.high_water) + " of " + std::to_string(capacity) + ", full " +
            per_second(s.ring_full) + ", E caught R up " + per_second(s.catch_up_waits) +
            "; exceptions rethrown on E " + std::to_string(s.errors) + ", dropped " + std::to_string(s.errors_dropped) +

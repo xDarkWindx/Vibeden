@@ -44,7 +44,8 @@ u32 ReadNativeSemaphoreWord(DmaPusher& dma_pusher, GPUVAddr address) {
     const auto cpu_address = dma_pusher.memory_manager.GpuToCpuAddress(address);
     if (cpu_address && dma_pusher.rasterizer->MustFlushRegion(*cpu_address, sizeof(u32), VideoCommon::CacheType::BufferCache)) {
         namespace BackStats = VideoCommon::BackStats;
-        const u64 readback_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+        // docs/back-thread-split-plan.md 3.38: read by the medium "Fences" line only.
+        const u64 readback_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
         dma_pusher.rasterizer->FlushRegion(*cpu_address, sizeof(u32), VideoCommon::CacheType::BufferCache);
         if (readback_start != 0) {
             BackStats::Add(BackStats::shared.semaphore_readbacks, 1);
@@ -292,7 +293,8 @@ u32 ForceFencesForAcquire(DmaPusher& dma_pusher, GPUVAddr address, bool probe, s
     }
     u32 word;
     {
-        const BackStats::ScopedSharedTime fence_time{ticks};
+        // 3.38: `ticks` are of the medium "Split drains by caller" line; D5's own stamps (`probe`) are basic.
+        const BackStats::ScopedSharedTime fence_time{ticks, BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)};
         dma_pusher.rasterizer->ReleaseFences(true);
         word = ReadNativeSemaphoreWord(dma_pusher, address);
     }
@@ -465,7 +467,7 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
             const bool lit = VideoCommon::FrontWake::SessionWords().TakeLit(this, latch_position);
             switch (AA::OnEqualPoll(lit, acquire_valve.Open(latch_now))) {
             case AA::EqualPollStep::Resume:
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_latch_resumed, 1);
                 }
                 // What the front reads after the acquire waits for the entry that wrote the word.
@@ -479,12 +481,12 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                 }
                 return true;
             case AA::EqualPollStep::Wait:
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_poll_waits, 1);
                 }
                 return false;
             case AA::EqualPollStep::Drain:
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_valve_drains, 1);
                 }
                 acquire_valve.Drained(latch_now);
@@ -565,7 +567,7 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         NativeAcquireFences::Action check = acquire_fences.OnCheck(AcquireFencesMode(), idle);
         if (check == NativeAcquireFences::Action::Force && ReleaseLandingFenced()) {
             // SL-2: no forced wait on the idle turn either.
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
             }
             check = NativeAcquireFences::Action::Release;
@@ -579,7 +581,7 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
             matched = native_acquire->Matches(observed);
             break;
         case NativeAcquireFences::Action::Force:
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 BackStats::Add(BackStats::shared.acquire_idle_forced, 1);
             }
             observed = ForceFencesForAcquire(dma_pusher, native_acquire->address, BackStats::Enabled(),
@@ -678,13 +680,13 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
             if (latched_equal && answer_mode != AA::Mode::Verify && AA::FreshEqualCandidate(static_cast<u32>(op), *noted)) {
                 const u32 memory_word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
                 if (AA::FreshEqualMemoryAgrees(memory_word, regs.semaphore_sequence)) {
-                    if (BackStats::Enabled()) {
+                    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                         BackStats::Add(BackStats::shared.acquire_equal_fresh_answered, 1);
                     }
                     split.NoteQueuedRelease(noted->published_position);
                     return;
                 }
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.acquire_equal_fresh_memory_differs, 1);
                 }
             }
@@ -712,7 +714,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     VerifyAnswer(dma_pusher, *noted, static_cast<u32>(op), regs.semaphore_address.SemaphoreAddress(),
                                  regs.semaphore_sequence, ready_at_once, word, false);
                 }
-                if (probe) {
+                // 3.38: `probe` (D5, the alarm) runs at every level; the sources and the operations feed the medium
+                // "Split drains by caller" line only.
+                if (probe && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     if (ready_at_once) {
                         // The back is idle after the drain: its notes are safe to read here.
                         BackStats::Add(BackStats::shared.acquire_release_source[BackStats::LastRelease(
@@ -744,7 +748,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     // before them; the unmet acquire only releases what the GPU finished and suspends.
                     const bool force_at_acquire =
                         NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force;
-                    if (force_at_acquire && ReleaseLandingFenced() && BackStats::Enabled()) {
+                    if (force_at_acquire && ReleaseLandingFenced() && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                         BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
                     }
                     if (force_at_acquire && !ReleaseLandingFenced()) {
@@ -756,12 +760,13 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         if (probe && fences_mode == NativeAcquireFences::Mode::Quiet) {
                             BackStats::Add(BackStats::shared.fence_wait_quiet_skipped, 1);
                         }
-                        const BackStats::ScopedSharedTime fence_time{BackStats::shared.acquire_fence_ticks};
+                        const BackStats::ScopedSharedTime fence_time{BackStats::shared.acquire_fence_ticks,
+                                                                     BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)};
                         dma_pusher.rasterizer->ReleaseFences(false);
                         word = ReadNativeSemaphoreWord(dma_pusher, regs.semaphore_address.SemaphoreAddress());
                     }
                 }
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(ready_at_once ? BackStats::shared.acquire_ready
                                    : ready()     ? BackStats::shared.acquire_ready_after_fences
                                                  : BackStats::shared.acquire_suspended,

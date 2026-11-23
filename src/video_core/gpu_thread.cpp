@@ -98,14 +98,14 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                         bool woken;
                         if (now - last_progress < PendingPoll) {
                             woken = FW::SessionEvent().Poll((std::min)(now + PendingPollSlice, last_progress + PendingPoll));
-                            if (BackStats::Enabled()) {
+                            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                                 BackStats::Add(woken ? BackStats::shared.front_wake_poll_woken
                                                      : BackStats::shared.front_wake_poll_slices,
                                                1);
                             }
                         } else {
                             woken = FW::SessionEvent().Sleep(PendingSleep);
-                            if (BackStats::Enabled()) {
+                            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                                 BackStats::Add(woken ? BackStats::shared.front_wake_sleep_woken
                                                      : BackStats::shared.front_wake_sleep_timeouts,
                                                1);

@@ -179,7 +179,7 @@ void StagingBufferPool::Invalidate(const StagingBufferRef& ref) {
                  ref.invalidate.memory_type);
     }
     if (ref.invalidate.state == VideoCommon::InvalidateDescriptor<VkDeviceMemory>::State::NonCoherent &&
-        VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full download staging line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.download_invalidations, 1);
     }
     InvalidateApi api{device};

@@ -214,7 +214,7 @@ void TextureCache<P>::RunGarbageCollector() {
             const auto download_span = ReadDownload(runtime, map, [&] {
                 // Statistics (docs/gpu-contract-inventory.md 7.10.19): the collector waits for the GPU once per
                 // image it downloads; how often and for how long decides whether one wait per frame is worth it.
-                const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+                const u64 wait_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full) ? BackStats::Stamp() : 0;
                 runtime.Finish();
                 if (wait_start != 0) {
                     BackStats::Add(BackStats::shared.collector_gpu_waits, 1);
@@ -222,7 +222,7 @@ void TextureCache<P>::RunGarbageCollector() {
                 }
             });
             SwizzleImage(*gpu_memory, image.gpu_addr, image.info, copies, download_span, swizzle_data_buffer);
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
                 BackStats::Add(BackStats::shared.collector_downloads, 1);
             }
             if (reach_stats) {
@@ -273,7 +273,10 @@ void TextureCache<P>::SweepSupersededTargets() {
     // stop there. And the newer image must cover the whole range, not merely overlap it. Under the cache lock that the
     // caller of TickFrame holds.
     namespace ST = SupersededTarget;
+    // docs/back-thread-split-plan.md 3.38: the sweep's deletions feed the basic video memory line (`stats`); the gauge and
+    // the kept reasons the full P8 line (`full_stats`), which also walks every GPU-only target for the gauge.
     const bool stats = BackStats::Enabled();
+    const bool full_stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full);
     const size_t capacity = slot_images.capacity();
     const size_t visits = (std::min)(capacity, size_t{ST::MaxSlotsPerFrame});
     constexpr ImageFlagBits excluded = ImageFlagBits::Sparse | ImageFlagBits::Converted | ImageFlagBits::CostlyLoad |
@@ -294,7 +297,7 @@ void TextureCache<P>::SweepSupersededTargets() {
         if (superseded_cursor >= capacity) {
             // A pass over every slot ended: the gauge is what this pass saw.
             superseded_cursor = 0;
-            if (stats) {
+            if (full_stats) {
                 BackStats::shared.superseded_alive.store(superseded_alive_pass, std::memory_order_relaxed);
                 BackStats::shared.superseded_alive_bytes.store(superseded_alive_pass_bytes, std::memory_order_relaxed);
             }
@@ -332,7 +335,7 @@ void TextureCache<P>::SweepSupersededTargets() {
         size_t coverer = 0;
         // The walk over the range is the bounded part: a candidate needs it, and with the statistics on so does every
         // GPU-only target, for the gauge.
-        if (reason == ST::Reason::Delete || (stats && gpu_target)) {
+        if (reason == ST::Reason::Delete || (full_stats && gpu_target)) {
             if (walks == ST::MaxCoverWalksPerFrame) {
                 break; // This slot is the first one of the next frame.
             }
@@ -360,11 +363,11 @@ void TextureCache<P>::SweepSupersededTargets() {
             });
             reason = ST::Decide(facts, others, frame_tick);
             coverer = ST::Coverer(facts, others);
-            superseded = stats && ST::Superseded(facts, others, frame_tick);
+            superseded = full_stats && ST::Superseded(facts, others, frame_tick);
         }
         ++superseded_cursor;
         const auto keep = [&](size_t counter) {
-            if (stats) {
+            if (full_stats) {
                 BackStats::Add(BackStats::shared.superseded_kept[counter], 1);
             }
             if (superseded) {
@@ -563,7 +566,7 @@ void TextureCache<P>::FillImageViews(std::span<ImageViewInOut> views, bool compu
     // Statistics (perf-ledger.md 4, P8): the work of this call by path. Graphics only, which is the `resolve` span of a
     // draw and runs on the thread that prepares draws.
     // Not on the helper thread of draw_sides=parallel: what End adds to is the back thread's (docs/draw-path-plan.md 26).
-    const bool measure = BackStats::Enabled() && !compute && !DrawSideWorker::OnHelper();
+    const bool measure = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full) && !compute && !DrawSideWorker::OnHelper();
     if (measure) {
         ResolveStats::Begin(views.size());
     }
@@ -941,7 +944,7 @@ ImageViewId TextureCache<P>::VisitImageView(u32 index, bool compute) {
     }
     auto const map_index = index | (compute ? Common::SlotId::TAGGED_VALUE : 0);
     // Statistics: whether the entry was read before, to tell a rewritten entry from a first read (Read says "new" for both).
-    const bool stats = BackStats::Enabled();
+    const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full); // the full P8 line (3.38)
     const bool read_before = stats && table.IsRead(index);
     // Is new (on the tegra engine side)?
     auto const [descriptor, is_new] = table.Read(*gpu_memory, index);
@@ -1011,7 +1014,7 @@ void TextureCache<P>::WriteMemory(DAddr cpu_addr, size_t size) {
             return;
         }
         image.flags |= ImageFlagBits::CpuModified;
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             // Statistics (P8): how much of the image the write that marks it covers. A write of a few bytes that marks
             // a large image is what marking by page looks like.
             const u64 begin = (std::max<u64>)(cpu_addr, image.cpu_addr);
@@ -1123,7 +1126,7 @@ void TextureCache<P>::ObserveDiscardedRead(DAddr cpu_addr, size_t size) {
         auto& counters = DiscardWatch::counters;
         if (!loses) {
             counters.harmless_reads.fetch_add(1, std::memory_order_relaxed);
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
                 BackStats::Add(BackStats::shared.contained_harmless_reads, 1);
             }
             return;
@@ -1183,7 +1186,7 @@ void TextureCache<P>::UnmapMemory(DAddr cpu_addr, size_t size) {
             UntrackImage(image, id);
         }
         UnregisterImage(id);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // who deleted: [4] is read by the full P8 line only
             delete_path_stats = ResolveStats::DeleteUnmap;
         }
         // PD2-E5-T1: this thread (a CPU core, or the control thread at shutdown) does not own the scheduler.
@@ -1668,15 +1671,17 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
     if (image.info.num_samples > 1 && !runtime.CanUploadMSAA()) {
         LOG_WARNING(HW_GPU, "MSAA image uploads are not implemented");
         runtime.TransitionImageLayout(image);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
         }
         return;
     }
     if (True(image.flags & ImageFlagBits::AsynchronousDecode)) {
         QueueAsyncDecode(image, image_id);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
+        }
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
             if (IsPixelFormatASTC(image.info.format)) {
                 BackStats::Add(BackStats::shared.astc_cpu_conversions, 1);
             }
@@ -1695,7 +1700,7 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
         False(image.flags & ImageFlagBits::GpuModified)) {
 
         QueueAsyncUnswizzle(image, image_id);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.image_upload_unhashed_n, 1);
         }
         return;
@@ -1749,7 +1754,7 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging, 
         gpu_memory->ReadBlock(gpu_addr, mapped_span.data(), mapped_span.size_bytes(),
                               VideoCommon::CacheType::NoTextureCache);
         timer.Mark(ResolveStats::StageRead);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             // Statistics (P8): counted, not hashed. The bytes are only in `mapped_span`, the mapped staging buffer of
             // the host (write-combined memory, very slow to read back): no statistic may read it. Hashing it took the
             // FE from 19 to 7 FPS (gpu-contract-inventory.md 7.10.1).
@@ -1768,12 +1773,12 @@ void TextureCache<P>::UploadImageContents(Image& image, StagingBuffer& staging, 
     Tegra::Memory::GpuGuestMemory<u8, Tegra::Memory::GuestMemoryFlags::UnsafeRead> swizzle_data(
         *gpu_memory, gpu_addr, image.guest_size_bytes, &swizzle_data_buffer);
     timer.Mark(ResolveStats::StageRead);
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // the hash of the full P8 line (3.38)
         NoteUploadForStats(image, std::span<const u8>(swizzle_data.data(), swizzle_data.size()));
     }
     timer.Mark(ResolveStats::StageHash);
     if (True(image.flags & ImageFlagBits::Converted)) {
-        if (BackStats::Enabled() && IsPixelFormatASTC(image.info.format)) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full) && IsPixelFormatASTC(image.info.format)) {
             BackStats::Add(BackStats::shared.astc_cpu_conversions, 1);
         }
         unswizzle_data_buffer.resize_destructive(image.unswizzled_size_bytes);
@@ -2291,7 +2296,7 @@ ImageId TextureCache<P>::InsertImage(const ImageInfo& info, GPUVAddr gpu_addr,
         BackStats::Add(BackStats::shared.video_memory_created_bytes[static_cast<size_t>(ClassOfImage(image))],
                        AccountedImageSize(image));
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
         // Statistics (P8, metric 8): whether an image was deleted lately at the address of this one (the overlaps this
         // creation deleted included), and with which shape.
         const auto origin = deleted_stats.Classify(image.gpu_addr, ShapeForStats(image),
@@ -2433,7 +2438,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             UntrackImage(overlap, overlap_id);
         }
         UnregisterImage(overlap_id);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             delete_path_stats = ResolveStats::DeleteOverlapIgnored;
         }
         DeleteImage(overlap_id);
@@ -2518,7 +2523,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
         return lhs_image.modification_tick < rhs_image.modification_tick;
     });
 
-    if (BackStats::Enabled() && new_image.guest_size_bytes >= (1ULL << 20)) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full) && new_image.guest_size_bytes >= (1ULL << 20)) {
         NoteJoinForStats(new_image, target, upload, whole_alias_copy);
     }
 
@@ -2558,7 +2563,7 @@ ImageId TextureCache<P>::JoinImages(const ImageInfo& info, GPUVAddr gpu_addr, DA
             UntrackImage(overlap, copy_object.id);
         }
         UnregisterImage(copy_object.id);
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) {
             delete_path_stats = ResolveStats::DeleteOverlapResolved;
         }
         DeleteImage(copy_object.id);
@@ -2607,7 +2612,7 @@ void TextureCache<P>::DiscardContainedImages(const RenderTargetRequest& target,
             contained.push_back(image_id);
         }
     });
-    const bool stats = BackStats::Enabled();
+    const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full); // the full P8 line (3.38)
     bool recorded = false;
     for (const ImageId image_id : contained) {
         if (bound_elsewhere(image_id)) {
@@ -3252,6 +3257,8 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
         BackStats::Add(BackStats::shared.images_deleted, 1);
         BackStats::Add(BackStats::shared.images_deleted_by[delete_path_stats], 1);
         delete_path_stats = ResolveStats::DeleteOther;
+    }
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // the tables of the full P8 line (3.38)
         upload_stats.Forget(image.gpu_addr);
         created_stats.Forget(image.gpu_addr);
         deleted_stats.Note(image.gpu_addr, ShapeForStats(image),
@@ -3259,7 +3266,7 @@ void TextureCache<P>::DeleteImage(ImageId image_id, bool immediate_delete, Frame
     }
     // Statistics (V2.1, docs/speed-round.md): the time of this deletion by part, after the statistics above. Five
     // clock reads per deleted image, with the statistics on only.
-    const bool time_delete = BackStats::Enabled();
+    const bool time_delete = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full);
     const u64 delete_start = time_delete ? BackStats::Stamp() : 0;
     // Drop every decode still queued for it: a result left behind would be uploaded into the next
     // image to take this slot (garbage textures, or a staging overrun if that image is smaller).
@@ -3993,7 +4000,7 @@ bool TextureCache<P>::IsCreatedByCoveringClear(const RenderTargetRequest* target
     if (!target) {
         return false;
     }
-    const bool stats = BackStats::Enabled();
+    const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full); // the full P8 line (3.38)
     if (!target->clear) {
         if (stats) {
             BackStats::Add(BackStats::shared.render_targets_created_outside_clear, 1);

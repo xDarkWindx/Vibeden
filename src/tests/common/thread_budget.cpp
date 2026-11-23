@@ -152,6 +152,44 @@ TEST_CASE("Overlay threads: the spin edges do nothing unless wanted and register
     TB::SetWanted(false);
 }
 
+TEST_CASE("Overlay threads: the report's wish for the spin edges is independent of the overlay's", "[overlay][threads]") {
+    // docs/back-thread-split-plan.md 3.38: the statistics report reads the spin too; hiding the overlay must not stop it.
+    TB::SetWanted(false);
+    TB::SetReportWanted(false);
+    REQUIRE_FALSE(TB::Wanted());
+    TB::SetReportWanted(true);
+    REQUIRE(TB::Wanted());
+    TB::SetWanted(true);
+    TB::SetWanted(false); // the overlay hidden again
+    REQUIRE(TB::Wanted());
+    TB::SetReportWanted(false);
+    REQUIRE_FALSE(TB::Wanted());
+    TB::SetWanted(true);
+    TB::SetReportWanted(false); // the statistics off: the overlay still asks
+    REQUIRE(TB::Wanted());
+    TB::SetWanted(false);
+    REQUIRE_FALSE(TB::Wanted());
+}
+
+TEST_CASE("Overlay threads: the report's Threads line says the busiest thread of each group in % of the window",
+          "[overlay][threads]") {
+    auto sample = Valid({{Group::Front, 0.6, 0.1},
+                         {Group::Back, 0.95, 0.05},
+                         {Group::Worker, 0.2, 0.0},
+                         {Group::Game, 0.3, 0.0},
+                         {Group::Game, 0.5, 0.0}});
+    REQUIRE(TV::ReportLine(sample) == "Threads: front 50.0% (+10.0% spin), back 90.0% (+5.0% spin), worker 20.0%, game "
+                                      "50.0%; busiest thread of each group, % of the window, work = CPU - spin");
+    sample.dropped = 3;
+    REQUIRE(TV::ReportLine(sample).ends_with("; threads not kept: 3"));
+    TB::Sample first;
+    first.supported = true;
+    REQUIRE(TV::ReportLine(first) == "Threads: no data yet (this window sets the baselines)");
+    REQUIRE(TV::ReportLine(TB::Sample{}) == "Threads: n/a (no per-thread CPU clock here)");
+    REQUIRE(TV::ReportLine(Valid({})) ==
+            "Threads: none measured; busiest thread of each group, % of the window, work = CPU - spin");
+}
+
 TEST_CASE("Overlay threads: a window under 0.1 s is not a sample", "[overlay][threads]") {
     TB::Reset();
     REQUIRE_FALSE(TB::Take().valid); // baselines
@@ -324,6 +362,73 @@ TEST_CASE("Overlay threads: a thread that ends and is born again starts a new ba
     REQUIRE(back.first.cpu < 0.1);
     // The first life's slot left with it: never read again, never counted as lost.
     REQUIRE(next.dropped == dropped);
+}
+
+TEST_CASE("Overlay threads: two readers keep their own windows", "[overlay][threads][linux]") {
+    // docs/back-thread-split-plan.md 3.38: the statistics report reads with a Reader of its own; the overlay's Take and
+    // Reset (every refresh, every time it is shown again) do not move the report's window, nor the other way round.
+    TB::SetWanted(false);
+    TB::SetReportWanted(true);
+    Named spinner{"GPUBack", [](const std::atomic<bool>& stop) {
+                      while (!stop.load()) {
+                          std::uint64_t spin = TB::SpinBegin();
+                          const auto until = std::chrono::steady_clock::now() + 1ms;
+                          while (std::chrono::steady_clock::now() < until) {
+                          }
+                          TB::SpinEnd(spin);
+                      }
+                  }};
+    TB::Reader report;
+    REQUIRE_FALSE(TB::Take(report).valid); // the report's baselines
+    TB::Reset();
+    (void)TB::Take(); // the overlay's baselines
+    std::this_thread::sleep_for(200ms);
+    const TB::Sample overlay = TB::Take();
+    TB::Reset(); // the overlay hidden and shown again
+    REQUIRE_FALSE(TB::Take().valid);
+    std::this_thread::sleep_for(200ms);
+    const TB::Sample report_sample = TB::Take(report);
+    TB::SetReportWanted(false);
+    REQUIRE(overlay.valid);
+    REQUIRE(overlay.seconds == Approx(0.2).margin(0.15));
+    REQUIRE(report_sample.valid);
+    // The report's window spans both sleeps, whatever the overlay did in between.
+    REQUIRE(report_sample.seconds == Approx(0.4).margin(0.2));
+    REQUIRE(report_sample.seconds > overlay.seconds + 0.1);
+    const Seen back = Find(report_sample, Group::Back);
+    REQUIRE(back.count == 1);
+    REQUIRE(back.first.cpu > 0.3);
+    // Only the report asked: the spin was stamped all the same.
+    REQUIRE(back.first.spin > 0.3);
+}
+
+TEST_CASE("Overlay threads: a thread renamed into another group starts a new baseline for every reader",
+          "[overlay][threads][linux]") {
+    // Its CPU time keeps growing across the rename: without the new generation the first reading under the new group
+    // would carry the time it spent in the old one.
+    std::atomic<bool> rename{false};
+    std::atomic<bool> renamed{false};
+    Named thread{"GPU", [&rename, &renamed](const std::atomic<bool>& stop) {
+                     while (!rename.load(std::memory_order_relaxed)) {
+                     }
+                     TB::RegisterThread("GPUBack");
+                     renamed.store(true);
+                     Burn(stop);
+                 }};
+    TB::Reader reader;
+    REQUIRE_FALSE(TB::Take(reader).valid); // baselines, the thread a front
+    std::this_thread::sleep_for(150ms);
+    rename.store(true);
+    while (!renamed.load()) {
+        std::this_thread::yield();
+    }
+    const TB::Sample first = TB::Take(reader);
+    REQUIRE(first.valid);
+    REQUIRE(Find(first, Group::Back).count == 0); // its first reading as a back is a baseline
+    REQUIRE(Find(first, Group::Front).count == 0);
+    std::this_thread::sleep_for(150ms);
+    const TB::Sample next = TB::Take(reader);
+    REQUIRE(Find(next, Group::Back).count == 1);
 }
 
 TEST_CASE("Overlay threads: a thread renamed out of the groups leaves", "[overlay][threads][linux]") {

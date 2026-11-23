@@ -290,6 +290,9 @@ TEST_CASE("draw side worker: the line of the report adds the jobs, by kind and b
           "by kind: scheduler 2/s, staging 0/s, blit 0/s, compute pass 0/s, memory 0/s, allocator 0/s; serial draws by "
           "reason: sides probes 0/s, texture spans probe 1/s; us per parallel draw: back wait at join 4.00, back serving "
           "1.00, helper spin 0.50; helper woken from sleep 0/s");
+    // docs/back-thread-split-plan.md 3.38: without the worker's clock (the basic level) the times are not measured.
+    CHECK(W::FormatLine(stats, 100.0, 2.0, false).find("us per parallel draw: back wait at join n/a, back serving n/a, "
+                                                         "helper spin n/a; helper woken") != std::string::npos);
     const W::ParallelStats taken = stats.Take();
     CHECK(taken.draws == 2);
     CHECK(taken.draws_with_requests == 1);

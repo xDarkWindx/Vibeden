@@ -104,7 +104,8 @@ DescriptorBufferRing::Allocation DescriptorBufferRing::Allocate(Scheduler& sched
     const VkDeviceSize needed{Common::AlignUp(size, alignment)};
     if (frame_reused) {
         frame_reused = false;
-        const u64 wait_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
+        // docs/back-thread-split-plan.md 3.38: the full descriptors line.
+        const u64 wait_start = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full) ? VideoCommon::BackStats::Stamp() : 0;
         scheduler.Wait(frame_ticks[frame_index]);
         if (wait_start != 0) {
             VideoCommon::BackStats::draw_thread.ring_frame_wait +=
@@ -116,7 +117,7 @@ DescriptorBufferRing::Allocation DescriptorBufferRing::Allocate(Scheduler& sched
             ++chunk_cursor;
         } else {
             LOG_DEBUG(Render_Vulkan, "Descriptor buffer frame exhausted, stalling on the GPU");
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full)) {
                 ++VideoCommon::BackStats::draw_thread.ring_exhausted;
             }
             scheduler.Finish();

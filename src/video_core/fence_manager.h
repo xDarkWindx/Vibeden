@@ -100,13 +100,13 @@ public:
     void SignalFenceCoalesced(std::function<void()>&& func) {
         const bool delay_fence = Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
         if (delay_fence) {
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium fences line (3.38)
                 BackStats::Add(BackStats::shared.coalesced_delayed, 1);
             }
             SignalFence(std::move(func));
             return;
         }
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.coalesced_now, 1);
         }
         func();
@@ -140,7 +140,7 @@ public:
     }
 
     void SignalFence(std::function<void()>&& func, bool force_delay = false) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.fences_signaled, 1);
         }
         // This fence is created after every coalesced signal, so it covers them.

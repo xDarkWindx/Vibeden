@@ -239,7 +239,11 @@ private:
     /// Between draws it spins 50 us, then sleeps.
     VideoCommon::DrawSideWorker::Worker draw_side_worker{
         std::chrono::microseconds{50},
-        VideoCommon::BackStats::Enabled() ? +[]() -> u64 { return VideoCommon::BackStats::Stamp(); } : nullptr};
+        // docs/back-thread-split-plan.md 3.38: the per-draw times of the parallel line, from the medium level of perf.
+        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf,
+                                       VideoCommon::BackStatsSelection::Level::Medium)
+            ? +[]() -> u64 { return VideoCommon::BackStats::Stamp(); }
+            : nullptr};
     BufferCache& buffer_cache;
     TextureCache& texture_cache;
     VideoCore::ShaderNotify& shader_notify;

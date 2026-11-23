@@ -2,6 +2,7 @@
 // Cloud-harness stand-in: the diagnostics are off, which is the production default.
 #pragma once
 #include "common/common_types.h"
+#include "video_core/back_stats_selection.h"
 #include "video_core/forced_wait_slice.h"
 namespace BackStats {
 struct Shared {
@@ -10,6 +11,8 @@ struct Shared {
 };
 inline Shared shared;
 inline bool Enabled() { return false; }
+// docs/back-thread-split-plan.md 3.38: the probes of a level; off as Enabled.
+inline bool Probes(VideoCommon::BackStatsSelection::Group, VideoCommon::BackStatsSelection::Level) { return false; }
 inline bool ForcedWaitSliceProbe() { return false; }
 inline u64 Stamp() { return 0; }
 inline double TicksPerMicrosecond() { return 0.0; }

@@ -145,7 +145,7 @@ struct Maxwell3D::OwnerEnv {
                          : reason == Reason::ReplayWrite    ? BackStats::DrainBackMacroReplay
                          : reason == Reason::CodeGeneration ? BackStats::DrainBackMacroCode
                                                             : BackStats::DrainBackMacroEscape;
-        if (split.WaitUntil(position, site) && BackStats::Enabled()) {
+        if (split.WaitUntil(position, site) && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
             const auto index = static_cast<size_t>(reason);
             BackStats::Add(BackStats::shared.macro_on_back.waits[index], 1);
             BackStats::Add(BackStats::shared.macro_on_back.wait_ticks[index], split.LastDrainTicks());
@@ -549,8 +549,9 @@ void Maxwell3D::ProcessDirtyRegisters(u32 method, u32 argument) {
     if (draw_manager.HasDeferredDraw() && !DrawManager::IsInstanceLoopMethod(method)) [[unlikely]] {
         draw_manager.DrawDeferred(*this);
     }
-    if (VideoCommon::BackStats::Enabled()) [[unlikely]] {
-        // D3 (docs/ocarina-walk-design.md 9.3): the write as applied, after the shadow RAM, once.
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) [[unlikely]] {
+        // D3 (docs/ocarina-walk-design.md 9.3): the write as applied, after the shadow RAM, once (its full line only,
+        // docs/back-thread-split-plan.md 3.38).
         VideoCommon::BackStats::NoteRegisterWrite(method, regs.reg_array[method] == argument);
     }
     if (method == MAXWELL3D_REG_INDEX(transform_feedback_enabled) && argument != 0) {
@@ -1164,7 +1165,7 @@ void Maxwell3D::FrontNoteReport(VideoCommon::GpuSplit& split, const u32* registe
     if (amount > 1) {
         split.NoteUnknownRelease(*device, 16, translation, AA::Producer::Report3D);
     }
-    const bool stats = VideoCommon::BackStats::Enabled();
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium); // the medium "Front release notes" line (3.38)
     if (note.kind == AA::ReportNoteKind::KnownRelease) {
         split.NoteRelease(*device, registers[MAXWELL3D_REG_INDEX(report_semaphore.payload)], note.bytes, translation,
                           AA::Producer::Report3D);
@@ -1295,7 +1296,7 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
         // and vertex_buffer.first/count, with the value the register holds, change nothing on the back
         // (front_instance_loop.h): they are not sent. Nothing else of the front's state changes either.
         if (fs.loop.SkipExecutable(method, value, fs.regs[method], shadow_kept && !back_owned)) {
-            if (method == MAXWELL3D_REG_INDEX(draw.end) && VideoCommon::BackStats::Enabled()) [[unlikely]] {
+            if (method == MAXWELL3D_REG_INDEX(draw.end) && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) [[unlikely]] {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.draw_end_not_sent, 1);
             }
             // The back would clear the failure flags after the macro as if it had written (FrontRunMacro).
@@ -1788,7 +1789,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
     const auto route = MOB::Decide(fs.on_back, plan, fs.plans.Demoted(start), params.size());
     if (route != MOB::Route::Back) {
         if (route == MOB::Route::TooManyParameters) [[unlikely]] {
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
                 BackStats::Add(BackStats::shared.macro_on_back.refused, 1);
             }
             static Common::LogBudget budget{8};
@@ -1815,7 +1816,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
         back.decoded = engine.native_decoded_code;
         back.generation = engine.native_code_generation;
         back.valid = true;
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.macro_on_back.code_copies, 1);
         }
     }
@@ -1842,7 +1843,7 @@ bool Maxwell3D::FrontRunOnBack(Core::System& system, VideoCommon::GpuSplit& spli
     fs.instance_pending = false;
     fs.macro_wrote = false;
     fs.loop.NoteSinkConsumed();
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Add(BackStats::shared.macro_on_back.calls, 1);
     }
     return true;
@@ -1860,7 +1861,8 @@ void Maxwell3D::RunOnBackThunk(const u64* payload) {
 void Maxwell3D::RunOnBack(Core::System& system, BackMacroState& back, u32 start, bool verify,
                           std::span<const u32> writes, std::span<const u32> parameters) {
     namespace BackStats = VideoCommon::BackStats;
-    const bool stats = BackStats::Enabled();
+    // docs/back-thread-split-plan.md 3.38: the full macro_on_back line (its alarm's process totals count apart).
+    const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full);
     const u64 begin = stats ? BackStats::Stamp() : 0;
     // As ProcessMacro on one thread: the writes in the sink come before the call's.
     ConsumeSink(system);
@@ -1945,7 +1947,7 @@ void Maxwell3D::FrontHandleEscapes(VideoCommon::GpuSplit& split, FrontState& fs)
     const u64 before = fs.escapes.seen;
     const auto demoted = fs.escapes.Handle(back.escapes, fs.owner, fs.plans, [&] {
         // Everything sent, not only the calls: the escaped write may be to any register.
-        if (split.Drain(BackStats::DrainBackMacroEscape) && BackStats::Enabled()) {
+        if (split.Drain(BackStats::DrainBackMacroEscape) && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
             const auto index = static_cast<size_t>(MOB::WaitReason::Escape);
             BackStats::Add(BackStats::shared.macro_on_back.waits[index], 1);
             BackStats::Add(BackStats::shared.macro_on_back.wait_ticks[index], split.LastDrainTicks());
@@ -2076,7 +2078,7 @@ void Maxwell3D::FrontVerifyAfter(VideoCommon::GpuSplit& split, FrontState& fs, u
     const auto difference = MOB::CompareCall(
         back.record, result.success, dry, writes, control, [this](u32 m) { return regs.reg_array[m]; },
         [this](u32 m) { return shadow_state.reg_array[m]; });
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Add(BackStats::shared.macro_on_back.checks, 1);
     }
     if (difference != MOB::Difference::None) [[unlikely]] {

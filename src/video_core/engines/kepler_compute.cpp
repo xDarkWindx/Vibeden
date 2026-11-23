@@ -313,7 +313,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                             if (signal_targets->bound[i]) {
                                 target = {signal_targets->device[i], true};
                             }
-                        } else if (VideoCommon::BackStats::Enabled()) {
+                        } else if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                             Tegra::Engines::FrontReleaseNotes::Count(
                                 Tegra::Engines::FrontReleaseNotes::SessionCounters().qmd_mispredicted);
                         }
@@ -362,7 +362,8 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 }
                 return true;
             }, [&](const auto& descriptor) { return DispatchNativeCompute(descriptor); });
-        if (signal_targets && release_index != signal_targets->releases && VideoCommon::BackStats::Enabled())
+        if (signal_targets && release_index != signal_targets->releases &&
+            VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium))
             [[unlikely]] {
             Tegra::Engines::FrontReleaseNotes::Count(
                 Tegra::Engines::FrontReleaseNotes::SessionCounters().qmd_mispredicted); // SL-4: another number
@@ -812,7 +813,7 @@ KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split,
                     native_context ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
                 q.view.Retake(back, sent, generation);
                 q.seen_signals = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
-                if (VideoCommon::BackStats::Enabled()) {
+                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     FrontReleaseNotes::Count(FrontReleaseNotes::SessionCounters().qmd_retakes);
                 }
             }
@@ -843,7 +844,8 @@ void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs,
     FrontQmd& q = FrontQmdOf(split, fs);
     View& view = q.view;
     view.BeginEntry(split.CommandCapturePosition());
-    const bool stats = VideoCommon::BackStats::Enabled();
+    // docs/back-thread-split-plan.md 3.38: the counters of the medium "Front release notes" line.
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium);
     const bool one = words.size() == 1;
     // What the back does at this entry (ProcessNativeMethod): an inline QMD write and maybe its launch, a signal.
     GPUVAddr inline_address = 0;
@@ -1196,7 +1198,7 @@ void KeplerCompute::LandListWord(u32 placeholder) {
     // The front's Places sent only a linear upload of one line: the word went whole to its place as it came.
     if (const std::optional<GPUVAddr> address = upload_state.LastFlushedWord(placeholder);
         address && rasterizer->LandListWord(*address, slot, word)) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.list_indirect.owed_landed, 1);
         }
         return;
@@ -1210,7 +1212,7 @@ void KeplerCompute::LandListWord(u32 placeholder) {
     std::array<u32, LI::SlotWords> words{};
     rasterizer->ReadListSlots(std::span<const u32>{&slot, 1}, words);
     upload_state.PatchLastWord(placeholder, words[word]);
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.list_indirect.owed_written, 1);
         BackStats::Add(BackStats::shared.list_indirect.slots_read, 1);
     }

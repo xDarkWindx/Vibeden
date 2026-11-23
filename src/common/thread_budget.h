@@ -29,14 +29,18 @@
 //    and a thread of the next game starts a fresh baseline (Fritchii polls the handle; on Linux a dead thread's clock id
 //    can name a new thread that reused its id).
 //  - No GPU timestamps (that needs the scheduler: not done here), no process CPU share.
+//  - Two readers, each with its own baselines (Reader): the overlay (Take()) and the statistics report's "Threads:" line
+//    (docs/back-thread-split-plan.md 3.38, Take(Reader&) every 4 s), so neither moves the other's window. The spin edges
+//    run while either asks (SetWanted from the overlay, SetReportWanted from the statistics).
 //
 // Interference (AGENTS.md 5.9 and 5.10). Never free:
 //  - Always: RegisterThread at each thread start (a mutex, and on Windows one DuplicateHandle) and one thread-local guard.
-//  - Overlay hidden: one relaxed load of the wanted flag where a wait loop starts to spin (not on the waits that end at
-//    their first check), nothing else; no clock, no system call.
-//  - Overlay visible: two time stamps (rdtsc on x86-64, steady_clock elsewhere) per spin episode on the threads that
-//    spin, and an add to a thread-owned counter; on the UI thread, at each Take, one system call per registered thread
-//    (QueryThreadCycleTime or GetThreadTimes, or clock_gettime) and a mutex the threads only take at start and exit.
+//  - Overlay hidden and statistics off: one relaxed load of the wanted flags where a wait loop starts to spin (not on the
+//    waits that end at their first check), nothing else; no clock, no system call.
+//  - Overlay visible or statistics on: two time stamps (rdtsc on x86-64, steady_clock elsewhere) per spin episode on the
+//    threads that spin, and an add to a thread-owned counter; on the reading thread, at each Take, one system call per
+//    registered thread (QueryThreadCycleTime or GetThreadTimes, or clock_gettime) and a mutex the threads only take at
+//    start and exit.
 // Spin is wall time between the two stamps: a spin preempted by the OS counts as spin though it burned no CPU, so work
 // reads a little low then (saturated at zero by the view, common/thread_budget_view.h).
 namespace Common::ThreadBudget {
@@ -52,7 +56,10 @@ inline constexpr std::size_t MaxThreads = 32;
 [[nodiscard]] bool GroupOf(const char* name, Group& group);
 
 namespace Detail {
-inline std::atomic<bool> wanted{false};
+/// Who asks for the spin edges: OverlayBit (SetWanted), ReportBit (SetReportWanted). Zero: nobody.
+inline constexpr std::uint8_t OverlayBit = 1;
+inline constexpr std::uint8_t ReportBit = 2;
+inline std::atomic<std::uint8_t> wanted{0};
 /// This thread's spin counter (in Stamp ticks), written only by this thread; null when the thread is not registered.
 inline thread_local std::atomic<std::uint64_t>* spin_ticks{nullptr};
 
@@ -66,12 +73,25 @@ inline thread_local std::atomic<std::uint64_t>* spin_ticks{nullptr};
 }
 } // namespace Detail
 
-/// From the UI: the thread rows are on screen (true) or not. Off, the spin edges cost one relaxed load.
+/// From the UI: the thread rows are on screen (true) or not. With neither asking, the spin edges cost one relaxed load.
 inline void SetWanted(bool on) {
-    Detail::wanted.store(on, std::memory_order_relaxed);
+    if (on) {
+        Detail::wanted.fetch_or(Detail::OverlayBit, std::memory_order_relaxed);
+    } else {
+        Detail::wanted.fetch_and(static_cast<std::uint8_t>(~Detail::OverlayBit), std::memory_order_relaxed);
+    }
+}
+/// From the statistics (VideoCommon::BackStats, with EDEN_BACK_THREAD_STATS on): the report's "Threads:" line reads the
+/// spin too. Independent of SetWanted: hiding the overlay does not stop the report's spin edges, nor the other way round.
+inline void SetReportWanted(bool on) {
+    if (on) {
+        Detail::wanted.fetch_or(Detail::ReportBit, std::memory_order_relaxed);
+    } else {
+        Detail::wanted.fetch_and(static_cast<std::uint8_t>(~Detail::ReportBit), std::memory_order_relaxed);
+    }
 }
 [[nodiscard]] inline bool Wanted() {
-    return Detail::wanted.load(std::memory_order_relaxed);
+    return Detail::wanted.load(std::memory_order_relaxed) != 0;
 }
 
 /// A wait loop starts spinning: the start stamp, or 0 when nobody asks or this thread is not registered.
@@ -122,10 +142,29 @@ struct Sample {
     std::uint64_t dropped{}; ///< threads not kept since the process started (more than MaxThreads alive)
 };
 
-/// Shares since the previous call. One caller (the UI thread).
+/// One reader's window: the time of its previous Take and, per slot, the thread it saw there (by the slot's generation)
+/// with that thread's CPU and spin then. Owned by its caller, used by one thread at a time; Take(Reader&) runs under the
+/// registry's mutex.
+struct Reader {
+    bool started{};
+    std::chrono::steady_clock::time_point wall{};
+    std::uint64_t stamp{};
+    std::array<std::uint64_t, MaxThreads> generation{}; ///< 0: the slot's thread was never seen by this reader
+    std::array<std::uint64_t, MaxThreads> last_cpu{};
+    std::array<std::uint64_t, MaxThreads> last_spin{};
+};
+
+/// Shares since this reader's previous Take. A slot whose thread this reader has not seen yet (new, renamed, or the clock
+/// source changed) only sets its baseline.
+[[nodiscard]] Sample Take(Reader& reader);
+
+/// Shares since the previous call, with the overlay's own reader. One caller (the UI thread).
 [[nodiscard]] Sample Take();
 
-/// Forgets the previous Take, so the next one only sets baselines (the overlay shown again).
+/// Forgets a reader's previous Take, so its next one only sets baselines.
+void Reset(Reader& reader);
+
+/// Forgets the overlay reader's previous Take (the overlay shown again).
 void Reset();
 
 } // namespace Common::ThreadBudget

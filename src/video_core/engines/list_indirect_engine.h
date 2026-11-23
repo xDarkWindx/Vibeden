@@ -45,7 +45,8 @@ inline void ReleaseSlot(GpuSplit& split, VideoCore::RasterizerInterface* rasteri
 /// on the host GPU, as the "cut" path reads an entry. With the split stopped, at once.
 inline void ReadSlots(GpuSplit& split, VideoCore::RasterizerInterface* rasterizer, std::span<const u32> slots,
                       std::span<u32> words) {
-    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    // docs/back-thread-split-plan.md 3.38: the medium "Indirect lists" line.
+    const u64 read_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
     if (split.Active()) {
         split.Drain(BackStats::DrainGpuWrittenList);
     }
@@ -57,7 +58,7 @@ inline void ReadSlots(GpuSplit& split, VideoCore::RasterizerInterface* rasterize
 }
 
 inline void NoteReadBack(ReadBack reason) {
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.list_indirect.read_back[static_cast<size_t>(reason)], 1);
     }
 }

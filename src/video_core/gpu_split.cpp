@@ -101,7 +101,9 @@ void ConsumeSinkTimed(Tegra::Engines::EngineInterface* engine, Core::System& sys
     if (engine->method_sink.empty()) {
         return;
     }
-    const VideoCommon::BackStats::ScopedTime sink_time{VideoCommon::BackStats::draw_thread.sink_ticks};
+    // docs/back-thread-split-plan.md 3.38: only the full ring lines read the method sink's time.
+    const VideoCommon::BackStats::ScopedTime sink_time{VideoCommon::BackStats::draw_thread.sink_ticks,
+                                                       VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
     engine->ConsumeSink(system);
 }
 
@@ -479,9 +481,12 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
             BackStats::Add(BackStats::shared.drains, 1);
             BackStats::Add(BackStats::shared.drain_ticks, ticks);
         }
-        auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];
-        BackStats::Add(counters.count, 1);
-        BackStats::Add(counters.ticks, ticks);
+        // 3.38: by caller only while the medium "Split drains by caller" line prints (the drain itself is basic).
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            auto& counters = BackStats::shared.drain_sites[site < BackStats::shared.drain_sites.size() ? site : 0];
+            BackStats::Add(counters.count, 1);
+            BackStats::Add(counters.ticks, ticks);
+        }
     }
 }
 
@@ -502,9 +507,11 @@ void GpuSplit::WaitListCutSlow() {
     if (wait_start != 0) {
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
         const u64 ticks = BackStats::Stamp() - wait_start;
-        auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
-        BackStats::Add(counters.count, 1);
-        BackStats::Add(counters.ticks, ticks);
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            auto& counters = BackStats::shared.drain_sites[BackStats::DrainListCut];
+            BackStats::Add(counters.count, 1);
+            BackStats::Add(counters.ticks, ticks);
+        }
         BackStats::Add(BackStats::shared.gpu_lists.cut_waits, 1);
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
@@ -836,7 +843,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             BackStats::draw_thread.back_loop = true;
         }
         u64 last_store = read_position;
-        u64 entry_start = busy_start;
+        // 3.38: a stamp per ring entry only while the full ring lines print (ring_probes); busy and idle stay basic.
+        u64 entry_start = ring_probes ? busy_start : 0;
         while (read_position != available) {
             const size_t index = read_position & RingMask;
             // Statistics: the entry's kind (method, macro write, multi-word method, call, other).

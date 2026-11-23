@@ -198,7 +198,7 @@ bool ShaderCache::RefreshStages(std::array<u64, 6>& unique_hashes) try {
         MeshState now;
         if (!ReadMeshState(now) || NeedsRefresh(mesh_state, now.has_header, now.header)) {
             dirty[VideoCommon::Dirty::Shaders] = true;
-            if (BackStats::Enabled()) {
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Mesh, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium [Mesh] line (3.38)
                 MeshStats::Add(MeshStats::Get().header_refreshes);
             }
         }

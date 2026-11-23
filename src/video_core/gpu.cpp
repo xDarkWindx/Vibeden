@@ -190,9 +190,10 @@ struct GPU::Impl {
 
     /// Synchronizes CPU writes with Host GPU memory.
     void InvalidateGPUCache() {
+        // docs/back-thread-split-plan.md 3.38: the full ring line reads this time, the full held lines these counts.
         const VideoCommon::BackStats::ScopedSharedTime list_start{
-            VideoCommon::BackStats::shared.list_start};
-        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::shared.list_start, VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_total, 1);
         }
         // Collected first and applied as one batch: every region used to lock the texture and
@@ -219,7 +220,7 @@ struct GPU::Impl {
             system.GatherGPUDirtyMemory(callback_writes);
         }
         if (cached_writes.empty()) {
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_empty, 1);
             }
             if (diag) {
@@ -249,7 +250,7 @@ struct GPU::Impl {
             }
             cached_writes.resize(out + 1);
         }
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_data, 1);
         }
         if (diag) {

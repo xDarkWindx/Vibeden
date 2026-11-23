@@ -293,7 +293,7 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     }
     const bool is_dirty = IsRegionRegistered(device_addr, size);
     if (!is_dirty) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) { // docs/back-thread-split-plan.md 3.38: a full line
             BackStats::Add(BackStats::shared.cpu_write_unregistered, 1);
         }
         // 15.40: not held either, it goes straight to guest memory; a list page may keep provenance after its buffer went.
@@ -301,12 +301,12 @@ bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
         return false;
     }
     if (memory_tracker.IsRegionGpuModified(device_addr, size)) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.cpu_write_held, 1);
         }
         return true;
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Add(BackStats::shared.cpu_write_written, 1);
     }
     // 15.36 with 15.38: not held, applied now with its exact range. A held notice (above) retires nothing until
@@ -543,7 +543,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
     const DAddr* const found = use_memo ? memo.Find(key) : nullptr;
     // The binding must still be the one the memo left.
     const bool hit = found != nullptr && current.device_addr == *found && current.size == size;
-    if (use_memo && BackStats::Enabled()) {
+    if (use_memo && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(hit ? BackStats::shared.uniform_memo_hits : BackStats::shared.uniform_memo_misses, 1);
         if (!hit && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                       VideoCommon::BackStatsSelection::Level::Full)) {
@@ -986,8 +986,12 @@ void BufferCache<P>::PopAsyncBuffers() {
             device_memory.WriteBlockUnsafe(start, &read_mapped_memory[start - device_addr],
                                            end - start);
             NoteGuestWrite(start, end - start);
-            if (VideoCommon::BackStats::Enabled()) {
+            // docs/back-thread-split-plan.md 3.38: the copies for the medium storage line; the delivered bytes for the
+            // D5 alarm, at every level.
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_copied_bytes, end - start);
+            }
+            if (VideoCommon::BackStats::Enabled()) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.delivered_buffer_bytes_total, end - start);
             }
         });
@@ -1021,7 +1025,7 @@ bool BufferCache<P>::IsRegionGpuModified(DAddr addr, size_t size) {
     // CQ4: the page map answers the negative queries; only a marked page goes to the tree.
     bool by_map = false;
     const bool modified = gpu_modified_ranges.Intersects(addr, size, by_map);
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium tables and ranges line (3.38)
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.gpu_modified_queries, 1);
         if (by_map) {
@@ -1752,7 +1756,7 @@ void BufferCache<P>::ResolveStorageBinding(size_t memo_stage, u32 index, Binding
     const BufferId* const found = use_memo ? memo.Find(key) : nullptr;
     const bool hit = found != nullptr;
     const BufferId kept = hit ? *found : BufferId{};
-    if (use_memo && BackStats::Enabled()) {
+    if (use_memo && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(hit ? BackStats::shared.storage_resolve_memo_hits : BackStats::shared.storage_resolve_memo_misses,
                        1);
     }
@@ -2020,7 +2024,7 @@ void BufferCache<P>::BindHostComputeUniformBuffers() {
 template <class P>
 void BufferCache<P>::NoteWideComputeStorageStats() const {
     namespace BackStats = VideoCommon::BackStats;
-    if (!BackStats::Enabled()) {
+    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         return;
     }
     // A null binding is NULL_BINDING (address 0), whatever the reason the binding path counted for it.
@@ -2544,7 +2548,7 @@ void BufferCache<P>::NoteGpuWrite(DAddr device_addr, u64 size) {
     }
     const auto written = gpu_written_registry.NoteWrite(device_addr, size);
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full)) { // the full registry line (3.38)
         auto& lists = BackStats::shared.gpu_lists;
         BackStats::Add(written.bits_marked ? lists.bit_marks : lists.bit_marks_saved, 1);
         BackStats::Add(lists.bit_words, written.bit_words);
@@ -2569,7 +2573,7 @@ void BufferCache<P>::NoteCpuWriteApplied(DAddr device_addr, u64 size) {
     // 15.36 (CL-D14): only the writes that meet a list page are counted and timed; the others leave at once.
     // 15.59 (LW-1): a retirement changes the provenance the front's snapshot copied (also for a write OnCPUWrite was not
     // asked about: held_write_answer=lock skips the page a core last had held).
-    if (!BackStats::Enabled() || !gpu_written_registry.MeetsListPages(device_addr, size)) {
+    if (!BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full) || !gpu_written_registry.MeetsListPages(device_addr, size)) {
         if (gpu_written_registry.RetireCpuWrite(device_addr, size).removed) {
             VideoCommon::GpuWrittenList::NoteCpuOverwrite();
         }
@@ -2593,7 +2597,7 @@ void BufferCache<P>::NoteGpuReach(DAddr device_addr, u64 size) {
     }
     const auto reached = gpu_written_registry.NoteReach(device_addr, size);
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Full)) {
         auto& lists = BackStats::shared.gpu_lists;
         BackStats::Add(reached.marked ? lists.reach_marks : lists.reach_marks_saved, 1);
         BackStats::Add(lists.reach_words, reached.words);
@@ -3200,21 +3204,21 @@ VideoCommon::NativeStorageUse BufferCache<P>::SynchronizeAndMarkStorageBinding(s
         SynchronizeBuffer(buffer, binding.device_addr, use.sync_now);
         storage_sync_memo.Forget(storage_slot);
         SynchronizeBuffer(buffer, binding.device_addr + use.sync_now, use.sync_rest_size);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Full)) { // the full storage windows line (3.38)
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_far_syncs, 1);
         }
     } else {
         auto& memo_counters = VideoCommon::BackStats::shared.geometry_bind_memo;
         SynchronizeMemoized(storage_sync_memo, memo_counters.storage_sync_hits, memo_counters.storage_sync_misses, storage_slot,
                             buffer, binding.buffer_id, binding.device_addr, use.sync_now);
-        if (use.sync_now != binding.size && VideoCommon::BackStats::Enabled()) {
+        if (use.sync_now != binding.size && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Full)) {
             // The part past the window exists and was not synchronized on this use: the relaxation of inventory 7.9.19 acting.
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_syncs, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_skipped_bytes,
                                         binding.size - use.sync_now);
         }
     }
-    if (use.sync_for_mark != 0 && VideoCommon::BackStats::Enabled()) {
+    if (use.sync_for_mark != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Full)) {
         // docs/gpu-produced-data-plan.md 15.25 item 2: the walk this rule adds.
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_mark_syncs, 1);
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.native_ssbo_mark_sync_bytes, use.sync_for_mark);
@@ -3357,7 +3361,7 @@ struct BufferCache<P>::UploadEnv {
     }
 
     void NotePermission(bool can_reorder, u64 bytes) {
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload reordering line (3.38)
             VideoCommon::BackStats::NoteReorderPermission(can_reorder, bytes);
         }
     }
@@ -3738,7 +3742,7 @@ Binding BufferCache<P>::StorageBufferBinding(GPUVAddr ssbo_addr, u32 cbuf_index,
         const VideoCommon::TableEntry entry = VideoCommon::ResolveTableEntry(
             gpu_addr, indirect_offset, [this](GPUVAddr addr) { return gpu_memory->GpuToCpuAddress(addr); },
             [this](GPUVAddr addr) { return gpu_memory->Read<u64>(addr); });
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
             namespace BackStats = VideoCommon::BackStats;
             BackStats::Add(BackStats::shared.native_table_entry_bindings, 1);
             // Declared limitation of 7.9.42: the shader reads the entry from the holder's buffer on the host, the
@@ -3850,7 +3854,7 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
         return NativeStorageBinding(gpu_addr, cbuf_index, is_written, gpu_memory->GetMemoryLayoutSize(gpu_addr),
                                     write_reach);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (3.38)
         BackStats::Add(BackStats::shared.native_storage_memo_calls, 1);
     }
     auto& memo = native_storage_memo[memo_stage][memo_index];
@@ -3865,13 +3869,13 @@ Binding BufferCache<P>::NativeStorageBindingAt(size_t memo_stage, size_t memo_in
     };
     const NativeStorageMemoValue* const hit = binding_memos_enabled ? memo.Find(key) : nullptr;
     if (hit && !BackStats::VerifyBindingMemos()) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.native_storage_memo_hits, 1);
         }
         ApplyNativeStorageEffects(hit->effects, cbuf_index);
         return hit->binding;
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(hit ? BackStats::shared.native_storage_memo_hits : BackStats::shared.native_storage_memo_misses,
                        1);
     }
@@ -3991,14 +3995,14 @@ void BufferCache<P>::ApplyNativeStorageEffects(const VideoCommon::NativeStorageE
         }
         return;
     }
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         namespace BackStats = VideoCommon::BackStats;
         BackStats::Add(BackStats::shared.native_ssbo_bindings, 1);
         BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bindings : BackStats::shared.native_ssbo_read_bindings, 1);
         BackStats::Add(effects.is_written ? BackStats::shared.native_ssbo_written_bytes : BackStats::shared.native_ssbo_read_bytes,
                        effects.binding_size);
     }
-    if (effects.is_written && VideoCommon::BackStats::Enabled()) {
+    if (effects.is_written && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Full)) {
         namespace BackStats = VideoCommon::BackStats;
         using State = VideoCommon::NativeWriteReach::State;
         BackStats::Add(BackStats::shared.native_ssbo_marked_bytes, effects.mark_size);
