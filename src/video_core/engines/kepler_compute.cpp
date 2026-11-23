@@ -148,13 +148,22 @@ struct ListCallContext {
         ReadListSlots(split, rasterizer, read, words);
     }
     void SetRegister(u32 method, u32 value) const {
-        // Only grid words hold carried words (LI::Places): a plain register store on the back.
         front_registers[method] = value;
+        if (method == LI::UploadData) {
+            return; // The upload's data port: only macros read it back, from the front's copy
+        }
+        // A grid word (LI::Places): a plain register store on the back.
         if (split.Active()) {
             split.MacroWrite(engine, method, value);
         } else {
             engine_registers[method] = value;
         }
+    }
+    void SendOwed(u32 placeholder) const {
+        // Right after the data word's write in the ring: the back flushed the word already (DefersPartialFlush).
+        split.DeferUnranged([compute = static_cast<KeplerCompute*>(engine), placeholder] {
+            compute->LandListWord(placeholder);
+        });
     }
 };
 
@@ -1216,6 +1225,33 @@ LI::FallBack KeplerCompute::FrontTakeListWords(VideoCommon::GpuSplit& split, u32
                                                no_emit};
     LI::ReadBack refusal{};
     return list_front->PrepareCall(context, slot, count, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
+}
+
+void KeplerCompute::LandListWord(u32 placeholder) {
+    namespace BackStats = VideoCommon::BackStats;
+    const u32 slot = LI::PlaceholderSlot(placeholder);
+    const u32 word = LI::PlaceholderWord(placeholder);
+    // The front's Places sent only a linear upload of one line: the word went whole to its place as it came.
+    if (const std::optional<GPUVAddr> address = upload_state.LastFlushedWord(placeholder);
+        address && rasterizer->LandListWord(*address, slot, word)) {
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.list_indirect.owed_landed, 1);
+        }
+        return;
+    }
+    // Not landed on the host GPU (no buffer, no order, a partial last word): the back reads the slot (it waits for the
+    // host GPU) and writes the word itself where the placeholder went, and in the upload's buffer.
+    if (!upload_state.LastWordIs(placeholder)) {
+        // The word went nowhere (past the end of the upload): nothing owed.
+        return;
+    }
+    std::array<u32, LI::SlotWords> words{};
+    rasterizer->ReadListSlots(std::span<const u32>{&slot, 1}, words);
+    upload_state.PatchLastWord(placeholder, words[word]);
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.list_indirect.owed_written, 1);
+        BackStats::Add(BackStats::shared.list_indirect.slots_read, 1);
+    }
 }
 
 template <typename Macro, typename Emit>

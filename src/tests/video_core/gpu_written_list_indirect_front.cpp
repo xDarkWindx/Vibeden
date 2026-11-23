@@ -116,7 +116,7 @@ const std::vector<LI::MacroInstruction> kStore = Decode({Store(0x10), Store(0x11
 const std::vector<LI::MacroInstruction> kGrid = Decode(
     {EmitDataRam(0x10, 0x1000 | LI::InlineQmdGridFirst), EmitDataRam(0x11, 0), EmitDataRam(0x12, 0, true), Nop()});
 const std::vector<LI::MacroInstruction> kUpload = Decode(
-    {EmitDataRam(0x10, 0x1000 | LI::UploadData), EmitDataRam(0x11, 0), EmitDataRam(0x12, 0, true), Nop()});
+    {EmitDataRam(0x10, LI::UploadData), EmitDataRam(0x11, 0), EmitDataRam(0x12, 0, true), Nop()}); // Increment 0: one port
 
 /// The engine around ComputeFront, as KeplerCompute's front gives it (its Context).
 struct Engine {
@@ -127,8 +127,15 @@ struct Engine {
     std::vector<std::pair<Word, Word>> emitted;
     std::vector<Word> released;
     std::vector<std::pair<Word, Word>> set_registers;
+    std::vector<Word> owed; ///< SendOwed, in order
     int reads{};
     LI::ComputeFront front;
+
+    /// A linear inline upload of one line was executed (the front's registers, as FrontApply keeps them).
+    void LinearUpload(bool linear = true, Word lines = 1) {
+        registers[LI::UploadExec] = linear ? 1 : 0;
+        registers[LI::UploadLineCount] = lines;
+    }
 };
 
 struct Context {
@@ -160,6 +167,12 @@ struct Context {
     void SetRegister(Word method, Word value) {
         engine.registers[method] = value;
         engine.set_registers.emplace_back(method, value);
+    }
+    void SendOwed(Word placeholder) {
+        // Right after the data word it is: the emit before is that word.
+        REQUIRE_FALSE(engine.emitted.empty());
+        CHECK(engine.emitted.back() == std::pair<Word, Word>{LI::UploadData, placeholder});
+        engine.owed.push_back(placeholder);
     }
 };
 
@@ -257,9 +270,66 @@ TEST_CASE("ListIndirect: the slot table gives free slots, counts the front's use
     CHECK(table->Acquire() == a);
 }
 
+TEST_CASE("ListIndirect front: Ocarina's three macros run on placeholders: data RAM, QMD grid, linear upload",
+          "[gpu-written-list-indirect]") {
+    Engine engine;
+    engine.LinearUpload();
+    std::vector<Word> params;
+    const Word slot = Carry(engine, kStore, {40, 2, 3}, params);
+    bool concretized{};
+    LI::ReadBack reason{};
+    REQUIRE(RunCall(engine, kStore, params, concretized, reason));
+    std::vector<Word> no_params;
+    REQUIRE(RunCall(engine, kGrid, no_params, concretized, reason));
+    // 0xe7a: a linear upload of one line takes the words: owed words, each sent right after its data word.
+    REQUIRE(RunCall(engine, kUpload, no_params, concretized, reason));
+    CHECK_FALSE(concretized);
+    CHECK(engine.owed == std::vector<Word>{LI::Placeholder(slot, 0), LI::Placeholder(slot, 1), LI::Placeholder(slot, 2)});
+    CHECK(engine.reads == 0);
+    // The upload's data port holds the last of them, for a macro that reads it back.
+    CHECK(engine.registers[LI::UploadData] == LI::Placeholder(slot, 2));
+    CHECK(engine.front.Registers().size() == 4);
+    // The split stops: the data port too is concretized (on the front only: SetRegister's caller sends nothing for it).
+    const auto unrelated = Decode({Nop(true), Nop()});
+    Context stop = Make(engine, unrelated, no_params);
+    engine.front.ConcretizeAll(stop);
+    CHECK(engine.reads == 1);
+    CHECK(engine.registers[LI::UploadData] == 3);
+    CHECK(engine.released == std::vector<Word>{slot});
+}
+
+TEST_CASE("ListIndirect front: an upload that is not linear or has lines reads the words back",
+          "[gpu-written-list-indirect]") {
+    for (const auto& [linear, lines] : {std::pair{false, 1U}, std::pair{true, 2U}}) {
+        Engine engine;
+        engine.LinearUpload(linear, lines);
+        std::vector<Word> params;
+        Carry(engine, kStore, {1, 2, 3}, params);
+        bool concretized{};
+        LI::ReadBack reason{};
+        REQUIRE(RunCall(engine, kStore, params, concretized, reason));
+        std::vector<Word> no_params;
+        CHECK_FALSE(RunCall(engine, kUpload, no_params, concretized, reason));
+        CHECK(concretized);
+        CHECK(reason == LI::ReadBack::Upload);
+        CHECK(engine.owed.empty());
+        CHECK(engine.data_ram[0x11] == 2);
+    }
+    // The run's own emits count before the registers: an exec it sends makes the upload linear.
+    Engine engine;
+    engine.LinearUpload(false, 1);
+    LI::TaggedRun run;
+    run.emits = {{LI::UploadExec, 1, false}, {LI::UploadData, LI::Placeholder(1, 0), true}};
+    CHECK_FALSE(LI::Places(run, engine.registers));
+    run.emits[0] = {LI::UploadLineCount, 4, false};
+    engine.LinearUpload(true, 1);
+    CHECK(LI::Places(run, engine.registers) == LI::ReadBack::Upload);
+}
+
 TEST_CASE("ListIndirect front: the stored words reach the QMD grid as placeholders, and an upload reads them back",
           "[gpu-written-list-indirect]") {
     Engine engine;
+    engine.LinearUpload(false, 1); // Not linear: the upload cannot take the words
     std::vector<Word> params;
     const Word slot = Carry(engine, kStore, {40, 2, 3}, params);
     bool concretized{};
@@ -392,21 +462,23 @@ TEST_CASE("ListIndirect front: a prepared call that does not take its placeholde
     CHECK(engine.released == std::vector<Word>{slot});
 }
 
-TEST_CASE("ListIndirect front: Places lets only grid words take carried words", "[gpu-written-list-indirect]") {
+TEST_CASE("ListIndirect front: Places lets grid words and linear uploads take carried words, nothing else",
+          "[gpu-written-list-indirect]") {
+    const std::array<Word, 0x1000> no_registers{}; // No upload executed: not linear
     LI::TaggedRun run;
     run.emits = {{0x30, 5, false},
                  {LI::InlineQmdGridFirst, LI::Placeholder(1, 0), true},
                  {LI::InlineQmdGridLast, LI::Placeholder(1, 2), true},
                  {0x107, 0, false}};
-    CHECK_FALSE(LI::Places(run));
+    CHECK_FALSE(LI::Places(run, no_registers));
     run.emits.push_back({LI::UploadData, LI::Placeholder(1, 1), true});
-    CHECK(LI::Places(run) == LI::ReadBack::Upload);
+    CHECK(LI::Places(run, no_registers) == LI::ReadBack::Upload);
     run.emits.back() = {LI::UploadData, 6, false};
-    CHECK_FALSE(LI::Places(run)); // Untagged upload data: the guest's own words
+    CHECK_FALSE(LI::Places(run, no_registers)); // Untagged upload data: the guest's own words
     run.emits.back() = {0xd3, LI::Placeholder(1, 1), true};
-    CHECK(LI::Places(run) == LI::ReadBack::Sink);
+    CHECK(LI::Places(run, no_registers) == LI::ReadBack::Sink);
     run.emits.back() = {LI::MacroCodeFirst, 0, false};
-    CHECK(LI::Places(run) == LI::ReadBack::MacroCode);
+    CHECK(LI::Places(run, no_registers) == LI::ReadBack::MacroCode);
 }
 
 TEST_CASE("ListIndirect RunTagged: on random macros, a run that ends is the interpreter's with the words in place",

@@ -40,6 +40,8 @@ public:
     void Snapshot(VkBuffer src, VkDeviceSize src_offset, u32 count, u32 slot);
     /// Records `words`, read on the CPU, into `slot` the same way (the fallback when the cache gives no buffer).
     void SnapshotWords(std::span<const u32> words, u32 slot);
+    /// Records the copy of word `word` of `slot` to `dst_offset` of `dst` (an owed word landing in the buffer cache).
+    void CopyWord(u32 slot, u32 word, VkBuffer dst, VkDeviceSize dst_offset);
     /// The raw words of `slot_ids`, three a slot, once the host GPU wrote them: submits and waits.
     void Read(std::span<const u32> slot_ids, std::span<u32> words);
     /// The buffer and offset of `slot`'s VkDispatchIndirectCommand; a null buffer before any snapshot.

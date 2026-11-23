@@ -3515,6 +3515,31 @@ void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot)
     }
 }
 
+bool RasterizerVulkan::LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) {
+    // SL-5: an owed word. The upload just wrote the placeholder at gpu_addr (guest memory, and the cache where it holds
+    // the page); the word is marked GPU-written (as an engine's write to a buffer, ObtainBuffer MarkAsWritten) and the
+    // host GPU copies the slot word over it. Readers bind the buffer from then on; a download lands it in guest memory.
+    if (!list_slots) {
+        return false;
+    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
+    std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    if (VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen()) {
+        return false;
+    }
+    const auto [buffer, offset] =
+        buffer_cache.ObtainBuffer(gpu_addr, static_cast<u32>(sizeof(u32)),
+                                  VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                                  VideoCommon::ObtainBufferOperation::MarkAsWritten);
+    if (buffer == nullptr || buffer->Handle() == VK_NULL_HANDLE) {
+        return false;
+    }
+    buffer->MarkUsage(offset, sizeof(u32));
+    list_slots->CopyWord(slot, word, buffer->Handle(), offset);
+    return true;
+}
+
 void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> words) {
     // SL-5: by the back (a mixed grid), by the front with the back drained, or with the split stopped.
     if (!list_slots) {

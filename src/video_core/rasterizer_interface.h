@@ -296,6 +296,13 @@ public:
     /// `count` words at `gpu_addr` into `slot`.
     virtual void SnapshotListWords([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 count,
                                    [[maybe_unused]] u32 slot) {}
+    /// SL-5, the back right after an inline upload wrote word `word` of `slot`'s placeholders at `gpu_addr`: the host GPU
+    /// copies the slot word over it in the buffer cache, which then holds it as GPU-written (a download brings it to
+    /// guest memory). False: not done (no buffer, or no order); the caller writes the word itself.
+    [[nodiscard]] virtual bool LandListWord([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 slot,
+                                            [[maybe_unused]] u32 word) {
+        return false;
+    }
     /// SL-5: the words of `slot_ids`, three a slot, once the host GPU wrote them (submits and waits). Called by the back, by
     /// the front with the back drained, or with the split stopped.
     virtual void ReadListSlots([[maybe_unused]] std::span<const u32> slot_ids, std::span<u32> words) {

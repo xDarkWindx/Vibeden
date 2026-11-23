@@ -255,6 +255,9 @@ public:
     /// the back takes them over). FallBack::Count when it does; otherwise why not, and nothing was kept.
     [[nodiscard]] VideoCommon::ListIndirect::FallBack FrontTakeListWords(VideoCommon::GpuSplit& split, u32 method,
                                                                        u32 count, u32 slot);
+    /// SL-5, the back right after an inline upload data word that is `placeholder`: the slot word lands where the word
+    /// went (an owed word).
+    void LandListWord(u32 placeholder);
 
     bool IsNativeMode() const { return native_mode; }
 

@@ -59,6 +59,31 @@ void State::FlushPartial() {
     }
 }
 
+bool State::LastWordIs(u32 value) const {
+    if (write_offset == 0) {
+        return false;
+    }
+    // The last word the upload took, whole or the first bytes of it at the end of the upload (ProcessData).
+    const u32 begin = (write_offset - 1) & ~3U;
+    return std::memcmp(&inner_buffer[begin], &value, write_offset - begin) == 0;
+}
+
+bool State::PatchLastWord(u32 placeholder, u32 value) {
+    // docs/critical-path-study.md 8.6, SL-5: a carried word whose slot the back read back (a partial last word).
+    if (!LastWordIs(placeholder)) {
+        return false; // The word went nowhere (past the end of the upload), or another word came after it
+    }
+    const u32 begin = (write_offset - 1) & ~3U;
+    const u32 bytes = write_offset - begin;
+    std::memcpy(&inner_buffer[begin], &value, bytes);
+    if (!DefersPartialFlush() || flushed_offset != write_offset) {
+        return false; // Written with the rest of the upload, from the buffer
+    }
+    rasterizer->AccelerateInlineToMemory(regs.dest.Address() + begin, bytes,
+                                         std::span<const u8>{inner_buffer.data() + begin, bytes});
+    return true;
+}
+
 void State::ProcessData(const u32* data, size_t num_data) {
     if (native_partial && is_linear && regs.line_count == 1) {
         const auto count = std::min<size_t>(num_data * sizeof(u32), copy_size - write_offset);

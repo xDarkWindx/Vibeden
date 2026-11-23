@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <optional>
 #include <span>
 
 #include "common/bit_field.h"
@@ -73,6 +74,21 @@ public:
         return native_partial && is_linear && regs.line_count == 1;
     }
     void FlushPartial();
+
+    /// docs/critical-path-study.md 8.6, SL-5: where the last data word went, once flushed, when it went whole to one
+    /// place: a linear upload of one line that flushes as it goes (DefersPartialFlush), the word inside the upload.
+    [[nodiscard]] std::optional<GPUVAddr> LastFlushedWord(u32 placeholder) const {
+        if (!DefersPartialFlush() || flushed_offset != write_offset || write_offset < 4 || (write_offset & 3) != 0 ||
+            !LastWordIs(placeholder)) {
+            return std::nullopt;
+        }
+        return regs.dest.Address() + write_offset - 4;
+    }
+    /// SL-5: whether the last word the upload took (whole, or its first bytes at the upload's end) is `value`.
+    [[nodiscard]] bool LastWordIs(u32 value) const;
+    /// SL-5: the last data word, `placeholder`, is `value` instead (the bytes of it the upload took): in the upload's
+    /// buffer, and again in memory where it already went (a linear upload of one line). Whether it was written again.
+    bool PatchLastWord(u32 placeholder, u32 value);
 
     /// Binds a rasterizer to this engine.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);

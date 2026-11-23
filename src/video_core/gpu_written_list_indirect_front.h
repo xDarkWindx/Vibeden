@@ -18,8 +18,8 @@
 // docs/critical-path-study.md 8.6, SL-5, the compute kind on the split's front (KeplerCompute::FrontRunMacro). Own port
 // of xDarkWindx/xLichx 1d471c6, src/video_core/nx2_list_indirect.h (RunTagged, ComputeFront and the holders). The front
 // parses placeholders for the words of a carried entry and runs the compute macros that see them in a tagged dry run: a
-// tagged value may be moved, stored in the data RAM or emitted as an inline QMD's grid word, nothing else (no branch,
-// computation or address depends on it). Any other use concretizes the words first: the front reads the slots back
+// tagged value may be moved, stored in the data RAM or emitted as an inline QMD's grid word or a linear inline upload's
+// data word, nothing else (no branch, computation or address depends on it). Any other use concretizes the words first: the front reads the slots back
 // (drains the split and waits for the host GPU, as "cut" does) and runs the macro on the words, as before.
 // What differs from the reference:
 //  - The dry run follows OUR interpreter (TuringMacroInterpreter::ExecuteProgram): both ALUs read the register file
@@ -27,8 +27,10 @@
 //    FIFO DMA read ends the dry run as an escape (it reads guest memory).
 //  - The data RAM is the compute engine's own (ours keeps one per engine; the reference shares one per channel with the
 //    3D engine), so no 3D macro can read a held word and the reference's 3D check is not needed.
-//  - The words an inline upload takes are not carried (the reference's owed words): such a call concretizes (counted,
-//    ReadBack::Upload).
+//  - The words an inline upload takes (the reference's owed words) are landed at once on the back: the slot word is
+//    copied over the placeholder in the buffer cache, which holds it as GPU-written from then on (every reader binds the
+//    buffer, a download brings it to guest memory), instead of patching each reader and landing the word later. Only a
+//    linear upload of one line (each word goes whole to one place as it comes); another concretizes (ReadBack::Upload).
 //  - The front's holds are counted in the renderer's SlotTable, not in a static array.
 namespace VideoCommon::ListIndirect {
 
@@ -565,17 +567,30 @@ struct Holder {
 
 /// The compute class's inline upload data port and the inline QMD's grid words (LOAD_INLINE_QMD_DATA, QMD words 12 to
 /// 14), and the methods that load and bind macro code (KeplerCompute::FrontApply).
+inline constexpr std::uint32_t UploadLineCount = 0x61;
+inline constexpr std::uint32_t UploadExec = 0x6c;
 inline constexpr std::uint32_t UploadData = 0x6d;
 inline constexpr std::uint32_t InlineQmdGridFirst = 0xc8 + 12;
 inline constexpr std::uint32_t InlineQmdGridLast = 0xc8 + 14;
 inline constexpr std::uint32_t MacroCodeFirst = 0x45;
 inline constexpr std::uint32_t MacroCodeLast = 0x48;
 
-/// Whether every tagged value `run` emits lands where the back takes it over (an inline QMD grid word: the back
-/// dispatches from the slot), and no emit of a call that sees carried words loads or binds macro code. The data RAM
-/// keeps the others. Otherwise the reason the words are concretized.
-[[nodiscard]] inline std::optional<ReadBack> Places(const TaggedRun& run) {
-    for (const TaggedWrite& emit : run.emits) {
+/// Whether every tagged value `run` emits lands where the back takes it over, and no emit of a call that sees carried
+/// words loads or binds macro code. The back takes over an inline QMD grid word (it dispatches from the slot) and a data
+/// word of a linear inline upload of one line (an owed word: it copies the slot word over it, KeplerCompute::
+/// LandListWord), with `registers` the engine's before the call (the run's own emits come first). The data RAM keeps
+/// the others. Otherwise the reason the words are concretized.
+[[nodiscard]] inline std::optional<ReadBack> Places(const TaggedRun& run, std::span<const std::uint32_t> registers) {
+    const auto reg = [&](std::size_t before, std::uint32_t method) {
+        for (std::size_t i = before; i-- > 0;) {
+            if (run.emits[i].address == method) {
+                return run.emits[i].value;
+            }
+        }
+        return method < registers.size() ? registers[method] : 0U;
+    };
+    for (std::size_t i = 0; i < run.emits.size(); ++i) {
+        const TaggedWrite& emit = run.emits[i];
         if (emit.address >= MacroCodeFirst && emit.address <= MacroCodeLast) {
             return ReadBack::MacroCode;
         }
@@ -583,7 +598,11 @@ inline constexpr std::uint32_t MacroCodeLast = 0x48;
             continue;
         }
         if (emit.address == UploadData) {
-            return ReadBack::Upload;
+            // As Upload::State::DefersPartialFlush: the word goes whole to one place as it comes (native compute).
+            if ((reg(i, UploadExec) & 1) == 0 || reg(i, UploadLineCount) != 1) {
+                return ReadBack::Upload;
+            }
+            continue;
         }
         if (emit.address < InlineQmdGridFirst || emit.address > InlineQmdGridLast) {
             return ReadBack::Sink;
@@ -655,7 +674,10 @@ private:
 ///   front sent);
 /// - void ReadSlots(std::span<const std::uint32_t> slots, std::span<std::uint32_t> words): the words, three a slot
 ///   (drains the split and waits for the host GPU);
-/// - void SetRegister(std::uint32_t method, std::uint32_t value): a concretized register, on the front and the back.
+/// - void SetRegister(std::uint32_t method, std::uint32_t value): a concretized register, on the front and the back (the
+///   upload's data port only on the front: only macros read it back);
+/// - void SendOwed(std::uint32_t placeholder): the upload data word just emitted is that placeholder; the back lands the
+///   slot word there.
 class ComputeFront {
 public:
     /// DmaPusher, at an entry of `count` GPU-written words that are all the parameters of the call about to run, with
@@ -673,7 +695,7 @@ public:
             refusal = run.status == TaggedRun::Outcome::Escaped ? ReadBack::Escaped : ReadBack::Failed;
             return false;
         }
-        if (const std::optional<ReadBack> place = Places(run)) {
+        if (const std::optional<ReadBack> place = Places(run, ctx.registers)) {
             refusal = *place;
             return false;
         }
@@ -719,7 +741,7 @@ public:
         DryRun(ctx, ctx.params, takes, run);
         std::optional<ReadBack> place;
         if (run.status == TaggedRun::Outcome::Done) {
-            place = Places(run);
+            place = Places(run, ctx.registers);
             if (!place) {
                 Commit(ctx);
                 if (takes) {
@@ -929,6 +951,11 @@ private:
         }
         for (const TaggedWrite& emit : run.emits) {
             ctx.Emit(emit.address, emit.value);
+            if (emit.tagged && emit.address == UploadData) {
+                // An owed word (Places): the back lands the slot word where the upload just wrote the placeholder,
+                // before anything the call emits after it.
+                ctx.SendOwed(emit.value);
+            }
             if (emit.tagged || !registers.empty()) {
                 Hold(ctx, registers, emit.address, emit.value, emit.tagged);
             }

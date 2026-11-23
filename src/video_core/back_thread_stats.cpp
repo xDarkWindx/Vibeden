@@ -1319,8 +1319,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "Indirect lists (SL-5): {}; GPU-written entries of a kind {:.0f}/s ({}); carried {:.0f}/s ({}), "
                    "without the cut wait {:.0f}/s, words placed {:.0f}/s; fell back to cut {:.0f}/s ({}); read back "
                    "after all {:.0f}/s ({}), slots read {:.0f}/s, {:.0f} us/s; back: snapshots {:.0f}/s (read from "
-                   "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s; verify: carried entries compared "
-                   "{:.0f}/s, different from cut {:.0f}/s",
+                   "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s, uploaded words landed from the slot "
+                   "{:.0f}/s (read back and written instead {:.0f}/s); verify: carried entries compared {:.0f}/s, "
+                   "different from cut {:.0f}/s",
                    Core::Policy::Session().gpu_written_lists_indirect ? "gpu_written_lists=indirect"
                                                                       : "off (nothing carried)",
                    per_s(candidates), candidates_text, per_s(carried), carried_text,
@@ -1328,6 +1329,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    fell_back_text, per_s(read_back), read_back_text, per_s(Take(indirect.slots_read)),
                    us_per_s(Take(indirect.read_ticks)), per_s(Take(indirect.snapshots)),
                    per_s(Take(indirect.snapshots_read)), per_s(Take(indirect.indirect_dispatches)),
+                   per_s(Take(indirect.owed_landed)), per_s(Take(indirect.owed_written)),
                    per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)));
     }
     {

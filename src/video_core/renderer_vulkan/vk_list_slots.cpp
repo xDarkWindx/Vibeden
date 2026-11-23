@@ -119,6 +119,26 @@ void ListSlotBuffer::SnapshotWords(std::span<const u32> words, u32 slot) {
     });
 }
 
+void ListSlotBuffer::CopyWord(u32 slot, u32 word, VkBuffer dst, VkDeviceSize dst_offset) {
+    if (dst == VK_NULL_HANDLE || slot >= LI::SlotCount || word >= LI::SlotWords) {
+        return;
+    }
+    Prepare();
+    const VkBufferCopy copy{VkDeviceSize{slot} * SlotBytes + VkDeviceSize{word} * sizeof(u32), dst_offset, sizeof(u32)};
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([src = *buffer, dst, copy](vk::CommandBuffer cmdbuf) {
+        // Before: the upload's own write of the placeholder there, and any read of the old word. After: every reader of
+        // the buffer cache's copy (uniforms, storage, indirect, copies).
+        const VkMemoryBarrier before{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT,
+                                     VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT};
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, before);
+        cmdbuf.CopyBuffer(src, dst, copy);
+        const VkMemoryBarrier after{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_TRANSFER_WRITE_BIT,
+                                    VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, after);
+    });
+}
+
 void ListSlotBuffer::Read(std::span<const u32> slots, std::span<u32> words) {
     std::fill(words.begin(), words.end(), 0U);
     if (!buffer) {

@@ -55,7 +55,7 @@ enum class ReadBack : std::uint8_t {
     Escaped,   ///< A macro used a carried word otherwise than moving it (a branch, an address, any computation)
     Failed,    ///< The dry run of a macro failed: it runs the old way, and fails there as it did
     Sink,      ///< A carried word reached a register the back does not take it over from
-    Upload,    ///< A carried word reached an inline upload's data (owed words: not carried yet)
+    Upload,    ///< A carried word reached the data of an inline upload the back cannot land it in (not linear, or lines)
     MacroCode, ///< A macro that sees carried words loads or binds macro code
     Stop,      ///< The split stopped with carried words held
     Grid,      ///< The back met a QMD grid that is not one slot's three placeholders in order

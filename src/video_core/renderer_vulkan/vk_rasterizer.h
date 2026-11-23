@@ -170,6 +170,7 @@ public:
     /// docs/critical-path-study.md 8.6, SL-5: the slots exist only with gpu_written_lists=indirect (vk_list_slots.h).
     VideoCommon::ListIndirect::SlotTable* ListSlots() override;
     void SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) override;
+    bool LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) override;
     void ReadListSlots(std::span<const u32> slot_ids, std::span<u32> words) override;
     bool SupportsCommandCapture() const override { return true; }
     void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>& session,
