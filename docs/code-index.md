@@ -176,7 +176,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/tests/video_core/draw_end_outcomes.cpp` | D4 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/draw_end_outcomes.h. |
 | `src/tests/video_core/fence_manager_deferred.cpp` | 7.5.11 B2: FenceManager::SignalFenceCoalescedDeferred, the REAL video_core/fence_manager.h with stand-ins for the |
 | `src/tests/video_core/fence_shutdown.cpp` | teste do desligamento do gerenciador de fences sem notificação perdida (`[fence-shutdown]`) |
-| `src/tests/video_core/repeat_ceiling.cpp` | XP-4 (`clear-cover-harness`) against the real video_core/repeat_ceiling.h. |
 | `src/tests/video_core/forced_wait_slice.cpp` | NAF-M (`clear-cover-harness`) against the real video_core/forced_wait_slice.h (the SP-T-M parts were removed, 32.134). |
 | `src/tests/video_core/fence_wait_stats.cpp` | D5 (docs/ocarina-walk-design.md 30 and 31) against the real video_core/fence_wait_stats.h. |
 | `src/tests/video_core/frame_stats.cpp` | Tests of video_core/frame_stats.h (docs/frame-stats-design.md 8.9). T1..T27 follow that |
@@ -269,7 +268,6 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/draw_end_outcomes.h` | D4 (docs/ocarina-walk-design.md 30 and 31), statistics only: where each draw.end of the 3D engine goes. |
 | `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. |
 | `src/video_core/contiguous_run_cache.h` | V8.3 (docs/speed-round.md): o memo de `MemoryManager::DeviceContiguousSize`, um trecho invalidado só por mudança da tabela que o toque, com marca de mudança em curso e época; puro |
-| `src/video_core/repeat_ceiling.h` | XP-4 (draw-path-plan.md 32.145), statistics only: the repeated-draw and repeated command list ceilings (signatures, previous-frame sets, the list scan). |
 | `src/video_core/front_wake.h` | SL-1 (critical-path-study.md 8.6), policy front_wake=event: the front's wake event and the table of words suspended channels wait for (the latch a landed write lights). |
 | `src/video_core/forced_wait_slice.h` | NAF-M (draw-path-plan.md 32.131), statistics only: the split of a forced fence wait (emission, fences ahead, tail, wake) and the buckets it shares; the name is that of the removed SP-T-M. |
 | `src/video_core/fence_wait_stats.h` | D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native |

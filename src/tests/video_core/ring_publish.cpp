@@ -161,6 +161,17 @@ TEST_CASE("RingPublish model: with either rule the back runs every word and neve
         INFO("mode " << static_cast<int>(mode));
         Model model;
         std::thread back([&] { model.Back(); });
+        if (mode == R::Mode::BackIdle) {
+            // The back is idle at the published position 0 before the front writes its first word, so the hint
+            // fires at the first check by construction, not by thread timing: nothing is published, so the back
+            // cannot move off the position it reports.
+            const auto idle_deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
+            while (model.back_idle_at.load(std::memory_order_relaxed) != 0 &&
+                   std::chrono::steady_clock::now() < idle_deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            CHECK(model.back_idle_at.load(std::memory_order_relaxed) == 0);
+        }
         model.Front(mode);
         // A lost wake-up would leave the back asleep with everything published: give it ten seconds.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};

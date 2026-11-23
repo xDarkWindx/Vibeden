@@ -17,9 +17,37 @@ common="-std=c++20 -Wall -Wextra -Werror -pthread -I $root/tools/list-diag-harne
 # gpu_thread_placement.cpp: the masks of gpu_thread_placement=pin (draw path plan 34.1).
 # held_write_answer.cpp: what the guest thread asks and remembers with held_write_answer=lock|mirror (draw path plan 11).
 src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/compute_write_order.cpp $root/src/tests/video_core/native_acquire_fences.cpp $root/src/tests/video_core/pipeline_cache_owner.cpp $root/src/tests/video_core/held_write_answer.cpp $root/src/tests/video_core/guest_memory_import.cpp $root/src/tests/video_core/diag_skip.cpp $root/src/tests/video_core/gpu_thread_placement.cpp $root/src/tests/core/guest_counter_inline.cpp"
+# One object per source, built in parallel and only when the source or a header it includes changed (the compiler
+# writes the dependency list next to each object). POLICY_JOBS: parallel jobs (default: all processors). The single-call
+# build recompiled all the sources for every change.
+jobs=${POLICY_JOBS:-$(nproc 2>/dev/null || echo 2)}
+
+build() {
+    name=$1
+    shift
+    obj="$out/obj-$name"
+    mkdir -p "$obj"
+    {
+        printf 'CXX := %s\nFLAGS := %s %s\nLIBS := -lCatch2Main -lCatch2\nBIN := %s\n' "$CXX" "$common" "$*" "$out/$name"
+        printf 'OBJS :=\n'
+        for file in $src; do
+            # The directory is part of the object name: two test files may share a base name.
+            stem=$(basename "$(dirname "$file")")-$(basename "$file" .cpp)
+            printf 'OBJS += %s/%s.o\n%s/%s.o: %s\n\t$(CXX) $(FLAGS) -MMD -MP -c $< -o $@\n' "$obj" "$stem" "$obj" "$stem" "$file"
+        done
+        printf '$(BIN): $(OBJS)\n\t$(CXX) $(FLAGS) $(OBJS) $(LIBS) -o $@\n-include $(OBJS:.o=.d)\n'
+    } > "$obj/Makefile.new"
+    # A changed flag set or file list rebuilds everything: the objects depend on the makefile's text.
+    if ! cmp -s "$obj/Makefile.new" "$obj/Makefile"; then
+        rm -f "$obj"/*.o
+        mv "$obj/Makefile.new" "$obj/Makefile"
+    fi
+    make -s -j "$jobs" -f "$obj/Makefile" "$out/$name"
+}
+
 rm -f "$out/ph" "$out/ph-asan"
 printf '== build: -O2\n'
-$CXX $common -O2 $src -lCatch2Main -lCatch2 -o "$out/ph"
+build ph -O2
 printf '== build: ASan+UBSan\n'
-$CXX $common -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all $src -lCatch2Main -lCatch2 -o "$out/ph-asan"
+build ph-asan -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all
 python3 "$here/scenarios.py" "$out/ph" "$out/ph-asan"
