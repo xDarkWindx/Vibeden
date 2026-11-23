@@ -951,6 +951,7 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   `back-stats-harness` ganhou a linha nova. Na árvore junta: `policy-harness` e `back-stats-harness` (38 casos) passam;
   `frame-stats-harness` 506 casos em `o2` e `tsan`; `msvc-check` contra `dae6b1af`, ver `validation-log.md`.
 - **Achado, preexistente:** `render_thread.cpp:1042` (`WaitForAllPosted`) falha 2 em 7 no build ASan, em código que a
-  noite não tocou. Pedido a um subagente.
+  noite não tocou. **Resolvido em `ff388cae`:** era o teste (a Frente chegava à espera depois de o R já ter retirado o
+  pacote); o canal não tem defeito. 0 falhas em 250 no ASan e no TSan (relato).
 - **Na partida:** `acquire_answer=verify` com as políticas novas tem de dar zero erros, e `mispredicted` zero.
 
