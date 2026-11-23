@@ -8,9 +8,9 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   a distância é tempo morto. Hoje: Base `pin` 36 a 38 ms, Combo 37,4 ms, sem stats.
 - **Plano SL medido, sem ganho de quadro (32.156):** cada política faz o que devia, mas a espera mudou de lugar duas
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
-- **BAL-0 a BAL-2 no `dev` (32.161), desligados, sem build do Windows:** políticas `route_<linha>`. O desenho é 32.160.
-- **P-4 no `dev` (32.163), desligado:** `macro_write_batch`. O perfil do E e o lote de cortes pequenos: 32.162.
-- **Próxima ação: a rodada BAL e P-4, uma só** (`windows-pending.md`). Depois, o resto do lote de 32.162, se o P-4 render.
+- **BAL e P-4 medidos sem ganho e `retirado` (32.164):** o quadro piorou ~3 ms; pedido de retirada do código em
+  `inbox/coder.md`. No Combo a trás trabalha 24 a 28 ms, o mesmo da Base: a render não tirou trabalho dela.
+- **Próxima ação:** PGO (SL-0) e saber qual build do Fritchii o usuário mede (comum ou `pgo`, `findings.md`).
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
@@ -23,11 +23,11 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
 
 ## 3. Aguardando validação
-`windows-pending.md`: rodada BAL; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
+`windows-pending.md`: SL-0 (PGO); custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: nada (`inbox/coder.md`).
+- Para codador: retirar BAL e P-4 (`inbox/coder.md`).
 - Para revisor: nada (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

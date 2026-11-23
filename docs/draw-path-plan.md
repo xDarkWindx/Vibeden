@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Desenho SP, camada 2 e as duas primeiras leituras SL no registro (32.116 a 32.155). Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). SL-5 com o tipo draw e BAL-0 a BAL-2 `entregue` como políticas desligadas, sem build do Windows nem partida (32.158, 32.161). P-4 (`macro_write_batch`) `entregue`, desligado (32.163). Falta a rodada BAL (BAL-M). `posted`, `direct` e SP-T `retirado` | 32.156 a 32.163; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). **BAL-0 a BAL-2 e P-4 `retirado`: medidos sem ganho (32.164); o código sai.** `posted`, `direct` e SP-T `retirado`. No Combo a trás trabalha o mesmo que na Base | 32.156 a 32.164; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -473,4 +473,30 @@ Windows e sem partida. Pré-desenho: `ocarina-walk-design.md` 5.
   escritas por corrida), ~17 mil despachos a menos; ganho no E de **0,2 a 0,7 ms**, abaixo do 1,0 a 1,5 de 32.162, porque o
   trabalho de `ApplyQuietMacroWrite` continua e só o despacho por entrada sai.
 - **O que derrubaria:** `escritas por bloco` perto de 2 com o quadro igual; ou diferença no `verify`.
+
+### 32.164 Leitura da rodada BAL e P-4: sem ganho, os dois caem (planejador, 2026-11-23; `95637bee`, `docs/logs/2026-11-23-bal-95637be/`; uma partida por braço)
+
+O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por nível). Imagem certa nas três partidas.
+
+| Braço (Combo com as políticas SL, sem stats, overlay) | Quadro | Frente | Trás | Render |
+| --- | --- | --- | --- | --- |
+| `combo-sl`, build `64b0137f` (controle; outro build, mesmo dia) | 38,9 ms | 15,2 (+7,9 de giro) | 24,3 (+3,5) | 10,2 (+10,7) |
+| `combo-bal`, `184217` | 42,2 ms | 17,9 (+8,6) | 28,4 (+3,9) | 11,4 (+12,4) |
+| `combo-bal p4`, `184411` | 43,9 ms | 19,4 (+9,3) | 30,1 (+4,4) | 13,1 (+12,5) |
+
+- **BAL-1 fez o que devia e o quadro piorou ~3 ms** (ruído de uma partida ~1,5). Em `184549`, a linha `Routes (BAL)`
+  mostra os drenos de rota `e` com espera pelo R de 0,0 ms/s e a espera adiada em 0,2 ms/s: a espera da Frente pelo R no
+  dreno não era o custo. **Retirada** da premissa de 32.160 ("a Frente espera o R em todo dreno" como perda do Combo).
+- **BAL-2 não agiu:** `carried_draw post: posted 0/s, lent 0/s`. Na sacada não há draw levado pelo slot; o tipo draw do
+  SL-5 (32.158) também não tem o que fazer nessa cena.
+- **P-4 funciona e não rende:** 338 mil blocos/s, 2,74 escritas por bloco, 928 mil escritas em bloco/s, 0 recusadas pela
+  trás; o quadro e o trabalho da trás não baixaram (30,1 contra 28,4 ms, na mesma proporção do quadro).
+- **O que a rodada mostra de novo (medido, `184549`, com stats médio):** a trás trabalha 73% da janela e gira mais 10%;
+  a Frente espera a trás em 761 a 775 drenos/s, 290 ms/s; o E alcança o R 2.727 vezes/s, com `op_memory_flush` 65 a 68
+  ms/s e `op_query` 31 a 32 ms/s. **No Combo o trabalho da trás (24 a 28 ms sem stats) é o mesmo da Base (23,8 ms,
+  32.162): a thread de render não tirou trabalho da trás, só acrescentou o dela.**
+- **Decisão (`AGENTS.md` 4.1):** BAL-0, BAL-1, BAL-2 e P-4 `retirado`; o código sai (pedido em `inbox/coder.md`). Ficam o
+  overlay por thread e as estatísticas por nível, que funcionaram.
+- **O que derrubaria esta leitura:** o controle `combo-sl` repetido no build `95637bee` dar ~42 ms (a diferença seria
+  do build ou do dia, não do BAL).
 
