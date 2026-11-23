@@ -13,9 +13,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   (34,7 a 36,0 contra 36,2 a 37,7 ms) nem no Combo (37,2 contra 37,4 ms). As previsões de 8.6 caíram (8.8).
 - **O usuário não quer mais rodadas de medida avulsas.** Não pedir partida sem um motivo forte e sem juntar tudo numa.
 - **Caíram (32.145 a 32.148):** `posted`, `direct`, reaproveitar draw, cache de listas; `keep` sem ganho.
-- **Memória de vídeo:** resolvida no `dev` (7.10.47); VM-1-D2 entregue (7.10.48); falta a partida por modo.
-- **Etapa 1 do `32.115`** (divergência `094916`): aberta, com o usuário.
-- Próxima ação: esperar a decisão de rumo do usuário para o Ocarina; não abrir item novo de desempenho sem ela.
+- **Por que não rendeu (32.157):** a espera mudou de lugar e a Base é limitada pelo E. SL-5 com draw no `dev` (32.158).
+- Próxima ação: se o usuário concordar, desenhar o C2-5 para equilibrar o Combo, E ~17 e R ~16 ms (32.159).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
