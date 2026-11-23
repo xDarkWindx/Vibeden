@@ -815,7 +815,8 @@ struct Memory::Impl {
                 // core's held writes are applied (InvalidateGPUCache at each command list, or a
                 // fence), so the count does not include pages the GPU stopped owning since.
                 bool remembered = false;
-                if (BackStats::Enabled()) {
+                // docs/back-thread-split-plan.md 3.38: the full held line only.
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
                     current_area.ForgetBefore(gpu_dirty_managers[core].GatherEpoch());
                     remembered = current_area.Remembers(subaddress);
                 }
@@ -828,7 +829,7 @@ struct Memory::Impl {
                 if (plan.remember_page) {
                     current_area.last_address = subaddress;
                 }
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
                     if (remembered) {
                         BackStats::Add(BackStats::shared.cpu_write_would_hit, 1);
                     } else {
@@ -838,7 +839,8 @@ struct Memory::Impl {
             }
             // EDEN_LIST_DIAG (parts pop, blk): the same Collect, with the lot of the notice observed
             // (video_core/list_diag.h). Off: the flag is read and the Collect is the one of always.
-            if (VideoCommon::BackStats::Enabled()) {
+            // docs/back-thread-split-plan.md 3.38: the two full held lines (~20 atomics per held piece).
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
                 // Held pieces that cross the end of a 2 KiB transformation (the D1 split of
                 // GPUDirtyMemoryManager::CollectT; docs/gpu-contract-inventory.md, 7.4.1). Same form as there.
                 namespace BackStats = VideoCommon::BackStats;

@@ -828,14 +828,14 @@ private:
     void QueueDownload(DAddr addr, u64 size) {
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(addr, size);
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, size);
             }
             return;
         }
         cpu_read_ranges.ForEachInRange(addr, size, [this](DAddr start, DAddr end) {
             uncommitted_gpu_modified_ranges.Add(start, end - start);
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_download_queued_bytes, end - start);
             }
         });

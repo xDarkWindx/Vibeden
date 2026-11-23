@@ -286,7 +286,7 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
     if (outcome == VideoCommon::QueryPublication::Outcome::Invalidated ||
         outcome == VideoCommon::QueryPublication::Outcome::Suppressed) [[unlikely]] {
         const bool invalidated = outcome == VideoCommon::QueryPublication::Outcome::Invalidated;
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium release landing line (3.38)
             VideoCommon::BackStats::Add(invalidated ? VideoCommon::BackStats::shared.report_dropped_invalidated
                                                     : VideoCommon::BackStats::shared.report_dropped_suppressed,
                                         1);
@@ -397,7 +397,7 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         // landing on the fence thread after that fence's downloads. What the back would have published for acquire_answer
         // (its producer and the position after the entry, PublishScope) is taken here and published at the landing, so
         // the published value only counts once it is in memory. The landing also lights the front's latch (FrontWake).
-        const u64 created = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
+        const u64 created = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium) ? VideoCommon::BackStats::Stamp() : 0;
         impl->rasterizer.SignalFenceBehind(
             [operation = make_operation(), scope = Tegra::Engines::AcquireAnswer::publishing, created] {
                 const auto saved = Tegra::Engines::AcquireAnswer::publishing;

@@ -232,14 +232,14 @@ public:
     ContiguousChange(MemoryManager& manager_, GPUVAddr gpu_addr_, std::size_t size_)
         : manager{manager_}, gpu_addr{gpu_addr_}, size{size_} {
         const std::size_t dropped = manager.contiguous_runs.BeginChange(gpu_addr, size, manager.big_page_size);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_mapping_changes, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
         }
     }
     ~ContiguousChange() {
         const std::size_t dropped = manager.contiguous_runs.EndChange(gpu_addr, size, manager.big_page_size);
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.contiguous_runs_dropped, dropped);
         }
     }
@@ -885,7 +885,7 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
         return static_cast<std::size_t>(found.size);
     }
     // Inventory 7.9.37 (7.9-D23): how many calls still walk the table; decides P5 (per-thread caches).
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.device_contiguous_walks, 1);
     }
     // Walk past the request so bindings that slide forward through the same run hit the cache.
@@ -893,7 +893,7 @@ std::size_t MemoryManager::DeviceContiguousSize(GPUVAddr gpu_addr, std::size_t m
     const std::size_t result = static_cast<std::size_t>((std::min<u64>)(run.size, max_size));
     using Store = VideoCommon::ContiguousRunCache<128>::StoreResult;
     const Store stored = contiguous_runs.Store(found.ticket, run);
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) {
         if (stored == Store::KeptEvictingValid) {
             BackStats::Add(BackStats::shared.contiguous_valid_evicted, 1);
         } else if (stored == Store::NotKeptChange) {
