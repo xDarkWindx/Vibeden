@@ -906,3 +906,26 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   jogo) cairia no mesmo laço; nunca visto em jogo; o memo está desligado no padrão. (2) O release "máximo" de QMD
   (bit 19) aqui é tratado como plano; a referência faz `max(palavra, payload)` na execução.
 
+### 32.156 Leitura da segunda rodada SL: a escada roda, o ganho médio não passa do ruído (planejador, 2026-11-23; `42c12d4f`)
+
+Ocarina, sacada, Base `pin`, sem stats, overlay (média, `1% low`, quadros acima de 40 ms por minuto), uma partida por
+degrau, capturas do usuário com a janela ainda assentando. Ruído do controle no mesmo dia: 36,2 e 37,7 ms.
+
+| Degrau (cada um soma ao anterior) | Quadro | `1% low` | >40 ms/min |
+| --- | ---: | ---: | ---: |
+| controle | 37,7 ms | 22,8 | 177,7 |
+| `front_wake=event,release_landing=fenced` | 35,3 ms | 25,0 | 3,7 |
+| `acquire_equal=latched` | 36,0 ms | 25,7 | 0,0 |
+| `front_release_notes=all` | 34,7 ms | 25,7 | 1,7 |
+| `gpu_written_lists=indirect` | 36,0 ms | 24,4 | 21,6 |
+
+- **Os travamentos acabaram** (32.155): os cinco degraus abrem, rodam 60 s e a imagem parada está certa nas capturas.
+- **Média: previsto 32 a 33 ms no segundo degrau, medido 35,3 ms** (−2,4 ms contra o controle da rodada, −0,9 ms contra
+  o da manhã). Abaixo do critério de 2,5 ms de `critical-path-study.md` 8.7 e dentro do ruído. A escada inteira fica
+  entre 34,7 e 36,0 ms. **O ganho previsto pelo estudo não foi demonstrado.**
+- **Cauda:** os degraus 2 a 4 ficam com `1% low` de 25 a 25,7 FPS e 0 a 3,7 quadros acima de 40 ms por minuto, que é a
+  meta do `AGENTS.md` 1 para o trecho parado; mas o controle variou de 8,0 a 177,7 por minuto no mesmo dia, então também
+  não está demonstrado.
+- **Falta para ler o porquê:** uma partida com stats em `event,fenced` (a espera forçada foi a zero? a fome do E caiu?) e
+  o par do Combo. Sem isso não se sabe se a espera só mudou de lugar (o jogo esperando o pouso atrás do fence).
+
