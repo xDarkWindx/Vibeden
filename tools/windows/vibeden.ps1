@@ -667,6 +667,10 @@ function Invoke-Run($cfg, $tree, $spec) {
         Write-Host "No profile given: running '$DefaultProfile'." -ForegroundColor Yellow
         $spec = $DefaultProfile
     }
+    # A measured round once mixed a Release control with RelWithDebInfo arms: say it at every run, not only at configure.
+    if ($cfg.BuildType -ne 'Release') {
+        Write-Host "WARNING: BuildType in $($cfg.Path) is '$($cfg.BuildType)', not Release: slower code, do not compare this run with a Release one." -ForegroundColor Red
+    }
     $resolved = Resolve-ProfileSpec $cfg $spec
     $profileName = $resolved.Label
     $vars = $resolved.Vars
