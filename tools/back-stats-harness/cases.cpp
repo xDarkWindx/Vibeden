@@ -286,7 +286,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 55> LINES{{
+const std::array<ExpectedLine, 62> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -306,6 +306,8 @@ const std::array<ExpectedLine, 55> LINES{{
     {"Single records (S13c):", Level::Medium, Group::Textures},
     {"View resolution (P8):", Level::Full, Group::Textures},
     {"Video memory:", Level::Basic, Group::Textures},
+    {"Collector reach (VM-1):", Level::Medium, Group::Textures},
+    {"Video memory by class (VM-0,", Level::Medium, Group::Textures},
     {"Upload path (P8, metric 13):", Level::Full, Group::Upload},
     {"New images from a join", Level::Full, Group::Upload},
     {"Register writes applied", Level::Full, Group::Engine},
@@ -321,6 +323,11 @@ const std::array<ExpectedLine, 55> LINES{{
     {"GPU waits off the back thread by origin (GW,", Level::Full, Group::Held},
     {"Vulkan worker:", Level::Basic, Group::Perf},
     {"Split drains by caller", Level::Medium, Group::Split},
+    {"Front wake (SL-1,", Level::Medium, Group::Split},
+    {"Release landing (SL-2,", Level::Medium, Group::Split},
+    {"Acquire equal (SL-3,", Level::Medium, Group::Split},
+    {"Render thread packets (XP-3,", Level::Medium, Group::Split},
+    {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
     {"GPU-written command lists, registry (15.9, 15.15):", Level::Full, Group::Split},
     {"Acquire fence waits (D5):", Level::Full, Group::Split},
@@ -476,7 +483,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 11}, {"2", Level::Medium, 22}, {"3", Level::Full, 55}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 29}, {"3", Level::Full, 62}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
