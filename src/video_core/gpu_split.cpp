@@ -162,7 +162,11 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         release_notes = std::make_unique<Tegra::Engines::AcquireAnswer::ReleaseNotes>();
         BackStats::shared.acquire_answer.mode.store(static_cast<u8>(Core::Policy::Session().acquire_answer),
                                                     std::memory_order_relaxed); // the "Acquire answer" line prints
+        // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all also notes 3D reports, copy semaphores and
+        // PCAS-launched QMD releases.
+        all_release_notes = Core::Policy::Session().front_release_notes_all;
     }
+    ++starts;
     last_compute_entry = 0;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
              front_macros ? ", macros on the first" : "");
@@ -221,6 +225,7 @@ void GpuSplit::Stop(bool session_end) {
     macro_sim.reset(); // positions begin again with the next ring
     macro_md.reset();
     release_notes.reset();
+    all_release_notes = false;
     last_compute_entry = 0;
     BackStats::shared.acquire_answer.mode.store(0, std::memory_order_relaxed); // the line stops printing with the notes
     BackStats::shared.macro_md.mode.store(0, std::memory_order_relaxed); // the line stops printing with the mechanism

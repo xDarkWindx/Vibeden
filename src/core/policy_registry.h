@@ -505,6 +505,18 @@ inline constexpr std::array<Machine::Mode, 2> kReleaseLandingModes{{
      "experiment SL-2: a release marked as a fence lands behind a fence of its own, after the downloads before it; the "
      "unmet acquire does not wait for the GPU; off by default"},
 }};
+// front_release_notes (docs/critical-path-study.md 8.3 to 8.6, SL-4; video_core/engines/front_release_notes.h): which
+// releases the split's front notes for acquire_answer. "inline" (the default) as before: puller releases and the inline
+// QMDs that launch at once with no dependency. "all" (experiment; own port of the mechanism of xDarkWindx/xLichx 1d471c6,
+// front_qmd.h, maxwell_3d.cpp FrontNoteReport, dma_pusher.cpp NoteEngineWrites): also the 3D engine's reports, the copy
+// engine's semaphores and the releases of compute QMDs launched by PCAS signals, which the front predicts by running the
+// QMD scheduling on a table of its own. Read when the split starts. No alias.
+inline constexpr std::array<Machine::Mode, 2> kFrontReleaseNotesModes{{
+    {"inline", "compat", ""},
+    {"all", "experimental",
+     "experiment SL-4: the front also notes 3D reports, copy semaphores and the releases of QMDs launched by PCAS "
+     "signals; off by default"},
+}};
 inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
     {"skip-free", "experimental",
      "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
@@ -529,7 +541,7 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 40> kEntries{{
+inline constexpr std::array<Machine::Entry, 41> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -584,6 +596,7 @@ inline constexpr std::array<Machine::Entry, 40> kEntries{{
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_wake", kFrontWakeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"release_landing", kReleaseLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -701,6 +714,8 @@ struct Snapshot {
     bool front_wake_event;
     /// release_landing (docs/critical-path-study.md 8.6, SL-2): true for "fenced", false for "at-once".
     bool release_landing_fenced;
+    /// front_release_notes (docs/critical-path-study.md 8.6, SL-4): true for "all", false for "inline".
+    bool front_release_notes_all;
 };
 
 template <class Reader>
@@ -796,6 +811,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool collector_reach_skip_free = resolution.selected[37].mode == 0;
     const bool front_wake_event = resolution.selected[38].mode == 1;
     const bool release_landing_fenced = resolution.selected[39].mode == 1;
+    const bool front_release_notes_all = resolution.selected[40].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -803,7 +819,8 @@ Snapshot Resolve(Reader&& reader) {
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
-            geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced};
+            geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced,
+            front_release_notes_all};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

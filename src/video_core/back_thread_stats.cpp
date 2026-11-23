@@ -21,6 +21,7 @@
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/front_wake.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -1167,6 +1168,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    landed != 0 ? static_cast<double>(landed_ticks) / ticks_per_us / static_cast<double>(landed) : 0.0,
                    per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
                    per_s(Take(shared.report_dropped_suppressed)));
+    }
+    {
+        // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all moves the notes; the acquires met by a queued
+        // release count in any mode. Taken every window.
+        const std::string front_release_notes = Tegra::Engines::FrontReleaseNotes::Format(
+            Core::Policy::Session().front_release_notes_all, seconds);
+        STATS_LINE(Split, Medium, false, "{}", front_release_notes);
     }
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,

@@ -192,10 +192,36 @@ public:
     /// the position after its entry); `translation`: the address space and mapping generation it was translated in
     /// (C3-B2). Nothing without the notes. Front only.
     void NoteRelease(u64 device_address, u32 payload, u64 bytes,
-                     Tegra::Engines::AcquireAnswer::Translation translation) {
+                     Tegra::Engines::AcquireAnswer::Translation translation,
+                     Tegra::Engines::AcquireAnswer::Producer producer = Tegra::Engines::AcquireAnswer::Producer::Puller) {
         if (release_notes != nullptr) [[unlikely]] {
-            release_notes->NoteRelease(device_address, payload, bytes, write_position, translation);
+            release_notes->NoteRelease(device_address, payload, bytes, write_position, translation, producer);
         }
+    }
+    /// SL-4 (front_release_notes=all): `bytes` bytes from `device_address` were just written with values the front cannot
+    /// tell (ReleaseNotes::NoteUnknown). Front only.
+    void NoteUnknownRelease(u64 device_address, u64 bytes, Tegra::Engines::AcquireAnswer::Translation translation,
+                            Tegra::Engines::AcquireAnswer::Producer producer) {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteUnknown(device_address, bytes, write_position, translation, producer);
+        }
+    }
+    /// SL-4: a release the front cannot place at all (no address) was just sent: see ReleaseNotes::NoteBlind. Front only.
+    void NoteBlindRelease() {
+        if (release_notes != nullptr) [[unlikely]] {
+            release_notes->NoteBlind(write_position);
+        }
+    }
+    /// SL-4 (docs/critical-path-study.md 8.6): the notes exist and front_release_notes=all: the front also notes 3D
+    /// reports, copy semaphores and PCAS-launched QMD releases. Read at each start. Front only.
+    [[nodiscard]] bool AllReleaseNotes() const {
+        return all_release_notes;
+    }
+    /// The number of times the split started (front only): what the front copies of engine registers it keeps outside
+    /// the engines (DmaPusher's copy of the copy engine's semaphore) are stamped with, since a stopped split leaves the
+    /// engine's registers to the one-thread path.
+    [[nodiscard]] u64 Starts() const {
+        return starts;
     }
     /// C3-E2: a QMD reduction (add) of `delta` into the word at `device_address` was just sent (see
     /// ReleaseNotes::NoteAdd). Reads what the back published at the word now. Front only.
@@ -440,6 +466,8 @@ private:
     /// C-3 relaxed (front only): see ReleaseNotes. Created at each start with acquire_answer other than drain.
     std::unique_ptr<Tegra::Engines::AcquireAnswer::ReleaseNotes> release_notes;
     u64 last_compute_entry{}; ///< see LastComputeEntry
+    bool all_release_notes{}; ///< see AllReleaseNotes
+    u64 starts{};             ///< see Starts
     bool front_notes{};         ///< macro_sim or macro_md exists
     bool other_engine_noted{};  ///< the engine entries go to is not the 3D one and something is noted
     bool other_engine_is_compute{};

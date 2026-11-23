@@ -21,6 +21,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/front_instance_loop.h"
 #include "video_core/engines/front_method_class.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/front_sim_note.h"
 #include "video_core/engines/macro_back_writable.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -983,6 +984,47 @@ bool FrontHandledOutsideDrawManager(u32 method) {
 
 } // Anonymous namespace
 
+// SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): what ProcessQueryGet writes on the back for the
+// report_semaphore.query words just sent, from the front's copy of the registers (no back-run macro writes them:
+// macro_back_writable.h), noted at the position after the entry. A payload release notes its payload; a counter or a
+// report-only write notes its words unknown, so an acquire there drains instead of trusting a stale published value.
+// Several words write the same address: the last decides the word, and an earlier long report may leave a timestamp
+// after a short one, so the 16 bytes are unknown first. Own port of xDarkWindx/xLichx 1d471c6 maxwell_3d.cpp
+// FrontNoteReport. Not bound to the device word (C3-B2): the note keeps its translation's generation, which Decide
+// compares with the acquire's.
+void Maxwell3D::FrontNoteReport(VideoCommon::GpuSplit& split, const u32* registers, u32 amount) {
+    namespace AA = AcquireAnswer;
+    namespace FRN = FrontReleaseNotes;
+    const AA::ReportNote note = AA::ClassifyReportQuery(registers[MAXWELL3D_REG_INDEX(report_semaphore.query)]);
+    if (note.kind == AA::ReportNoteKind::None && amount <= 1) {
+        return;
+    }
+    const GPUVAddr address = (GPUVAddr{registers[MAXWELL3D_REG_INDEX(report_semaphore.address_high)]} << 32) |
+                             registers[MAXWELL3D_REG_INDEX(report_semaphore.address_low)];
+    // The generation before the table (map_generation.h reader protocol), as the puller's notes.
+    const AA::Translation translation{memory_manager.GetID(), memory_manager.CommandMapGeneration()};
+    const auto device = memory_manager.GpuToCpuAddress(address);
+    if (!device) {
+        return; // An acquire there does not translate either: it drains
+    }
+    if (amount > 1) {
+        split.NoteUnknownRelease(*device, 16, translation, AA::Producer::Report3D);
+    }
+    const bool stats = VideoCommon::BackStats::Enabled();
+    if (note.kind == AA::ReportNoteKind::KnownRelease) {
+        split.NoteRelease(*device, registers[MAXWELL3D_REG_INDEX(report_semaphore.payload)], note.bytes, translation,
+                          AA::Producer::Report3D);
+        if (stats) {
+            FRN::Count(FRN::SessionCounters().report_known);
+        }
+    } else if (note.kind == AA::ReportNoteKind::UnknownWrite) {
+        split.NoteUnknownRelease(*device, note.bytes, translation, AA::Producer::Report3D);
+        if (stats) {
+            FRN::Count(FRN::SessionCounters().report_unknown);
+        }
+    }
+}
+
 Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSplit& split) {
     if (!front) [[unlikely]] {
         // Copy the back's state and take the macros over while it is idle (state writes it
@@ -1133,6 +1175,9 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }
+    if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && split.AllReleaseNotes()) [[unlikely]] {
+        FrontNoteReport(split, fs.regs.data(), 1); // SL-4
+    }
     if (split.FrontNotes() && sent == Outcome::ExecutableSent) [[unlikely]] {
         // The value an upload writes is the register after the entry (shadow RAM replay applied), as on the back.
         NoteFrontEntry(split, fs.regs.data(), method, &fs.regs[method], 1);
@@ -1274,6 +1319,9 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
         }
     }
     split.MultiMethod(this, method, base_start, amount, methods_pending, nullptr);
+    if (method == MAXWELL3D_REG_INDEX(report_semaphore.query) && amount != 0 && split.AllReleaseNotes()) [[unlikely]] {
+        FrontNoteReport(split, fs.regs.data(), amount); // SL-4
+    }
     if (split.FrontNotes() && execution_mask[method]) [[unlikely]] {
         NoteFrontEntry(split, fs.regs.data(), method, base_start, amount);
     }

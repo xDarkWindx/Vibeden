@@ -69,8 +69,12 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The fortieth (docs/critical-path-study.md 8.6, SL-2, release_landing) at its default (at-once) is the last.
-const std::string release_landing_default = ", release_landing=at-once (origin: default; compat; boundary: process)";
+// The forty-first (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) is the last.
+const std::string front_release_notes_default =
+    ", front_release_notes=inline (origin: default; compat; boundary: process)";
+// The fortieth (docs/critical-path-study.md 8.6, SL-2, release_landing) at its default (at-once) comes before it.
+const std::string release_landing_default =
+    ", release_landing=at-once (origin: default; compat; boundary: process)" + front_release_notes_default;
 // The thirty-ninth (docs/critical-path-study.md 8.6, SL-1, front_wake) at its default (sleep) comes before it.
 const std::string front_wake_default =
     ", front_wake=sleep (origin: default; compat; boundary: process)" + release_landing_default;
@@ -1381,7 +1385,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 40);
+    CHECK(P::kEntries.size() == 41);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2724,7 +2728,7 @@ TEST_CASE("policy release_landing: at-once by default, fenced selectable, said i
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}), {}, settings)[0].text.ends_with(
         ", release_landing=fenced (origin: EDEN_POLICY; experimental: experiment SL-2: a release marked as a fence lands "
         "behind a fence of its own, after the downloads before it; the unmet acquire does not wait for the GPU; off by "
-        "default; boundary: process)"));
+        "default; boundary: process)" + front_release_notes_default));
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_wake=event"}}).release_landing_fenced);
     for (const char* raw : {"release_landing=Fenced", "release_landing=", "release_landing=1",
                             "release_landing=fenced,release_landing=at-once"}) {
@@ -2737,4 +2741,26 @@ TEST_CASE("policy release_landing: at-once by default, fenced selectable, said i
     CHECK(P::kEntries[39].name == "release_landing");
     CHECK(P::kEntries[39].default_mode == 0);
     CHECK(P::kEntries[39].alias.empty());
+}
+
+TEST_CASE("policy front_release_notes: inline by default, all selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK_FALSE(Resolve().front_release_notes_all);
+    CHECK(Resolve().resolution.selected[40].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).front_release_notes_all);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
+        ", front_release_notes=all (origin: EDEN_POLICY; experimental: experiment SL-4: the front also notes 3D reports, "
+        "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)"));
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
+    for (const char* raw : {"front_release_notes=All", "front_release_notes=", "front_release_notes=1",
+                            "front_release_notes=all,front_release_notes=inline"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.front_release_notes_all);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[40].name == "front_release_notes");
+    CHECK(P::kEntries[40].default_mode == 0);
+    CHECK(P::kEntries[40].alias.empty());
 }

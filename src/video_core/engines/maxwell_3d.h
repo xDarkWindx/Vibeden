@@ -3407,6 +3407,9 @@ private:
     /// What an executable entry just sent writes in guest memory, for the MD-0 simulation and the MD mechanism
     /// (front_sim_note.h). `values`: the words of const_buffer.buffer writes. Called after the entry was committed.
     void NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values, u32 words);
+    /// SL-4 (front_release_notes=all): `amount` words of report_semaphore.query were just sent; `registers`: the front's
+    /// copy after them. Notes what ProcessQueryGet writes for the acquire answer.
+    void FrontNoteReport(VideoCommon::GpuSplit& split, const u32* registers, u32 amount);
     /// The split stopped mid-session: macros run here again (on the single GPU thread).
     void LeaveFront();
     /// C-2: the front no longer knows the back's draw mode (front_instance_loop.h, Tracker::Reset).

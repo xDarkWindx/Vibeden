@@ -853,6 +853,9 @@ void DmaPusher::CallMethod(u32 argument) {
                          WantsSegment() ? &segment : nullptr);
             if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
                 split.NoteUnnoted3DEntry(); // MD: a 3D engine whose macros do not run on the front is not followed
+            } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::MaxwellDMA &&
+                       split.AllReleaseNotes()) [[unlikely]] {
+                NoteCopyWrites(subchannel, dma_state.method, &argument, 1); // SL-4
             }
             return;
         }
@@ -906,6 +909,9 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
             }
             if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D) {
                 split.NoteUnnoted3DEntry(); // MD: see CallMethod
+            } else if (subchannel_type[dma_state.subchannel] == Engines::EngineTypes::MaxwellDMA &&
+                       split.AllReleaseNotes()) [[unlikely]] {
+                NoteCopyWrites(subchannel, dma_state.method, base_start, num_methods); // SL-4
             }
             return;
         }
@@ -913,6 +919,56 @@ void DmaPusher::CallMultiMethod(const u32* base_start, u32 num_methods) {
         subchannel->ConsumeSink(system);
         subchannel->current_dma_segment = dma_state.dma_get + dma_state.dma_word_offset;
         subchannel->CallMultiMethod(system, dma_state.method, base_start, num_methods, dma_state.method_count);
+    }
+}
+
+// SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): MaxwellDMA::Launch ends every launch with
+// ReleaseSemaphore, which writes the semaphore registers' payload (one word, or as 64 bits with a timestamp after it) at
+// their address. The front keeps a copy of those registers as it sends them and notes the release at the position
+// after the launch's entry: known with the payload copied, unknown with only the address copied, and without the address
+// a blind write (ReleaseNotes::NoteBlind). Own port of xDarkWindx/xLichx 1d471c6 dma_pusher.cpp NoteEngineWrites. Not
+// bound to the device word (C3-B2): the note keeps its translation's generation, which Decide compares with the
+// acquire's.
+void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count) {
+    namespace AA = Engines::AcquireAnswer;
+    namespace FRN = Engines::FrontReleaseNotes;
+    auto& split = VideoCommon::GpuSplit::Get();
+    const u64 stamp = split.Starts();
+    const bool stats = VideoCommon::BackStats::Enabled();
+    for (u32 i = 0; i < count; ++i) {
+        copy_semaphore.Write(engine, method, words[i], stamp);
+        if (method != FRN::CopySemaphoreCopy::LaunchMethod) {
+            continue;
+        }
+        const FRN::CopyRelease release = FRN::ClassifyCopyLaunch(words[i]);
+        if (!release.writes) {
+            continue;
+        }
+        const auto copied = copy_semaphore.At(engine, stamp);
+        if (!copied.address_known) {
+            split.NoteBlindRelease();
+            if (stats) {
+                FRN::Count(FRN::SessionCounters().copy_blind);
+            }
+            continue;
+        }
+        // The generation before the table (map_generation.h reader protocol), as the puller's notes.
+        const AA::Translation translation{memory_manager.GetID(), memory_manager.CommandMapGeneration()};
+        const auto device = memory_manager.GpuToCpuAddress(copied.address);
+        if (!device) {
+            continue; // An acquire there does not translate either: it drains
+        }
+        if (copied.payload_known) {
+            split.NoteRelease(*device, copied.payload, release.bytes, translation, AA::Producer::Dma);
+            if (stats) {
+                FRN::Count(FRN::SessionCounters().copy_known);
+            }
+        } else {
+            split.NoteUnknownRelease(*device, release.bytes, translation, AA::Producer::Dma);
+            if (stats) {
+                FRN::Count(FRN::SessionCounters().copy_unknown);
+            }
+        }
     }
 }
 
