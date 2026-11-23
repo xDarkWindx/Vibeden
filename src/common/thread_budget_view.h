@@ -77,6 +77,28 @@ struct View {
     return std::clamp(cpu - spin, 0.0, 1.0);
 }
 
+/// The busiest thread of each group of a valid Take, as shares of its window (work_share and spin_share; the per-frame
+/// fields stay zero).
+[[nodiscard]] inline std::array<Row, Groups> Shares(const ThreadBudget::Sample& sample) {
+    std::array<Row, Groups> rows{};
+    for (std::size_t i = 0; i < sample.count && i < sample.threads.size(); ++i) {
+        const ThreadBudget::ThreadShare& thread = sample.threads[i];
+        const std::size_t group = static_cast<std::size_t>(thread.group);
+        if (group >= Groups) {
+            continue;
+        }
+        const double work = Work(thread.cpu, thread.spin);
+        Row& row = rows[group];
+        // The busiest thread of the group by work (the guest cores: the one that holds the frame).
+        if (!row.present || work > row.work_share) {
+            row.present = true;
+            row.work_share = work;
+            row.spin_share = std::clamp(thread.spin, 0.0, 1.0);
+        }
+    }
+    return rows;
+}
+
 /// The rows of a Take, with the frame rate over the same time. `fps` at or below 1 (a menu, a load, NaN) gives NoFrames:
 /// the shares are there but no frame to scale them to.
 [[nodiscard]] inline View Make(const ThreadBudget::Sample& sample, double fps) {
@@ -96,21 +118,7 @@ struct View {
     }
     view.state = State::Valid;
     view.frame_ms = 1000.0 / fps;
-    for (std::size_t i = 0; i < sample.count && i < sample.threads.size(); ++i) {
-        const ThreadBudget::ThreadShare& thread = sample.threads[i];
-        const std::size_t group = static_cast<std::size_t>(thread.group);
-        if (group >= Groups) {
-            continue;
-        }
-        const double work = Work(thread.cpu, thread.spin);
-        Row& row = view.rows[group];
-        // The busiest thread of the group by work (the guest cores: the one that holds the frame).
-        if (!row.present || work > row.work_share) {
-            row.present = true;
-            row.work_share = work;
-            row.spin_share = std::clamp(thread.spin, 0.0, 1.0);
-        }
-    }
+    view.rows = Shares(sample);
     for (std::size_t group = 0; group < Groups; ++group) {
         Row& row = view.rows[group];
         if (!row.present) {
@@ -214,6 +222,38 @@ inline std::string DroppedText(const View& view) {
         out += '\n' + dropped;
     }
     return out;
+}
+
+/// docs/back-thread-split-plan.md 3.38: the statistics report's "Threads:" line, from a Take of the report's own reader
+/// over its window (no frame rate: % of the window, 100% = one core): the busiest thread of each group, its work and,
+/// for the groups that stamp it, its spin. "Threads: front 41.2% (+9.8% spin), back 63.0% (+4.1% spin), worker 22.5%".
+[[nodiscard]] inline std::string ReportLine(const ThreadBudget::Sample& sample) {
+    std::string line = "Threads: ";
+    if (!sample.supported) {
+        line += "n/a (no per-thread CPU clock here)";
+    } else if (!sample.valid) {
+        line += "no data yet (this window sets the baselines)";
+    } else {
+        const std::array<Row, Groups> rows = Shares(sample);
+        std::string items;
+        for (std::size_t group = 0; group < Groups; ++group) {
+            const Row& row = rows[group];
+            if (!row.present) {
+                continue;
+            }
+            items += items.empty() ? "" : ", ";
+            items += std::string{Name(static_cast<Group>(group))} + ' ' + Detail::Number(row.work_share * 100.0) + '%';
+            if (SpinMeasured(static_cast<Group>(group))) {
+                items += " (+" + Detail::Number(row.spin_share * 100.0) + "% spin)";
+            }
+        }
+        line += items.empty() ? std::string{"none measured"} : items;
+        line += "; busiest thread of each group, % of the window, work = CPU - spin";
+    }
+    if (sample.dropped != 0) {
+        line += "; threads not kept: " + std::to_string(sample.dropped);
+    }
+    return line;
 }
 
 /// The same figures on one line, for the log (the caller adds nothing but the logger's prefix).

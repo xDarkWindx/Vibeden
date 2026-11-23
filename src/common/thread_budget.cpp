@@ -22,11 +22,11 @@ namespace {
 
 struct Slot {
     bool used{};
-    bool fresh{}; ///< registered since the last Take: its next reading is only a baseline
     bool unreadable{}; ///< its CPU clock failed once: left out until the thread ends
     Group group{};
-    std::uint64_t last_cpu{};
-    std::uint64_t last_spin{};
+    /// A new value at each registration, renaming, or change of the CPU clock's unit: a reader that saw another value
+    /// only takes a baseline from this slot (Reader::generation).
+    std::uint64_t generation{};
     std::atomic<std::uint64_t> spin{}; ///< written by the thread (SpinEnd), read here
 #ifdef _WIN32
     HANDLE handle{};
@@ -39,9 +39,8 @@ struct Registry {
     std::mutex mutex;
     std::array<Slot, MaxThreads> slots{};
     std::uint64_t dropped{};
-    bool started{};
-    std::chrono::steady_clock::time_point wall{};
-    std::uint64_t stamp{};
+    std::uint64_t next_generation{1};
+    Reader overlay; ///< the UI's reader (Take(), Reset())
 #ifdef _WIN32
     /// Thread cycle counts follow the TSC on x64 Windows; if a share ever comes out well over 1 they do not on this
     /// machine, and the thread times are used from then on (15.6 ms steps: coarse, but fine over a 0.5 s window).
@@ -171,7 +170,7 @@ void RegisterThread(const char* name) {
         Registry& registry = GetRegistry();
         std::scoped_lock lock{registry.mutex};
         guard.slot->group = group;
-        guard.slot->fresh = true;
+        guard.slot->generation = registry.next_generation++;
         return;
     }
     if (!kept || !Supported()) {
@@ -202,11 +201,9 @@ void RegisterThread(const char* name) {
             continue;
         }
         slot.used = true;
-        slot.fresh = true;
         slot.unreadable = false;
         slot.group = group;
-        slot.last_cpu = 0;
-        slot.last_spin = 0;
+        slot.generation = registry.next_generation++;
         slot.spin.store(0, std::memory_order_relaxed);
 #ifdef _WIN32
         slot.handle = handle;
@@ -223,33 +220,27 @@ void RegisterThread(const char* name) {
 #endif
 }
 
-void Reset() {
-    Registry& registry = GetRegistry();
-    std::scoped_lock lock{registry.mutex};
-    registry.started = false;
-}
-
-Sample Take() {
-    Registry& registry = GetRegistry();
-    std::scoped_lock lock{registry.mutex};
+namespace {
+Sample TakeLocked(Registry& registry, Reader& reader) {
     Sample sample;
     sample.supported = Supported();
     sample.dropped = registry.dropped;
 
     const auto wall = std::chrono::steady_clock::now();
     const std::uint64_t stamp = Detail::Stamp();
-    const bool had_window = registry.started;
-    const double wall_ns = std::chrono::duration<double, std::nano>(wall - registry.wall).count();
-    const bool stamp_ok = stamp > registry.stamp;
-    const double stamp_ticks = stamp_ok ? static_cast<double>(stamp - registry.stamp) : 0.0;
-    registry.started = true;
-    registry.wall = wall;
-    registry.stamp = stamp;
+    const bool had_window = reader.started;
+    const double wall_ns = std::chrono::duration<double, std::nano>(wall - reader.wall).count();
+    const bool stamp_ok = stamp > reader.stamp;
+    const double stamp_ticks = stamp_ok ? static_cast<double>(stamp - reader.stamp) : 0.0;
+    reader.started = true;
+    reader.wall = wall;
+    reader.stamp = stamp;
     // At least 0.1 s: shorter windows are mostly the clocks' own steps.
     bool window_ok = had_window && wall_ns > 1e8 && stamp_ok;
 
     double max_cpu = 0;
-    for (Slot& slot : registry.slots) {
+    for (std::size_t index = 0; index < registry.slots.size(); ++index) {
+        Slot& slot = registry.slots[index];
         if (!slot.used || slot.unreadable) {
             continue;
         }
@@ -263,12 +254,13 @@ Sample Take() {
             continue;
         }
         const std::uint64_t spin = slot.spin.load(std::memory_order_relaxed);
-        const std::uint64_t previous_cpu = slot.last_cpu;
-        const std::uint64_t previous_spin = slot.last_spin;
-        const bool fresh = slot.fresh;
-        slot.last_cpu = cpu;
-        slot.last_spin = spin;
-        slot.fresh = false;
+        const std::uint64_t previous_cpu = reader.last_cpu[index];
+        const std::uint64_t previous_spin = reader.last_spin[index];
+        // A thread this reader has not seen in the slot (new, renamed, or the clock's unit changed): a baseline only.
+        const bool fresh = reader.generation[index] != slot.generation;
+        reader.generation[index] = slot.generation;
+        reader.last_cpu[index] = cpu;
+        reader.last_spin[index] = spin;
         if (fresh || !window_ok || cpu < previous_cpu || spin < previous_spin) {
             continue;
         }
@@ -280,10 +272,11 @@ Sample Take() {
     }
 #if defined(_WIN32) && defined(COMMON_THREAD_BUDGET_TSC)
     if (max_cpu > 1.05 && !registry.cycles_bad) {
-        // Cycle counts do not follow the TSC here: thread times from the next window on, from new baselines.
+        // Cycle counts do not follow the TSC here: thread times from the next window on, from new baselines (for every
+        // reader: each slot gets a new generation).
         registry.cycles_bad = true;
         for (Slot& slot : registry.slots) {
-            slot.fresh = true;
+            slot.generation = registry.next_generation++;
         }
         window_ok = false;
     }
@@ -297,6 +290,31 @@ Sample Take() {
     sample.valid = true;
     sample.seconds = wall_ns / 1e9;
     return sample;
+}
+} // Anonymous namespace
+
+void Reset(Reader& reader) {
+    Registry& registry = GetRegistry();
+    std::scoped_lock lock{registry.mutex};
+    reader.started = false;
+}
+
+void Reset() {
+    Registry& registry = GetRegistry();
+    std::scoped_lock lock{registry.mutex};
+    registry.overlay.started = false;
+}
+
+Sample Take(Reader& reader) {
+    Registry& registry = GetRegistry();
+    std::scoped_lock lock{registry.mutex};
+    return TakeLocked(registry, reader);
+}
+
+Sample Take() {
+    Registry& registry = GetRegistry();
+    std::scoped_lock lock{registry.mutex};
+    return TakeLocked(registry, registry.overlay);
 }
 
 } // namespace Common::ThreadBudget
