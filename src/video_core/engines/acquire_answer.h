@@ -108,7 +108,11 @@ inline constexpr std::size_t ProducerCount = static_cast<std::size_t>(Producer::
 /// that met the acquire still does; verify counts where the drained word says otherwise ("wrong", "decreased").
 ///
 /// Writers and readers (docs/draw-path-plan.md 32.149): two writers, the back thread and, with release_landing=fenced,
-/// the fence thread; one lock-free reader, the front. Each slot is a seqlock: a writer takes the slot (sequence odd) with
+/// the fence thread; one lock-free reader, the front. With fenced, what lands on the fence thread (writer Fence) is every
+/// fence-flagged report: the puller's semaphore release with the fence bit, a plain QMD release, the 3D report with the
+/// fence bit, the DMA semaphore; the QMD release that adds and the reports without the fence bit land and publish on the
+/// back as it runs them (writer Back), as with at-once. A queued note of a fenced kind still answers (MetByQueued: the
+/// work after the acquire follows it in ring order), and its published value counts only once it landed. Each slot is a seqlock: a writer takes the slot (sequence odd) with
 /// one compare-exchange, so two writers never interleave on a slot, and publishes key, value and meta between two
 /// sequence steps; the reader takes a copy and keeps it only when the sequence did not move, so it never pairs the value
 /// of one write with the meta of another. A reader that meets a write in progress retries a few times and then answers

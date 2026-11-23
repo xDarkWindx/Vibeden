@@ -371,19 +371,10 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                             }
                         }
                     };
-                    // SL-2 (release_landing=fenced): behind a fence of its own, landing on the fence thread with the
-                    // publication scope of this entry (see QueryCacheBase::CounterReportAt).
-                    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
-                    if (release_landing_fenced) {
-                        rasterizer->SignalFenceBehind([add_release, scope = AA::publishing] {
-                            const auto saved = AA::publishing;
-                            AA::publishing = scope;
-                            add_release();
-                            AA::publishing = saved;
-                        });
-                    } else {
-                        rasterizer->SignalFenceCoalesced(std::move(add_release));
-                    }
+                    // In every release_landing mode it lands as the back runs it unless the fences are delayed (with
+                    // fenced too: xDarkWindx/xLichx 1d471c6 front_qmd.h 589-592, FenceLanding(), runs a reduction's
+                    // SignalFence operation at once below High; only fence-flagged reports wait for a fence of their own).
+                    rasterizer->SignalFenceCoalesced(std::move(add_release));
                 } else {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmd);
                     const AA::PublishScope publish{AA::Producer::Qmd};

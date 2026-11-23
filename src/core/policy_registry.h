@@ -496,8 +496,9 @@ inline constexpr std::array<Machine::Mode, 2> kFrontWakeModes{{
      "experiment SL-1: the front waits on an event (new command, landed write on a waited word) and polls in short "
      "slices for guest CPU stores; off by default"},
 }};
-// release_landing (docs/critical-path-study.md 8.4 to 8.6, SL-2): where a release marked as a fence (IsAFence: a semaphore
-// release, a report with the fence bit, a QMD release that adds) lands. "at-once" (the default) as before: it runs at
+// release_landing (docs/critical-path-study.md 8.4 to 8.6, SL-2): where a release marked as a fence (IsAFence: a puller
+// semaphore release, a report with the fence bit, a plain QMD release, a DMA semaphore) lands; a QMD release that adds
+// lands as the back runs it in both modes (xLichx 1d471c6 front_qmd.h 589-592). "at-once" (the default) as before: it runs at
 // once on the back unless the fences are delayed, and the unmet acquire waits for the GPU (native_acquire_fences).
 // "fenced" (experiment; own port of the mechanism of xDarkWindx/xLichx 1d471c6, query_cache.h 399-402 and
 // fence_manager.h 89-97): it always goes behind a fence of its own, lands on the fence thread after that fence's
