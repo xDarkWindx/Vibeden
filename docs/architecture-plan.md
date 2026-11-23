@@ -10,14 +10,14 @@ não são APIs integradas dos caches. O roteiro permite itens locais em paralelo
 problemas de coerência antes de um item de kernel, L4 mínima ou otimização que preserve ordem e efeitos.
 
 **Revisão 1 (2026-11-05):** incorpora a revisão estática sobre `af61d42`, conferida no código. O que mudou
-está na seção 10. As mudanças centrais: a tabela de páginas deixou de ser autoridade de coerência e virou
+está na seção 10 (registro). As mudanças centrais: a tabela de páginas deixou de ser autoridade de coerência e virou
 filtro; o modo "aprendido" não vale para comandos; nenhuma consulta a caches sai da thread de trás; e a
 ordem de implementação põe diagnóstico e protocolo antes da arquitetura global.
 
 **Revisão 3 (2026-11-05):** incorpora a terceira revisão, sobre `af41962`. O núcleo passa a ser descrito
 por três contratos (memória, sincronização, apresentação; seção 2.2), com semântica de falha que preserva a
 consistência (seção 12) e critérios de robustez e um protótipo pequeno como próximo passo (seção 13). O que
-mudou está na seção 10.
+mudou está na seção 10 (registro).
 
 ## 0. Objetivo
 
@@ -326,7 +326,7 @@ e resposta explícita quando não puder executar, nunca por outro caminho de ace
 
 ### 5.0 Ordem vigente (consolidada em 2026-11-09)
 
-**Desempenho:** a ordem detalhada fica em `perf-ledger.md`, "Mapa de desempenho" (2026-11-12); esta seção dá a ordem geral do projeto.
+**Desempenho:** a ordem detalhada fica em `plan.md` 1; esta seção dá a ordem geral do projeto.
 
 Uma lista só, juntando a tabela original desta seção, o rumo de 5.1, a ordem de 5.2.2 e as duas decisões do usuário de
 2026-11-09. Onde esta lista e as subseções divergirem, vale esta; as subseções continuam sendo a fonte das condições e das
@@ -611,31 +611,6 @@ não fecha R1/R2 da L4 nem libera o `main`.
    Que tempo de GPU e de frame o jogo deve observar, e isso pede um contrato próprio ou cabe no de
    apresentação (seção 2.2)? Sem desenho ainda. Onde este fork produz esses tempos está localizado em
    `docs/gpu-contract-inventory.md`, seção 7 (pendência P1).
-
-## 10. Revisões: o que mudou e por quê
-
-| Ponto da revisão | Mudança |
-| --- | --- |
-| Versões por página e átomos relaxados não formam protocolo (escritor na fila, conclusão na GPU, publicação, download antigo, faixas parciais) | A tabela virou filtro de 1 bit; a autoridade fica nos caches; transferências com faixas, posição do produtor, fence e publicação (3.2) |
-| `WaitFor` não autoriza a frente a usar caches | Regra de dono na 3.3: consultas e flushes só na thread de trás, com resultado publicado |
-| "Aprendido" para comandos aceita corrupção que persiste | Princípio 6; `list_fetch` sem modo aprendido (3.5) |
-| Marcar escritas acontece no caminho de draws | Corrigido em 3.2 e 7; deixa de ser "fora do draw" |
-| "Uma leitura atômica" não é custo zero; idempotência é efeito, não custo | Seção 0 e princípio 1 reescritos |
-| BDA é projeto maior, não fallback | 3.4 rebaixado a estudo; alternativa menor para atômicos de append |
-| Accurate não é "todas as políticas em exact" | Inventário dos efeitos do High antes de qualquer preset (3.5) |
-| Replay precisa de estado coerente; lavapipe só funcional; métrica de pixels | 3.7 reescrita |
-| Memória global também pode ir ao buffer errado | Seção 1 corrigida |
-| Contagem de 19 variáveis sem critério | Critério e lista na seção 1 |
-| Ordem: diagnóstico e protocolo antes da arquitetura global | Seção 5 reescrita conforme a revisão |
-| (revisão 2) Posição no ring não é dependência satisfeita | 3.3 e passo 4 da seção 5 |
-| (diretriz do usuário) Segurança antes de desempenho, com orçamento | Seção 0, princípios 9-11, seção 12, passo 1b |
-| (revisão 3) Timeout com `continue` por padrão não é seguro | 12.2 c: padrão `suspend` (canal suspenso com diagnóstico); `continue` só explícito |
-| (revisão 3) Pular um item depois de exceção exige recuperação definida | Princípio 12; 12.2 b: fase de validação sem mudança de estado; depois dela, suspender o canal ou reconstruir |
-| (revisão 3) Leitura velha da CPU também pode ter efeito persistente | 12.3: `cpu_buffer_read=learned` é concessão existente, não política segura |
-| (revisão 3) Escalar não desfaz leituras anteriores | 12.2 d e 12.4: o verificador é diagnóstico; a sessão é marcada como possivelmente comprometida |
-| (revisão 3) Meta "só ISA" forte demais | Seção 0: descoberta vira regra geral do hardware, com teste, na camada do contrato |
-| (revisão 3) Contratos explícitos de memória, sincronização e apresentação | Seção 2.2, com a declaração obrigatória de cada extensão |
-| (revisão 3) Três evidências de robustez; protótipo pequeno | Seção 13 |
 
 ## 11. Teste com casos reais: os Zeldas do Lichii
 
@@ -953,16 +928,6 @@ Os dois são mecânicos e **provados inteiros na nuvem**: nenhum muda uma instru
   caso igual ao da base nos dois modos em que o arquivo roda hoje (`run.sh` do `native-shader-harness` e `ir_suite.sh`
   com o backend), inclusive os que caem por código não ligado; as mutações de `mutants.sh` derrubam os mesmos casos.
   Os scripts e o `CMakeLists.txt` que citam o arquivo mudam no mesmo commit; `fingerprint.sh check` OK.
-
-#### 12.6.12 A branch rebaseada sobre o `dev` `b5ebb5b7`: correspondência de SHAs (planejador, 2026-11-14; era 12.6.11 nesta branch até `df76cfc1`: o número 12.6.11 é do parecer do revisor, que está no `dev` `c6fb0b19`)
-
-O usuário passou o `dev` ao revisor e a outro planejador; esta linha segue na branch `refactor-lowering`, que foi rebaseada
-sobre o `dev` `b5ebb5b7` (que já tem a fase 2 de M17 e a ordem das escritas de compute, `native-shader-gaps.md` S16.44). Os
-relatos 12.6.1 a 12.6.10 citam os SHAs de antes; valem os de depois: `a4a82e49` → `af37653e`, `6cf77d5f` → `b9cb2e68`, `6e0820c3` → `462194a9`, `c3c77c7f` → `8e02f4ae`, `bcb6863c` → `845327aa`, `440e7035` → `48025893`, `bb8a6c7a` → `1c9c581a`, `bfe98c22` → `55150450`, `39afbb30` → `9c59503c`, `4d2b2304` → `f06b9811`, `a301ba63` → `86272939`, `224b1b64` → `31808bbb`, `8c037463` → `ea4095f0`, `9ade269c` → `5a0dfa63`, `74f569f6` → `36031760`, `fde6ee85` → `546ea476`, `f161b9f8` → `f25b1f39`, `e47351f5` → `451da62b`, `cae94d84` → `77a86b27`, `f1df98a5` → `ff62decd`, `c52238e9` → `d6b7e176`, `9bccc548` → `47b8f03e`, `91818e88` → `92b8f3e3`, `244a7992` → `634f457c`, `dcac0847` → `2e064834`, `b359ce8d` → `e1c90fe8`, `4c155bd7` → `77553476`, `4b2f6a88` → `c71045ef`. Um conflito só no rebase, em
-`docs/handoff-coder.md` (ficaram as linhas dos dois lados). **Conferido na árvore rebaseada (rodado pelo planejador):**
-`msvc-check` sobre `b5ebb5b7`, 62 arquivos, 62 conferidos, 0 achados; `code_index --check` 0 problemas;
-`policy-harness/run.sh` verde; `fingerprint.sh check` OK (digest `1c938d85`, revisão 7, cache do Vulkan 46). O estado desta
-linha daqui em diante: `docs/handoff-branch.md`.
 
 #### 12.6.13 Fechamento dos bloqueantes R1-B1 e R5-B1 do parecer do revisor (planejador, 2026-11-14; parecer em `architecture-plan.md` 12.6.11 **do `dev`** `c6fb0b19` e `history/reviewer-2026-11-14.md` 2.3 e 2.4 de lá; código lido nesta branch em `df76cfc1`)
 
@@ -1286,22 +1251,6 @@ Seis correções gerais (zero `if` por jogo, zero mudança no caminho quente sau
 - Mutações temporárias ou script de mutantes sobre `commit_wait.h` e `oom_fallback.h` (0 sobreviventes); `sh tools/msvc-check/run.sh <base>` com 0 achados; `docs_check.py --check` e `code_index.py --check`.
 
 
-### 14.3 Parecer do desenho do Lote A sobre `394831d` (revisor, 2026-11-19)
-
-**Veredito:** bloqueado. [B]: A4-B1, A3-B2, A6-B3. A1, A2, A5 aprovados.
-
-- **[B] A4-B1:** o construtor chama `Emplace(VariantKey{})` com `variants` vazio (`vk_texture_cache.cpp:3232-3233`); `variants.front()` ali é UB (5.2). Fecha quando: com `variants` vazio só `spare_sampler` serve (nulo: relança) e o helper puro cobre "vazio" com e sem `spare`.
-- **[B] A3-B2:** `ReleaseIdleBuffers` e `CreateBufferOverBudget` sem thread. `Request` e `FreeDeferred` usam `DRAW_SIDE_BACK_ONLY(Staging, ...)` e `guard.Lock()` (`vk_staging_buffer_pool.cpp:106-108,120-122`); `CreateBuffer` usa `DRAW_SIDE_BACK_ONLY(Allocator, ...)` (`vulkan_memory_allocator.cpp:350,407`). O `Buffer` nasce no helper: sem portão, o `erase` corre contra `Request`. Fecha quando: o desenho exige os dois portões e o `guard.Lock()`.
-- **[B] A6-B3:** o `new_handler` não diz o que faz ao desistir (5 s); retorno sem liberar memória vira laço infinito no `operator new`; o estado de `NewHandlerWindow` é compartilhado entre threads. Fecha quando: o desenho fixa uma saída (lançar `std::bad_alloc` ou `set_new_handler(nullptr)`), a proteção do estado sem alocação, e o teste "desiste em 5 s sem pedir nova tentativa".
-
-- **[D] A2-D1:** testar `buffer->Handle()` (`vk_rasterizer.cpp:2446`); a saída precisa de `note_outcome` (`:2397`).
-- **[D] A3-D2:** `CreateBuffer` já loga `LOG_CRITICAL` antes de lançar (`vulkan_memory_allocator.cpp:371`): o passo (a) imprime CRITICAL falso. Alternativa: nível de log por parâmetro.
-- **[D] A4-D3:** `Variant::Get()` põe um ramo em `Handle()`/`Find()`, por draw, sem medida. Alternativa: campo `handle` resolvido no `Emplace`. `held` da borda custom (`:3260`) vaza ao emprestar.
-- **[D] A6-D4:** a espera roda no VEH e sob locks; logar o estouro fora dele.
-- **Fora do diff:** `TryPopGeneralChannel` é LIFO (`core.cpp:1036`), [D]. Chamadores só HLE: A1.2 seguro.
-
-**Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
-
 ### 14.4 Fechamento do delta de desenho do Lote A: `A4-B1`, `A3-B2`, `A6-B3` (planejador, 2026-11-19; sobre `2b8ac665`)
 
 Os três `[B]` de 14.3 procedem (conferidos em `vk_texture_cache.cpp:3232-3233`, `vk_staging_buffer_pool.cpp:107-108, 185-186` e `vulkan_memory_allocator.cpp:350, 407`) e ficam fechados assim:
@@ -1319,16 +1268,6 @@ Os três `[B]` de 14.3 procedem (conferidos em `vk_texture_cache.cpp:3232-3233`,
   3. Teste puro obrigatório em `commit_wait.h`: ao atingir `5.000 ms` (e com `commit_room > 4 GiB` ou `nullopt`), `NewHandlerWindow::Step` devolve `GiveUp` (sem pedir nova tentativa).
 - **Deixas:** `A2-D1` adotado (`!buffer || buffer->Handle() == VK_NULL_HANDLE` + `note_outcome` antes do `return`); `A3-D2` (nível de log na tentativa normal), `A6-D4` (log de estouro fora do VEH) e `TryPopGeneralChannel` LIFO ficam como deixas.
 
-
-### 14.5 Parecer do delta de A4-B1, A3-B2 e A6-B3 sobre `b0fece5` (revisor, 2026-11-19)
-
-**Veredito:** aprovado. [B] abertos: nenhum. O desenho do Lote A (A1–A6) pode ir ao codador.
-
-- **[D] A3-D3:** `CreateAlignedBuffer` chamado de `CreateBuffer` (já sob `DRAW_SIDE_BACK_ONLY(Allocator, ...)`) repete o portão: inofensivo na back, mas o `CreateBuffer(ci, usage, min_alignment)` com alinhamento ≤1 (`vulkan_memory_allocator.cpp:409`) deve continuar delegando sem o novo caminho. Alternativa: portão só nas entradas públicas.
-- **[D] A6-D5:** com `thread_local` cada thread tem a própria janela de 5 s: N threads em OOM esperam em paralelo, sem teto global. Aceitável (a espera é só em erro de commit); o relato do codador diz isso.
-- **Fora do diff:** nada.
-
-Conferido: A4-B1 (vazio só com `spare`, nulo relança, casos com e sem `spare` e `handle` resolvido no `Emplace` sem ramo por draw, devolução do orçamento de borda); A3-B2 (portões `Staging` com `guard.Lock()` e `Allocator`, mesmo contrato de `Request`); A6-B3 (`thread_local`, `GiveUp` lança `std::bad_alloc`, teste de `GiveUp` aos 5 s). **Rodou:** só leitura. **Não rodou:** harness, mutantes, `msvc-check` (sem diff).
 
 ### 14.6 Relato: Lote A, A1 a A6 (codador, 2026-11-19; `db6007d..153f33f`)
 

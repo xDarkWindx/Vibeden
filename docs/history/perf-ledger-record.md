@@ -524,3 +524,493 @@ CQ5 conserva a classificação dos dois switches em tabela constexpr; a guarda N
 
 **Rodou:** só leitura, contagens e mutações dos relatos conferidas. **Não rodou:** harness, mutações, perfil,
 MSVC ou jogo já relatados. Nenhuma medida de desempenho nova. Próximos ids: Perf-B3/D9.
+
+<!-- moved from docs/perf-ledger.md -->
+
+### M.1 Onde o tempo vai hoje (consolidado; grau em cada linha)
+
+- **Ocarina, parado na saída da cabana** (o ponto de medida reproduzível; partida `084755`, build `23e3908`; seção 2,
+  "Parado na saída da cabana"; medido, uma partida): **28,3 FPS, quadro de 35,4 ms.** O limite é a **cadeia de comandos**
+  entre a frente e a trás, não o jogo, porque a frente nunca espera o jogo mandar trabalho.
+  - **Frente:** 21 ms esperando drenos da trás (`semaphore acquire` 11,5; `macro memory` 9,2); 5,6 ms em
+    `ReleaseFences(true)`; 8,8 ms de trabalho próprio.
+  - **Trás:** 27,3 ms ocupada: `prepare draw` 11,2 (1.980 draws de 5,65 µs), `other busy` 10,6 (127,6 mil escritas de
+    macro), envio em linha 2,9, compute 2,0.
+  - **Para a meta:** média de 30 FPS pede ~2 ms a menos; `1% low` de 25 pede ~1,6 ms a menos no p99.
+- **Ocarina andando** (`gpu-contract-inventory.md` 7.10.32 e 7.10.33; medido, uma partida por braço): 31,9 FPS com
+  `GPU Clocks` em `Normal` e 266 quedas abaixo de 25 FPS por minuto. O custo é criar e reenviar a sombra de resolução
+  dinâmica e construir pipeline novo (as travadas).
+- **FE na praça** (seção 2; medido): ~19,5 FPS contra um teto de 30 no console; a trás é o limite em 82% do quadro. As
+  threads do jogo somam ~44 ms por quadro esperando os locks dos caches em `OnCPUWrite` (seção 3; quanto disso é "jogo" é
+  hipótese). Saldo do `dev` contra a âncora `c95aa82`: −4,3% em FPS pela ferramenta corrigida (seção 3, item 6).
+- **Bananza e Pokopia:** sem medida neste método (L3).
+- **Interferência das ferramentas:** as estatísticas custam até ~0,5 FPS no FE saudável; gravar perfil de CPU, ~20% (seção 2).
+
+### M.2 A fila, em ordem
+
+A ordem segue o `AGENTS.md` 1: o que faz um jogo rodar e mostrar a imagem certa vem antes (hoje: B2b, B3, B4, B5 em
+`native-shader-gaps.md` S15). No desempenho, primeiro as medidas que decidem o rumo, depois o que é barato e já medido, e
+por último o que é contrato. **Ganho** é por quadro no ponto de medida da linha, com o grau.
+
+| # | Item | Ganho esperado | Classe | Estado (no doc do item) | Depende de | Onde |
+| --- | --- | --- | --- | --- | --- | --- |
+| **A. Medidas que decidem (sem código, na rodada do usuário)** | | | | | | |
+| A1 | **C-R**: o Fritchii na mesma vista, com `EDEN_NX2_GPU_PROFILE=1` | decide se C-1 a C-4 são o caminho (mesmo trabalho por quadro ou menos) | medida | **feito** (2026-11-12): mesmo trabalho por quadro na referência (~1.750 contra 1.624 draws), a 42 a 45 FPS; a diferença é custo, então C-1 a C-4 são o caminho | — | seção 2, "Noite de 2026-11-12" |
+| A2 | **Perfil de CPU sem estatísticas** (perfil `play`, saída da cabana) | base de CQ1, CQ2, CQ4 e do giro do `Drain`, sem a interferência delas | medida | **feito** (2026-11-12, `171936`): a repartição da trás é a mesma com e sem estatísticas (diferenças de até ~1 ponto) | — | seção 2, "Noite de 2026-11-12" |
+| A3 | **C-00** (`play` contra `base`) e **C-0** (`Force maximum clocks`) | o custo das estatísticas e do relógio forçado | medida | `aberto` (pedida ao usuário) | — | seção 2, "Parado na saída da cabana" |
+| A4 | **D4 e D5** no Windows (destino de cada `draw.end`; o que a espera forçada de fence entrega) | decide C-2 e quanto de C-1 é seguro | medida (diagnóstico pronto) | **feito** (`0edacc7`, `180606`): ~11 mil pares por quadro só acumulam instância; os vazios são ~30; 28% das esperas forçadas são quietas, e as pendentes entregam ~41 MB/s | — | `ocarina-walk-design.md` 37 |
+| **B. Baratos, localizados, já medidos (podem ir ao codador em paralelo ao shader)** | | | | | | |
+| B1 | **CQ4**: `IsRegionGpuModified` com mapa de páginas na frente da árvore | ~0,7 ms da trás (estimativa: 2,48% de tempo próprio; 830 mil consultas/s, 98,6% negativas) | localizada | `aprovado` (9.5), falta Windows | — | seções 9.1 a 9.3 |
+| B2 | **CQ2 + CQ2b**: o binding guarda a chave e o resultado (storage, uniform, vértice, índice) | ~1 ms da trás no storage (4,3%), mais parte dos 2,97% de `GpuToCpuAddress` | P1 contrato, P2–P4 localizadas | CQ2: diff `aprovado` (7.9.53), falta Windows; geração publicada depois da tabela, três memos; caches por thread decididos pela rodada | — | `gpu-contract-inventory.md` 7.9.37/38/53; seção 6, item 11 |
+| B3 | **CQ1**: alarme de faixa descartada sem trava e sem conferir duas vezes | ~0,2 ms na frente e ~0,2 ms numa thread do jogo | contrato (threads) | `aprovado` (desenho, delta 7.10.36) | mesma estrutura de CQ4 | `gpu-contract-inventory.md` 7.10.34 a 7.10.36 |
+| B4 | **CQ3**: tabela em buffer de 1 elemento decodificada direto, sem copiar nem comparar | o reaproveitamento por bytes nunca acerta na cabana (0%); ganho não medido | localizada | `em desenho`: delta de Perf-B2 aprovado em 9.5, com o planejador para fechamento | — | seções 9.1 a 9.3.1 |
+| B6 | **CQ6**: `ConfigureImpl` calcula por draw fatos que só dependem do pipeline e testa 12 guardas de `static thread_local` por draw (Smell-D10) | não medido; roda em todo draw | localizada | `aberto` (estrutura e desempenho juntos, quando a área for tocada) | — | `history/code-smells-2026-11-12.md` 2 e 6 |
+| B5 | **CQ5**: classe do método numa tabela de um byte, na frente | pequeno (o `switch` é 6,9% do `FrontWrite`) | mecânica | `aprovado` (9.5), falta Windows | — | seções 9.1 a 9.3 |
+| **C. A cadeia do Ocarina parado (o maior ganho; contrato)** | | | | | | |
+| C1 | **C-1**: não bloquear a frente em `ReleaseFences(true)` quando a espera não muda a resposta | até 5,6 ms (teto, hipótese) | contrato | `aberto` | A1, A4 (D5) | seção 2 (tabela C); `ocarina-walk-design.md` 30; fork: itens 4 e 5 da seção 6 |
+| C2 | **C-3**: acquire satisfeito sem dreno; o que só outro canal satisfaz, suspenso sem dreno | dentro de ~2,5 ms de sobreposição perdida | contrato | `aberto` (junto com C-1) | A1 | idem |
+| C3 | **C-2** (P-4 refeito): o par `draw.begin`/`draw.end` que não vira draw, barato | 1/3 a 2/5 do `other busy` (3,5 a 4,4 ms; hipótese) | contrato | `entregue` (`84c9e69c`, `ocarina-walk-design.md` 42), sem revisão do diff, falta Windows | A4 (D4) | `ocarina-walk-design.md` 5, 30 e 38; fork: itens 9 e 16 da seção 6 |
+| C4 | **C-4 / P-5**: custo por draw (11,2 ms) | o que B1 a B4 não levarem; candidatos E1 a E7 | localizada a contrato | `aberto` | B1 a B4 medidos | `ocarina-walk-design.md` 6; seção 8.4; fork: item 10 |
+| **D. Ocarina andando (as quedas)** | | | | | | |
+| D1 | **P-2**: envio pulado da imagem nova que uma cópia escreve inteira; alvo substituído | 57% a 78% dos bytes enviados têm cópia que os cobre (medido, D1) | contrato | `aberto` (destravado; falta o desenho) | — | `ocarina-walk-design.md` 4; fork: itens 14, 15, 18 e as linhas 7.10 da seção 6 |
+| D2 | **P-3**: travadas por pipeline recusado ou novo | o que sobrar depois do shader (S13d feito; B2b a B5) | — | `aberto` (depende do shader) | rodada da noite | `ocarina-walk-design.md` 3; `native-shader-gaps.md` S15; fork: itens 19 a 21 |
+| **E. FE** | | | | | | |
+| E1 | **Saldo contra a âncora** antes do `main` (uma partida de cada braço no mesmo dia) | é obrigação, não ganho | medida | `aberto` (pedida ao usuário) | — | seção 2; `handoff-planner.md` 3 |
+| E2 | **Locks dos caches nas threads do jogo** (`OnCPUWrite`, ~44 ms por quadro somados) | não medido no quadro; hipótese de parte do tempo "do jogo" | contrato | `aberto` | P2 (seção 4) | seção 3; fork: itens 8 e 1 da seção 6 |
+| **F. Custo de desenhar mais (entra com a imagem)** | | | | | | |
+| F1 | **B4 mesh**: P1 a P6 de desempenho no desenho | o que o mesh custar vai ao saldo do Ocarina; P1 (poda das saídas) é o maior | contrato | `em desenho` (no revisor) | — | `native-shader-gaps.md` S15.44 |
+| **G. Ferramentas de medida** | | | | | | |
+| G1 | P7: carga e engasgo de shader (pipelines, etapas, cache em disco) | ferramenta | localizada | `aberto` | — | seção 5 |
+| G2 | P1 (relatório por quadro), P2 (espera por thread), P4 (só quadros), P5 (contador que dá a volta) | ferramenta | localizada | `aberto` | — | seção 4 |
+| **H. Estacionado (com o motivo)** | | | | | | |
+| H1 | Opção B (engine e rasterizador separados) | — | estrutural | `parado`: a cadeia já é quase serial; espera C-1 e C-3 | C1, C2 | `future-optimizations-plan.md` 2 e 10.8 |
+| H2 | Opções C0 e C (descriptor sets persistentes; heap bindless) | — | estrutural | `parado`: medir o custo por draw depois de B1 a B4 | C4 | `future-optimizations-plan.md` 3, 4, 10 |
+| H3 | Decodificação AV1 nas congeladas da abertura | — | — | `aberto` (segue em `video-plan.md`) | — | `video-plan.md` (O1g, V-h) |
+| H4 | Portes de fork ainda sem triagem (seção 6: 25 itens mais 6.1 e as linhas 7.10) | — | — | `parado` (os citados acima entram com o item; o resto espera triagem na rodada de otimização) | — | seção 6 |
+| G3 | `translate_profile` do Fritchii (tempo de tradução por etapa): decide as travadas de P-3 | ferramenta | localizada | `aberto` (entra cedo no S16) | — | `native-shader-gaps.md` S16.3 |
+| H6 | Soma atômica de float por compare-exchange (`f32_add_cas` no storage e, desde o item 1 do codador, no global) no lugar do atômico float nativo (`VK_EXT_shader_atomic_float`) | não medido; o laço repete sob disputa | localizada | `parado` (retoma quando um compute com essa soma aparecer no perfil) | — | `inbox/coder.md` (nota do item 1); `emit_spirv_atomic.cpp` |
+| H5 | Trocar chamadas do Vulkan 1.1/1.2 por 1.3; assembly e constante mágica | nada a ganhar | — | `encerrado` | — | seção 8 |
+
+### M.2.1 Ranking por ganho estimado (Ocarina parado na saída da cabana, quadro de 35,4 ms; planejador, 2026-11-12)
+
+O ganho de cada linha é o teto ou a estimativa dita, **não somável**: a cadeia frente/trás é quase serial (seção 8.5), e
+um ganho só aparece no quadro se tirar tempo da thread que limita naquele momento. A ordem de execução continua a de M.2
+(medidas primeiro, depois o barato, depois o contrato). Este ranking só diz onde está o dinheiro.
+
+| Pos. | Item | Ganho estimado por quadro | Grau | Thread | Esforço |
+| --- | --- | --- | --- | --- | --- |
+| 1 | C-1 (`ReleaseFences(true)` sem bloquear quando não muda a resposta) | até 5,6 ms | teto, hipótese | frente | contrato |
+| 2 | C-2 (pares de draw vazios; o antigo P-4) | 3,5 a 4,4 ms | hipótese (1/3 a 2/5 do `other busy`) | trás | contrato |
+| 3 | C-3 (acquire sem dreno) | até ~2,5 ms | teto, hipótese | frente e trás | contrato, junto com C-1 |
+| 4 | CQ2 + CQ2b (binding guarda chave e resultado; item 11 do Fritchii) | ~1 ms ou mais | estimativa do perfil (4,3% da trás, mais parte de 2,97%) | trás | localizada |
+| 5 | CQ4 (`IsRegionGpuModified` com mapa de páginas) | ~0,7 ms | estimativa do perfil (2,48% da trás; 98,6% negativas) | trás | localizada |
+| 6 | CQ1 (alarme de faixa descartada) | ~0,2 ms na frente, mais ~0,2 ms numa thread do jogo | estimativa do perfil | frente e jogo | contrato |
+| 7 | CQ3 (tabela de 1 elemento sem copiar nem comparar) | pequeno, não medido | o reaproveitamento nunca acerta (0%) | trás | localizada |
+| 8 | CQ5 (classe do método numa tabela) | pequeno | estimativa do perfil (6,9% do `FrontWrite`) | frente | mecânica |
+| — | C-4 (custo por draw, 11,2 ms) | o que sobrar depois de 4, 5 e 7 | — | trás | aberto |
+| — | P-2 (Ocarina **andando**: envio pulado) | não comparável: outra cena; 57% a 78% dos bytes enviados têm cópia que os cobre | medido (D1) | trás | contrato |
+| — | Giro do `Drain` antes de dormir | desconhecido | hipótese (a frente gira no núcleo da trás?) | frente | medida primeiro |
+
+**Para a meta da cabana** (média de 30 FPS: ~2 ms; `1% low` de 25: ~1,6 ms no p99), os itens 4 e 5 juntos já chegam
+perto na thread de trás, se ela for o limite naquele trecho. Os itens 1 a 3 têm o ganho maior, mas dependem de C-R e
+D4/D5 (grupo A) e são contrato.
+
+### M.3 Onde mora cada assunto de desempenho
+
+| Assunto | Doc e seção |
+| --- | --- |
+| Âncoras, saldo, partidas de comparação | este doc, seção 2 |
+| Como medir e o que cada métrica não vê | este doc, seções 0 e 3; `AGENTS.md` 7 |
+| O que falta medir (P1 a P7) | este doc, seções 4 e 5 |
+| Levantamentos: forks (6), `fefw-recomp` (7), API e estruturas (8), código desde 10/11 e caminho quente (9) | este doc |
+| Desenhos e diagnósticos do Ocarina (P-1 a P-5, D1 a D5, decisão C) | `ocarina-walk-design.md` (quadro no topo) |
+| Contratos de cache que um ganho toca (queries 7.5, storage 7.9 e CQ2, imagens 7.10 e CQ1, ASTC 7.11) | `gpu-contract-inventory.md` 7 |
+| Custo de shader e do mesh | `native-shader-gaps.md` (S13c, S15.44) |
+| Opções estruturais da thread de trás | `future-optimizations-plan.md` |
+| História do split frente/trás | `back-thread-split-plan.md` (referência) |
+| Estado do Ocarina fora do desempenho (boot, vídeo, queda do driver) | `ocarina-plan.md` |
+
+<!-- moved from docs/perf-ledger.md (unlabelled sections, cleanup of 2026-11-23) -->
+
+#### Plano do quadro andando do Ocarina (planejador, 2026-11-11; revisão pedida pelo usuário)
+
+**A ordem desta seção foi substituída pelo mapa do topo (2026-11-12).** A tabela de orçamento, os passos P-0 a P-5 e a
+definição dos diagnósticos continuam aqui como registro de 2026-11-11, porque o código e `ocarina-walk-design.md` os citam.
+
+**Alvo:** andando, média ≥ 30 FPS, `1% low` ≥ 25 e quedas abaixo de 25 FPS por minuto perto de zero (meta do topo). A
+referência (Fritchii, mesma máquina) faz o quadro andando em ~20 ms, pior caso ~25 ms.
+
+**Orçamento medido** (partida `192139`, `dev` `e96dfaa`, `Bc3`, memória `Aggressive`, `discard`; relatórios de 49 e 53 s
+parado, 65 a 77 s andando; uma partida; por quadro, na thread de trás):
+
+| Parcela | Parado (47 FPS) | Andando (26 FPS) | O que é |
+| --- | --- | --- | --- |
+| Criar imagem e enviar (`resolve` + `clear`) | 0,5 + 1,0 ms | **4,1 + 5,1 ms** | sombra de resolução dinâmica recriada e reenviada; 2,3 envios e 6,9 imagens criadas por quadro (7.10.30, 7.10.31) |
+| `other busy` | 5,2 ms | **8,1 ms** | laço que consome o anel: ~107 mil escritas de macro por quadro; **sem repartição** |
+| Draws, sem `resolve` nem pipeline | 4,6 ms | **7,5 ms** | 612 → 1.444 draws, ~5,2 µs cada |
+| Pipeline | 0,4 ms | 2,1 ms | construir pipeline novo ao andar; é também a origem das travadas (7.10.31) |
+| Compute e envio em linha | 3,3 ms | 3,6 ms | |
+| `Composite` | 0,3 ms | 0,9 ms | |
+| **Trás ocupada** | **15,5 ms** | **31,4 ms** | |
+| Quadro | 21 ms | 38 ms | a frente espera a trás 26 ms por quadro andando; a trás fica ociosa ~6,5 ms |
+
+**Passos, na ordem.** Cada build leva o diagnóstico que decide o passo seguinte, para não desenhar no escuro.
+
+| Passo | O quê | Tamanho e certeza | Depende de |
+| --- | --- | --- | --- |
+| **P-0** | Sem código: uma partida do Ocarina com **GPU Clocks em `Normal`** (hoje `Boost`), mesmo roteiro | **feito** (`gpu-contract-inventory.md` 7.10.32): criações de 6,9 para 1,9 por quadro, trás de 31,4 para 24,2 ms, média andando de 25,7 para 31,9 FPS, quedas acima de 40 ms de 617 para 266 por minuto. O relógio comanda a criação; `Normal` fica como contorno | — |
+| **P-1** | Porte próprio do relógio de GPU em nanossegundos para canal nativo (zortos `2940d9fab`, `01ee235c1`; `gpu-contract-inventory.md` 7.10.31), como política L4 com o legado selecionável. No mesmo build, o lote de diagnóstico **D1 a D3** | código pequeno (cabeçalho puro com teste); ganho possível: até ~8 ms por quadro se a criação cair ao nível do Fritchii (**hipótese**); risco: muda o tempo que FE, Bananza e Pokopia leem (todos nativos): A/B neles | desenho curto, revisor, codador |
+| **P-2** | Envio pulado no que sobrar: cópia de alias que cobre (Eglantine `7795aac2a`) e/ou a regra do clear para o motivo que D1 mostrar | médio; contrato (`JoinImages`) | dados de D1 na rodada de P-1 |
+| **P-3** | Travadas (`1% low`): S13d (as formas recusadas: 57 draws por quadro sem pipeline e 40 dos 51 erros da partida) e tradução fora da thread de trás | S13d já é prioridade pela regra de imagem errada (`AGENTS.md` 1); o resto pede D2 | dados de D2 |
+| **P-4** | `other busy`: não mandar pelo anel escrita de registrador que repete o valor (item 9 de 6; `split_batch` do Fritchii) | até alguns ms por quadro, parado também; **sem medida hoje** | dados de D3 |
+| **P-5** | Custo por draw e esperas: itens `c7e807d`/`079941f` (6.1), 8 e 3 (6) | 7,5 ms em draws e 8,6 ms de espera das threads do jogo em `OnCPUWrite` por quadro | depois de P-1 a P-4, com perfil novo |
+
+**Lote de diagnóstico (sob `BackStats::Enabled()`, commits próprios):**
+- **D1, por que a imagem nova foi enviada:** para imagem nova de 1 MiB ou mais, contadores por motivo e bytes: caminho
+  (clear ou textura), veredito do clear **por tipo de formato** (cor, profundidade), quantas tinham cópia de alias e
+  quantas dessas a cobririam inteira; e os **tamanhos distintos** criados no intervalo no endereço mais recriado (mínimo,
+  máximo, quantos). Decide P-2 e confirma ou derruba a hipótese do relógio.
+- **D2, o pior quadro do intervalo:** duração e o que havia nele: pipelines construídos e traduções (quantos, ms),
+  envios (ms), imagens criadas, esperas. Decide P-3.
+- **D3, repartição do `other busy`** (P3 da seção 4): escritas de macro por quadro e quantas repetem o valor que o
+  registrador já tem; tempo por classe de método fora de draw. Decide P-4.
+
+**O que os dados de hoje não dizem (e o que os traria):**
+1. Por que o alvo `D32_FLOAT` da sombra não é coberto pelo clear, e se uma cópia de alias o cobriria: **D1**.
+2. Se, aqui, a oscilação vem do relógio: **P-0** e os tamanhos de D1.
+3. O que há no `other busy`: **D3**.
+4. O que há nos quadros longos sem linha no log (3 de 8): **D2**.
+5. Quanto a thread de trás do Fritchii gasta por quadro e se a thread principal do jogo é limite lá: um perfil de CPU
+   do Fritchii andando (`diagsession_json.py --process <executável>`; sem PDB, só nomes de thread e uso de CPU).
+6. Se o triplo de draws ao andar é do jogo (o Fritchii também cai, de 60 para ~50): só uma captura de quadro diria;
+   não é necessário agora.
+7. Como FE, Bananza e Pokopia reagem ao relógio novo: a rodada de P-1.
+
+**P-3 refinado (2026-11-11, pergunta do usuário: "é construção de shader ou uso?"). É construção, e de shader que
+acaba recusado:**
+- **Verificado no perfil `181030`:** `BuildNewGraphicsPipeline` → `CreateGraphicsPipeline` → `Shader::Maxwell::
+  TranslateProgram` roda **na thread de trás** e leva 4,1% dela na captura (3,5 pontos só na tradução, ~0,5 s em 14,7 s).
+- **Verificado no código (`vk_pipeline_cache.cpp`):** o pipeline que falha não vai para o cache em disco
+  (`CreateGraphicsPipeline()`: `if (!pipeline || ...) return pipeline;` antes de `SerializeGraphicsPipeline`); na sessão
+  a falha fica guardada só **por chave** (`graphics_cache.emplace(graphics_key, ...)` com ponteiro nulo), e a chave
+  inclui o estado fixo: o mesmo programa recusado é traduzido de novo a cada combinação de estado e a cada partida.
+- **Medido nos logs:** `Total Pipeline Count: 1183` nas três partidas de hoje (`180404`, `191910`, `192139`): nenhuma
+  sessão acrescentou pipeline ao cache. Cada uma repete 43 a 51 erros de `CreateGraphicsPipeline` nos mesmos momentos;
+  40 de 51 são a forma A do handle em tabela (S13d: 54 programas, todos comparação de profundidade, as sombras).
+- **Consequência:** andar pela cabana muitas vezes não ajuda; os shaders que funcionam já vêm do cache antes do jogo,
+  e os que travam são os que o tradutor recusa. Duas saídas, não excludentes: **S13d** (traduzir a forma A: tira a
+  travada, grava no cache e desenha as sombras que hoje faltam) e, mais barato, **lembrar a recusa por programa** (na
+  sessão e em disco, sob o sal do tradutor), para que um programa recusado não custe uma tradução por estado e por
+  partida. Falta medir: milissegundos por tentativa recusada e quantos programas distintos estão atrás dos 51 erros (D2).
+
+**Orçamento depois de P-0 (`200155`, `GPU Clocks` em `Normal`, andando a 32 FPS; por quadro):** trás ocupada 24,2 ms:
+`other busy` 7,7; draws sem `resolve` nem pipeline 7,0; compute e envio em linha 3,5; `resolve` 2,2; `clear` 2,0;
+pipeline 0,9. A memória de textura chega ao teto do modo `Aggressive` em ~20 s andando (P-2b). As duas maiores
+parcelas passam a ser P-4 e P-5.
+
+**Conta de expectativa (não é promessa):** se P-1 e P-2 tirarem a criação e o envio (~8 ms) o quadro andando vai a
+~30 ms (33 FPS). Para os ~20 ms da referência faltam P-4 e P-5 e a serialização entre frente e trás, que não tem medida
+própria.
+
+**Referência externa, parado e andando (usuário, 2026-11-11, duas imagens da mesma cabana; Fritchii v5.7, com "Preparing
+shaders 37%" ainda rodando):** parado **60 FPS** (quadro de 16,31 ms, no limite de 60: a folga não aparece); andando **46 a 54
+FPS na maior parte do tempo, nunca abaixo de 42** (usuário: a imagem pegou o ponto mais baixo, 24,66 ms). Lá o quadro também cresce ao andar (2 a 8 ms sobre o limite de 60; a folga parado não aparece): o trabalho a mais é, ao menos em parte,
+**do jogo**, não um defeito nosso de oclusão (a hipótese de "resposta de oclusão que impede o corte" perde força; a
+triagem `EDEN_QUERY_SEGMENT_VALUES=1` deixa de ser prioritária). A diferença está no custo: o nosso quadro vai de 20,9
+para 45,4 ms (+24,5 ms) e o deles fica em 18,5 a 21,7 ms, com pior caso de 24,7 ms. O alvo andando é o deles: ~20 ms, pior caso ~25 ms.
+
+**Referência externa (usuário, 2026-11-10, uma imagem):** o Fritchii v5.7 na praça do FE marca **15 FPS** (quadro de
+68,5 ms) na mesma máquina; o nosso `dev` faz ~19,4 e a âncora ~20,2. Uma leitura do contador da janela, sem os nossos
+contadores e sem garantia de mesmo ponto da praça: serve de ordem de grandeza. Diz que as otimizações deles (seção 6)
+foram medidas no Ocarina e não se transferem sozinhas para o FE, e que o nosso caminho do FE já está à frente.
+
+Leitura: o saldo está em 4,0% dos 10%. Sem o ganho do alcance provado estaria em 7,5%. O lote passou porque cada peça foi
+olhada sozinha; é o efeito de que o usuário fala.
+
+#### Parado na saída da cabana: o quadro fechado por thread (planejador, 2026-11-12; build `23e3908`; uma partida e uma captura)
+
+Partida `084755`, perfil `base`, `Bc3`, memória `Aggressive`, `GPU Clocks` em `Normal`, `force_max_clock` ligado, em
+`docs/logs/2026-11-12-saida-cabana-23e3908/`, com o perfil de CPU da mesma partida (10,5 s, 67.184 amostras, PDB casado).
+Roteiro (usuário): carga do save e **parado na frente da saída da cabana** até o fim. As partidas "parado" anteriores
+(42 a 48 FPS) eram viradas para trás da cabana: outra vista, ~600 draws por quadro. Esta vista dá ~1.980 draws por
+quadro sem andar: é o primeiro ponto pesado **reproduzível** do Ocarina, e serve de ponto de medida daqui em diante.
+
+**Trechos (tempo do log; medido):** até 47 s, menu e carga (19 draws por quadro; não é cena). De 55 a 76 s, aquecimento:
+os envios e as imagens reenviadas caem a zero e o FPS sobe de 16 a 27. **De 79,4 a 87,4 s, patamar: 28,3 FPS**, mediana
+35,2 ms, p95 38,8, p99 41,6, `1% low` 22,6 (2 quadros), 52 quadros por minuto acima de 40 ms e nenhum acima de 50. De
+~88 a 100 s, 22,7 FPS com o mesmo trabalho por quadro (1.945 draws; o tempo da trás por draw sobe 34% sem nenhum contador
+mudar); depois, 26,2 FPS até o fim. **Quando foi a captura (revisto duas vezes):** o usuário
+gravou ~10 s de perfil e não tem certeza de quando. Pelo CSV em meios segundos, a queda tem bordas nítidas: de 27 a 28
+FPS para 22 a 23 **aos 86,5 s** e de volta **aos 101,2 s** do log (14,7 s), com o mesmo trabalho por quadro e tudo mais
+lento por unidade. Bordas assim pedem um evento que liga e desliga, não temperatura nem cena: **a captura (10,5 s
+gravados, mais o início e o fim do coletor) é a explicação mais provável (hipótese)**. Se for, gravar o perfil custa
+~20% do FPS e os tempos absolutos do perfil são de uma CPU mais lenta; os percentuais valem. Depois da queda o nível
+fica em 26,2, não volta aos 28,3 (sem explicação). Roteiro, pelo usuário e pelos contadores: carga até ~53 s; andando
+até a saída, com envios de imagem até ~75 s; parado daí em diante. **O patamar parado sem captura é de 75 a 86,5 s, ~28
+FPS**; o "~23" que o usuário viu na tela bate com o trecho da queda. O quadro é lento por inteiro e
+sem travada: para a média de 30 faltam ~2 ms; para o `1% low` de 25, ~1,6 ms no p99.
+
+**Orçamento do patamar, por quadro de 35,4 ms (relatórios de 79,7 e 83,8 s; medido, uma partida):**
+
+| Thread | Parcela | ms por quadro |
+| --- | --- | --- |
+| frente (`GPU`) | esperando a trás em drenos: `semaphore acquire` 11,5 (108 drenos de 106 µs), `macro memory` 9,2 (900 drenos de 10 µs), `native acquire` 0,3 | 21,0 |
+| frente | esperando a GPU do host em `ReleaseFences(true)`, antes de suspender o canal num semáforo não satisfeito (6,9 vezes por quadro, 0,80 ms cada) | **5,6** |
+| frente | trabalho próprio: listas, macros, envio ao anel | 8,8 |
+| frente | esperando o jogo mandar | **0,0** |
+| trás | ocupada: `prepare draw` 11,2 (1.980 draws de 5,65 µs); `other busy` 10,6 (127,6 mil escritas de macro); inline upload 2,9; compute 2,0 (137 dispatches); clear 0,4; composite 0,15 | 27,3 |
+| trás | ociosa | 8,1 |
+
+1. **O limite é a cadeia de comandos, não a CPU do jogo (medido).** A frente nunca espera o jogo (0 vezes por segundo nos
+   11 relatórios de 71,7 s em diante; o contador está vivo: no menu ele dá 110% de um segundo e no aquecimento ainda
+   marca 2 a 30 ms/s). Responde a dúvida do perfil `181030`
+   ("a thread principal pode virar o limite"): hoje não é. Os núcleos do jogo aparecem cheios no perfil (`CPUCore_0`
+   94% de um núcleo, `CPUCore_4` e `_5` ~80%, os seis somam 3,9 núcleos, 3,0 em código do jogo), mas isso não segura
+   a frente. No `CPUCore_0`, 10,5% é `GetCNTPCT` e 10,4% é leitura pelo caminho lento (`Read32` →
+   `HandleRasterizerDownload`): cara de espera ativa sobre uma palavra que a GPU escreve (**hipótese**; o perfil não tem
+   símbolo do jogo). Se for, parte desses núcleos gira à toa e disputa núcleo físico com as threads da GPU (8 núcleos
+   físicos; na captura, ~9,5 lógicos ocupados: o processo 6,4, `System` 1,1 e o resto outros programas e o gravador):
+   não medido.
+2. **A conta fecha: quadro = frente própria + trás ocupada + espera de fence − sobreposição** = 8,8 + 27,3 + 5,6 − 6,3 =
+   35,4 ms. A trás ociosa (8,1) é exatamente a espera de fence (5,6) mais o trecho em que a frente trabalha sozinha
+   (2,5). É a medida que faltava da serialização (`ocarina-walk-design.md` 6): **dos 21 ms de "frente esperando a trás",
+   só ~2,5 ms são perda de paralelismo; o resto é o tempo de trabalho da trás.** Tirar todos os drenos renderia no
+   máximo esses 2,5 ms. Os 9 mil a 25 mil drenos de `macro memory` por segundo assustam pelo número e custam pouco.
+3. **A espera de fence é a maior parcela removível: 5,6 ms por quadro, 16% do quadro (medido).** Em
+   `Puller::ProcessSemaphoreTriggerMethod` (`engines/puller.cpp`), o acquire nativo que continua não satisfeito depois do
+   dreno chama `rasterizer->ReleaseFences(true)`, que cria um fence e bloqueia a frente até a GPU do host passar por
+   tudo o que foi submetido (`FenceManager::WaitPendingFences`), e só então suspende o canal. Com a trás já drenada, as
+   duas threads ficam paradas. No patamar: 185 a 197 vezes por segundo, 147 a 160 ms/s, e **nenhuma vez o semáforo
+   ficou pronto depois disso** ("ready after releasing fences 0/s" nos 22 relatórios da partida). Nas 21 partidas do
+   Ocarina guardadas em `docs/logs/`, a soma desse campo é 5 em 406 relatórios com mais de 20 suspensões por segundo;
+   no FE não há suspensão (0/s). **O que a espera entrega além do semáforo não foi medido:** ela também faz chegar à memória do jogo os
+   downloads pendentes (75 MiB/s em `PopAsyncBuffers`), que as leituras de macro e o próprio jogo podem estar usando.
+   Por isso não é "desperdício" demonstrado: é o candidato a medir primeiro.
+   **Referência (lida no código, tag `fritchii-v5.8.4`, `4f5c531`, `engines/puller.cpp`; grau: leitura, nada medido
+   aqui, padrões das chaves não conferidos):** lá esse mesmo trecho ganhou três mecanismos. `ReleaseFences` pula a
+   espera quando o gerenciador de fences está "quieto" (sem download, query, operação nem fence pendente; EXP3 no
+   código; pela descrição é o `0d8c7444` do item 5 da seção 6: "~2.350 drenos/s, ~280 ms/s da frente"); `ReleaseFencesForReadable` espera só até os escritores
+   da palavra (EXP12); e o `AcquireLearning` suspende direto o endereço cujos últimos 32 acquires suspenderam ("always
+   safe, the drain told it nothing").
+4. **Metade dos acquires já estava satisfeita antes do dreno (medido):** 1.580 de 3.090 por segundo (51%; "before the
+   drain: ready"). A referência responde esses sem drenar (`GequalMetWithoutDrain`: "the word only grows"; comentário de
+   lá: "Ocarina drained ~2,200 acquires a second that were met at once"). O ganho aqui cabe dentro dos 2,5 ms do item
+   2: vem depois do item 3.
+5. **A premissa do P-4 caiu (verificado no código e medido).** (a) A frente **já descarta** a escrita sem efeito que
+   repete o valor: `Maxwell3D::FrontWrite` (`engines/maxwell_3d.cpp`) retorna antes do anel quando o método não está na
+   `execution_mask`, o registrador e a sombra já têm o valor e não há laço de instância pendente; o código vem do commit
+   do split (`141c986b`). O D3 conta o que a trás **aplica**, depois desse filtro. (b) Os dez métodos que mais repetem
+   são todos **gatilhos**, pelo mapa de `engines/maxwell_3d.h`: `0x585` `draw.end`, `0x586` `draw.begin`, `0x35e`
+   `vertex_buffer.count`, `0x5f7` e `0x5f8` `index_buffer.first` e `.count`, `0x8e4` e `0x8e5` dados de constant
+   buffer, `0x6c3` `report_semaphore.query`, `0x54c` `clear_report_value`, `0x904` `bind_groups`. Somam 91% das
+   repetições (1,33 de 1,46 milhão por segundo na `084755`). Sobra no máximo ~4% das escritas de macro para descartar.
+   **"Não mandar a escrita que repete o valor" não paga.** O `other busy` é volume: 60 a 80 ns por entrada do anel vezes
+   128 mil escritas de macro por quadro. ~~O laço `BackLoopImpl` e o `Execute` próprios são 21,6% da thread de trás no
+   perfil.~~ **Retirado em 8.3:** quase todo o tempo próprio de `BackLoopImpl` é o spin da trás ociosa (`slept 0%` no log);
+   o volume continua, a prova pelo perfil não.
+6. **O que há nesse volume: sete pares `draw.begin`/`draw.end` para cada draw que chega ao rasterizador (medido).** No
+   patamar são 392 mil `draw.end` por segundo contra 56 mil draws: **336 mil pares por segundo, 11,9 mil por quadro, não
+   viram draw**. Não é laço de instância: 99,1% dos `draw.begin` repetem o valor do anterior (supondo um begin por end; o
+   D3 só conta as repetições), e o laço alterna `First` e `Subsequent`. Em modo geral cada `draw.end` chama `DrawManager::ProcessDraw` (`engines/draw_manager.cpp`),
+   que para título nativo retorna cedo com `count` zero (ou `instance_count` zero, condição falsa ou execução falhada).
+   ~~Hipótese preferida: são os objetos cortados pelo compute de culling.~~ **Retirado na segunda leitura (abaixo,
+   item R2):** o argumento contra o laço de instância estava errado; as duas hipóteses ficam abertas. Cada par vazio custa pelo menos
+   três entradas no anel (begin, count, end): 1,0 de 3,0 milhões de escritas de macro aplicadas por segundo, um terço do
+   `other busy`, mais o trabalho da macro na frente. O destino do par (instância acumulada ou retorno cedo) não tem contador (o que existe,
+   `skipped_draws`, é de `EDEN_TEXTURE_TABLE_STATS` e só conta condição falsa). A referência manda "pares em blocos"
+   (`split_batch`, `ocarina-walk-design.md` 5): é o desenho que sobra para o P-4.
+7. **Parado, o que P-2 e P-3 atacam não aparece (medido no perfil, percentual da thread de trás, 85% de um núcleo):**
+   laço do anel 21,6 (quase todo spin da trás ociosa, 8.3); draws 37,0 (dentro de `ConfigureImpl` 26,3: buffers 14,4, texturas e handles 7,0; `FlushCaching`
+   4,0; achar o pipeline 2,6); outros métodos do 3D 14,2 (report de oclusão 3,2; `ProcessDirtyRegisters` 2,8;
+   renderização condicional 2,0; clear 1,6); compute 16,3 (inline upload 8,3; dispatch nativo 7,8). **Zero criação de
+   imagem, zero envio, zero pipeline novo** (andando eram 18,6% e 4,1%). Este é o piso da vista: com P-2 e o S13d
+   prontos, andar por aqui não passa dos ~28 FPS de parado. A meta de 30 nesta vista depende dos itens 3, 6 e do custo
+   por draw (P-5).
+8. **Fora da cadeia, no perfil:** a thread `Vulkan::TurboMode::Run` (`force_max_clock`) usa 22% de um núcleo, quase tudo
+   no driver, e submete um compute em laço por um **segundo dispositivo** na mesma placa enquanto o jogo submete. Numa
+   placa de mesa isso não deveria ajudar, e pode alongar cada espera de fence do item 3 (**hipótese**, sem medida; nas
+   capturas do Fritchii a opção estava desligada, `ocarina-walk-design.md` 7). Três threads `bsdsocket` somam 29% de
+   um núcleo em laço de serviço (observação, sem item). A frente gasta 32% de um núcleo girando em `GpuSplit::Drain`.
+
+**Proposta de ordem para esta vista (planejador; nada disto tem desenho):**
+
+| # | O quê | Tamanho possível | Classe e próximo passo |
+| --- | --- | --- | --- |
+| C-R | sem código: a referência na mesma vista com `EDEN_NX2_GPU_PROFILE=1` (terceira leitura) | decide se a meta de 2× é custo ou trabalho | rodada do usuário, uma partida; vem antes de tudo |
+| C-00 | sem código: a mesma vista com o perfil `play` (sem `EDEN_BACK_THREAD_STATS`), alternando com `base` (segunda leitura, R1) | diz o FPS real da vista e o custo do diagnóstico | rodada do usuário, duas partidas por braço; vem antes de tudo |
+| C-0 | sem código: a mesma vista com `Force maximum clocks` desligado, alternando com ligado | desconhecido; mede o item 8 e o tempo por espera de fence (0,80 ms) | rodada do usuário, duas partidas por braço |
+| C-1 | não bloquear a frente em `ReleaseFences(true)` quando a espera não pode mudar a resposta | até 5,6 ms por quadro (35,4 → ~29,8 ms, ~33,5 FPS; **teto, hipótese**) | contrato (semântica do acquire e ordem dos fences); antes do desenho, um contador: bytes de download que cada espera forçada entrega e se alguém os lê antes do próximo fence natural; ler o EXP3 e o EXP12 da referência (`engines/puller.cpp`, `fence_manager.h`) |
+| C-2 | P-4 refeito: o par `draw.begin`/`draw.end` que não vira draw sozinho, barato (instâncias acumuladas na frente ou par vazio resolvido na frente, conforme D4) | de ~1/3 a ~2/5 do `other busy` (3,5 a 4,4 ms) mais parte da frente; **hipótese** | diagnóstico localizado primeiro (D4, especificado em R2); o desenho é contrato (comandos exatos, `AGENTS.md` 4) |
+| C-3 | acquire satisfeito sem dreno; acquire que só outro canal pode satisfazer suspenso sem dreno (R3) | dentro dos 2,5 ms de sobreposição perdida, mais o que C-1 não pegar | contrato; junto com C-1 no mesmo desenho (R3) |
+| C-4 | P-5: custo por draw (5,65 µs; buffers são 39% do draw no perfil) | 11,2 ms por quadro é a maior parcela da trás | perfil sem a captura junto; candidatos em `ocarina-walk-design.md` 6 |
+
+**Segunda leitura, por outros ângulos (planejador, 2026-11-12, pedido do usuário; mesma partida e captura; nada
+rodado de novo no Windows).** Refeita contra o código, contra as outras partidas de `docs/logs/` e contra as próprias
+medidas, à procura do que a primeira leitura deixou passar. Duas correções (R1, R2), o resto reforça ou refina.
+
+- **R1. O próprio diagnóstico pesa na thread que limita, e o 28,3 FPS é com ele ligado (hipótese, estimada; não
+  medida).** Com `EDEN_BACK_THREAD_STATS=1`, `GpuSplit::BackLoopImpl` lê `__rdtsc` a cada entrada do anel (4,5 milhões
+  por segundo nesta vista) e o D3 faz um ou dois `fetch_add` atômicos em contadores compartilhados a cada escrita de
+  registrador aplicada (`BackStats::NoteRegisterWrite`, 3,4 milhões por segundo), fora os ~26 spans por draw. Pelo
+  custo típico dessas instruções, ~8% a 10% do segundo da thread de trás, **~3 ms por quadro**, e a trás é o caminho
+  crítico. Indício: o `other busy` por escrita de macro foi de ~75 ns (`e96dfaa`, antes do D3) para ~82 ns
+  (`2258780`) e ~90 ns (`23e3908`), mas as cenas diferem. No FE a regra de 0 dizia "até ~0,5 FPS"; o Ocarina passa
+  cinco vezes mais entradas pelo anel por quadro. **Consequência:** "faltam ~2 ms para 30" (primeira leitura) não
+  está demonstrado nem desmentido: a vista pode já estar perto de 30 sem as estatísticas. Pede C-00. O orçamento por
+  parcela (a tabela acima) continua valendo em proporção, mas inclui esse custo, quase todo dentro do `other busy`.
+- **R2. Os pares `draw.begin`/`draw.end` podem ser instâncias, não objetos cortados (correção).** A primeira leitura
+  descartou o laço de instância porque "o laço alterna `First` e `Subsequent`". Errado: num laço de N instâncias o
+  primeiro `draw.begin` é `First` e os N−1 seguintes são `Subsequent` com o mesmo valor, que repetem entre si; com
+  grupos de ~400 instâncias a repetição passa de 99%. Os dados não decidem, mas há dois indícios a favor das
+  instâncias: (a) no perfil, draws saem pelo caminho diferido (`ProcessDirtyRegisters` → `DrawDeferred` → `DrawEnd`):
+  0,57% da thread de trás contra 37,16% pelo `draw.end` direto, ~1,5% dos draws, ~30 grupos por quadro (com custo
+  por draw igual, ~400 pares por grupo); (b) os pares a mais escrevem `vertex_buffer.count` (290 mil repetições por
+  segundo), e os draws comuns são indexados (`index_buffer.count`, 65 mil, perto dos 56 mil draws). Grama e
+  partículas numa vista para fora da cabana desenhadas por laço de instância bateriam com isso. **Se forem
+  instâncias, os pares são trabalho necessário** e o caminho é acumular o laço na frente e mandar um draw de N
+  instâncias à trás; se forem cortados, é resolver o par vazio na frente. O custo estimado é o mesmo (3 ou 4 entradas
+  do anel por par). **D4 precisa contar:** `draw.end` por modo (geral desenhado, geral com retorno cedo por motivo,
+  instância acumulada); instâncias por draw diferido; pares por draw.
+- **R3. Os canais que suspendem esperam outro canal, que a frente ainda não leu (verificado no log).** Os acquires
+  registrados no log: às 73,9 s o canal 1 pede `11463` com a palavra em `11444` (19 atrás) e retoma 1,3 ms depois; às
+  96,8 s, 19 atrás e 1,8 ms. A palavra anda 19 de uma vez: são liberações de outro canal, que a frente só interpreta
+  depois de suspender este. Para esses acquires nem o dreno nem a espera de fence podem mudar a resposta, o que
+  explica o "ready after releasing fences 0/s". **Suspender sem drenar e sem esperar é seguro por construção** (o
+  canal volta a ser consultado, com dreno, em `CanResumeNativeAcquire`; a referência diz o mesmo do seu
+  `AcquireLearning`: "always safe, the drain told it nothing"); o custo de errar é só latência. C-1 e C-3 viram um
+  desenho só: decidir na frente, antes do dreno, se alguma liberação já enviada ao anel pode satisfazer o acquire.
+- **R4. A espera forçada não é só GPU, e ela também submete (verificado no código).** `WaitPendingFences(true)`
+  (`fence_manager.h`) cria um fence, faz o worker do Vulkan gravar e submeter o que está pendente e bloqueia até a
+  thread de fences processar esse fence. Os 0,80 ms somam a gravação no worker (média de 105 µs do registro à
+  submissão), a GPU terminando a fila e a thread de fences acordando. O "Wait(tick) on other threads" (216 por
+  segundo, 0,83 ms cada) tem o perfil dessa thread esperando (atribuição não conferida). **Ao tirar a espera, a
+  submissão tem de ficar**: sem ela, trabalho pendente que um guest espera ficaria parado até o próximo flush.
+- **R5. A GPU do host não aparece como limite (hipótese forte).** Sete vezes por quadro a espera forçada esvazia a
+  fila e a GPU termina tudo em ~0,8 ms, contando o worker. Uma GPU saturada daria esperas longas. Ela fica ociosa
+  nessas sete janelas; o uso não foi anotado.
+- **R6. A serialização de 2,5 ms está confirmada por outra medida.** Os 66,6 mil episódios de trás ociosa por segundo
+  (3,3 µs em média) somam os 22% de ociosidade. O "drain end to next publish" de 6,9 µs é quase todo a espera de fence
+  (190 esperas de 0,8 ms divididas por 25,9 mil drenos dão 5,9 µs); sobra ~1 µs por dreno. A latência de acordar (8,5
+  e 9,2 µs) só vale para quem dormiu: 3% dos drenos da frente e 0,3% dos episódios da trás. Nenhum custo escondido na
+  passagem.
+- **R7. "Trabalho próprio da frente, 8,8 ms" é teto.** É o tempo que a frente não passa em dreno nem em espera de
+  fence; inclui esperas de lock. O log tem 74 a 77 ms/s de espera em locks "other" (2,6 a 2,7 ms por quadro) sem
+  atribuição por thread; se forem da frente, o trabalho dela é ~6 ms. No perfil (103 a 114 s, ~26 FPS) a frente aparece só 58% em CPU contra
+  ~84% esperados pelo log (100% menos a espera de fence, que dorme): ~26% do tempo dela fora de CPU sem explicação
+  (sono em dreno longo ou espera de lock). Não muda a conta do quadro, que se fecha pela ociosidade
+  da trás.
+- **R8. O retrato vale para as outras partidas recentes, andando também (medido).** Nos relatórios acima de 30 mil
+  draws/s de `200155` (`e96dfaa`), `220051` (`2258780`), `063707` (`d89f3c5`) e `083604` (`23e3908`): trás ocupada 54%
+  a 83%, espera de fence 102 a 356 ms/s, dreno de semáforo 186 a 299 ms/s. A espera de fence (C-1) pesa andando tanto
+  quanto parado.
+- **R9. O S13d acrescenta trabalho nesta vista.** Hoje 1.687 draws por segundo são recusados por falta de pipeline
+  (~60 por quadro); com as sombras traduzidas eles passam a custar ~0,3 ms por quadro na trás, mais o que os
+  programas de sombra pedirem. A vista não fica mais rápida com o S13d.
+- **Mantido depois da segunda leitura:** o limite é a cadeia de comandos (a frente não espera o jogo; R5 tira a GPU);
+  a espera de fence é a maior parcela removível; os drenos custam ~2,5 ms de sobreposição; a premissa antiga do P-4 caiu
+  (a frente já descarta a repetição sem efeito, verificado).
+- **Fora do escopo, deixado como pergunta:** a macro lê a memória do jogo 22 mil vezes por segundo depois de um dreno
+  (`FrontRunMacro`, "indirect draw arguments a culling dispatch wrote"); o dreno garante que a trás gravou o dispatch,
+  não que a GPU o executou. Com 12 µs por dreno não há espera de GPU nessas leituras. Se a macro lê argumentos que a
+  GPU escreve, ou ela lê dado velho ou o caminho de `ReadBlock` resolve a coerência de outra forma; não conferido.
+
+**Terceira leitura: a meta é o dobro, e o dobro não cabe neste trabalho por quadro (planejador, 2026-11-12; usuário:
+"mesmo com estatísticas o fps é pra tar o dobro"; grau de cada passo indicado).**
+- **A conta (medido aqui):** ~56 FPS são 17,7 ms por quadro. Sem nenhuma espera (C-1 e C-3 perfeitos) o quadro vira o
+  trabalho da trás, 27,3 ms: **36,6 FPS de teto** com este trabalho. Para o dobro, a trás precisa fazer ~10 ms a menos
+  por quadro (−35%), com a frente abaixo disso. As esperas e o diagnóstico (R1, ~3 ms estimados) não chegam lá sozinhos.
+- **Custo por item, contra a referência (lido nas notas dela, `NX2_NOTES.md` linhas 135, 141, 145, e
+  `NX2_GPU_THREAD_SPLIT.md`, tag `fritchii-v5.8.4`; números de 2026-10-29/30 no Mario Kart World, antes das otimizações
+  posteriores):** preparo de draw de 5,8 a 6,4 µs; com o split, 59 a 63 mil draws por segundo com a trás 92% ocupada.
+  Aqui: 5,65 µs e 56 mil por segundo com a trás 78% ocupada. **Por draw, os dois são do mesmo tamanho.**
+- **Dedução (hipótese, só aritmética):** 1.980 draws por quadro a 56 FPS pedem ~111 mil draws por segundo, quase o
+  dobro do maior número que as notas da referência mostram. Se ela roda esta vista a ~2× na mesma máquina, o mais
+  provável é que **o jogo mande menos trabalho por quadro lá**: menos draws, menos pares de instância ou menos
+  dispatches. O jogo decide quanto desenhar pelo que lê da emulação, e já há casos medidos aqui: o relógio de GPU muda
+  a resolução dinâmica do Ocarina e tirou 30% dos draws do FE (`gpu-contract-inventory.md` 7.10.33). Candidatos nesta
+  vista: o resultado das queries de oclusão (46 mil reports por segundo, um por draw; se respondermos "visível" onde a
+  referência responde zero, o jogo desenha tudo), o tempo de GPU que o jogo lê (LOD, distância de desenho) e o
+  resultado do culling por compute. A conclusão "a oclusão perde força" (seção 2, referência externa de 2026-11-11)
+  vinha de comparar o crescimento ao andar, não o trabalho absoluto: **volta a ser candidata**.
+- **O que decide (pedido ao usuário):** a referência na mesma vista, com o perfil dela ligado (`EDEN_NX2_GPU_PROFILE=1`
+  na cópia do usuário de `nx2_switches.txt`, `%APPDATA%\fritchii\`; lido no código: a cada 10 s ela loga a parcela
+  de cada zona da thread, os métodos por segundo com quantos repetem o valor, e os dispatches). `draw.end` (`0x585`)
+  por segundo dividido pelo FPS dá os pares por quadro; as zonas dão os draws. Mesmo trabalho por quadro: a diferença é
+  custo e as linhas C-1 a C-4 continuam. Trabalho menor: o próximo passo é achar qual resposta da emulação muda o que o
+  jogo desenha, antes de qualquer otimização.
+
+**O que derrubaria estas leituras:** C-00 mostrando a vista sem as estatísticas muito acima de 28 FPS (muda as
+contas absolutas, não a ordem); D4 contando os pares; uma segunda partida na mesma vista com outro patamar ou outra repartição (é uma
+partida e uma captura); `ready after releasing fences` diferente de zero em outro jogo nativo (Bananza, Pokopia: sem log
+com essa linha em `docs/logs/`); o contador D4 mostrando que os pares sem draw não são `count` zero; C-0 sem mudança
+(tira a hipótese do item 8, não as outras).
+
+#### Noite de 2026-11-12: a referência na mesma cabana (C-R) e o perfil sem estatísticas (planejador, 2026-11-12; build `23e3908`)
+
+Partidas em `docs/logs/2026-11-12-noite-23e3908/`. **Build:** todas são de `23e3908`, o executável compilado de manhã.
+O `dev` não compilava no MSVC desde `88a65d5` (B4, passo 2; `C4062` nos `switch` sobre o estágio, corrigido em
+`0edacc7`), então o build da tarde falhou e o executável antigo continuou instalado. Por isso **nada de B2b, B3, B5, D4 e
+D5 rodou**. Os perfis `nophi`, `nobarrier` e `noshader` deram `unknown policy` no log (erro, não silêncio) e rodaram o
+padrão: as cinco partidas do Ocarina têm a mesma configuração, e só uma é guardada.
+
+- **Ocarina `171710`, `base`, parado na saída da cabana** (janela de 49 a 69 s, medido, uma partida): **31,5 FPS,
+  quadro de 31,8 ms**, 1.624 draws por quadro. A trás fica ocupada 24,3 ms por quadro (76%), a frente espera a trás
+  18,8 ms por quadro, e o `other busy` é 29%. Cauda de 45 a 75,5 s: 70 quadros por minuto acima de 40 ms, 4 acima de
+  50 ms, nenhum acima de 100 ms; `1% low` de 21,3 FPS (9 quadros). Não é saldo contra `084755` (28,3 FPS, ~1.980 draws
+  por quadro): a câmera não estava no mesmo lugar.
+- **A referência, Fritchii v5.8.4 (`oot-gather-fix-4f5c53149b`), na cabana, mesma máquina** (anexos da pasta; medido,
+  uma partida por braço; o lugar da câmera é o do usuário, não o mesmo quadro). Com `EDEN_NX2_GPU_PROFILE=1`: 41,4 e 42,4
+  FPS nas duas janelas de 10 s depois do aquecimento (`ReportWorstFrame`: 414 e 424 quadros, 2 e 0 acima de 33 ms) e
+  ~74 mil draws/s na trás, **~1.750 draws por quadro**. Sem o perfil, com `EDEN_NX2_NO_MESH=1`: 44,6 a 44,9 FPS. Nas
+  duas partidas, o log mostra o patch embutido "Dynamic FPS by Dark (built-in)" aplicado: é o add-on que o usuário tinha
+  desligado nas comparações anteriores. Ele muda o passo da lógica do jogo, não os draws (hipótese).
+- **C-R respondido (A1): a diferença é custo, não trabalho.** A referência faz o mesmo trabalho por quadro, ou um pouco
+  mais (~1.750 contra 1.624 draws), a 42 a 45 FPS. A trás dela gasta ~905 a 928 ms de CPU por segundo, 154 ms deles em
+  espera do split, para ~74 mil draws/s. São ~10,4 µs por draw sem a espera, contra os nossos 15,0 µs (`busy` ÷ draws/s).
+  A comparação é hipótese: os dois contam a trás com instrumentos diferentes. **Consequência:** C-1 a C-4 (M.2, grupo C)
+  são o caminho para os 40 FPS. Na cabana, 40 FPS pedem ~6,8 ms a menos por quadro (de 31,8 para 25 ms).
+- **M0 do B4 sem resposta.** O log do Fritchii não tem linha que confirme a `EDEN_NX2_NO_MESH`, e não vieram capturas.
+  Os ~3 FPS a mais da segunda partida misturam o custo do perfil com o do mesh.
+- **Perfil de CPU sem estatísticas (A2), partida `171936`, perfil `play`, parado na saída da cabana** (13,9 s, 91.691
+  amostras, PDB casado; medido, uma captura). A repartição da trás é **a mesma** do perfil `084755`, que tinha as
+  estatísticas ligadas: cada função difere em até ~1 ponto. Em `171936`, contra `084755`:
+  - laço da trás: 15,6% de tempo próprio, contra 17,2%;
+  - `Execute`: 5,4% de tempo próprio, contra 4,4%;
+  - draw: 36,6% inclusivo, contra 37,2%;
+  - `ConfigureImpl` com storage: 17,8%, contra 17,2%;
+  - `ConfigureImpl` de vértice e fragmento: 8,0%, contra 9,1%;
+  - `KeplerCompute::CallMethod`: 16,9%, contra 16,3%; dentro dele, `DispatchNativeCompute` dá 7,2% e
+    `AccelerateInlineToMemory` 7,9%;
+  - `ProcessMethodCall`: 8,7%; dentro dele, `CounterReport` dá 3,2%;
+  - `ProcessDirtyRegisters`: 2,7%.
+  As estatísticas não deformam onde a trás gasta, então a seção 9.1 e o ranking de M.2.1 continuam valendo.
+  `AccelerateInlineToMemory` (8% da trás) é quem chama o `IsRegionGpuModified` do CQ4. Falta medir quanto dele é o
+  próprio envio.
+- **O que derrubaria:** uma partida da referência no mesmo quadro com outra contagem de draws; os ~10 µs por draw da
+  referência sendo artefato da instrumentação dela (só um perfil de CPU dela diria; `diagsession_json.py --process`).
+
+#### Porta da cabana em `0edacc7`: o B2b e o B3 ligados, e D4 e D5 (planejador, 2026-11-12, noite)
+
+Partidas em `docs/logs/2026-11-12-porta-0edacc7/` (medido, uma partida por braço). **Parado na porta da cabana:**
+- `180606`, `base`: **27,75 FPS, quadro de 36,0 ms**, 1.724 draws por quadro, trás a 16,62 µs por draw;
+- `180931`, `noshader`: 30,85 FPS, 32,4 ms, 1.747 draws, 14,33 µs.
+- Girando no próprio eixo (`180438`, `base`): 27,4 FPS, p95 de 57 ms.
+
+A referência faz **45 FPS na mesma porta** (captura do usuário, `anexo-porta-fritchii-v5.8.4.jpg`; o número é o do
+contador dela, não do nosso método). **Para 40 FPS faltam ~11 ms por quadro.** Deles:
+- ~3,6 ms são as duas mitigações de shader. A decisão sobre elas está em `native-shader-gaps.md` S15.47 e depende do
+  B4;
+- o resto é da cadeia frente/trás. D4 e D5 (`ocarina-walk-design.md` 37) mudam o grupo C de M.2: C-2 passa a mirar os
+  ~11 mil pares por quadro que só acumulam instância, e C-1 fica limitado às esperas quietas (~28%).
+O B4 vai desenhar mais (a porta, objetos), e isso custa: o saldo se mede na rodada do B4.
+
+### Partidas de comparação pedidas ao usuário (2026-11-10)
+
+Para separar "o emulador é o limite" de "esta cena é pesada": o usuário vai rodar o **FE num lugar tranquilo** e o
+**Pokopia** (leve, limitado a 60 FPS), perfil `base`, ~30 s parado em cada. O que se tira delas:
+
+- **FE tranquilo contra a praça:** se o tempo da trás por draw e a espera de lock por aquisição forem os mesmos, o custo
+  da praça é quantidade de trabalho (draws por quadro), não um caminho ruim específico dela.
+- **Pokopia:** com o FPS limitado, o que vale são as razões (trás por draw, ocupação, espera pelo jogo) e quanto sobra de
+  folga em cada thread. É também a primeira âncora do Pokopia.
+- Em cada uma, anotar o **uso da GPU** no gerenciador de tarefas (o log não mede a GPU).

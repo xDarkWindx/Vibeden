@@ -163,11 +163,6 @@ Duração zero (todos os intervalos iguais a 0): **`FPS n/d` e `1% low n/d`** (`
 - **Como se mede o custo do próprio FrameStats:** a **mesma configuração com `EDEN_BACK_THREAD_STATS=1`**, em dois builds: o pai (antes do FrameStats) e o commit com FrameStats, pelo
   método fixo (AGENTS 7: draws/s alinhado pelo início da cena, um PowerShell novo por rodada, ruído ~1%). Uma rodada por braço é triagem.
 
-### 8.8 Verificação cruzada na primeira rodada
-
-Lado a lado no mesmo log: a cadência do `[FrameStats]`, a contagem de "Native image queued for display" e (se `record_frame_times` ligado) o CSV do `PerfStats`. As
-diferenças entre os três são resultado, não requisito (8.1).
-
 ### 8.9 Testes (`src/tests/video_core/frame_stats.cpp`), cada um com a conta
 
 Relógio injetado (`Clock` é um funtor que devolve valores programados), `Fs` falso em memória. Postos pelas fórmulas inteiras de 8.5.
@@ -235,21 +230,4 @@ Relógio injetado (`Clock` é um funtor que devolve valores programados), `Fs` f
 | retorno do `fclose` ignorado / `csv=OK` antes do `fclose` | T26b, T26c | com a falha de `fclose`, sai `csv=OK` em vez de `csv=ERRO`; a ordem dos eventos mostra o resumo antes do `fclose` |
 | rodapé apagado ou o arquivo removido quando o `fclose` falha | T26b | o arquivo falso perde o `# fim` ou some |
 | as duas saídas antecipadas num contador só | T27 | 8 em vez de 3 e 5 |
-
-### 8.11 Compilação, e o que só o build do usuário confirma
-
-**Compila e roda na nuvem:** `frame_stats.h` e `tests/video_core/frame_stats.cpp`, pelo harness novo (`-O2`, ASan+UBSan, TSan). **Não compila na nuvem:** `renderer_vulkan.cpp`
-(as três chamadas), `gpu.h`/`gpu.cpp` (acessor, membro, duas chamadas), `frame_stats_session.cpp` (só sintaxe) e o MSVC. **Só o build do usuário confirma:** `Start`/`NotifyShutdown` uma vez por jogo nos dois
-modos de fechar; `GetGameName` no fim; `_wfopen(…, L"wbx")` na CRT do build do usuário (inclusive que a falha de existência seja `EEXIST`); o custo real do relógio, do mutex e do FrameStats em si
-(8.7); o que a diferença entre as três cadências (8.8) significa.
-
-**Defeito possível já existente, a registrar no handoff do planejador (não resolvido aqui):** ação de `RegisterGuestAction` com `this` de um `GPU::Impl` destruído, no `Host1x` entre
-`core.cpp:458` e `:459` (8.4). Hipótese a conferir: quem é dono da `CDmaPusher` e quando a thread dela é juntada.
-
-### 8.12 Decisões a aprovar
-
-(a) o nome e a definição de 8.1; (b) dois contadores de saída antecipada, por `Hub`, sob `m` (8.2); (c) `Hub<Clock, Mutex>` **membro de `GPU::Impl`**, ciclo `Ocioso → Ativo → Fechado`, `Recorder` com acessor
-`GPU::FrameStats()`, chamadas tardias contadas no `Hub` e registradas pelo destrutor do `Recorder` (8.4); (d) postos em inteiro e `n/d` para duração 0 no FPS e no 1% low (8.5); (e) cauda sem amostra separada
-(8.5); (f) CSV exclusivo (`_wfopen(…, L"wbx")` / `fopen(…, "wbx")`), sufixo só em `existe`, `csv=OK` só depois do `fclose` (8.3, 8.6); (g) primeiro bloco pré-alocado no `Begin`, os seguintes na coleta, com
-a interferência declarada (8.7); (h) o defeito possível de 8.4 fica registrado, não resolvido.
 
