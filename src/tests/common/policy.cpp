@@ -69,7 +69,7 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-third to the fifty-fourth, at their defaults
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-fourth to the fifty-fifth, at their defaults
 // (today's routes) end every line.
 const std::string routes_default = [] {
     std::string text;
@@ -80,9 +80,12 @@ const std::string routes_default = [] {
     }
     return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
 }();
-// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before them.
+// The forty-third (P-4, docs/ocarina-walk-design.md 5, macro_write_batch) at its default (off) comes before them.
+const std::string macro_write_batch_default =
+    ", macro_write_batch=off (origin: default; compat; boundary: process)" + routes_default;
+// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
 const std::string front_release_notes_default =
-    ", front_release_notes=inline (origin: default; compat; boundary: process)" + routes_default;
+    ", front_release_notes=inline (origin: default; compat; boundary: process)" + macro_write_batch_default;
 // The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (drain) comes before it.
 const std::string acquire_equal_default =
     ", acquire_equal=drain (origin: default; compat; boundary: process)" + front_release_notes_default;
@@ -1417,7 +1420,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 54);
+    CHECK(P::kEntries.size() == 55);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2806,7 +2809,7 @@ TEST_CASE("policy front_release_notes: inline by default, all selectable, said i
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
         ", front_release_notes=all (origin: EDEN_POLICY; experimental: experiment SL-4: the front also notes 3D reports, "
         "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)" +
-        routes_default));
+        macro_write_batch_default));
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
     for (const char* raw : {"front_release_notes=All", "front_release_notes=", "front_release_notes=1",
                             "front_release_notes=all,front_release_notes=inline"}) {
@@ -2819,4 +2822,41 @@ TEST_CASE("policy front_release_notes: inline by default, all selectable, said i
     CHECK(P::kEntries[41].name == "front_release_notes");
     CHECK(P::kEntries[41].default_mode == 0);
     CHECK(P::kEntries[41].alias.empty());
+}
+
+TEST_CASE("policy macro_write_batch: off by default, on and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().macro_write_batch == P::MacroWriteBatch::Off);
+    CHECK(Resolve().resolution.selected[42].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_write_batch=on"}}).macro_write_batch == P::MacroWriteBatch::On);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_write_batch=verify"}}).macro_write_batch == P::MacroWriteBatch::Verify);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_write_batch=off"}}).macro_write_batch == P::MacroWriteBatch::Off);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "macro_write_batch=on"}}), {}, settings)[0].text.ends_with(
+        ", macro_write_batch=on (origin: EDEN_POLICY; experimental: experiment P-4: runs of quiet macro writes go as one "
+        "ring entry the back applies in one loop; off by default; boundary: process)" +
+        routes_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "macro_write_batch=verify"}}), {}, settings)[0].text.ends_with(
+        ", macro_write_batch=verify (origin: EDEN_POLICY; experimental: experiment P-4: as on, and each pair is applied as "
+        "its own entry would be and checked; differences are counted; boundary: process)" +
+        routes_default));
+    // The other policies do not move it, and it moves no other.
+    CHECK(Resolve({{"EDEN_POLICY", "ring_shortcuts=off"}}).macro_write_batch == P::MacroWriteBatch::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_write_batch=on"}}).ring_shortcuts_on);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "macro_write_batch=on"}}).front_release_notes_all);
+    for (const char* raw : {"macro_write_batch=On", "macro_write_batch=", "macro_write_batch=1",
+                            "macro_write_batch=on,macro_write_batch=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.macro_write_batch == P::MacroWriteBatch::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[42].name == "macro_write_batch");
+    CHECK(P::kEntries[42].modes.size() == 3);
+    CHECK(P::kEntries[42].modes[0].name == "off");
+    CHECK(P::kEntries[42].modes[1].name == "on");
+    CHECK(P::kEntries[42].modes[2].name == "verify");
+    CHECK(P::kEntries[42].default_mode == 0);
+    CHECK(P::kEntries[42].alias.empty());
+    CHECK(P::kEntries[42].parse_alias == nullptr);
 }

@@ -3207,6 +3207,11 @@ public:
     /// method < Regs::NUM_REGS, applied as Maxwell3D::ConsumeSinkImpl applies the same entry (shadow RAM, then the
     /// register and the dirty flags). Not virtual; the caller has consumed the method sink already.
     void ApplyQuietMacroWrite(u32 method, u32 value);
+    /// P-4 (macro_write_batch; video_core/macro_write_batch.h): a block of `count` macro writes the front marked quiet,
+    /// (method, argument) pairs, applied in order as ApplyQuietMacroWrite applies each. A pair whose method executes
+    /// something now or lies outside the registers goes through CallMethod, as its own entry would. Returns how many did.
+    /// Not virtual; the caller has consumed the method sink already.
+    u32 ApplyQuietMacroWriteBlock(Core::System& system, const u64* pairs, u32 count);
 
     /// GPU thread split with macros on its front half (gpu_split.h, EDEN_GPU_SPLIT=2), called by
     /// the front instead of CallMethod/CallMultiMethod: runs native macros against copies of the

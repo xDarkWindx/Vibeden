@@ -36,6 +36,7 @@
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
 #include "video_core/macro_on_back.h"
+#include "video_core/macro_write_batch.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
 #endif
@@ -82,6 +83,8 @@ struct Maxwell3D::FrontState {
     VideoCommon::DrawPathStats::MacroRuns runs;
     /// docs/draw-path-plan.md 23 (RR1 item 1): policy ring_shortcuts, read once per front state.
     bool ring_shortcuts{Core::Policy::Session().ring_shortcuts_on};
+    /// P-4 (docs/ocarina-walk-design.md 5): policy macro_write_batch on or verify, read once per front state.
+    bool macro_write_batch{Core::Policy::Session().macro_write_batch != Core::Policy::MacroWriteBatch::Off};
     /// Policy macro_on_back (video_core/macro_on_back.h), read once per front state, and its front side: which copies
     /// above are the back's since which ring position, the plan of each macro start, the escapes handled.
     VideoCommon::MacroOnBack::Mode on_back{OnBackMode()};
@@ -463,6 +466,27 @@ void Maxwell3D::ApplyQuietMacroWrite(u32 method, u32 value) {
     // CallMethod for a method that executes nothing is these two calls and then ProcessMethodCall, whose switch and the draw
     // manager's find no label for it (src/tests/video_core/front_method_class.cpp pins that every label is executable).
     ProcessDirtyRegisters(method, ProcessShadowRam(method, value));
+}
+
+u32 Maxwell3D::ApplyQuietMacroWriteBlock(Core::System& system, const u64* pairs, u32 count) {
+    u32 full = 0;
+    for (u32 i = 0; i < count; ++i) {
+        const u32 method = VideoCommon::MacroWriteBatch::PairMethod(pairs[i]);
+        const u32 argument = VideoCommon::MacroWriteBatch::PairArgument(pairs[i]);
+        // The back's own check of the front's claim, as for a single Direct | Quiet entry (gpu_split.cpp Execute).
+        if (VideoCommon::RingShortcuts::RouteQuietMacroWrite(true, execution_mask[method], method, Regs::NUM_REGS))
+            [[likely]] {
+            // ApplyQuietMacroWrite's body, pair by pair and in order. The epoch steps for every pair, not once per block:
+            // ProcessDirtyRegisters may issue a deferred draw (condition (b)), whose view sync must see the pairs after it
+            // as new writes.
+            ++view_epoch; // PD2-SYNC-DIRTY: the render thread's view may differ from the engine from here on
+            ProcessDirtyRegisters(method, ProcessShadowRam(method, argument));
+        } else {
+            CallMethod(system, method, argument, true);
+            ++full;
+        }
+    }
+    return full;
 }
 
 void Maxwell3D::NoteDirectWrite(u32 method) {
@@ -1322,8 +1346,24 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     }
     if (from_macro) {
         fs.macro_wrote = true;
-        split.MacroWrite(this, method, argument,
-                         VideoCommon::RingShortcuts::MarkQuietMacroWrite(fs.ring_shortcuts, sent == Outcome::ExecutableSent));
+        const bool quiet =
+            VideoCommon::RingShortcuts::MarkQuietMacroWrite(fs.ring_shortcuts, sent == Outcome::ExecutableSent);
+        if (fs.macro_write_batch) [[unlikely]] {
+            // P-4 (macro_write_batch on or verify): a quiet write joins the open run; any other stays its own entry.
+            if (quiet) {
+                const auto start = split.MacroWriteQuiet(this, method, argument);
+                if (VideoCommon::BackStats::Enabled()) [[unlikely]] {
+                    VideoCommon::MacroWriteBatch::NoteStart(VideoCommon::BackStats::shared.macro_write_batch, start);
+                }
+            } else {
+                split.MacroWrite(this, method, argument, false);
+                if (VideoCommon::BackStats::Enabled()) [[unlikely]] {
+                    VideoCommon::MacroWriteBatch::NoteLeftOut(VideoCommon::BackStats::shared.macro_write_batch);
+                }
+            }
+        } else {
+            split.MacroWrite(this, method, argument, quiet);
+        }
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }
