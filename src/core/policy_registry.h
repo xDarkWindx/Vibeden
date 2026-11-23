@@ -537,18 +537,6 @@ inline constexpr std::array<Machine::Mode, 2> kFrontReleaseNotesModes{{
      "experiment SL-4: the front also notes 3D reports, copy semaphores and the releases of QMDs launched by PCAS "
      "signals; off by default"},
 }};
-// macro_write_batch (P-4, docs/ocarina-walk-design.md 5; video_core/macro_write_batch.h): the 3D macro writes the split's
-// front marks quiet (ring_shortcuts, RR1 item 1). "off" (the default) sends each as its own ring entry, as before. "on"
-// (experiment) joins a run of them into one entry of (method, argument) pairs that the back applies in one loop; a write
-// alone stays its own entry. "verify" sends the same blocks and applies each pair as its own entry would be, checking the
-// block's conditions and the state each pair leaves (counted). Read when the split starts and once per front state. No alias.
-inline constexpr std::array<Machine::Mode, 3> kMacroWriteBatchModes{{
-    {"off", "compat", ""},
-    {"on", "experimental",
-     "experiment P-4: runs of quiet macro writes go as one ring entry the back applies in one loop; off by default"},
-    {"verify", "experimental",
-     "experiment P-4: as on, and each pair is applied as its own entry would be and checked; differences are counted"},
-}};
 // docs/draw-path-plan.md 32.160 (BAL-0, video_core/render_route.h): one policy per movable row of the route table,
 // "route_<row>", whose modes are the routes the row lists, today's first (the default). A listed route the table does not
 // implement is refused in Resolve: an error line, and the row keeps today's route. Read by the rasterizer at its start,
@@ -587,7 +575,7 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 55> kEntries{{
+inline constexpr std::array<Machine::Entry, 54> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -644,7 +632,6 @@ inline constexpr std::array<Machine::Entry, 55> kEntries{{
     {"release_landing", kReleaseLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_write_batch", kMacroWriteBatchModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     // The route table's movable rows, in the order of VideoCommon::RenderRoute::kMovable (checked by the tests).
     {"route_drain_native_acquire", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"route_drain_semaphore_acquire", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
@@ -661,7 +648,7 @@ inline constexpr std::array<Machine::Entry, 55> kEntries{{
 }};
 
 /// The index in kEntries of the first route_* policy (VideoCommon::RenderRoute::kMovable[0]).
-inline constexpr size_t kFirstRoutePolicy = 43;
+inline constexpr size_t kFirstRoutePolicy = 42;
 static_assert(kFirstRoutePolicy + VideoCommon::RenderRoute::kMovable.size() == kEntries.size());
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -682,9 +669,6 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
-
-/// Projection of macro_write_batch, in the order of its modes (video_core/macro_write_batch.h Mode takes the same values).
-enum class MacroWriteBatch : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of buffer_commands, in the order of its modes (video_core/buffer_commands.h Mode takes the same values).
 enum class BufferCommands : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
@@ -789,8 +773,6 @@ struct Snapshot {
     bool front_release_notes_all;
     /// gpu_written_lists (docs/critical-path-study.md 8.6, SL-5): true for "indirect" only.
     bool gpu_written_lists_indirect;
-    /// macro_write_batch (P-4, docs/ocarina-walk-design.md 5): the mode index, 0 off, 1 on, 2 verify.
-    MacroWriteBatch macro_write_batch;
     /// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0): what runs, a refused route already at today's.
     VideoCommon::RenderRoute::Selection routes;
 };
@@ -917,7 +899,6 @@ Snapshot Resolve(Reader&& reader) {
     const bool release_landing_fenced = resolution.selected[39].mode == 1;
     const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
-    const auto macro_write_batch = static_cast<MacroWriteBatch>(resolution.selected[42].mode);
     const VideoCommon::RenderRoute::Selection routes = ResolveRoutes(resolution);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
@@ -927,7 +908,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, macro_write_batch, routes};
+            front_release_notes_all, gpu_written_lists_indirect, routes};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

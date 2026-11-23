@@ -344,7 +344,6 @@ const std::array<ExpectedLine, 64> LINES{{
     // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
-    // "Macro write batch (P-4)" (perf, basic): printed only with macro_write_batch on or verify, off by default.
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
     {"Upload reordering.", Level::Full, Group::Upload},
     {"Dirty 2 KiB crossings:", Level::Full, Group::Held},

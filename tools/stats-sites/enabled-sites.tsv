@@ -15,7 +15,6 @@ src/video_core/dma_pusher.cpp	1	policy-line	const u64 read_start = BackStats::En
 src/video_core/dma_pusher.cpp	3	policy-line	if (BackStats::Enabled()) {	GPU-written lists: unavailable, auto decider, verify
 src/video_core/dma_pusher.cpp	3	policy-line	if (VideoCommon::BackStats::Enabled()) {	GPU-written lists: cut points, reach entries, snapshot misses
 src/video_core/engines/draw_manager.cpp	1	alarm	if (!force_draw && VideoCommon::BackStats::Enabled()) {	Draw ends: execution failed
-src/video_core/engines/maxwell_3d.cpp	2	policy-line	if (VideoCommon::BackStats::Enabled()) [[unlikely]] {	macro write batch (off by default)
 src/video_core/engines/puller.cpp	1	alarm	const bool probe = VideoCommon::BackStats::Enabled() && dma_pusher.channel_state.native_abi;	D5 forced fence waits (the medium sources are asked apart)
 src/video_core/engines/puller.cpp	2	policy-line	if (BackStats::Enabled()) {	acquire answer: disagreements, polls
 src/video_core/engines/puller.cpp	1	policy-line	if (answer_mode != AA::Mode::Drain && BackStats::Enabled()) {	acquire answer: fresh acquires
@@ -27,7 +26,6 @@ src/video_core/gpu_split.cpp	2	basic-wait	const u64 wait_start = BackStats::Enab
 src/video_core/gpu_split.cpp	1	policy-line	if (!BackStats::Enabled()) {	Routes: the wait for R at a drain
 src/video_core/gpu_split.cpp	1	policy-line	if (BackStats::Enabled()) {	Routes: drains for E only
 src/video_core/gpu_split.cpp	4	basic-wait	if (VideoCommon::BackStats::Enabled()) {	Split handoffs: front sleeps and wakes, publishes
-src/video_core/gpu_split.cpp	1	policy-line	if (full != 0 && BackStats::Enabled()) [[unlikely]] {	macro write batch
 src/video_core/gpu_split.cpp	1	basic-wait	u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread busy and idle, Split handoffs (once per round of entries)
 src/video_core/gpu_thread.cpp	1	basic-wait	const BackStats::ScopedSharedTime wait_time{BackStats::shared.front_guest_wait};	Split handoffs: front waiting for guest submissions
 src/video_core/gpu_thread.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime sleep_time{	Split handoffs: sleeping on suspended channels

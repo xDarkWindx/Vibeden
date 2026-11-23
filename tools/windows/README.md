@@ -91,7 +91,7 @@ least cost: counters, and stamps only around waits, per frame, per submission an
 `medio`; everything at `full`, which also changes some behaviour, said in the report) or the check of the binding memos
 (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29 and 3.38); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
-open performance rounds: the pieces `pin`, `combo`, `sl`, `ind`, `bal`, `p4` (and `p4v`, its check), and whole rounds such as `sl-todas`, `combo-sl`
+open performance rounds: the pieces `pin`, `combo`, `sl`, `ind`, `bal`, and whole rounds such as `sl-todas`, `combo-sl`
 and `combo-bal`, without statistics (`medio combo-bal` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 
