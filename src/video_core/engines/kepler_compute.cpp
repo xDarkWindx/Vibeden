@@ -520,7 +520,7 @@ bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& 
     // SL-5: a grid of carried words (one slot's three placeholders in order) is dispatched from the slot on the host
     // GPU; placeholders mixed otherwise are read back here (the back waits for the host GPU; counted).
     const NativeQmdScheduler::Descriptor* source = &descriptor;
-    NativeQmdScheduler::Descriptor resolved;
+    NativeQmdScheduler::Descriptor resolved{};
     if (ListIndirectOn() && LI::AnyPlaceholder(descriptor[12], descriptor[13], descriptor[14]) &&
         rasterizer->ListSlots() != nullptr) [[unlikely]] {
         LI::SlotTable* const table = rasterizer->ListSlots();

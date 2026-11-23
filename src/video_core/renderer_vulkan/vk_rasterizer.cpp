@@ -3490,7 +3490,8 @@ void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot)
     {
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        const bool unordered = VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen();
+        const bool unordered = VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen() ||
+                               !gpu_memory->GpuToCpuAddress(gpu_addr); // Unmapped: the null buffer is no source
         if (!unordered) {
             const auto [buffer, offset] = buffer_cache.ObtainBuffer(
                 gpu_addr, bytes, VideoCommon::ObtainBufferSynchronize::FullSynchronize,
@@ -3525,7 +3526,8 @@ bool RasterizerVulkan::LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
     std::scoped_lock lock{buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-    if (VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen()) {
+    if (VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen() ||
+        !gpu_memory->GpuToCpuAddress(gpu_addr)) { // Unmapped: never the null buffer
         return false;
     }
     const auto [buffer, offset] =
