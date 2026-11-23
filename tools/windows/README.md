@@ -85,8 +85,11 @@ it, or rename it to `LocalProfiles`. `play` (no variables) comes first in the li
 `status` says when the tree's script differs.
 
 The variables and their values are in `docs/env-switches.md`. The file keeps two groups. Everyday: `play`; `base`, which
-turns the statistics on at the basic level (the performance lines of the report); and `medio`, `full` and `verify`, which
-add a level or the check of the binding memos (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29); and
+turns the statistics on at the basic level (the performance lines of the report and the `Threads:` line, measured at the
+least cost: counters, and stamps only around waits, per frame, per submission and the two of each prepared draw); and
+`medio`, `full` and `verify`, which add a level (and what it measures: the draw spans and the cache lock timers from
+`medio`; everything at `full`, which also changes some behaviour, said in the report) or the check of the binding memos
+(`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29 and 3.38); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
 open performance rounds: the pieces `pin`, `combo`, `sl`, `ind`, `bal`, `p4` (and `p4v`, its check), and whole rounds such as `sl-todas`, `combo-sl`
 and `combo-bal`, without statistics (`medio combo-bal` adds them). An arm whose A/B is done leaves the file, and so does

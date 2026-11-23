@@ -39,19 +39,27 @@ SELECTION_LINE = re.compile(r'Statistics on: EDEN_BACK_THREAD_STATS=(.*); level 
 FULL_LEVEL = 'full'
 # Without a header, the block of a report is the 32 lines from "Back thread:" on (a build before the levels).
 OLD_BLOCK_LINES = 32
-# Counters summed over the window, as (label, pattern with one group of microseconds per second).
+# Counters summed over the window, as (label, pattern with one group of microseconds per second, the level of the line
+# that prints it). The level is said when the figure is absent from a report below it (docs/back-thread-split-plan.md
+# 3.38: the spans and the cache locks moved to the medium level, with the split front's drain waits on the same line).
+LEVELS = {'basic': 1, 'medium': 2, 'full': 3}
 PER_SECOND_US = [
-    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s'),
-    ('front waiting for guest submissions', r'front waiting for guest submissions \d+ times/s, (\d+) us/s'),
-    ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', r'OnCPUWrite \d+/s waiting (\d+) us/s'),
-    ('other threads in Wait(tick)', r'Wait\(tick\) on other threads [\d.]+/s (\d+) us/s'),
-    ('PrepareCounter (occlusion segments)', r'PrepareCounter (\d+) us/s'),
+    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s', 'medium'),
+    ('front waiting for guest submissions', r'front waiting for guest submissions \d+ times/s, (\d+) us/s', 'basic'),
+    ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', r'OnCPUWrite \d+/s waiting (\d+) us/s',
+     'medium'),
+    ('other threads in Wait(tick)', r'Wait\(tick\) on other threads [\d.]+/s (\d+) us/s', 'basic'),
+    ('PrepareCounter (occlusion segments)', r'PrepareCounter (\d+) us/s', 'medium'),
 ]
 PERCENT = [
-    ('query prepare span', r'query prepare ([\d.]+)%'),
-    ('lock wait span', r'lock wait ([\d.]+)%'),
-    ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%'),
+    ('query prepare span', r'query prepare ([\d.]+)%', 'medium'),
+    ('lock wait span', r'lock wait ([\d.]+)%', 'medium'),
+    ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%', 'basic'),
 ]
+# The "Threads:" line (basic level since 3.38, from the thread budget): the busiest thread of each group, its work and,
+# for the GPU threads, its spin, in % of the report's window.
+THREADS = re.compile(r'Threads: (.*?); busiest thread of each group')
+THREAD_ITEM = re.compile(r'(\w+) ([\d.]+)%(?: \(\+([\d.]+)% spin\))?')
 
 
 # The "Video memory" line (basic level, back_thread_stats.cpp): the device's usage and budget (or "not available"), the
@@ -90,6 +98,35 @@ def video_memory_lines(blocks):
     return out
 
 
+def threads_lines(blocks, fps):
+    """The "Threads:" line of each report of the window (docs/back-thread-split-plan.md 3.38): the mean over the reports of
+    each group's busiest thread, work and spin in % of a report's window, and in ms of work per frame when the CSV gives
+    the frame rate. A log without the line says so; a report whose reader had no data yet is left out."""
+    rows = {}
+    seen = 0
+    for block in blocks:
+        for line in block:
+            if (m := THREADS.search(line)):
+                seen += 1
+                for name, work, spin in THREAD_ITEM.findall(m[1]):
+                    entry = rows.setdefault(name, ([], []))
+                    entry[0].append(float(work))
+                    if spin:
+                        entry[1].append(float(spin))
+                break
+    if not seen:
+        return ['   threads: not in this log (a build before the Threads line, or no report with data yet)']
+    cells = []
+    for name, (works, spins) in rows.items():
+        cell = f'{name} {statistics.mean(works):.1f}%'
+        if spins:
+            cell += f' (+{statistics.mean(spins):.1f}% spin)'
+        if fps:
+            cell += f' = {statistics.mean(works) * 10.0 / fps:.1f} ms of work per frame'
+        cells.append(cell)
+    return [f'   threads, busiest of each group, % of the window over {seen} reports: ' + ', '.join(cells)]
+
+
 def read_lines(path):
     opener = gzip.open if path.endswith('.gz') else open
     with opener(path, 'rt', encoding='utf-8', errors='replace') as handle:
@@ -119,12 +156,16 @@ def level_text(levels):
     return '/'.join(sorted(set(levels)))
 
 
-def absence_text(levels, groups):
+def absence_text(levels, groups, needed=None):
     """What an absent figure says: nothing at level full (or before the levels), else the level and the groups read from
-    the log, without naming a cause: "not in this log (level basic, groups none)"."""
+    the log, without naming a cause: "not in this log (level basic, groups none)". `needed`: the level of the line that
+    prints the figure, when the caller knows it; a report below it adds "; ask for level <needed>" (3.38)."""
     if not below_full(levels):
         return ''
-    return f' (level {level_text(levels)}, groups {"/".join(sorted({g for g in groups if g is not None})) or "?"})'
+    ask = ''
+    if needed is not None and any(level is not None and LEVELS.get(level, 3) < LEVELS[needed] for level in levels):
+        ask = f'; ask for level {needed}'
+    return f' (level {level_text(levels)}, groups {"/".join(sorted({g for g in groups if g is not None})) or "?"}{ask})'
 
 
 def below_full(levels):
@@ -589,22 +630,24 @@ def analyse(path, args):
     out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
     headers = report_headers(lines)
     blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
-    # A figure whose line the level left out is said, not dropped (absent is not zero).
-    outside = f'not in this log{absence_text(levels, groups)}' if below_full(levels) else None
-    for label, pattern in PER_SECOND_US:
+    # A figure whose line the level left out is said, not dropped (absent is not zero), with the level that prints it.
+    def outside(needed):
+        return f'not in this log{absence_text(levels, groups, needed)}' if below_full(levels) else None
+    for label, pattern, needed in PER_SECOND_US:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             mean = statistics.mean(values)
             per_frame = f', {mean / 1000.0 / fps:.1f} ms per frame' if fps else ''
             out.append(f'   {label}: {mean / 1e4:.1f}% of a second{per_frame}')
-        elif outside:
-            out.append(f'   {label}: {outside}')
-    for label, pattern in PERCENT:
+        elif outside(needed):
+            out.append(f'   {label}: {outside(needed)}')
+    for label, pattern, needed in PERCENT:
         values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
         if values:
             out.append(f'   {label}: {statistics.mean(values):.1f}%')
-        elif outside:
-            out.append(f'   {label}: {outside}')
+        elif outside(needed):
+            out.append(f'   {label}: {outside(needed)}')
+    out += threads_lines(blocks, fps)
     out += video_memory_lines(blocks)
     return '\n'.join(out), ok
 

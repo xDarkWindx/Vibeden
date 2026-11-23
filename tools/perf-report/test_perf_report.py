@@ -407,8 +407,10 @@ class Levels(unittest.TestCase):
         self.assertIn('guest threads waiting for the cache locks (OnCPUWrite, all threads): 0.1% of a second', text)
         self.assertIn('Vulkan worker busy: 20.0%', text)
         self.assertIn('query prepare span: 2.0%', text)
-        # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped.
-        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups none)', text)
+        # The line of PrepareCounter (Sample segments) is not in the basic level: said, not dropped, with the level that
+        # prints it (back-thread-split-plan.md 3.38).
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups none; ask for level medium)',
+                      text)
 
     def test_a_block_does_not_borrow_from_the_next_report(self):
         # The Cache locks line of each report is missing; at level full the figure is simply absent (as before the
@@ -451,7 +453,52 @@ class Levels(unittest.TestCase):
         self.assertNotIn('outside the level', text)
         report = analyse_lines([line for n in range(1, 8) for line in
                                 [header(4.0 * n, n, 'basic', groups='storage')] + basic_report(4.0 * n, n)[1:]])[0]
-        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups storage)', report)
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level basic, groups storage; ask for level '
+                      'medium)', report)
+
+    def test_the_basic_report_of_3_38_says_which_figures_need_the_medium_level(self):
+        # docs/back-thread-split-plan.md 3.38: the spans and the cache locks (with the split front's drain waits) left the
+        # basic level; the figures they gave say so and name the level, the basic ones keep their value.
+        lines = []
+        for n in range(1, 8):
+            lines += [line for line in basic_report(4.0 * n, n)
+                      if 'Back thread draw spans' not in line and 'Cache locks' not in line]
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        for label in ('front waiting on the back (split drains)',
+                      'guest threads waiting for the cache locks (OnCPUWrite, all threads)', 'query prepare span',
+                      'lock wait span'):
+            self.assertIn(f'{label}: not in this log (level basic, groups none; ask for level medium)', text)
+        self.assertIn('front waiting for guest submissions: 0.2% of a second', text)
+        self.assertIn('Vulkan worker busy: 20.0%', text)
+        # A medium report has them: no level asked; the full level says nothing about an absent figure, as before.
+        medium = []
+        for n in range(1, 8):
+            medium += basic_report(4.0 * n, n, level='medium')
+        self.assertIn('query prepare span: 2.0%', analyse_lines(medium)[0])
+        self.assertIn('PrepareCounter (occlusion segments): not in this log (level medium, groups none)',
+                      analyse_lines(medium)[0])
+
+    def test_the_threads_line_gives_each_group_over_the_window(self):
+        # 3.38: the basic "Threads:" line, from the thread budget; a report whose reader had no data yet is left out.
+        def threads(t, front, back):
+            return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Threads: front {front:.1f}% (+10.0% spin), back '
+                    f'{back:.1f}% (+5.0% spin), worker 20.0%, game 80.0%; busiest thread of each group, % of the window, '
+                    'work = CPU - spin')
+        lines = []
+        for n in range(1, 8):
+            block = basic_report(4.0 * n, n)
+            block.insert(2, threads(4.0 * n, 40.0 + n, 60.0) if n != 4 else
+                         f'[{4.0 * n:12.6f}] Render.Vulkan <Info> x: Report: Threads: no data yet (this window sets the '
+                         'baselines)')
+            lines += block
+        text, ok = analyse_lines(lines)
+        self.assertTrue(ok, text)
+        # The window is the reports 2, 3, 5 and 6 with data (4 had none; 1 and 7 are outside the scene window).
+        self.assertRegex(text, r'threads, busiest of each group, % of the window over [0-9] reports: front 4[0-9]\.[0-9]% '
+                               r'\(\+10\.0% spin\), back 60\.0% \(\+5\.0% spin\), worker 20\.0%, game 80\.0%')
+        self.assertIn('threads: not in this log', analyse_lines([line for n in range(1, 8)
+                                                                  for line in basic_report(4.0 * n, n)])[0])
 
     def test_summary_says_the_level(self):
         def summary_of(lines):

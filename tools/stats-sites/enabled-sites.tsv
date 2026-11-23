@@ -1,0 +1,78 @@
+file	count	reason	site	note
+src/video_core/back_thread_stats.h	1	basic-wait	: counters{counters_}, start{Enabled() ? Stamp() : 0} {	WaitTimer: Back thread waits
+src/video_core/back_thread_stats.h	1	basic-line	DrawLockHold() : start{Enabled() ? Stamp() : 0} {	draw lock held % of Back thread (two stamps per draw)
+src/video_core/back_thread_stats.h	1	gate	explicit ScopedSharedTime(std::atomic<u64>& counter_) : ScopedSharedTime{counter_, Enabled()} {}	the one-argument constructor: basic timers
+src/video_core/back_thread_stats.h	1	gate	explicit ScopedTime(u64& counter_) : ScopedTime{counter_, Enabled()} {}	the one-argument constructor: basic timers
+src/video_core/back_thread_stats.h	1	gate	if (Enabled() && (++draw_thread.report_check & 255) == 0) {	MaybeReport
+src/video_core/back_thread_stats.h	1	alarm	if (Enabled()) {	NoteWorkOutcome: Work outcomes alarm
+src/video_core/buffer_cache/buffer_cache.h	5	policy-line	const bool stats = BackStats::Enabled();	uniform stream reuse (2), geometry memo (2), GPU-written list copies (1)
+src/video_core/buffer_cache/buffer_cache.h	1	policy-line	if (BackStats::Enabled() && kept != 0) {	GPU-written list producer copies
+src/video_core/buffer_cache/buffer_cache.h	2	policy-line	if (BackStats::Enabled()) {	GPU-written lists: CPU reuse, copies skipped unordered
+src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (VideoCommon::BackStats::Enabled()) {	D5 delivered buffer bytes
+src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (binding.sync_size != 0 && VideoCommon::BackStats::Enabled()) {	native_ssbo_multi_range, the storage windows guard
+src/video_core/buffer_cache/buffer_cache.h	1	policy-line	if (pages.new_pages != 0 && VideoCommon::BackStats::Enabled()) {	GPU-written lists: known pages
+src/video_core/dma_pusher.cpp	1	policy-line	const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	GPU-written lists: front time on an entry (drain and download)
+src/video_core/dma_pusher.cpp	3	policy-line	if (BackStats::Enabled()) {	GPU-written lists: unavailable, auto decider, verify
+src/video_core/dma_pusher.cpp	3	policy-line	if (VideoCommon::BackStats::Enabled()) {	GPU-written lists: cut points, reach entries, snapshot misses
+src/video_core/engines/draw_manager.cpp	1	alarm	if (!force_draw && VideoCommon::BackStats::Enabled()) {	Draw ends: execution failed
+src/video_core/engines/maxwell_3d.cpp	2	policy-line	if (VideoCommon::BackStats::Enabled()) [[unlikely]] {	macro write batch (off by default)
+src/video_core/engines/puller.cpp	1	alarm	const bool probe = VideoCommon::BackStats::Enabled() && dma_pusher.channel_state.native_abi;	D5 forced fence waits (the medium sources are asked apart)
+src/video_core/engines/puller.cpp	2	policy-line	if (BackStats::Enabled()) {	acquire answer: disagreements, polls
+src/video_core/engines/puller.cpp	1	policy-line	if (answer_mode != AA::Mode::Drain && BackStats::Enabled()) {	acquire answer: fresh acquires
+src/video_core/engines/puller.cpp	1	alarm	observed = ForceFencesForAcquire(dma_pusher, native_acquire->address, BackStats::Enabled(),	D5 forced fence waits on an idle turn
+src/video_core/frame_stats_session.cpp	1	frame-stats	if (!BackStats::Enabled()) {	Recorder destructor
+src/video_core/gpu.cpp	2	frame-stats	if (VideoCommon::BackStats::Enabled()) {	frame stats begin and end
+src/video_core/gpu_split.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime space_time{VideoCommon::BackStats::shared.space_ticks};	Split handoffs / Cache locks: ring space
+src/video_core/gpu_split.cpp	2	basic-wait	const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	drains: Split handoffs (the callers apart, medium)
+src/video_core/gpu_split.cpp	1	policy-line	if (!BackStats::Enabled()) {	Routes: the wait for R at a drain
+src/video_core/gpu_split.cpp	1	policy-line	if (BackStats::Enabled()) {	Routes: drains for E only
+src/video_core/gpu_split.cpp	4	basic-wait	if (VideoCommon::BackStats::Enabled()) {	Split handoffs: front sleeps and wakes, publishes
+src/video_core/gpu_split.cpp	1	policy-line	if (full != 0 && BackStats::Enabled()) [[unlikely]] {	macro write batch
+src/video_core/gpu_split.cpp	1	basic-wait	u64 idle_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread busy and idle, Split handoffs (once per round of entries)
+src/video_core/gpu_thread.cpp	1	basic-wait	const BackStats::ScopedSharedTime wait_time{BackStats::shared.front_guest_wait};	Split handoffs: front waiting for guest submissions
+src/video_core/gpu_thread.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime sleep_time{	Split handoffs: sleeping on suspended channels
+src/video_core/gpu_thread.cpp	1	basic-line	if (BackStats::Enabled()) {	Split handoffs: guest waits
+src/video_core/query_cache/query_cache.h	1	alarm	BackStats::Enabled() ? &BackStats::shared.delivered_query_batches_total : nullptr);	D5 delivered query batches
+src/video_core/renderer_vulkan/renderer_vulkan.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime composite_time{VideoCommon::BackStats::shared.composite};	Back thread: composite (once per frame)
+src/video_core/renderer_vulkan/renderer_vulkan.cpp	3	frame-stats	if (VideoCommon::BackStats::Enabled()) {	presents and skips
+src/video_core/renderer_vulkan/vk_buffer_cache.cpp	1	policy-line	command_stager.Begin(VideoCommon::BackStats::Enabled());	buffer commands (off by default)
+src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	const bool timed = VideoCommon::BackStats::Enabled();	driver compile
+src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
+src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	const bool timed = VideoCommon::BackStats::Enabled();	driver compile
+src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
+src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	policy-line	if (VideoCommon::BackStats::Enabled()) {	draw sides parallel: jobs (the times only from medium)
+src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	policy-line	if (draw_sides_parallel && !parallel && VideoCommon::BackStats::Enabled()) [[unlikely]] {	draw sides parallel: serial draws
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	shader-builds	VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),	loads and builds
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	2	frame-stats	const bool timed = frame_stats != nullptr && VideoCommon::BackStats::Enabled();	D2 build time
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	alarm	if (VideoCommon::BackStats::Enabled()) {	deferred draw reason (Work outcomes), mesh pipelines and refusals (rare)
+src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	1	frame-stats	if (frame_stats == nullptr || !VideoCommon::BackStats::Enabled()) {	D2 refusals
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr, RT::DefaultSpins,	render thread: the clock of E sleeps and the counts (per packet from medium)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};	Back thread: clear (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-wait	const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};	Back thread: compute (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	3	basic-wait	const VideoCommon::BackStats::ScopedSharedTime dma_time{VideoCommon::BackStats::shared.dma};	Back thread: dma (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	basic-wait	const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};	Back thread: inline upload (per command)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const bool counting = VideoCommon::BackStats::Enabled();	render thread: marks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_begin = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 lend_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	routes: carried draws lent (a wait for R)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 start = deferred && BackStats::Enabled() ? BackStats::Stamp() : 0;	routes: later waits for R
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {	render thread checks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	alarm	if (BackStats::Enabled() && !outcome_noted) {	Work outcomes: exceptions
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	8	basic-line+alarm+policy-line+verify	if (BackStats::Enabled()) {	draws of skipped diagnostics; Work outcomes and mesh refusals (alarm); render thread checks; held mirror verify
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	9	basic-line+policy-line	if (VideoCommon::BackStats::Enabled()) {	Vulkan worker: empty flushes skipped; render thread checks (carried packets, WFI, conditional rendering, macro reads)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (posted_draws->wfi_sync_pages.Note(address, width) && VideoCommon::BackStats::Enabled()) {	render thread checks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_conversion && BackStats::Enabled()) {	render thread checks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {	render thread checks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	return VideoCommon::BackStats::Enabled() ? &counter : nullptr;	render thread and routes: E waiting for R
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	} else if (BackStats::Enabled()) {	render thread and routes counts
+src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 busy_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker busy and idle (per chunk)
+src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 recorded = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker: record to submit (per submission)
+src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	if (!VideoCommon::BackStats::Enabled()) {	Back thread waits: the queue at a wait
+src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-line	if (VideoCommon::BackStats::Enabled()) {	Vulkan worker: dispatches and queue
+src/video_core/renderer_vulkan/vk_scheduler.h	1	basic-line	if (command_offset == 0 && VideoCommon::BackStats::Enabled()) {	Vulkan worker: oldest command age (per chunk)
+src/video_core/renderer_vulkan/vk_scheduler.h	1	basic-wait	return VideoCommon::BackStats::Enabled() && VideoCommon::BackStats::is_draw_thread &&	Back thread waits: producer retained
+src/video_core/shader_cache.cpp	2	shader-builds	ShaderBuildStats::Scope measure{BackStats::Enabled(), ShaderBuildStats::Event::NewProgram};	new programs
+src/video_core/texture_cache/texture_cache.h	1	basic-line	const bool stats = BackStats::Enabled();	Video memory: the superseded sweep deletions
+src/video_core/texture_cache/texture_cache.h	1	frame-stats	const bool timed = frame_stats_recorder != nullptr && BackStats::Enabled();	D2 upload time
+src/video_core/texture_cache/texture_cache.h	6	basic-line+alarm	if (BackStats::Enabled()) {	Video memory: deleted by, created, deleted, cache memory per frame; D5 delivered bytes (alarm)

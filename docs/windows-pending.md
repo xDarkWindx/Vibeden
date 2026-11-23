@@ -2,7 +2,7 @@
 
 Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/validation-log.md` de cada rodada diz o que ela validou, e o item sai daqui no mesmo commit. Itens de 2026-11-09 a 2026-11-14 já compilados, validados ou superados pelo marco `main` (`85beb24`) e pelas rodadas de `71204fc` foram removidos em 2026-11-19 (histórico em `history/validation-log.md`).
 
-**Nível das estatísticas (`back-thread-split-plan.md` 3.29):** `EDEN_BACK_THREAD_STATS=1` (`base`) escreve as 6 linhas de desempenho (alarmes saem em qualquer nível); `=2` (`medio`) acrescenta saúde/work/fences/storage/compute/split/mesh; `=1,upload` para `Upload path`/D1; `=1,held` para `Guest CPU writes`; `=1,verify` para conferência dos memos CQ2; `=3` (`full`) para tudo.
+**Nível das estatísticas (`back-thread-split-plan.md` 3.29 e 3.38):** o nível decide o que se **mede**, não só o que se imprime. `EDEN_BACK_THREAD_STATS=1` (`base`) é o mínimo: `Back thread`, `Threads`, esperas, worker, handoffs, memória de vídeo e as linhas de política ativas (alarmes saem em qualquer nível, só com o campo do alarme); `=2` (`medio`) acrescenta os spans do draw, `Cache locks`, callbacks do jogo, saúde/work/fences/storage/compute/split/mesh; `=1,upload` para `Upload path`/D1; `=1,held` para `Guest CPU writes`; `=1,verify` para conferência dos memos CQ2; `=3` (`full`) para tudo, e a linha depois do cabeçalho diz o que ele muda no comportamento.
 
 **"Cache de shaders fora do lugar":** renomeie (não apague) `E:\EmuRoms\Emuladores\Vibeden\user\cache\shader\<ID em minúsculas>\` (Ocarina: `0400486024dec000`) antes da partida quando a mudança alterar tradução.
 
