@@ -846,7 +846,7 @@ Pedido do usuário: desenhar o equilíbrio E ~17 ms e R ~16 ms. Dois mapas de c�
 | Item | O quê | Base | Teto |
 | --- | --- | --- | --- |
 | BAL-M | Uma partida do Combo com as cinco políticas e stats, e um perfil de CPU. Mais um contador: tempo da Frente esperando o R depois de o E já ter drenado, por sítio | não existe medida do Combo com as políticas SL | decide a ordem do resto |
-| BAL-1 | Dreno da Frente sem esperar o R: `Drain`, `WaitUntil` e `WaitListCutSlow` esperam só o E; a entrada do rasterizador que precisar do R o alcança na hora (`CatchUpRender` na Frente já faz isso), e a marca do último report postado cobre a leitura de palavra. Política `front_drain_render=wait\|lazy` | referência, `WAITS_E=1`; a espera incondicional daqui | não medido; 32.136 estimava 2,8 a 3,3 ms |
+| BAL-1 | Dreno da Frente sem esperar o R: `Drain`, `WaitUntil` e `WaitListCutSlow` esperam só o E; a entrada do rasterizador que precisar do R o alcança na hora (`CatchUpRender` na Frente já faz isso), e a marca do último report postado cobre a leitura de palavra. Rota `e` dos sítios de dreno na tabela do BAL-0 | referência, `WAITS_E=1`; a espera incondicional daqui | não medido; 32.136 estimava 2,8 a 3,3 ms |
 | BAL-2 | Draw levado pelo slot (`DrawCarried`, SL-5) postado ao R em vez de emprestado | hoje todo draw levado estaciona o E com `render_thread=on` (32.158) | não medido |
 | BAL-3 | As listas no Combo: conferir no log da BAL-M se `indirect` zerou a espera da cópia | 3,9 ms por quadro no kernel antes do SL-5 | até 3,9 ms |
 
@@ -857,7 +857,26 @@ Pedido do usuário: desenhar o equilíbrio E ~17 ms e R ~16 ms. Dois mapas de c�
 - **Derruba:** imagem diferente de `render_thread=off`; `owner checks` diferente de zero; Combo com tudo ligado acima da
   Base com tudo ligado depois de BAL-1 e BAL-2.
 
-#### 3. O que não sei
+#### 3. Caminho mínimo em série e peças móveis (usuário, 2026-11-23: "um desenho que fique fácil de movimentar as partes")
+
+- **O caminho mínimo é de mão única:** jogo → Frente (decodifica) → E (registradores, memória do jogo, buffers) → R
+  (texturas, descritores, gravação) → worker (submit) → GPU → thread de fences → memória do jogo. Em mão única o quadro
+  tende ao estágio mais longo.
+- **A única volta que o jogo exige** é a última: o valor que só existe depois de a GPU terminar (report marcado como
+  fence, download) pousa na memória e o jogo, ou o canal suspenso nele, segue. Isso custa a latência do tubo algumas
+  vezes por quadro e não se tira.
+- **Toda outra volta é serialização nossa**, e é a lista do que falta tirar: Frente esperando o E (dreno de acquire,
+  lista, leitura de macro), Frente esperando o R (todo dreno, hoje), E esperando o R (`CatchUpRender`, 1,85 ms), E ou
+  Frente esperando a GPU (`Finish`, fence forçado, cópia de lista).
+- **BAL-0, tabela de rotas** (a peça que torna as outras móveis). Um lugar só (`video_core/render_route.h`) declara,
+  por tipo de operação fora de draw e por sítio de dreno da Frente: o que lê e escreve (do E: cache de buffers, memória
+  do jogo, motores; do R: caches de textura e de query, scheduler, fences) e a **rota**: `e` (roda no E depois de
+  alcançar o R, o de hoje), `lend` (o R roda, o E dorme), `post` (o R roda, o E segue); para dreno: `e+r` (hoje) ou `e`.
+  A política `render_route=<operação>:<rota>,...` escolhe; rota não implementada para uma operação é recusada com erro
+  na linha `[Policy]`. Uma linha de stats por operação e por sítio: quantas, e o tempo esperado. Mover uma peça passa a
+  ser trocar uma palavra e medir; BAL-1 e BAL-2 viram entradas da tabela, e a BAL-M sai da mesma linha.
+
+#### 4. O que não sei
 
 Sem a BAL-M não sei onde estão hoje os ~37 ms do Combo com as políticas ligadas. A leitura de que são as listas e a
 espera da Frente pelo R é hipótese, apoiada no kernel de antes das políticas e no que aconteceu na Base (32.157).
