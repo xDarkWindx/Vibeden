@@ -167,22 +167,28 @@ void TextureCache<P>::RunGarbageCollector() {
     };
     // VM-1 (7.10.43), statistics only (medium level of the textures group): why the pass skips an image.
     const bool reach_stats = BackStats::Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium);
-    const auto NoteSkipped = [reach_stats, &budget](size_t reason) {
+    // VM-1-D2 (7.10.46): what the diagnostic knows of the pass in hand, published as one unit when it ends, with the
+    // clock of the whole pass (the LRU walk, the downloads and their waits for the GPU).
+    CollectorBudget::PassRecord record{};
+    const auto NoteSkipped = [reach_stats, &budget, &record](size_t reason) {
         budget.Skipped();
         if (reach_stats) {
-            BackStats::Add(BackStats::shared.collector_skipped[reason], 1);
+            ++record.skipped[reason];
         }
     };
-    const auto NotePass = [&budget, reach_stats] {
+    const auto NotePass = [&budget, &record, reach_stats](u64 start) {
         if (reach_stats) {
-            BackStats::Add(BackStats::shared.collector_passes, 1);
-            BackStats::Add(BackStats::shared.collector_examined, budget.examined);
-            if (budget.CutByCap()) {
-                BackStats::Add(BackStats::shared.collector_cut_by_cap, 1);
-            }
+            record.examined = budget.examined;
+            record.walked = budget.walked;
+            record.cut_examined = budget.cut_examined;
+            record.cut_walked = budget.cut_walked;
+            record.ticks = BackStats::Stamp() - start;
+            BackStats::shared.collector_reach.Publish(
+                record, CollectorBudget::SlowPassTicks(BackStats::TicksPerMicrosecond()));
         }
     };
-    const auto Cleanup = [this, &budget, &high_priority_mode, &aggressive_mode, &NoteSkipped](ImageId image_id) {
+    const auto Cleanup = [this, &budget, &record, reach_stats, &high_priority_mode, &aggressive_mode,
+                          &NoteSkipped](ImageId image_id) {
         if (!budget.Examine()) {
             return true;
         }
@@ -219,6 +225,9 @@ void TextureCache<P>::RunGarbageCollector() {
             if (BackStats::Enabled()) {
                 BackStats::Add(BackStats::shared.collector_downloads, 1);
             }
+            if (reach_stats) {
+                ++record.downloads;
+            }
         }
         if (True(image.flags & ImageFlagBits::Tracked)) {
             UntrackImage(image, image_id);
@@ -238,13 +247,17 @@ void TextureCache<P>::RunGarbageCollector() {
         }
         return false;
     };
+    const auto RunPass = [&] {
+        record = {};
+        const u64 start = reach_stats ? BackStats::Stamp() : 0;
+        lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
+        NotePass(start);
+    };
     Configure(false);
-    lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
-    NotePass();
+    RunPass();
     if (total_used_memory >= critical_memory) {
         Configure(true);
-        lru_cache.ForEachItemBelow(frame_tick - ticks_to_destroy, Cleanup);
-        NotePass();
+        RunPass();
     }
 }
 
