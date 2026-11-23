@@ -157,7 +157,12 @@ private:
     /// SL-3 (acquire_equal=latched): the word of this suspension is in the latch table, at this device address.
     bool latch_registered{};
     u64 latch_device{};
+    /// release_landing=fenced, acquire_equal=latched: the met answer of this suspension, held until the step resumes the
+    /// channel (AcquireAnswer::ResumeMemo).
+    AcquireAnswer::ResumeMemo resume_memo;
     void BeginSuspension(DmaPusher& dma_pusher);
+    /// One look at the pending acquire (CanResumeNativeAcquire without the memo).
+    [[nodiscard]] bool LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle);
     void CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns);
 
     /// Mapping of command subchannels to their bound engine ids

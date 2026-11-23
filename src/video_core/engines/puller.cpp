@@ -265,6 +265,14 @@ bool ReleaseLandingFenced() {
     return fenced;
 }
 
+// Whether a suspension holds its met answer until the step resumes the channel (AcquireAnswer::ResumeMemo): only with the
+// experiments that defer landings (release_landing=fenced) or take the latch (acquire_equal=latched); the default path
+// decides each look afresh, as before.
+bool KeepsMetAnswer() {
+    static const bool keeps = ReleaseLandingFenced() || EqualLatched();
+    return keeps;
+}
+
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
 // host GPU to finish all it was given), then the word again; its time goes to `ticks`. Called by the front after a full
 // drain (the back is idle), before it sends anything else. D5, statistics only (`probe`): the fence manager's state
@@ -381,6 +389,7 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
 void Puller::BeginSuspension(DmaPusher& dma_pusher) {
     suspended_since_ns = NowNanoseconds();
     suspension_alarmed = false;
+    resume_memo.Clear();
     // SL-1 (front_wake=event): the word this channel waits for, so that the write that lands on it wakes the front.
     // SL-3 (acquire_equal=latched): the same registration holds the latch the poll of an equal acquire looks at.
     latch_registered = false;
@@ -433,6 +442,13 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     if (!native_acquire) {
         return false;
     }
+    // The front loop's look and the step's look of one resume (AcquireAnswer::ResumeMemo): with the experiments whose
+    // decision cannot always see a word that meets the acquire, a met answer is held until the step resumes the channel.
+    // Off with both at their defaults: each look decides afresh, as before.
+    return resume_memo.Check(KeepsMetAnswer(), [&] { return LookAtNativeAcquire(dma_pusher, idle); });
+}
+
+bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     CheckSuspensionAlarm(dma_pusher, NowNanoseconds());
     namespace BackStats = VideoCommon::BackStats;
     // SL-3 (acquire_equal=latched, docs/critical-path-study.md 8.6; the model of xLichx 1d471c6 puller.cpp CanResumeAcquire):
@@ -597,6 +613,7 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
                     native_acquire->value, count);
     }
     native_acquire.reset();
+    resume_memo.Clear();
     VideoCommon::FrontWake::SessionWords().Remove(this); // SL-1 (nothing while nothing waits)
     return true;
 }

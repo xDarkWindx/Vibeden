@@ -1225,3 +1225,117 @@ TEST_CASE("AcquireAnswer SL-3: a fresh equal acquire is a candidate only with th
     in.published.found = false;
     CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
 }
+
+// docs/draw-path-plan.md 32.154 (the stuck channel with the word at the target): one resume looks at a suspended acquire
+// twice, the front loop's look (Scheduler::ResumePending) and then the step's (Puller::ResumeNativeAcquire). These model
+// one look as Puller::LookAtNativeAcquire takes it, through the pure decision functions, over several rounds.
+namespace {
+
+// A gequal look with acquire_answer=noted: Decide, OnPoll and the valve; a drain reads `memory_word`.
+struct GequalLook {
+    A::Inputs in;
+    A::Valve valve;
+    std::uint32_t memory_word{};
+    int drains{};
+    bool operator()(bool idle, std::uint64_t now) {
+        const A::Decision decision = A::Decide(in);
+        const A::Poll poll = A::OnPoll(in.op, decision, idle, valve.Open(now));
+        if (poll.step == A::PollStep::Resume) {
+            return true;
+        }
+        if (poll.step == A::PollStep::Wait) {
+            return false;
+        }
+        valve.Drained(now);
+        ++drains;
+        return A::Meets(in.op, memory_word, in.value);
+    }
+};
+
+// An equal look with acquire_equal=latched: the latch, OnEqualPoll and the valve; a drain reads `memory_word`.
+struct EqualLatchLook {
+    VideoCommon::FrontWake::SuspendedWords* words{};
+    const void* owner{};
+    std::uint32_t target{};
+    A::Valve valve;
+    std::uint32_t memory_word{};
+    bool operator()(std::uint64_t now) {
+        std::uint64_t position = 0;
+        const bool lit = words->TakeLit(owner, position);
+        switch (A::OnEqualPoll(lit, valve.Open(now))) {
+        case A::EqualPollStep::Resume:
+            return true;
+        case A::EqualPollStep::Wait:
+            return false;
+        case A::EqualPollStep::Drain:
+            break;
+        }
+        valve.Drained(now);
+        return memory_word == target;
+    }
+};
+
+// Rounds of the front loop every `period` ns: each look that says "ready" is followed at once by the step's look.
+// Whether the step resumed the channel within `rounds`.
+template <class Look>
+bool StepResumes(A::ResumeMemo& memo, bool keep, int rounds, std::uint64_t period, Look&& look) {
+    for (int round = 1; round <= rounds; ++round) {
+        const std::uint64_t now = static_cast<std::uint64_t>(round) * period;
+        if (memo.Check(keep, [&] { return look(now); }) && memo.Check(keep, [&] { return look(now); })) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+TEST_CASE("AcquireAnswer ResumeMemo: a gequal acquire met in memory resumes although the published slot cannot see it",
+          "[acquire-answer][resume-memo]") {
+    // release_landing=fenced: the word landed (memory 0x4d6) but its published slot was invalidated by the two writers,
+    // so Decide finds nothing (NoQueuedRelease) and a busy poll waits for the valve.
+    GequalLook look;
+    look.in = Ready(0x4d6);
+    look.memory_word = 0x4d6;
+    look.valve.Drained(0); // the suspension's own drain
+    REQUIRE(A::Decide(look.in).reason == A::Reason::NoQueuedRelease);
+    GequalLook stuck = look;
+    // The memo: the first valve drain finds the word, and the step resumes within one valve period.
+    A::ResumeMemo memo;
+    CHECK(StepResumes(memo, true, 3, 500'000, [&](std::uint64_t now) { return look(false, now); }));
+    CHECK(look.drains == 1);
+    memo.Clear(); // the resume
+    CHECK_FALSE(memo.Held());
+    // Without it the step's look finds the valve its predecessor just closed and waits, every round (the alarm's state).
+    A::ResumeMemo none;
+    CHECK_FALSE(StepResumes(none, false, 16, 500'000, [&](std::uint64_t now) { return stuck(false, now); }));
+    CHECK(stuck.drains > 4);
+    // An idle look drains at once; the busy step after it resumes on the memo.
+    GequalLook idle = look;
+    idle.valve = {};
+    idle.valve.Drained(1'000'000);
+    A::ResumeMemo idle_memo;
+    CHECK(idle_memo.Check(true, [&] { return idle(true, 1'000'100); }));
+    CHECK(idle_memo.Check(true, [&] { return idle(false, 1'000'200); }));
+}
+
+TEST_CASE("AcquireAnswer ResumeMemo: an equal acquire whose latch the first look took resumes at the step",
+          "[acquire-answer][resume-memo][sl3]") {
+    namespace FW = VideoCommon::FrontWake;
+    int owner = 0;
+    for (const bool keep : {true, false}) {
+        FW::SuspendedWords words;
+        REQUIRE(words.Add(&owner, 0x3000, 1, A::OpAcquireEqual));
+        EqualLatchLook look;
+        look.words = &words;
+        look.owner = &owner;
+        look.target = 1;
+        look.valve.Drained(0);
+        look.memory_word = 1;
+        CHECK(words.OnWrite(0x3000, 1, 10)); // the landing lights the latch
+        // The front loop's look takes the latch; the step's look finds it dark and the valve closed; later rounds drain
+        // on the valve and find the word, and each step after them waits again.
+        A::ResumeMemo memo;
+        CHECK(StepResumes(memo, keep, 16, 600'000, [&](std::uint64_t now) { return look(now); }) == keep);
+    }
+}

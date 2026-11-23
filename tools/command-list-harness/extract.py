@@ -21,7 +21,7 @@ def function(name):
         depth += (s[end]=='{')-(s[end]=='}')
         end+=1
     return s[start:end]
-functions=[function(n) for n in ('void Puller::BeginSuspension(', 'void Puller::CheckSuspensionAlarm(', 'bool Puller::CanResumeNativeAcquire(', 'bool Puller::ResumeNativeAcquire(', 'void Puller::CallPullerMethod(', 'void Puller::CallMultiMethod(', '[[nodiscard]] bool Puller::ExecuteMethodOnEngine(')]
+functions=[function(n) for n in ('void Puller::BeginSuspension(', 'void Puller::CheckSuspensionAlarm(', 'bool Puller::CanResumeNativeAcquire(', 'bool Puller::LookAtNativeAcquire(', 'bool Puller::ResumeNativeAcquire(', 'void Puller::CallPullerMethod(', 'void Puller::CallMultiMethod(', '[[nodiscard]] bool Puller::ExecuteMethodOnEngine(')]
 # The register file of the real Maxwell3D names two enums that live in the heavy gpu.h (RenderTargetFormat, DepthFormat),
 # which the fixture replaces: they are copied from it, unmodified, next to the extracted puller.
 gpu=read('video_core/gpu.h')

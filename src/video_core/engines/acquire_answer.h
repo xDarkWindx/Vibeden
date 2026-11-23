@@ -716,6 +716,38 @@ private:
     bool armed{};
 };
 
+/// The met answer of one suspended acquire, held until the channel resumes. A suspended channel is looked at twice per
+/// resume: the front loop asks whether it can resume (Scheduler::ResumePending), then the channel's own step asks again
+/// (DmaPusher::Step, Puller::ResumeNativeAcquire). The first look may spend what made it met: the drain closes the 1 ms
+/// valve, and the latch is taken (dark again). Looked at afresh, the second finds the valve closed and a decision that
+/// cannot see the word (a published slot invalidated by the two writers, a landing not published, a latch already
+/// taken) and waits; the next round repeats both, and the channel never resumes although the word meets it (the
+/// [AcquireAlarm] with the word at the target, draw-path-plan 32.154). A met acquire stays met: the hardware goes on
+/// once it saw the value, whatever the word holds afterwards. `keep` false: no memo (each look decides afresh).
+class ResumeMemo {
+public:
+    /// The answer of a look: the held one, else `look()`, held when met and `keep`.
+    template <class Look>
+    [[nodiscard]] bool Check(bool keep, Look&& look) {
+        if (met) {
+            return true;
+        }
+        const bool answer = look();
+        met = keep && answer;
+        return answer;
+    }
+    /// A new suspension or the resume.
+    void Clear() {
+        met = false;
+    }
+    [[nodiscard]] bool Held() const {
+        return met;
+    }
+
+private:
+    bool met{};
+};
+
 /// `op`: the acquire's operation. Lote1-B1 (draw-path-plan 32.27, 32.28): a poll of an equal acquire never waits. A counter
 /// that goes from N to N+1 while it waits for N would pass the target unseen (the word is only read after a drain), so
 /// whatever is not met drains; only gequal, which a larger value still meets, waits for the valve.
