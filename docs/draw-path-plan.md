@@ -973,3 +973,22 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   `gpu_written_lists=indirect`. Uma partida com `acquire_answer=verify` e outra com `gpu_list_reads=verify`, com stats,
   para os contadores de erro (têm de dar zero). Derruba cada passo: imagem, canal preso (`[AcquireAlarm]`), ou sem ganho.
 
+### 32.154 Leitura da primeira rodada SL: `fenced` trava e não ganha; `latched` não abre (planejador, 2026-11-23; `db835a32`, `docs/logs/2026-11-23-sl-db835a3/`)
+
+- **Compilou no Windows** (primeira compilação completa de SL-1 a SL-5).
+- **Medido, overlay, uma partida cada, sem stats:** Base `pin` 36,2 ms (controle). Base com `front_wake=event,
+  release_landing=fenced`: 36,9 ms entre as quedas, com quedas a 8 a 11 FPS (máximo 183 ms, `1% low` 3,3 FPS); sem `pin`,
+  uma partida não abriu. Com `acquire_equal=latched` somado: não abriu nenhuma vez.
+- **Verificado nos logs.** (1) `fenced`, sem `pin`: três linhas `[ReleaseLanding]`, "a report ... which a suspended channel
+  waits for, was dropped (a newer report won the address)"; o valor nunca pousa. É o descarte silencioso suspeitado em
+  `critical-path-study.md` 8.5, agora visto. (2) Nos dois travamentos o `[AcquireAlarm]` mostra canal suspenso com a
+  palavra **já no alvo** (canal 1, `>= 0x4d6` com 0x4d6; no `latched`, canais 5 e 1, `== 0x1` com 0x1), com o gerente de
+  fences vazio. É a mesma assinatura do travamento do `posted` (32.146): a rechecagem não retoma um canal já atendido.
+  (3) A partida chamada "full" rodou com `release_landing=at-once`: não mede o `fenced`.
+- **Desvio da referência achado na leitura:** o SL-2 pôs atrás de fence também o release de QMD com soma; no `xLichx` esse
+  pousa na execução (`front_qmd.h:591-592`, `FenceLanding()`), e só o release marcado como fence espera. São 31 acquires
+  por quadro sobre soma.
+- **Decisão:** não é ainda a medida justa do SL-2 (o modo perde releases e desvia da referência). Um delta de
+  correção, e a medida seguinte decide: se, corrigido e com a imagem certa, ganhar menos de 2,5 ms, a alavanca cai
+  (`critical-path-study.md` 8.7). SL-3 a SL-5 esperam.
+
