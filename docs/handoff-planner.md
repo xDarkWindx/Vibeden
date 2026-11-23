@@ -9,12 +9,13 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **No `dev`, desligados, sem medida:** SL-1 `front_wake=event`, SL-2 `release_landing=fenced` (32.149), SL-3
   `acquire_equal=latched` (32.150), SL-4 `front_release_notes=all` (32.152), SL-5 `gpu_written_lists=indirect`, só a
   parte de compute (32.153). Feitos por subagentes na noite de 2026-11-23, juntos e conferidos na nuvem pelo planejador.
-- **Falta a rodada do Windows (32.153):** é a primeira compilação completa; se o build quebrar, corrigir primeiro.
+- **Rodada feita (32.154 a 32.156):** travamentos corrigidos (32.155), imagem certa, e **nenhum ganho de quadro** na Base
+  (34,7 a 36,0 contra 36,2 a 37,7 ms) nem no Combo (37,2 contra 37,4 ms). As previsões de 8.6 caíram (8.8).
+- **O usuário não quer mais rodadas de medida avulsas.** Não pedir partida sem um motivo forte e sem juntar tudo numa.
 - **Caíram (32.145 a 32.148):** `posted`, `direct`, reaproveitar draw, cache de listas; `keep` sem ganho.
 - **Memória de vídeo:** resolvida no `dev` (7.10.47); VM-1-D2 entregue (7.10.48); falta a partida por modo.
 - **Etapa 1 do `32.115`** (divergência `094916`): aberta, com o usuário.
-- Próxima ação: ler a rodada SL, escrever "previsto X, medido Y" em `critical-path-study.md` 8.6, promover ou apagar
-  cada política; depois o tipo draw do SL-5.
+- Próxima ação: esperar a decisão de rumo do usuário para o Ocarina; não abrir item novo de desempenho sem ela.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir

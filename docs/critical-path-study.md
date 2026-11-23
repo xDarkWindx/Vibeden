@@ -685,6 +685,11 @@ não atende acquire nenhum (`ready after releasing fences 0/s`): serve só para 
 
 ### 8.8 Retirado
 
+- **As previsões de 8.6 (medido em 2026-11-23, `draw-path-plan.md` 32.156):** com SL-1 a SL-5 ligados a Base ficou em 34,7
+  a 36,0 ms contra 36,2 a 37,7 ms do controle, e o Combo em 37,2 contra 37,4 ms. Os travamentos foram corrigidos e a
+  imagem está certa, mas o ganho previsto (Base ~28 ms, Combo 24 a 26 ms) não apareceu. O que o estudo mediu como tempo
+  morto não voltou ao quadro quando a espera forçada saiu; o porquê não foi medido.
+
 - Das seções 1 a 7: "na Base cortar trabalho do E quase não reduz o quadro" (reduz; Argon); as previsões de 42 a 48 e
   55 a 60 FPS; o Combo como braço principal antes de a Base esgotar.
 - De `draw-path-plan.md` 32.116: o escalonador de QMD na F como último item condicional (1D). Vem depois do fence e do
