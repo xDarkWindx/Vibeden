@@ -102,6 +102,7 @@ add_executable(tests
     video_core/gpu_thread_placement.cpp
     video_core/draw_shortcuts.cpp
     video_core/ring_shortcuts.cpp
+    video_core/macro_write_batch.cpp
     video_core/quiet_pages.cpp
     video_core/pipeline_key_registers.cpp
     video_core/guest_memory_import.cpp
