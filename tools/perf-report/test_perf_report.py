@@ -328,9 +328,8 @@ def basic_report(t, n, level='basic', filler=0):
               'threads 1.0/s 3000 us/s (in draw lock 0 us/s)',
               f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Vulkan worker: busy 20.0% (idle 80.0%)',
               f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Split handoffs: front waiting for guest submissions 1 times/s, '
-              '2000 us/s, sleeping',
-              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Cache locks: OnCPUWrite 5/s waiting 1000 us/s; x. Split '
-              'front: 10 drains/s waiting 4000 us/s, ring space 0 us/s']
+              '2000 us/s, sleeping; publishes 0/s. Split front: 10 drains/s waiting 4000 us/s, ring space 0 us/s',
+              f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Cache locks: OnCPUWrite 5/s waiting 1000 us/s; x']
     return lines
 
 
@@ -421,7 +420,7 @@ class Levels(unittest.TestCase):
         lines += [header(40.0, 8, 'full')] + [line for line in basic_report(40.0, 8, level='full') if 'Statistics' not in line]
         text, ok = analyse_lines(lines)
         self.assertTrue(ok, text)
-        self.assertNotIn('front waiting on the back (split drains)', text)
+        self.assertNotIn('guest threads waiting for the cache locks', text)
         self.assertNotIn('not in this log (level', text)
 
     def test_a_log_before_the_levels_keeps_the_32_line_window(self):
@@ -465,11 +464,12 @@ class Levels(unittest.TestCase):
                       if 'Back thread draw spans' not in line and 'Cache locks' not in line]
         text, ok = analyse_lines(lines)
         self.assertTrue(ok, text)
-        for label in ('front waiting on the back (split drains)',
-                      'guest threads waiting for the cache locks (OnCPUWrite, all threads)', 'query prepare span',
+        for label in ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', 'query prepare span',
                       'lock wait span'):
             self.assertIn(f'{label}: not in this log (level basic, groups none; ask for level medium)', text)
         self.assertIn('front waiting for guest submissions: 0.2% of a second', text)
+        # 3.39: the split front's drain waits are on the basic Split handoffs line, not on Cache locks.
+        self.assertIn('front waiting on the back (split drains): 0.4% of a second', text)
         self.assertIn('Vulkan worker busy: 20.0%', text)
         # A medium report has them: no level asked; the full level says nothing about an absent figure, as before.
         medium = []

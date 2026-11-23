@@ -41,10 +41,12 @@ FULL_LEVEL = 'full'
 OLD_BLOCK_LINES = 32
 # Counters summed over the window, as (label, pattern with one group of microseconds per second, the level of the line
 # that prints it). The level is said when the figure is absent from a report below it (docs/back-thread-split-plan.md
-# 3.38: the spans and the cache locks moved to the medium level, with the split front's drain waits on the same line).
+# 3.38: the spans and the cache locks moved to the medium level; the split front's drain waits, once on the cache locks
+# line, are on the basic "Split handoffs" line since 3.39).
 LEVELS = {'basic': 1, 'medium': 2, 'full': 3}
 PER_SECOND_US = [
-    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s', 'medium'),
+    # On the basic "Split handoffs" line since 3.39 (on "Cache locks" before: an older log still matches).
+    ('front waiting on the back (split drains)', r'Split front: \d+ drains/s waiting (\d+) us/s', 'basic'),
     ('front waiting for guest submissions', r'front waiting for guest submissions \d+ times/s, (\d+) us/s', 'basic'),
     ('guest threads waiting for the cache locks (OnCPUWrite, all threads)', r'OnCPUWrite \d+/s waiting (\d+) us/s',
      'medium'),
