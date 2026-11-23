@@ -22,7 +22,7 @@
         verify   = @{ EDEN_BACK_THREAD_STATS = 'verify' }
         # Video, pieces to compose ("combo-bal eosnow"). eosnow: the decoder's image release completes at once at the end
         # of a video, the workaround for the Ocarina stopping on a black screen after the opening video (video-plan.md
-        # V-e, open). av1ff: AV1 through ffmpeg instead of the default gav1, the other arm of the pending A/B (O1g).
+        # V-e, open). Only a new game plays that video: a run that loads a save does not need it. av1ff: AV1 through ffmpeg instead of the default gav1, the other arm of the pending A/B (O1g).
         eosnow   = @{ EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
         av1ff    = @{ EDEN_NX2_AV1_DECODER = 'ffmpeg' }
 

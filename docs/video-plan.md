@@ -29,7 +29,7 @@ No Switch 2 o vídeo não é um bloco só. Cada elo é nosso, escrito ou adaptad
 | V-b | Metade de cima preta | Ocarina | 5 | `encerrado`; binding de 8 MiB, conserto no 7.9 | `ocarina-plan.md` O0.13.9, O0.13.10 |
 | V-c | Metade de cima um pouco mais clara em cenas escuras | Ocarina | 5 (hipótese) | `aberto`; palpite: segundo teto de 8 MiB no ramo não nativo do binding de storage, com teste de uma rodada | `ocarina-plan.md` O0.15.1, O0.15.3 |
 | V-d | Vídeo do tutorial (painel do soco) toca uma vez só em vez de repetir | Bananza | 1 | `aberto`; entra no item "fim de stream" | seção 4 |
-| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 | `aberto`; contornado pela chave opt-in `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1`; entra no item "fim de stream" | seção 4 |
+| V-e | Tela preta "viva" no fim do vídeo de abertura | Ocarina | 1 | `aberto`; contornado pela chave opt-in `EDEN_NX2_VDEC_EOS_RELEASE_NOW=1` (perfil `eosnow`), que só faz falta em jogo novo: carregando um save o vídeo não toca (usuário, 2026-11-23); entra no item "fim de stream" | seção 4 |
 | V-f | Imagem ociosa devolvida ~41 mil vezes/s depois do vídeo | Bananza | 1 | `aberto` (desempenho); entra no item "fim de stream" | seção 4 |
 | V-g | `Configure` recusa o nome do codec e o jogo entra em pânico | Mario Tennis, Kirby | 1 | tratado pelo V1 | seção 5 |
 | V-h | Decodificação AV1 lenta (13 a 29 ms por quadro com o gav1), congeladas na abertura | Ocarina | 2 | tratado pelo O1g | seção 6 |
