@@ -108,6 +108,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | O que a Frente fazia enquanto o E passava fome (Combo, kernel)? | De 11,55 ms por quadro: 5,62 esperando a thread de fences, 3,93 esperando o driver, 1,04 na CPU. O dreno não é tempo morto: o E trabalha em 92% dele. | medido, ETL de 37 quadros, `tools/etl-ledger` | `critical-path-study.md` 8.1 |
 | Por que a Frente drena em 73 acquires por quadro? | 51 são "maior ou igual" sobre QMD por sinal (sem nota na Frente), 15 são igualdade com o alvo já publicado, 7 legítimos; mais 33 rechecagens de igualdade, que drenam sempre. | medido (`095412`) e verificado no código | `critical-path-study.md` 8.3 |
 | `uniform_stream_reuse=keep` rende na Base? | Não foi demonstrado: sem stats, 37,2 ms com `keep` e 36,9 ms sem (`20167ffd`). Com stats o `keep` custa +2,5 ms em `stage buffers`, só da estatística. Saiu dos perfis de medida. | medido, 1 partida por braço, overlay | `draw-path-plan.md` 32.148 |
+| Por que tirar a espera forçada e os drenos de acquire não baixou o quadro? | A espera mudou de lugar: pouso atrás do fence (562 µs cada), depois listas (71 paradas e 10,5 ms por quadro contra 23 e 1,5). E a Base é limitada pelo E: quadro = E ocupado 29,8 + parado 6,1 ms. | medido, 1 partida por braço, stats | `draw-path-plan.md` 32.157 |
 
 ## Desempenho: o que os forks fazem
 
