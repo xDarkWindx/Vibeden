@@ -51,6 +51,8 @@
     .\vibeden.ps1 run -Pgo Generate -Profile base
     .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
 
+    -Clang: the main tree built with clang-cl instead of cl (README, "Clang build"); own build folder (<BuildDir>-clang)
+    and executable (<ExeBase>-clang.exe).
     -Pgo Generate / Use: MSVC profile-guided optimization of the main tree (README, "PGO build"). Own build folders
     and own executable names (<ExeBase>-pgogen.exe, <ExeBase>-pgo.exe); the normal build and deploy are not touched.
 #>
@@ -71,7 +73,8 @@ param(
     [switch]$NoWait,
     [switch]$Scenarios,
     [ValidateSet('Off', 'Generate', 'Use')]
-    [string]$Pgo = 'Off'
+    [string]$Pgo = 'Off',
+    [switch]$Clang
 )
 
 $ErrorActionPreference = 'Stop'
@@ -145,10 +148,13 @@ function Get-DeployedName($cfg, $tree) {
 # PGO modes (-Pgo) keep their own build folder and executable names, so the normal build tree is never invalidated.
 # Generate and Use share ONE folder: the /GL objects are the same in both, so Use only links again.
 function Get-PgoSuffix {
+    # -Clang (clang-cl instead of cl, the compiler the reference forks ship with): its own folder and executable too.
+    if ($Clang) { return '-clang' }
     switch ($Pgo) { 'Generate' { return '-pgogen' } 'Use' { return '-pgo' } default { return '' } }
 }
 
 function Get-BuildDirName($cfg) {
+    if ($Clang) { return "$($cfg.BuildDir)-clang" }
     if ($Pgo -ne 'Off') { return "$($cfg.BuildDir)-pgo" }
     return $cfg.BuildDir
 }
@@ -462,6 +468,15 @@ function Invoke-Build($cfg, $tree) {
     $buildDirName = Get-BuildDirName $cfg
     $extra = @()
     if ($Pgo -ne 'Off') { $extra = Get-PgoArgs $cfg $tree }
+    if ($Clang) {
+        # Later -D options win in CMake: these replace the cl of the config. clang-cl comes with Visual Studio's
+        # "C++ Clang tools for Windows" component and is on the PATH of the MSVC environment once installed.
+        if (-not (Get-Command clang-cl.exe -ErrorAction SilentlyContinue)) {
+            throw 'clang-cl.exe not found. Install the "C++ Clang tools for Windows" component in the Visual Studio Installer.'
+        }
+        Write-Host 'Compiler: clang-cl (-Clang). Own build folder and executable; the normal build is not touched.' -ForegroundColor Yellow
+        $extra = @('-DCMAKE_C_COMPILER=clang-cl', '-DCMAKE_CXX_COMPILER=clang-cl')
+    }
     Invoke-Configure $cfg $tree $buildDirName $extra
     $dir = Get-TreeDir $cfg $tree
     $build = Join-Path $dir $buildDirName
@@ -1041,6 +1056,11 @@ function Show-Menu($cfg) {
 # ---------------------------------------------------------------------------------------------- main
 
 $cfg = Get-Config
+if ($Clang) {
+    if ($Action -notin 'build', 'deploy', 'run') { throw "-Clang works with build, deploy and run only (not '$Action')." }
+    if ($Tree -ne 'Main') { throw '-Clang works on the main tree only.' }
+    if ($Pgo -ne 'Off') { throw '-Clang and -Pgo do not combine: the PGO build is MSVC only.' }
+}
 if ($Pgo -ne 'Off') {
     if ($Action -notin 'build', 'deploy', 'run') { throw "-Pgo works with build, deploy and run only (not '$Action')." }
     if ($Tree -ne 'Main') { throw '-Pgo works on the main tree only.' }

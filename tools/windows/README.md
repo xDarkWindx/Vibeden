@@ -127,6 +127,19 @@ a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
   you reuse, and arms you compose.
 - A typed variable outside `EDEN_*` (a driver's, say) is set for the run and the session gets its old value back.
 
+## Clang build (clang-cl instead of cl)
+
+Experimental and **not tested yet** (written without PowerShell or clang-cl at hand; the first run is the test). The
+reference forks ship Windows builds made with Clang (the title of Lichii `build-386` says `Clang 22.1.8`); ours is MSVC.
+Needs the "C++ Clang tools for Windows" component of the Visual Studio Installer. The normal build is not touched:
+folder `<BuildDir>-clang`, executable `vibeden-clang.exe`, symbols in `symbols\Main-clang`.
+```powershell
+.\vibeden.ps1 build -Clang; .\vibeden.ps1 deploy -Clang
+.\vibeden.ps1 run -Clang -Profile pin
+```
+Compare with `run -Profile pin` on the same day and commit (the window title names the compiler). `-Clang` and `-Pgo` do
+not combine. If the configure or the build stops, send the first error: the tree has never been compiled with clang-cl.
+
 ## PGO build (profile-guided optimization, MSVC)
 
 Experimental and **not tested yet**: the script and CMake were written without MSVC or PowerShell at hand, so the first
