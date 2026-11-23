@@ -481,6 +481,17 @@ inline constexpr std::array<Machine::Mode, 5> kUniformStreamReuseModes{{
 // the LRU can use the cap up before it reaches those it may. "skip-free" (the default on the dev; mitigation, who may be
 // deleted does not change): an image the pass may not take does not spend that cap, and a second cap of 4096 images walked
 // per pass bounds its cost. Read by the texture cache at every pass. No alias.
+// front_wake (docs/critical-path-study.md 8.4 to 8.6, SL-1; video_core/front_wake.h): how the GPU thread's front waits with a
+// native channel suspended and the guest queue empty. "sleep" (the default) sleeps 1 ms and looks again, as before.
+// "event" (experiment) waits on an event a new guest command and a write landing on a waited word set, polling in 20 us
+// slices for 500 us after its last progress (a guest CPU store sends nothing), then in 500 us sleeps. Read when the GPU
+// thread starts. No alias.
+inline constexpr std::array<Machine::Mode, 2> kFrontWakeModes{{
+    {"sleep", "compat", ""},
+    {"event", "experimental",
+     "experiment SL-1: the front waits on an event (new command, landed write on a waited word) and polls in short "
+     "slices for guest CPU stores; off by default"},
+}};
 inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
     {"skip-free", "experimental",
      "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
@@ -505,7 +516,7 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 38> kEntries{{
+inline constexpr std::array<Machine::Entry, 39> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -558,6 +569,7 @@ inline constexpr std::array<Machine::Entry, 38> kEntries{{
     {"uniform_stream_reuse", kUniformStreamReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"geometry_bind_memo", kGeometryBindMemoModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_wake", kFrontWakeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -671,6 +683,8 @@ struct Snapshot {
     GeometryBindMemo geometry_bind_memo;
     /// collector_reach (docs/gpu-contract-inventory.md 7.10.43): true for "skip-free", false for "legacy".
     bool collector_reach_skip_free;
+    /// front_wake (docs/critical-path-study.md 8.6, SL-1): true for "event", false for "sleep".
+    bool front_wake_event;
 };
 
 template <class Reader>
@@ -764,6 +778,7 @@ Snapshot Resolve(Reader&& reader) {
                                                 : resolution.selected[36].mode == 2 ? GeometryBindMemo::Verify
                                                                                     : GeometryBindMemo::Off;
     const bool collector_reach_skip_free = resolution.selected[37].mode == 0;
+    const bool front_wake_event = resolution.selected[38].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -771,7 +786,7 @@ Snapshot Resolve(Reader&& reader) {
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
-            geometry_bind_memo, collector_reach_skip_free};
+            geometry_bind_memo, collector_reach_skip_free, front_wake_event};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

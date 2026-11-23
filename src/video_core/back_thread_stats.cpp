@@ -20,6 +20,7 @@
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
+#include "video_core/front_wake.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -1140,6 +1141,19 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    ceiling_per_frame(lists, list_frames), ceiling_per_frame(words, list_frames), share_of(rep_words, words),
                    share_of(macro_words, words));
     }
+    // SL-1 (docs/critical-path-study.md 8.6): only front_wake=event moves these.
+    const u64 front_wake_slices_woken = Take(shared.front_wake_poll_woken);
+    const u64 front_wake_slices = Take(shared.front_wake_poll_slices) + front_wake_slices_woken;
+    const u64 front_wake_sleeps_woken = Take(shared.front_wake_sleep_woken);
+    const u64 front_wake_sleeps = Take(shared.front_wake_sleep_timeouts) + front_wake_sleeps_woken;
+    STATS_LINE(Split, Medium, false,
+               "Front wake (SL-1, front_wake={}): poll slices {:.0f}/s ({:.0f}/s woken), sleeps {:.0f}/s ({:.0f}/s "
+               "woken); notified by a new command {:.0f}/s, by a landed write on a waited word {:.0f}/s",
+               Core::Policy::Session().front_wake_event ? "event" : "sleep",
+               per_s(front_wake_slices), per_s(front_wake_slices_woken), per_s(front_wake_sleeps),
+               per_s(front_wake_sleeps_woken),
+               per_s(VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Command)),
+               per_s(VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Latch)));
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "

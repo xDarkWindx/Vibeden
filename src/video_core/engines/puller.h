@@ -154,7 +154,7 @@ private:
     /// suspension already logged the alarm.
     u64 suspended_since_ns{};
     bool suspension_alarmed{};
-    void BeginSuspension();
+    void BeginSuspension(DmaPusher& dma_pusher);
     void CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns);
 
     /// Mapping of command subchannels to their bound engine ids

@@ -435,6 +435,10 @@ struct Shared {
     std::atomic<u64> front_guest_wait{};   ///< The GPU thread (front) waiting for guest submissions
     std::atomic<u64> front_guest_waits{};
     std::atomic<u64> front_pending_sleep{}; ///< ... sleeping 1 ms with a native channel suspended
+    /// SL-1 (front_wake=event): the front's waits with a channel suspended: 20 us poll slices that ran out or were woken,
+    /// and 500 us sleeps that ran out or were woken. The wakes by origin are FrontWake's own counters.
+    std::atomic<u64> front_wake_poll_slices{}, front_wake_poll_woken{}, front_wake_sleep_timeouts{},
+        front_wake_sleep_woken{};
     /// C-2 (docs/ocarina-walk-design.md 38): draw.end in an instance loop the front left out (Maxwell3D::FrontWrite);
     /// each would have been an instance accumulated on the back (DrawEndOutcomes, the D4 line).
     std::atomic<u64> draw_end_not_sent{};

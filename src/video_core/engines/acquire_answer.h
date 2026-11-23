@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <string>
 
+#include "video_core/front_wake.h"
 #include "video_core/map_generation.h"
 
 // docs/draw-path-plan.md 27 (C-3, relaxed; policy acquire_answer): how the split's front answers a native semaphore
@@ -356,6 +357,7 @@ private:
 
 /// Called where a write lands in guest memory (query cache, compute reduction): `value` at `device_address`.
 inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
+    VideoCommon::FrontWake::OnLanded(device_address, value); // SL-1: wherever it lands (one load while off)
     if (publishing.active) [[unlikely]] {
         SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer);
     }
@@ -370,6 +372,7 @@ inline void ForgetLanded(std::uint64_t device_address) {
 /// A query report landed at `device_address` (query_cache.h): `value` as one word, or (`long_report`) as two words
 /// followed by a timestamp, which is not a semaphore value and is forgotten.
 inline void PublishLandedReport(std::uint64_t device_address, std::uint64_t value, bool long_report) {
+    VideoCommon::FrontWake::OnLanded(device_address, static_cast<std::uint32_t>(value)); // SL-1
     if (!publishing.active) [[likely]] {
         return;
     }

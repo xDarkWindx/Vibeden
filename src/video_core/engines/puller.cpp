@@ -366,9 +366,16 @@ void Puller::ProcessFenceActionMethod(DmaPusher& dma_pusher) {
     }
 }
 
-void Puller::BeginSuspension() {
+void Puller::BeginSuspension(DmaPusher& dma_pusher) {
     suspended_since_ns = NowNanoseconds();
     suspension_alarmed = false;
+    // SL-1 (front_wake=event): the word this channel waits for, so that the write that lands on it wakes the front.
+    if (VideoCommon::FrontWake::enabled.load(std::memory_order_relaxed) && native_acquire) {
+        if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(native_acquire->address)) {
+            (void)VideoCommon::FrontWake::SessionWords().Add(this, *device, native_acquire->value,
+                                                             native_acquire->operation);
+        }
+    }
 }
 
 // docs/draw-path-plan.md 32.143 (AGENTS.md 5.1, nothing fails in silence): a channel suspended on a native acquire for
@@ -526,6 +533,7 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
                     native_acquire->value, count);
     }
     native_acquire.reset();
+    VideoCommon::FrontWake::SessionWords().Remove(this); // SL-1 (nothing while nothing waits)
     return true;
 }
 
@@ -656,7 +664,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         LOG_ERROR(HW_GPU, "Unsupported native semaphore operation {}", static_cast<u32>(op));
                     } else {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
-                        BeginSuspension();
+                        BeginSuspension(dma_pusher);
                         acquire_fences.Begin(); // a new suspension owes its forced wait (V1.2)
                         if (answer_mode != AA::Mode::Drain) {
                             acquire_valve.Drained(NowNanoseconds()); // the drain above opens the 1 ms window
