@@ -836,34 +836,6 @@ public:
     [[nodiscard]] std::size_t Size() const {
         return words.size();
     }
-    /// XP-4 (docs/draw-path-plan.md 32.145), statistics only: a hash of everything captured (words in capture order,
-    /// blocks' keys and bytes, records' results), for the repeated-draw ceiling. `mix(hash, value)` combines.
-    template <class Mix>
-    [[nodiscard]] std::uint64_t ContentHash(Mix&& mix) const {
-        std::uint64_t hash = 0;
-        for (const auto& [address, value] : words) {
-            hash = mix(mix(hash, address), value);
-        }
-        for (std::size_t i = 0; i < blocks_used; ++i) {
-            const BlockCapture& block = blocks[i];
-            hash = mix(mix(mix(hash, block.key), block.base), block.size);
-            const auto bytes = BlockBytes(block);
-            for (std::size_t offset = 0; offset + 8 <= bytes.size(); offset += 8) {
-                std::uint64_t word;
-                std::memcpy(&word, bytes.data() + offset, sizeof(word));
-                hash = mix(hash, word);
-            }
-            for (std::size_t offset = bytes.size() & ~std::size_t{7}; offset < bytes.size(); ++offset) {
-                hash = mix(hash, bytes[offset]);
-            }
-        }
-        for (std::size_t i = 0; i < records_used; ++i) {
-            const RecordCapture& r = records[i];
-            hash = mix(mix(mix(mix(hash, r.key), r.outcome), r.tic), r.tsc);
-            hash = mix(mix(mix(hash, r.unbound ? r.unbound_bank : ~0U), r.has_index ? r.index : ~0U), r.base ^ r.size);
-        }
-        return hash;
-    }
 
 private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;

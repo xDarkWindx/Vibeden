@@ -228,9 +228,6 @@ private:
     void AfterRenderViewDraw();
     /// render_thread=verify, R in the draw body: the E4 forecast of this draw (render_view.h ClassifyKind), counted.
     /// `capture`: CaptureHandles' answer for the draw (Posted when nothing was refused, or no pipeline).
-    /// XP-4 (docs/draw-path-plan.md 32.145), statistics only: the repeated-draw ceiling's signature of this draw. `captured`:
-    /// the handles already captured for it (render thread), or null to capture them here.
-    void NoteRepeatDraw(const GraphicsPipeline& pipeline, const VideoCommon::RenderView::HandleCapture* captured);
     void ForecastDraw(bool indirect, bool texture, const GraphicsPipeline* pipeline,
                       VideoCommon::RenderView::LendReason capture);
     /// docs/draw-path-plan.md 29 (PD-2 E4c, render_thread=on): the engine the render thread's code reads (the bound
