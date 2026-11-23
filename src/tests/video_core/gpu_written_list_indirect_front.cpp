@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <span>
 #include <utility>
@@ -615,4 +616,260 @@ TEST_CASE("ListIndirect RunTagged: on random macros, a run that ends is the inte
     CHECK(done > 500);
     CHECK(done_tagged > 100);
     CHECK(escaped > 500);
+}
+
+// The draw kind (DrawFront): the 3D call of a GPU-written entry of two words (Ocarina of Time's 0xe62).
+
+namespace {
+
+constexpr Word kDrawBegin = 0x586;
+constexpr Word kDrawEnd = 0x585;
+
+/// The shape of xFritchx c36d853's nx2_list_draw.h: draw.begin, the vertex count from the first parameter, the first
+/// vertex from the second, draw.end.
+const std::vector<LI::MacroInstruction> kDraw =
+    Decode({EmitTo(kDrawBegin, OutAlu0, Zero, false), EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false),
+            EmitTo(LI::DrawFirstRegister, OutLoad0, Zero, false), EmitTo(kDrawEnd, OutAlu0), Nop()});
+
+/// The engine around DrawFront, as Maxwell3D's front gives it.
+struct DrawEngine {
+    std::array<Word, 0xc00> data_ram{};
+    std::array<Word, 0x1000> registers{};
+    std::unique_ptr<LI::SlotTable> slots = std::make_unique<LI::SlotTable>();
+    std::map<Word, std::array<Word, LI::SlotWords>> slot_words;
+    std::vector<std::pair<Word, Word>> emitted;
+    std::vector<Word> released;
+    std::vector<std::pair<Word, Word>> set_registers;
+    int reads{};
+    LI::DrawFront front;
+};
+
+struct DrawContext {
+    std::span<const LI::MacroInstruction> code;
+    std::uint32_t start;
+    std::span<const Word> data_ram;
+    std::span<const Word> registers;
+    LI::SlotTable& slot_table;
+    DrawEngine& engine;
+
+    void Emit(Word method, Word value) {
+        engine.registers[method] = value;
+        engine.emitted.emplace_back(method, value);
+    }
+    void Release(Word slot) {
+        engine.released.push_back(slot);
+        CHECK(slot_table.Release(slot));
+    }
+    void ReadSlots(std::span<const Word> read, std::span<Word> words) {
+        ++engine.reads;
+        REQUIRE(words.size() == read.size() * LI::SlotWords);
+        for (std::size_t i = 0; i < read.size(); ++i) {
+            const auto& slot = engine.slot_words.at(read[i]);
+            std::copy(slot.begin(), slot.end(), words.begin() + static_cast<std::ptrdiff_t>(i * LI::SlotWords));
+        }
+    }
+    void SetRegister(Word method, Word value) {
+        engine.registers[method] = value;
+        engine.set_registers.emplace_back(method, value);
+    }
+};
+
+DrawContext MakeDraw(DrawEngine& engine, const std::vector<LI::MacroInstruction>& code) {
+    return DrawContext{code, 0, engine.data_ram, engine.registers, *engine.slots, engine};
+}
+
+/// The DmaPusher's part for a draw entry: a new slot, the call prepared; the placeholders the entry is parsed as.
+std::optional<Word> PrepareDraw(DrawEngine& engine, const std::vector<LI::MacroInstruction>& code,
+                                std::array<Word, 2> words, LI::DrawWords& moved, LI::ReadBack& refusal) {
+    const auto slot = engine.slots->Acquire();
+    REQUIRE(slot);
+    engine.slot_words[*slot] = {words[0], words[1], 0};
+    DrawContext context = MakeDraw(engine, code);
+    if (!engine.front.PrepareCall(context, *slot, moved, refusal)) {
+        CHECK(engine.slots->Release(*slot)); // The DmaPusher lets go of a slot nothing was sent with
+        return std::nullopt;
+    }
+    return *slot;
+}
+
+bool RunDraw(DrawEngine& engine, const std::vector<LI::MacroInstruction>& code, std::vector<Word>& params,
+             bool& concretized, LI::ReadBack& reason) {
+    DrawContext context = MakeDraw(engine, code);
+    return engine.front.Run(context, std::span<Word>{params}, concretized, reason);
+}
+
+/// The macro's register read as Maxwell3D::FrontRunMacro answers it with carried draw words about.
+Word ReadRegister(DrawEngine& engine, Word address) {
+    if (engine.front.Holds(address, engine.registers[address])) {
+        DrawContext context = MakeDraw(engine, kDraw);
+        engine.front.ConcretizeAll(context);
+    }
+    return engine.registers[address];
+}
+
+} // Anonymous namespace
+
+TEST_CASE("ListIndirect draw front: the draw macro moves the two words into the draw parameters as placeholders",
+          "[gpu-written-list-indirect]") {
+    DrawEngine engine;
+    LI::DrawWords moved{9, 9};
+    LI::ReadBack refusal{};
+    const auto slot = PrepareDraw(engine, kDraw, {120, 36}, moved, refusal);
+    REQUIRE(slot);
+    CHECK(moved == LI::DrawWords{0, 1}); // Word 0 is the vertex count, word 1 the first vertex
+    CHECK(engine.front.Pending());
+    CHECK(engine.slots->FrontHolds(*slot) == 1);
+    CHECK(engine.emitted.empty()); // The dry run sends nothing
+    std::vector<Word> params{LI::Placeholder(*slot, 0), LI::Placeholder(*slot, 1)};
+    bool concretized{};
+    LI::ReadBack reason{};
+    REQUIRE(RunDraw(engine, kDraw, params, concretized, reason));
+    CHECK_FALSE(concretized);
+    // The call's writes, in its order, with the placeholders where the words go.
+    CHECK(engine.emitted == std::vector<std::pair<Word, Word>>{{kDrawBegin, 0},
+                                                               {LI::DrawCountRegister, LI::Placeholder(*slot, 0)},
+                                                               {LI::DrawFirstRegister, LI::Placeholder(*slot, 1)},
+                                                               {kDrawEnd, 0}});
+    CHECK(LI::DrawSlot(engine.registers[LI::DrawCountRegister], engine.registers[LI::DrawFirstRegister]) == slot);
+    CHECK_FALSE(engine.front.Pending());
+    CHECK(engine.front.Registers().size() == 2);
+    CHECK(engine.slots->FrontHolds(*slot) == 2); // One a register; the call's own hold is gone
+    CHECK(engine.released.empty());
+    CHECK(engine.reads == 0);
+}
+
+TEST_CASE("ListIndirect draw front: the words in the other order give the other draw words",
+          "[gpu-written-list-indirect]") {
+    const auto swapped = Decode({EmitTo(LI::DrawFirstRegister, OutLoad0, Zero, false),
+                                 EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false), EmitTo(kDrawEnd, OutAlu0), Nop()});
+    DrawEngine engine;
+    LI::DrawWords moved{};
+    LI::ReadBack refusal{};
+    REQUIRE(PrepareDraw(engine, swapped, {1, 2}, moved, refusal));
+    CHECK(moved == LI::DrawWords{1, 0});
+}
+
+TEST_CASE("ListIndirect draw front: a 3D call that does not only move both words into the draw is refused",
+          "[gpu-written-list-indirect]") {
+    DrawEngine engine;
+    LI::DrawWords moved{};
+    LI::ReadBack refusal{};
+    const auto refused = [&](const std::vector<LI::MacroInstruction>& code) {
+        return !PrepareDraw(engine, code, {3, 4}, moved, refusal).has_value();
+    };
+    // count + 1: an addition of a carried word.
+    Ins add;
+    add.l0 = {Add, 1, Load0, Imm, 1};
+    CHECK(refused(Decode({add, EmitTo(LI::DrawCountRegister, OutAlu0, 1, false),
+                          EmitTo(LI::DrawFirstRegister, OutLoad0), Nop()})));
+    CHECK(refusal == LI::ReadBack::Escaped);
+    // A word into another register.
+    CHECK(refused(Decode({EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false), EmitTo(0x130, OutLoad0), Nop()})));
+    CHECK(refusal == LI::ReadBack::Sink);
+    // A word into the data RAM as well as into the draw: a 3D call's data RAM never keeps one.
+    Ins keep;
+    keep.l0 = {Add, 1, Load0, Zero};
+    Ins store;
+    store.l0 = {DWrite, Zero, Imm, 1, 0x20};
+    CHECK(refused(Decode({keep, store, EmitTo(LI::DrawCountRegister, OutAlu0, 1, false),
+                          EmitTo(LI::DrawFirstRegister, OutLoad0), Nop()})));
+    CHECK(refusal == LI::ReadBack::Sink);
+    // Only the vertex count from the entry, the first vertex a constant: no draw command of the slot's words.
+    CHECK(refused(Decode({EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false), EmitTo(LI::DrawFirstRegister, OutAlu0),
+                          Nop()})));
+    CHECK(refusal == LI::ReadBack::Sink);
+    // The shadow RAM mode or macro code, set by a call that carries words.
+    CHECK(refused(Decode({EmitTo(LI::ShadowRamControl3D, OutAlu0, Zero, false),
+                          EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false), EmitTo(LI::DrawFirstRegister, OutLoad0),
+                          Nop()})));
+    CHECK(refusal == LI::ReadBack::ShadowMode);
+    CHECK(refused(Decode({EmitTo(LI::MacroCodeFirst, OutAlu0, Zero, false),
+                          EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false), EmitTo(LI::DrawFirstRegister, OutLoad0),
+                          Nop()})));
+    CHECK(refusal == LI::ReadBack::MacroCode);
+    // A branch on a word.
+    Ins branch;
+    branch.l0 = {Beq, Zero, Load0, Zero, 2};
+    CHECK(refused(Decode({branch, Nop(true), Nop()})));
+    CHECK(refusal == LI::ReadBack::Escaped);
+    CHECK_FALSE(engine.front.Busy());
+    CHECK(engine.emitted.empty());
+    CHECK(engine.released.empty());
+}
+
+TEST_CASE("ListIndirect draw front: a macro that reads a held draw parameter gets the word; one written over is let go",
+          "[gpu-written-list-indirect]") {
+    DrawEngine engine;
+    LI::DrawWords moved{};
+    LI::ReadBack refusal{};
+    const auto slot = PrepareDraw(engine, kDraw, {120, 36}, moved, refusal);
+    REQUIRE(slot);
+    std::vector<Word> params{LI::Placeholder(*slot, 0), LI::Placeholder(*slot, 1)};
+    bool concretized{};
+    LI::ReadBack reason{};
+    REQUIRE(RunDraw(engine, kDraw, params, concretized, reason));
+    // A register no word is in: nothing read back.
+    CHECK(ReadRegister(engine, 0x130) == 0);
+    CHECK(engine.reads == 0);
+    // The vertex count: every held word is read back first and written as the register, on the front and the back.
+    CHECK(ReadRegister(engine, LI::DrawCountRegister) == 120);
+    CHECK(engine.reads == 1);
+    CHECK(engine.registers[LI::DrawFirstRegister] == 36);
+    CHECK(engine.set_registers.size() == 2);
+    CHECK_FALSE(engine.front.Busy());
+    CHECK(engine.released == std::vector<Word>{*slot});
+    CHECK_FALSE(engine.slots->Held(*slot));
+
+    // Another draw; a direct write over the first vertex, then the next carried draw: the old slot is let go.
+    const auto second = PrepareDraw(engine, kDraw, {7, 8}, moved, refusal);
+    REQUIRE(second);
+    params = {LI::Placeholder(*second, 0), LI::Placeholder(*second, 1)};
+    REQUIRE(RunDraw(engine, kDraw, params, concretized, reason));
+    engine.registers[LI::DrawFirstRegister] = 5;
+    CHECK_FALSE(engine.front.Holds(LI::DrawFirstRegister, 5));
+    const auto third = PrepareDraw(engine, kDraw, {9, 10}, moved, refusal); // Prunes the first vertex's holder
+    REQUIRE(third);
+    CHECK(engine.slots->FrontHolds(*second) == 1);
+    params = {LI::Placeholder(*third, 0), LI::Placeholder(*third, 1)};
+    REQUIRE(RunDraw(engine, kDraw, params, concretized, reason));
+    CHECK(engine.released == std::vector<Word>{*slot, *second}); // The count written over by the third
+    CHECK(engine.slots->FrontHolds(*third) == 2);
+    CHECK(engine.reads == 1);
+}
+
+TEST_CASE("ListIndirect draw front: a prepared call that does not take its placeholders reads them back",
+          "[gpu-written-list-indirect]") {
+    DrawEngine engine;
+    LI::DrawWords moved{};
+    LI::ReadBack refusal{};
+    const auto slot = PrepareDraw(engine, kDraw, {11, 12}, moved, refusal);
+    REQUIRE(slot);
+    std::vector<Word> params{LI::Placeholder(*slot, 1), LI::Placeholder(*slot, 0)}; // Not in the entry's order
+    bool concretized{};
+    LI::ReadBack reason{};
+    CHECK_FALSE(RunDraw(engine, kDraw, params, concretized, reason));
+    CHECK(concretized);
+    CHECK(reason == LI::ReadBack::NotTaken);
+    CHECK(params == std::vector<Word>{12, 11});
+    CHECK(engine.reads == 1);
+    CHECK(engine.emitted.empty());
+    CHECK_FALSE(engine.front.Busy());
+    CHECK(engine.released == std::vector<Word>{*slot});
+}
+
+TEST_CASE("ListIndirect draw front: the placement rules for a 3D call's tagged run", "[gpu-written-list-indirect]") {
+    LI::TaggedRun run;
+    run.emits = {{kDrawBegin, 1, false},
+                 {LI::DrawCountRegister, LI::Placeholder(3, 0), true},
+                 {LI::DrawFirstRegister, LI::Placeholder(3, 1), true}};
+    CHECK_FALSE(LI::DrawPlaces(run));
+    CHECK(LI::PreparedDrawWords(run, 3) == LI::DrawWords{0, 1});
+    CHECK_FALSE(LI::PreparedDrawWords(run, 4)); // Another slot's words
+    // The last write of a parameter decides: a constant over the count leaves no command of the slot's words.
+    run.emits.push_back({LI::DrawCountRegister, 10, false});
+    CHECK_FALSE(LI::DrawPlaces(run));
+    CHECK_FALSE(LI::PreparedDrawWords(run, 3));
+    // Untagged writes elsewhere are the call's own; a tagged one is not where the back takes it from.
+    run.emits = {{0x200, 1, false}, {0x201, LI::Placeholder(3, 0), true}};
+    CHECK(LI::DrawPlaces(run) == LI::ReadBack::Sink);
 }

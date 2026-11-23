@@ -43,11 +43,14 @@ enum class FallBack : std::uint8_t {
     Placement,      ///< The words are not on one contiguous mapped device range now
     NoSlot,         ///< The renderer has no slots, or every slot is held
     Refused,        ///< The dry run of the call does not leave the words only where the back takes them over
+    ShadowReplay,   ///< A 3D call under shadow RAM replay: the registers would take the shadow words, not the call's
+    MacroOnBack,    ///< A 3D call while macro_on_back may own the registers the call writes
     Count,
 };
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(FallBack::Count)> fall_back_names{
-    "not a whole call", "resumed",    "other engine", "kind not carried", "front not running macros",
-    "call started",     "placement",  "no slot",      "refused by the dry run"};
+    "not a whole call", "resumed",   "other engine", "kind not carried",       "front not running macros",
+    "call started",     "placement", "no slot",      "refused by the dry run", "shadow RAM replay",
+    "macro_on_back"};
 
 /// Why the front read carried words back after all (it concretized them: drained the split and read the slots), or why
 /// the back did. Counted; the macro then runs on the words themselves, as under "cut".
@@ -60,11 +63,13 @@ enum class ReadBack : std::uint8_t {
     Stop,      ///< The split stopped with carried words held
     Grid,      ///< The back met a QMD grid that is not one slot's three placeholders in order
     NotTaken,  ///< The call the front prepared for an entry did not take its placeholders (never expected)
+    DrawRead,  ///< A 3D macro read a draw parameter that holds a carried word
+    ShadowMode, ///< The 3D shadow RAM stops tracking with carried draw parameters held, or a carrying call sets its mode
     Count,
 };
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(ReadBack::Count)> read_back_names{
-    "escaped", "dry run failed", "other register", "inline upload", "macro code", "split stopped", "mixed grid",
-    "prepared call not taken"};
+    "escaped",       "dry run failed", "other register",          "inline upload",       "macro code",
+    "split stopped", "mixed grid",     "prepared call not taken", "draw parameter read", "shadow RAM mode"};
 
 /// The engine bound to the entry's subchannel, as far as the kinds go.
 enum class Engine : std::uint8_t { None, Compute, Maxwell3D, Other };
@@ -154,6 +159,96 @@ static_assert(Placeholder(0, 0) != 0 && (Placeholder(0, 1) & 0xFFFF) != 0 && (Pl
 /// Whether any of a QMD's grid words is a placeholder.
 [[nodiscard]] constexpr bool AnyPlaceholder(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
     return IsPlaceholder(x) || IsPlaceholder(y) || IsPlaceholder(z);
+}
+
+// The draw kind. Own port of the mechanism of xDarkWindx/xFritchx c36d853 (nx2_list_draw.h, RasterizerVulkan::
+// DrawListWords): the 3D call only moves the two words into the draw's vertex count and first vertex, and the back draws
+// indirectly from a draw command the host GPU builds from them. Here the words are placeholders in the two registers
+// (as the compute kind's are in the QMD grid), so every array draw that reads them, not only the call's own, finds its
+// slot; one that cannot draw from the slot's command reads the words back on the back (DrawReadBack, counted).
+
+/// The 3D registers of an array draw's first vertex and vertex count (Maxwell3D::Regs vertex_buffer.first and .count,
+/// checked where they are used).
+inline constexpr std::uint32_t DrawFirstRegister = 0x35d;
+inline constexpr std::uint32_t DrawCountRegister = 0x35e;
+
+/// Which word of a carried draw entry is the vertex count and which the first vertex, as the 3D call's dry run moved
+/// them (the back builds the slot's draw command from them when it snapshots the entry).
+struct DrawWords {
+    std::uint8_t count{};
+    std::uint8_t first{};
+    bool operator==(const DrawWords&) const = default;
+};
+
+/// Why the back read a carried draw's words back at the draw, and drew with them as under "cut" (counted).
+enum class DrawReadBack : std::uint8_t {
+    Mixed,             ///< The parameters are not the placeholders the slot's draw command was built for
+    NotHeld,           ///< The slot is held by nothing (never expected: logged)
+    Instanced,         ///< Not one instance from instance 0: the slot's command draws exactly that
+    Quads,             ///< Quads take an index buffer the CPU builds from the count
+    TransformFeedback, ///< Transform feedback is on
+    Mesh,              ///< A mesh pipeline launches its groups from the count on the CPU
+    ResetShader,       ///< The indirect reset replaces the draw and reads the count on the CPU
+    Count,
+};
+inline constexpr std::array<std::string_view, static_cast<std::size_t>(DrawReadBack::Count)> draw_read_back_names{
+    "mixed parameters", "slot not held",   "instanced",    "quads",
+    "transform feedback", "mesh pipeline", "reset shader"};
+
+/// The slot a non-indexed draw's parameters name, when either is a placeholder.
+[[nodiscard]] constexpr std::optional<std::uint32_t> DrawSlot(std::uint32_t count, std::uint32_t first) {
+    if (IsPlaceholder(count)) {
+        return PlaceholderSlot(count);
+    }
+    if (IsPlaceholder(first)) {
+        return PlaceholderSlot(first);
+    }
+    return std::nullopt;
+}
+
+/// What the back knows at a non-indexed draw whose parameters name a slot (DrawSlot).
+struct DrawFacts {
+    std::uint32_t count{};
+    std::uint32_t first{};
+    std::uint32_t instances{};
+    std::uint32_t base_instance{};
+    bool quads{};
+    bool transform_feedback{};
+    bool held{};                      ///< The slot is held (SlotTable::Held)
+    std::optional<DrawWords> command; ///< The words the slot's draw command was built from, if it has one
+};
+
+/// The back at such a draw, before the pipeline is known: none when it may draw indirectly from the slot's command
+/// (one instance from 0, the vertex count and first vertex from the words the command was built from), else why it
+/// reads the words back. The pipeline's own reasons (Mesh, ResetShader) come after.
+[[nodiscard]] constexpr std::optional<DrawReadBack> CheckDraw(std::uint32_t slot, const DrawFacts& facts) {
+    if (!facts.held) {
+        return DrawReadBack::NotHeld;
+    }
+    if (!facts.command || facts.count != Placeholder(slot, facts.command->count) ||
+        facts.first != Placeholder(slot, facts.command->first)) {
+        return DrawReadBack::Mixed;
+    }
+    if (facts.instances != 1 || facts.base_instance != 0) {
+        return DrawReadBack::Instanced;
+    }
+    if (facts.quads) {
+        return DrawReadBack::Quads;
+    }
+    if (facts.transform_feedback) {
+        return DrawReadBack::TransformFeedback;
+    }
+    return std::nullopt;
+}
+
+/// A draw parameter after a read back: the word of its placeholder (`read(slot)` returns the slot's words), or itself.
+template <typename Read>
+[[nodiscard]] std::uint32_t ResolveWord(std::uint32_t value, Read&& read) {
+    if (!IsPlaceholder(value)) {
+        return value;
+    }
+    const std::array<std::uint32_t, SlotWords> words = read(PlaceholderSlot(value));
+    return words[PlaceholderWord(value)];
 }
 
 /// Who keeps a slot from being taken again (the renderer owns one table; xLichx keeps the same counts in its

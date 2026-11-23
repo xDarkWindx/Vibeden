@@ -976,4 +976,311 @@ private:
     std::vector<std::uint32_t> words_read;
 };
 
+// The draw kind on the split's front (Maxwell3D::FrontRunMacro). Own port of the front of xDarkWindx/xFritchx c36d853
+// (Maxwell3D::FrontTakeListDraw, FrontIsListDrawMacro, the list guard). What differs from the reference:
+//  - The reference recognises the macro by its effects and three probe runs, sends the entry's address and leaves the
+//    two registers with their old values (a guard watches reads of them). Here the call runs in the tagged dry run of
+//    the compute kind (RunTagged) with placeholders, which proves that it only moves the words, whatever they are, and
+//    its writes go out as they are: the registers hold the placeholders on the front and the back, as a QMD grid does.
+//  - A 3D macro that reads a register holding a placeholder gets the word itself: the front reads every held slot back
+//    first (ReadBack::DrawRead), where the reference's guard counts or resolves the stale register.
+//  - The shadow RAM keeps the registers' writes while it tracks; when it stops tracking with placeholders held, they
+//    are read back first (ReadBack::ShadowMode), so that a replay never writes a placeholder whose slot was let go.
+
+/// The 3D shadow RAM mode register (Maxwell3D::Regs shadow_ram_control, checked where it is used).
+inline constexpr std::uint32_t ShadowRamControl3D = 0x49;
+
+/// Whether every carried word a 3D call's tagged run writes lands in an array draw's parameters (the only 3D registers
+/// the back takes placeholders from, at the draw), and the run neither loads macro code nor sets the shadow RAM mode.
+/// The data RAM never keeps a carried word of a 3D call. Otherwise the reason the words are read back.
+[[nodiscard]] inline std::optional<ReadBack> DrawPlaces(const TaggedRun& run) {
+    for (const TaggedWrite& store : run.data_ram) {
+        if (store.tagged) {
+            return ReadBack::Sink;
+        }
+    }
+    for (const TaggedWrite& emit : run.emits) {
+        if (emit.address >= MacroCodeFirst && emit.address <= MacroCodeLast) {
+            return ReadBack::MacroCode;
+        }
+        if (emit.address == ShadowRamControl3D) {
+            return ReadBack::ShadowMode;
+        }
+        if (emit.tagged && emit.address != DrawFirstRegister && emit.address != DrawCountRegister) {
+            return ReadBack::Sink;
+        }
+    }
+    return std::nullopt;
+}
+
+/// The words of `slot` the run leaves in the vertex count and the first vertex (its last writes of them), when both are
+/// that slot's placeholders: what the back builds the slot's draw command from.
+[[nodiscard]] inline std::optional<DrawWords> PreparedDrawWords(const TaggedRun& run, std::uint32_t slot) {
+    const TaggedWrite* count = nullptr;
+    const TaggedWrite* first = nullptr;
+    for (const TaggedWrite& emit : run.emits) {
+        if (emit.address == DrawCountRegister) {
+            count = &emit;
+        } else if (emit.address == DrawFirstRegister) {
+            first = &emit;
+        }
+    }
+    const auto of_slot = [slot](const TaggedWrite* write) {
+        return write != nullptr && write->tagged && IsPlaceholder(write->value) && PlaceholderSlot(write->value) == slot;
+    };
+    if (!of_slot(count) || !of_slot(first)) {
+        return std::nullopt;
+    }
+    return DrawWords{static_cast<std::uint8_t>(PlaceholderWord(count->value)),
+                     static_cast<std::uint8_t>(PlaceholderWord(first->value))};
+}
+
+/// One 3D engine's front while carried draw words are about: the registers that hold placeholders and the call
+/// prepared for an entry. `Context` is the engine's, for one call:
+/// - std::span<const MacroInstruction> code; std::uint32_t start: the call's macro;
+/// - std::span<const std::uint32_t> data_ram; std::span<const std::uint32_t> registers: the front's copies;
+/// - SlotTable& slot_table;
+/// - void Emit(std::uint32_t method, std::uint32_t value): a write of the macro (Maxwell3D::FrontWrite from a macro);
+/// - void Release(std::uint32_t slot): the front let go of the slot (the back drops the hold after what was sent);
+/// - void ReadSlots(std::span<const std::uint32_t> slots, std::span<std::uint32_t> words): three words a slot (drains
+///   the split and waits for the host GPU);
+/// - void SetRegister(std::uint32_t method, std::uint32_t value): a draw parameter read back (a write of the register on
+///   the front and the back, as a method).
+class DrawFront {
+public:
+    /// DmaPusher, at an entry of DrawCallWords GPU-written words that are all the parameters of the call about to run,
+    /// with `slot` acquired for it: whether a dry run of the call with them as tagged parameters only moves them into the
+    /// draw parameters, both from the slot (`words`: which is which). If so the front holds the slot for the call.
+    template <typename Context>
+    [[nodiscard]] bool PrepareCall(Context& ctx, std::uint32_t slot, DrawWords& words, ReadBack& refusal) {
+        Prune(ctx);
+        const std::array<std::uint32_t, DrawCallWords> params{Placeholder(slot, 0), Placeholder(slot, 1)};
+        DryRun(ctx, params);
+        if (run.status != TaggedRun::Outcome::Done) {
+            refusal = run.status == TaggedRun::Outcome::Escaped ? ReadBack::Escaped : ReadBack::Failed;
+            return false;
+        }
+        if (const std::optional<ReadBack> place = DrawPlaces(run)) {
+            refusal = *place;
+            return false;
+        }
+        const std::optional<DrawWords> prepared = PreparedDrawWords(run, slot);
+        if (!prepared) {
+            refusal = ReadBack::Sink; // Not both draw parameters from this entry: the back would draw from no command
+            return false;
+        }
+        DropPending(ctx);
+        pending = PendingCall{slot, true};
+        ctx.slot_table.FrontHold(slot);
+        words = *prepared;
+        return true;
+    }
+
+    /// Whether a carried word may be about: placeholders held or a call prepared.
+    [[nodiscard]] bool Busy() const {
+        return pending.active || !registers.empty();
+    }
+    [[nodiscard]] bool Pending() const {
+        return pending.active;
+    }
+    [[nodiscard]] std::span<const Holder> Registers() const {
+        return registers;
+    }
+
+    /// A macro reads register `address`, which holds `value` on the front: whether that is a carried word (the caller
+    /// reads every carried word back first, ConcretizeAll).
+    [[nodiscard]] bool Holds(std::uint32_t address, std::uint32_t value) const {
+        for (const Holder& holder : registers) {
+            if (holder.address == address && holder.value == value) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// The call `ctx` describes with `params`, at its last parameter, while a call is prepared: if it is that call it
+    /// runs tagged (its writes go out through ctx) and Run returns true. Otherwise (never expected: the DmaPusher
+    /// prepares the call whose parameters the entry is) every carried word is read back first, in `params` too
+    /// (`concretized`, `reason`), and the caller runs the call as before.
+    template <typename Context>
+    [[nodiscard]] bool Run(Context& ctx, std::span<std::uint32_t> params, bool& concretized, ReadBack& reason) {
+        concretized = false;
+        if (!pending.active) {
+            return false;
+        }
+        const std::uint32_t slot = pending.slot;
+        if (params.size() == DrawCallWords && params[0] == Placeholder(slot, 0) && params[1] == Placeholder(slot, 1)) {
+            DryRun(ctx, params);
+            if (run.status == TaggedRun::Outcome::Done) {
+                const std::optional<ReadBack> place = DrawPlaces(run);
+                if (!place && PreparedDrawWords(run, slot)) {
+                    Commit(ctx);
+                    DropPending(ctx);
+                    return true;
+                }
+                reason = place.value_or(ReadBack::Sink);
+            } else {
+                reason = run.status == TaggedRun::Outcome::Escaped ? ReadBack::Escaped : ReadBack::Failed;
+            }
+        } else {
+            reason = ReadBack::NotTaken;
+        }
+        ConcretizeAll(ctx, params);
+        concretized = true;
+        return false;
+    }
+
+    /// Replaces every carried word the registers still hold, and the prepared call's in `params`, by the word itself,
+    /// read back from its slot, and lets go of them all.
+    template <typename Context>
+    void ConcretizeAll(Context& ctx, std::span<std::uint32_t> params = {}) {
+        Prune(ctx);
+        slots_read.clear();
+        const auto add = [this](std::uint32_t slot) {
+            if (std::find(slots_read.begin(), slots_read.end(), slot) == slots_read.end()) {
+                slots_read.push_back(slot);
+            }
+        };
+        for (const Holder& holder : registers) {
+            add(PlaceholderSlot(holder.value));
+        }
+        if (pending.active) {
+            add(pending.slot);
+        }
+        words_read.assign(slots_read.size() * SlotWords, 0);
+        if (!slots_read.empty()) {
+            ctx.ReadSlots(std::span<const std::uint32_t>{slots_read}, std::span<std::uint32_t>{words_read});
+        }
+        const auto word = [this](std::uint32_t placeholder) {
+            const std::size_t index = static_cast<std::size_t>(
+                std::find(slots_read.begin(), slots_read.end(), PlaceholderSlot(placeholder)) - slots_read.begin());
+            return words_read[index * SlotWords + PlaceholderWord(placeholder)];
+        };
+        // Taken out first: SetRegister writes through the engine, which may ask Holds.
+        std::vector<Holder> held;
+        held.swap(registers);
+        for (const Holder& holder : held) {
+            ctx.SetRegister(holder.address, word(holder.value));
+            DropHold(ctx, PlaceholderSlot(holder.value));
+        }
+        if (pending.active) {
+            for (std::uint32_t& param : params) {
+                if (IsPlaceholder(param) && PlaceholderSlot(param) == pending.slot &&
+                    PlaceholderWord(param) < DrawCallWords) {
+                    param = word(param);
+                }
+            }
+        }
+        DropPending(ctx);
+    }
+
+    /// The slots ConcretizeAll read last (statistics).
+    [[nodiscard]] std::size_t SlotsRead() const {
+        return slots_read.size();
+    }
+
+private:
+    struct PendingCall {
+        std::uint32_t slot{};
+        bool active{};
+    };
+
+    template <typename Context>
+    void DropHold(Context& ctx, std::uint32_t slot) {
+        if (ctx.slot_table.FrontDrop(slot)) {
+            ctx.Release(slot);
+        }
+    }
+
+    template <typename Context>
+    void DropPending(Context& ctx) {
+        if (!pending.active) {
+            return;
+        }
+        pending.active = false;
+        DropHold(ctx, pending.slot);
+    }
+
+    /// Drops the holders whose register no longer holds their placeholder (a write the front made since).
+    template <typename Context>
+    void Prune(Context& ctx) {
+        std::erase_if(registers, [&](const Holder& holder) {
+            if (holder.address < ctx.registers.size() && ctx.registers[holder.address] == holder.value) {
+                return false;
+            }
+            DropHold(ctx, PlaceholderSlot(holder.value));
+            return true;
+        });
+    }
+
+    /// From now on register `address` holds `value`: a carried word if `tagged`, else nothing of the front's.
+    template <typename Context>
+    void Hold(Context& ctx, std::uint32_t address, std::uint32_t value, bool tagged) {
+        if (tagged) {
+            ctx.slot_table.FrontHold(PlaceholderSlot(value)); // First: an old hold of the same slot stays above 0
+        }
+        const auto it = std::find_if(registers.begin(), registers.end(),
+                                     [address](const Holder& holder) { return holder.address == address; });
+        if (it != registers.end()) {
+            const std::uint32_t slot = PlaceholderSlot(it->value);
+            registers.erase(it);
+            DropHold(ctx, slot);
+        }
+        if (tagged) {
+            registers.push_back({address, value});
+        }
+    }
+
+    /// The tagged dry run of the call with `params` all tagged; the registers tagged where a holder holds them.
+    template <typename Context>
+    void DryRun(Context& ctx, std::span<const std::uint32_t> params) {
+        params_tagged.assign(params.size(), std::uint8_t{1});
+        RunTagged(
+            ctx.code, ctx.start, params, std::span<const std::uint8_t>{params_tagged},
+            [&](std::uint32_t word) -> std::pair<std::uint32_t, bool> {
+                return {word < ctx.data_ram.size() ? ctx.data_ram[word] : 0U, false};
+            },
+            [&](std::uint32_t address) -> std::pair<std::uint32_t, bool> {
+                if (address >= ctx.registers.size()) {
+                    return {0U, false};
+                }
+                const std::uint32_t value = ctx.registers[address];
+                return {value, Holds(address, value)};
+            },
+            run);
+    }
+
+    /// Applies the run: its emits through the engine, and where carried words are now.
+    template <typename Context>
+    void Commit(Context& ctx) {
+        // The slots the run writes stay held until it is applied (a write over a slot's last holder must not let the
+        // slot go while a later write holds it again).
+        committing.clear();
+        for (const TaggedWrite& emit : run.emits) {
+            if (emit.tagged && std::find(committing.begin(), committing.end(), PlaceholderSlot(emit.value)) ==
+                                   committing.end()) {
+                committing.push_back(PlaceholderSlot(emit.value));
+                ctx.slot_table.FrontHold(committing.back());
+            }
+        }
+        for (const TaggedWrite& emit : run.emits) {
+            ctx.Emit(emit.address, emit.value);
+            if (emit.tagged || !registers.empty()) {
+                Hold(ctx, emit.address, emit.value, emit.tagged);
+            }
+        }
+        for (const std::uint32_t slot : committing) {
+            DropHold(ctx, slot);
+        }
+    }
+
+    std::vector<Holder> registers;
+    PendingCall pending;
+    TaggedRun run;
+    std::vector<std::uint8_t> params_tagged;
+    std::vector<std::uint32_t> committing;
+    std::vector<std::uint32_t> slots_read;
+    std::vector<std::uint32_t> words_read;
+};
+
 } // namespace VideoCommon::ListIndirect

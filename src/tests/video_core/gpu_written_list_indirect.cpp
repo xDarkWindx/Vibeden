@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <string_view>
 
 #include <catch2/catch_test_macros.hpp>
@@ -92,9 +94,82 @@ TEST_CASE("ListIndirect: a resumed entry falls back before anything else", "[gpu
 TEST_CASE("ListIndirect: every reason and kind has a name for the report line", "[gpu-written-list-indirect]") {
     for (const auto names : {std::span<const std::string_view>{LI::kind_names},
                              std::span<const std::string_view>{LI::fall_back_names},
-                             std::span<const std::string_view>{LI::read_back_names}}) {
+                             std::span<const std::string_view>{LI::read_back_names},
+                             std::span<const std::string_view>{LI::draw_read_back_names}}) {
         for (const std::string_view name : names) {
             CHECK_FALSE(name.empty());
         }
     }
+}
+
+namespace {
+
+/// A draw whose parameters are slot 5's words as its command was built from them (count word 0, first word 1).
+LI::DrawFacts CarriedDraw() {
+    LI::DrawFacts facts;
+    facts.count = LI::Placeholder(5, 0);
+    facts.first = LI::Placeholder(5, 1);
+    facts.instances = 1;
+    facts.held = true;
+    facts.command = LI::DrawWords{0, 1};
+    return facts;
+}
+
+} // Anonymous namespace
+
+TEST_CASE("ListIndirect draw: a draw's parameters name a slot when either is a placeholder",
+          "[gpu-written-list-indirect]") {
+    CHECK(LI::DrawSlot(LI::Placeholder(5, 0), LI::Placeholder(5, 1)) == 5U);
+    CHECK(LI::DrawSlot(12, LI::Placeholder(7, 1)) == 7U);
+    CHECK(LI::DrawSlot(LI::Placeholder(9, 1), 0) == 9U);
+    CHECK_FALSE(LI::DrawSlot(12, 0));
+    CHECK_FALSE(LI::DrawSlot(LI::PlaceholderMagic | 3, 0)); // The magic with no word: the guest's own count
+}
+
+TEST_CASE("ListIndirect draw: the back draws from the slot's command only for the words it was built from, once",
+          "[gpu-written-list-indirect]") {
+    CHECK_FALSE(LI::CheckDraw(5, CarriedDraw()));
+    // The command was built the other way round, or not at all, or the parameters are of another slot or a constant.
+    LI::DrawFacts swapped = CarriedDraw();
+    swapped.command = LI::DrawWords{1, 0};
+    CHECK(LI::CheckDraw(5, swapped) == LI::DrawReadBack::Mixed);
+    LI::DrawFacts none = CarriedDraw();
+    none.command.reset();
+    CHECK(LI::CheckDraw(5, none) == LI::DrawReadBack::Mixed);
+    LI::DrawFacts constant = CarriedDraw();
+    constant.first = 0;
+    CHECK(LI::CheckDraw(5, constant) == LI::DrawReadBack::Mixed);
+    LI::DrawFacts other = CarriedDraw();
+    other.first = LI::Placeholder(6, 1);
+    CHECK(LI::CheckDraw(5, other) == LI::DrawReadBack::Mixed);
+    // The command draws one instance from instance 0.
+    for (const auto& [instances, base] : {std::pair{2U, 0U}, std::pair{1U, 3U}, std::pair{0U, 0U}}) {
+        LI::DrawFacts instanced = CarriedDraw();
+        instanced.instances = instances;
+        instanced.base_instance = base;
+        CHECK(LI::CheckDraw(5, instanced) == LI::DrawReadBack::Instanced);
+    }
+    LI::DrawFacts quads = CarriedDraw();
+    quads.quads = true;
+    CHECK(LI::CheckDraw(5, quads) == LI::DrawReadBack::Quads);
+    LI::DrawFacts feedback = CarriedDraw();
+    feedback.transform_feedback = true;
+    CHECK(LI::CheckDraw(5, feedback) == LI::DrawReadBack::TransformFeedback);
+    // A slot nothing holds comes first: its words may be another entry's.
+    LI::DrawFacts loose = CarriedDraw();
+    loose.held = false;
+    loose.quads = true;
+    CHECK(LI::CheckDraw(5, loose) == LI::DrawReadBack::NotHeld);
+}
+
+TEST_CASE("ListIndirect draw: a read back replaces each placeholder by its slot's word", "[gpu-written-list-indirect]") {
+    int reads = 0;
+    const auto read = [&reads](std::uint32_t slot) {
+        ++reads;
+        return std::array<std::uint32_t, LI::SlotWords>{slot * 10, slot * 10 + 1, slot * 10 + 2};
+    };
+    CHECK(LI::ResolveWord(LI::Placeholder(4, 1), read) == 41U);
+    CHECK(LI::ResolveWord(LI::Placeholder(6, 0), read) == 60U);
+    CHECK(LI::ResolveWord(77, read) == 77U);
+    CHECK(reads == 2);
 }
