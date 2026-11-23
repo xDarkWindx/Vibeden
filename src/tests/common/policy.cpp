@@ -69,8 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The thirty-ninth (docs/critical-path-study.md 8.6, SL-1, front_wake) at its default (sleep) is the last.
-const std::string front_wake_default = ", front_wake=sleep (origin: default; compat; boundary: process)";
+// The fortieth (docs/critical-path-study.md 8.6, SL-2, release_landing) at its default (at-once) is the last.
+const std::string release_landing_default = ", release_landing=at-once (origin: default; compat; boundary: process)";
+// The thirty-ninth (docs/critical-path-study.md 8.6, SL-1, front_wake) at its default (sleep) comes before it.
+const std::string front_wake_default =
+    ", front_wake=sleep (origin: default; compat; boundary: process)" + release_landing_default;
 // The thirty-eighth (docs/gpu-contract-inventory.md 7.10.43, VM-1, collector_reach) at its default (skip-free) comes before it.
 const std::string collector_reach_skip_free_text =
     "experimental: mitigation: the collector's pass does not spend its cap of images looked at on images it may not "
@@ -1378,7 +1381,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 39);
+    CHECK(P::kEntries.size() == 40);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2698,7 +2701,7 @@ TEST_CASE("policy front_wake: sleep by default, event selectable, said in the ef
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_wake=event"}}), {}, settings)[0].text.ends_with(
         ", front_wake=event (origin: EDEN_POLICY; experimental: experiment SL-1: the front waits on an event (new "
         "command, landed write on a waited word) and polls in short slices for guest CPU stores; off by default; "
-        "boundary: process)"));
+        "boundary: process)" + release_landing_default));
     CHECK(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).front_wake_event == false);
     for (const char* raw : {"front_wake=Event", "front_wake=", "front_wake=1", "front_wake=event,front_wake=sleep"}) {
         INFO(raw);
@@ -2711,4 +2714,27 @@ TEST_CASE("policy front_wake: sleep by default, event selectable, said in the ef
     CHECK(P::kEntries[38].modes.size() == 2);
     CHECK(P::kEntries[38].default_mode == 0);
     CHECK(P::kEntries[38].alias.empty());
+}
+
+TEST_CASE("policy release_landing: at-once by default, fenced selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK_FALSE(Resolve().release_landing_fenced);
+    CHECK(Resolve().resolution.selected[39].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).release_landing_fenced);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}), {}, settings)[0].text.ends_with(
+        ", release_landing=fenced (origin: EDEN_POLICY; experimental: experiment SL-2: a release marked as a fence lands "
+        "behind a fence of its own, after the downloads before it; the unmet acquire does not wait for the GPU; off by "
+        "default; boundary: process)"));
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_wake=event"}}).release_landing_fenced);
+    for (const char* raw : {"release_landing=Fenced", "release_landing=", "release_landing=1",
+                            "release_landing=fenced,release_landing=at-once"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.release_landing_fenced);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[39].name == "release_landing");
+    CHECK(P::kEntries[39].default_mode == 0);
+    CHECK(P::kEntries[39].alias.empty());
 }

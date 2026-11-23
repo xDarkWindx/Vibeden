@@ -1154,6 +1154,20 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(front_wake_sleeps_woken),
                per_s(VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Command)),
                per_s(VideoCommon::FrontWake::SessionEvent().TakeNotified(VideoCommon::FrontWake::Origin::Latch)));
+    // SL-2 (docs/critical-path-study.md 8.6): release_landing=fenced moves the first three; the dropped reports count in any
+    // mode.
+    {
+        const u64 landed = Take(shared.landing_fenced);
+        const u64 landed_ticks = Take(shared.landing_fenced_ticks);
+        STATS_LINE(Split, Medium, false,
+                   "Release landing (SL-2, release_landing={}): releases behind their own fence {:.0f}/s, {:.0f} us from "
+                   "the release to the landing on average; forced fence waits skipped {:.0f}/s; deferred reports dropped "
+                   "by the publication: address invalidated {:.0f}/s, a newer report won {:.0f}/s",
+                   Core::Policy::Session().release_landing_fenced ? "fenced" : "at-once", per_s(landed),
+                   landed != 0 ? static_cast<double>(landed_ticks) / ticks_per_us / static_cast<double>(landed) : 0.0,
+                   per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
+                   per_s(Take(shared.report_dropped_suppressed)));
+    }
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "

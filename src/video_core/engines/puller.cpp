@@ -253,6 +253,12 @@ NativeAcquireFences::Mode AcquireFencesMode() {
     return mode;
 }
 
+// SL-2 (docs/critical-path-study.md 8.6): policy release_landing, read once by the front.
+bool ReleaseLandingFenced() {
+    static const bool fenced = Core::Policy::Session().release_landing_fenced;
+    return fenced;
+}
+
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
 // host GPU to finish all it was given), then the word again; its time goes to `ticks`. Called by the front after a full
 // drain (the back is idle), before it sends anything else. D5, statistics only (`probe`): the fence manager's state
@@ -490,7 +496,15 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
-        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle)) {
+        NativeAcquireFences::Action check = acquire_fences.OnCheck(AcquireFencesMode(), idle);
+        if (check == NativeAcquireFences::Action::Force && ReleaseLandingFenced()) {
+            // SL-2: no forced wait on the idle turn either.
+            if (BackStats::Enabled()) {
+                BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
+            }
+            check = NativeAcquireFences::Action::Release;
+        }
+        switch (check) {
         case NativeAcquireFences::Action::None:
             break;
         case NativeAcquireFences::Action::Release:
@@ -638,7 +652,14 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
                         fence_work = dma_pusher.rasterizer->PendingFenceWork();
                     }
-                    if (NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force) {
+                    // SL-2 (release_landing=fenced): the releases land behind their own fences, after the downloads
+                    // before them; the unmet acquire only releases what the GPU finished and suspends.
+                    const bool force_at_acquire =
+                        NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force;
+                    if (force_at_acquire && ReleaseLandingFenced() && BackStats::Enabled()) {
+                        BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
+                    }
+                    if (force_at_acquire && !ReleaseLandingFenced()) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
                                                      BackStats::shared.acquire_fence_ticks,
                                                      NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work

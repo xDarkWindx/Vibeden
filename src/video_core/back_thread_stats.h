@@ -439,6 +439,10 @@ struct Shared {
     /// and 500 us sleeps that ran out or were woken. The wakes by origin are FrontWake's own counters.
     std::atomic<u64> front_wake_poll_slices{}, front_wake_poll_woken{}, front_wake_sleep_timeouts{},
         front_wake_sleep_woken{};
+    /// SL-2 (release_landing=fenced): releases landed behind a fence of their own and the ticks from the release to its
+    /// landing; forced fence waits the unmet acquire skipped; deferred reports the publication dropped (any mode).
+    std::atomic<u64> landing_fenced{}, landing_fenced_ticks{}, landing_forced_waits_avoided{};
+    std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
     /// C-2 (docs/ocarina-walk-design.md 38): draw.end in an instance loop the front left out (Maxwell3D::FrontWrite);
     /// each would have been an instance accumulated on the back (DrawEndOutcomes, the D4 line).
     std::atomic<u64> draw_end_not_sent{};

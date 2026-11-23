@@ -13,6 +13,7 @@
 #include "common/logging.h"
 #include "shader_recompiler/exception.h"
 #include "core/core.h"
+#include "core/policy_registry.h"
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -193,7 +194,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 if (flags & (1U << 26)) {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmdAdd);
                     const AA::PublishScope publish{AA::Producer::QmdAdd}; // docs/draw-path-plan.md 27, the QMD feed
-                    rasterizer->SignalFenceCoalesced([this, address, payload, target] {
+                    auto add_release = [this, address, payload, target] {
                         if (target.bound) {
                             VideoCommon::RenderPages::NoteStreamWrite(&memory_manager, address, sizeof(u32));
                             const u32 bound_value = memory_manager.AddU32AtDevice(target.device, payload);
@@ -212,7 +213,20 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                                 AA::PublishLanded(*device, value);
                             }
                         }
-                    });
+                    };
+                    // SL-2 (release_landing=fenced): behind a fence of its own, landing on the fence thread with the
+                    // publication scope of this entry (see QueryCacheBase::CounterReportAt).
+                    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
+                    if (release_landing_fenced) {
+                        rasterizer->SignalFenceBehind([add_release, scope = AA::publishing] {
+                            const auto saved = AA::publishing;
+                            AA::publishing = scope;
+                            add_release();
+                            AA::publishing = saved;
+                        });
+                    } else {
+                        rasterizer->SignalFenceCoalesced(std::move(add_release));
+                    }
                 } else {
                     VideoCommon::BackStats::NoteRelease(address, VideoCommon::BackStats::ReleaseQmd);
                     const AA::PublishScope publish{AA::Producer::Qmd};

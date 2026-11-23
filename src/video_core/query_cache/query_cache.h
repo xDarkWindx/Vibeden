@@ -34,6 +34,9 @@
 #include "video_core/ring_shortcuts.h"
 #include "video_core/accuracy_parts.h"
 #include "video_core/back_thread_stats.h"
+#include "common/log_budget.h"
+#include "video_core/engines/acquire_answer.h"
+#include "video_core/front_wake.h"
 
 namespace VideoCommon {
 
@@ -275,6 +278,28 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
     if (outcome == VideoCommon::QueryPublication::Outcome::NotFinal) [[unlikely]] {
         LOG_ERROR(HW_GPU, "Query report value not synchronized. Consider increasing GPU accuracy.");
     }
+    // SL-2 (AGENTS.md 5.1): a deferred report the publication drops (the guest invalidated the address, or a newer report
+    // won it) is counted, and logged when a suspended channel waits for that word: its release never lands.
+    if (outcome == VideoCommon::QueryPublication::Outcome::Invalidated ||
+        outcome == VideoCommon::QueryPublication::Outcome::Suppressed) [[unlikely]] {
+        const bool invalidated = outcome == VideoCommon::QueryPublication::Outcome::Invalidated;
+        if (VideoCommon::BackStats::Enabled()) {
+            VideoCommon::BackStats::Add(invalidated ? VideoCommon::BackStats::shared.report_dropped_invalidated
+                                                    : VideoCommon::BackStats::shared.report_dropped_suppressed,
+                                        1);
+        }
+        const u64 device = (early_page << Core::DEVICE_PAGEBITS) | early_offset;
+        if (VideoCommon::FrontWake::SessionWords().Waits(device)) {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[ReleaseLanding] a report to {:#x}, which a suspended channel waits for, was dropped ({}): its "
+                          "value {:#x} never lands; {} in this session",
+                          device, invalidated ? "the address was invalidated" : "a newer report won the address",
+                          static_cast<u32>(query_base->value), note.total);
+            }
+        }
+    }
     if (!is_synced) [[likely]] {
         impl->pending_unregister.push_back(query_location);
     }
@@ -322,7 +347,11 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     // Payload is. An accumulated report (samples) follows the normal path even with IsAFence: it is
     // registered, receives rewrites and invalidations, and publishes its final value in fencing order (7.5.9).
     const bool final_at_creation = True(query->flags & QueryFlagBits::IsFinalValueSynced);
-    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
+    // SL-2 (docs/critical-path-study.md 8.6, release_landing=fenced): a report marked as a fence always lands behind a fence
+    // of its own (below), registered until it runs.
+    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
+    const bool fenced = is_fence && release_landing_fenced;
+    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation && !fenced;
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
     // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a
@@ -360,7 +389,25 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         }
         return ReportOperation{this, query, pointer, pointer_timestamp, cpu_addr, query_location.raw, is_synced};
     };
-    if (is_fence) {
+    if (fenced) {
+        // SL-2 (own port of the mechanism of xDarkWindx/xLichx 1d471c6, query_cache.h 399-402): behind a fence of its own,
+        // landing on the fence thread after that fence's downloads. What the back would have published for acquire_answer
+        // (its producer and the position after the entry, PublishScope) is taken here and published at the landing, so
+        // the published value only counts once it is in memory. The landing also lights the front's latch (FrontWake).
+        const u64 created = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
+        impl->rasterizer.SignalFenceBehind(
+            [operation = make_operation(), scope = Tegra::Engines::AcquireAnswer::publishing, created] {
+                const auto saved = Tegra::Engines::AcquireAnswer::publishing;
+                Tegra::Engines::AcquireAnswer::publishing = scope;
+                operation();
+                Tegra::Engines::AcquireAnswer::publishing = saved;
+                if (created != 0) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.landing_fenced, 1);
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.landing_fenced_ticks,
+                                                VideoCommon::BackStats::Stamp() - created);
+                }
+            });
+    } else if (is_fence) {
         if (is_synced) {
             impl->rasterizer.SignalFenceCoalesced(make_operation());
         } else {
