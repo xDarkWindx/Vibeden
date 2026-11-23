@@ -28,7 +28,18 @@ MUTATIONS = {
     "bound-removed": ("if (frames_ms.size() < MaxFrames) {", "if (true) {"),
     "dropped-not-counted": ("                ++dropped;\n", ""),
     "dropped-not-reset-by-take": ("        dropped = 0;\n        std::vector<double> out;", "        std::vector<double> out;"),
-}
+    # Policies panel (split, summary, columns).
+    "split-keeps-last-only": ("policies = comma == std::string_view::npos ? std::string_view{} : policies.substr(comma + 2);",
+                              "policies = std::string_view{};"),
+    "split-counts-any-entry": ("        if (entry.find('=') != std::string_view::npos) {\n            ++list.non_default;",
+                               "        if (true) {\n            ++list.non_default;"),
+    "split-drops-odd-entry": ("        list.entries.emplace_back(entry);\n",
+                              "        if (entry.find('=') != std::string_view::npos) {\n            list.entries.emplace_back(entry);\n        }\n"),
+    "summary-hides-error": ("    if (list.non_default != list.entries.size()) {", "    if (false) {"),
+    "columns-cut-at-max-rows": ("    const std::size_t count = (entries.size() + max_rows - 1) / max_rows;",
+                                "    const std::size_t count = 1;"),
+    "columns-not-balanced": ("    const std::size_t rows = (entries.size() + count - 1) / count;",
+                             "    const std::size_t rows = max_rows;"),}
 
 if __name__ == "__main__":
     argv = sys.argv[1:]

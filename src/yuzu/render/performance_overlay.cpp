@@ -14,16 +14,20 @@
 #include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 
 #include <QChart>
 #include <QChartView>
+#include <QFontMetrics>
 #include <QGraphicsLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineSeries>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QVBoxLayout>
 #include <QValueAxis>
 
 // TODO(crueter): Reset samples when user changes turbo, slow, etc.
@@ -257,9 +261,10 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
 
 void PerformanceOverlay::updateContext() {
     namespace F = Common::OverlayFigures;
-    const std::string policies = F::CompactPolicies(Core::Policy::NonDefaultPolicies());
-    const QString policyText = policies.empty() ? tr("policies: default")
-                                                : tr("policies: %1").arg(QString::fromStdString(policies));
+    // Only the count here: the whole list is the policies panel's (PoliciesOverlay), so a long profile does not push
+    // this overlay off the window.
+    const QString policyText = tr("policies: %1").arg(
+        QString::fromStdString(F::PolicySummary(F::SplitPolicies(Core::Policy::NonDefaultPolicies()))));
     const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_gameStart);
     const QString statsText = tr("stats: %1").arg(QString::fromStdString(VideoCommon::BackStats::SelectionDescription()));
     const QString upText = tr("up %1:%2")
@@ -342,4 +347,91 @@ void PerformanceOverlay::mouseMoveEvent(QMouseEvent* event) {
 
 void PerformanceOverlay::closeEvent(QCloseEvent* event) {
     emit closed();
+}
+
+namespace {
+// Gap between the policies panel and the game's top right corner, in pixels.
+constexpr int POLICIES_EDGE = 10;
+} // namespace
+
+PoliciesOverlay::PoliciesOverlay(MainWindow* parent, QWidget* anchor)
+    : QWidget(parent), m_mainWindow{parent}, m_anchor{anchor} {
+    // A frameless tool window over the game like the performance overlay, but input passes through it and it never
+    // takes the focus: a click or a key meant for the game reaches the game.
+    setAttribute(Qt::WA_TranslucentBackground);
+    setAttribute(Qt::WA_ShowWithoutActivating);
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowTransparentForInput |
+                   Qt::WindowDoesNotAcceptFocus);
+    setFocusPolicy(Qt::NoFocus);
+
+    // The performance overlay's context lines: its .ui font at 8 points.
+    QFont textFont(QStringLiteral("Sans Serif"));
+    textFont.setPointSize(8);
+    setFont(textFont);
+
+    auto* box = new QVBoxLayout(this);
+    m_title = new QLabel(this);
+    m_title->setTextInteractionFlags(Qt::NoTextInteraction);
+    box->addWidget(m_title);
+    m_columnsLayout = new QHBoxLayout();
+    m_columnsLayout->setSpacing(12);
+    box->addLayout(m_columnsLayout);
+
+    connect(parent, &MainWindow::positionChanged, this, [this] { resetPosition(); });
+    connect(parent, &MainWindow::sizeChanged, this, [this] { resetPosition(); });
+}
+
+void PoliciesOverlay::showEvent(QShowEvent* event) {
+    updatePolicies();
+    QWidget::showEvent(event);
+}
+
+void PoliciesOverlay::updatePolicies() {
+    namespace F = Common::OverlayFigures;
+    const F::PolicyList list = F::SplitPolicies(Core::Policy::NonDefaultPolicies());
+    m_title->setText(list.entries.empty() ? tr("policies: default") : tr("policies"));
+
+    // Lines that fit in the game's height under the title: more columns instead of a cut list.
+    const QWidget* area = !m_anchor.isNull() && m_anchor->isVisible() ? m_anchor.data() : m_mainWindow;
+    const int line = std::max(1, QFontMetrics(font()).lineSpacing());
+    const QMargins margins = layout()->contentsMargins();
+    const int room = area->height() - 2 * POLICIES_EDGE - margins.top() - margins.bottom() - line -
+                     layout()->spacing();
+    const std::vector<std::string> columns =
+        F::PolicyColumns(list.entries, static_cast<std::size_t>(std::max(1, room / line)));
+    if (columns != m_shownColumns) {
+        while (m_columns.size() < columns.size()) {
+            auto* label = new QLabel(this);
+            label->setTextInteractionFlags(Qt::NoTextInteraction);
+            label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+            m_columnsLayout->addWidget(label, 0, Qt::AlignTop);
+            m_columns.push_back(label);
+        }
+        for (std::size_t i = 0; i < m_columns.size(); ++i) {
+            m_columns[i]->setText(i < columns.size() ? QString::fromStdString(columns[i]) : QString{});
+            m_columns[i]->setVisible(i < columns.size());
+        }
+        m_shownColumns = columns;
+    }
+    // resize, not adjustSize: adjustSize caps a window at 2/3 of the screen, which would cut a fullscreen list.
+    resize(sizeHint());
+    resetPosition();
+}
+
+void PoliciesOverlay::resetPosition() {
+    const QWidget* area = !m_anchor.isNull() && m_anchor->isVisible() ? m_anchor.data() : m_mainWindow;
+    const QPoint topRight = area->mapToGlobal(QPoint{area->width(), 0});
+    move(topRight.x() - width() - POLICIES_EDGE, topRight.y() + POLICIES_EDGE);
+}
+
+void PoliciesOverlay::paintEvent(QPaintEvent* event) {
+    QPainter painter(this);
+
+    painter.setRenderHint(QPainter::Antialiasing);
+
+    painter.setBrush(m_background);
+    painter.setPen(Qt::NoPen);
+
+    painter.drawRoundedRect(rect(), 10.0, 10.0);
 }

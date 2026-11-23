@@ -6,7 +6,9 @@
 #include <chrono>
 #include <cstdint>
 #include <deque>
+#include <string>
 #include <vector>
+#include <QPointer>
 #include <QWidget>
 
 #include "common/overlay_figures.h"
@@ -21,6 +23,7 @@ namespace Ui {
 class PerformanceOverlay;
 }
 
+class QHBoxLayout;
 class QLabel;
 class QLineSeries;
 class QChart;
@@ -99,4 +102,35 @@ private:
 
 signals:
     void closed();
+};
+
+/// The policies panel, at the top right of the game: every non-default policy, one per line, so a screenshot carries
+/// the whole profile (the performance overlay only says how many). It adds columns instead of cutting when the game is
+/// too short for the list. Its own View action, independent of the performance overlay; it takes neither the mouse nor
+/// the focus, and is not dragged.
+class PoliciesOverlay : public QWidget {
+    Q_OBJECT
+
+public:
+    /// `anchor`: the widget the game renders into; its top right corner places the panel (the main window when null).
+    explicit PoliciesOverlay(MainWindow* parent, QWidget* anchor);
+
+    /// Takes the policies text again and follows the anchor: called on show and by the main window at the stats rate
+    /// while visible, which also catches a detached render window that moved or went fullscreen.
+    void updatePolicies();
+
+protected:
+    void showEvent(QShowEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
+
+private:
+    void resetPosition();
+
+    MainWindow* m_mainWindow = nullptr;
+    QPointer<QWidget> m_anchor;
+    QLabel* m_title = nullptr;
+    QHBoxLayout* m_columnsLayout = nullptr;
+    std::vector<QLabel*> m_columns;
+    std::vector<std::string> m_shownColumns;
+    QColor m_background{127, 127, 127, 190};
 };

@@ -47,7 +47,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | --- | --- |
 | `src/common/page_filtered_range_set.h` | CQ4 (perf-ledger.md 9.2): `Common::RangeSet` com um bit por página de 4 KiB na frente; `Intersects` negativo sem a árvore; puro |
 | `src/common/log_budget.h` | Smell-D4: limitador de log por partida (primeiras N e potências de dois); puro |
-| `src/common/overlay_figures.h` | cauda 60 s, 1% low, assentado; puro |
+| `src/common/overlay_figures.h` | cauda 60 s, 1% low, assentado, colunas do painel de políticas; puro |
 | `src/common/thread_budget.h`, `src/common/thread_budget.cpp` | linhas de thread do overlay: registro por nome, giro carimbado nas bordas da espera, fração de CPU por `Take` (porte próprio do `frame_budget` do Fritchii) |
 | `src/common/thread_budget_view.h` | linhas de thread do overlay: amostra → ms por quadro, trabalho = CPU − giro, "limited by", texto do overlay e do `[ThreadBudget]`; puro |
 | `src/common/policy.h` | L4: tipos comuns das políticas (fronteira de aplicação, origem do valor, nível de log); base de `core/policy_registry.h` |

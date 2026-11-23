@@ -147,17 +147,57 @@ TEST_CASE("Overlay frame capture: frames nobody takes are bounded and the loss i
     REQUIRE(dropped == 0);
 }
 
-TEST_CASE("Overlay policies: the drain routes fold into one entry and a long list is cut and counted", "[overlay]") {
+TEST_CASE("Overlay policies: the list splits one entry per line and the summary counts it", "[overlay]") {
     namespace F = Common::OverlayFigures;
-    REQUIRE(F::CompactPolicies("") == "");
-    REQUIRE(F::CompactPolicies("render_thread=on, front_wake=event") == "render_thread=on, front_wake=event");
-    // The family folds where its first entry was, by mode, with the count.
-    REQUIRE(F::CompactPolicies("a=1, route_drain_acquire=e, route_drain_list_cut=e, b=2, route_drain_bind=e-r, "
-                               "route_carried_draw=post") ==
-            "a=1, route_drain_*=e (2), route_drain_*=e-r (1), b=2, route_carried_draw=post");
-    // Past the limit the rest is counted, after folding.
-    REQUIRE(F::CompactPolicies("a=1, b=2, c=3, d=4", 2) == "a=1, b=2, +2 more");
-    REQUIRE(F::CompactPolicies("a=1, b=2", 2) == "a=1, b=2");
-    REQUIRE(F::CompactPolicies("route_drain_x=e, route_drain_y=e, a=1", 1) == "route_drain_*=e (2), +1 more");
+    const F::PolicyList none = F::SplitPolicies("");
+    REQUIRE(none.entries.empty());
+    REQUIRE(none.non_default == 0);
+    REQUIRE(F::PolicySummary(none) == "default");
+
+    const F::PolicyList two = F::SplitPolicies("render_thread=on, route_drain_bind=e-r");
+    REQUIRE(two.entries == std::vector<std::string>{"render_thread=on", "route_drain_bind=e-r"});
+    REQUIRE(two.non_default == 2);
+    REQUIRE(F::PolicySummary(two) == "2 non-default");
+
+    // Every entry is kept, in order, whatever the length: the panel shows the whole profile.
+    std::string text;
+    for (int i = 0; i < 20; ++i) {
+        text += (i == 0 ? "" : ", ") + std::string{"p"} + std::to_string(i) + "=x";
+    }
+    const F::PolicyList twenty = F::SplitPolicies(text);
+    REQUIRE(twenty.entries.size() == 20);
+    REQUIRE(twenty.entries.front() == "p0=x");
+    REQUIRE(twenty.entries.back() == "p19=x");
+    REQUIRE(F::PolicySummary(twenty) == "20 non-default");
+
+    // A registry error is not a "name=mode" entry: shown verbatim, never counted as a policy.
+    const F::PolicyList broken = F::SplitPolicies("invalid registry");
+    REQUIRE(broken.entries == std::vector<std::string>{"invalid registry"});
+    REQUIRE(broken.non_default == 0);
+    REQUIRE(F::PolicySummary(broken) == "invalid registry");
+}
+
+TEST_CASE("Overlay policies: the panel adds columns instead of cutting, balanced", "[overlay]") {
+    namespace F = Common::OverlayFigures;
+    REQUIRE(F::PolicyColumns({}, 10).empty());
+    // Fits: one column, one entry per line.
+    REQUIRE(F::PolicyColumns({"a=1", "b=2", "c=3"}, 3) == std::vector<std::string>{"a=1\nb=2\nc=3"});
+    // One row short: two columns of 2 and 2, not 3 and 1.
+    REQUIRE(F::PolicyColumns({"a=1", "b=2", "c=3", "d=4"}, 3) == std::vector<std::string>{"a=1\nb=2", "c=3\nd=4"});
+    // Odd count: the last column is the shorter one.
+    REQUIRE(F::PolicyColumns({"a", "b", "c", "d", "e"}, 4) == std::vector<std::string>{"a\nb\nc", "d\ne"});
+    // A very short window still keeps every entry; 0 rows counts as 1.
+    REQUIRE(F::PolicyColumns({"a", "b", "c"}, 0) == std::vector<std::string>{"a", "b", "c"});
+    // 20 entries in 12 rows: two columns of 10, all 20 present.
+    std::vector<std::string> twenty;
+    for (int i = 0; i < 20; ++i) {
+        twenty.push_back("p" + std::to_string(i));
+    }
+    const auto columns = F::PolicyColumns(twenty, 12);
+    REQUIRE(columns.size() == 2);
+    REQUIRE(columns[0].starts_with("p0\n"));
+    REQUIRE(columns[0].ends_with("\np9"));
+    REQUIRE(columns[1].starts_with("p10\n"));
+    REQUIRE(columns[1].ends_with("\np19"));
 }
 
