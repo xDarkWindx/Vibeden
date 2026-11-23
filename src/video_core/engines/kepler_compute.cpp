@@ -19,6 +19,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/engines/list_indirect_engine.h"
 #include "video_core/front_qmd.h"
 #include "video_core/map_generation.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -74,51 +75,21 @@ bool ListIndirectOn() {
     return on;
 }
 
-void ReleaseListSlotNow(LI::SlotTable* table, u32 slot) {
-    if (!table->Release(slot)) {
-        // Nothing fails in silence (AGENTS.md 5.1): a release without a hold is a bookkeeping error.
-        static std::atomic<u32> logged{};
-        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
-            LOG_ERROR(HW_GPU, "[ListIndirect] slot {} released without a hold", slot);
-        }
-    }
-}
+// SL-5: the slot helpers the 3D engine's front shares (list_indirect_engine.h).
+using VideoCommon::ListIndirect::EngineSide::ReleaseSlot;
+using VideoCommon::ListIndirect::EngineSide::ReadSlots;
 
-/// SL-5: the front let go of `slot`: the back drops the front's hold after everything sent with its placeholders; at
-/// once with the split stopped (the back is gone).
 void ReleaseListSlot(VideoCommon::GpuSplit& split, VideoCore::RasterizerInterface* rasterizer, u32 slot) {
-    LI::SlotTable* const table = rasterizer->ListSlots();
-    if (table == nullptr) {
-        return;
-    }
-    if (!split.Active()) {
-        ReleaseListSlotNow(table, slot);
-        return;
-    }
-    split.DeferClassified([table, slot] { ReleaseListSlotNow(table, slot); });
+    ReleaseSlot(split, rasterizer, slot);
 }
 
-/// SL-5: the words of `slots` for the front: it drains the split (the back recorded every snapshot sent before) and
-/// reads them on the host GPU, as the "cut" path reads an entry. With the split stopped, at once.
 void ReadListSlots(VideoCommon::GpuSplit& split, VideoCore::RasterizerInterface* rasterizer,
                    std::span<const u32> slots, std::span<u32> words) {
-    namespace BackStats = VideoCommon::BackStats;
-    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-    if (split.Active()) {
-        split.Drain(BackStats::DrainGpuWrittenList);
-    }
-    rasterizer->ReadListSlots(slots, words);
-    if (read_start != 0) {
-        BackStats::Add(BackStats::shared.list_indirect.slots_read, slots.size());
-        BackStats::Add(BackStats::shared.list_indirect.read_ticks, BackStats::Stamp() - read_start);
-    }
+    ReadSlots(split, rasterizer, slots, words);
 }
 
 void NoteListReadBack(LI::ReadBack reason) {
-    if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::Add(
-            VideoCommon::BackStats::shared.list_indirect.read_back[static_cast<size_t>(reason)], 1);
-    }
+    VideoCommon::ListIndirect::EngineSide::NoteReadBack(reason);
 }
 
 /// A compute macro call as LI::ComputeFront sees it (its Context).

@@ -313,6 +313,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/front_instance_loop.h` | C-2 (ocarina-walk-design.md 38, 41.1): laço de instância na frente; não manda `draw.end` no laço nem `vertex_buffer.first/count` repetido; porte do Fritchii `bd27dc7` |
 | `src/video_core/engines/front_method_class.h` | CQ5: a classe de cada método 3D numa tabela `constexpr`, lida por `FrontWrite` e `DrawManager::IsInstanceLoopMethod` |
 | `src/video_core/engines/macro_back_writable.h` | métodos 3D que uma macro na trás pode escrever |
+| `src/video_core/engines/list_indirect_engine.h` | SL-5: o que as frentes de compute e 3D fazem com os slots do renderizador (soltar, ler de volta com dreno, contar a leitura) |
 | `src/video_core/engines/front_sim_note.h` | MD: `NoteSent` classifica cada método 3D |
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9: política `native_acquire_fences`; puro |
 | `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |

@@ -57,6 +57,7 @@ add_library(video_core STATIC
     engines/macro_back_writable.h
     engines/kepler_compute.cpp
     engines/kepler_compute.h
+    engines/list_indirect_engine.h
     engines/kepler_memory.cpp
     engines/kepler_memory.h
     engines/maxwell_3d.cpp
