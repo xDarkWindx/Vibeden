@@ -180,6 +180,9 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
+    /// SL-2 (release_landing=fenced): fence-marked reports a newer fence-marked report took the address from, still to
+    /// land in fence order (QueryPublication::InOrderReports); under cache_mutex.
+    VideoCommon::QueryPublication::InOrderReports<QueryCacheBase<Traits>::QueryLocation> in_order_reports;
 };
 
 template <typename Traits>
@@ -430,6 +433,14 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                 // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
                 Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
             };
+            if (release_landing_fenced) {
+                // SL-2: it wins the word out of fence order, from the fence-marked reports kept there too. A kept one
+                // that already landed wrote before this; one that has not sees the mark and does not write after it.
+                std::scoped_lock lock{cache_mutex};
+                VideoCommon::QueryPublication::OutOfOrder(cpu_addr, sizeof(u32), QueryFlagBits::IsRewritten,
+                                                          impl->in_order_reports,
+                                                          [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
+            }
             VideoCommon::QueryPublication::PublishEarly(
                 cache_mutex, cached_queries, early_page, early_offset,
                 [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, write_payload);
@@ -458,8 +469,11 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
             sub_container.insert_or_assign(base, query_location);
             return;
         }
+        // SL-2 (release_landing=fenced): a fence-marked report over a fence-marked one keeps the older to land first, in
+        // fence order; any other newer report rewrites the older (QueryPublication::Supersede).
         auto* old_query = impl->ObtainQuery(it_current->second);
-        old_query->flags |= QueryFlagBits::IsRewritten;
+        VideoCommon::QueryPublication::Supersede(*old_query, it_current->second, cpu_addr, fenced, impl->in_order_reports,
+                                                 [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
         sub_container.insert_or_assign(base, query_location);
     }
 }
@@ -487,6 +501,9 @@ void QueryCacheBase<Traits>::UnregisterPending() {
                     it1->second.erase(it2);
                 }
             }
+        }
+        if (!impl->in_order_reports.Empty()) [[unlikely]] {
+            impl->in_order_reports.Remove(loc); // SL-2: before its slot is reused
         }
         streamer->Free(query_id);
     }
@@ -703,6 +720,19 @@ void QueryCacheBase<Traits>::PopAsyncFlushes() {
 }
 
 // Invalidation
+
+template <typename Traits>
+void QueryCacheBase<Traits>::InvalidateInOrder(VAddr addr, std::size_t size) {
+    // SL-2 (release_landing=fenced): the invalidation reaches the fence-marked reports kept at the range too, or the
+    // older one would land over the words that invalidated the newer.
+    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
+    if (!release_landing_fenced) [[likely]] {
+        return;
+    }
+    std::scoped_lock lock{cache_mutex};
+    VideoCommon::QueryPublication::OutOfOrder(addr, size, QueryFlagBits::IsInvalidated, impl->in_order_reports,
+                                              [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
+}
 
 template <typename Traits>
 void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocation location) {

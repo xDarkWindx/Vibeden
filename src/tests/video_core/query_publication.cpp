@@ -15,6 +15,7 @@
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/query_cache/query_base.h"
+#include "video_core/front_wake.h"
 #include "video_core/query_cache/query_publication.h"
 
 namespace {
@@ -291,4 +292,108 @@ TEST_CASE("Final absolute sample is not written again by publication", "[query-p
     CHECK(written == 91);
     CHECK(streamer.accumulation == 91);
     CHECK(query.value.writes == 0);
+}
+
+// SL-2 (release_landing=fenced): a fence-marked report is its own fence operation and is never skipped for a newer one.
+namespace {
+constexpr u64 Word = (World::Page << 12) | World::Offset; // the device word of World's address (4 KiB pages here)
+
+// The registration CounterReportAt does under the cache mutex, with the production decision (QP::Supersede).
+void RegisterOver(World& w, QP::InOrderReports<u32>& in_order, u32 id, bool fenced) {
+    std::scoped_lock lock{w.cache_mutex};
+    auto& sub = w.cache[World::Page];
+    if (const auto it = sub.find(World::Offset); it != sub.end()) {
+        QP::Supersede(w.queries[it->second], it->second, Word, fenced, in_order, w.Obtain());
+    }
+    sub[World::Offset] = id;
+}
+} // namespace
+
+TEST_CASE("Fenced: two fence-marked reports to one address both land in order, and the first one lights its waiter",
+          "[query-publication][sl2]") {
+    namespace FW = VideoCommon::FrontWake;
+    World w;
+    QP::InOrderReports<u32> in_order;
+    FW::SuspendedWords words;
+    int channel = 0;
+    REQUIRE(words.Add(&channel, Word, 1, FW::SuspendedWords::OpEqual)); // a channel waits for == 1
+    for (const u32 id : {1u, 2u}) {
+        w.queries[id].flags |= QueryFlagBits::IsFence;
+        w.queries[id].value = id; // R1 releases 1, R2 releases 2
+        RegisterOver(w, in_order, id, true);
+    }
+    CHECK_FALSE(True(w.queries[1].flags & QueryFlagBits::IsRewritten));
+    CHECK(in_order.Size() == 1);
+    // The fences run in order; each landing is published and lights the latch it meets (PublishLandedReport).
+    std::vector<u64> landed;
+    for (const u32 id : {1u, 2u}) {
+        FakeStreamer s;
+        FakeQuery& q = w.queries[id];
+        const auto outcome = QP::FinishReport(false, w.cache_mutex, w.cache, World::Page, World::Offset, w.Obtain(), s, q,
+                                              [&] {
+                                                  w.memory = q.value;
+                                                  landed.push_back(q.value);
+                                                  (void)words.OnWrite(Word, static_cast<u32>(q.value));
+                                              });
+        CHECK(outcome == Outcome::Written);
+        std::scoped_lock lock{w.cache_mutex};
+        in_order.Remove(id); // UnregisterPending
+    }
+    CHECK(landed == std::vector<u64>{1, 2});
+    CHECK(w.memory == 2);
+    CHECK(in_order.Empty());
+    std::uint64_t position = 0;
+    CHECK(words.TakeLit(&channel, position)); // the word now holds 2, but 1 landed: the waiter goes on
+}
+
+TEST_CASE("Fenced: a write out of fence order reaches the fence-marked reports kept at the word",
+          "[query-publication][sl2]") {
+    for (const bool invalidate : {false, true}) {
+        World w;
+        QP::InOrderReports<u32> in_order;
+        for (const u32 id : {1u, 2u}) {
+            w.queries[id].flags |= QueryFlagBits::IsFence;
+            w.queries[id].value = id;
+            RegisterOver(w, in_order, id, true);
+        }
+        if (invalidate) {
+            // InvalidateRegion: the map's report (R2) and, through InvalidateInOrder, the kept one (R1).
+            std::scoped_lock lock{w.cache_mutex};
+            w.queries[w.cache[World::Page][World::Offset]].flags |= QueryFlagBits::IsInvalidated;
+            w.cache[World::Page].erase(World::Offset);
+            QP::OutOfOrder(Word, 4, QueryFlagBits::IsInvalidated, in_order, w.Obtain());
+        } else {
+            // A report that is not fence-marked registers over them (it lands out of fence order).
+            w.queries[3].value = 3;
+            RegisterOver(w, in_order, 3, false);
+        }
+        CHECK(in_order.Empty());
+        for (const u32 id : {1u, 2u}) {
+            FakeStreamer s;
+            const Outcome outcome = w.Finish(false, w.queries[id], s);
+            CHECK(outcome == (invalidate ? Outcome::Invalidated : Outcome::Suppressed));
+        }
+        CHECK(w.write_order.empty());
+    }
+    // Another word in the kept list is not touched.
+    World w;
+    QP::InOrderReports<u32> in_order;
+    in_order.Add(Word + 4, 5);
+    QP::OutOfOrder(Word, 4, QueryFlagBits::IsInvalidated, in_order, w.Obtain());
+    CHECK(in_order.Size() == 1);
+    CHECK_FALSE(True(w.queries[5].flags & QueryFlagBits::IsInvalidated));
+}
+
+TEST_CASE("At-once: a newer fence-marked report still rewrites the older one", "[query-publication][sl2]") {
+    World w;
+    QP::InOrderReports<u32> in_order;
+    for (const u32 id : {1u, 2u}) {
+        w.queries[id].flags |= QueryFlagBits::IsFence;
+        w.queries[id].value = id;
+        RegisterOver(w, in_order, id, false);
+    }
+    CHECK(True(w.queries[1].flags & QueryFlagBits::IsRewritten));
+    CHECK(in_order.Empty());
+    FakeStreamer s;
+    CHECK(w.Finish(false, w.queries[1], s) == Outcome::Suppressed);
 }

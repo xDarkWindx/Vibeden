@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <mutex>
+#include <vector>
 
 #include "video_core/query_cache/query_base.h"
 
@@ -55,6 +57,83 @@ void PublishEarly(Mutex& mutex, Cache& cached_queries, const Key& page, const Su
     }
     Hook::AfterDecision();
     write();
+}
+
+/// SL-2 (release_landing=fenced; xDarkWindx/xLichx 1d471c6 query_cache.h 399-402: a fence-marked report is its own fence
+/// operation and is never skipped for a newer report). Fence-marked reports a newer fence-marked report took the address
+/// from: each still lands, in its fence's order, before the newer one overwrites it. A writer that wins the address out
+/// of fence order (an early report, a report the back syncs, an invalidation) must reach them too, or one would land
+/// after it. Kept under the cache mutex; empty while the policy is at-once. `Location` is the cache's stored location.
+template <typename Location>
+class InOrderReports {
+public:
+    void Add(u64 address, Location location) {
+        entries.push_back({address, location});
+    }
+    /// Calls `func(location)` for each kept report whose word overlaps [begin, end) and forgets it.
+    template <typename Func>
+    void Take(u64 begin, u64 end, Func&& func) {
+        std::erase_if(entries, [&](const Entry& entry) {
+            if (entry.address < end && begin < entry.address + sizeof(u32)) {
+                func(entry.location);
+                return true;
+            }
+            return false;
+        });
+    }
+    /// The report left the cache (it landed and its slot is freed).
+    void Remove(const Location& location) {
+        std::erase_if(entries, [&](const Entry& entry) { return Same(entry.location, location); });
+    }
+    [[nodiscard]] bool Empty() const {
+        return entries.empty();
+    }
+    [[nodiscard]] std::size_t Size() const {
+        return entries.size();
+    }
+
+private:
+    struct Entry {
+        u64 address;
+        Location location;
+    };
+    [[nodiscard]] static bool Same(const Location& a, const Location& b) {
+        if constexpr (requires { a.raw; }) {
+            return a.raw == b.raw;
+        } else {
+            return a == b;
+        }
+    }
+    std::vector<Entry> entries;
+};
+
+/// A write that wins [address, address + size) out of fence order (an early report: IsRewritten; an invalidation:
+/// IsInvalidated) reaches the fence-marked reports kept there (under the cache mutex).
+template <typename Location, typename Obtain>
+void OutOfOrder(u64 address, u64 size, QueryFlagBits mark, InOrderReports<Location>& in_order, Obtain&& obtain) {
+    if (in_order.Empty()) [[likely]] {
+        return;
+    }
+    in_order.Take(address, address + size, [&](const Location& location) {
+        if (auto* const query = obtain(location)) {
+            query->flags |= mark;
+        }
+    });
+}
+
+/// The producer registers a report at `address`, whose word `old_location` (`old_query`) held (under the cache mutex).
+/// A fence-marked newer report over a fence-marked older one with release_landing=fenced (`in_fence_order`): the older is
+/// kept to land first (InOrderReports). Any other newer report wins out of fence order: the older is rewritten (not
+/// written when its operation runs) and so is every fence-marked report still kept at the word.
+template <typename Query, typename Location, typename Obtain>
+void Supersede(Query& old_query, const Location& old_location, u64 address, bool in_fence_order,
+               InOrderReports<Location>& in_order, Obtain&& obtain) {
+    if (in_fence_order && True(old_query.flags & QueryFlagBits::IsFence)) {
+        in_order.Add(address, old_location);
+        return;
+    }
+    old_query.flags |= QueryFlagBits::IsRewritten;
+    OutOfOrder(address, sizeof(u32), QueryFlagBits::IsRewritten, in_order, obtain);
 }
 
 enum class Outcome {
