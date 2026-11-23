@@ -107,7 +107,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Onde está a distância do Ocarina para as referências (28 contra 41 a 55 FPS)? | Em tempo morto, não em trabalho: o E trabalha 23,3 ms num quadro de 36,1 (Fritchii sem render thread: 23,0 em 24,4). Fence forçado 5 ms, listas, e passo travado (121 drenos por quadro). | medido, 1 partida por braço | `critical-path-study.md` 8.1 |
 | O que a Frente fazia enquanto o E passava fome (Combo, kernel)? | De 11,55 ms por quadro: 5,62 esperando a thread de fences, 3,93 esperando o driver, 1,04 na CPU. O dreno não é tempo morto: o E trabalha em 92% dele. | medido, ETL de 37 quadros, `tools/etl-ledger` | `critical-path-study.md` 8.1 |
 | Por que a Frente drena em 73 acquires por quadro? | 51 são "maior ou igual" sobre QMD por sinal (sem nota na Frente), 15 são igualdade com o alvo já publicado, 7 legítimos; mais 33 rechecagens de igualdade, que drenam sempre. | medido (`095412`) e verificado no código | `critical-path-study.md` 8.3 |
-| `uniform_stream_reuse=keep` rende na Base? | Não isolado. Com stats (`220158`, `fa696baa`) o trecho `stage buffers` sobe de 1,11 para 2,01 µs por draw (+2,5 ms por quadro) contra as partidas sem `keep`; sem stats falta o par. | hipótese; medido só com stats, 1 partida | `critical-path-study.md` 8.7 |
+| `uniform_stream_reuse=keep` rende na Base? | Não foi demonstrado: sem stats, 37,2 ms com `keep` e 36,9 ms sem (`20167ffd`). Com stats o `keep` custa +2,5 ms em `stage buffers`, só da estatística. Saiu dos perfis de medida. | medido, 1 partida por braço, overlay | `draw-path-plan.md` 32.148 |
 
 ## Desempenho: o que os forks fazem
 
@@ -162,6 +162,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
+| Reaproveitar o draw resolvido do quadro anterior, ou guardar command lists decodificadas, tem teto no Ocarina? | Não: 0,0% dos draws repetem a assinatura (buffers 0,0%, texturas 54%, pipeline 98%) e 33,7% das palavras estão em listas repetidas; 48% das palavras são de macro. | medido (`220805`, 19 janelas) | `draw-path-plan.md` 32.148 |
 | Blocos de escritas de estado puro justificam a sonda de 3 ms/quadro? | Encerrado. Corridas de 2,16 e 2,22 palavras. A 35 ns/escrita, a parcela estimada é 1,12 ms/quadro andando e ~1,79 na sacada em dois builds, antes do custo do bloco. | medido (três partidas), custo estimado | `history/gpu-command-blocks-record.md` 5 |
 | Pular a espera forçada do acquire (política idle) acelera o Ocarina? | Acelera (23,0 FPS) mas quebra a imagem: o brilho varia a cada segundo porque a espera entregava download ao jogo; padrão voltou a force. V1 retirado como ganho. | retirada | `speed-round.md` V1.5 |
 | "A espera forçada não serve para nada no acquire" vale? | Não: a evidência (7 atendimentos em 130.772 suspensões) media se o acquire foi satisfeito, não o que a espera entrega de passagem (linha D5). | retirada | `speed-round.md` V1.5 |

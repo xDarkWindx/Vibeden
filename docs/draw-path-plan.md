@@ -855,3 +855,22 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   escritas pela GPU entram pelo mesmo `ProcessCommands`, com as palavras compostas.
 - **Testes:** `repeat_ceiling.cpp` (três casos, `clear-cover-harness`) e oito mutantes `rc-*`, mortos.
 
+### 32.148 Leitura do XP-4 e do par do `keep`: os dois tetos caem (planejador, 2026-11-23; `20167ffd`, `docs/logs/2026-11-22-xp-3dd3927/`)
+
+- **Medido (`220805`, Base `pin` e `keep`, stats `medium`, parado, 19 janelas; a linha é estável em todas).** Draws:
+  2.690 por quadro, **0,0%** com a assinatura inteira no quadro anterior; por parte: pipeline 98,0%, texturas 53,7%,
+  **buffers 0,0%**. Command lists: 8.700 listas e 270 mil palavras por quadro; **33,7%** das palavras em listas
+  repetidas; 48,2% das palavras são chamadas de macro. A partida não mede quadro: com os contadores ligados deu 52,6 ms.
+- **Decisão: as duas ideias de reaproveitamento caem** (o critério de 32.145 era 70%). O draw nunca se repete porque
+  as ligações de buffer mudam todo quadro (endereços); o pipeline repete, mas já vem do cache. A lista repetida cobre
+  um terço das palavras. Retirado do `backlog.md`; fica a gravação Vulkan em paralelo.
+- **Os contadores saem do código** (`AGENTS.md` 5.7): estão no nível `medium` do grupo `work` e custam ~12 ms por
+  quadro com stats, o que estraga qualquer partida com stats daqui em diante. Pedido ao codador.
+- **Par do `keep`, sem stats, overlay, uma partida cada:** Base `pin` com `keep` 37,2 ms; sem `keep` 36,9 ms. **Sem
+  ganho demonstrado** (a diferença é menor que o ruído de ~1 ms). O +2,5 ms de `220158` era custo da estatística com
+  `keep` ligado. `keep` sai dos perfis de medida; a retirada do código vai ao `backlog.md`, e o que a derrubaria é um
+  par no Combo.
+- **Observação aberta:** a Base sem stats deu 36,9 a 37,2 ms em `20167ffd` contra 35,3 ms em `3dd39272` (mesma noite,
+  uma partida cada, overlay ainda assentando). Pode ser ruído ou custo no caminho comum das entregas do XP-3; confere-se
+  na próxima rodada, que já mede a Base de controle.
+

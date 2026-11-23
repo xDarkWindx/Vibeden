@@ -8,6 +8,8 @@ fence, sem espera forçada.
 Classe: experimento (`AGENTS.md` 4.1). É porte do mecanismo do `xLichx` `1d471c6`; arquivos e linhas em 8.4. As duas
 peças só valem juntas (8.5 diz por que as tentativas de uma peça só falharam).
 Especificação, um commit ou mais por passo:
+  0. Retirar os contadores do XP-4 (`Repeat ceiling`, `repeat_ceiling.h`, o teste e os mutantes `rc-*`): já
+     responderam (`draw-path-plan.md` 32.148) e custam ~12 ms por quadro em toda partida com stats `medium`.
   1. SL-1, política `front_wake=event` (padrão `sleep`). No laço da Frente, com canal suspenso e fila vazia, esperar um
      evento em vez de `sleep_for(1 ms)`. Acordam a Frente: comando novo do jogo e o latch de um canal suspenso (a
      escrita que pousa na palavra esperada, na trás ou na thread de fences). A escrita da CPU do jogo não avisa: para

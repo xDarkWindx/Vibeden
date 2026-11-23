@@ -25,15 +25,15 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47):** resolvido no `dev` com `collector_reach=skip-free`; antes do `main` faltam o VM-1-D2 e a imagem conferida.
 - **SL-1 e SL-2 (`critical-path-study.md` 8.6):** porte do modelo de fence do Lichii; com o codador.
-- **XP-4 (`draw-path-plan.md` 32.147):** os dois contadores de teto, entregues; falta a partida com stats (decide o SL-6).
+- **XP-4 lido (`draw-path-plan.md` 32.148):** draws repetidos 0,0%, palavras de lista repetidas 33,7%; as duas ideias de reaproveitamento caem e os contadores saem.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | SL-1 e SL-2 (`critical-path-study.md` 8.6); a retirada do XP-1 e do XP-2 e o XP-4 estão entregues (32.147). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
+| Codador | Retirar os contadores do XP-4 (32.148); SL-1 e SL-2 (`critical-path-study.md` 8.6). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | Sem esperar o codador: (1) uma partida com stats para a linha `Repeat ceiling (XP-4)`; (2) SL-0, o build PGO. Depois da entrega de SL-1 e SL-2: Base e Combo, com e sem as duas políticas. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `critical-path-study.md` 8.6 |
+| Usuário (Windows) | Nada até a entrega de SL-1 e SL-2 (opcional: SL-0, o build PGO). Depois: Base e Combo, com e sem as duas políticas, sem `keep`. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `critical-path-study.md` 8.6 |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -66,6 +66,8 @@ Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "Reaproveitar o draw do quadro anterior" e "cache de command lists decodificadas" como alavancas | tetos medidos: 0,0% dos draws e 33,7% das palavras de lista repetem (`draw-path-plan.md` 32.148) |
+| "`uniform_stream_reuse=keep` rende na Base" | par sem stats: 37,2 ms com, 36,9 ms sem (`draw-path-plan.md` 32.148) |
 | "Na Base cortar trabalho do E quase não reduz o quadro", "o Combo chega a 42 a 48 e a 55 a 60 FPS com os Blocos Críticos" e "o escalonador de QMD na Frente é o último item" | `critical-path-study.md` 8.8: na Base o quadro acompanha o E; a distância para as referências é tempo morto, medido no kernel |
 | "O lote XP leva o Combo a 27 a 31 ms" e "a forma da referência para a espera de fence e o acquire cabe numa política" | `direct` custou +15 ms e quebrou a imagem; `posted` trava antes do jogo (32.146); a camada 2 rendeu 1,3 a 2,5 ms; a referência usa um mecanismo maior (`draw-path-plan.md` 32.145) |
 | "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |

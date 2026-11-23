@@ -662,7 +662,7 @@ não atende acquire nenhum (`ready after releasing fences 0/s`): serve só para 
 | SL-3 | latch para canal suspenso (rechecagem sem dreno) e igualdade respondida por publicado igual à memória | 33 + 15 drenos, 7,5 ms de F | Base −1 a −2 ms; Combo mais | canal preso (alarme de 2 s) |
 | SL-4 | notas da F para QMD por sinal, report 3D e cópia | 51 drenos, 7,3 ms de F | Base −1 a −2 ms; Combo mais | `acquire_answer=verify` com erro |
 | SL-5 | listas sem leitura de volta | Combo: 3,9 ms de tempo morto no kernel (5,3 ms de F nas stats); Base 2,8 ms e `Finish` 1,1 ms no E | Combo −3 a −5 ms | imagem; `gpu_list_reads=verify` |
-| SL-6 | trabalho do E: resto da camada 2, reaproveitamento de draw | E 23,3 ms; Fritchii E 16,7 e R 16,6 | Combo rumo a 20 ms | — |
+| SL-6 | trabalho do E: resto da camada 2 e equilíbrio entre E e R (o reaproveitamento de draw caiu: 0,0% de repetição, `draw-path-plan.md` 32.148) | E 23,3 ms; Fritchii E 16,7 e R 16,6 | Combo rumo a 20 ms | — |
 
 - **Base:** 36,1 → ~28 ms (35 a 36 FPS) com SL-2 a SL-5; o limite passa a ser o trabalho do E (23,3 ms, 41 a 43 FPS,
   o que as referências fazem com uma thread de trás).
@@ -677,8 +677,8 @@ não atende acquire nenhum (`ready after releasing fences 0/s`): serve só para 
 - Uma partida por número; stats inflam o E em ~6 ms; o `CvTrace` e o ETL são do mesmo dia, janelas curtas.
 - Os 43 FPS do Lichii e os 41 do Fritchii sem render thread são relatos de partidas do usuário e do Extra, não medidos
   nesta sessão; a configuração de fence deles não foi conferida (abaixo de `High` o Lichii não espera; em `High`, espera).
-- **`uniform_stream_reuse=keep` nunca foi isolado.** Em `220158`, com stats, o trecho `stage buffers` custa 2,01 µs por
-  draw contra 1,11 nas partidas sem `keep` (+2,5 ms por quadro). Pode ser custo só da estatística; falta o par sem stats.
+- **`uniform_stream_reuse=keep` foi isolado depois** (`draw-path-plan.md` 32.148): sem stats, 37,2 ms com e 36,9 ms sem.
+  Sem ganho demonstrado; o +2,5 ms de `220158` era custo da estatística.
 - O `idle` é teto: com a liberação atrás do fence o jogo espera onde precisa, e parte dos 3,5 ms pode voltar.
 - A leitura do gargalo já mudou cinco vezes nesta semana. O que derruba esta: SL-2 com a imagem certa ganhar menos de
   2,5 ms nos dois braços.
