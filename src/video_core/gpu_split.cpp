@@ -15,7 +15,6 @@
 #include "common/thread_budget.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
-#include "video_core/render_route.h"
 #include "video_core/render_thread.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
@@ -31,48 +30,7 @@
 
 namespace VideoCommon {
 
-// docs/draw-path-plan.md 32.160 (BAL-0): the route table's drain rows follow BackStats::DrainSite.
-static_assert(RenderRoute::DrainSiteCount == BackStats::DrainBackMacroVerify + 1);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBind) == BackStats::DrainBind);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainNativeAcquire) == BackStats::DrainNativeAcquire);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainSemaphoreAcquire) == BackStats::DrainSemaphoreAcquire);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainAcquire) == BackStats::DrainAcquire);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainMacroMemory) == BackStats::DrainMacroMemory);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainFront3D) == BackStats::DrainFront3D);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainFrontCompute) == BackStats::DrainFrontCompute);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainSignalSync) == BackStats::DrainSignalSync);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainListCut) == BackStats::DrainListCut);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainGpuWrittenList) == BackStats::DrainGpuWrittenList);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroRead) == BackStats::DrainBackMacroRead);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroReplay) == BackStats::DrainBackMacroReplay);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroCode) == BackStats::DrainBackMacroCode);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroEscape) == BackStats::DrainBackMacroEscape);
-static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroVerify) == BackStats::DrainBackMacroVerify);
-
 namespace {
-
-/// The front's wait for R after its wait for E (route e-r), counted and timed by site for the Routes line (statistics
-/// only: two clock reads per drain). BAL-1, route e (RenderRoute::active, only installed with render_thread=on): no wait
-/// for R here; a fatal halt R published still reaches the caller before it reads anything.
-bool WaitForRenderAtSite(u32 site, bool e_only) {
-    if (e_only) [[unlikely]] {
-        if (BackStats::Enabled()) {
-            RenderRoute::Counters::Add(RenderRoute::counters.drains[site], 1);
-        }
-        RenderThread::ThrowIfFatalHalt();
-        return false;
-    }
-    if (!BackStats::Enabled()) {
-        return RenderThread::WaitForRenderAtDrain();
-    }
-    const u64 start = BackStats::Stamp();
-    const bool waited = RenderThread::WaitForRenderAtDrain();
-    if (site < RenderRoute::DrainSiteCount) {
-        RenderRoute::Counters::Add(RenderRoute::counters.drains[site], 1);
-        RenderRoute::Counters::Add(RenderRoute::counters.drain_r_ticks[site], BackStats::Stamp() - start);
-    }
-    return waited;
-}
 
 
 void Pause() {
@@ -161,19 +119,6 @@ void GpuSplit::MaybeStart(Core::System& system_) {
                        : RingPublish::Mode::Batch;
     SetPublishEvery(PublishEvery);
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
-    // P-4 (macro_write_batch, docs/ocarina-walk-design.md 5): the front's 3D engine sends the blocks (its front state reads
-    // the policy); the back's verify reads this flag, set before it starts.
-    macro_block = {};
-    macro_block_verify = Core::Policy::Session().macro_write_batch == Core::Policy::MacroWriteBatch::Verify;
-    macro_block_logged = 0;
-    if (Core::Policy::Session().macro_write_batch != Core::Policy::MacroWriteBatch::Off) {
-        LOG_INFO(HW_GPU,
-                 "[MacroWriteBatch] macro_write_batch={}: runs of quiet 3D macro writes go as one ring entry (P-4, "
-                 "docs/ocarina-walk-design.md 5){}; only with ring_shortcuts=on ({}) and macros on the front",
-                 macro_block_verify ? "verify" : "on",
-                 macro_block_verify ? ", each pair applied as its own entry and checked" : "",
-                 Core::Policy::Session().ring_shortcuts_on ? "on" : "off: nothing is marked quiet, no block is made");
-    }
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
     active = true;
     RenderThread::LeaveFrontDrain();
@@ -282,7 +227,6 @@ void GpuSplit::Stop(bool session_end) {
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     front_engine = nullptr;
     back_engine = nullptr;
-    macro_block = {}; // P-4: its position is of the old ring
     front_macros = false;
     macro_sim.reset(); // positions begin again with the next ring
     macro_md.reset();
@@ -420,20 +364,13 @@ bool GpuSplit::Drain(u32 site) {
         waited = true;
     }
     // docs/draw-path-plan.md 29.4 (PD-2 E4e, render_thread=on): the back done is not the draws done; the render thread
-    // plays what the back posted before the front relies on a drained back (a no-op without posted draws). BAL-1: not
-    // with route e (the route read once per drain).
-    const bool e_only = RenderRoute::active.DrainWaitsForEOnly(site);
-    if (WaitForRenderAtSite(site, e_only)) {
+    // plays what the back posted before the front relies on a drained back (a no-op without posted draws).
+    if (RenderThread::WaitForRenderAtDrain()) {
         waited = true;
     }
     // PD2-E4-B8: E consumed everything sent and R played every posted packet; the front may use the scheduler safely
-    // until it commits or publishes more work (or the split starts/stops). BAL-1, route e: E consumed everything but R
-    // was not waited for: the front stands in for E only, until a rasterizer entry catches R up (PromoteFrontDrain).
-    if (e_only) [[unlikely]] {
-        RenderThread::EnterFrontEDrain(site);
-    } else {
-        RenderThread::EnterFrontDrain();
-    }
+    // until it commits or publishes more work (or the split starts/stops).
+    RenderThread::EnterFrontDrain();
     return waited;
 }
 
@@ -455,7 +392,7 @@ bool GpuSplit::WaitUntil(u64 position, u32 site) {
     }
     // E4e: every packet the back posted so far is played too (it may have posted past `position`: waiting longer is
     // sound, the precise per-entry position is not tracked).
-    if (WaitForRenderAtSite(site, RenderRoute::active.DrainWaitsForEOnly(site))) {
+    if (RenderThread::WaitForRenderAtDrain()) {
         waited = true;
     }
     return waited;
@@ -516,7 +453,7 @@ void GpuSplit::WaitListCutSlow() {
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
     // The drain can throw a fatal halt to the caller before it reads the list.
-    (void)WaitForRenderAtSite(BackStats::DrainListCut, RenderRoute::active.DrainWaitsForEOnly(BackStats::DrainListCut));
+    (void)RenderThread::WaitForRenderAtDrain();
 }
 
 void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {
@@ -680,80 +617,8 @@ size_t GpuSplit::Execute(const u64* entry) {
     case Kind::MacroEnd:
         ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));
         return 2;
-    case Kind::MacroBlock:
-        return ExecuteMacroBlock(entry);
     }
     return 1;
-}
-
-size_t GpuSplit::ExecuteMacroBlock(const u64* entry) {
-    // P-4 (macro_write_batch; docs/ocarina-walk-design.md 5): a run of 3D macro writes the front marked quiet, each what its
-    // own Direct | Quiet entry would be (Execute, Kind::Method). The sink first, once: no entry runs between two pairs, so
-    // nothing can add to it (condition (e)). No ClearNativeFailures, as for every macro write (condition (d)).
-    auto* const engine = back_engine;
-    auto* const maxwell = static_cast<Tegra::Engines::Maxwell3D*>(engine); // only Maxwell3D::FrontWrite sends blocks
-    constexpr u32 registers = static_cast<u32>(Tegra::Engines::Maxwell3D::Regs::NUM_REGS);
-    const u32 count = MacroWriteBatch::Count(entry[0]);
-    const u64* const pairs = entry + 1;
-    const bool probes =
-        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full);
-    if (!macro_block_verify) [[likely]] {
-        ConsumeSinkTimed(engine, *system);
-        const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
-        const u32 full = maxwell->ApplyQuietMacroWriteBlock(*system, pairs, count);
-        if (probes) [[unlikely]] {
-            for (u32 i = 0; i < count - full; ++i) {
-                VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, true);
-            }
-            for (u32 i = 0; i < full; ++i) {
-                VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, false);
-            }
-        }
-        if (full != 0 && BackStats::Enabled()) [[unlikely]] {
-            MacroWriteBatch::NoteBackFull(BackStats::shared.macro_write_batch, full);
-        }
-        return size_t{1} + count;
-    }
-    // verify: each pair as its own entry would be (the sink, the scope, the route, the counters), with the block's
-    // conditions and the state each pair left checked.
-    const auto& dirty = maxwell->dirty;
-    u32 index = 0;
-    return MacroWriteBatch::ForEachWrite(entry, [&](u32 method, u32 argument) {
-        // (e): nothing between two pairs; the sink before the first holds the entries sent before the block.
-        const bool sink_empty = engine->method_sink.empty();
-        bool same = index++ == 0 || sink_empty;
-        ConsumeSinkTimed(engine, *system);
-        const BackStats::MacroWriteScope macro_writes;
-        const bool quiet =
-            VideoCommon::RingShortcuts::RouteQuietMacroWrite(true, engine->execution_mask[method], method, registers);
-        if (probes) [[unlikely]] {
-            VideoCommon::RingShortcuts::NoteMacroWrite(BackStats::shared.ring_shortcuts, quiet);
-        }
-        if (quiet) {
-            const u32 control = static_cast<u32>(maxwell->shadow_state.shadow_ram_control);
-            const u32 shadow_before = maxwell->shadow_state.reg_array[method];
-            maxwell->ApplyQuietMacroWrite(method, argument);
-            bool flags = true;
-            for (const auto& table : dirty.tables) {
-                flags = flags && dirty.flags[table[method]];
-            }
-            same = same && MacroWriteBatch::SameAsQuiet(MacroWriteBatch::ExpectedAfter(control, shadow_before, argument),
-                                                        maxwell->regs.reg_array[method],
-                                                        maxwell->shadow_state.reg_array[method], flags);
-        } else {
-            // The front's claim was refused: the block would apply it the same way (CallMethod), but it is counted.
-            engine->CallMethod(*system, method, argument, true);
-            same = false;
-        }
-        MacroWriteBatch::NoteVerify(BackStats::shared.macro_write_batch, same);
-        if (!same && macro_block_logged < 16) [[unlikely]] {
-            ++macro_block_logged; // the first 16 of a split's run; the statistics line counts them all
-            LOG_ERROR(HW_GPU,
-                      "[MacroWriteBatch] verify: the pair method {:#x} argument {:#x} of a block differs from a quiet "
-                      "write (route {}, method sink before it {})",
-                      method, argument, quiet ? "quiet" : "refused", sink_empty ? "empty" : "not empty");
-        }
-    });
 }
 
 void GpuSplit::BackLoop(std::stop_token stop_token) {
@@ -849,10 +714,8 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             const size_t index = read_position & RingMask;
             // Statistics: the entry's kind (method, macro write, multi-word method, call, other).
             const u64 head = ring[index];
-            // P-4: a block of macro writes counts as a macro write entry.
             const size_t kind = (head & 0xf) == static_cast<u64>(Kind::Method)
                                     ? ((head & Direct) != 0 ? 1 : 0)
-                                : (head & 0xf) == static_cast<u64>(Kind::MacroBlock) ? 1
                                 : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;
@@ -873,9 +736,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                     }
                     // V10.3 item 6: a 3D single-word entry's time without what it triggered (no stamp of its own).
                     const u64 triggered = BackStats::TriggeredWork();
-                    // A block has no method in its head (P-4): its pairs are not costed by method.
-                    if (kind < 2 && engine_class == VideoCommon::DrawPathStats::EngineClass::Maxwell3D &&
-                        (head & 0xf) == static_cast<u64>(Kind::Method)) {
+                    if (kind < 2 && engine_class == VideoCommon::DrawPathStats::EngineClass::Maxwell3D) {
                         if (triggered >= triggered_last) {
                             BackStats::method_costs.Note(static_cast<u32>((head >> 8) & 0xffff), now - entry_start,
                                                          triggered - triggered_last);

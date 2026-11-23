@@ -344,7 +344,6 @@ const std::array<ExpectedLine, 64> LINES{{
     // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
-    // "Macro write batch (P-4)" (perf, basic): printed only with macro_write_batch on or verify, off by default.
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
     {"Upload reordering.", Level::Full, Group::Upload},
     {"Dirty 2 KiB crossings:", Level::Full, Group::Held},
@@ -1684,7 +1683,6 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     REQUIRE(std::regex_search(line, rates, std::regex{"draws lent ([0-9]+)/s, posted 0/s, run in place 0/s;"}));
     CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
     CHECK(Contains(line, "ring high-water 1 of 64"));
-    CHECK_FALSE(Has(lines, "Routes (BAL")); // BAL-0: only while posting (render_thread=on)
     CHECK(Contains(line, "owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0"));
     { // Right after the buffer commands line.
         size_t position = 0;
@@ -1739,26 +1737,6 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     CHECK(RV::checks.posted.load() == 0);
     CHECK(RP::counters.guard_catch_ups.load() == 0);
     CHECK(Contains(Find(Window(), "Render thread"), "lent by reason: none"));
-    { // BAL-0 (draw-path-plan 32.160): the Routes line right after it while posting, taken every window.
-        namespace RR = VideoCommon::RenderRoute;
-        RR::counters.drains[static_cast<std::size_t>(RR::Entry::DrainAcquire)].store(1'000);
-        RV::checks.catch_up_sites[static_cast<std::size_t>(RV::CatchUpSite::Query)].store(500);
-        const std::vector<std::string> route_lines = Window();
-        size_t position = 0;
-        while (position < route_lines.size() && route_lines[position].rfind("Render thread (", 0) != 0) {
-            ++position;
-        }
-        REQUIRE(position + 1 < route_lines.size());
-        const std::string& routes = route_lines[position + 1];
-        INFO(routes);
-        CHECK(routes.rfind("Routes (BAL, draw-path-plan 32.160): front drains (R wait spin + sleep, ms/s): drain_acquire "
-                           "e-r ",
-                           0) == 0);
-        CHECK(Contains(routes, "; E caught R up, route e (waits/s, ms/s): op_query "));
-        CHECK(Contains(routes, "; carried_draw lend: posted 0/s, lent 0/s"));
-        CHECK(RR::counters.drains[static_cast<std::size_t>(RR::Entry::DrainAcquire)].load() == 0);
-        CHECK(Contains(Find(Window(), "Routes (BAL"), "front drains (R wait spin + sleep, ms/s): none;"));
-    }
     RP::counters.read_ahead.store(0);
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
     // Refused by draw_sides=parallel: the line says why.
