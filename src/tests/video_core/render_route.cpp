@@ -236,6 +236,15 @@ TEST_CASE("route selection: Choose refuses a route the row does not list, Apply 
     CHECK_FALSE(active.CarriedPosted());
 }
 
+TEST_CASE("route table BAL-2: the carried draw is posted under route_carried_draw=post", "[policy-pure][route]") {
+    CHECK(RR::Has(RR::RowOf(RR::Entry::CarriedDraw).implemented, RR::Route::Post));
+    const P::Snapshot s = ResolveWith({{"EDEN_POLICY", "route_carried_draw=post"}});
+    CHECK(s.resolution.problems.empty());
+    CHECK(s.routes.carried_post);
+    CHECK(s.routes.drain_e == 0);
+    CHECK(RR::Describe(s.routes) == "carried_draw=post");
+}
+
 TEST_CASE("route line: the drains, E's catch-ups and the carried draw per second, with the R waits; taken by window",
           "[policy-pure][route]") {
     RR::Counters counters;

@@ -218,9 +218,13 @@ inline constexpr std::array<Row, EntryCount> kTable{{
     {Entry::OpOther, Kind::Operation, "op_other", Route::E, OpListed, OpToday,
      "pipeline removals, barriers, captures, presentation, the cap", OpWhy},
     {Entry::CarriedDraw, Kind::Draw, "carried_draw", Route::Lend, Set(Route::Lend) | Set(Route::Post),
-     Set(Route::Lend),
+     Set(Route::Lend) | Set(Route::Post),
      "SL-5's draw from a list slot (DrawCarried): the slot's draw command, the buffer side, the scheduler",
-     "post not implemented yet (BAL-2)"},
+     "post: posted as a plain draw (TryPostDraw: E's buffer side, R's texture side and recording), R records the "
+     "vkCmdDrawIndirect from the slot's buffer and offset taken by value; the slot's snapshot stays E's (it catches R up "
+     "and records the copy before the draw is posted, outside the render pass), so a later snapshot of the same slot is "
+     "recorded after R recorded this draw; the read-backs stay before the post; whatever TryPostDraw refuses is lent, "
+     "counted by reason"},
 }};
 
 [[nodiscard]] constexpr const Row& RowOf(Entry entry) {

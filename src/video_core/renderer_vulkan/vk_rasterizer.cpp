@@ -585,6 +585,11 @@ struct RasterizerVulkan::PostedSlot {
     } query{};           ///< Query: the report, its address translated by E
     /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
     VideoCommon::RenderView::CarriedQueue<> carried{};
+    /// BAL-2 (route_carried_draw=post): the draw takes its command from an SL-5 list slot (vkCmdDrawIndirect), by value:
+    /// the slot buffer lives as long as the rasterizer, and E records the slot's next snapshot only after catching R up.
+    bool list_draw{};
+    VkBuffer list_draw_buffer{};
+    VkDeviceSize list_draw_offset{};
 };
 
 struct RasterizerVulkan::PostedDraws {
@@ -1831,7 +1836,8 @@ void RasterizerVulkan::TakeNativeFailures() {
     }
 }
 
-bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup) {
+bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
+                                   std::optional<u32> list_slot) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
@@ -1987,6 +1993,11 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.mesh_groups = mesh_launch.groups;
     if (!slot.is_mesh) {
         slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
+    }
+    // BAL-2: the slot's draw command replaces the draw state's counts (its registers hold the slot's placeholders).
+    slot.list_draw = list_slot.has_value() && list_slots != nullptr;
+    if (slot.list_draw) {
+        std::tie(slot.list_draw_buffer, slot.list_draw_offset) = list_slots->DrawArguments(*list_slot);
     }
     slot.configured = false;
     {
@@ -2535,6 +2546,12 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
             scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) {
                 cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
             });
+        } else if (slot.list_draw) {
+            // BAL-2: as DrawCarriedDirect records it, at the draw's place in R's order (the slot's snapshot was recorded
+            // before, by E with R caught up).
+            scheduler.Record([buffer = slot.list_draw_buffer, offset = slot.list_draw_offset](vk::CommandBuffer cmdbuf) {
+                cmdbuf.DrawIndirect(buffer, offset, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
+            });
         } else {
             scheduler.Record([draw_params = slot.params](vk::CommandBuffer cmdbuf) {
                 if (draw_params.is_indexed) {
@@ -2794,19 +2811,38 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
         ReadCarriedDraw(LI::DrawReadBack::ResetShader); // TryNx2IndirectReset reads the count in place of the draw
         return false;
     }
-    const bool lent = render_thread && !render_thread->OnRender();
-    if (lent) [[unlikely]] {
-        // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked), never posted.
-        if (render_thread_on) {
-            NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+    const bool off_render = render_thread && !render_thread->OnRender();
+    bool posted = false;
+    if (off_render) [[unlikely]] {
+        namespace RR = VideoCommon::RenderRoute;
+        // BAL-2 (docs/draw-path-plan.md 32.160, route_carried_draw=post): posted as a plain draw is, E's half (the buffer
+        // side) here and the indirect draw recorded by R in order (PostedSlot::list_draw). What TryPostDraw refuses is
+        // lent as before, its reason counted there (the Render thread line's lent by reason) or the samples room.
+        const bool post_route = render_thread_on && RR::active.CarriedPosted();
+        if (post_route) {
+            std::optional<DrawLookup> post_lookup;
+            posted = TryPostDraw(false, instance_count, post_lookup, *slot);
         }
-        LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
+        if (!posted) {
+            // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked).
+            if (render_thread_on && !post_route) {
+                NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+            }
+            const u64 lend_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+            LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
+            if (lend_start != 0) {
+                RR::Counters::Add(RR::counters.carried_lent, 1);
+                RR::Counters::Add(RR::counters.carried_lent_ticks, BackStats::Stamp() - lend_start);
+            }
+        } else if (BackStats::Enabled()) {
+            RR::Counters::Add(RR::counters.carried_posted, 1);
+        }
     } else {
         DrawCarriedDirect(*slot, &lookup);
     }
     if (BackStats::Enabled()) {
         BackStats::Add(BackStats::shared.list_indirect.indirect_draws, 1);
-        BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, lent ? 1 : 0);
+        BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, off_render && !posted ? 1 : 0);
     }
     return true;
 }
