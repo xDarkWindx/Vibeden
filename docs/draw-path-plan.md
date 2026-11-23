@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). **BAL-0 a BAL-2 e P-4 `retirado`: medidos sem ganho (32.164); o código sai.** `posted`, `direct` e SP-T `retirado`. No Combo a trás trabalha o mesmo que na Base | 32.156 a 32.164; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). **BAL-0 a BAL-2 e P-4 `retirado`: medidos sem ganho (32.164); o código saiu.** `posted`, `direct` e SP-T `retirado`. No Combo a trás trabalha o mesmo que na Base | 32.156 a 32.164; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -495,7 +495,7 @@ O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por n�
   a Frente espera a trás em 761 a 775 drenos/s, 290 ms/s; o E alcança o R 2.727 vezes/s, com `op_memory_flush` 65 a 68
   ms/s e `op_query` 31 a 32 ms/s. **No Combo o trabalho da trás (24 a 28 ms sem stats) é o mesmo da Base (23,8 ms,
   32.162): a thread de render não tirou trabalho da trás, só acrescentou o dela.**
-- **Decisão (`AGENTS.md` 4.1):** BAL-0, BAL-1, BAL-2 e P-4 `retirado`; o código sai (pedido em `inbox/coder.md`). Ficam o
+- **Decisão (`AGENTS.md` 4.1):** BAL-0, BAL-1, BAL-2 e P-4 `retirado`; o código saiu (`7237cf5f`, `e07dd911`, merge `74a91e9d`). Ficam o
   overlay por thread e as estatísticas por nível, que funcionaram.
 - **O que derrubaria esta leitura:** o controle `combo-sl` repetido no build `95637bee` dar ~42 ms (a diferença seria
   do build ou do dia, não do BAL).

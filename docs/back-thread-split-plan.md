@@ -491,7 +491,7 @@ médio, 35 no completo); a tabela de 3.29 tem 32 e está defasada.
 | `Threads:` (nova) | trabalho e giro de frente, trás, render, worker, fence e jogo, de `Common::ThreadBudget` (uma leitura por relatório; `measurement.md` 2.1) |
 | `Back thread waits:`, `Vulkan worker:`, `Split handoffs:` | ficam (carimbo só em volta de espera e por submissão) |
 | `Video memory:` | fica |
-| linhas de política (`Acquire answer`, listas da GPU, `Routes`, `Render thread`, memos, `Macro write batch`, `Buffer commands`, `Draw sides parallel`) | só os contadores, e **só com a política ativa** (hoje duas saem sempre, com zeros); os carimbos por pacote do `Render thread` vão ao médio |
+| linhas de política (`Acquire answer`, listas da GPU, `Render thread`, memos, `Buffer commands`, `Draw sides parallel`; `Routes` e `Macro write batch` saíram com os experimentos, `draw-path-plan.md` 32.164) | só os contadores, e **só com a política ativa** (hoje duas saem sempre, com zeros); os carimbos por pacote do `Render thread` vão ao médio |
 | alarmes (13) | saem em qualquer nível, só com o campo do alarme quando o resto não foi coletado |
 | `Back thread draw spans`, `Cache locks:`, `Guest callbacks by core` | **vão ao médio** |
 
