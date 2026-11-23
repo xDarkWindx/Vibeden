@@ -42,6 +42,7 @@
 #include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/guest_callback_stats.h"
 #include "video_core/held_shape.h"
 #include "video_core/macro_on_back.h"
@@ -333,9 +334,29 @@ struct GpuWrittenListCounters {
     std::atomic<u64> retire_ticks{};    ///< Time in those searches
 };
 
+/// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): the GPU-written entries carried without a read
+/// back, and those that fell back to cut. Written by the front (entries, read backs, verify) and the back (snapshots,
+/// dispatches). The line `Indirect lists (SL-5)`.
+struct ListIndirectCounters {
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::Kind::Count)> candidates{}; ///< GPU-written, by kind
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::Kind::Count)> carried{};    ///< ... carried
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::FallBack::Count)> fell_back{}; ///< GPU-written, read as cut
+    std::atomic<u64> words_placed{};       ///< Placeholders the front parsed in place of GPU-written words
+    std::atomic<u64> cut_waits_skipped{};  ///< Carried entries that did not wait for the last cut
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::ReadBack::Count)> read_back{}; ///< Concretized
+    std::atomic<u64> slots_read{};         ///< Slots read back (front and back), and the time it took
+    std::atomic<u64> read_ticks{};
+    std::atomic<u64> snapshots{};          ///< The back copied a carried entry's words into its slot on the host GPU
+    std::atomic<u64> snapshots_read{};     ///< ... the back read them from guest memory instead (no buffer: waits)
+    std::atomic<u64> indirect_dispatches{}; ///< Dispatches whose grid the host GPU took from a slot
+    std::atomic<u64> verify_compared{};    ///< gpu_list_reads=verify: carried entries read back both ways and compared
+    std::atomic<u64> verify_different{};   ///< ... whose slot words differ from the words "cut" reads
+};
+
 /// Written by other threads (worker, guest CPU threads, the split's front).
 struct Shared {
     GpuWrittenListCounters gpu_lists;
+    ListIndirectCounters list_indirect;
     std::atomic<u64> download_invalidations{}; ///< Non-coherent completed staging reads.
     std::atomic<u64> frame{}; ///< TickFrame count of the draw thread
     std::atomic<u64> composite{}; ///< RendererVulkan::Composite (may run on a syncpoint action)

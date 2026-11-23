@@ -1318,6 +1318,23 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=app,gpu_written_lists=off"}});
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::App);
         CHECK_FALSE(s.gpu_written_lists_cut);
+        CHECK_FALSE(s.gpu_written_lists_indirect);
+    }
+    // docs/critical-path-study.md 8.6 (SL-5): indirect is cut with the carried kinds on top; cut and off never carry.
+    CHECK_FALSE(Resolve().gpu_written_lists_indirect);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}}).gpu_written_lists_indirect);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=indirect"}});
+        CHECK(s.gpu_written_lists_cut);
+        CHECK(s.gpu_written_lists_indirect);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[15].mode == 2);
+        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.find(", gpu_written_lists=indirect (origin: EDEN_POLICY; experimental: experiment SL-5: cut, "
+                                 "with the entries of the kinds it carries not read back; boundary: process)") !=
+              std::string::npos);
     }
     // Not "exact" (15.12): the name of the default does not claim it.
     for (const char* raw : {"gpu_written_lists=exact", "gpu_written_lists=", "gpu_written_lists=Cut",
@@ -1330,9 +1347,10 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[15].name == "gpu_written_lists");
-    CHECK(P::kEntries[15].modes.size() == 2);
+    CHECK(P::kEntries[15].modes.size() == 3);
     CHECK(P::kEntries[15].modes[0].name == "cut");
     CHECK(P::kEntries[15].modes[1].name == "off");
+    CHECK(P::kEntries[15].modes[2].name == "indirect");
     CHECK(P::kEntries[15].default_mode == 0);
     CHECK(P::kEntries[15].alias.empty());
     CHECK(P::kEntries[15].parse_alias == nullptr);

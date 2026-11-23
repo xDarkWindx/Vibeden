@@ -187,13 +187,17 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
 // the GPU wrote before the cut, after a drain and a flush of the buffer cache (video_core/gpu_written_list.h). The name
 // does not say exact: four limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the
 // submission and the execution, a resumed entry, and GPU bytes past a binding's mark, 15.25), each with a counter. "off"
-// is the behaviour before: the copy from the submission or memory without a flush. Read once by the DmaPusher and the
-// buffer cache. No alias.
-inline constexpr std::array<Machine::Mode, 2> kGpuWrittenListsModes{{
+// is the behaviour before: the copy from the submission or memory without a flush. "indirect" (docs/critical-path-study.md
+// 8.6, SL-5; experiment, off by default) is "cut" everywhere, except that an entry whose GPU-written words are of a kind
+// video_core/gpu_written_list_indirect.h carries is not read back: the front parses placeholders for its words and the
+// back takes them over on the host GPU; every other entry and every other use of such a word falls back to "cut",
+// counted by reason. Read once by the DmaPusher and the buffer cache. No alias.
+inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
     {"cut", "experimental",
      "new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed (counted; exact: "
      "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0)"},
     {"off", "compat", ""},
+    {"indirect", "experimental", "experiment SL-5: cut, with the entries of the kinds it carries not read back"},
 }};
 // docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
 // default since the 2026-11-15 round (about 10% of the frame in FE; the A/B against "lock" is owed before main). "lock"
@@ -671,7 +675,8 @@ struct Snapshot {
     bool compute_write_order_barrier;
     NativeAcquireFences native_acquire_fences;
     VkPipelineCacheOwner vk_pipeline_cache;
-    /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13), false for "off".
+    /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13) and "indirect" (it is cut with the
+    /// carried kinds on top), false for "off".
     bool gpu_written_lists_cut;
     /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
     bool held_write_answer_mirror;
@@ -733,6 +738,8 @@ struct Snapshot {
     bool acquire_equal_latched;
     /// front_release_notes (docs/critical-path-study.md 8.6, SL-4): true for "all", false for "inline".
     bool front_release_notes_all;
+    /// gpu_written_lists (docs/critical-path-study.md 8.6, SL-5): true for "indirect" only.
+    bool gpu_written_lists_indirect;
 };
 
 template <class Reader>
@@ -779,7 +786,8 @@ Snapshot Resolve(Reader&& reader) {
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
                                                                                     : VkPipelineCacheOwner::App;
-    const bool gpu_written_lists_cut = resolution.selected[15].mode == 0;
+    const bool gpu_written_lists_cut = resolution.selected[15].mode != 1;
+    const bool gpu_written_lists_indirect = resolution.selected[15].mode == 2;
     const bool held_write_answer_mirror = resolution.selected[16].mode == 1;
     const MacroMemoryReads macro_memory_reads = resolution.selected[17].mode == 0   ? MacroMemoryReads::Drain
                                                 : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
@@ -838,7 +846,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all};
+            front_release_notes_all, gpu_written_lists_indirect};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

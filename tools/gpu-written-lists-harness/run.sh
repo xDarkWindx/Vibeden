@@ -20,8 +20,9 @@ out=${GPU_WRITTEN_LISTS_OUT:-"${TMPDIR:-/tmp}/gpu-written-lists-harness"}
 mkdir -p "${out:?}"
 CXX=${CXX:-g++}
 tests="$here/../../src/tests/video_core"
-src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp $tests/guest_write_notice.cpp"
-tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies],[guest-write-notice]'
+# gpu_written_list_indirect.cpp: the pure parts of gpu_written_lists=indirect (docs/critical-path-study.md 8.6, SL-5).
+src="$tests/gpu_written_pages.cpp $tests/gpu_written_list.cpp $tests/gpu_written_registry.cpp $tests/list_page_copies.cpp $tests/guest_write_notice.cpp $tests/gpu_written_list_indirect.cpp"
+tags='[gpu-written-pages],[gpu-written-list],[gpu-written-registry],[list-page-copies],[guest-write-notice],[gpu-written-list-indirect]'
 common="-std=c++20 -Wall -Wextra -Werror -I $here/../../src"
 rm -f -- "${out:?}/gwl" "${out:?}/gwl-asan"
 echo "== build: -O2"

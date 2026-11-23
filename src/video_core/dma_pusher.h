@@ -20,6 +20,7 @@
 #include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu_written_list.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/list_diag/cmd.h"
 
 namespace Core {
@@ -183,6 +184,12 @@ private:
     /// 15.59, gpu_list_reads=verify: counts and logs an entry whose bytes from the snapshot differ from the drained ones.
     void CompareVerifiedEntry(std::span<const u8> from_snapshot, std::span<const u8> drained, GPUVAddr address,
                               bool earlier_snapshot) const;
+    /// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): what the entry about to be read is, as the
+    /// kinds of video_core/gpu_written_list_indirect.h see it (dma_state and the bound engine).
+    [[nodiscard]] VideoCommon::ListIndirect::Classified ClassifyIndirectEntry(u32 size) const;
+    /// SL-5: a GPU-written entry of a kind, or one that fell back to cut (statistics on only).
+    static void NoteIndirectCandidate(VideoCommon::ListIndirect::Kind kind);
+    static void NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack reason);
     /// The statistics of a positive entry (15.13 step 8, 15.48, 15.51); drain_end 0: no drain (15.59).
     void NoteGpuWrittenEntry(u64 read_start, const VideoCommon::GpuWrittenList::Composed& composed, bool has_copy,
                              u64 drain_end, bool drain_waited, u64 downloaded_bytes, const CommandList& command_list);
@@ -235,6 +242,8 @@ public:
     VideoCore::RasterizerInterface* rasterizer = nullptr;
     /// gpu_written_lists=cut with a renderer that has the consumer (15.25 item 7, CL-B7); set by BindRasterizer.
     bool lists_cut = false;
+    /// docs/critical-path-study.md 8.6, SL-5: gpu_written_lists=indirect over an effective cut; set by BindRasterizer.
+    bool lists_indirect = false;
     /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), effective; set by BindRasterizer.
     enum class ListReads : u8 { Entry, Cut, Verify, Auto };
     ListReads list_reads = ListReads::Entry;

@@ -1296,6 +1296,41 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    us_per_s(Take(lists.retire_ticks)));
     }
     {
+        // docs/critical-path-study.md 8.6, SL-5: medium, as the other SL lines; all zero unless gpu_written_lists=indirect.
+        auto& indirect = shared.list_indirect;
+        const auto named = [&](auto& counters, const auto& names) {
+            std::string text;
+            u64 total = 0;
+            for (size_t i = 0; i < counters.size(); ++i) {
+                const u64 value = Take(counters[i]);
+                total += value;
+                text += fmt::format("{}{} {:.0f}/s", i == 0 ? "" : ", ", names[i], per_s(value));
+            }
+            return std::pair{total, text};
+        };
+        static_assert(std::tuple_size_v<decltype(indirect.carried)> == ListIndirect::kind_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.fell_back)> == ListIndirect::fall_back_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.read_back)> == ListIndirect::read_back_names.size());
+        const auto [candidates, candidates_text] = named(indirect.candidates, ListIndirect::kind_names);
+        const auto [carried, carried_text] = named(indirect.carried, ListIndirect::kind_names);
+        const auto [fell_back, fell_back_text] = named(indirect.fell_back, ListIndirect::fall_back_names);
+        const auto [read_back, read_back_text] = named(indirect.read_back, ListIndirect::read_back_names);
+        STATS_LINE(Split, Medium, false,
+                   "Indirect lists (SL-5): {}; GPU-written entries of a kind {:.0f}/s ({}); carried {:.0f}/s ({}), "
+                   "without the cut wait {:.0f}/s, words placed {:.0f}/s; fell back to cut {:.0f}/s ({}); read back "
+                   "after all {:.0f}/s ({}), slots read {:.0f}/s, {:.0f} us/s; back: snapshots {:.0f}/s (read from "
+                   "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s; verify: carried entries compared "
+                   "{:.0f}/s, different from cut {:.0f}/s",
+                   Core::Policy::Session().gpu_written_lists_indirect ? "gpu_written_lists=indirect"
+                                                                      : "off (nothing carried)",
+                   per_s(candidates), candidates_text, per_s(carried), carried_text,
+                   per_s(Take(indirect.cut_waits_skipped)), per_s(Take(indirect.words_placed)), per_s(fell_back),
+                   fell_back_text, per_s(read_back), read_back_text, per_s(Take(indirect.slots_read)),
+                   us_per_s(Take(indirect.read_ticks)), per_s(Take(indirect.snapshots)),
+                   per_s(Take(indirect.snapshots_read)), per_s(Take(indirect.indirect_dispatches)),
+                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)));
+    }
+    {
         FenceWaitStats::Totals fence_waits{};
         fence_waits.quiet = Take(shared.fence_wait_quiet);
         fence_waits.pending = Take(shared.fence_wait_pending);

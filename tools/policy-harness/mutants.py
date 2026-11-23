@@ -143,8 +143,9 @@ MUTATIONS = [
     ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
     ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
-    ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[15].mode != 0;'),
-    ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode == 0;', 'resolution.selected[14].mode == 0;'),
+    ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode != 1;', 'resolution.selected[15].mode == 1;'),
+    ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode != 1;', 'resolution.selected[14].mode != 1;'),
+    ("gpu-lists-indirect-projection-reads-cut", REGISTRY, r'resolution\.selected\[15\]\.mode == 2;', 'resolution.selected[15].mode == 0;'),
     ("gpu-lists-cut-classified-compat", REGISTRY, r'\{"cut", "experimental",\n', '{"cut", "compat",\n'),
     ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",\n', '{"exact", "experimental",\n'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.

@@ -70,6 +70,12 @@ bool GpuWrittenListsCut() {
     return cut;
 }
 
+/// docs/critical-path-study.md 8.6, SL-5: gpu_written_lists=indirect, read once.
+bool GpuWrittenListsIndirect() {
+    static const bool indirect = Core::Policy::Session().gpu_written_lists_indirect;
+    return indirect;
+}
+
 /// docs/gpu-produced-data-plan.md 15.59: the policy gpu_list_reads, read once.
 Core::Policy::GpuListReads GpuListReadsPolicy() {
     static const Core::Policy::GpuListReads mode = Core::Policy::Session().gpu_list_reads;
@@ -236,6 +242,17 @@ bool DmaPusher::Step() {
             }
         }
         const bool gpu_written = entry_pages.written;
+        if (gpu_written && lists_indirect) [[unlikely]] {
+            // docs/critical-path-study.md 8.6, SL-5: no kind is carried yet; each GPU-written entry falls back to cut,
+            // counted by kind or by reason.
+            const VideoCommon::ListIndirect::Classified classified = ClassifyIndirectEntry(static_cast<u32>(header.size));
+            if (classified.candidate) {
+                NoteIndirectCandidate(classified.kind);
+                NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack::KindNotCarried);
+            } else {
+                NoteIndirectFallBack(classified.reason);
+            }
+        }
         // The words as submitted, unless this entry resumes after an acquire (the words after it
         // may be new) or the GPU has newer words that the safe read would flush.
         const bool submitted = command_resume_offset == 0 &&
@@ -418,6 +435,36 @@ DmaPusher::EntryStart DmaPusher::ClassifyEntryStart() const {
         return EntryStart::InlineData;
     }
     return EntryStart::OtherData;
+}
+
+VideoCommon::ListIndirect::Classified DmaPusher::ClassifyIndirectEntry(u32 size) const {
+    namespace LI = VideoCommon::ListIndirect;
+    LI::EntryShape shape;
+    shape.size = size;
+    shape.resumed = command_resume_offset != 0;
+    shape.method = dma_state.method;
+    shape.method_count = dma_state.method_count;
+    if (dma_state.method_count != 0 && subchannels[dma_state.subchannel] != nullptr) {
+        const auto type = subchannel_type[dma_state.subchannel];
+        shape.engine = type == Engines::EngineTypes::KeplerCompute ? LI::Engine::Compute
+                       : type == Engines::EngineTypes::Maxwell3D   ? LI::Engine::Maxwell3D
+                                                                   : LI::Engine::Other;
+    }
+    return LI::Classify(shape);
+}
+
+void DmaPusher::NoteIndirectCandidate(VideoCommon::ListIndirect::Kind kind) {
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.list_indirect.candidates[static_cast<size_t>(kind)],
+                                    1);
+    }
+}
+
+void DmaPusher::NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack reason) {
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(
+            VideoCommon::BackStats::shared.list_indirect.fell_back[static_cast<size_t>(reason)], 1);
+    }
 }
 
 bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const CommandListHeader& header) {
@@ -963,6 +1010,8 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     rasterizer = rasterizer_;
     const bool has_consumer = rasterizer != nullptr && rasterizer->SupportsGpuWrittenLists();
     lists_cut = VideoCommon::GpuWrittenList::ConsumerOn(GpuWrittenListsCut(), has_consumer);
+    // SL-5: indirect is cut with the carried kinds on top; without the consumer it is off like cut (said below).
+    lists_indirect = lists_cut && GpuWrittenListsIndirect();
     // docs/gpu-produced-data-plan.md 15.59: the snapshot holds while the CPU-overwrite generation does not move, and
     // only OnCPUWrite moves it before the held write is applied. held_write_answer=lock collects a write on the page a
     // core last had held without asking (core/memory.cpp), list page or not, so the generation would see it only when
@@ -988,8 +1037,9 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
         // 15.25 item 7 (CL-B7): the [Policy] line says cut; this says what runs. Once per session.
         static Common::LogBudget budget{1};
         if (const auto note = budget.Next(); note.total == 1) {
-            LOG_WARNING(HW_GPU, "[GpuWrittenLists] gpu_written_lists=cut requested, the renderer has no consumer: off "
-                                "(no cut wait, no registry; docs/gpu-produced-data-plan.md 15.25)");
+            LOG_WARNING(HW_GPU, "[GpuWrittenLists] gpu_written_lists={} requested, the renderer has no consumer: off "
+                                "(no cut wait, no registry; docs/gpu-produced-data-plan.md 15.25)",
+                        GpuWrittenListsIndirect() ? "indirect" : "cut");
         }
     }
 }

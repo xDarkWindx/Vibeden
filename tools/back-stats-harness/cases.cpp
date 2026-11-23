@@ -286,7 +286,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 63> LINES{{
+const std::array<ExpectedLine, 64> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Work outcomes:", Level::Medium, Group::Work},
@@ -331,6 +331,7 @@ const std::array<ExpectedLine, 63> LINES{{
     {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
     {"GPU-written command lists, registry (15.9, 15.15):", Level::Full, Group::Split},
+    {"Indirect lists (SL-5):", Level::Medium, Group::Split},
     {"Acquire fence waits (D5):", Level::Full, Group::Split},
     {"[Mesh] pipelines:", Level::Medium, Group::Mesh},
     {"Split handoffs:", Level::Basic, Group::Perf},
@@ -484,7 +485,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 11}, {"2", Level::Medium, 30}, {"3", Level::Full, 63}}}) {
+             {{"1", Level::Basic, 11}, {"2", Level::Medium, 31}, {"3", Level::Full, 64}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
