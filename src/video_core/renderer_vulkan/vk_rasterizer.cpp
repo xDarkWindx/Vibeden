@@ -70,6 +70,7 @@
 #include "video_core/render_thread.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
+#include "video_core/render_route.h"
 #include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/query_cache/sample_segments.h"
@@ -937,6 +938,23 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                                           : "");
         }
     }
+    // docs/draw-path-plan.md 32.160 (BAL-0): the route table's routes act only with render_thread=on (refused ones count as
+    // not on); installed before any drain reaches this rasterizer, and said either way.
+    {
+        namespace RR = VideoCommon::RenderRoute;
+        const RR::Selection routes = Core::Policy::Session().routes;
+        if (render_thread_on) {
+            RR::active.Install(routes);
+            LOG_INFO(Render_Vulkan, "[RenderRoute] routes (docs/draw-path-plan.md 32.160): {}", RR::Describe(routes));
+        } else {
+            RR::active.Clear();
+            if (!(routes == RR::Selection{})) {
+                LOG_WARNING(Render_Vulkan,
+                            "[RenderRoute] routes asked ({}) are inactive: render_thread is not on; today's routes run",
+                            RR::Describe(routes));
+            }
+        }
+    }
     // PD2-E5-M1: macro_query_reads=stale acts only with render_thread=on (also refused ones count as not on); said when it
     // cannot (nothing fails silently).
     if (Core::Policy::Session().macro_query_reads_stale) {
@@ -1095,6 +1113,7 @@ RasterizerVulkan::~RasterizerVulkan() {
             VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);
             VideoCommon::RenderThread::front_drain_hook.function.store(nullptr, std::memory_order_release);
             VideoCommon::RenderThread::flush_carried_hook.function.store(nullptr, std::memory_order_release);
+            VideoCommon::RenderRoute::active.Clear(); // BAL-0: today's routes once R is gone
         }
         render_thread->Stop();
         VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);

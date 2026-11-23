@@ -69,9 +69,20 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) is the last.
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-third to the fifty-fourth, at their defaults
+// (today's routes) end every line.
+const std::string routes_default = [] {
+    std::string text;
+    for (const char* name : {"drain_native_acquire", "drain_semaphore_acquire", "drain_acquire", "drain_macro_memory",
+                             "drain_signal_sync", "drain_list_cut", "drain_gpu_written_list", "drain_back_macro_read",
+                             "drain_back_macro_replay", "drain_back_macro_code", "drain_back_macro_escape"}) {
+        text += std::string{", route_"} + name + "=e-r (origin: default; compat; boundary: process)";
+    }
+    return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
+}();
+// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before them.
 const std::string front_release_notes_default =
-    ", front_release_notes=inline (origin: default; compat; boundary: process)";
+    ", front_release_notes=inline (origin: default; compat; boundary: process)" + routes_default;
 // The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (drain) comes before it.
 const std::string acquire_equal_default =
     ", acquire_equal=drain (origin: default; compat; boundary: process)" + front_release_notes_default;
@@ -1406,7 +1417,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 42);
+    CHECK(P::kEntries.size() == 54);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2794,7 +2805,8 @@ TEST_CASE("policy front_release_notes: inline by default, all selectable, said i
     CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).front_release_notes_all);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
         ", front_release_notes=all (origin: EDEN_POLICY; experimental: experiment SL-4: the front also notes 3D reports, "
-        "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)"));
+        "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)" +
+        routes_default));
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
     for (const char* raw : {"front_release_notes=All", "front_release_notes=", "front_release_notes=1",
                             "front_release_notes=all,front_release_notes=inline"}) {

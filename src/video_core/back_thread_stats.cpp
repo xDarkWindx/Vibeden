@@ -19,6 +19,7 @@
 #include "video_core/buffer_commands.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
+#include "video_core/render_route.h"
 #include "video_core/render_view.h"
 #include "video_core/front_wake.h"
 #include "video_core/engines/front_release_notes.h"
@@ -80,6 +81,23 @@ constexpr std::array<const char*, 16> DRAIN_NAMES{
     "back macro verify",
 };
 static_assert(DRAIN_NAMES.size() == std::tuple_size_v<decltype(VideoCommon::BackStats::Shared::drain_sites)>);
+// docs/draw-path-plan.md 32.160 (BAL-0): the route table's operation rows follow RenderView::CatchUpSite, whose counters
+// the Routes line prints with the rows' names.
+constexpr bool RouteOperationsFollowCatchUpSites() {
+    namespace RR = VideoCommon::RenderRoute;
+    using Site = VideoCommon::RenderView::CatchUpSite;
+    const auto row = [](Site site) { return RR::kTable[RR::FirstOperation + static_cast<std::size_t>(site)].entry; };
+    return static_cast<std::size_t>(Site::Count) == RR::OperationCount && row(Site::Clear) == RR::Entry::OpClear &&
+           row(Site::WaitForIdle) == RR::Entry::OpWaitForIdle && row(Site::Query) == RR::Entry::OpQuery &&
+           row(Site::SignalFence) == RR::Entry::OpSignalFence && row(Site::ReleaseFences) == RR::Entry::OpReleaseFences &&
+           row(Site::DispatchCompute) == RR::Entry::OpDispatchCompute && row(Site::BlitCopy) == RR::Entry::OpBlitCopy &&
+           row(Site::MemoryInvalidate) == RR::Entry::OpMemoryInvalidate &&
+           row(Site::MemoryFlush) == RR::Entry::OpMemoryFlush && row(Site::Submit) == RR::Entry::OpSubmit &&
+           row(Site::BindChannel) == RR::Entry::OpBindChannel && row(Site::LendDraw) == RR::Entry::OpLendDraw &&
+           row(Site::DescriptorRoom) == RR::Entry::OpDescriptorRoom &&
+           row(Site::StorageScatter) == RR::Entry::OpStorageScatter && row(Site::Other) == RR::Entry::OpOther;
+}
+static_assert(RouteOperationsFollowCatchUpSites());
 
 } // Anonymous namespace
 
@@ -330,6 +348,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On));
+        // docs/draw-path-plan.md 32.160 (BAL-0): where the front and E wait for R, by row of the route table and with
+        // the row's route, right after the Render thread line; only while posting (render_thread=on), taken every window.
+        const RenderRoute::Counters::Snapshot routes = RenderRoute::counters.Take();
+        if (render.mode == RenderThread::Mode::On) {
+            STATS_LINE(Perf, Basic, false, "{}",
+                       RenderRoute::FormatLine(routes, RenderRoute::active.Get(), view.catch_up_sites,
+                                               view.catch_up_wait_ticks, seconds, ticks_per_us));
+        }
+    } else {
+        (void)RenderRoute::counters.Take();
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
