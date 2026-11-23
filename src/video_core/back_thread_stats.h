@@ -38,6 +38,7 @@
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/forced_wait_slice.h"
+#include "video_core/repeat_ceiling.h"
 #include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
@@ -375,16 +376,10 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
-    /// XP-1 (draw-path-plan.md 32.140, native_acquire_fences=posted): fence releases posted to the back in place of a
-    /// forced wait, at the acquire and on the idle turn of a suspension; and the fence manager's releases that landed at
-    /// once (no download pending) or after their fence (downloads pending).
-    std::atomic<u64> acquire_fences_posted{}, acquire_fences_posted_idle{};
-    std::atomic<u64> posted_release_at_once{}, posted_release_deferred{};
-    /// XP-2 (draw-path-plan.md 32.140, acquire_answer=direct): acquires met by the word read without a drain, suspended
-    /// without a drain (and their fence releases posted), polls resumed by the latch or by the word, and polls that
-    /// waited for the valve instead of draining.
-    std::atomic<u64> direct_met_at_acquire{}, direct_suspended{}, direct_posted_releases{};
-    std::atomic<u64> direct_resumed_latch{}, direct_resumed_word{}, direct_poll_waits{};
+    /// XP-4 (draw-path-plan.md 32.145; work group, medium level): the repeated-draw ceiling (draw thread) and the
+    /// repeated command list ceiling (the front).
+    RepeatCeiling::DrawTotals repeat_draws;
+    RepeatCeiling::ListTotals repeat_lists;
     /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
     /// seed) or as changed constant buffer bindings, and those bindings.
     std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};

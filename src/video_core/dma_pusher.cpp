@@ -17,6 +17,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/gpu.h"
 #include "video_core/back_thread_stats.h"
+#include "video_core/repeat_ceiling.h"
 #include "video_core/gpu_split.h"
 #include "video_core/gpu_written_list.h"
 #include "video_core/gpu_written_pages.h"
@@ -720,6 +721,18 @@ void DmaPusher::NoteGpuWrittenEntry(u64 read_start, const VideoCommon::GpuWritte
 }
 
 size_t DmaPusher::ProcessCommands(std::span<const CommandHeader> commands, size_t word_offset) {
+    // XP-4 (docs/draw-path-plan.md 32.145), statistics only (work group, medium level): the repeated command list ceiling,
+    // once per list as it starts (a list resumed after an acquire is not counted again). On the front, which runs the
+    // lists; the frame number is the rasterizer's.
+    if (word_offset == 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work,
+                                                           VideoCommon::BackStatsSelection::Level::Medium)) [[unlikely]] {
+        namespace RC = VideoCommon::RepeatCeiling;
+        static thread_local RC::ListRepeat tracker;
+        static_assert(sizeof(CommandHeader) == sizeof(u32));
+        const std::span<const u32> words{reinterpret_cast<const u32*>(commands.data()), commands.size()};
+        tracker.Note(RC::frame_number.load(std::memory_order_relaxed), RC::ScanList(words),
+                     VideoCommon::BackStats::shared.repeat_lists);
+    }
     if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) return ProcessCommandsImpl<true>(commands, word_offset);
     return ProcessCommandsImpl<false>(commands, word_offset);
 }

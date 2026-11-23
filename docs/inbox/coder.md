@@ -1,14 +1,13 @@
 # Pedido em aberto ao codador
 
 ```text
-Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
+Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior). A retirada do XP-1 e do XP-2 e o XP-4 estão
+entregues (`draw-path-plan.md` 32.147).
 Item: SL-1 e SL-2 do estudo (`critical-path-study.md` 8.4 a 8.6): a Frente acordada por evento e a liberação atrás do
 fence, sem espera forçada.
 Classe: experimento (`AGENTS.md` 4.1). É porte do mecanismo do `xLichx` `1d471c6`; arquivos e linhas em 8.4. As duas
 peças só valem juntas (8.5 diz por que as tentativas de uma peça só falharam).
 Especificação, um commit ou mais por passo:
-  0. Retirar `acquire_answer=direct` e `native_acquire_fences=posted` (`draw-path-plan.md` 32.145, 32.146). Fica o
-     alarme de 2 s.
   1. SL-1, política `front_wake=event` (padrão `sleep`). No laço da Frente, com canal suspenso e fila vazia, esperar um
      evento em vez de `sleep_for(1 ms)`. Acordam a Frente: comando novo do jogo e o latch de um canal suspenso (a
      escrita que pousa na palavra esperada, na trás ou na thread de fences). A escrita da CPU do jogo não avisa: para

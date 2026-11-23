@@ -41,6 +41,7 @@
 #include "common/scope_exit.h"
 #include "common/thread.h"
 #include "core/policy_registry.h"
+#include "video_core/repeat_ceiling.h"
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/buffer_cache/buffer_cache.h"
@@ -1223,6 +1224,49 @@ static void NoteMeshLaunch(const VideoCommon::MeshDraw::Launch& mesh_launch, u32
     }
 }
 
+void RasterizerVulkan::NoteRepeatDraw(const GraphicsPipeline& pipeline,
+                                      const VideoCommon::RenderView::HandleCapture* captured) {
+    // XP-4 (docs/draw-path-plan.md 32.145): what the back resolves for this draw, as three hashes. Interference (declared
+    // on the line): with no capture given, the handles are captured here (memory reads and the buffer cache's mutex for
+    // the GPU-written test), and the storage slots are read from memory.
+    namespace RC = VideoCommon::RepeatCeiling;
+    const auto mix = [](std::uint64_t hash, std::uint64_t value) { return RC::Mix(hash, value); };
+    RC::DrawSignature signature;
+    signature.pipeline = pipeline.PipelineHash();
+    const auto& regs = maxwell3d->regs;
+    std::uint64_t textures = RC::Mix(RC::Mix(0, regs.tex_header.Address()), regs.tex_sampler.Address());
+    if (captured != nullptr) {
+        textures = RC::Mix(textures, captured->ContentHash(mix));
+    } else {
+        static thread_local VideoCommon::RenderView::HandleCapture scratch;
+        (void)pipeline.CaptureHandles(*maxwell3d, *gpu_memory, scratch);
+        textures = RC::Mix(textures, scratch.ContentHash(mix));
+    }
+    signature.textures = textures;
+    std::uint64_t buffers = 0;
+    for (const auto& stage : maxwell3d->state.shader_stages) {
+        for (const auto& cbuf : stage.const_buffers) {
+            buffers = RC::Mix(RC::Mix(RC::Mix(buffers, cbuf.enabled ? cbuf.address : 0), cbuf.enabled ? cbuf.size : 0),
+                              cbuf.enabled ? 1 : 0);
+        }
+    }
+    buffers = RC::Mix(buffers, pipeline.StorageBindingsHash(*maxwell3d, *gpu_memory));
+    for (std::size_t index = 0; index < regs.vertex_streams.size(); ++index) {
+        const auto& stream = regs.vertex_streams[index];
+        if (stream.IsEnabled()) {
+            buffers = RC::Mix(RC::Mix(RC::Mix(RC::Mix(buffers, index), stream.Address()), stream.stride.Value()),
+                              regs.vertex_stream_limits[index].Address());
+        }
+    }
+    const auto& index_buffer = maxwell3d->draw_manager.draw_state.index_buffer;
+    buffers = RC::Mix(RC::Mix(RC::Mix(RC::Mix(buffers, index_buffer.StartAddress()), static_cast<u32>(index_buffer.format)),
+                              index_buffer.first),
+                      index_buffer.count);
+    signature.buffers = buffers;
+    static thread_local RC::DrawRepeat tracker;
+    tracker.Note(RC::frame_number.load(std::memory_order_relaxed), signature, VideoCommon::BackStats::shared.repeat_draws);
+}
+
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func, const DrawLookup* lookup) {
     namespace BackStats = VideoCommon::BackStats;
@@ -1308,6 +1352,11 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
     }
     if (render_view) [[unlikely]] {
         ForecastDraw(indirect, false, pipeline, capture_reason);
+    }
+    if (pipeline != nullptr &&
+        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium))
+        [[unlikely]] {
+        NoteRepeatDraw(*pipeline, handles_captured ? &render_view->capture : nullptr);
     }
     if (!pipeline) {
         // A draw withheld for an asynchronous pipeline build is not a failure of the native work.
@@ -1895,6 +1944,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
         NoteOcclLeanCandidate(*pipeline); // PD2-E5-D1: a posted draw is counted here, by E
+    }
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium))
+        [[unlikely]] {
+        NoteRepeatDraw(*pipeline, &slot.capture); // XP-4: a posted draw, with the handles E captured for it
     }
     // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
     // queue's slice overflow is the one wait in it that is known in advance: R is caught up before the half instead
@@ -3919,14 +3972,6 @@ void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func
     fence_manager.SignalFenceCoalescedDeferred(std::move(func));
 }
 
-bool RasterizerVulkan::PostedReleaseMustWait() {
-    return fence_manager.PostedReleaseMustWait();
-}
-
-bool RasterizerVulkan::DeferredReleasePending() {
-    return fence_manager.DeferredReleasePending();
-}
-
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SyncOperation(std::move(func));
@@ -4199,6 +4244,7 @@ void RasterizerVulkan::FlushCommandsBatched() {
 }
 
 void RasterizerVulkan::TickFrame() {
+    VideoCommon::RepeatCeiling::frame_number.fetch_add(1, std::memory_order_relaxed); // XP-4: the frames both ceilings use
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.frame, 1);
     draw_counter = 0;

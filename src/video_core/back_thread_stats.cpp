@@ -1113,15 +1113,33 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
-    // XP-1 (docs/draw-path-plan.md 32.140): only native_acquire_fences=posted moves these; the line says the mode.
-    STATS_LINE(Split, Medium, false,
-               "Posted fence releases (XP-1, native_acquire_fences={}): forced waits avoided {:.0f}/s at the acquire, "
-               "{:.0f}/s on an idle turn of a suspension; releases at once {:.0f}/s, after their fence (downloads "
-               "pending) {:.0f}/s",
-               Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Posted ? "posted"
-                                                                                                         : "other",
-               per_s(Take(shared.acquire_fences_posted)), per_s(Take(shared.acquire_fences_posted_idle)),
-               per_s(Take(shared.posted_release_at_once)), per_s(Take(shared.posted_release_deferred)));
+    {
+        // XP-4 (docs/draw-path-plan.md 32.145): the two ceilings. A frame is a TickFrame of the rasterizer; "repeated" is
+        // in the set of the previous frame that had draws (lists). Interference: per draw, a capture of the handles (or the
+        // one the render thread made), the storage slots read from memory and four hash set lookups; per command list, a
+        // pass over its words and one lookup.
+        const auto take_ceiling = [](std::atomic<u64>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        auto& rd = shared.repeat_draws;
+        const u64 draws = take_ceiling(rd.draws), draw_frames = take_ceiling(rd.frames), rep = take_ceiling(rd.repeated);
+        const u64 rep_p = take_ceiling(rd.repeated_pipeline), rep_t = take_ceiling(rd.repeated_textures), rep_b = take_ceiling(rd.repeated_buffers);
+        auto& rl = shared.repeat_lists;
+        const u64 lists = take_ceiling(rl.lists), list_frames = take_ceiling(rl.frames), words = take_ceiling(rl.words);
+        const u64 rep_words = take_ceiling(rl.repeated_words), macro_words = take_ceiling(rl.macro_words);
+        const auto share_of = [](u64 part, u64 whole) {
+            return whole != 0 ? 100.0 * static_cast<double>(part) / static_cast<double>(whole) : 0.0;
+        };
+        const auto ceiling_per_frame = [](u64 value, u64 frames) {
+            return frames != 0 ? static_cast<double>(value) / static_cast<double>(frames) : 0.0;
+        };
+        STATS_LINE(Work, Medium, false,
+                   "Repeat ceiling (XP-4): draws {:.0f}/frame, whose signature was in the previous frame {:.1f}% (pipeline "
+                   "alone {:.1f}%, textures alone {:.1f}%, buffers alone {:.1f}%); command lists {:.1f}/frame, {:.0f} "
+                   "words/frame, words in a list whose hash was in the previous frame {:.1f}%, macro call words {:.1f}% "
+                   "(interference: a handle capture, storage slot reads and hash lookups per draw, a pass per list)",
+                   ceiling_per_frame(draws, draw_frames), share_of(rep, draws), share_of(rep_p, draws), share_of(rep_t, draws), share_of(rep_b, draws),
+                   ceiling_per_frame(lists, list_frames), ceiling_per_frame(words, list_frames), share_of(rep_words, words),
+                   share_of(macro_words, words));
+    }
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "
@@ -1135,15 +1153,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(VideoCommon::RenderView::capture_stream_sorts.exchange(0, std::memory_order_relaxed)),
                per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
                per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
-    // XP-2 (docs/draw-path-plan.md 32.140): only acquire_answer=direct moves these.
-    STATS_LINE(Split, Medium, false,
-               "Direct acquires (XP-2, acquire_answer={}): met by the word without a drain {:.0f}/s, suspended without a "
-               "drain {:.0f}/s (fence releases posted {:.0f}/s); polls resumed by the latch {:.0f}/s, by the word "
-               "{:.0f}/s, waiting for the 1 ms valve instead of draining {:.0f}/s",
-               Core::Policy::Session().acquire_answer == Core::Policy::AcquireAnswer::Direct ? "direct" : "other",
-               per_s(Take(shared.direct_met_at_acquire)), per_s(Take(shared.direct_suspended)),
-               per_s(Take(shared.direct_posted_releases)), per_s(Take(shared.direct_resumed_latch)),
-               per_s(Take(shared.direct_resumed_word)), per_s(Take(shared.direct_poll_waits)));
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

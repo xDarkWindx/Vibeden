@@ -728,40 +728,6 @@ Regra nova (`AGENTS.md` 4.1): desempenho começa por experimento desligado por p
 - **Promoção** de cada política: com ganho e imagem certa, desenho curto do que ficou, testes, revisão do diff e A/B.
   Sem ganho, o código sai no commit seguinte e a linha vai a `plan.md` 5.
 
-### 32.141 Relato: XP-1 e XP-2 entregues, experimentos desligados (codador, 2026-11-22; verificado no código e nos harnesses, não medido em jogo)
-
-- **XP-1 (`native_acquire_fences=posted`).** No acquire não atendido, depois do dreno, a Frente não faz a espera forçada:
-  posta à trás `OnGpuThreadIdle` (cria o fence da coalescência e submete) e `ReleaseFences(false)` e o canal suspende
-  (`PostFenceRelease`, `puller.cpp`); no turno ocioso da suspensão posta uma vez de novo, no lugar da espera forçada de
-  `idle`. No gerente de fences, `SignalFenceCoalesced` roda o release na hora só sem download pendente (`ShouldWait()` e
-  `ShouldFlush()` falsos); com download pendente, ele entra nas operações não comitadas e pousa depois do
-  `PopAsyncFlushes` do fence que o leva. Linha `Posted fence releases (XP-1)`. Referência: `xFritchx` `c36d853`
-  (`ReleaseFencesForReadable`, sem espera) e `xLichx` `1d471c6` (`fence_manager.h`, report com fence pousa depois dele).
-- **XP-2 (`acquire_answer=direct`).** Como `noted`; o que a Frente não prova ela lê direto da memória do jogo
-  (`ReadWordDirect`: carga atômica relaxada, sem trava, sem dreno). Atendido: segue. Não atendido: registra um waiter em
-  `AcquireAnswer::DirectWaiters` e suspende sem dreno, postando a liberação de fences como o XP-1. A escrita que pousa
-  (`PublishLanded`, `PublishLandedReport`, na trás ou na thread de fences) acende o latch. Poll: latch, palavra, e só com
-  a válvula de 1 ms aberta o caminho drenado de hoje. Linha `Direct acquires (XP-2)`. Referência: `xFritchx` `c36d853`
-  (`Nx2SemaphoreWaiters`, `SemaphoreReadableNow`, poll de `CanResumeAcquire`).
-- **Separação.** Saem separados, mas o XP-2 sozinho posta a liberação sem a ordem de pouso do XP-1: a imagem do XP-2 se
-  confere com `native_acquire_fences=posted` junto (sem ele, o pouso dos downloads fica como em `idle`).
-- **Lacunas decididas (viram o desenho da promoção).**
-  1. Thread: `ReadWordDirect` lê na Frente, sem trava, a palavra que a trás, a thread de fences ou a CPU do jogo podem
-     estar escrevendo; carga atômica relaxada de 4 bytes alinhados. Página marcada como escrita pela GPU cai no dreno.
-  2. Dono: `DirectWaiters` é global da sessão, chave = o `Puller` suspenso, até 64 waiters, sob um mutex (escrita na trás e
-     na thread de fences, registro e consulta na Frente); cheio, o acquire volta ao caminho drenado. Limpo a cada partida
-     do split (`GpuSplit::Start`). Não há remoção na destruição do `Puller`: um canal destruído suspenso deixa a entrada até
-     o próximo `Start` (o endereço é só chave).
-  3. Lifetime: o release adiado do XP-1 roda na thread de fences, fora do `PublishScope`: não é publicado para o `noted`
-     (`MetByPublished` não o vê); o latch do XP-2 vê.
-  4. `ReleasesLandAtOnce` continua verdadeiro em `posted`: um `MetByQueued` pode passar um acquire cujo release ainda vai
-     pousar depois; a ordem dos comandos na trás vale, só a CPU do jogo vê depois.
-  5. Custo do teste de download pendente: dois pares de travas (buffer e texturas) por release coalescido, só em `posted`.
-  6. `regs.acquire_*` não são escritos quando o XP-2 passa o acquire pela palavra lida, como no caminho `noted`.
-- **Harnesses:** o stub do `query-publication-harness` não tinha os ganchos da NAF-M (a entrega 32.133 não rodou esse
-  harness; corrigido em commit próprio). Os fakes do `command-list-harness` ganharam `OnGpuThreadIdle` e `GetPointer`.
-- **Não feito:** o item de tempo dos harnesses (pedido à parte em `inbox/coder.md`) e o XP-3 (próxima entrega).
-
 ### 32.142 Relato: XP-3 C2-1 a C2-4 entregues, C2-5 não (codador, 2026-11-22; verificado no código e nos harnesses, não medido em jogo)
 
 Tudo age só com `render_thread=on` (opt-in); com a política no padrão o caminho é o de antes. Contadores: linha
@@ -866,4 +832,26 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   caiu em 32.145. O que derrubaria a retirada: o mecanismo inteiro da referência (pouso dos reports na thread de
   render), que é item de desenho próprio, não uma política.
 - **Fica:** o alarme `[AcquireAlarm]`, que deu a causa em uma partida.
+
+### 32.147 Relato: XP-1 e XP-2 retirados; XP-4, os dois contadores de teto (codador, 2026-11-23; verificado no código e nos harnesses, não medido em jogo)
+
+- **Retirada.** Saíram `native_acquire_fences=posted` (XP-1, com a correção `57854473`) e `acquire_answer=direct` (XP-2):
+  código, modos das políticas, linhas `Posted fence releases` e `Direct acquires`, `env-switches.md`. O nome dos modos agora
+  é recusado como desconhecido. Fica o `[AcquireAlarm]` (32.144), sem o release adiado e o latch, que só existiam nos dois.
+- **Teto A, draws repetidos** (`RasterizerVulkan::NoteRepeatDraw`; em `PrepareDraw` e, com `render_thread=on`, em
+  `TryPostDraw`). Assinatura em três partes: pipeline (`GraphicsPipeline::PipelineHash`); texturas (os endereços dos pools de
+  TIC e TSC e o conteúdo da captura de handles, `HandleCapture::ContentHash`, a mesma que o R lê; sem render thread, uma
+  captura feita só para isto); buffers (ligações de cbuf, slots de storage lidos da memória por
+  `GraphicsPipeline::StorageBindingsHash`, fluxos de vértice com limite e passo, e o índice com formato, primeiro e
+  contagem). "Repetido" é estar no conjunto do quadro anterior que teve draws; o quadro é um `TickFrame` do rasterizador.
+- **Teto B, command lists repetidas** (`DmaPusher::ProcessCommands`, uma vez por lista ao começar; a retomada depois de um
+  acquire não conta de novo): hash das palavras, palavras por quadro, fração das palavras em listas cujo hash estava no
+  quadro anterior, e fração das palavras de dados enviadas a métodos de macro (0xE00 em diante, por `ScanList`).
+- **Linha** `Repeat ceiling (XP-4)`, grupo `work`, nível `medium`, com a interferência declarada. Desligado: um teste de
+  "ligado" por draw e por lista.
+- **Lacunas decididas.** (1) O nível de 70% de 32.145 se lê na linha; nada decide sozinho. (2) A assinatura de buffers não vê
+  o conteúdo dos buffers, só as ligações: draw "repetido" pode ter dados novos no mesmo endereço. (3) Sem render thread,
+  a captura de handles feita para a estatística toma a trava do cache de buffers por draw. (4) As listas com palavras
+  escritas pela GPU entram pelo mesmo `ProcessCommands`, com as palavras compostas.
+- **Testes:** `repeat_ceiling.cpp` (três casos, `clear-cover-harness`) e oito mutantes `rc-*`, mortos.
 

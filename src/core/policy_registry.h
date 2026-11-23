@@ -157,7 +157,7 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
 // their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
-inline constexpr std::array<Machine::Mode, 4> kNativeAcquireFencesModes{{
+inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
      "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
      "selectable"},
@@ -165,11 +165,6 @@ inline constexpr std::array<Machine::Mode, 4> kNativeAcquireFencesModes{{
     {"quiet", "experimental",
      "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
      "deliver); A/B against force owed before main"},
-    // XP-1 (docs/draw-path-plan.md 32.140; experiment, AGENTS.md 4.1): the unmet acquire posts the fence release to the
-    // back's ring and suspends, and a release lands after the fence that carries the downloads committed before it.
-    {"posted", "experimental",
-     "experiment XP-1: no forced fence wait at an unmet acquire, the fence release is posted to the back; a release "
-     "with downloads pending lands after their fence; off by default"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -409,7 +404,7 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
 // acquire without the word landing: verify counts it as unlanded. And lets a busy poll of a suspended acquire drain at
 // most once per 1 ms; "verify" behaves as drain and counts where noted would have answered otherwise. The modes keep their
 // indices (drain 0, noted 1, verify 2). Read once by the Puller and the split. No alias.
-inline constexpr std::array<Machine::Mode, 4> kAcquireAnswerModes{{
+inline constexpr std::array<Machine::Mode, 3> kAcquireAnswerModes{{
     {"drain", "compat", ""},
     {"noted", "experimental",
      "new default, relaxed, declared: a gequal acquire is answered from the last release sent to its word or from "
@@ -418,11 +413,6 @@ inline constexpr std::array<Machine::Mode, 4> kAcquireAnswerModes{{
     {"verify", "experimental",
      "experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "
      "answers are counted and logged"},
-    // XP-2 (docs/draw-path-plan.md 32.140; experiment, AGENTS.md 4.1): as noted, and what the front does not prove it
-    // reads from guest memory without the drain; unmet, the channel suspends without the drain on a latch.
-    {"direct", "experimental",
-     "experiment XP-2: the front reads the word from guest memory without the drain and without a lock; unmet, the "
-     "channel suspends on a latch the landed write lights, polls drain at most once per 1 ms; off by default"},
 }};
 // video_core/ring_publish.h: when the split's front publishes its ring words to the back. "back-idle" is the default on
 // the dev since draw-path-plan.md 30.7 (round 71204fc). "batch" (the exact former
@@ -605,10 +595,10 @@ enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 
 enum class FrontPublish : std::uint8_t { Batch = 0, BackIdle = 1 };
 
 /// Projection of acquire_answer, in the order of its modes (video_core/engines/acquire_answer.h Mode takes the same values).
-enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2, Direct = 3 };
+enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
-enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2, Posted = 3 };
+enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
 
 struct Snapshot {
     Machine::Resolution resolution;
@@ -723,7 +713,6 @@ Snapshot Resolve(Reader&& reader) {
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
     const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
                                                : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
-                                               : resolution.selected[13].mode == 3 ? NativeAcquireFences::Posted
                                                                                    : NativeAcquireFences::Quiet;
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
@@ -766,7 +755,6 @@ Snapshot Resolve(Reader&& reader) {
                                                                             : RenderThread::Off;
     const AcquireAnswer acquire_answer = resolution.selected[30].mode == 1   ? AcquireAnswer::Noted
                                          : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
-                                         : resolution.selected[30].mode == 3 ? AcquireAnswer::Direct
                                                                              : AcquireAnswer::Drain;
     const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
     const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;

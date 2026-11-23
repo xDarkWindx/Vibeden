@@ -374,10 +374,23 @@ SLICE_MUTATIONS = {
     "fws-percentile-lower-edge": ("            return BucketUpperUs(bucket);\n        }\n    }\n    return BucketUpperUs(BucketCount - 1);", "            return bucket == 0 ? 0 : BucketUpperUs(bucket - 1);\n        }\n    }\n    return BucketUpperUs(BucketCount - 1);"),
 }
 
+REPEAT_REL = "video_core/repeat_ceiling.h"
+# docs/draw-path-plan.md 32.145 (XP-4): the two ceilings. Each pattern occurs once.
+REPEAT_MUTATIONS = {
+    "rc-macro-threshold-off": ("scan.macro_words += target >= macro_first ? 1 : 0;", "scan.macro_words += target > macro_first ? 1 : 0;"),
+    "rc-inline-not-counted": ("            scan.macro_words += method >= macro_first ? 1 : 0;\n            break;", "            break;"),
+    "rc-increase-once-flat": ("                                             : mode == 5 && i != 0    ? method + 1", "                                             : mode == 5 && i != 0    ? method"),
+    "rc-count-past-end": ("const std::size_t data = (std::min)(static_cast<std::size_t>(count), words.size() - index);", "const std::size_t data = static_cast<std::size_t>(count) < words.size() - index ? count : 0;"),
+    "rc-list-current-frame": ("        totals.repeated_words.fetch_add(set.InPrevious(scan.hash) ? scan.words : 0, std::memory_order_relaxed);", "        totals.repeated_words.fetch_add(scan.words, std::memory_order_relaxed);"),
+    "rc-sets-not-swapped": ("        previous.swap(current);\n", ""),
+    "rc-draw-buffers-as-textures": ("buffer_set.InPrevious(signature.buffers)", "buffer_set.InPrevious(signature.textures)"),
+    "rc-frames-not-counted": ("        totals.frames.fetch_add(1, std::memory_order_relaxed);\n        all_set.NextFrame();", "        all_set.NextFrame();"),
+}
+
 if __name__ == "__main__":
     argv = sys.argv[1:]
     unknown = (set(argv) - set(MUTATIONS) - set(RANGES_MUTATIONS) - set(ALIAS_MUTATIONS) - set(CBUF_MUTATIONS) -
-               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS) - set(CENSUS_MUTATIONS) - set(SLICE_MUTATIONS))
+               set(SUPERSEDED_MUTATIONS) - set(BUDGET_MUTATIONS) - set(CENSUS_MUTATIONS) - set(SLICE_MUTATIONS) - set(REPEAT_MUTATIONS))
     if unknown:
         print(f"EXECUTOR ERROR: unknown mutation: {unknown}", file=sys.stderr)
         sys.exit(2)
@@ -394,6 +407,7 @@ if __name__ == "__main__":
          "video memory census mutants"),
         (SLICE_REL, "forced_wait_slice.cpp", "[forced-wait-slice]", SLICE_MUTATIONS, "slice",
          "forced wait slice mutants"),
+        (REPEAT_REL, "repeat_ceiling.cpp", "[repeat-ceiling]", REPEAT_MUTATIONS, "repeat", "repeat ceiling mutants"),
     )
     for rel, test, tag, mutations, directory, label in groups:
         selected = [name for name in argv if name in mutations]

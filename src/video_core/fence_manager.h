@@ -28,7 +28,6 @@
 #include "common/common_types.h"
 #include "common/settings.h"
 #include "common/thread.h"
-#include "core/policy_registry.h"
 #include "video_core/delayed_destruction_ring.h"
 #include "video_core/gpu.h"
 #include "video_core/host1x/host1x.h"
@@ -107,22 +106,6 @@ public:
             SignalFence(std::move(func));
             return;
         }
-        // XP-1 (docs/draw-path-plan.md 32.140, native_acquire_fences=posted): with the forced wait gone, nothing delivers
-        // the downloads before the guest sees the release. A release made while downloads are committed or still to be
-        // committed lands after the fence that carries them (after its PopAsyncFlushes), as xDarkWindx/xLichx 1d471c6
-        // does for a fence-flagged report; with none pending it runs at once, as before.
-        // A report of the query cache does not come here deferred: the query cache asks PostedReleaseMustWait first and
-        // takes its deferred path, which keeps the query registered until the operation runs (32.143: deferred here, the
-        // report's slot was freed right after this call and reused, the word got another value and the channel hung).
-        if (PostedReleaseMustWait()) {
-            uncommitted_operations.emplace_back(std::move(func));
-            coalesced_pending = true;
-            ++coalesced_count;
-            return;
-        }
-        if (posted_releases && BackStats::Enabled()) {
-            BackStats::Add(BackStats::shared.posted_release_at_once, 1);
-        }
         if (BackStats::Enabled()) {
             BackStats::Add(BackStats::shared.coalesced_now, 1);
         }
@@ -147,21 +130,6 @@ public:
         uncommitted_operations.emplace_back(std::move(func));
         coalesced_pending = true;
         ++coalesced_count;
-    }
-
-    /// XP-1 (native_acquire_fences=posted): whether a release made now must land after the fence of the downloads
-    /// committed or still to be committed (owner thread).
-    [[nodiscard]] bool PostedReleaseMustWait() const {
-        const bool must_wait = posted_releases && (ShouldWait() || ShouldFlush());
-        if (must_wait && BackStats::Enabled()) {
-            BackStats::Add(BackStats::shared.posted_release_deferred, 1); // counted once per release, where decided
-        }
-        return must_wait;
-    }
-
-    /// 32.143: operations wait for a fence that nothing has made yet (owner thread).
-    [[nodiscard]] bool DeferredReleasePending() const {
-        return coalesced_pending && !uncommitted_operations.empty();
     }
 
     /// Creates the fence that covers pending coalesced signals, if any.
@@ -452,9 +420,6 @@ private:
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};
-    /// XP-1: native_acquire_fences=posted, read once (SignalFenceCoalesced).
-    const bool posted_releases =
-        Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Posted;
     /// NAF-M (draw-path-plan.md 32.131), statistics only: when the fence thread finished its last fence (written there),
     /// and whether the fence the owner signalled last was a stub (the owner thread only).
     std::atomic<u64> last_finished_stamp{};

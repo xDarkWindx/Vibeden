@@ -17,6 +17,7 @@
 #include <boost/container/static_vector.hpp>
 #include <fmt/format.h>
 
+#include "video_core/repeat_ceiling.h"
 #include "video_core/renderer_vulkan/pipeline_helper.h"
 
 #include "common/bit_field.h"
@@ -533,6 +534,22 @@ GraphicsPipeline::GraphicsPipeline(
 void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transition_keys.push_back(transition->key);
     transitions.push_back(transition);
+}
+
+u64 GraphicsPipeline::StorageBindingsHash(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory) const {
+    namespace RC = VideoCommon::RepeatCeiling;
+    u64 hash = 0;
+    for (size_t stage = 0; stage < stage_infos.size(); ++stage) {
+        const auto& cbufs = engine.state.shader_stages[stage].const_buffers;
+        for (const auto& desc : stage_infos[stage].storage_buffers_descriptors) {
+            const auto& cbuf = cbufs[desc.cbuf_index];
+            const GPUVAddr slot = cbuf.address + desc.cbuf_offset;
+            const u64 address = cbuf.enabled ? memory.Read<u64>(slot) : 0;
+            const u32 size = cbuf.enabled ? memory.Read<u32>(slot + 8) : 0;
+            hash = RC::Mix(RC::Mix(RC::Mix(hash, stage), address), size);
+        }
+    }
+    return hash;
 }
 
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,

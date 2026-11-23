@@ -139,7 +139,6 @@ namespace AA = AcquireAnswer;
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Drain) == static_cast<u8>(AA::Mode::Drain));
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Noted) == static_cast<u8>(AA::Mode::Noted));
 static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Verify) == static_cast<u8>(AA::Mode::Verify));
-static_assert(static_cast<u8>(Core::Policy::AcquireAnswer::Direct) == static_cast<u8>(AA::Mode::Direct));
 
 // Policy acquire_answer, read once by the front.
 AA::Mode AnswerMode() {
@@ -222,26 +221,6 @@ void VerifyAnswer(DmaPusher& dma_pusher, const AA::Decision& decision, u32 op, G
     }
 }
 
-// XP-2 (docs/draw-path-plan.md 32.140, acquire_answer=direct; as xDarkWindx/xFritchx c36d853, SemaphoreReadableNow):
-// the word read by the front from guest memory, without the drain and without a lock. The back, a deferred fence
-// operation or the guest CPU may be writing it: a relaxed atomic load gives a whole value, old or new, and an old one
-// only moves the resume to a later poll. Not readable (empty): the address does not translate, is unaligned or in the
-// syncpoint shim, or its page was written by the GPU (the buffer cache may hold newer bytes than guest memory).
-std::optional<u32> ReadWordDirect(DmaPusher& dma_pusher, GPUVAddr address) {
-    if ((address & 3) != 0 || dma_pusher.memory_manager.OverlapsSyncpointShim(address, sizeof(u32))) {
-        return std::nullopt;
-    }
-    const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
-    if (!device || VideoCommon::SessionGpuWrittenPages().Test(*device)) {
-        return std::nullopt;
-    }
-    u32* const word = dma_pusher.memory_manager.GetPointer<u32>(address);
-    if (word == nullptr) {
-        return std::nullopt;
-    }
-    return std::atomic_ref<u32>{*word}.load(std::memory_order_relaxed);
-}
-
 [[nodiscard]] u64 NowNanoseconds() {
     return static_cast<u64>(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now().time_since_epoch())
@@ -266,29 +245,12 @@ NativeAcquireFences::Mode AcquireFencesMode() {
             return NativeAcquireFences::Mode::Idle;
         case Core::Policy::NativeAcquireFences::Quiet:
             return NativeAcquireFences::Mode::Quiet;
-        case Core::Policy::NativeAcquireFences::Posted:
-            return NativeAcquireFences::Mode::Posted;
         case Core::Policy::NativeAcquireFences::Force:
             break;
         }
         return NativeAcquireFences::Mode::Force;
     }();
     return mode;
-}
-
-// XP-1 (docs/draw-path-plan.md 32.140, native_acquire_fences=posted; as xDarkWindx/xFritchx c36d853,
-// ReleaseFencesForReadable without a wait): instead of the forced wait, the back is given the fence release in its ring
-// order: the fence that covers the coalesced operations is made and submitted (OnGpuThreadIdle), then what the GPU
-// finished is released. The front does not wait and does not read the word again: the channel suspends and its polls
-// read the word later. `counter` counts the posts (the forced waits avoided).
-void PostFenceRelease(DmaPusher& dma_pusher, std::atomic<u64>& counter) {
-    OnBack([rasterizer = dma_pusher.rasterizer] {
-        rasterizer->OnGpuThreadIdle();
-        rasterizer->ReleaseFences(false);
-    });
-    if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::BackStats::Add(counter, 1);
-    }
 }
 
 // The forced fence wait for an unmet native acquire (FenceManager::WaitPendingFences(true): the front waits for the
@@ -422,15 +384,14 @@ void Puller::CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns) {
     const u32 word = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
     const auto work = dma_pusher.rasterizer->PendingFenceWork();
     const auto& policy = Core::Policy::Session();
-    static constexpr std::array<const char*, 4> fence_modes{"idle", "force", "quiet", "posted"};
-    static constexpr std::array<const char*, 4> answer_modes{"drain", "noted", "verify", "direct"};
+    static constexpr std::array<const char*, 3> fence_modes{"idle", "force", "quiet"};
+    static constexpr std::array<const char*, 3> answer_modes{"drain", "noted", "verify"};
     const auto fence_mode = static_cast<std::size_t>(policy.native_acquire_fences);
     const auto answer_mode = static_cast<std::size_t>(policy.acquire_answer);
     static std::atomic<u64> alarms{};
     LOG_ERROR(HW_GPU,
               "[AcquireAlarm] channel {} suspended for {:.1f} s on semaphore {:#x}: word {:#x} (last seen {:#x}), waits "
-              "for {} {:#x}; native_acquire_fences={}, acquire_answer={}; a deferred release waits for a fence: {}; fence "
-              "manager: {}; latch: {}; {} alarm(s) in this session",
+              "for {} {:#x}; native_acquire_fences={}, acquire_answer={}; fence manager: {}; {} alarm(s) in this session",
               dma_pusher.channel_state.bind_id, static_cast<double>(now_ns - suspended_since_ns) / 1e9,
               native_acquire->address, word, acquire_observed,
               native_acquire->operation == AA::OpAcquireEqual     ? "=="
@@ -438,14 +399,11 @@ void Puller::CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns) {
                                                                   : "mask",
               native_acquire->value, fence_mode < fence_modes.size() ? fence_modes[fence_mode] : "?",
               answer_mode < answer_modes.size() ? answer_modes[answer_mode] : "?",
-              dma_pusher.rasterizer->DeferredReleasePending() ? "yes" : "no",
               work ? fmt::format("fences in flight {}, uncommitted operations {}, committed flushes {}, uncommitted "
                                  "flushes {}, coalesced pending {}",
                                  work->fences_in_flight, work->uncommitted_operations, work->committed_flushes,
                                  work->uncommitted_flushes, work->coalesced_pending)
                    : std::string{"not given by the backend"},
-              AA::SessionDirectWaiters().Has(this) ? (AA::SessionDirectWaiters().Latched(this) ? "lit" : "armed")
-                                                   : "none",
               alarms.fetch_add(1, std::memory_order_relaxed) + 1);
 }
 
@@ -487,7 +445,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                 }
             }
         }
-        if (answer_mode == AA::Mode::Noted || answer_mode == AA::Mode::Direct) {
+        if (answer_mode == AA::Mode::Noted) {
             if (poll.step == AA::PollStep::Resume) {
                 // What the front reads after the acquire waits for the work sent before the release (queued) or for the
                 // entry that wrote it (published).
@@ -501,33 +459,7 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
                 }
                 return true;
             }
-            if (poll.step == AA::PollStep::Wait && answer_mode == AA::Mode::Noted) {
-                return false;
-            }
-        }
-        if (answer_mode == AA::Mode::Direct) {
-            // XP-2: the latch a landed write lit, then the word read without the drain; unmet, the poll waits without a
-            // drain until the 1 ms valve opens (the release may sit in a fence operation or in the back's ring).
-            if (AA::SessionDirectWaiters().Latched(this)) {
-                if (BackStats::Enabled()) {
-                    BackStats::Add(BackStats::shared.direct_resumed_latch, 1);
-                }
-                acquire_observed = native_acquire->value;
-                return true;
-            }
-            if (const auto word = ReadWordDirect(dma_pusher, native_acquire->address)) {
-                if (native_acquire->Matches(*word)) {
-                    if (BackStats::Enabled()) {
-                        BackStats::Add(BackStats::shared.direct_resumed_word, 1);
-                    }
-                    acquire_observed = *word;
-                    return true;
-                }
-            }
-            if (!acquire_valve.Open(now)) {
-                if (BackStats::Enabled()) {
-                    BackStats::Add(BackStats::shared.direct_poll_waits, 1);
-                }
+            if (poll.step == AA::PollStep::Wait) {
                 return false;
             }
         }
@@ -551,21 +483,13 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
-        // 32.143: after the drain the front may ask the fence manager (the back is idle).
-        const bool deferred_pending =
-            AcquireFencesMode() == NativeAcquireFences::Mode::Posted && dma_pusher.rasterizer->DeferredReleasePending();
-        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle, deferred_pending)) {
+        switch (acquire_fences.OnCheck(AcquireFencesMode(), idle)) {
         case NativeAcquireFences::Action::None:
             break;
         case NativeAcquireFences::Action::Release:
             dma_pusher.rasterizer->ReleaseFences(false);
             observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
             matched = native_acquire->Matches(observed);
-            break;
-        case NativeAcquireFences::Action::Post:
-            // XP-1: once per suspension on an idle turn, in place of the forced wait of idle; the word is read again
-            // at a later check.
-            PostFenceRelease(dma_pusher, BackStats::shared.acquire_fences_posted_idle);
             break;
         case NativeAcquireFences::Action::Force:
             if (BackStats::Enabled()) {
@@ -602,7 +526,6 @@ bool Puller::ResumeNativeAcquire(DmaPusher& dma_pusher) {
                     native_acquire->value, count);
     }
     native_acquire.reset();
-    AA::SessionDirectWaiters().Remove(this); // XP-2 (nothing while nothing waits)
     return true;
 }
 
@@ -654,36 +577,6 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 // What the front reads after the acquire waits for the work sent before the release.
                 split.NoteQueuedRelease(noted->release_position);
                 return;
-            }
-            if (answer_mode == AA::Mode::Direct && AA::OpSupported(static_cast<u32>(op))) {
-                // XP-2: what the front does not prove it reads from guest memory, without the drain. Met: the channel
-                // goes on. Unmet: it suspends without the drain on a latch (AA::DirectWaiters); the fence release is
-                // posted to the back as native_acquire_fences=posted does (no forced wait: the back is not drained).
-                const GPUVAddr address = regs.semaphore_address.SemaphoreAddress();
-                const u32 target = regs.semaphore_sequence;
-                if (const auto word = ReadWordDirect(dma_pusher, address)) {
-                    const bool met = AA::DirectWaiters::Meets(static_cast<u32>(op), target, *word);
-                    const auto device = dma_pusher.memory_manager.GpuToCpuAddress(address);
-                    if (met) {
-                        if (BackStats::Enabled()) {
-                            BackStats::Add(BackStats::shared.direct_met_at_acquire, 1);
-                        }
-                        // The value is in guest memory already: nothing to wait for on the back.
-                        return;
-                    }
-                    if (device && AA::SessionDirectWaiters().Add(this, *device, target, static_cast<u32>(op))) {
-                        if (BackStats::Enabled()) {
-                            BackStats::Add(BackStats::shared.direct_suspended, 1);
-                        }
-                        native_acquire = NativeSemaphoreWait{address, target, static_cast<u32>(op)};
-                        BeginSuspension();
-                        acquire_fences.Begin();
-                        acquire_valve.Drained(NowNanoseconds()); // the first drain of a poll comes 1 ms from here
-                        acquire_observed = *word;
-                        PostFenceRelease(dma_pusher, BackStats::shared.direct_posted_releases);
-                        return;
-                    }
-                }
             }
         }
         // Acquires read what the back may still have to write: let it finish first. From here
@@ -737,11 +630,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
                         fence_work = dma_pusher.rasterizer->PendingFenceWork();
                     }
-                    const NativeAcquireFences::Action at_acquire = NativeAcquireFences::AtAcquire(fences_mode, fence_work);
-                    if (at_acquire == NativeAcquireFences::Action::Post) {
-                        // XP-1: the word stays unmet here; the acquire suspends.
-                        PostFenceRelease(dma_pusher, BackStats::shared.acquire_fences_posted);
-                    } else if (at_acquire == NativeAcquireFences::Action::Force) {
+                    if (NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
                                                      BackStats::shared.acquire_fence_ticks,
                                                      NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work
