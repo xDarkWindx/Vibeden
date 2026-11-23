@@ -23,7 +23,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | Command | What it does |
 | --- | --- |
 | `vibeden.ps1` | Interactive menu |
-| `vibeden.ps1 status` | Commit of each tree, deployed executables, numbered profiles. A red WARNING when the deployed executable is not the tree's commit (a build that failed keeps the old one deployed; `run` repeats the warning). Also says when the script you are running differs from the one in the source tree (a copy in `vibeden-tools` does not update itself) and which profiles of the example your `vibeden.local.psd1` lacks |
+| `vibeden.ps1 status` | Commit of each tree, deployed executables, numbered profiles. A red WARNING when the deployed executable is not the tree's commit (a build that failed keeps the old one deployed; `run` repeats the warning). Also says when the script you are running differs from the one in the source tree (a copy in `vibeden-tools` does not update itself), and prints the tracked profiles file it read |
 | `vibeden.ps1 all` | `git` fast-forward of the source tree to `origin/dev`, configure, build, deploy |
 | `vibeden.ps1 build` / `deploy` | Only that step (`build` always reconfigures CMake, so the version in the log is right) |
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
@@ -73,15 +73,22 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 
 ## Profiles
 
-In `vibeden.local.psd1`, under `Profiles`:
+The profiles are tracked, in `tools/windows/vibeden.profiles.psd1`. The script reads that file from the main tree
+(`Source` of the local config; next to the script if the tree has none) on every use, so `update` or a `git pull` brings
+the new profiles and nothing is registered by hand; `status` prints the file it read. A profile is one line:
 ```powershell
 mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
 ```
-The variables and their values are in `docs/env-switches.md`. The example file keeps three groups: everyday profiles,
+`vibeden.local.psd1` may still have a `Profiles` block for what is yours alone; a local profile with a tracked name is
+replaced by the tracked one. The script itself is the part that does not follow the tree when it runs from a copy:
+`status` says when the tree's script differs.
+
+The variables and their values are in `docs/env-switches.md`. The file keeps four groups: the pieces of the open
+performance rounds (`pin`, `combo`, `sl`, `ind`, and whole rounds such as `sl-todas` and `combo-sl`), everyday profiles,
 the arms of the open A/B runs and, commented, the ones already done. Among the everyday ones, `base` turns the statistics
 on at the basic level (the performance lines of the report) and `medio`, `full` and `verify` add a level or the check of
 the binding memos to it: `base medio`, `base full keep`, `base verify` (`docs/back-thread-split-plan.md` 3.29). A
-variable that leaves the code leaves the example in the same commit; `run` warns if a local profile still sets it.
+variable that leaves the code leaves the file in the same commit.
 
 **Without editing the file.** `-Profile` (and the menu prompt) also takes:
 

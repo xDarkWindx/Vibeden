@@ -6,9 +6,10 @@
     Configure, build, deploy and run Vibeden on Windows, and collect the logs of each run.
 
 .DESCRIPTION
-    One entry point for the local workflow. Paths, CMake options and the environment profiles of
-    the runs live in a local config file (vibeden.local.psd1, next to this script, not committed);
-    it is created from vibeden.local.example.psd1 on the first use.
+    One entry point for the local workflow. Paths and CMake options live in a local config file
+    (vibeden.local.psd1, next to this script, not committed), created from vibeden.local.example.psd1
+    on the first use. The environment profiles of the runs are tracked: vibeden.profiles.psd1, read
+    from the main tree on every use, so a pull brings the new ones; the local file may add its own.
 
     Actions:
       menu       (default) an interactive menu
@@ -84,8 +85,26 @@ function Get-Config {
         exit 0
     }
     $cfg = Import-PowerShellDataFile $path
-    foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch', 'Profiles') {
+    foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch') {
         if (-not $cfg.ContainsKey($key)) { throw "Config $path has no '$key'." }
+    }
+    if (-not $cfg.ContainsKey('Profiles') -or $null -eq $cfg['Profiles']) { $cfg['Profiles'] = @{ } }
+    # The profiles the repository tracks: read from the main tree (so a pull brings them), else from next to this
+    # script. Nothing to register in the local config; a local profile with a tracked name is replaced.
+    $tracked = Join-Path $cfg['Source'] 'tools\windows\vibeden.profiles.psd1'
+    if (-not (Test-Path $tracked)) { $tracked = Join-Path $PSScriptRoot 'vibeden.profiles.psd1' }
+    $cfg['TrackedProfilesPath'] = '(none)'
+    if (Test-Path $tracked) {
+        # A tracked file that does not parse must not lock every action (update is what brings the fixed one).
+        try {
+            $trackedProfiles = (Import-PowerShellDataFile $tracked)['Profiles']
+            foreach ($name in @($trackedProfiles.Keys)) { $cfg['Profiles'][$name] = $trackedProfiles[$name] }
+            $cfg['TrackedProfilesPath'] = $tracked
+        } catch {
+            Write-Host "WARNING: cannot read $tracked ($($_.Exception.Message)): only the local profiles." -ForegroundColor Red
+        }
+    } else {
+        Write-Host "NOTE: no vibeden.profiles.psd1 in $($cfg['Source'])\tools\windows nor next to this script: only the local profiles." -ForegroundColor Yellow
     }
     $cfg['Path'] = $path
     return $cfg
@@ -895,7 +914,7 @@ function Show-Status($cfg) {
         if ($stale) { Write-Host "WARNING: $stale" -ForegroundColor Red }
     }
     Write-Host "Install: $($cfg.Install)"
-    Write-Host 'Profiles:'
+    Write-Host "Profiles (tracked: $($cfg['TrackedProfilesPath'])):"
     $i = 0
     foreach ($p in (Get-ProfileNames $cfg)) {
         $i++
@@ -907,8 +926,8 @@ function Show-Status($cfg) {
     Show-Staleness $cfg
 }
 
-# This script and the local config usually live outside the tree (a copy that survives checkouts), so they do not
-# follow the repository by themselves: say when the tree has a newer script or profiles the local config lacks.
+# This script usually lives outside the tree (a copy that survives checkouts), so it does not follow the repository
+# by itself: say when the tree has a different one. The profiles need no such note: Get-Config reads them from the tree.
 function Show-Staleness($cfg) {
     $treeTools = Join-Path $cfg.Source 'tools\windows'
     $treeScript = Join-Path $treeTools 'vibeden.ps1'
@@ -916,20 +935,6 @@ function Show-Staleness($cfg) {
         ((Get-Item $treeScript).FullName -ne (Get-Item $PSCommandPath).FullName) -and
         ((Get-FileHash $treeScript).Hash -ne (Get-FileHash $PSCommandPath).Hash)) {
         Write-Host "NOTE: this script differs from $treeScript; copy it over $PSCommandPath to get the current one." -ForegroundColor Yellow
-    }
-    $example = Join-Path $treeTools 'vibeden.local.example.psd1'
-    if (-not (Test-Path $example)) { $example = Join-Path $PSScriptRoot 'vibeden.local.example.psd1' }
-    if (-not (Test-Path $example)) { return }
-    try {
-        $exampleProfiles = (Import-PowerShellDataFile $example).Profiles
-    } catch {
-        Write-Host "NOTE: cannot read $example ($($_.Exception.Message)); profiles not compared." -ForegroundColor Yellow
-        return
-    }
-    if (-not $exampleProfiles) { return }
-    $missing = @($exampleProfiles.Keys | Where-Object { -not $cfg.Profiles.ContainsKey($_) } | Sort-Object)
-    if ($missing.Count -gt 0) {
-        Write-Host "NOTE: profiles of $example that $($cfg.Path) lacks: $($missing -join ', ')" -ForegroundColor Yellow
     }
 }
 
