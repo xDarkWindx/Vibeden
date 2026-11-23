@@ -12,7 +12,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **Próxima ação: a rodada BAL, uma só** (`windows-pending.md`): `combo-sl`, `combo-bal`, `medio combo-bal` com perfil.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Perfis de partida** rastreados em `tools/windows/vibeden.profiles.psd1`; `play` é o padrão; `eosnow` só em jogo novo.
-- **Limpeza de docs de 2026-11-23:** roteiro, plano e pendências enxugados; o superado está nos registros de `history/`.
+- **Limpeza de docs de 2026-11-23** (usuário: "na dúvida, pode arquivar"): ~1,2 MB de seções foram aos registros de
+  `history/` e 32 pastas saíram de `docs/logs` (motivo de cada uma em `logs/README.md`); os tetos de `budgets.tsv` desceram.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir

@@ -655,3 +655,209 @@ Windows 5.10, A/B e MSVC 38/304 concluídos pelo usuário em 5.17. O custo medid
 registrado no orçamento; esse aceite não muda padrões nem declara coerência exata. Não há item
 pela metade na entrega revista. O usuário informou que fará o avanço do `main` e a redução dos
 perfis do exemplo; esta revisão só publica docs no `dev` e deixa essas ações para ele.
+
+<!-- moved from docs/l4-policy-design.md -->
+
+### 5.14 Revisão do desenho (revisor, sobre `3431e35`, 2026-11-07)
+
+**Veredito: aprovado com os ajustes obrigatórios abaixo. Pode seguir para implementação em prompt próprio;
+não precisa de outra rodada de desenho para esses ajustes delimitados.** Revisados `82ef726`, 5.13 e os
+consumidores atuais. Esta seção prevalece sobre as alternativas e promessas amplas de 5.0–5.12. Nenhum
+código foi implementado; não foram executados harness da L4, build do emulador ou A/B nesta revisão.
+Só documentação foi alterada.
+Evidência e limites em `history/reviewer-2026-11.md` **9**; revisão independente do CI em **10**.
+
+#### 5.14.1 Decisões dos quatro pontos de 5.13
+
+1. **Camadas: aceitar a separação proposta, completando a quebra do ciclo.** `common/policy.h` contém só
+   a máquina genérica pura: entradas, estados de resolução, gramática, precedência, validação de candidatos,
+   problemas e metadados. **Não inclui `core`, `video_core`, `Settings` nem logging.** As duas entradas de
+   produção, a projeção tipada e o único `Session()` ficam em **`core/policy_registry.h`**, ainda leve e
+   testável sem o emulador. Esse header não pode incluir o gerenciador nem o wrapper de junção que o consomem.
+
+   Extrair para uma folha **`core/held_write_policy.h`** os tipos e helpers puros do grão que hoje estão em
+   `gpu_dirty_memory_manager.h:29-110`: manter **`Core::DirtyGrain`** como o único enum semântico do grão e
+   **`Core::HeldWriteGrain`** como o resultado estruturado existente. Não criar o segundo
+   `enum class HeldWriteGrain` proposto em 5.6. A folha também abriga o analisador puro estrito da junção;
+   o registro não depende de `video_core/held_write_merge.h` para obtê-lo. Preservar os nomes públicos do
+   grão e as assinaturas dos acessores `Session*`; adaptadores de análise não duplicam a regra lexical.
+
+   Dependências escolhidas: `common/policy.h` e a folha → apenas common/stdlib; `core/policy_registry.h` →
+   máquina genérica + folha; `core/gpu_dirty_memory_manager.h` e `video_core/held_write_merge.h` → registro.
+   O wrapper de junção encaminha a resolução/seleção, sem um segundo `static` ou `getenv`. Todos chegam
+   ao mesmo snapshot `const` por processo. O log continua num adaptador de `gpu.cpp`, fora da máquina pura.
+2. **`observed`: aceitar o rótulo explícito.** A própria linha deve dizer **`raw values, effect not
+   interpreted; not owned by registry`**. Não anunciar `EDEN_GPU_SPLIT=x` como modo efetivo nem apresentar
+   ambiente atual como prova do valor já cacheado por outro subsistema. `EDEN_CPU_WRITE_PAGES`, se presente,
+   aparece como experimento rejeitado **ainda implementado fora do registro**; `rejected` não significa que
+   a L4 o desligou. Sem migração, validação nova ou mudança de efeito dessas variáveis neste item.
+3. **A/B proporcional: aceitar um par FE para triagem e para um aceite limitado à janela**, se valores
+   efetivos e workload forem equivalentes, não houver surpresa e a resolução permitir decidir o orçamento.
+   Não exigir automaticamente a repetição de quatro rodadas do T4.3: aqui não muda sincronização, grão ou
+   algoritmo para entradas válidas existentes. Repetir alternando se houver regressão inesperada, ambiguidade,
+   ruído que não resolva 5% ou necessidade de sustentar conclusão mais forte (`AGENTS.md` 7). Registrar
+   "não foi demonstrada regressão na janela", nunca "sem custo". O pai é o anterior ao primeiro código da
+   L4. Bananza e A/B de todas as opções não são requisitos novos desta migração.
+4. **`.info`: aceitar como auxílio, sem dependência circular de aceite.** Extrair do **log já copiado**
+   (`vibeden.ps1:269`), com busca literal por `[Policy]` ou expressão escapada; `[Policy]` sozinho como regex
+   é uma classe de caracteres. Guardar todas as linhas/blocos na ordem, com seus timestamps, inclusive
+   problemas e mais de uma partida; não conservar só o primeiro resumo. Ausência gera o aviso proposto,
+   sem inventar valores efetivos a partir do perfil. A entrega informa que o usuário precisa copiar o script
+   para `vibeden-tools`. O log do emulador é a referência e permite validar 5.10 mesmo com o script antigo.
+
+#### 5.14.2 Respostas às seis perguntas de 5.12
+
+1. **Todo-ou-nada por entrada: aceito.** `EDEN_POLICY` inteiro é uma transação; cada apelido é uma entrada
+   independente. Padrão < apelidos válidos < `EDEN_POLICY` válido. Erro em `EDEN_POLICY` descarta todos os
+   seus itens e preserva a base de padrões/apelidos; não volta tudo ao padrão. Apelido inválido não desfaz
+   outro válido. Continuar com a base válida é a semântica declarada, acompanhada de erro visível.
+2. **D1 aceito**, com erro para todo valor presente diferente de `0`/`1`, inclusive vazio. A diferença de
+   **efeito** com o código antigo é a classe inteira **"começa com `0`, mas não é exatamente `0`"**:
+   `00`, `0abc`, `0 `, `0x0`, etc. São exemplos, não uma lista fechada de duas strings. Nessa classe passa
+   de off para on por fallback; outros textos já davam on, agora com erro. Sem alterar o padrão on ou os
+   valores válidos. Nenhum outro endurecimento lexical de chaves externas entra nesta onda.
+3. **Máquina em common; políticas/snapshot em core; tipos na folha**, conforme 5.14.1. Não escolher um
+   header único que importe o gerenciador para common nem deslocar as políticas do core para video_core.
+4. **`grain-4` como `experimental`: aceito mesmo sendo padrão**, com nota de mitigação e seu limite. Isso
+   não retira as verificações existentes de escritas alinhadas; não é garantia geral contra G/A/M.
+   `legacy-64` fica `compat`, explicitando o defeito conhecido. `experimental-4` continua nome rejeitado,
+   não modo/alias novo. Classificação e ser padrão são fatos distintos.
+5. **Split fora: aceito.** Seu pedido estático não é o estado efetivo condicionado por renderer/High/DMA
+   (`gpu_split.cpp:70-105`). Nem `Settings`, High, MME JIT ou as demais chaves são migrados nesta onda.
+   O resumo de Settings é uma seleção identificada **no início**, não o estado efetivo permanente da GPU.
+6. **Manter as linhas antigas: aceito**, sem removê-las junto do registro. Compatibilidade byte a byte
+   aplica-se às entradas antigas sem novo override efetivo, inclusive erro de grão que realmente mantém
+   o padrão. Um valor selecionado por `EDEN_POLICY` precisa de origem/texto novos corretos, conforme abaixo;
+   não forçar um texto antigo falso. A condição de retirada de 5.9 continua válida.
+
+#### 5.14.3 Resolução, origem e lifetime: fechar estes casos antes de codar
+
+**Erro de entrada e origem efetiva são fatos separados.** O snapshot guarda os problemas das entradas
+rejeitadas mesmo se outra entrada válida define o mesmo campo. Os valores brutos/erros persistentes são
+possuídos pelo snapshot (`string`, não ponteiros emprestados de `getenv`/leitor temporário). Um alias
+inválido não vira origem `EDEN_POLICY`, nem impede esse override válido. `HeldWriteGrainOrigin::Policy`
+deve ser tratado também por `DescribeHeldWriteGrain`, `HeldWriteGrainOriginName` e quem decide o nível
+do anúncio, preservando o comportamento antigo quando não há override novo.
+
+| Entradas | Resultado exigido |
+| --- | --- |
+| Sem variáveis | grain-4/on, ambas default; nenhum erro |
+| `EDEN_DIRTY_GRAIN=8`, `EDEN_HELD_WRITE_MERGE=0` | grain-4/default com erro do grão; merge off/alias intacta |
+| Alias grão 64; `EDEN_POLICY=held_write_grain=grain-8,held_write_merge=off` | descartar **toda** `EDEN_POLICY`; legacy-64/alias e merge on/default, erro explícito |
+| Alias grão 64; `EDEN_POLICY=held_write_grain=grain-4` | grain-4/Policy, warning de override do alias válido |
+| Alias grão 4; mesmo override grain-4 | grain-4/Policy, alias redundante em INFO |
+| Alias grão 8; `EDEN_POLICY=held_write_grain=legacy-64` | legacy-64/Policy **e** erro do alias; nunca dizer "default kept: grain-4" como configuração final |
+| Alias merge `00`; `EDEN_POLICY=held_write_merge=off` | off/Policy **e** erro do alias; não dizer que o modo final é on/default |
+
+O erro de alias sem override pode continuar usando a linha antiga, que é verdadeira nesse caso. Havendo
+override válido, emitir sua origem efetiva e o erro da entrada descartada separadamente; não usar o
+`InvalidAlias` antigo como único estado da configuração inteira. A linha periódica do grão
+(`back_thread_stats.cpp:382-391`) e o diagnóstico (`core.cpp:308-309`) devem concordar com o consumidor,
+inclusive quando a interface nova seleciona 64 B.
+
+**D2, captura comum: aceitar e declarar o instante de congelamento.** Hoje o grão é capturado durante a
+construção dos gerenciadores de `System::Impl` (`core.cpp:114-123`, `:537`, `:575`), enquanto a junção tem
+seu próprio primeiro uso. Com o snapshot único, **o primeiro acesso a qualquer política congela ambas**,
+inclusive a junção antes do seu primeiro consumidor. Isso preserva os valores com ambiente definido antes
+de iniciar o processo e estável até a captura; não preserva uma alteração programática do ambiente entre
+os dois primeiros usos antigos. Essa alteração não será interface de reconfiguração da L4. D1 é o único
+desvio de valores **sob essa premissa**, não o único efeito observável possível da reorganização. Registrar
+D2 na entrega e testar a captura comum, sem setter/reset de produção. `vibeden.ps1:222-236` já define o
+perfil antes de criar o processo, portanto não depende da janela antiga.
+
+Correção de referência temporal de 5.1/5.13: `core.cpp:308-309` é o setup da aplicação, **não** o construtor
+nem prova de que o log ainda inexiste ali. A captura antecipada do grão decorre dos gerenciadores; o SDL
+constrói `SdlState`/`System` antes de `Log::Initialize` (`yuzu_cmd/yuzu.cpp:178-208`). Manter a resolução
+sem log e o anúncio no `GPU::Start` continua sendo a escolha correta.
+
+**`requires`: aceitar o campo/mecanismo previsto, vazio em produção nesta onda.** Validar o candidato
+**completo** de `EDEN_POLICY` contra a base válida, depois de analisar todos os itens, independentemente
+da ordem textual. Não rejeitar `a=x,b=y` por verificar `a` antes de aplicar `b`; não ajustar outro modo
+automaticamente para satisfazer uma restrição. Uma violação descarta a transação inteira e devolve a base.
+Os testes sintéticos usam padrões/base válidos e incluem as duas ordens, rejeição e rollback. Interações
+de restrições entre vários aliases/presets devem ter desenho próprio **antes** de pôr tais restrições nas
+entradas de produção; o teste sintético não demonstra suporte geral a elas. Erro de metadados do registro
+não é entrada do usuário: validar defaults, índices e referências; não produzir snapshot que pareça válido
+com índice inválido ou modo ausente. Fronteira declarada `process` é verificação de metadados, não prova
+automática da fronteira respeitada pelo consumidor.
+
+**Observação tem entradas próprias.** A geração de mensagens/níveis é pura sobre snapshot + valores raw
+observados + Settings no início. O adaptador coleta esses últimos fora do resolvedor; não há `getenv`,
+Settings ou log escondidos no formatador puro. Na segunda partida, **os campos L4 permanecem congelados**;
+os raw/Settings podem diferir legitimamente. Corrigir o teste de "mesmo texto" de 5.8: exigir o mesmo
+bloco efetivo L4, não identidade do resumo inteiro em duas partidas com Settings diferentes. Nada da
+partida reabre o snapshot por processo. Não adicionar consulta por string/mapa no caminho comum.
+
+#### 5.14.4 Provas necessárias na implementação
+
+As famílias de 5.8 ficam, com os ajustes abaixo; números de casos/mutações continuam estimativas a recontar.
+
+- **Consumidores reais:** um teste só de `Policy::Session()` não prova a migração. Incluir os headers reais
+  e conferir `Core::SessionHeldWriteGrain()`, `SessionDirtyGrain()`, um gerenciador construído **sem grão
+  explícito** (`Grain()`), e `VideoCommon::SessionHeldWriteMerge()` contra esperados externos literais.
+  Usar o stub já delimitado de device memory/log do harness do diagnóstico onde necessário; não criar
+  cópias do registro, dos wrappers ou do gerenciador. O vínculo de `GPU::InvalidateGPUCache`/anúncio,
+  que só compila no Windows, continua revisão de adaptador + integração real, sem fingir execução na nuvem.
+- **Mutações de migração:** voltar **separadamente** cada wrapper de produção ao `getenv` antigo deve
+  derrubar o teste com apenas `EDEN_POLICY` definido. Remover a leitura do registro do construtor default
+  deve derrubar o teste de grão. Trocar o anúncio pela fonte antiga não pode passar só porque o formatador
+  puro continua correto: o encaminhamento real é conferido no diff/log Windows. Não contar mutação de
+  índice ou parser como prova da ligação de um wrapper que não foi alterado.
+- **Ambiente controlado:** os quatro processos de 5.8 são o mínimo, não cobertura suficiente da junção.
+  Acrescentar alias merge 0, Policy merge off, conflitos/concordância e a matriz de erros/overrides acima.
+  Limpar explicitamente `EDEN_POLICY`, os dois aliases e os `POLICY_EXPECT_*` herdados antes de definir cada
+  cenário. No list-diag, limpar `EDEN_POLICY`/alias de merge para as rodadas históricas dos dois grãos.
+  Não declarar rodada default se ela herdou um override da máquina.
+- **Snapshot por processo:** testar em processo dedicado, com ambiente inicial controlado, **duas unidades
+  de tradução** chegando ao mesmo `Session()` (mesma referência e mesmos valores), mesmo após alterar o
+  ambiente entre as chamadas. Incluir D2: primeiro acesso via grão, mudança do alias de merge, primeiro
+  acesso via merge; continua o valor capturado junto com o grão. O consumidor criado depois também usa o
+  valor original. Mutação que cria
+  um snapshot privado por TU, além da releitura, precisa falhar. As alterações de ambiente ficam isoladas
+  desse modo; não poluir a bateria inteira ou depender da ordem em que outro teste inicializou o `static`.
+  Scripts devem conferir seleção/contagem, não aceitar processo que não executou caso algum.
+- **Ferramentas:** apagar binários antes de compilar e propagar falha de build/listagem/execução. No
+  mutador novo, exigir alteração aplicada, compilação e pelo menos um caso selecionado que falhe por
+  mutação; sobrevivência e falha de compilação não são aceite. Registrar nomes/contagens, não só exit code.
+- **Legado e D1:** congelar os resolvedores antigos **só no oráculo**; preservar as provas do grão e das
+  três falhas residuais. Atualizar explicitamente o teste de junção do list-diag (`list_diag.cpp:4993-5000`),
+  que hoje exige `00 → off`: passa a on + erro de alias conforme D1, mantendo a prova de fonte única.
+  Não remover essa asserção sem substituí-la, nem conservar o parser permissivo como segunda fonte de produção.
+  Uma tabela finita de strings é amostragem, não "cada entrada possível"; testar representantes da classe D1.
+- **Mensagens:** conferir origem selecionada, erros de entradas descartadas, classificação, ressalva e
+  nível; erro continua ERROR mesmo com override válido. `observed` identifica raw, e Settings diferentes
+  em duas partidas não mudam o bloco efetivo da L4. Manter a prova byte a byte do texto antigo nos cenários
+  compatíveis; novos cenários Policy têm esperados próprios. Não retirar a seleção `[!shouldfail]` residual
+  do list-diag nem transportar essas tags para erros esperados do parser.
+
+O acessor único é uma **instância** a menos, não prova de uma guarda a menos por chamada: cada acesso ao
+snapshot ainda pode conferir o `static`. Declarar esses acessos no custo e não vender redução de custo
+antes do A/B. Os arquivos de teste/headers novos precisam entrar nas listas CMake aplicáveis; o alvo
+integrado MSVC é `tests`, com `YUZU_TESTS=ON` e filtro de políticas documentado na entrega.
+
+#### 5.14.5 Escopo e recomendação de codador
+
+**Onda 1 continua somente grain/merge.** Não criar presets selecionáveis, migração de Settings, remoção do
+experimento de páginas, L5 ou onda 2 de passagem. `EDEN_POLICY` não aceita nomes/modos ainda não migrados
+só porque aparecem em `observed` ou no plano de arquitetura. Um único preset implícito default é suficiente.
+5.2 inventaria as chaves de ambiente, mas sua tabela de quatro Settings é **recorte**, não inventário
+completo das escolhas GPU/memória: há, por exemplo, `use_asynchronous_gpu_emulation` (`settings.h:480`),
+`gpu_fence_behavior` (`:525`) e `use_reactive_flushing` (`:596`). Permanecem fora; não anunciar inventário ou
+resumo efetivo completo de Settings. A migração dessas fronteiras requer conferir seus consumidores no
+item próprio, antes de tratá-las como políticas ou implementar um preset accurate.
+
+**Implementação sugerida: GPT-6.1 Terra, esforço medium, velocidade Standard quando disponível.**
+O contrato fica fechado nesta revisão, são dois campos fixos por processo, sem novo algoritmo de coerência,
+worker ou fronteira dinâmica; resolução, projeção e formatação podem ser verificadas fora do emulador com
+testes sensíveis e processos controlados. Isso permite tentar um codador menor sem usar a classe contrato
+como justificativa automática para high. **Alternativa de fluxo/cota:** Sonnet 5.5 medium. Não escolher
+Haiku/low para a entrega inteira: transações, origem independente dos erros, integração entre headers e
+isolamento dos testes exigem mais do que edição mecânica. Haiku cabe nos ajustes isolados já prescritos de
+texto/perfis; não criar novas passagens entre agentes só para separá-los.
+
+**Escalar para Sol high/Standard ou Sonnet high** se houver falha sem causa após isolamento, problema
+persistente de instanciação/lifetime ou divergência entre registro e consumidor. Uma contradição que exija
+mudar mecanismo/escopo volta ao planejador/revisor, não se resolve só elevando esforço. É recomendação
+operacional, não garantia de capacidade ou economia de franquia; pesquisa já guardada em `history/model-selection.md`,
+sem novo benchmark nesta revisão. Nenhuma configuração/modelo foi trocado automaticamente.
+

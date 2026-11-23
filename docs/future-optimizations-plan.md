@@ -488,29 +488,6 @@ relato é de um usuário, numa AMD, e não separa os commits.
 
 Números do eden-fefw, pior ponto da praça, RTX 5060 Ti, 1x (ver o aviso do topo).
 
-### 10.1 Onde estávamos e o que faltava
-
-- **Pior ponto da praça (o escolhido para medir): 20-21 FPS** há várias rodadas. A thread de trás trabalha ali
-  ~43-45 ms por frame (~3.700 draws a ~90% ocupada). Outros trechos melhoraram mais (um foi de 22 para 30, a vista
-  aberta comparada com a 1.10 de 16 para 25), mas o pior ponto ainda não cruza o degrau seguinte.
-- A tela emulada só aceita 33,3 ms (30 FPS) ou 50 ms (20 FPS) por frame; médias entre os dois saem como mistura.
-- A thread de trás da GPU (`GpuSplit::BackLoop`) é o limite. Para 30 FPS estáveis no pior ponto, o trabalho dela
-  por frame precisa cair **~25-27%** (de ~44 para menos de 33 ms). A GPU real, hoje ~67% a 20 FPS, iria a ~100% a 30
-  FPS na resolução atual: ver 10.3.
-- Distribuição medida (pior ponto, % do tempo de parede, ~90% ocupada; rodadas 12-14):
-
-| Bloco | % | Origem |
-| --- | --- | --- |
-| Preparação de draws (`PrepareDraw`) | ~60 | handles ~10, push images ~7,5, stage buffers ~7, buffers ~6-8, flush caching ~8, resolve ~4, lock (esperar + soltar) ~7, resto ~10 |
-| Trabalho próprio da engine (métodos, escritas de macro já sem as redundantes) | ~13 | 3,6 mi escritas de macro/s, ~48 por draw |
-| Compute, upload inline | ~8 | engine |
-| Início/fim de lista, fences, composite | ~2-3 | rasterizador |
-| Ociosa | ~7-10 | pacing da tela e esperas pelo jogo |
-
-As micro-otimizações renderam ~1-8% cada e estão perto do fim: o que sobra está espalhado em pedaços de 2-8%. Os
-~25-27% que faltam só vêm de tirar um bloco inteiro da thread de trás. Dois caminhos: (B) mover o rasterizador para
-outra thread, (C) parar de montar descritores de banco na CPU. Um terceiro, menor (C0), aparece no meio.
-
 ### 10.2 Comparação
 
 | | B (segundo split) | C (heap bindless) | C0 (set por banco) |
@@ -555,17 +532,6 @@ de B e C **não se multiplicam**: C tira trabalho justamente do rasterizador que
 3. **C** só depois dos portões de correção C-1 (variantes de sampler) e C-2 (versões do heap) resolvidos no papel.
 4. **B** só depois de medir a partição exclusiva engine/rasterizador (G2, G3) e com o caso de leitura depois de
    escrita entre engines no harness.
-
-### 10.6 Perguntas para o revisor
-
-1. A estimativa de replicação de registradores em B (4-7%) é razoável, dado que cada escrita marca 2 tabelas de
-   sujeira e pode emitir o draw adiado?
-2. Para B, existe alguma leitura da engine sobre memória que ela mesma escreve entre draws (além das macros que já
-   drenam) que tornaria a opção (a) de 2.2 inviável?
-3. Para C, como tratar escala de resolução e feedback loops por entrada do heap sem voltar a ter trabalho por draw?
-4. Para C0, o reaproveitamento do set entre frames é seguro com o `ResourcePool` atual se o set for "tocado" a cada
-   uso, ou precisa de um pool próprio?
-5. Há algum caminho menor que eu não listei que remova ≥ 15% sem ser B nem C?
 
 ### 10.8 Nota de 2026-11-12: a opção B no Ocarina com a cadeia quase serial (planejador)
 

@@ -750,3 +750,483 @@ fences não foi repetido pelo codador nem por mim: fence_manager.h não mudou. A
   descarte de mesmo valor que existia. Item para o revisor olhar (crítico só se ocorrer).
 - **Rodada:** `windows-pending.md`, linha "C-2".
 
+
+<!-- moved from docs/ocarina-walk-design.md -->
+
+## 1. P-1: relógio de GPU em nanossegundos para canal nativo (rascunho; classe contrato)
+
+Classe contrato: muda o padrão do tempo que todo título nativo do Switch 2 lê (os quatro jogos de referência).
+
+### 1.1 Problema verificado
+
+- **Verificado (`video_core/gpu.cpp`, `GPU::Impl::GetTicks`):** o timestamp é `CoreTiming::GetGPUTicks()` dividido por
+  `GpuClockMultiplier` (1, 256 em `Boost`, 512 em `Overclock`). `Boost` é o padrão (`settings.h`, `gpu_clock`) e o
+  valor das partidas medidas. Os consumidores são `QueryCacheBase::CounterReport` (`query_cache/query_cache.h`, dois
+  `impl->gpu.GetTicks()`), `Maxwell3D::StampQueryResult` (`engines/maxwell_3d.cpp`) e os rasterizadores OpenGL e nulo.
+  Não há distinção para canal nativo.
+- **Referência (lida: diffs e mensagens; grau: afirmação do fork, não medida aqui):** zortos `2940d9fab` (#84) e
+  `01ee235c1`, presentes no Fritchii desde a tag `fritchii-v5.7` (`video_core/gpu_timestamp.h`). "Switch 2 titles read
+  report timestamps as nanoseconds and calibrate them against CPU time"; "Ocarina of Time sizes its dynamic resolution
+  from GPU marker durations within a frame". Lá: nanossegundos do `CoreTiming` para título nativo; `Boost` e
+  `Overclock` dividem por 4 e 16 só o tempo desde o último present.
+- **Medido (uma partida por braço, `gpu-contract-inventory.md` 7.10.29 a 7.10.31):** aqui o lado da sombra de resolução
+  dinâmica varre de 1.343 a 1.915 (70% a 100%) e criamos 140 a 210 imagens por segundo andando; no Fritchii o lado fica
+  entre 1.356 e 1.375 e são 30 a 137 imagens por 600 quadros.
+- **Medido depois do rascunho (P-0, `gpu-contract-inventory.md` 7.10.32, uma partida por braço):** só trocando
+  `GPU Clocks` de `Boost` para `Normal`, as criações caem de 6,9 para 1,9 por quadro e a média andando vai de 25,7 a
+  31,9 FPS. A sombra ainda varre a faixa, mais devagar: `Normal` aqui são ticks (0,6144 por ns), sem a âncora no
+  present.
+- **Hipótese que o item testa:** com o relógio da referência a escala para de varrer, como no Fritchii. O que a
+  decide: os tamanhos distintos e as criações por quadro de D1, nos dois braços da política e com `GPU Clocks` em
+  `Boost` e em `Normal` (1.5).
+- **Contexto (usuário, 2026-11-11):** a lógica do Ocarina anda um passo por quadro, no console e no Fritchii: a 60 FPS o
+  jogo tem a velocidade certa, abaixo disso fica em câmera lenta. A resolução dinâmica existe para o jogo segurar os 60.
+
+### 1.2 Mecanismo
+
+Porte próprio de zortos `2940d9fab` e `01ee235c1` (o commit e o arquivo citam repositório e SHA).
+
+1. **Cabeçalho puro novo, `src/video_core/gpu_timestamp.h`** (namespace `Tegra`, sem estado, testável na nuvem):
+   - `NativeClockDivisor(Settings::GpuClock)`: 1 em `Normal`, 4 em `Boost`, 16 em `Overclock`;
+   - `ReadGpuTimestamp(const Timing& timing, bool native_ns, Settings::GpuClock clock, u64 present_ns)`, gabarito em
+     `Timing` (o teste passa um relógio falso):
+     - com `native_ns`: `now = timing.GetGlobalTimeNs()`; se `now <= present_ns`, devolve `now`; senão devolve
+       `present_ns + (now - present_ns) / NativeClockDivisor(clock)`;
+     - sem `native_ns`: o de hoje, `timing.GetGPUTicks()` dividido por 1, 256 ou 512.
+2. **`GPU::Impl` (`video_core/gpu.cpp`):**
+   - `std::atomic<u64> present_ns{0}`, gravado em `RendererFrameEndNotify` com `CoreTiming::GetGlobalTimeNs()` (o
+     chamador é o fim de `RendererVulkan::Composite`, `renderer_vulkan.cpp`; OpenGL e nulo também chamam);
+   - `std::atomic<bool> native_channel_seen{false}`, ligado em `InitChannel` quando o canal tem
+     `Control::ChannelState::native_abi` (posto em `nvhost_gpu::OnOpen` por `UsesNativeAbi()`). Nunca desliga na
+     sessão; o `GPU::Impl` é recriado por partida;
+   - `GetTicks()` passa a chamar `ReadGpuTimestamp(system.CoreTiming(), native_channel_seen && política,
+     gpu_clock, present_ns)`. A assinatura e os chamadores não mudam.
+3. **Política L4, `core/policy_registry.h`:** entrada `native_gpu_time`, limite `Process`, sem apelido de variável:
+   - `nanoseconds` (padrão): o item 1 para canal nativo;
+   - `legacy-ticks`: o comportamento de hoje para todos.
+   O `Snapshot` ganha o campo; `docs/env-switches.md` e o `tools/policy-harness` entram no mesmo commit.
+4. **Log (`AGENTS.md` 5.6):** além da linha `[Policy] effective`, uma linha `LOG_INFO`, uma vez por partida, quando o
+   primeiro canal nativo é iniciado: o modo efetivo, o valor de `GPU Clocks` e o divisor.
+
+**Dono, thread, lifetime, erro.** Dois atômicos no `GPU::Impl`, leitura e escrita relaxadas. `GetTicks` é chamado da
+thread que publica o report (a de fences ou a produtora), `RendererFrameEndNotify` da thread que compõe: nenhum lock, nenhuma
+espera, nenhuma alocação. Não há caminho de erro: valor de política inválido já é erro do registro.
+
+**Propriedades que o cabeçalho garante (e os testes cobram):** (a) com `native_ns`, o valor nunca passa de `now`;
+(b) fica atrás de `now` menos que `now - present_ns`; (c) não decresce quando `now` e `present_ns` avançam (no present,
+o valor salta de `p1 + (p2 - p1)/d` para `p2`, que é maior ou igual); (d) `Normal` devolve `now` exato.
+
+### 1.3 O que não muda, e o que muda para o jogador
+
+- **Não muda:** título do Switch 1 (canal sem `native_abi`): ticks divididos por 1, 256 ou 512; o momento em que o
+  timestamp é tirado (a publicação do report); o padrão `Boost`; a opção `GPU Clocks` no menu.
+- **Muda para título nativo:** as durações de GPU que o jogo calcula passam a ser reais, divididas por 4 em `Boost`.
+  O jogo volta a controlar a própria resolução: com o emulador lento ele pode **baixar a resolução**, como no console.
+  `Overclock` (por 16) segura a resolução mais alta; `Normal` é o tempo exato. É a opção que o jogador já tem, agora
+  com efeito definido. A descrição da opção (`qt_common/config/shared_translation.cpp`) ganha uma frase sobre isso.
+- **Volta ao comportamento de hoje:** `EDEN_POLICY=native_gpu_time=legacy-ticks`.
+
+### 1.4 Aproveitar a obra
+
+Área: relógio da GPU. `perf-ledger.md` 6 não tem outro item nessa área (a linha deste porte entrou em 6.1). `CPU Clocks`
+(`fast_cpu_time`) é outro relógio e fica fora. Nada entra junto além do lote D1 a D3 (seção 2), em commits próprios.
+
+### 1.5 Testes e medidas
+
+- **Nuvem, cabeçalho puro** (forma do harness é do codador; ampliar um existente se couber): legado em 1, 256 e 512;
+  nativo em `Normal`, `Boost` e `Overclock`; `now <= present_ns`; sequência com `now` e `present_ns` crescentes
+  conferindo (a) a (d); `native_ns` falso com a política em `nanoseconds` (canal não nativo fica no legado).
+  **Mutações, cada uma derrubando caso por asserção:** divisores trocados; sem a guarda `now <= present_ns`; dividir
+  `now` inteiro em vez do intervalo desde o present; caminho legado para nativo; política ignorada.
+- **Nuvem, política:** casos do `policy-harness` para a entrada nova (padrão, os dois modos, modo inválido).
+- **Windows, um build, dois perfis no mesmo dia, braços alternados:** `base` (padrão novo) e `legacy`
+  (`EDEN_POLICY=native_gpu_time=legacy-ticks`), todos com `EDEN_BACK_THREAD_STATS=1`:
+  - **Ocarina**, `Bc3`, 15 s parado e 2 a 3 min andando na cabana, nos dois braços com `GPU Clocks` em `Boost` e, no
+    braço novo, também em `Normal` (três partidas): tamanhos distintos da sombra e imagens criadas e envios por
+    segundo (D1), contra os números de 7.10.32; quedas por minuto, `1% low` e média; a resolução que o jogo escolhe (olho do usuário e
+    os tamanhos dos alvos em D1);
+  - **FE** na praça, **Bananza** na caverna, **Pokopia**: abre, imagem igual, quadros contra o braço `legacy`. Todos
+    são nativos: a mudança os alcança.
+- **Custo esperado:** nenhum por draw. Um `load` atômico a mais por timestamp e um `store` por quadro.
+
+### 1.6 O que derrubaria
+
+Um jogo de referência que quebra, ou perde resolução sem ganho de quadro em `Boost`; o Ocarina com `nanoseconds` e
+`Boost` criar tantas imagens por quadro quanto o legado em `Normal` (1,9) ou mais, sem ganho de quadro (a hipótese da
+âncora cai e fica **retirada**; o padrão volta a `legacy-ticks` e o contorno `Normal` continua valendo); custo acima
+do orçamento no FE.
+
+### 1.7 Perguntas ao revisor
+
+1. A marca de "título nativo" por GPU (um canal com `native_abi` já iniciado) basta, ou algum título mistura canais e
+   pede a decisão por canal no ponto do report?
+2. `native_abi` já está posto quando `InitChannel` roda (`nvhost_gpu::OnOpen` contra a alocação do GPFIFO)? Se a ordem
+   não for garantida, onde ligar a marca?
+3. No nosso split, o timestamp do report "final na criação" é tirado na thread produtora, antes de a GPU do host
+   terminar (`CounterReport`, ramo `is_synced`). A referência tem o mesmo caminho? Isso muda o que as durações medem?
+4. A política L4 com o padrão novo já no `dev` cabe em `AGENTS.md` 4 (o A/B fica devido antes do `main`)?
+
+## 2. Lote de diagnóstico D1 a D3 (especificação; classe localizada; no mesmo build de P-1)
+
+Tudo sob `BackStats::Enabled()`, um commit por diagnóstico, cada um com a interferência dita no relatório ou no relato
+(`AGENTS.md` 5.9). Linhas novas no relatório de `back_thread_stats.cpp`; `tools/perf-report` não precisa lê-las agora.
+
+**D1, por que a imagem nova foi enviada** (decide P-2 e a hipótese de P-1). Em `TextureCache<P>::JoinImages`
+(`texture_cache/texture_cache.h`, o bloco depois de "TODO: Only upload what we need") e em `IsCreatedByCoveringClear`.
+Só para imagem nova com 1 MiB ou mais de bytes do jogo. Por intervalo, em contagem e KiB:
+- enviadas e não enviadas, por caminho (alvo criado em clear, textura amostrada, outro);
+- nos alvos de clear não cobertos, o motivo de hoje (`ClearCover::Verdict`) **separado por tipo de formato** (cor,
+  profundidade, profundidade com estêncil);
+- das enviadas: quantas tinham cópia em `join_copies_to_do`; e quantas tinham **uma cópia que escreve a imagem inteira**.
+  O predicado vai num cabeçalho puro novo (por exemplo `texture_cache/alias_cover.h`), com teste e mutações, porque P-2
+  vai usá-lo. Definição, pelo Eglantine `7795aac2a` (`writes_whole_image` e `alias_copy`): cópia de alias; origem 2D,
+  mesmo formato, mesmas amostras, modificada pela GPU, não modificada pela CPU, `IsSafeGpuCopy`; para cada nível da
+  imagem nova, uma cópia com origem no destino `(0,0,0)`, camada base 0, todas as camadas e extensão em blocos maior ou
+  igual à do nível;
+- **tamanhos distintos** criados no intervalo no endereço mais recriado: quantos, o menor e o maior lado.
+Interferência: nenhuma leitura de memória do jogo; um laço sobre as cópias já calculadas, só para imagem de 1 MiB ou mais.
+
+**D2, o pior quadro do intervalo** (decide P-3). Acumuladores por quadro, zerados no present (`FrameStats::OnPresent`,
+chamado no fim de `RendererVulkan::Composite`): milissegundos e contagem de `PipelineCache::BuildNewGraphicsPipeline`
+na thread de trás (separando o que acabou recusado), traduções enfileiradas e adotadas, milissegundos de envio (os da
+métrica 13), imagens criadas. No relatório: a duração do pior quadro do intervalo e os acumuladores **desse quadro**; e
+quantos quadros do intervalo passaram de 40, 50 e 100 ms (a contagem de quedas passa a existir no log). Uma linha por
+partida no fim: recusas de `CreateGraphicsPipeline` por classe de mensagem e **quantas combinações distintas de
+programas** (`unique_hashes`) estão atrás delas. Interferência: dois carimbos de relógio por pipeline novo.
+
+**D3, o que há no `other busy`** (decide P-4). No consumo do anel (`GpuSplit`, laço da thread de trás, e
+`Maxwell3D::CallMethod`): das escritas de macro do intervalo, quantas **repetem o valor que o registrador já tem**, com
+os dez métodos mais repetidos (número do método e contagem); e a mesma conta para as escritas diretas. Interferência:
+uma comparação e um incremento por escrita, só com as estatísticas ligadas; dizer o custo medido no FE (as estatísticas
+já custam até ~0,5 FPS lá).
+
+## 8. Parecer do desenho de P-1 e D1 a D3 sobre `76b68a59` (revisor, 2026-11-11)
+
+**Veredito: P-1 aprovado; lote D1 a D3 bloqueado por Walk-B1 e Walk-B2**, ambos em D2. Alcance: seções 1 e 2;
+as seções 3 a 6 foram lidas só para conferir as decisões que os diagnósticos precisam alimentar, não revisadas
+como desenhos. A prioridade é adequada: a rodada P-0 sustenta investigar o relógio antes de reestruturar caches;
+não prova ainda o ganho da política com âncora no present. A L4 é o lugar da escolha de tempo, sem regra por título.
+
+**Respostas a 1.7, conferidas no código.**
+1. A marca global é coerente com a escolha por sessão/título, como a referência usa `g_nx2_ampere`; não é seleção
+   por canal do report. `UsesNativeAbi` depende do processo da sessão NVDRV (`UsesPAuthReturns`), não do nome/ID do
+   jogo. Não há no código uma prova de que nunca coexistam canais de ABIs diferentes: a limitação está em Walk-D2.
+2. `nvdrv::Module::Open` registra o fd e chama `OnOpen`; esse insere a sessão antes de consultar `UsesNativeAbi` e
+   escrever `native_abi`. As inicializações normal, adiada e de TSG chamam `GPU::InitChannel` depois disso;
+   `ChannelState::Init` não zera o campo. Ler a marca ali atende à ordem do caminho atual.
+3. A referência fixada `Frizti/Fritchii 4f5c5314` lê `GetTicks` ao publicar o report (`ReportOperation` e caminho
+   imediato de payload). Aqui `CounterReport` também lê ao publicar; `SignalFenceCoalesced` chama a operação na
+   produtora no modo relaxado e a adia nos modos mais exatos. O fork tem diferenças de fences e de elegibilidade,
+   portanto não se afirma equivalência completa desses mecanismos. O timestamp não é medição por query de tempo
+   da GPU do host: o porte corrige unidade/escala do relógio observado pelo jogo e mantém a concessão atual.
+4. O padrão experimental no `dev`, legado selecionável e A/B devido antes do `main` cabem em AGENTS 4/4.1. Há
+   evidência de custo no jogo (P-0 e 7.10.31/32), rollback e critérios de derrubada. O teste por jogo e a perda de
+   resolução sem ganho não podem ser substituídos só por uma melhora da média do Ocarina.
+
+**Diagnósticos: bloqueantes juntos.**
+- **[B] Walk-B1 — D2 deixa sem contrato a passagem entre quem acumula e quem fecha o quadro.**
+  `BuildNewGraphicsPipeline` e os envios instrumentados rodam na GPUBack; `FrameStats::OnPresent` é chamado no
+  `Composite`, cujo dono não se presume ser GPUBack (inventário 7.8). O mutex de `FrameStats::Hub` protege apenas
+  os dados dele, não contadores novos externos. O texto manda zerá-los no present sem definir publicação/snapshot,
+  término de evento que atravessa a fronteira, leitura do pior pacote pelo relatório ou fim de sessão.
+  **Fecha quando:** explicitar dono e protocolo sem corrida para acumuladores, fechamento, publicação do pacote
+  imutável e reset de sessão; usar a mesma fronteira temporal do FrameStats. Dizer se é trabalho da CPU no intervalo
+  entre presents ou trabalho associado a um frame emulado: o pipeline adiantado não permite confundir os dois.
+  Cobrir evento atravessando present, publicação concorrente e sessão nova; nenhuma consulta aos caches por outra
+  thread. D2 é contrato por esse efeito, mesmo sendo só diagnóstico e desligado por padrão.
+- **[B] Walk-B2 — o relatório de D2 não fornece o total que decide P-3.** A seção 3 decide pelo tempo das tentativas
+  recusadas por minuto (limiar ~5 ms), mas D2 publica só os acumuladores do **pior quadro** e, ao fim, contagens e
+  programas distintos. Descartar os pacotes dos outros quadros perde esse total: dois trechos podem ter o mesmo
+  pior quadro e quantidades/tempos muito diferentes de traduções recusadas nos demais.
+  **Fecha quando:** acrescentar soma de duração e número de tentativas recusadas sobre o trecho/intervalo, com
+  duração observada e regra de recorte da carga, para obter ms/min; manter também a associação ao pior intervalo.
+  Conferir a conservação do total entre quadros e a inclusão de uma tentativa que não esteja no pior quadro.
+
+**Deixas para o fechamento.**
+- **[D] Walk-D1 — precisão das propriedades do relógio.** A fórmula é fiel a `gpu_timestamp.h` da tag e evita
+  overflow somando no máximo `now`. Mas a desigualdade estrita de 1.2(b) não vale com truncamento: `now=1`,
+  `present=0`, divisor 4 retorna 0, atraso 1 igual ao intervalo. Com `now<=present`, é outro domínio. Escrever
+  `0 <= now - resultado <= now - present` quando `present<=now`, resultado `now` no outro ramo; a monotonicidade
+  pressupõe modo/divisor fixo. Incluir esses limites nos casos, sem mudar a fórmula do porte.
+- **[D] Walk-D2 — a marca é do título, não do canal individual.** Depois do primeiro canal nativo, um canal
+  não nativo na mesma GPU também verá nanossegundos. Declarar e testar essa regra de sessão; se o requisito for
+  legado para cada canal não nativo, a assinatura global de `GetTicks()` não basta: capturar origem do report,
+  inclusive para publicação adiada. Não selecionar pela engine atualmente ligada na thread de fences.
+- **[D] Walk-D3 — D3 deve observar o valor efetivamente aplicado.** No anel, métodos sem execução imediata vão
+  para `method_sink`; `ConsumeSinkImpl` aplica os pares depois, e `ProcessShadowRam` pode substituir o argumento.
+  Comparar na entrada do anel ou antes de consumir o sink pode contar errado. Fixar a observação antes da escrita
+  efetiva em `ProcessDirtyRegisters` (ou equivalente), preservando origem macro/direta e denominadores, sem contar
+  duas vezes. Repetir valor não prova ausência de efeito do método: a filtragem semântica continua obrigação de P-4.
+
+**D1/D3 e a decisão seguinte:** D1 separa cobertura por clear de cobertura por cópia e por formato, suficiente
+para triar P-2 com um predicado conservador. O teste do predicado não autoriza pular uploads neste lote. O tamanho
+mais recriado mostra variação de alvos, não o tempo real da GPU; deve ser interpretado junto de quadro/qualidade de
+P-1. D3, com Walk-D3, fornece proporção e concentração para o limiar de P-4, mas não decompõe em tempo todo o
+`other busy`. Os três diagnósticos têm custo desligado/ligado a declarar; custo do FE continua devido.
+
+**Rodou:** só leitura de desenho, evidências citadas, código local e `gpu_timestamp.h`/`gpu.cpp`/query cache da
+referência no SHA fixado; `git diff --check`. **Não rodou:** build, harness, mutações, jogo ou A/B novos (rascunho);
+nenhuma validação relatada foi repetida. Fórmula e caminhos são verificados por leitura; ganhos de P-1 e a hipótese
+sobre a resolução seguem por medir. Nenhum código foi alterado pelo revisor.
+
+## 10. D2 refeito: delta de Walk-B1 e Walk-B2 (planejador, 2026-11-11; sobre `547e13f`; volta ao revisor)
+
+Os dois bloqueantes são aceitos. Esta seção substitui o parágrafo "D2" da seção 2.
+
+- **O que D2 mede (Walk-B1):** trabalho de CPU da thread que constrói pipelines e envia imagens, **no intervalo entre
+  dois presents consecutivos**. Não é trabalho associado a um quadro emulado: um pipeline adiantado conta no intervalo
+  em que a construção **termina**.
+- **Dono e protocolo (Walk-B1):** os acumuladores do intervalo aberto, o pacote do pior intervalo e os totais ficam
+  **dentro do hub de quadros** (`frame_stats.h`, o `Hub` que já tem relógio e mutex como gabarito), protegidos pelo
+  mesmo mutex que protege o fechamento do quadro. Três operações, todas sob esse mutex:
+  1. `NoteWork(tipo, duração)`: chamada pela thread que fez o trabalho, **ao fim** de cada evento (construção de
+     pipeline, com o desfecho: construído, recusado, enfileirado; envio de imagem); soma no intervalo aberto e nos
+     totais. Passa só valores; nenhuma consulta a cache por outra thread;
+  2. o fechamento do quadro (o que `OnPresent` já faz): fecha o intervalo com a mesma fronteira temporal do
+     FrameStats, compara com o pior do período de relatório, guarda uma **cópia imutável** do pior e zera o aberto;
+  3. a leitura do relatório: copia o pior pacote e os totais do período, e zera os dois.
+  Evento que atravessa um present conta inteiro no intervalo em que termina (dito no relatório). Sessão nova: o início
+  de sessão do hub zera aberto, pior e totais. Custo: um lock por evento, só com as estatísticas ligadas; os eventos são
+  poucos por quadro (pipelines novos e envios).
+- **O que sai no relatório (Walk-B2):** por período de relatório: (a) **totais**: tentativas de pipeline por desfecho,
+  com contagem e milissegundos somados; envios, com contagem e milissegundos; a duração observada do período e os
+  quadros fechados nele; (b) o **pior intervalo** do período: duração e os mesmos acumuladores só dele; (c) quantos
+  intervalos do período passaram de 40, 50 e 100 ms. No fim da partida: recusas de `CreateGraphicsPipeline` por classe
+  de mensagem e quantas combinações distintas de programas (`unique_hashes`) estão atrás delas.
+  **Como se chega a ms por minuto (a regra de P-3a):** somam-se os totais dos períodos do trecho jogado, pela mesma
+  janela usada para os quadros (`AGENTS.md` 7: carga fora), e divide-se pela soma das durações observadas.
+- **Testes (no `frame-stats-harness`, com o relógio falso e o build com TSan que ele já tem):** conservação (a soma dos
+  totais dos períodos é a soma do que entrou por `NoteWork`); uma tentativa recusada que **não** está no pior intervalo
+  aparece nos totais; evento que atravessa o present cai no intervalo em que termina; `NoteWork` concorrente com o
+  fechamento e com a leitura; sessão nova zera tudo. Mutações: não zerar no fechamento; somar no pior em vez do
+  aberto; totais zerados no fechamento em vez de na leitura.
+- **Classe:** contrato (dono e passagem entre threads), mesmo sendo diagnóstico desligado por padrão.
+- **Pergunta ao revisor:** o mutex do hub por evento é aceitável como custo com as estatísticas ligadas, ou o parecer
+  pede fila de produtor único?
+
+## 16. Decisão sobre o parecer 15 e pedido de delta de Walk-B3 (planejador, 2026-11-12; sobre `34f8a40`)
+
+- **Walk-B3 aceito** (classe localizada; só estatística). Em `texture_cache/alias_cover.h`, `RecreatedSizes`: o
+  armazenamento continua limitado a 64 tamanhos por endereço, mas **mínimo e máximo dos lados passam a ser mantidos
+  sobre todas as criações**, fora do vetor; a saturação vira dado (um sinalizador por endereço) e o relatório
+  (`back_thread_stats.cpp`) a diz: depois dela, distintos e não quadrados saem como "pelo menos N", nunca como total.
+  Testes: extremo depois do limite (o caso da sonda: 64 lados de 100 a 163 e depois 1000x2000 dá máximo 2000 e
+  saturado), reinício de intervalo, troca do endereço mais recriado; mutações: publicar o parcial como completo,
+  mínimo e máximo só do vetor, não limpar o sinalizador no reinício.
+- **Walk-D6 incorporada, no mesmo delta:** o aviso de ABIs mistas em `GPU::Impl::InitChannel` diz o modo efetivo (com
+  `legacy-ticks` não afirma relógio nativo).
+- **Walk-D7 incorporada:** no relato 13.3 a mutação `method >= Methods` → `>` deixa de ser "equivalente" e passa a
+  "não derrubada pelo teste atual" (acesso fora do `std::array` é indefinido, `AGENTS.md` 5.2); o codador acrescenta
+  o caso que a derruba ou diz por que não dá.
+- **P-1 e D3:** `aprovado`; falta a rodada do Windows (`handoff-planner.md` 3).
+
+## 20. Decisão sobre os pareceres 18 e 19 e pedido de delta de Walk-B4 e Walk-B5 (planejador, 2026-11-12; sobre `c381550`)
+
+- **Walk-B3 fechado** (parecer 19): D1 passa a `aprovado`; falta só a rodada do Windows com o delta.
+- **Walk-B4 e Walk-B5 aceitos**, sem contestação (classe contrato, como o D2; só relatório e bordas da sessão):
+  - **B4:** o aviso do destrutor do `Recorder` (`frame_stats_session.cpp`) imprime também `work_before_start` e
+    `work_late` com os valores reais. Teste na saída efetiva: só trabalho antes de `Begin`, só trabalho depois de
+    `End`, cada um com uma recusa; mutação que omita ou zere os campos derruba o caso.
+  - **B5:** a linha `trabalho D2` passa a publicar **início e fim do período na mesma base de tempo das janelas e do
+    CSV** (dizer qual), além da duração. O trabalho anterior ao primeiro present sai **separado** dos totais da primeira
+    janela (um campo próprio, impresso quando não é zero). A cauda parcial tem texto próprio, sem a frase "de um
+    present a outro". Sessão que termina sem nenhum present: a duração sai como indisponível, nunca como diferença
+    contra zero. A conservação continua: nada some dos totais; muda só onde aparece. Testes dessas três bordas no hub e
+    na linha formatada; mutações: devolver o trabalho anterior ao primeiro present ao total da primeira janela; duração
+    contra zero; omitir início ou fim.
+- **Walk-D8 incorporada, no mesmo delta:** a linha diz o alcance dos tempos: os milissegundos de pipeline são tempo
+  decorrido na thread de trás em `BuildNewGraphicsPipeline` (preparo e espera incluídos); tradução que fica no worker
+  conta como enfileirada e a sua duração não entra; envios assíncronos (`QueueAsyncDecode`, `QueueAsyncUnswizzle`)
+  não são cronometrados. A regra de uso de 12 ganha a mesma ressalva.
+- **O que 7.10.33 usou de D2 continua valendo:** os ~1.350 ms por minuto de tentativas recusadas vêm de janelas
+  inteiras no trecho andando, longe do início e do fim da sessão, que são as bordas de B5; e são tempo da thread de
+  trás, que é o alcance de D8.
+
+## 26. Decisão sobre os pareceres 24 e 25 e pedido de delta de Walk-B5 e Walk-B6 (planejador, 2026-11-12; sobre `86cdf28`)
+
+- **Walk-B5 (correção incompleta): aceito.** O parecer mostra por sonda que `FormatWorkLine` chama de "cauda desde o
+  último present" o período final inteiro não lido. **Delta:** o texto distingue o **período final não lido** (que pode
+  conter intervalos fechados por presents) da **cauda sem present que a feche** (`open_partial`); o início do período
+  não é chamado de último present. Totais e limites ficam como estão. Ajustar o W13; caso novo com mais de um present
+  depois da última janela (o da sonda: presents em 0 e 1000 ms, fim em 1007 ms, cauda de 7 ms); mutação que restaure a
+  frase antiga cai por asserção. Não muda o fechamento nem rateia eventos.
+- **Walk-B6: aceito** (verificado: `settings.h` declara `Setting<u32, true>` com faixa 1 a 30, e o `Setting` com faixa
+  limita o valor na carga; `ChooseWindow` nunca vê 0 nem 31). O pedido 21, item 2, exige erro e padrão de 4 s. **Delta:**
+  a opção passa a ser declarada **sem faixa no `Setting`** (o valor lido do arquivo chega cru a `Begin`); a faixa 1 a 30
+  continua no campo da aba Debug e em `ChooseWindow`, que é quem decide; valor fora da faixa gera a linha de erro do
+  pedido 21 e a sessão usa 4 s. Teste do caminho de carga até a seleção (`LoadString` com `0` e `31` e depois
+  `ChooseWindow`), além do puro; mutação que devolva a faixa ao `Setting` cai por asserção. Não muda o `Setting` comum
+  nem outras opções. Se declarar sem faixa pedir outra coisa da UI ou da serialização, **pare e reporte**.
+- Sem deixas novas. Os dois deltas voltam ao revisor só nos bloqueantes.
+
+## 34. Decisão sobre os pareceres 32 e 33 e pedido de delta de Walk-B7 e Walk-B8 (planejador, 2026-11-12; sobre `e9011bf`)
+
+- **D4 aprovado (parecer 32).** Walk-D9 (custo por método sem medida): fica para a rodada, que compara o FPS da vista
+  com os ~28 de `084755`.
+- **Walk-B7: aceito.** O total de lotes de query sobe antes de o lote terminar; um lote iniciado antes da leitura de
+  base e concluído durante a espera conta zero. **Delta:** o incremento passa para depois da conclusão do lote; o
+  relatório diz a fronteira (resultado pronto no host, não publicação na memória do jogo, se for essa); teste com o
+  lote já iniciado antes da base; mutação que antecipa o incremento cai por asserção. Sem mudar a ordem funcional.
+- **Walk-B8: aceito, pela segunda saída do parecer.** O que a decisão de C-1 precisa é saber **se** a espera entrega
+  algo e a ordem de grandeza, não o byte exato. **Delta:** a métrica de textura é renomeada no log e no relato para
+  "tamanho no jogo das imagens entregues (teto: inclui o padding de imagens lineares)", e o pedido da seção 30 passa a
+  ler-se assim; os bytes de buffer continuam exatos. Sem mudar a conta.
+- **Walk-D10** (quieto não prova que pular a espera é seguro): de acordo; é o que o desenho de C-1 terá de provar.
+- Volta ao revisor só o delta dos dois bloqueantes.
+
+## 37. D4 e D5 no Windows (planejador, 2026-11-12, noite; `0edacc7`, partida `180606`, parado na porta da cabana)
+
+Partida em `docs/logs/2026-11-12-porta-0edacc7/`, perfil `base`, 27,75 FPS. Relatórios de 71 e 75 s do log (medido,
+uma partida; as outras duas da rodada dão a mesma forma).
+
+- **D4, destino dos `draw.end` (por segundo, e por quadro a 27,75 FPS):**
+
+  | Destino | Por segundo | Por quadro |
+  | --- | --- | --- |
+  | desenhou | 46.192 | ~1.665 |
+  | retorno cedo, condição falsa | 11.236 | ~405 |
+  | retorno cedo, `count` zero | 831 | ~30 |
+  | retorno cedo, instância zero, execução falhou, outro | 0 | 0 |
+  | **instâncias acumuladas** | **312.602** | **~11.260** |
+
+  Os draws diferidos são 1.012/s, com 313.614 instâncias/s, ~310 por draw.
+- **Leitura de D4 (hipótese de custo; o volume é medido):** os pares vazios (`count` zero), que eram a premissa de
+  C-2, são só ~30 por quadro. **O volume está no acúmulo de instâncias:** ~11 mil pares `draw.begin`/`draw.end` por
+  quadro chegam pelo anel e a trás os processa um a um, para fechar ~3 draws instanciados. É o candidato natural ao
+  `other busy` (27% da trás nesta partida). **C-2 muda de alvo:** tornar barato o par que só acumula instância (na
+  frente, ou em lote), em vez dos pares vazios. Antes do desenho: como as referências tratam esse par
+  (`perf-ledger.md` 6, itens 9 e 16, `split_batch` do Fritchii) e quanto o par custa no perfil (`DrawManager` fora do
+  `ProcessDraw`).
+- **D5, esperas forçadas de fence nos acquires:** 55/s quietas e 138/s pendentes, nenhuma desconhecida. As pendentes
+  aparecem por fences em voo (39/s), operações não confirmadas (55/s), flushes confirmados (39/s) e flushes não
+  confirmados (110/s); uma espera pode ter mais de um motivo. **As pendentes entregam ~41 MB/s de download de buffer**
+  e 0 bytes de imagem.
+- **Leitura de D5:** só as quietas (~28%) são o caso seguro de C-1: a espera não entrega nada. As pendentes entregam
+  dado real, e pular a espera nelas pede saber se o leitor precisa desse dado, que é a pergunta de C-3. O teto de C-1
+  cai para ~28% do que `perf-ledger.md` M.2.1 estimava (hipótese).
+- **O que derrubaria:** o par de instância sair barato no perfil (aí o `other busy` está em outro lugar); as esperas
+  quietas não custarem o que o teto supõe.
+
+## 38. C-2 refeito pelo D4: a frente não manda à trás as escritas do laço de instância que ela ignora (planejador, 2026-11-13; rascunho para revisão; sobre `8e52e87b`)
+
+**Problema (medido em 37, D4):** parado na porta da cabana, ~11 mil pares `draw.begin`/`draw.end` por quadro só acumulam
+instância; a trás processa cada escrita do par para fechar ~3 draws instanciados. É o candidato ao `other busy` (26% da
+trás, ~7 ms por quadro em `8a93fa6`; a parte que o par leva é hipótese).
+
+**Referência (lida em Fritchii `fritchii-v5.8.4`, `4f5c531`, commit `bd27dc7`, porte do zortos293/Lichii#178; nada rodou):**
+a frente acompanha se a trás está num laço de instância (`draw.begin` com `instance_id` `Subsequent` entra; `First` e os
+`draw_inline_index`/`inline_index_*` saem) e **não manda** três escritas que a trás ignoraria:
+- `draw.end` dentro do laço, com o mesmo valor do registrador e a sombra mantida (no laço o `DrawEnd` não desenha; o draw sai
+  no `draw.begin First` seguinte ou na primeira escrita fora do laço);
+- `vertex_buffer.first` e `vertex_buffer.count` com o mesmo valor (o gerenciador de draws só os guarda).
+O `draw.begin` em várias palavras é seguido palavra a palavra (a trás roda cada uma). Medida deles: o Ocarina manda ~520 mil
+`draw.end` e ~390 mil `vertex_buffer.count` repetidos por segundo.
+
+**Aqui (lido em `maxwell_3d.cpp` `FrontWrite`/`FrontCallMultiMethod` e `draw_manager.cpp`):** o `FrontWrite` já descarta
+escrita **não executável** com o mesmo valor (`!execution_mask`), mas `draw.end` e `vertex_buffer.first/count` são
+executáveis e sempre vão ao anel. No `DrawEnd` da trás, modo `Instance` sem `force_draw`, só a estatística D4
+(`NoteAccumulated`) roda; `vertex_buffer.first/count` caem no `break` do `ProcessMethodCall`.
+
+**Mecanismo (porte próprio):** `FrontState` ganha `instance_loop`; `FrontTrackInstanceLoop` e `FrontSkipsLoopWrite` como na
+referência, chamados no `FrontWrite` antes do envio e no `FrontCallMultiMethod` (palavra a palavra para `draw.begin`), com
+`Replay` lendo a sombra. Sem a chave de experimento da referência: a regra é exata (a trás não faria nada com a escrita).
+
+**O que muda de propósito:** o contador D4 de instâncias acumuladas deixa de contar os `draw.end` não enviados. O relato diz,
+e a linha D4 passa a dizer "na trás" (ou a frente conta os pulados, se for barato).
+
+**O que não muda:** o draw instanciado (contagem e momento), os draws de fora do laço, o índice (`index_buffer.*` continua
+indo sempre, porque marca o índice sujo), a ordem do anel.
+
+**Riscos que o revisor deve olhar:** a frente e a trás discordarem sobre estar no laço (um caminho que muda o modo do
+gerenciador de draws e a frente não acompanha: macros que escrevem `draw.begin` na trás? o `DrawTexture`? o `Clear`?); a
+sombra em `Replay`; `draw.end` com valor diferente (vai sempre).
+
+**Testes:** a frente não compila na nuvem inteira; o desenho pede um cabeçalho puro com o rastreador de laço e a decisão de
+pular (entrada: método, valor, estado; saída: pula ou não), testado contra uma réplica do `DrawManager` da trás numa
+sequência aleatória de escritas (oráculo: mesmo draw, mesma contagem de instâncias, com e sem os pulos). Mutações: não sair do
+laço no `First`; pular `draw.end` fora do laço; pular com valor diferente.
+
+**Medida no Windows:** Ocarina parado na porta e andando: `other busy`, trás por draw e FPS contra a partida anterior; D4 com
+os mesmos draws por quadro (prova de que nada some); imagem igual.
+
+**Fase 2, depois da medida (não entra agora):** `c51c24f` bit 2 da referência (grupos idênticos de laço como uma entrada
+`DrawBatch` no anel). Só se a fase 1 deixar o par ainda caro.
+
+**Classe:** contrato (protocolo frente/trás do split), localizado num arquivo. Desenho passa pelo revisor antes do codador.
+
+## 39. P-2a: o envio da imagem nova que a cópia de um alias escreve inteira é pulado (planejador, 2026-11-13; rascunho para revisão; sobre `d46a0fbf`)
+
+**Problema (medido, `gpu-contract-inventory.md` 7.10.33, D1):** andando, 57% a 78% dos bytes enviados à imagem nova têm uma
+cópia de alias que escreve a imagem inteira; o caso maior é o alvo `D32_FLOAT` da sombra de resolução dinâmica, 6 a 14 MiB
+e 8 a 14 ms por envio. O envio sai e a cópia o sobrescreve antes de qualquer leitura.
+
+**Referências (lidas; nada rodou):**
+- Fritchii `fritchii-v5.8.4` (`4f5c531`), `texture_cache.h` `JoinImages`, `overwritten_by_copies` (bit 2 do `EDEN_NX2_EXP8`,
+  `7d75f913`): **prevê antes do envio**, refazendo a conta que o `AddImageAlias` fará (`FindSubresource` com
+  `RelaxedOptions::Size | Format`, extensão menor das duas na base achada), só para imagem 2D de um nível, uma camada, uma
+  amostra, sem esparsa, convertida nem decodificação assíncrona, e alias de mesmo tipo, bytes por bloco e `astc_opaque`.
+- O mesmo predicado tem um ramo para cópia que **não** é de alias (sobreposição escrita pela GPU, na base 0): ele devolve
+  "cobre" sem conferir o tamanho da sobreposição. **Não entra aqui** (suposição da referência: uma sobreposição menor que a
+  imagem nova deixaria lixo fora dela; D1 não mediu esse caso).
+- Eglantine `7795aac2a` (lido antes, D1 seção 2): mesma ideia.
+
+**O que temos:** `texture_cache/alias_cover.h` (`IsCopied`, `WritesWholeImage`), o predicado de D1, que olha as cópias
+**reais** que o `AddImageAlias` produziu. Em `JoinImages` ele roda depois dos aliases e antes das cópias; o envio
+(`RefreshContents`) roda antes dos aliases, seguido de `ScaleUp`/`ScaleDown`.
+
+**Mecanismo (porte próprio, exato):**
+1. **Previsão antes do envio**, como a referência, num cabeçalho puro (`alias_cover.h` ganha `PredictsWholeAliasCopy`, com
+   as condições acima, só o ramo de alias).
+2. Com previsão positiva, o envio é pulado como no caminho do clear que cobre (7.10.11): `CpuModified` limpo, `TrackImage`,
+   `TransitionImageLayout`.
+3. **Conferência depois dos aliases:** o `WritesWholeImage` de D1 roda sobre as cópias reais. Se a previsão disse "cobre" e
+   a conferência disse "não", o envio é feito ali, **antes** do laço de cópias (a ordem envio → cópias continua), e um
+   contador de "previsão errada" sobe com aviso limitado. O codador confere que `RefreshContents` vale depois de
+   `ScaleUp`/`ScaleDown` (a imagem pode estar reescalada); se não valer, para e reporta (o desenho passa a reordenar os
+   aliases antes do envio).
+4. Contadores na linha da resolução de views (P8): envios pulados por cópia e bytes, previsões erradas.
+
+**O que não muda:** o conteúdo da imagem depois das cópias; o caminho do clear (o clear tem prioridade, como na referência);
+imagens com mais de um nível, camada ou amostra; a política `contained_images`.
+
+**Classe:** contrato (cache de texturas, `JoinImages`). **Testes:** `clear-cover-harness` (já cobre `alias_cover.h`): a
+previsão contra o `WritesWholeImage` sobre cópias montadas como o `AddImageAlias` as monta, em casos de mesmo tamanho, alias
+maior, menor, com largura arredondada a 16, formato diferente e mais níveis; mutações: aceitar alias menor; ignorar bytes
+por bloco; tirar a conferência (o caso "previsão errada" passa a deixar a imagem sem conteúdo).
+
+**Medida no Windows:** Ocarina andando (o ponto do 7.10.33): envios por segundo e bytes, a cauda (quadros acima de 40 ms
+por minuto), FPS; previsões erradas em zero; imagem igual. FE na praça como controle.
+
+**Depois (P-2b, outro desenho):** alvo substituído por outro de forma diferente morre sem download (Fritchii `8921f9b`,
+`EXP58`), para a memória que cresce ao andar.
+
+## 40. C-3: acquire respondido sem drenar a trás (planejador, 2026-11-13; pré-desenho com as referências; sobre `9df04f80`)
+
+**Problema (medido, partida `075604`, `8a93fa6`, uma partida):** a frente drena a trás em todo acquire de semáforo: 2.973/s
+(338 ms/s de frente esperando) e 962/s nativos; mais 24.149/s de leitura de memória por macro (270 ms/s). Dos acquires
+nativos, **1.535/s já estavam satisfeitos antes do dreno**. A trás fica parada ~8 ms por quadro esperando a frente (`not busy`);
+quanto disso vem dos drenos é hipótese.
+
+**Referências (Fritchii `fritchii-v5.8.4`, `4f5c531`, lidas; nada rodou):**
+- `547ce11` (porte de zortos293/Lichii#231, `EDEN_NX2_SEM_FAST`): `SemaphoreReadableNow` responde o acquire pela palavra
+  quando ela está "corrente" (nenhuma escrita na fila da trás nem da GPU que a frente conheça pode mudá-la); as sondagens de
+  um acquire em espera também. Medida deles no Ocarina: drenos do acquire 4.165/s → ~50/s, frente esperando 618 → 434 ms/s,
+  50 → 53 a 55 FPS (i9-13900K, RTX 4090, movendo).
+- `abbe465` (zortos #179): acquire `SEM_EXECUTE` sem dreno; as releases anotam o valor na fila.
+- `f33124b` (`EXP34`, padrão 1): a resposta "satisfeito" não vale quando a frente sabe de uma escrita na fila para a palavra
+  (release da frente, `SEM_EXECUTE`, report 3D ou compute) — um reset na fila deixaria passar um canal antes do produtor, e a
+  nota liga isso à imagem lavada/estourada do Castle Town. Pontos cegos declarados lá: a release de conclusão de QMD sem a
+  previsão (`EXP13`) e a tabela de 64 releases na fila.
+- `2416f65`: experiências mais agressivas (aprender endereços) cortam 95% dos drenos **sem mudar o tempo de quadro quando a
+  trás é o limite** — o mesmo caso daqui.
+
+**Decisão de rumo:** portar `547ce11` com a guarda de `f33124b` (só a forma exata: escrita conhecida na fila → caminho
+drenado), sem as experiências de aprendizado. O ganho esperado é a sobreposição frente/trás, não trabalho da trás; com a
+trás no limite, pode render pouco (o `2416f65` diz isso; o `547ce11` mediu FPS). Por isso **C-2 vem antes** (trabalho da
+trás).
+
+**Falta para fechar o desenho (antes do revisor):** ler a nossa fila de releases da frente (o que o `NoteRelease`/
+`LastRelease` dos contadores D já sabem) contra a `queued_releases` da referência; dizer como a frente sabe de uma escrita
+de QMD na fila; o caminho dos acquires suspensos (`suspended 192/s`); o teste puro da decisão "corrente" com mutações (reset
+na fila; escrita da GPU na página).
+
