@@ -11,5 +11,5 @@ couber: o mesmo nos outros `run.sh` com vários arquivos (`policy-harness`, `cle
 caso `RingPublish model` (`src/tests/video_core/ring_publish.cpp`, `idle_publishes > 0`), que falhou 2 vezes em 6 no
 build ASan por depender do escalonamento.
 
-Depois do lote XP: VM-1-D2 (`gpu-contract-inventory.md` 7.10.46), devido antes do `main`. O NAF-M-D1 (32.137) saiu da
-fila (32.140). Antes de numerar um relato, traga o topo do `dev` e use o número seguinte ao último.
+VM-1-D2 entregue (`gpu-contract-inventory.md` 7.10.48). Antes de numerar um relato, traga o topo do `dev` e use o número
+seguinte ao último.

@@ -4550,3 +4550,14 @@ do delta VM-1-D2: o motivo do corte e o custo da passada ainda não são confiá
   quadro (`OnCPUWrite`), contra 3,3 ms paradas: é a próxima pista da cauda do trecho jogado, sem dono ainda.
 - **Decisão:** `collector_reach=skip-free` segue padrão no `dev`. Antes do `main`: o custo da passada (VM-1-D2) e a
   imagem conferida pelo usuário nos dois modos.
+
+#### 7.10.48 VM-1-D2 entregue por subagente e junto no `dev` (planejador, 2026-11-23; `9c5abba2`; relato, não medido em jogo)
+
+- **B1:** o corte pelo teto só é registrado quando a passada nega a visita a uma imagem que passou pelo filtro de idade,
+  com deleções sobrando; os dois tetos saem separados (`cut_examined`, `cut_walked`); a linha mostra `walked`; a passada
+  é publicada inteira (`PassRecord`, `ReachWindow`). **B2:** um relógio por passada real, só com o diagnóstico ligado:
+  média, máximo e passadas acima de 0,3 ms.
+- **Relato:** `clear-cover-harness` 126 casos; 33 mutantes `gcb-*` mortos; `msvc-check` 0 achados. Conferido pelo
+  planejador: o commit e o CRLF de `texture_cache.h`. **Não compilado na nuvem:** `RunGarbageCollector`.
+- **Na partida:** `legacy` precisa mostrar `cut_examined` acima de zero; senão a hipótese de 7.10.43 cai.
+- **Junto veio** `f27e28cb`: a tabela do `back-stats-harness` ganhou as sete linhas que faltavam (38 de 38 casos).
