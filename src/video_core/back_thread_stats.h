@@ -349,6 +349,10 @@ struct ListIndirectCounters {
     std::atomic<u64> snapshots{};          ///< The back copied a carried entry's words into its slot on the host GPU
     std::atomic<u64> snapshots_read{};     ///< ... the back read them from guest memory instead (no buffer: waits)
     std::atomic<u64> indirect_dispatches{}; ///< Dispatches whose grid the host GPU took from a slot
+    std::atomic<u64> indirect_draws{};      ///< Array draws drawn from a slot's draw command (the draw kind)
+    std::atomic<u64> indirect_draws_lent{}; ///< ... of them lent to the render thread
+    /// Array draws whose carried words the back read back at the draw, by reason
+    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::DrawReadBack::Count)> draw_read_back{};
     std::atomic<u64> owed_landed{};  ///< Carried words an inline upload took, copied from the slot in the buffer cache
     std::atomic<u64> owed_written{}; ///< ... the back read the slot and wrote them itself instead (waits)
     std::atomic<u64> verify_compared{};    ///< gpu_list_reads=verify: carried entries read back both ways and compared

@@ -2646,6 +2646,12 @@ void RasterizerVulkan::CheckRenderOwner(bool draw) {
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    // SL-5 (gpu_written_lists=indirect, the slots exist only then): an array draw may take carried words.
+    if (list_slots && !is_indexed) [[unlikely]] {
+        if (DrawCarried(instance_count)) {
+            return;
+        }
+    }
     std::optional<DrawLookup> lookup;
     // docs/draw-path-plan.md 29 (PD-2 E2): the whole entry runs on the render thread, this thread parked.
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
@@ -2703,6 +2709,120 @@ void RasterizerVulkan::DrawDirect(bool is_indexed, u32 instance_count, const Dra
                 is_indexed ? "vkCmdDrawIndexed" : "vkCmdDraw", params, VK_SUCCESS);
         }
     }, lookup);
+}
+
+bool RasterizerVulkan::DrawCarried(u32 instance_count) {
+    // docs/critical-path-study.md 8.6, SL-5, the draw kind. Own port of xDarkWindx/xFritchx c36d853 RasterizerVulkan::
+    // DrawListWords: the draw takes its vertex count and first vertex from the slot's draw command, which the host GPU
+    // built from the entry's words at its place (SnapshotList); a draw that needs them on the CPU reads them back.
+    namespace LI = VideoCommon::ListIndirect;
+    namespace BackStats = VideoCommon::BackStats;
+    static_assert(LI::DrawFirstRegister == offsetof(Maxwell, vertex_buffer.first) / sizeof(u32) &&
+                  LI::DrawCountRegister == offsetof(Maxwell, vertex_buffer.count) / sizeof(u32));
+    const auto& draw_state = maxwell3d->draw_manager.draw_state;
+    const std::optional<u32> slot = LI::DrawSlot(draw_state.vertex_buffer.count, draw_state.vertex_buffer.first);
+    if (!slot) {
+        return false;
+    }
+    const LI::DrawFacts facts{
+        .count = draw_state.vertex_buffer.count,
+        .first = draw_state.vertex_buffer.first,
+        .instances = instance_count,
+        .base_instance = draw_state.base_instance,
+        .quads = draw_state.topology == Maxwell::PrimitiveTopology::Quads ||
+                 draw_state.topology == Maxwell::PrimitiveTopology::QuadStrip,
+        .transform_feedback = maxwell3d->regs.transform_feedback_enabled != 0,
+        .held = list_slots->Table().Held(*slot),
+        .command = list_slots->DrawCommand(*slot),
+    };
+    if (const std::optional<LI::DrawReadBack> reason = LI::CheckDraw(*slot, facts)) {
+        ReadCarriedDraw(*reason);
+        return false;
+    }
+    // The pipeline decides the rest: E's part of PrepareDraw, as TryPostDraw does it, and the draw reuses the lookup.
+    if (pipeline_cache.HasPendingRemovals()) {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::Other);
+    }
+    gpu_memory->FlushCaching();
+    DrawLookup lookup{.invalidation_generation = pipeline_cache.InvalidationGeneration(),
+                      .map_generation = gpu_memory->CommandMapGeneration(),
+                      .view_epoch = maxwell3d->ViewEpoch(),
+                      .squashed_blend = Settings::values.use_squashed_iterated_blend};
+    lookup.pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    if (lookup.pipeline != nullptr && lookup.pipeline->IsMeshPipeline()) {
+        // A mesh pipeline launches as many groups as the count, from the CPU (MeshLaunchOf); an indirect draw is refused.
+        ReadCarriedDraw(LI::DrawReadBack::Mesh);
+        return false;
+    }
+    if (maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
+        ReadCarriedDraw(LI::DrawReadBack::ResetShader); // TryNx2IndirectReset reads the count in place of the draw
+        return false;
+    }
+    const bool lent = render_thread && !render_thread->OnRender();
+    if (lent) [[unlikely]] {
+        // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked), never posted.
+        if (render_thread_on) {
+            NoteLend(VideoCommon::RenderView::LendReason::Indirect);
+        }
+        LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
+    } else {
+        DrawCarriedDirect(*slot, &lookup);
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.list_indirect.indirect_draws, 1);
+        BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, lent ? 1 : 0);
+    }
+    return true;
+}
+
+void RasterizerVulkan::DrawCarriedDirect(u32 slot, const DrawLookup* lookup) {
+    if (VideoCommon::DiagSkip::SkipsDraw(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(true);
+        return;
+    }
+    const auto [buffer, offset] = list_slots->DrawArguments(slot);
+    PrepareDraw(false, true, 1, [this, buffer, offset] {
+        scheduler.Record([buffer, offset](vk::CommandBuffer cmdbuf) {
+            cmdbuf.DrawIndirect(buffer, offset, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
+        });
+    }, lookup);
+}
+
+void RasterizerVulkan::ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack reason) {
+    namespace LI = VideoCommon::ListIndirect;
+    namespace BackStats = VideoCommon::BackStats;
+    auto& vertex_buffer = maxwell3d->draw_manager.draw_state.vertex_buffer;
+    if (reason == LI::DrawReadBack::NotHeld) {
+        // Nothing fails in silence (AGENTS.md 5.1): the registers name a slot the front let go.
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan, "[ListIndirect] a draw names list slot {} that no hold keeps ({:#010x} {:#010x}): "
+                      "its words are read back; {} in this session",
+                      LI::DrawSlot(vertex_buffer.count, vertex_buffer.first).value_or(0), vertex_buffer.count,
+                      vertex_buffer.first, note.total);
+        }
+    }
+    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    // One read per slot (the two parameters are usually one slot's): each waits for the host GPU.
+    std::optional<u32> last_slot;
+    std::array<u32, LI::SlotWords> last_words{};
+    u64 reads = 0;
+    const auto read = [&](u32 slot) {
+        if (last_slot != slot) {
+            ReadListSlots(std::span<const u32>{&slot, 1}, last_words);
+            last_slot = slot;
+            ++reads;
+        }
+        return last_words;
+    };
+    vertex_buffer.count = LI::ResolveWord(vertex_buffer.count, read);
+    vertex_buffer.first = LI::ResolveWord(vertex_buffer.first, read);
+    if (read_start != 0) {
+        auto& indirect = BackStats::shared.list_indirect;
+        BackStats::Add(indirect.draw_read_back[static_cast<size_t>(reason)], 1);
+        BackStats::Add(indirect.slots_read, reads);
+        BackStats::Add(indirect.read_ticks, BackStats::Stamp() - read_start);
+    }
 }
 
 void RasterizerVulkan::DrawIndirect() {
@@ -3478,9 +3598,19 @@ VideoCommon::ListIndirect::SlotTable* RasterizerVulkan::ListSlots() {
 }
 
 void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) {
+    SnapshotList(gpu_addr, count, slot, std::nullopt);
+}
+
+void RasterizerVulkan::SnapshotListDraw(GPUVAddr gpu_addr, u32 slot, VideoCommon::ListIndirect::DrawWords words) {
+    SnapshotList(gpu_addr, VideoCommon::ListIndirect::DrawCallWords, slot, words);
+}
+
+void RasterizerVulkan::SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot,
+                                    std::optional<VideoCommon::ListIndirect::DrawWords> draw) {
     // docs/critical-path-study.md 8.6, SL-5: the back at the carried entry's place. The host GPU copies the words from the
     // buffer cache, synchronized as an indirect dispatch's arguments are (ObtainBuffer, FullSynchronize): the work sent
-    // before wrote them there. Recorded in order, outside a posted packet or a draw scope (as the LW-2 copies).
+    // before wrote them there. Recorded in order, outside a posted packet or a draw scope (as the LW-2 copies): for the
+    // draw kind this ends the render pass the draw right after it begins again.
     if (!list_slots) {
         return;
     }
@@ -3498,7 +3628,11 @@ void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot)
                 VideoCommon::ObtainBufferOperation::DoNothing);
             if (buffer != nullptr && buffer->Handle() != VK_NULL_HANDLE) {
                 buffer->MarkUsage(offset, bytes);
-                list_slots->Snapshot(buffer->Handle(), offset, count, slot);
+                if (draw) {
+                    list_slots->SnapshotDraw(buffer->Handle(), offset, slot, *draw);
+                } else {
+                    list_slots->Snapshot(buffer->Handle(), offset, count, slot);
+                }
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.list_indirect.snapshots, 1);
                 }
@@ -3510,7 +3644,11 @@ void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot)
     // slot then holds what "cut" would read after a drain at this place.
     std::array<u32, VideoCommon::ListIndirect::SlotWords> words{};
     gpu_memory->ReadBlock(gpu_addr, words.data(), bytes);
-    list_slots->SnapshotWords(std::span<const u32>{words.data(), count}, slot);
+    if (draw) {
+        list_slots->SnapshotDrawWords(std::span<const u32, 2>{words.data(), 2}, slot, *draw);
+    } else {
+        list_slots->SnapshotWords(std::span<const u32>{words.data(), count}, slot);
+    }
     if (BackStats::Enabled()) {
         BackStats::Add(BackStats::shared.list_indirect.snapshots_read, 1);
     }

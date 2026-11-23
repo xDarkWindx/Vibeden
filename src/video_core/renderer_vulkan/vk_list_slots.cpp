@@ -76,6 +76,7 @@ void ListSlotBuffer::Snapshot(VkBuffer src, VkDeviceSize src_offset, u32 count, 
         return;
     }
     Prepare();
+    draw_built[slot] = false;
     const VkDeviceSize base = VkDeviceSize{slot} * SlotBytes;
     std::array<VkBufferCopy, 4> copies{};
     u32 regions = 0;
@@ -100,6 +101,7 @@ void ListSlotBuffer::SnapshotWords(std::span<const u32> words, u32 slot) {
         return;
     }
     Prepare();
+    draw_built[slot] = false;
     std::array<u32, LI::SlotWords> raw{};
     std::copy(words.begin(), words.end(), raw.begin());
     const bool grid = words.size() == LI::SlotWords;
@@ -185,6 +187,63 @@ void ListSlotBuffer::Read(std::span<const u32> slots, std::span<u32> words) {
 
 std::pair<VkBuffer, VkDeviceSize> ListSlotBuffer::DispatchArguments(u32 slot) const {
     return {buffer ? *buffer : VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{slot} * SlotBytes + DispatchOffset};
+}
+
+void ListSlotBuffer::SnapshotDraw(VkBuffer src, VkDeviceSize src_offset, u32 slot, LI::DrawWords words) {
+    if (src == VK_NULL_HANDLE || slot >= LI::SlotCount || words.count >= LI::DrawCallWords ||
+        words.first >= LI::DrawCallWords) {
+        return;
+    }
+    Prepare();
+    draw_words[slot] = words;
+    draw_built[slot] = true;
+    const VkDeviceSize base = VkDeviceSize{slot} * SlotBytes;
+    // The raw words (Read), and the vertex count and first vertex of the draw command; the instance count (1) and the
+    // first instance (0) are filled in the same recording, so that no earlier use of the slot shows through.
+    const std::array<VkBufferCopy, 3> copies{
+        VkBufferCopy{src_offset, base, VkDeviceSize{LI::DrawCallWords} * sizeof(u32)},
+        VkBufferCopy{src_offset + VkDeviceSize{words.count} * sizeof(u32), base + DrawOffset, sizeof(u32)},
+        VkBufferCopy{src_offset + VkDeviceSize{words.first} * sizeof(u32), base + DrawOffset + 8, sizeof(u32)},
+    };
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([src, dst = *buffer, copies, base](vk::CommandBuffer cmdbuf) {
+        BarrierBeforeWrite(cmdbuf);
+        cmdbuf.CopyBuffer(src, dst, std::span<const VkBufferCopy>{copies});
+        cmdbuf.FillBuffer(dst, base + DrawOffset + 4, sizeof(u32), 1);
+        cmdbuf.FillBuffer(dst, base + DrawOffset + 12, sizeof(u32), 0);
+        BarrierAfterWrite(cmdbuf);
+    });
+}
+
+void ListSlotBuffer::SnapshotDrawWords(std::span<const u32, 2> raw, u32 slot, LI::DrawWords words) {
+    if (slot >= LI::SlotCount || words.count >= LI::DrawCallWords || words.first >= LI::DrawCallWords) {
+        return;
+    }
+    Prepare();
+    draw_words[slot] = words;
+    draw_built[slot] = true;
+    const std::array<u32, 6> values{raw[0], raw[1], raw[words.count], 1U, raw[words.first], 0U};
+    scheduler.RequestOutsideRenderPassOperationContext();
+    scheduler.Record([dst = *buffer, base = VkDeviceSize{slot} * SlotBytes, values](vk::CommandBuffer cmdbuf) {
+        BarrierBeforeWrite(cmdbuf);
+        cmdbuf.FillBuffer(dst, base, sizeof(u32), values[0]);
+        cmdbuf.FillBuffer(dst, base + 4, sizeof(u32), values[1]);
+        for (u32 k = 0; k < 4; ++k) {
+            cmdbuf.FillBuffer(dst, base + DrawOffset + VkDeviceSize{k} * sizeof(u32), sizeof(u32), values[2 + k]);
+        }
+        BarrierAfterWrite(cmdbuf);
+    });
+}
+
+std::optional<LI::DrawWords> ListSlotBuffer::DrawCommand(u32 slot) const {
+    if (slot >= LI::SlotCount || !draw_built[slot]) {
+        return std::nullopt;
+    }
+    return draw_words[slot];
+}
+
+std::pair<VkBuffer, VkDeviceSize> ListSlotBuffer::DrawArguments(u32 slot) const {
+    return {buffer ? *buffer : VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{slot} * SlotBytes + DrawOffset};
 }
 
 } // namespace Vulkan

@@ -296,6 +296,11 @@ public:
     /// `count` words at `gpu_addr` into `slot`.
     virtual void SnapshotListWords([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 count,
                                    [[maybe_unused]] u32 slot) {}
+    /// SL-5, the draw kind: as SnapshotListWords for an entry of two words, and the host GPU also builds `slot`'s draw
+    /// command from them (`words`: which is the vertex count and which the first vertex), for the array draws whose
+    /// parameters are the slot's placeholders.
+    virtual void SnapshotListDraw([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 slot,
+                                  [[maybe_unused]] VideoCommon::ListIndirect::DrawWords words) {}
     /// SL-5, the back right after an inline upload wrote word `word` of `slot`'s placeholders at `gpu_addr`: the host GPU
     /// copies the slot word over it in the buffer cache, which then holds it as GPU-written (a download brings it to
     /// guest memory). False: not done (no buffer, or no order); the caller writes the word itself.

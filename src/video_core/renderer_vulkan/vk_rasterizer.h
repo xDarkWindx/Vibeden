@@ -170,6 +170,7 @@ public:
     /// docs/critical-path-study.md 8.6, SL-5: the slots exist only with gpu_written_lists=indirect (vk_list_slots.h).
     VideoCommon::ListIndirect::SlotTable* ListSlots() override;
     void SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) override;
+    void SnapshotListDraw(GPUVAddr gpu_addr, u32 slot, VideoCommon::ListIndirect::DrawWords words) override;
     bool LandListWord(GPUVAddr gpu_addr, u32 slot, u32 word) override;
     void ReadListSlots(std::span<const u32> slot_ids, std::span<u32> words) override;
     bool SupportsCommandCapture() const override { return true; }
@@ -255,6 +256,16 @@ private:
     /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
     bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
     void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
+    /// docs/critical-path-study.md 8.6, SL-5, the draw kind: a non-indexed draw whose parameters name a slot (only with
+    /// the slots). True: drawn indirectly from the slot's draw command (lent to the render thread when it runs); false:
+    /// the words were read back into the draw state (counted by reason), and the caller draws as before.
+    bool DrawCarried(u32 instance_count);
+    /// The indirect draw from `slot`'s draw command, on the thread that owns the draw (`lookup`: E's, reused).
+    void DrawCarriedDirect(u32 slot, const DrawLookup* lookup);
+    /// Replaces the draw state's placeholders by their words, read back from the slots (waits for the host GPU).
+    void ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack reason);
+    /// SnapshotListWords and SnapshotListDraw (`draw`: the draw kind's command words).
+    void SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot, std::optional<VideoCommon::ListIndirect::DrawWords> draw);
     /// E4d, R: plays a posted draw from its slot.
     static void PlayPosted(void* slot);
     /// PD2-E4-B3, R at the end of a posted draw: the periodic submission, only when nothing was posted after `number`
