@@ -84,6 +84,7 @@ GATES = 'BackStats cost: the probes of the header gates answer as the lines they
 POLICY = 'BackStats cost: the policy lines print only with their policy'
 SPAN_GATE = "BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines"
 SPIN = 'BackStats cost: a game with the statistics on asks the thread budget for the spin edges'
+SPLIT_FRONT = "BackStats cost: the split front's drain waits print on the basic Split handoffs line, not on Cache locks"
 HEADER = 'BackStats levels: every windowed report opens with its header and the drain writes nothing'
 ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
 E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
@@ -287,6 +288,9 @@ MUTATIONS = [
     # 3.38: a line out of the level evaluates its arguments again (formats, and takes what it does not print).
     ('outside-evaluates', '        }                                                                                                              \\\n    } while (false)\n// 3.38: a line with an alarm',
      '        } else {                                                                                                       \\\n            DiscardLogLine(__VA_ARGS__);                                                                               \\\n        }                                                                                                              \\\n    } while (false)\n// 3.38: a line with an alarm', [RESIDUE]),
+    # 3.39: the split front's drain waits leave the basic line again (they were on the medium Cache locks line).
+    ('split-front-not-on-handoffs', '"explicit {:.0f}/s. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring space {:.0f} us/s",',
+     '"explicit {:.0f}/s",', [SPLIT_FRONT, E2E]),
     # 3.38: the Threads line is gone from the report.
     ('threads-line-missing', 'STATS_LINE(Perf, Basic, false, "{}",\n               Common::ThreadBudgetView::ReportLine',
      'DiscardLogLine("{}",\n               Common::ThreadBudgetView::ReportLine', [PER_LEVEL]),

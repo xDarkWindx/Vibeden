@@ -718,14 +718,14 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
     // The figures of the basic lines, with a value (not "not in this log").
     for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting for guest submissions: [0-9.]+% of a second",
+                               "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
                                "other threads in Wait\\(tick\\): [0-9.]+% of a second"}) {
         INFO(figure);
         CHECK(std::regex_search(output, std::regex{figure}));
     }
-    // 3.38: the spans and the cache locks (with the front's drain waits on the same line) are of the medium level.
+    // 3.38: the spans and the cache locks are of the medium level (the front's drain waits are on Split handoffs, 3.39).
     for (const char* figure : {"PrepareCounter (occlusion segments): not in this log (level basic",
                                "query prepare span: not in this log (level basic",
-                               "front waiting on the back (split drains): not in this log (level basic",
                                "guest threads waiting for the cache locks (OnCPUWrite, all threads): not in this log (level basic"}) {
         INFO(figure);
         CHECK(Contains(output, figure));
@@ -1785,7 +1785,7 @@ TEST_CASE("BackStats levels: the split handoffs line says the front's publishes 
     INFO(line);
     std::smatch rates; // the window is about ten seconds of the wall clock
     REQUIRE(std::regex_search(line, rates, std::regex{"; publishes ([0-9]+)/s \\(([0-9.]+) words each\\): batch ([0-9]+)/s, "
-                                                      "back idle ([0-9]+)/s, explicit ([0-9]+)/s$"}));
+                                                      "back idle ([0-9]+)/s, explicit ([0-9]+)/s\\. Split front: "}));
     CHECK(std::abs(std::stoi(rates[1]) - 5'000) <= 10);
     CHECK(rates[2] == "10.0");
     CHECK(std::abs(std::stoi(rates[3]) - 1'000) <= 2);
@@ -2227,4 +2227,29 @@ TEST_CASE("BackStats cost: a game with the statistics on asks the thread budget 
     CHECK_FALSE(Common::ThreadBudget::Wanted());
     NewGame("3");
     CHECK(Common::ThreadBudget::Wanted());
+}
+
+TEST_CASE("BackStats cost: the split front's drain waits print on the basic Split handoffs line, not on Cache locks",
+          "[back-stats]") {
+    // docs/back-thread-split-plan.md 3.39: the counters were basic, their text was on the medium "Cache locks" line.
+    for (const char* value : {"1", "2"}) {
+        INFO(value);
+        NewGame(value);
+        Add(shared.drains, 30);
+        Add(shared.drain_ticks, 3'000'000'000ULL); // 1000 us/s at 3000 ticks per us over ten seconds
+        Add(shared.space_ticks, 600'000'000ULL);
+        const std::vector<std::string> lines = Window();
+        const std::string handoffs = Find(lines, "Split handoffs:");
+        INFO(handoffs);
+        std::smatch front;
+        REQUIRE(std::regex_search(handoffs, front,
+                                  std::regex{R"(\. Split front: 3 drains/s waiting ([0-9]+) us/s, ring space ([0-9]+) us/s$)"}));
+        // The two times over the same window and clock: their ratio is the ticks' (5 to 1).
+        CHECK(std::stod(front[1]) == Catch::Approx(5.0 * std::stod(front[2])).epsilon(0.01));
+        CHECK(std::stod(front[1]) > 0.0);
+        CHECK_FALSE(Contains(Find(lines, "Cache locks:"), "Split front"));
+        CHECK(shared.drains.load() == 0); // taken with the basic line
+        CHECK(shared.drain_ticks.load() == 0);
+    }
+    NewGame("3");
 }

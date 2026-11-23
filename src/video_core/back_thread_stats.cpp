@@ -1520,7 +1520,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                              refusals, NOT_MEASURED);
         }
     }
-    const u64 drains_seen = shared.drains.load(std::memory_order_relaxed);
+    // The split front's waits for the back (full drains) and for ring space: basic counters, printed on the basic line
+    // below (docs/back-thread-split-plan.md 3.38/3.39; before, on the medium "Cache locks" line).
+    const u64 drains = Take(shared.drains);
+    const u64 drain_ticks = Take(shared.drain_ticks);
+    const u64 space_ticks = Take(shared.space_ticks);
     const u64 front_slept = Take(shared.front_slept);
     const u64 front_wake = Take(shared.front_wake);
     const u64 front_wake_count = Take(shared.front_wake_count);
@@ -1536,9 +1540,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 publish_words = Take(shared.ring_publish.words);
     // The front's wall time minus its waits (drains, ring space, guest submissions, suspended
     // channels): parsing command lists, running macros and sending to the back.
-    const u64 front_waits = shared.drain_ticks.load(std::memory_order_relaxed) +
-                            shared.space_ticks.load(std::memory_order_relaxed) + front_guest_wait +
-                            front_pending_sleep;
+    const u64 front_waits = drain_ticks + space_ticks + front_guest_wait + front_pending_sleep;
     const std::string front_busy =
         d.back_loop ? fmt::format("{:.1f}%", static_cast<double>(front_waits) < wall_ticks
                                                  ? 100.0 - pct(front_waits)
@@ -1554,8 +1556,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "{:.0f}% of them ({:.1f} ms/s asleep), woke {:.1f} us after the front's call; front waiting for guest "
              "submissions {:.0f} times/s, {:.0f} us/s, sleeping on suspended channels {:.0f} us/s; "
              "front otherwise busy {}; publishes {:.0f}/s ({:.1f} words each): batch {:.0f}/s, back idle {:.0f}/s, "
-             "explicit {:.0f}/s",
-             drains_seen != 0 ? static_cast<double>(front_slept) / static_cast<double>(drains_seen) : 0.0,
+             "explicit {:.0f}/s. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring space {:.0f} us/s",
+             drains != 0 ? static_cast<double>(front_slept) / static_cast<double>(drains) : 0.0,
              avg_us(front_wake, front_wake_count), avg_us(drain_to_publish, drain_to_publish_count),
              per_s(d.back_idle_episodes), avg_us(d.back_idle, d.back_idle_episodes),
              d.back_idle_episodes != 0 ? static_cast<double>(d.back_slept) * 100.0 /
@@ -1569,7 +1571,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                  ? static_cast<double>(publish_words) /
                        static_cast<double>(publishes_batch + publishes_idle + publishes_explicit)
                  : 0.0,
-             per_s(publishes_batch), per_s(publishes_idle), per_s(publishes_explicit));
+             per_s(publishes_batch), per_s(publishes_idle), per_s(publishes_explicit), per_s(drains),
+             us_per_s(drain_ticks), us_per_s(space_ticks));
     const auto invalidation_text = [&](const char* name, InvalidationCounters& counters) {
         const u64 batches = Take(counters.batches);
         const u64 ranges = Take(counters.ranges);
@@ -1618,9 +1621,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const MacroWriteBatch::Totals batch = MacroWriteBatch::Take(shared.macro_write_batch, batch_mode);
         STATS_LINE(Perf, Basic, batch.verify_mismatches != 0, "{}", MacroWriteBatch::Format(batch, seconds));
     }
-    const u64 drains = Take(shared.drains);
-    const u64 drain_ticks = Take(shared.drain_ticks);
-    const u64 space_ticks = Take(shared.space_ticks);
     const u64 unregistered = Take(shared.cpu_write_unregistered);
     const u64 held = Take(shared.cpu_write_held);
     const u64 written = Take(shared.cpu_write_written);
@@ -1744,11 +1744,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Ungrouped, Basic, false, "{}", line);
     }
     STATS_LINE(Perf, Medium, false,
-             "Cache locks: {}; {}; {}; {}. Split front: {:.0f} drains/s waiting {:.0f} us/s, ring "
-             "space {:.0f} us/s",
-             lock_text("OnCPUWrite", shared.cpu_write), lock_text("cached writes", shared.cached_writes),
-             lock_text("other", shared.other_locks), lock_text("draw thread outside draws", shared.draw_thread_locks),
-             per_s(drains), us_per_s(drain_ticks), us_per_s(space_ticks));
+             "Cache locks: {}; {}; {}; {}", lock_text("OnCPUWrite", shared.cpu_write),
+             lock_text("cached writes", shared.cached_writes), lock_text("other", shared.other_locks),
+             lock_text("draw thread outside draws", shared.draw_thread_locks));
     // docs/draw-path-plan.md 11.1: per guest core, acquisitions per second and microseconds waiting per second of the
     // OnCPUWrite bucket | the `other` bucket of the line above; the draw thread is in neither.
     STATS_LINE(Held, Full, false, "Lock waits by guest core (11.1; OnCPUWrite | other): {}", core_locks());
