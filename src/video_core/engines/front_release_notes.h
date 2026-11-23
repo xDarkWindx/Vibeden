@@ -17,7 +17,9 @@
 // semaphores (DmaPusher, from a copy of the semaphore registers it keeps while the split runs) are noted when they are
 // sent: a known payload when the registers hold it, unknown otherwise (a later acquire then drains instead of trusting
 // a stale published value). Own port of the mechanism of xDarkWindx/xLichx 1d471c6 (maxwell_3d.cpp FrontNoteReport,
-// dma_pusher.cpp NoteEngineWrites). Pure: no engine, no ring, no log.
+// dma_pusher.cpp NoteEngineWrites). The releases of compute QMDs launched by PCAS signals are predicted by the front's
+// QMD view (video_core/front_qmd.h, KeplerCompute::FrontNoteEntry); this header keeps the counters of the line.
+// Pure: no engine, no ring, no log.
 namespace Tegra::Engines::FrontReleaseNotes {
 
 /// What MaxwellDMA::ReleaseSemaphore writes at a launch with the launch word `launch`: semaphore_type in bits 3..4,
@@ -91,7 +93,20 @@ struct Counters {
     std::atomic<std::uint64_t> copy_known{};     ///< copy semaphores noted with their payload
     std::atomic<std::uint64_t> copy_unknown{};   ///< copy semaphores whose payload register the front has not seen
     std::atomic<std::uint64_t> copy_blind{};     ///< copy semaphores whose address the front has not seen (NoteBlind)
+    // Part B: the QMD signals (a PCAS method, an inline QMD's launch) the front valued on its own table (front_qmd.h).
+    std::atomic<std::uint64_t> qmd_valued{};
+    /// The signals not valued, by VideoCommon::FrontQmdView::Result (QmdUnvaluedNames): each is a blind write.
+    std::array<std::atomic<std::uint64_t>, 8> qmd_unvalued{};
+    std::atomic<std::uint64_t> qmd_retakes{};         ///< the back's table taken over again
+    std::atomic<std::uint64_t> qmd_release_known{};   ///< releases of valued signals noted with their payload (or add)
+    std::atomic<std::uint64_t> qmd_release_unknown{}; ///< releases noted unknown (unaligned, shim, GPU-written, unbound)
+    /// The back released otherwise than the front predicted (another address or payload, another number): an error.
+    std::atomic<std::uint64_t> qmd_mispredicted{};
 };
+/// The names of FrontQmdView::Result past Valued, in order (kepler_compute.cpp checks the order).
+inline constexpr std::array<const char*, 6> QmdUnvaluedNames{"waited for an unrun write", "behind (table not the back's)",
+                                                             "lost: page GPU-written", "lost: released into a QMD read",
+                                                             "lost: mappings", "lost: signalled by another engine"};
 [[nodiscard]] inline Counters& SessionCounters() {
     static Counters counters;
     return counters;
@@ -116,10 +131,18 @@ inline void Count(std::atomic<std::uint64_t>& counter) {
     line += "): 3D reports noted known " + rate(c.report_known) + ", unknown " + rate(c.report_unknown) +
             "; copy semaphores noted known " + rate(c.copy_known) + ", unknown " + rate(c.copy_unknown) +
             ", without an address " + rate(c.copy_blind);
+    line += "; QMD signals valued " + rate(c.qmd_valued) + ", not valued:";
+    for (std::size_t i = 0; i < QmdUnvaluedNames.size(); ++i) {
+        line += std::string(i == 0 ? " " : ", ") + QmdUnvaluedNames[i] + " " + rate(c.qmd_unvalued[i + 1]);
+    }
+    line += "; table retakes " + rate(c.qmd_retakes) + "; QMD releases noted known " + rate(c.qmd_release_known) +
+            ", unknown " + rate(c.qmd_release_unknown);
     line += "; acquires met by a queued release, by producer: puller " + queued(AcquireAnswer::Producer::Puller) +
             ", QMD " + queued(AcquireAnswer::Producer::Qmd) + ", QMD add " + queued(AcquireAnswer::Producer::QmdAdd) +
             ", 3D report " + queued(AcquireAnswer::Producer::Report3D) + ", DMA " +
             queued(AcquireAnswer::Producer::Dma) + ", other " + queued(AcquireAnswer::Producer::Other);
+    line += "; QMD releases mispredicted (an error) " +
+            std::to_string(c.qmd_mispredicted.exchange(0, std::memory_order_relaxed)) + " in the window";
     return line;
 }
 

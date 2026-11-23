@@ -41,6 +41,12 @@ public:
     InlineQmdPlan FrontPrepareInlineQmd(VideoCommon::GpuSplit&, FrontState&);
     void FrontCommitInlineQmd(VideoCommon::GpuSplit&, const InlineQmdPlan&);
     InlineQmdTargets next_inline_qmd_targets{};
+    // SL-4 (front_release_notes=all, off here): the QMD view's side of an entry; the view is tested by
+    // frame-stats-harness (front_qmd.cpp). The entry is sent as the real one sends it.
+    template <class Send>
+    void FrontNoteEntry(VideoCommon::GpuSplit&, FrontState&, u32, std::span<const u32>, Send&& send) { send(); }
+    template <class Send>
+    void FrontNoteFlush(VideoCommon::GpuSplit&, FrontState&, Send&& send) { send(); }
     Tegra::MemoryManager memory_manager;
     bool native_mode{true};
     bool IsNativeMode() const { return native_mode; }

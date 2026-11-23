@@ -1,0 +1,305 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "video_core/native_qmd.h"
+
+namespace VideoCommon {
+
+/// docs/critical-path-study.md 8.3 to 8.6 (SL-4, policy front_release_notes=all): the QMD scheduling of one back table
+/// (Tegra::NativeQmdScheduler), run on the split's front ahead of the back on a table of its own, so that what a compute
+/// QMD launched by a PCAS signal releases is known when the signal is sent and an acquire on it need not drain. Own port
+/// of the mechanism of xDarkWindx/xLichx 1d471c6 (front_qmd.h FrontQmdView), on our structures.
+///
+/// The table is the back's as long as the front reads the descriptors the back will read. The front values a signal
+/// before it sends it (the back cannot have run it), reading each descriptor the scheduling asks for:
+///  - from the signal's own inline QMD (LOAD_INLINE_QMD_DATA, which the back writes right before it launches);
+///  - from the last inline QMD sent to that address and not yet run by the back, when that is the last write sent there;
+///  - from guest memory, once the back ran every write sent to its 256-byte granule, on a page the GPU never wrote (the
+///    GPU-written page bits, fed with gpu_written_lists=cut).
+/// What the front cannot place is a write anywhere: an entry it did not send itself (another engine, the puller, an
+/// entry it does not classify: seen as a gap in the positions, BeginEntry), an inline upload whose range it cannot tell, a
+/// signal it did not value. Where the back has yet to run a write the front cannot read past, the signal waits: what
+/// the attempt changed in the table is taken back (BeginAttempt) and the table stops being the back's (Current false).
+/// Where the front cannot read what the back will read (a GPU-written page, a release of the same signal into a QMD it
+/// reads, a change of the mappings, another engine signalling the same back table) it loses the table. A signal not
+/// valued is a blind write (ReleaseNotes::NoteBlind) and a write anywhere. The front takes the back's table over again
+/// once the back has run everything it sent (Retake), checked at each compute entry while the table is not current.
+///
+/// Differs from the reference: no late valuation of waiting signals (with our gap rule a waiting signal always finds a
+/// later write; the next retake values nothing but restores the table) and no reads of QMDs patched by queued inline
+/// uploads (an upload over a QMD granule makes the signal wait). Pure: the caller's Env does the memory, the split and
+/// the notes. Front thread only.
+class FrontQmdView {
+public:
+    using Descriptor = Tegra::NativeQmdScheduler::Descriptor;
+    using Address = Tegra::NativeQmdScheduler::Address;
+
+    /// Why a signal was not valued.
+    enum class Result : std::uint8_t {
+        Valued,     ///< the releases are known
+        Waited,     ///< a write the back has not run is in the way: the table stops being current
+        Behind,     ///< the table was not current already
+        Unreadable, ///< a descriptor on a page the GPU wrote (or the page bits are not fed): lost
+        ReleasedInto, ///< a release of the signal writes into a QMD it reads: lost
+        Mappings,   ///< the mappings changed since the table was the back's, or during the reads: lost
+        Shared,     ///< another engine signalled the same back table: lost
+        Count,
+    };
+    static constexpr std::size_t ResultCount = static_cast<std::size_t>(Result::Count);
+
+    /// One release the scheduling ran, in order: the GPU address, the payload and the flags as Signal gives them.
+    struct Release {
+        Address gpu{};
+        std::uint32_t payload{};
+        std::uint32_t flags{};
+        [[nodiscard]] bool IsAdd() const {
+            return (flags & (1U << 26)) != 0;
+        }
+    };
+
+    explicit FrontQmdView(std::size_t max_states = Tegra::NativeQmdScheduler::kDefaultMaxStates) : table{max_states} {}
+
+    [[nodiscard]] bool Current() const {
+        return current;
+    }
+    [[nodiscard]] const Tegra::NativeQmdScheduler& Table() const {
+        return table;
+    }
+    /// The releases of the signal last valued (Value), in the order the back runs them.
+    [[nodiscard]] const std::vector<Release>& Releases() const {
+        return releases;
+    }
+
+    /// The back ran everything sent up to `position` and runs nothing: the table becomes `back`'s, as of `generation`.
+    void Retake(const Tegra::NativeQmdScheduler& back, std::uint64_t position, std::uint64_t generation) {
+        table.CopyStatesFrom(back);
+        current = true;
+        known_end = position;
+        table_generation = generation;
+    }
+    /// The table is no longer the back's (the engine changed its context, another engine signalled the same table).
+    void Lose() {
+        current = false;
+    }
+
+    // ---- What the front sends, in order; `position`: the ring position before or after the entry ----
+
+    /// Before an entry the front sends from the compute engine: entries sent since the last EndEntry were not the
+    /// view's, and may have written anywhere.
+    void BeginEntry(std::uint64_t position) {
+        if (position != known_end) {
+            last_unplaced = (std::max)(last_unplaced, position);
+        }
+    }
+    /// After it: the next BeginEntry at `position` follows without a gap.
+    void EndEntry(std::uint64_t position) {
+        known_end = position;
+    }
+    /// A write the front cannot place, in the entry that ends at `position`.
+    void PlaceUnplaced(std::uint64_t position) {
+        last_unplaced = (std::max)(last_unplaced, position);
+    }
+    /// A write of `bytes` bytes at the device address `device`, in the entry that ends at `position`.
+    void PlaceWrite(std::uint64_t device, std::uint64_t bytes, std::uint64_t position) {
+        if (bytes == 0) {
+            return;
+        }
+        for (std::uint64_t granule = device >> GranuleBits; granule <= (device + bytes - 1) >> GranuleBits; ++granule) {
+            Cell& cell = cells[Slot(granule)];
+            // A cell keeps the highest position it saw: every write it ever held ran once that one did (ReleaseNotes).
+            if (cell.key == granule || position >= cell.position) {
+                cell = {granule, (std::max)(position, cell.key == granule ? cell.position : 0)};
+            }
+        }
+    }
+    /// LOAD_INLINE_QMD_DATA: the entry that ends at `position` writes `qmd` to the QMD at `device` (256-byte aligned).
+    void PlaceInline(std::uint64_t device, const Descriptor& qmd, std::uint64_t position) {
+        PlaceWrite(device, sizeof(Descriptor), position);
+        InlineWrite& written = inline_writes[inline_count % inline_writes.size()];
+        ++inline_count;
+        written = {device, position, qmd};
+    }
+    /// An inline upload of the compute engine starts (exec_upload): the device range it writes, if the front can tell.
+    void BeginUpload(std::optional<std::pair<std::uint64_t, std::uint64_t>> device_range) {
+        upload_range = device_range;
+    }
+    /// The entry that ends at `position` may write the current inline upload (a data word, a partial flush).
+    void PlaceUpload(std::uint64_t position) {
+        if (upload_range) {
+            PlaceWrite(upload_range->first, upload_range->second - upload_range->first, position);
+        } else {
+            PlaceUnplaced(position);
+        }
+    }
+
+    // ---- Valuing a signal ----
+
+    /// Values the PCAS action `argument` on the QMD at `address` (`inline_qmd`: the QMD the same entry writes there)
+    /// before its entry is sent. The back has run everything below `env.Consumed()`. `generation`: the mappings'
+    /// generation now (stable). On Valued, Releases() holds what the back will release. Env:
+    ///   std::uint64_t Consumed() const
+    ///   bool Mapped(Address, std::uint64_t size) const          (MemoryManager::IsFullyMappedRange)
+    ///   std::optional<std::uint64_t> Device(Address) const      (MemoryManager::GpuToCpuAddress)
+    ///   bool Readable(std::uint64_t device) const               (page bits fed and the page never GPU-written)
+    ///   void Read(Address, Descriptor&) const                   (guest memory, as it is)
+    template <class Env>
+    [[nodiscard]] Result Value(const Env& env, Address address, std::uint32_t argument, const Descriptor* inline_qmd,
+                               std::uint64_t generation) {
+        releases.clear();
+        reads.clear();
+        if (!current) {
+            return Result::Behind;
+        }
+        if (generation != table_generation) {
+            current = false;
+            return Result::Mappings;
+        }
+        const std::uint64_t consumed = env.Consumed();
+        std::optional<Result> failure;
+        const auto read = [&](Address qmd_address, Descriptor& descriptor) {
+            if (!env.Mapped(qmd_address, sizeof(Descriptor))) {
+                return false; // as the back: "unmapped QMD"
+            }
+            if (inline_qmd != nullptr && qmd_address == address) {
+                descriptor = *inline_qmd;
+            } else if (const auto why = ReadDescriptor(env, qmd_address, consumed, descriptor)) {
+                failure = why;
+                return false; // stops the scheduling, which is taken back
+            }
+            // A release this signal ran before writes into the QMD: the back may read it changed.
+            if (ReleasedInto(env, qmd_address)) {
+                failure = Result::ReleasedInto;
+                return false;
+            }
+            reads.push_back(qmd_address);
+            return true;
+        };
+        const auto release = [&](Address destination, std::uint32_t payload, std::uint32_t flags) {
+            if (!env.Mapped(destination, sizeof(std::uint32_t))) {
+                return false; // as the back: "unmapped QMD release"
+            }
+            releases.push_back({destination, payload, flags});
+            return true;
+        };
+        table.BeginAttempt();
+        (void)table.Signal(address, argument, read, release, [](const Descriptor&) { return true; });
+        if (failure) {
+            table.RollbackAttempt();
+            releases.clear();
+            if (*failure != Result::Waited) {
+                current = false;
+            }
+            return *failure;
+        }
+        // An error the back hits too (the scheduling's own refusals) leaves the table as the back's: kept.
+        table.CommitAttempt();
+        return Result::Valued;
+    }
+    /// After a signal that was not valued: the table is not the back's.
+    void NotValued() {
+        current = false;
+    }
+
+private:
+    static constexpr unsigned GranuleBits = 8; ///< a QMD: 256 bytes at a 256-byte boundary
+    static constexpr std::size_t SlotBits = 12;
+
+    struct Cell {
+        std::uint64_t key{};      ///< device >> GranuleBits
+        std::uint64_t position{}; ///< the last write placed there (0: none)
+    };
+    struct InlineWrite {
+        std::uint64_t device{};
+        std::uint64_t position{};
+        Descriptor qmd{};
+    };
+
+    [[nodiscard]] static std::size_t Slot(std::uint64_t granule) {
+        return static_cast<std::size_t>((granule ^ (granule >> SlotBits)) & ((std::size_t{1} << SlotBits) - 1));
+    }
+    /// The last write sent that may have written the granule, as a position (0: none since the start).
+    [[nodiscard]] std::uint64_t Target(std::uint64_t granule, std::uint64_t consumed) const {
+        std::uint64_t target = last_unplaced;
+        const Cell& cell = cells[Slot(granule)];
+        if (cell.position != 0 && (cell.key == granule || cell.position > consumed)) {
+            // Another granule's queued write: one to ours may hide under it, at or before its position.
+            target = (std::max)(target, cell.position);
+        }
+        return target;
+    }
+    /// The QMD at `qmd_address` as the back will read it, or why the front cannot read it.
+    template <class Env>
+    [[nodiscard]] std::optional<Result> ReadDescriptor(const Env& env, Address qmd_address, std::uint64_t consumed,
+                                                       Descriptor& descriptor) const {
+        const auto device = env.Device(qmd_address);
+        if (!device) {
+            return Result::Unreadable;
+        }
+        const std::uint64_t target = Target(*device >> GranuleBits, consumed);
+        // The last inline QMD sent there, if the back has not written it yet and it is the last write there.
+        for (std::size_t i = 1; i <= (std::min)(inline_count, inline_writes.size()); ++i) {
+            const InlineWrite& written = inline_writes[(inline_count - i) % inline_writes.size()];
+            if (written.position <= consumed) {
+                break; // the back wrote it, and the older ones
+            }
+            if (written.device == *device) {
+                if (written.position == target) {
+                    descriptor = written.qmd;
+                    return std::nullopt;
+                }
+                break;
+            }
+        }
+        if (target > consumed) {
+            return Result::Waited;
+        }
+        // As for the acquires: a page the GPU wrote may be newer in the buffer cache than in memory.
+        if (!env.Readable(*device)) {
+            return Result::Unreadable;
+        }
+        env.Read(qmd_address, descriptor);
+        return std::nullopt;
+    }
+    /// Whether a release the attempt ran writes into the QMD at `qmd_address` (compared on device addresses: the same
+    /// memory may be mapped at several GPU addresses).
+    template <class Env>
+    [[nodiscard]] bool ReleasedInto(const Env& env, Address qmd_address) const {
+        if (releases.empty()) {
+            return false;
+        }
+        const auto qmd = env.Device(qmd_address);
+        if (!qmd) {
+            return false;
+        }
+        for (const Release& done : releases) {
+            const auto device = env.Device(done.gpu);
+            if (device && *device < *qmd + sizeof(Descriptor) && *qmd < *device + sizeof(std::uint32_t)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    Tegra::NativeQmdScheduler table;
+    bool current{};
+    std::uint64_t table_generation{};
+    std::uint64_t known_end{};
+    std::uint64_t last_unplaced{};
+    std::array<Cell, std::size_t{1} << SlotBits> cells{};
+    std::array<InlineWrite, 64> inline_writes{};
+    std::size_t inline_count{};
+    std::optional<std::pair<std::uint64_t, std::uint64_t>> upload_range;
+    std::vector<Release> releases;
+    std::vector<Address> reads;
+};
+
+} // namespace VideoCommon

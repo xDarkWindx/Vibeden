@@ -315,6 +315,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/engines/native_acquire_fences.h` | V1, V9: política `native_acquire_fences`; puro |
 | `src/video_core/engines/acquire_answer.h`, `src/tests/video_core/acquire_answer.cpp`, `tools/frame-stats-harness/acquire-answer-mutants.py` | C-3 relaxado: `acquire_answer`; puro |
 | `src/video_core/engines/front_release_notes.h`, `src/tests/video_core/front_release_notes.cpp` | SL-4: `front_release_notes`; notas de report 3D e cópia, contadores; puro |
+| `src/video_core/front_qmd.h`, `src/tests/video_core/front_qmd.cpp` | SL-4: escalonador de QMD da frente numa tabela própria (tentativa, espera, perda, retomada); puro |
 | `src/video_core/ring_publish.h`, `src/tests/video_core/ring_publish.cpp`, `tools/frame-stats-harness/ring-publish-mutants.py` | `front_publish`; puro |
 | `src/video_core/vulkan_common/oom_fallback.h`, `src/tests/video_core/oom_fallback.cpp`, `tools/frame-stats-harness/oom-fallback-mutants.py` | Lote A (`architecture-plan.md` 14): cooldown do alívio do staging (A3) e escolha do sampler emprestado (A4); puro |
 | `src/video_core/texture_cache/pending_framebuffer_removals.h`, `src/tests/video_core/pending_framebuffer_removals.cpp`, `tools/frame-stats-harness/pending-fb-mutants.py` | PD2-E5-T1 (`draw-path-plan.md` 32.13): remoção adiada de framebuffers por `UnmapMemory` (`FramebufferRemoval`, `PendingRemovalPlan`); puro |
