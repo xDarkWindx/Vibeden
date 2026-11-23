@@ -74,7 +74,8 @@ param(
     [switch]$Scenarios,
     [ValidateSet('Off', 'Generate', 'Use')]
     [string]$Pgo = 'Off',
-    [switch]$Clang
+    [switch]$Clang,
+    [switch]$KeepGoing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -485,7 +486,9 @@ function Invoke-Build($cfg, $tree) {
     # PGO profiles the main executable only (one .pgd, one image); nothing else is built in that folder.
     if ($Pgo -ne 'Off') { $targets = @('yuzu') }
     $start = Get-Date
-    & cmake --build $build --target @targets
+    # -KeepGoing: Ninja goes on after a failed file (-k 0), so one build lists every error of a first port.
+    if ($KeepGoing) { & cmake --build $build --target @targets -- -k 0 }
+    else { & cmake --build $build --target @targets }
     if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)." }
     Write-Host ("Build of {0} done in {1:n1} min" -f $tree, ((Get-Date) - $start).TotalMinutes) -ForegroundColor Green
 }
