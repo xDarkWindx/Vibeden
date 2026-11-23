@@ -38,6 +38,7 @@
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/forced_wait_slice.h"
+#include "video_core/repeat_ceiling.h"
 #include "video_core/texture_cache/video_memory_census.h"
 #include "video_core/unified_memory_eligibility.h"
 #include "video_core/gpu_wait_origins.h"
@@ -375,6 +376,10 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
+    /// XP-4 (draw-path-plan.md 32.145; work group, medium level): the repeated-draw ceiling (draw thread) and the
+    /// repeated command list ceiling (the front).
+    RepeatCeiling::DrawTotals repeat_draws;
+    RepeatCeiling::ListTotals repeat_lists;
     /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
     /// seed) or as changed constant buffer bindings, and those bindings.
     std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};

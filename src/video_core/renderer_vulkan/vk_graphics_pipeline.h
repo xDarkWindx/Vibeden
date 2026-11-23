@@ -154,6 +154,9 @@ public:
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
                                                                      VideoCommon::RenderView::HandleCapture& capture) const;
+    /// XP-4 (docs/draw-path-plan.md 32.145), statistics only: a hash of the storage buffer bindings this pipeline reads,
+    /// as the buffer cache resolves them (the 64-bit address and 32-bit size at each descriptor's constant buffer slot).
+    [[nodiscard]] u64 StorageBindingsHash(const Tegra::Engines::Maxwell3D& engine, Tegra::MemoryManager& memory) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
