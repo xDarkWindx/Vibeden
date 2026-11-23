@@ -1,12 +1,14 @@
 # Rodada de velocidade (branch `refactor-lowering`)
 
 Doc do item desta linha: o que entra, na ordem, com o desenho, o relato e a medida de cada um. A ordem geral do
-desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch faz dela. Estado da linha:
-`handoff-branch.md`.
+desempenho está em `plan.md` 1; aqui mora o que esta linha fez. A branch foi integrada ao `dev` em 2026-11-14.
+**No registro `history/speed-round-record.md` desde 2026-11-23:** V1 inteiro (retirado), a integração (I), a primeira
+rodada do Windows (W.1), as leituras substituídas pelo parecer R.1 (V2.1.2, V3.3, V7.5, V8.5, V10.8, V10.9) e as
+medidas já resumidas em `findings.md` (V4.1, V4.2, V10.1, V10.6).
 
 | # | Item | Estado | Onde |
 | --- | --- | --- | --- |
-| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=force|idle`) | `retirado` como ganho: `idle` quebra a imagem do Ocarina (o brilho varia); o padrão voltou a `force` (V1.5) | V1.1 a V1.5 |
+| V1 | **acquire nativo sem a espera forçada de fence** (política `native_acquire_fences=force|idle`) | `retirado` como ganho: `idle` quebra a imagem do Ocarina (o brilho varia); o padrão voltou a `force` (V1.5) | registro, V1 |
 | V2 | caminho de apagar imagem | V2.1 `aprovado`; validação de produto em W; V2.2 `aberto` | R.1; V2.1 |
 | V3 | submit vazio, TickWork, staging e cache Vulkan | `aprovado`; gates de produto em W; EXP56 fora | R.1; V3.1 |
 | V4 | medida de shaders e engasgo | `aprovado`; não é ganho de desempenho por si só | R.1; V4.4 |
@@ -17,222 +19,6 @@ desempenho continua em `perf-ledger.md` (mapa M.2); aqui mora o que esta branch 
 | V10 | medidas do draw e gates das sondas | V10.3 (6 itens) e V10.7 `aprovado`; item 7 e draw persistente ainda sem código/desenho aprovado | R.1; V10.10 |
 | V7 | duas revisões e compactação do cache | passo 1 `aprovado`; gates de produto em W.2; passo 2 `aberto` | R.1; V7.4 |
 | — | grandes, com ganho medido lá, para depois do primeiro pacote: leitura de DMA de macro sem dreno (`526b9f24`, 46,5 → 52,3 FPS), read-back assíncrono (`f00e2692`), dispatches dimensionados pela GPU (`3606d26f`), alvo substituído que morre cedo e pool de imagens (`8921f9ba`, `4f68b8a0`), leituras do jogo sem os mutexes dos caches (`a34e72fe`) | `aberto` | V2 |
-
-## V1. Acquire nativo sem a espera forçada de fence
-
-### V1.1 Problema (medido nas partidas guardadas e verificado no código, `6309ff50`)
-
-`Puller::ProcessSemaphoreTriggerMethod` (`engines/puller.cpp`), num acquire de canal nativo que não está satisfeito depois
-do `DrainBack`, chama `rasterizer->ReleaseFences(true)`: `FenceManager::WaitPendingFences(true)` cria um fence e **bloqueia
-a frente até a GPU do host terminar tudo o que foi submetido**; só depois relê a palavra e, se continuar não satisfeita,
-suspende o canal. Com a trás já drenada, as duas threads ficam paradas esperando a GPU.
-
-**Medida (contadores `Native acquires` do relatório da thread de trás, todas as partidas de `docs/logs/` que os têm; soma das
-taxas por relatório):**
-
-| Jogo | Partidas | Relatórios | Satisfeitos pela espera | Suspensos mesmo assim | Tempo na espera, ms por segundo (mín. / mediana / máx.) |
-| --- | --- | --- | --- | --- | --- |
-| Ocarina | 28 | 768 | **7** | **126.449** | 38 / 107 / 292 |
-| Bananza | 4 | 85 | 0 | 4.323 | 42 / 59 / 165 |
-| Fire Emblem, Pokopia, Mario Tennis | 13 | — | — | 0 (não suspendem) | 0 |
-
-Na partida mais recente do Ocarina no trecho jogado (`212152`, janela de 169 a 221 s): 171 suspensões por segundo,
-`releasing fences 220409 us/s`, ou seja **7,8 ms dos 35,2 ms de cada quadro (22%)** com a frente bloqueada na GPU; o
-contador irmão `Wait(tick) on other threads` dá 255 ms/s. Depois da suspensão o canal volta quase na hora (`sleeping on
-suspended channels` 3,4 ms/s): quem satisfaz a palavra chega logo, e não é a GPU.
-
-**Por que a espera não adianta (verificado no código, e é o que a referência diz).** O laço da frente
-(`gpu_thread.cpp`) retoma o canal suspenso em `Scheduler::ResumePending`, depois de processar o próximo comando da fila do
-jogo. As liberações que satisfazem esses acquires vêm de **listas de comando de outro canal, ainda não processadas**
-(`Acquires the drain satisfied, by the last release there: compute QMD 373/s, compute QMD add 605/s`), ou da CPU do jogo.
-Nenhuma espera pela GPU as adianta. O Lichii (`87d84d5`, `engines/puller.cpp`) descreve o mesmo padrão: "Switch 2 waits on
-semaphores the CPU (or another channel) releases, e.g. once it has written the commands this channel runs next: suspend
-the channel until the value is met".
-
-**Retirado (planejador, no mesmo dia, antes de qualquer código):** a primeira versão deste parágrafo dizia que a referência
-não tem espera bloqueante pela GPU nesse caminho. **Está errado.** O `ReleaseFences(dma_pusher)` dela é
-`GpuSplit::Run(…rasterizer->ReleaseFences()…, DrainSite::FenceRelease)`, e o padrão do parâmetro é `force = true` (lá e
-aqui, `rasterizer_interface.h`): ela também força os fences, pela trás e com dreno, antes de suspender. O que ela tem a
-mais fica antes: `CheckWithoutDrain` deixa passar sem dreno a maior parte dos acquires (V3), e o `0d8c7444` pula o dreno de
-`FenceRelease` quando a trás não tinha nada a soltar. O motivo que o comentário dela dá para soltar fences na espera é o
-caso de operações de fence atrasadas (modos exatos): "a release queued after the acquire released the fences waits in the
-caches for the next fence. With every channel waiting none comes". Ou seja, a espera forçada serve para quando **nenhum
-canal anda**; V1 a mantém exatamente nesse caso. **V1 passa a ser criação nossa, apoiada na nossa medida, não paridade
-com a referência** (`AGENTS.md` 4: referência não é teto; aqui ela paga o mesmo custo).
-
-**Grau:** as contagens são medidas (uma soma por partida, instrumento nosso, D5 de `ocarina-walk-design.md` 37); o motivo
-é verificado no código das duas árvores; **o ganho no quadro é hipótese** (teto: os 7,8 ms; a GPU ainda tem de fazer o
-trabalho, e parte da espera pode reaparecer no fim do quadro). `ocarina-walk-design.md` 37 tinha lido que só as esperas
-"quietas" (28%) eram o caso seguro; a leitura de hoje é mais larga porque o que decide não é o que a espera entrega, é que
-ela nunca satisfaz o acquire que a pediu, e o que ela entrega chega de qualquer modo pela ordem dos fences.
-
-### V1.2 Desenho fechado (classe contrato: muda o momento em que a frente espera a GPU; criação nossa, com o padrão de liberação por outro canal confirmado no Lichii `87d84d5`)
-
-Política L4 `native_acquire_fences=idle|force`, lida uma vez por sessão; padrão **`idle`** nesta branch.
-
-- **No acquire não satisfeito (`ProcessSemaphoreTriggerMethod`), modo `idle`:** no lugar de `ReleaseFences(true)`, um
-  **`ReleaseFences(false)`** (o argumento é obrigatório: o padrão do parâmetro é `true`; sem forçar ele só sinaliza o
-  fence coalescido pela regra dele, e a thread de fences do Vulkan solta os que a GPU termina), relê
-  a palavra uma vez como hoje e, se não satisfeita, suspende. A frente continua usando o rasterizador só depois do
-  `DrainBack` completo, como hoje (`AGENTS.md` 4).
-- **Enquanto o canal está suspenso:** `Scheduler::ResumePending` ganha a informação "a fila do jogo está vazia". O laço da
-  frente (`gpu_thread.cpp`) continua chamando-o a cada volta como hoje; **só quando o `TryPop` falha** (não há outro
-  comando do jogo para processar) ele o chama na forma ociosa, antes do `sleep` de 1 ms. Na forma ociosa,
-  `Puller::CanResumeNativeAcquire`, depois do `DrainBack` e de a palavra continuar não satisfeita, faz **uma vez por
-  suspensão** a espera forçada de hoje (`ReleaseFences(true)`) e relê a palavra; nas voltas ociosas seguintes da mesma
-  suspensão, `ReleaseFences(false)`. Se o canal deixou de estar pendente, o laço não dorme.
-- **O que isso garante:** todo estado alcançável antes continua alcançável. A espera forçada não some: muda de "a cada
-  acquire não satisfeito" para "quando o canal está suspenso e a frente não tem mais nada do jogo para processar". No
-  padrão medido (outro canal libera) a fila não está vazia e a espera não acontece; num jogo em que a liberação dependa
-  da GPU terminar, a fila fica vazia e a espera acontece como hoje, na volta seguinte.
-- **O que não muda:** a ordem da fila de fences e o que cada fence entrega (downloads, lotes de query, operações), só o
-  momento; o acquire satisfeito de imediato; o caminho do Switch 1 (`acquire_source`); `force` reproduz o código de hoje
-  nos dois sítios. Sem `getenv`. Vale também sem a divisão frente/trás (`DrainBack` é vazio lá).
-- **Leitores do que a espera entregava:** leitura de memória por macro continua exata (dreno e `FlushRegion` próprios);
-  leitura da CPU do jogo já é a concessão `learned` (não força nada); as queries têm o flush delas.
-- **Decisão pura, com teste:** `engines/native_acquire_fences.h` (sem dependências): o modo, a ação no acquire (forçar ou
-  soltar sem forçar) e a ação na volta ociosa em função de "já forçou nesta suspensão". Casos que caem sem o código
-  (mutação dita), num harness existente; a política no `policy-harness` como as outras.
-- **Estatística (só com as estatísticas ligadas), acrescentada à linha `Split drains by caller`, sem mudar o texto que
-  existe:** esperas forçadas na volta ociosa por segundo e o tempo delas; os contadores de hoje (`ready after releasing
-  fences`, `releasing fences`) continuam e passam a medir só o que sobrou.
-- **Não compila na nuvem:** `gpu_thread.cpp` e o que o `msvc-check` disser; `puller.cpp` e `control/scheduler.cpp`
-  conforme o harness que existir. `msvc-check` sobre a entrega, 0 achados.
-- **Windows, o que a rodada mostra:** `native_acquire_fences = idle` na linha `[Policy] effective`; no Ocarina e no
-  Bananza, `releasing fences` perto de zero, o contador novo, FPS e cauda contra o `dev` no mesmo dia e contra
-  `EDEN_POLICY=native_acquire_fences=force`; nenhum travamento na carga, na troca de área nem no fechar pelo menu.
-- **Modo de fence com operações atrasadas (GPU `High`):** uma liberação que espera o próximo fence pode demorar até a
-  regra do fence coalescido (4 ms ou 256 sinais) quando a fila do jogo nunca esvazia; com a fila vazia, a espera forçada
-  da volta ociosa a solta como hoje. O usuário roda em `Low`, em que a operação roda ao ser gravada.
-- **O que derrubaria:** canal que fica suspenso por tempo visível (travada, tela parada) com `idle` e não com `force`;
-  o contador da volta ociosa alto num jogo (aí a liberação depende da GPU e o ganho ali é zero, sem perda); nenhuma
-  mudança no tempo de quadro (aí a espera só mudou de lugar e o limite é a GPU).
-
-**V3, depois de V1 medido:** a referência ainda evita o próprio dreno quando a palavra não pode ter sido escrita pela GPU
-e não há escrita de semáforo na fila da trás para ela (`CheckWithoutDrain`). São os nossos 2.668 drenos por segundo de
-`semaphore acquire` (299 ms/s de frente esperando, que em boa parte é tempo de trabalho da trás). Pede saber o que está
-na fila (contrato maior); fica para depois da medida de V1.
-
-### V1.3 Relato: acquire nativo sem a espera forçada, política `native_acquire_fences` (codador, 2026-11-14; `16c577a3..05b43bd8`)
-
-```text
-Item: V1. Commits: `16c577a3..05b43bd8` (4 commits de código) e o commit deste relato, branch `speed`. Relato: `speed-round.md` V1.3.
-Harnesses: policy-harness: 61 casos / 799 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, scenarios.py verde; command-list-harness: não compila desde `84c9e69c` (preexistente, abaixo); os 2 casos novos rodaram num build de rascunho com os corpos da frente trocados por stubs: 2 casos / 24 asserções, ASan+UBSan, e o caso antigo do acquire (11 asserções) verde.
-Mutações: policy-harness 13 de 13 derrubadas por asserção (8 no cabeçalho puro, 5 no registro), controle 0 de 62 e 0 de 63; wiring de `CanResumeNativeAcquire` 5 de 5 derrubadas no build de rascunho (as mesmas 5 entraram no `mutants.py` do command-list-harness).
-msvc-check: msvc-check: 12 file(s): 12 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s) (base `16c577a3`).
-Não compilou na nuvem: `gpu_thread.cpp`, `control/scheduler.cpp`, `back_thread_stats.cpp`, `puller.cpp` inteiro (só as funções extraídas).
-Só o Windows confirma: build MSVC; Ocarina e Bananza sem travar (carga, troca de área, fechar pelo menu); `native_acquire_fences = idle` no `[Policy] effective`; `releasing fences` perto de zero; o contador novo; FPS e cauda contra o `dev` e contra `force`.
-Custo esperado: caminho por acquire nativo e por volta ociosa da frente com canal suspenso; nenhum caminho por draw; medida no Ocarina e no Bananza (V1.2).
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-**O que mudou (verificado no diff):**
-
-- `engines/native_acquire_fences.h` (novo, só `<cstdint>`): `Mode` (`Idle`, `Force`), `Action` (`None`, `Release`,
-  `Force`), `AtAcquire(mode)` e `Suspension` (`Begin`, `OnCheck(mode, idle)`, `Forced`). `OnCheck`: `force` ou volta
-  ocupada dá `None`; volta ociosa dá `Force` uma vez por suspensão e `Release` depois.
-- `core/policy_registry.h`: 14ª entrada, `native_acquire_fences`, `idle` (padrão, `experimental`, "new default; A/B
-  against force owed before main") e `force` (`compat`); `Snapshot::native_acquire_fences_idle`; sem apelido, sem
-  `getenv`. Linha efetiva termina em `, native_acquire_fences=idle (origin: default; experimental: new default; A/B
-  against force owed before main; boundary: process)`. `env-switches.md` atualizado.
-- `puller.cpp`: `AcquireFencesMode()` lê a política uma vez (estático local); `ForceFencesForAcquire` é a espera forçada
-  de antes, com a classificação D5 (`FenceWorkForStats`, `NoteAcquireFenceWait`) e o tempo num contador dado.
-  `ProcessSemaphoreTriggerMethod`: com `force`, chama o helper com `acquire_fence_ticks` (o mesmo código de antes, na
-  mesma ordem); com `idle`, `ReleaseFences(false)` e a releitura sob `acquire_fence_ticks`; ao suspender,
-  `acquire_fences.Begin()`. `CanResumeNativeAcquire(dma_pusher, idle)` deixa de ser `const`: depois do `DrainBack` e
-  com a palavra não satisfeita, faz o que `OnCheck` diz (`Release`: `ReleaseFences(false)` e releitura; `Force`: conta
-  `acquire_idle_forced` e chama o helper com `acquire_idle_force_ticks`, e relê). `ResumeNativeAcquire` (de `Step`)
-  passa `false`.
-- `dma_pusher.h`: `CanResumeNativeAcquire(bool idle)`. `control/scheduler.*`: `ResumePending(gpu, idle)`; `Push` passa
-  `false`. `gpu_thread.cpp`: a volta chama `ResumePending(gpu, false)` como antes; se o `TryPop` falha e ainda há canal
-  pendente, chama `ResumePending(gpu, true)`; publica; se nenhum canal ficou pendente, não dorme.
-- `back_thread_stats.h/.cpp`: contadores `acquire_idle_forced` e `acquire_idle_force_ticks`; a linha
-  `Split drains by caller` mantém o texto e ganha no fim, exatamente:
-  `. Suspended native acquires on an idle turn (V1.2): forced fence waits {:.0f}/s, {:.0f} us/s`.
-
-**Contadores de antes (o que cada um mede agora):** `ready`, `ready after releasing fences` e `suspended` continuam
-contados no acquire; com `idle`, "after releasing fences" é a palavra satisfeita depois do `ReleaseFences(false)`.
-`releasing fences` (`acquire_fence_ticks`) mede só o que ainda roda no acquire: a espera forçada com `force`, a
-liberação sem forçar e a releitura com `idle`. A classificação D5 (linha de `FenceWaitStats`) acompanha a espera
-forçada: no acquire com `force`, na volta ociosa com `idle`; os bytes, lotes e o motivo têm o mesmo sentido.
-
-**Threads e locks (verificado no código, `16c577a3`):** `Scheduler::Push`, `ResumePending`, `DmaPusher::DispatchCalls`
-e `Step` e todo o `Puller` rodam só na thread da GPU, no laço da frente (`gpu_thread.cpp`); os envios do jogo chegam pela
-fila (`gpu.cpp`, `PushGPUEntries` → `SubmitList`). O estado "já forçou" mora no `Puller` ao lado de `native_acquire` e é
-dessa thread. `ResumePending` não segura lock: `scheduling_guard` só é tomado em `BindChannel` (adiado para a trás com o
-split) e em `Push`/`DeclareChannel`, por instantes; a espera forçada bloqueia só a frente, como a do acquire bloqueava.
-O rasterizador é usado ali só depois do `DrainBack` completo de `CanResumeNativeAcquire`: `ResumeReadyNativeChannels`
-confere cada canal (dreno primeiro) antes de despachá-lo, e o despacho de um canal vem antes do dreno da conferência do
-seguinte. Sem o split, `DrainBack` é vazio e o mesmo código roda.
-
-**Lacunas locais decididas:** (1) `CanResumeNativeAcquire` deixou de ser `const` (o estado da suspensão muda na
-conferência; os dois chamadores já eram não `const`); (2) o modo é lido por um estático local de `puller.cpp`, como a
-política tem fronteira de processo; (3) a releitura da palavra também depois do `Release` da volta ociosa (o desenho diz
-"`ReleaseFences(false)`"; reler é o que permite retomar o canal na mesma volta); (4) a espera forçada virou um helper
-comum aos dois sítios, para a D5 não ter duas cópias; (5) a primeira chamada de `ResumePending` pode ter retomado
-todos os canais: aí o laço também não chama a forma ociosa nem dorme.
-
-**O que continua rodando com as estatísticas desligadas (custo, AGENTS 5.10):** por acquire nativo não satisfeito, um
-`ReleaseFences(false)` (sinaliza o fence coalescido pela regra dele; no Vulkan não espera) e uma releitura da palavra, no
-lugar da espera forçada; por volta ociosa da frente com canal suspenso, mais uma chamada de `ResumePending` (um
-`DrainBack` com a trás já parada, uma leitura da palavra e o `OnCheck`) antes do sono de 1 ms, nos dois modos (com
-`force` sem fence); a primeira volta ociosa de cada suspensão faz a espera forçada que antes o acquire fazia. Cada
-consulta da política é um estático já inicializado.
-
-**Não rodou e por quê:** `command-list-harness` (`run.sh` e `mutants.py`) como está: o binário de integração não compila
-desde C-2 (`84c9e69c`), porque o `FrontState` falso do `Maxwell3D` não tem o `loop` que os corpos extraídos da frente
-usam (preexistente, independente desta entrega; os erros de compilação são só esses). Os casos novos e as 5 mutações
-rodaram num build de rascunho com o `integration.cpp` real e os quatro corpos da frente trocados por stubs que lançam
-(os 3 casos da frente falham ali, como esperado). O sítio do acquire (`ProcessSemaphoreTriggerMethod`) não é coberto por
-nenhum harness (é stub no command-list-harness); a decisão dele é o `AtAcquire` puro, e `Begin()` ao suspender também
-só tem o build do Windows. `mutants.py` completo do policy-harness: só as 13 mutações novas e o controle rodaram (as
-outras não tocam código mudado). Split ativo no harness: os casos rodam sem o split (`DrainBack` vazio). OpenGL: sem
-mudança de comportamento (o `ReleaseFences(false)` dele ainda espera, `FenceManager::WaitPendingFences` com
-`can_async_check` falso). Windows, jogo, A/B.
-
-**Achado lateral:** o command-list-harness está quebrado desde `84c9e69c` (acima); a correção é dar ao `FrontState`
-falso um `FrontInstanceLoop::Tracker` (`front_instance_loop.h` inclui o `maxwell_3d.h`, que no harness é o falso), fora
-do escopo desta entrega. Anotado no `README.md` do harness.
-
-### V1.4 Leitura do planejador sobre a entrega de V1 (2026-11-14; `dd05584e..0a0019a8`)
-
-- **Conferido (verificado, lido no diff de `b1f364ea`):** em `force` o acquire usa o mesmo código de antes, agora no helper
-  `ForceFencesForAcquire`; em `idle` o acquire chama `ReleaseFences(false)` com o argumento explícito; a suspensão começa
-  (`acquire_fences.Begin()`) onde `native_acquire` é posto; a forma ociosa só é chamada pelo laço da frente quando o
-  `TryPop` falha, e o laço não dorme se nenhum canal ficou pendente; `Scheduler::Push` e `Puller` passam a forma não
-  ociosa. Rodado pelo planejador: `msvc-check` sobre `16c577a3` (12 de 12 conferidos, 0 achados), `policy-harness/run.sh`
-  verde, `code_index --check` 0 problemas, `test_perf_report.py` OK. Casos e mutações: do relato V1.3.
-- **Aceito:** a releitura da palavra também depois do `ReleaseFences(false)` da volta ociosa; o dreno e a leitura a mais
-  por volta ociosa também em `force` (o estado ocioso com canal suspenso soma ~3 ms por segundo nas partidas guardadas);
-  o OpenGL sem mudança (lá o `ReleaseFences(false)` ainda espera).
-- **Achado do relato, fora desta entrega e que vale para o `dev`:** o `command-list-harness` não compila desde `84c9e69c`
-  (C-2): o `FrontState` falso do `Maxwell3D` não tem o `loop`. Os casos novos da fiação rodaram num build de rascunho. Um
-  harness que não compila não protege nada: consertá-lo é item próprio (avisar quem cuida do `dev`).
-- **Sem revisão do papel revisor.** **A/B devido:** Ocarina e Bananza, esta branch contra o `dev` no mesmo dia e contra
-  `EDEN_POLICY=native_acquire_fences=force`.
-
-### V1.5 O V1 quebra a imagem: o padrão volta a `force` (planejador, 2026-11-14; rodada `docs/logs/2026-11-14-speed-cf460d1/`, uma partida por braço)
-
-- **Sintoma (usuário, com duas capturas):** no build da `speed` `cf460d17`, o brilho da tela do Ocarina varia sozinho,
-  a cada segundo ou menos (tela lavada num quadro, normal no seguinte). No `dev` `3e19b3fb` não acontece; na `speed`
-  com `EDEN_POLICY=native_acquire_fences=force` também não. **Medido pelo usuário, três partidas: é o V1.**
-- **O que o log mostra (medido, uma partida por braço, parado na sacada):** a linha `Acquire fence waits (D5)` diz o
-  que a espera forçada do acquire entrega. No `dev`: 25 a 130 esperas com algo pendente por segundo, **0,4 a 20,9 MB
-  de download de buffer por segundo** e 12 a 78 lotes de queries. Na `speed` com `idle`: 0 a 21 esperas, **0 a
-  0,1 MB/s**, 0 a 21 lotes. Na `speed` com `force`: 82 a 126 esperas, 6,8 a 21,2 MB/s. Com `idle` esses dados chegam
-  ao jogo depois, em momento irregular.
-- **Mecanismo (hipótese quanto ao dado exato):** o jogo lê, sem sincronizar, um buffer que a GPU escreve (a exposição
-  é o candidato: luminância média calculada na GPU e lida na CPU) e conta com a entrega que o acquire fazia.
-- **Erro do desenho, meu (V1.1 e V1.2):** a evidência era "a espera forçada atendeu o acquire 7 vezes em 130.772
-  suspensões". Isso mede se o acquire foi satisfeito, não o que a espera entrega de passagem. A linha D5 já dizia a
-  entrega e não foi lida. **Retirado:** "a espera forçada não serve para nada no acquire" (V1.1).
-- **Decisão:** o padrão da política volta a `force` (commit próprio, com os testes). `idle` continua selecionável só
-  para investigação, com a nota de que quebra a imagem, e sai quando ninguém mais precisar dele. **V1 `retirado` como
-  ganho.** Uma variante que pule só as esperas sem nada pendente não vale: são a minoria (43 a 45 por segundo contra
-  ~110) e não entregam nada, então também quase não custam. **V6 fica `parado`:** é a continuação do V1 e tem o mesmo
-  risco enquanto não houver outra forma de entregar esses dados.
-- **O que derrubaria:** o brilho variar com `force`, ou não variar com `idle` numa partida repetida.
 
 ## V2. O levantamento dos portes (subagente de leitura, 2026-11-14; relato inteiro em `history/speed-survey-2026-11-14.md`)
 
@@ -377,24 +163,6 @@ em release: verificado aqui pelo caminho de leitura, não só aceito da referên
 em `1f7e5ce5` (antes, só a medida) e uma em `3a2cc6d9`, no mesmo dia: o item (13) por imagem nas três partes (o esperado
 é a primeira e a segunda caírem perto de zero); imagens apagadas por segundo parecidas nas duas; nenhuma textura velha ou
 errada depois de o coletor agir; quedas por minuto e `1% low` contra o `dev`.
-
-### V2.1.2 Leitura do planejador sobre a entrega de V2.1 (2026-11-14; `1f7e5ce5..3c2dd254`)
-
-- **Conferido (verificado, lido no diff de `descriptor_table.h` e `texture_cache.h`):** `Invalidate` só marca e o `Read`
-  seguinte zera o bitmap; os dois leitores do bitmap fora do `Read` (a estatística `read_before` e `CaptureBank`) passam
-  por `IsRead`, que responde falso com a marca posta; o carimbo `CORRUPT_ID` ficou sob `#ifndef NDEBUG` nos dois sítios;
-  o índice reverso é gravado só quando a entrada entra em `image_views` e a view não é a nula; `RemoveImageViewReferences`
-  usa o índice. Rodado pelo planejador: `msvc-check` sobre `4aa2d554` (8 de 8 conferidos, 0 achados), `cq-harness/run.sh`
-  ("all runs passed", com os casos `dt` e `vdi`), `code_index --check`; `texture_cache.h` continua em CRLF.
-- **Decisão do codador que o desenho mandava parar e reportar, aceita depois de lida:** a forma literal de `dbd9572a`
-  mudaria o que os dois leitores acima veem entre o `Invalidate` e o `Read` seguinte; o codador acrescentou `IsRead` e o
-  teste diferencial prova o mesmo resultado em todo passo. É o que o Lichii faz (`MemoizeTextures` confere a marca).
-  Fica registrado que a regra era parar: aqui a correção mantém o resultado e veio com a prova, então fica.
-- **Limite dos testes, dito pelo relato:** os diferenciais passariam no código antigo (o oráculo é ele); o que mostra que
-  pegam uma forma errada são as mutações (4 de 4 e 5 de 5). A fiação no cache só compila no MSVC.
-- **Sem revisão do papel revisor.** **Windows:** duas partidas do Ocarina andando com as estatísticas, em `1f7e5ce5`
-  (antes) e na ponta (depois): o item (13) da linha `View resolution (P8)` nas três partes, apagadas por segundo
-  parecidas, quedas por minuto e `1% low` contra o `dev`.
 
 ## V3. Pequenos e locais
 
@@ -560,123 +328,7 @@ nossos consumidores, acima); item 3, os números de 32 MiB e dois por nível (me
 drivers proprietários da NVIDIA e da AMD guardam em disco os pipelines construídos e que construir sem o
 `VkPipelineCache` não é mais lento (medido lá numa partida de dez minutos de um título; não medido aqui).
 
-### V3.3 Leitura do planejador sobre a entrega do lote (2026-11-14; diff `a504b100..edd5bf71` lido inteiro nos arquivos que a nuvem não compila)
-
-**Conferido por mim (verificado, com o lugar):**
-- **Item 1.** Todo comando chega ao chunk por `Scheduler::RecordWithUploadBuffer` (`vk_scheduler.h`; o único outro
-  `chunk->` de gravação é o `MarkSubmit` do próprio submit), então o contador vê tudo, inclusive início e fim de render
-  pass. Nenhum fence depende do submit pulado: `InnerFence::Queue` (`vk_fence_manager.cpp`) pega o tick e faz o
-  `scheduler.Flush()` **dele**, sem passar por `FlushCommands`; o fence stubbed não espera tick; `Scheduler::Wait` faz o
-  flush sozinho quando o tick pedido é o corrente. Chamadores de `FlushCommands`: `SignalFence` (`fence_manager.h`),
-  `OnGpuThreadIdle`, `FlushCommandsBatched` e `GPU::FlushCommands`; nenhum lê tick. O que muda de fato: um recurso
-  marcado com o tick corrente sem comando gravado só fica livre no próximo submit real (antes, no vazio). A
-  apresentação submete por `Flush` direto a cada quadro, então esse atraso é de no máximo um quadro. O contador é
-  estado da thread que grava, como o `state` do scheduler; não achei outra thread que chame `Record`.
-- **Item 2.** A bandeira é posta e limpa só sob `sync_request_mutex` (`gpu.cpp`, `RequestSyncOperation` e o fim do
-  laço de `TickWork`), então "bandeira falsa" implica "fila vazia quando foi limpa". Os seis lugares que enfileiram
-  (`gpu.cpp`; o de `RequestFlush` espera em `gpu_thread.cpp`) chamam `TickGPU` depois de enfileirar e antes de esperar; o tick que eles pedem passa
-  pela fila da thread da GPU, que ordena a gravação da bandeira antes da leitura. `composite_owner.RecordOwner()`
-  continua antes do retorno. Não achei pedido que fique sem atendimento.
-- **Item 3.** O ramo novo só age em `upload_cache` e em níveis até 32 MiB; os outros caches e os níveis maiores seguem
-  a varredura antiga. Buffer em uso e adiado (tick máximo) nunca é apagado, como antes. **Diferença que o relato não
-  diz:** a varredura antiga apagava no máximo 16 entradas por passada; a nova apaga de uma vez todos os ociosos além
-  de dois. Depois de uma carga com muitos uploads grandes isso é uma rajada de liberações num quadro só. É **hipótese**
-  de engasgo pontual, não medida; aparece, se existir, como quadro longo logo depois de uma carga, e se resolve
-  limitando as liberações por passada. Fica para o revisor como ponto a olhar e para a cauda da rodada.
-- **Item 4.** `use_vulkan_pipeline_cache` falso é o caminho que já existia com a opção desligada (`vk_pipeline_cache.cpp`:
-  criação, leitura, as três gravações e o `Read` de tamanho, todos atrás da mesma variável); os pipelines são criados
-  com o handle nulo, como já eram nesse caso. O inicializador usa o parâmetro `device_`, não o membro.
-- **Mudança minha, mecânica (`vk_pipeline_cache.cpp`, commit próprio):** os dois `static_assert` comparavam uma
-  constante `u32` com o enumerador `VK_DRIVER_ID_*`, que para o MSVC é `int`; o build transforma C4388 e C4389 em erro
-  (`src/CMakeLists.txt`). Não sei se o MSVC acusa nesse caso com constantes (**hipótese**); o cast custa nada e tira a
-  dúvida do primeiro build.
-- **Rodado por mim:** `msvc-check` sobre `a504b100` com a minha mudança (12 arquivos, 12 conferidos, 0 achados);
-  `code_index --check` (0 problemas); `upload-staging-harness/run.sh` (6 casos, 31 asserções, três builds). As
-  mutações e o `policy-harness` não foram repetidos (contagens no relato e no `validation-log.md`).
-
-**Decisões locais do codador, aceitas:** o clear adiado conta como trabalho gravado (é nosso, a referência não tem; sem
-isso um flush com clear pendente seria pulado); três modos na política (`auto|driver|app`), porque o registro não tem
-padrão calculado; `pipeline_cache_owner.h` sem incluir o registro.
-
-#### V3.3.1 Mudança de padrão do item 4, declarada (`AGENTS.md` 4.1)
-
-- **Evidência:** só a da referência (`70b39fe1`: memória privada −373 MiB, quadros acima de 100 ms de 30 para 21, pior
-  quadro de 141 para 94 ms, numa RTX 4080, uma partida de dez minutos). **Aqui é hipótese** até a rodada.
-- **O que muda e para quem:** em NVIDIA e AMD proprietários o emulador deixa de criar, ler e gravar o
-  `vulkan_pipelines.bin`; o driver guarda os pipelines construídos no cache dele. Nenhum dado do jogo muda; o cache de
-  shaders em disco do emulador (programas e chaves) continua igual. Nos outros drivers nada muda.
-- **Critério automático:** `VkDriverId` 4 ou 1, propriedade do driver, escrito em `pipeline_cache_owner.h` e testado.
-- **Como voltar:** `EDEN_POLICY=vk_pipeline_cache=app` (o código de antes, com a opção da interface decidindo).
-- **Log:** a linha `[Policy] vk_pipeline_cache: effective …` na criação do cache de pipelines, com o motivo.
-- **O que derruba:** carga mais lenta ou mais quadros acima de 100 ms com o padrão do que com `app`, na segunda partida
-  de cada; ou o cache do driver se mostrar pequeno para o número de pipelines (carga que não melhora da primeira para a
-  segunda partida). **A/B devido antes do `main`.**
-
 ## V4. Engasgo: o que para a thread de trás (medida antes de mexer)
-
-### V4.1 Problema medido no log guardado (planejador, 2026-11-14; partida `212152` do Ocarina, `docs/logs/2026-11-13-dev-1b3b73b/`, uma partida; contas feitas com o CSV de quadros e as linhas `View resolution (P8)` e `Graphics pipelines translated on workers`)
-
-- **Os quadros acima de 40 ms são o nível médio, não engasgo.** A média do trecho é 35,2 ms; em janelas de 4 s sem
-  nenhuma criação nem deleção de imagem há ~50 quadros acima de 40 ms e no máximo um acima de 50 (277 a 285 s, com a
-  origem certa do CSV, V4.5). Esse número cai com a média (V1 a V3), não com medida de engasgo.
-- **Retirado (planejador, 2026-11-14, mesma data; motivo em V4.5):** os dois parágrafos que estavam aqui diziam que,
-  nos quadros longos, o jogo continuava entregando imagens enquanto a trás não concluía `Composite`, e que havia
-  paradas em janelas sem nenhuma imagem criada. As contas usaram a origem errada do CSV de quadros (a linha
-  `[FrameStats] ligado`, 4,4 s do log, no lugar do primeiro present, 12,0 s). **Com a origem certa** (a que o
-  `perf_report.py` calcula): entre 150 e 300 s há 43 quadros acima de 100 ms (17 por minuto), de 104 ms a 4,5 s,
-  **cada um com exatamente uma imagem entregue** (nada de fila do jogo); em 14 deles o log mostra tradução de programa
-  dentro do quadro (`LowerNativeCode`, `ReportBufferTextureForms`, `CreateGraphicsPipeline`, `MakePipeline`), em 29
-  nada além da entrega da imagem. Os quadros longos caem tanto em janelas com criação de imagens (193 a 201 s, 228 a
-  265 s) quanto numa sem nenhuma (273 s, um quadro de 998 ms). O coletor age em poucas janelas (84/s em 173 s, com
-  42 ms/s de espera pela GPU; nessa janela o pior quadro é de 52 ms).
-- **A linha de 10 s não mostra espera grande pela tradução de pipelines gráficos:** entre 180 e 300 s ela soma
-  39 ms de espera na thread da GPU em 23 pipelines (e a linha só sai quando há evento). No começo da cena é outra
-  história: 76 pipelines numa janela, 22,5 s de trabalho nos workers (~300 ms cada). (A contagem de quadros longos
-  que estava aqui foi retirada: origem errada do CSV, V4.5.)
-- **O que o log não diz (por isso o item):** onde a trás estava em cada parada. Candidatos, todos **hipótese**:
-  criação de pipeline no driver, pipeline de compute novo (a referência mediu dispatch esperando até 2,8 s,
-  `perf-ledger.md` 6), tradução de um programa nativo grande na thread da GPU, memória de vídeo acima do que o sistema
-  concede ao processo (a memória de texturas cresce ~80 MiB/s andando, de 5,9 a 13,4 GiB em 95 s, numa placa de 16 GB;
-  o log não tem o orçamento do heap), ou outra espera.
-- **Dado lateral, para V2.2 e para o teto do coletor:** a memória só para de crescer no teto. A referência fixou um
-  teto de 7.680 MiB e diz que a mesma cena se mantém em ~6 GB (`5b970411`); nós chegamos a 13,4 GiB. Não muda nada
-  agora: é escolha do jogador (modo de VRAM) e entra como sugestão por comportamento observado (`AGENTS.md` 4) quando a
-  medida do orçamento existir.
-
-
-### V4.2 O que o código já mede e a segunda leitura do log (levantamento de subagente, 2026-11-14, conferido por amostra pelo planejador; contas do planejador)
-
-- **A partida `212152` é fria** (o log tem `Deleting old pipeline cache`: a versão do cache tinha subido). A partida
-  quente guardada do Ocarina é a `073647` (`docs/logs/2026-11-13-noite-e05e3f1/`, 1.458 entradas lidas do disco).
-  **Medido, uma partida de cada, trechos e commits diferentes, com a origem do CSV que a ferramenta calcula**
-  (os números da primeira versão deste parágrafo, "nenhum quadro acima de 100 ms, pior 51 ms, `1% low` 21,1", estavam
-  **errados** pela mesma origem trocada; retirados, V4.5):
-  - quente, depois dos 4 s de entrada na cena (63 a 111 s do log, 1.295 quadros): **1 quadro acima de 100 ms**
-    (1,2 por minuto), pior 171 ms, `1% low` 12,3 FPS, média 37,1 ms. A entrada na cena (59 a 63 s) tem 11 quadros
-    acima de 100 ms, com 311 imagens criadas por segundo e o lowering dos programas;
-  - fria (150 a 300 s, 3.246 quadros): **43 quadros acima de 100 ms** (17 por minuto), pior 4,5 s, `1% low` 1,4 FPS,
-    média 46,3 ms.
-  A direção se mantém: a cauda acima de 100 ms é mais de dez vezes maior na partida fria. E toda subida de
-  `CACHE_VERSION` ou de `TRANSLATION_REVISION` apaga o arquivo inteiro (`VideoCommon::LoadPipelines`,
-  `shader_environment.cpp`), então **toda rodada do usuário depois de uma mudança de tradução é fria**, e a de um
-  jogador depois de cada atualização também. O que continua sem explicação medida: os 29 quadros longos da fria sem
-  linha de tradução, e o `1% low` de 12 FPS da quente.
-- **Onde a espera acontece e não é medida (verificado no código pelo levantamento; lugares abaixo):**
-  - **compute novo é sempre síncrono:** `PipelineCache::CreateComputePipeline` traduz e emite o SPIR-V na trás, e o
-    dispatch nunca é pulado: `ComputePipeline::ConfigureImpl` grava no scheduler a espera por `is_built`, que roda
-    **na thread do scheduler** (o Vulkan worker). Nada disso tem contador;
-  - **pipeline gráfico não construído, em draw que não pode ser pulado** (até 6 vértices, ou shaders assíncronos
-    desligados): `GraphicsPipeline::ConfigureImpl` grava `build_condvar.wait`, também no Vulkan worker, sem medida;
-  - **o lowering nativo** roda na trás no construtor do ambiente (`shader_environment.cpp`), sem relógio;
-  - a linha de 10 s do `TranslationReport` só cobre o ramo assíncrono gráfico, só soma, e só sai quando há evento;
-  - o D2 do FrameStats (`WorkKind`, `frame_stats.h`) conta pipeline gráfico construído, recusado e enfileirado e
-    envio de imagem; compute não;
-  - a carga (`PipelineCache::LoadDiskResources`) não diz quanto durou, quantos registros foram pulados por tradução
-    antiga ou por recurso do dispositivo, nem quantos falharam; a linha `Loaded Vulkan driver pipeline cache: ` não
-    tem o `{}` do caminho.
-- **A referência mede** (Lichii, `vk_pipeline_cache.cpp` e `nx2_stutter_trace.h`): duração e contagens da carga; por
-  janela de 10 s, pipelines construídos, ms na thread da GPU, ms de SPIR-V por thread e **ms de draw segurado por
-  pipeline não pronto**; uma linha por construção lenta com o programa nomeado.
 
 ### V4.3 Desenho curto da medida (planejador, 2026-11-14; classe localizada: só estatística, log e ferramenta; nenhum comportamento muda)
 
@@ -1102,22 +754,6 @@ load:` com os registros construídos, sem `pipeline cache deleted`) e termina em
 `; file rewritten without ...`; duas partidas iguais seguidas: o tamanho do `vulkan.bin` não cresce entre elas, e a
 segunda diz `file kept`; nenhuma linha `pipeline cache file not rewritten`.
 
-### V7.5 Leitura do planejador sobre a entrega do passo 1 (2026-11-14; `4a82fe4d..e4b04c87`, relato V7.4)
-
-Lido por mim o diff de `shader_environment.cpp` e de `vk_pipeline_cache.cpp` (nenhum dos dois compila na nuvem):
-- **Carga:** o desfecho de cada registro é gravado e lido sob o `state.mutex` que os workers já usavam; os mapas de
-  chaves são só da thread de leitura. Contagem de registros diferente da de faixas não reescreve nada. Carga parada não
-  reescreve.
-- **Troca do arquivo:** temporário escrito e fechado, tamanhos conferidos antes e depois, e só então a troca; qualquer
-  falha é linha de erro, apaga o temporário e deixa o original. **Hipótese só do Windows:** que
-  `std::filesystem::rename` do MSVC substitui o arquivo existente; se não, sai a linha de erro e nada se perde.
-- **Decisão local aceita:** de uma chave repetida fica no disco o último registro que não falhou, mesmo que nunca
-  tentado; se ele falhar na carga seguinte, sai e o jogo o regrava: converge.
-- **O que a rodada W.1 muda na expectativa:** a cauda da partida quente não é shader, então o V7 não mexe nela; o que
-  ele evita é a partida fria depois de mudança de tradução.
-- **Não rodei** os harnesses do codador de novo (contagens em V7.4). `msvc-check` e a impressão digital rodam de novo
-  depois da junção com o `dev`, que traz a revisão 8.
-
 ## V8. Onde o tempo está na sacada: perfil de CPU do `dev` e o que ele ordena
 
 ### V8.2 O que a leitura dos planos antigos muda (planejador, 2026-11-14, a pedido do usuário; `perf-ledger.md` Mapa M.1 a M.2.1, 8.3 a 8.5 e 9.1, `ocarina-walk-design.md` 37 e 40, `gpu-contract-inventory.md` 7.9.37, lidos no `dev` `9fb5ec86`)
@@ -1278,31 +914,6 @@ puros andam numa tabela própria e a fiação usa uma caminhada programável); o
 `DeviceContiguousSize` (a cadeia do `BufferCache` no harness usa um `gpu` falso, `contiguous_calls`); o `mutants.py`
 inteiro do storage-cache-harness (só as 21 desta entrega, com o controle); Windows, jogo, medida.
 
-### V8.5 Leitura do planejador sobre a entrega do memo (2026-11-14; `4b07f817..87193816`, relato V8.4)
-
-Lido por mim o diff de `memory_manager.cpp` e `.h` (não compilam na nuvem) e o protocolo em
-`contiguous_run_cache.h`:
-- **Escritores:** `PageTableOp` e `BigPageTableOp` só são chamados de `Map`, `MapSparse` e `Unmap` (`grep`), e os três
-  abrem o `ContiguousChange` depois do `ChangeScope` da geração, então ele fecha antes da subida de saída. Nenhum outro
-  escritor da tabela ficou de fora.
-- **Leitor:** `DeviceContiguousSize` procura sob o mutex do memo, anda a tabela **sem lock** e só guarda com o ticket
-  da procura; o valor da caminhada é devolvido de qualquer forma, como antes. A geração global deixou de ser lida
-  aqui e continua valendo para os outros memos.
-- **Desvios do desenho, aceitos:** a época sobe só no fim da mudança (a marca de mudança em curso cobre o começo; com
-  as duas, a mutação sobreviveria); trecho vazio não é guardado; a estatística entra antes de `; uniform bindings
-  unmapped`, porque o `perf_report.py` lê o fim da linha.
-- **O salto por página grande (E1 de `perf-ledger.md` 8.4) não entrou, com motivo verificado pelo codador no código:**
-  a caminhada já avança uma página grande por passo; o bit `big_page_continuous` fala dos ponteiros do host, não do
-  mapeamento das páginas pequenas, e não é limpo em `Free` nem em `Reserved`. **A ideia de 8.4 fica retirada** como
-  estava escrita.
-- **Rodado por mim:** `msvc-check` sobre `c271e1c4` (18 arquivos; 17 conferidos com 0 achados; o 18º,
-  `src/tests/video_core/fence_manager_deferred.cpp`, dá 28 achados e é parcial: só existe no harness `fence.sh`, fora
-  de `src/tests/CMakeLists.txt`, e não entra no build do Windows); `code_index --check` (0 problemas). Harnesses e
-  mutações do codador não repetidos (contagens em V8.4).
-- **Ganho:** hipótese até a sacada. O que decide é a linha nova: `dropped by mapping changes` e `mapping changes` por
-  segundo dizem se a causa era a invalidação; `valid runs evicted`, se era despejo; e as caminhadas por draw contra as
-  0,04 de hoje.
-
 ## V9. A espera forçada do acquire só quando há o que entregar (C-1 do mapa, a parte segura)
 
 ### V9.1 Desenho curto (planejador, 2026-11-14; classe **contrato**: semântica do acquire e leitura do estado dos fences pela frente; modo novo de política, padrão inalterado)
@@ -1437,42 +1048,6 @@ Lido por mim o diff de `puller.cpp`, `fence_manager.h` e do cabeçalho da decis�
 
 ## V10. O caminho do draw e as escritas de registrador: os dois blocos grandes (usuário, 2026-11-14: "pode ser agressivo"; "não precisa usar a referência, podemos ser melhores que ela")
 
-### V10.1 Onde estão os 42 ms da trás na sacada (planejador, 2026-11-14; partida `105948`, `dev` `3e19b3fb`, seis relatórios de 53 a 75 s; medido, uma partida)
-
-Por quadro (51,3 ms; a trás ocupada 82,1%): **preparar o draw 19,9 ms** (38,8% do tempo; 7,96 µs por draw, 2.521
-draws); **`other busy` 10,3 ms** (20,1%: as escritas de registrador que chegam pelo anel, fora de draw, clear e
-compute); clear 4,4 ms; compute 3,6 ms; upload inline 2,7 ms; composite 1,2 ms. **Os dois primeiros somam 30 dos 42 ms.**
-
-O draw por dentro (linha `Back thread draw spans`, em µs por draw):
-
-| Trecho | µs por draw | O que é |
-| --- | --- | --- |
-| `handles` | 1,50 | ler os handles de textura do draw (palavras em buffers do jogo, tabelas compactas) |
-| `resolve` | 1,13 | resolver cada handle em view e sampler no cache de texturas |
-| `stage buffers` | 1,12 | ligar os uniform buffers de cada estágio |
-| `buffers` | 0,89 | localizar vértice, índice, uniform e storage no cache de buffers |
-| `storage bind` | 0,80 | binding de storage (onde está o tamanho contíguo de V8.3) |
-| `push images` | 0,56 | montar os descritores de imagem |
-| `flush caching` | 0,55 | aplicar as invalidações acumuladas antes do draw |
-| pipeline, setup, estados, queries, gravação, locks | 1,41 | o resto, nenhum acima de 0,3 |
-
-Gravar descritores já custa ~zero (`desc compare` 0,02; `allocate`, `write` e `assign` 0,00): essa parte já foi refeita
-aqui (identidade do payload, `back-thread-split-plan.md` 4). O Vulkan worker está em 20% de um núcleo. **O backend não
-é o limite.**
-
-**O que é herança e segura:** o modelo de derivar o draw inteiro do estado dos registradores e da memória do jogo a
-cada draw (handles relidos, views resolvidas, buffers localizados por endereço, tudo de novo, 2.500 vezes por quadro),
-e o de aplicar cada escrita de registrador uma a uma na trás. **Direção (sem desenho ainda):** o draw como objeto
-persistente, validado por épocas (mapeamento, cache de buffers, cache de texturas, as palavras de handle), que no
-acerto pula leitura, resolução e localização e vai direto à gravação; e o resultado de uma macro aplicado em bloco. É
-desenho nosso; a referência serve de comparação, não de molde. O caminho antigo fica selecionável por política até a
-imagem bater e o número aparecer.
-
-**Antes do desenho (o que falta saber, e é barato):** quantos draws repetem os handles, os buffers e o pipeline do
-uso anterior do mesmo pipeline (a taxa de acerto possível); o que `future-optimizations-plan.md` (opções C0 e C) e
-`back-thread-split-plan.md` 4 já decidiram sobre descritores persistentes; quem mais lê o estado que o objeto
-guardaria.
-
 ### V10.2 O que já existe no caminho do draw e nas escritas (planejador, 2026-11-14; consolidação de um levantamento de leitura de subagente sobre `53d0a78a`; quatro fatos conferidos por mim no código, o resto é relato)
 
 **O draw já tem memos em quase todo trecho; o que eles não evitam é ler e comparar.**
@@ -1542,31 +1117,6 @@ Na mesma partida, `EDEN_TEXTURE_TABLE_STATS=1` (contadores de banco que já exis
 draw com as estatísticas ligadas; declarado, e por isso os números de tempo dessa partida não valem como medida de
 velocidade. **Testes:** o que for puro (acumuladores, formatação) em cabeçalho com casos e mutações; `msvc-check`.
 
-### V10.6 Pistas do Bananza para o desenho do draw: o que evitar (planejador, 2026-11-14, a pedido do usuário; lido em `gpu-produced-data-plan.md` 14 a 15.13 do `dev` `c5039a36`)
-
-O defeito de lá: o chão do Bananza usa contagens de draw que um compute escreve; a frente lê a entrada da cópia da
-submissão, anterior ao compute, e o chão não sai. Ligar a releitura de parâmetros de macro desenha o chão, mas põe
-lascas pretas do lado de onde a cena sai. O que isso ensina a um draw guardado:
-
-1. **"A memória de agora" não é a versão certa.** Ler tarde pega dado do quadro seguinte (o jogo reaproveita a
-   memória); ler cedo pega dado de antes do produtor. A versão certa é definida pelos pontos de espera do hardware
-   (acquire, `sync`), não pelo instante da leitura. Um draw guardado que valide "relendo a memória atual" herda o
-   mesmo erro: a dependência precisa dizer **de que versão** do dado ela é.
-2. **Reler tudo quando uma parte sujou mistura quadros.** As lascas vêm de `current_macro_dirty` ser por macro, não
-   por segmento. A validade tem de ser **por peça**: o draw guardado invalida a dependência que mudou, não o pacote
-   inteiro, e nunca recompõe metade nova com metade velha.
-3. **O que a GPU escreve entra como dependência com proveniência.** Contagem, base ou handle escritos por compute não
-   aparecem como escrita da CPU nem como método. Um acerto de memo que ignore o produtor na GPU desenha com dado velho
-   e não acusa nada. Onde não houver sinal do produtor, o draw não é guardável (e isso é contado).
-4. **Marca larga e pegajosa é segura só com a base certa.** Lá o falso positivo é inofensivo porque a base é a cópia
-   da submissão. Aqui: um sinal grosso pode invalidar demais (custa velocidade), nunca de menos.
-5. **Conserto de um jogo não pode mudar o caminho de todos.** O bit da releitura tira as macros da frente em todo
-   jogo. O draw novo entra por política, com o custo medido em cada jogo de referência, e o caminho antigo fica.
-6. **Uma espera por item anula o ganho.** O dreno por entrada é exato e mata o split. O draw guardado não pode pedir
-   uma espera nem uma leitura de volta por draw para validar.
-7. **O nome diz o que é.** Lá a política não se chama `exact` enquanto houver limite declarado, e cada limite tem
-   contador. O mesmo aqui: o modo que pula releitura diz que pula, e conta quando age.
-
 ### V10.7 As sondas da medida rodam no nível 1 e custam ~4 FPS no FE (planejador, 2026-11-15; classe localizada: só estatística)
 
 **Medido pelo usuário (relato e captura, 2026-11-15, uma partida por braço):** FE na praça em `73a8ed95`, sem
@@ -1584,32 +1134,6 @@ correção do hash usam a da sua linha (`STATS_LINE` de cada uma diz grupo e ní
 volta a ter só o que as 6 linhas de desempenho usam. Teste no `back-stats-harness`: com a seleção `1`, as consultas
 dessas linhas são falsas; com `3` ou com o grupo, verdadeiras (mutação: usar `Enabled()` derruba). **Medida:** FE na
 praça, mesmo build, `play` contra `base`: a diferença volta a ~1 FPS.
-### V10.8 Relato: sondas só com as suas linhas (codador, 2026-11-15; `600b798..be7643c`)
-
-```text
-Item: V10.7. Commits: `600b798..be7643c` (5). Relato: V10.8.
-Harnesses: back-stats 14 de 15 (falha preexistente), caso de Probes verde; storage-cache 32 casos, 18 binários.
-Mutações: Probes = Enabled() derruba o caso novo.
-msvc-check: 0 achados. Com as macros do Qt: cabeçalhos de estatística limpos; buffer_cache.h só com os 9 erros da base.
-Não compilou na nuvem: vk_*, maxwell_3d, gpu_split, dma_pusher, memory_manager, buffer_cache.h.
-Só o Windows confirma: FE na praça, play contra base (~1 FPS); com nível 3, as linhas da V10.3 e do DP0 com números.
-Custo esperado: nada muda sem as estatísticas.
-Lacunas locais decididas: a de baixo; `probe_lines` não é const (o harness a troca).
-Parei por: fim da entrega.
-```
-
-- **Sonda → linha:** coerência, DP0, hash de uniforme → `descriptors`; tabela → `textures`; cópias e falhas de uniforme
-  → `storage`; anel por engine e macros da frente → `engine`; `FlushCaching` → `held`; todas no completo, nenhuma nas 6
-  do nível 1. Com `Enabled()` ficam `ring_ticks`, o memo de uniforme e `ContiguousChange` (não são da V10.3).
-
-### V10.9 Leitura da entrega e primeira medida (planejador, 2026-11-15; `e2787ab`)
-
-Veredito: segue para o revisor (uma revisão do diff, classe localizada); a correspondência sonda → linha do relato confere
-com V10.7. **Medido, uma partida por braço, mesmo dia, FE na praça, `base`:** `73a8ed95` 17,8 FPS; `e2787ab` 20,8 FPS
-(+17%; janela curta, 424 quadros). Sem estatísticas, ~22 FPS (`73a8ed95`, título da janela, relato do usuário). A partida
-`play` do mesmo build foi dispensada pelo usuário: o ~22 sem estatísticas e o 20,8 em `base` bastam para V10.7. **Consequência:** as partidas
-em `base` entre `f159ffb` e `d589c29` (15.32, 15.33, DP0) pagam ~3 FPS de sonda nos dois braços; as comparações
-entre braços valem, os números absolutos não.
 ### V10.10 Parecer do diff V10.7 sobre `be7643c` (revisor, 2026-11-15; caixa 43)
 
 **Veredito:** aprovado. [B] abertos: nenhum. Faixa `600b798..be7643c`, conferida na ponta `668ad30`.
@@ -1670,39 +1194,6 @@ já estiver compilado na árvore principal. **É a primeira compilação MSVC de
 Imagem errada, travamento ou perda de dispositivo em qualquer partida da `speed`: dizer em qual, que a bissecção é
 curta (V1 `dd05584e..0a0019a8`, V2.1 `1f7e5ce5..3c2dd254`, V3 `b31763e6` em diante, um commit por efeito).
 
-### W.1 Primeira rodada: `speed` `cf460d17` contra `dev` `3e19b3fb` (planejador, 2026-11-14; `docs/logs/2026-11-14-speed-cf460d1/`; Ocarina parado na sacada, uma partida por braço, mesmo dia)
-
-| | `dev` `105948` | `speed` com `force` `111133` | `speed` com `idle` `105437` (imagem errada) |
-| --- | --- | --- | --- |
-| FPS na janela de 20 s | 19,5 | 19,1 | 23,0 |
-| draws por quadro | 2.521 | 2.570 | 2.337 |
-| trás por draw | 16,86 µs | 16,91 µs | 16,52 µs |
-| trás ocupada por quadro | 42,3 ms | 43,4 ms | 38,6 ms |
-| frente esperando a trás por quadro | 36,0 ms | 37,2 ms | 32,7 ms |
-| acima de 100 ms por minuto (quadros) | 11 (6) | 15 (10) | 17 (9) |
-| `1% low` (quadros) | 7,5 FPS (7) | 5,9 FPS (9) | 2,9 FPS (7) |
-| submits por segundo | 709 | 645 | 598 |
-
-- **Sem ganho demonstrado do pacote (V2.1, V3) sobre o `dev`:** com o V1 fora, FPS, tempo por draw e cauda ficam
-  iguais dentro do ruído (draws por quadro a 2%; a cauda se apoia em 6 a 10 quadros). Alinhadas pelo início da cena, as
-  duas partidas sobem igual janela a janela, de ~10 a ~25 FPS em 40 s. Os 23,0 FPS do `idle` não valem: 8% menos draws
-  por quadro e trabalho que o jogo precisava deixado de fazer.
-- **Por que:** nesse ponto o quadro é a trás (2.500 draws × 16,9 µs ≈ 43 ms). V3 tirou submits vazios (150 pulados por
-  segundo) e V2.1 barateou apagar imagem (93 por segundo aqui); nenhum dos dois mexe no custo por draw. A escolha do
-  primeiro pacote seguiu os ganhos que os commits da referência anunciam, não o lugar onde o nosso tempo está.
-- **O que a rodada confirma:** o MSVC compilou V1 a V4; as linhas do V4 saem (`[Shaders] load:` 1.110 registros em
-  1,26 s; um pipeline gráfico de 1,06 s no driver com o Vulkan worker 1,04 s parado nele; dos quadros acima de 100 ms,
-  2 de 9 e 0 de 10 têm construção de shader acima de 50 ms dentro: **a maior parte da cauda quente não é shader**);
-  `vk_pipeline_cache: effective driver`; orçamento de memória 15.282 MiB contra 8.451 MiB usados (não há falta de
-  memória de vídeo nessa partida).
-- **Cache entre os dois executáveis (hipótese, não conferida):** as três partidas enviadas são quentes e nenhuma tem
-  `Deleting old pipeline cache`, mas a pasta de cache é a mesma (`user\cache\shader\<título>`, dita no log do `dev`) e
-  as contagens lidas (1.110 na `speed`, 1.185 no `dev`, 1.064 na `speed` de novo) só fecham se o arquivo foi recriado
-  entre elas: o `dev` grava a versão 47 e a `speed` a 46, e cada um apaga o do outro. As partidas que apagaram seriam as
-  intermediárias, que não vieram. Primeiro eu disse ao usuário que o aviso não tinha se confirmado; **retirado**.
-- **Próximo passo:** um perfil de CPU de 30 s na sacada com o `dev`, para escolher o item seguinte pelo que pesa nos
-  16,9 µs por draw; a rampa de 10 a 25 FPS nos 40 s depois do save entra na mesma leitura.
-
 ### W.2 Segunda rodada: a ponta com `quiet`, o memo, o cache e o padrão do V1 de volta (planejador, 2026-11-14)
 
 Ponta: a `speed` deste commit, na árvore `Pai` (`vibeden.ps1 pai -Commit <ponta>`). **Primeira compilação MSVC de V7,
@@ -1717,94 +1208,3 @@ V8.3 e V9:** se o build falhar, o erro é o resultado. O `dev` grava o cache de 
 | 3 | `dev`, `base` | a base do dia |
 | 4 a 6 | `dev` com `front_instance_loop=off`, com `compute_write_order=legacy`, com `native_table_pointers=direct` (esta com a pasta do cache de shaders renomeada) | quanto rende ou custa o que já está no `dev` (C-2, as barreiras de compute, a fase 2 de M17) |
 
-## I. Integração no dev
-
-Codador de integração, 2026-11-14. A `speed` (`0533387a`) levada por cherry-pick, um commit por commit, sem merge,
-para cima do `origin/dev` **`c5039a36`**, na branch local `speed-to-dev` (sem push; o planejador confere e avança o
-`dev`). Dos 79 commits de `d286e787^..0533387a`, **71 entraram**, com mensagem, autoria e trailers de origem.
-
-### I.1 Correspondência de SHAs (`speed` → integrado)
-
-`d286e787` → `d766319d`; `15b0323c` → `4adfb084`; `519d40ee` → `e05f3bee`; `df76cfc1` → `f3d658b3`; `f52bbf5b` → (pulado); `cc9ec811` → (pulado); `19a28463` → (pulado); `441e89da` → (pulado); `34544d8c` → (pulado); `9b1111f8` → (pulado); `16c577a3` → (pulado); `dd05584e` → `ceb901e2`; `5b8f7ead` → `ee758677`; `b1f364ea` → `1a2bf0b4`; `05b43bd8` → `46a746be`; `0a0019a8` → `2d53c63c`; `4aa2d554` → `adc3a9dc`; `1f7e5ce5` → `0caca8b8`; `75f07a8d` → `fd94ad4d`; `3a2cc6d9` → `d47cf004`; `3c2dd254` → `27785494`; `f9a44cca` → `65c40479`; `a504b100` → `4ccfb7be`; `b31763e6` → `78728ccd`; `ea46a651` → `3619d2ea`; `95a5b82e` → `72bfa129`; `50f5ffaa` → `ee9cfdeb`; `0f3131f5` → `ccf1848a`; `edd5bf71` → `a0d51a03`; `a2fcaeee` → `a47a5bd3`; `e0a55f08` → `cb9881ed`; `09aaf97a` → `8e6d8d44`; `5d80b25f` → `780f96f6`; `62c87fb2` → `f75e7643`; `b1456cd2` → `8f427adf`; `c0b00cd5` → `cc46ce4d`; `831a31a1` → `68d0d876`; `ee43e674` → `fff40fd2`; `7b5942c6` → `7b334b85`; `3ee5b043` → `e740cd0c`; `a94d9c17` → `6d66ffea`; `cf460d17` → `7fccfb64`; `03f34909` → `6eae363e`; `4a82fe4d` → `b13128ed`; `6dc2f0fb` → `d2c08c0b`; `f7d159db` → `f310900f`; `52242ec9` → `275d109f`; `2dae9db8` → `24bbda4f`; `69e55e29` → `02904e33`; `c01d0f28` → `47ec0838`; `e4b04c87` → `644196f6`; `830b3cfe` → `856ff63f`; `5ebb4911` → `67a0a5c6`; `1cc6ac8f` → `1d8df622`; `a25f2806` → `7d33726c`; `adea28da` → `d354e4c8`; `32a506e6` → (pulado); `bee98525` → `067f3fbc`; `af650276` → `b44b720c`; `c271e1c4` → `b0b3693e`; `5b15eb23` → `4b49562f`; `ff17df74` → `64a477b5`; `81b31c49` → `26fdc242`; `118ceab1` → `ff4460f8`; `4b07f817` → `3b256519`; `87193816` → `1d0d5b90`; `bdf13e9e` → `953ef558`; `53d0a78a` → `72dd06d0`; `8a3b3bb2` → `d19b26e4`; `2b6774e2` → `ed3d12e9`; `d21af9cd` → `f159ffb3`; `84c56d50` → `e32891d5`; `a493d769` → `4830ed50`; `923a8113` → `1be0831f`; `92fb43f3` → `8b297a8d`; `bad9c134` → `3d37ebe3`; `f0a53f8d` → `e1cd9188`; `8ad76ac7` → `c6d347b3`; `0533387a` → `41b21e29`.
-
-**Pulados (8):** `f52bbf5b`, `cc9ec811`, `19a28463`, `441e89da`, `34544d8c` já estão no `dev` com outros SHAs
-(`0248db78`, `23d7e8a3`, `f57ab30b`, `771948a2`, `ad691517`; o mesmo `patch-id` nos quatro últimos; no primeiro só o
-contexto do `handoff-branch.md` difere). `9b1111f8`, `16c577a3` e `32a506e6` ficaram vazios: só mexiam em
-`docs/handoff-branch.md`, que o `dev` apagou de propósito em `07c6daec` ("the branch state file stays on speed only").
-Nos commits que tocavam esse arquivo junto com outros, ele continuou apagado. **Atenção:** `32a506e6` registrava ali a
-decisão do usuário de 2026-11-14 de que a ordem do desempenho passa a esta linha; ela continua na `speed` e em V8.2.
-
-### I.2 Conflitos e resoluções
-
-- **Relatório de estatísticas por níveis e grupos** (`back-thread-split-plan.md` 3.29): toda linha que a `speed` pôs em
-  `Report` entrou como `STATS_LINE`, com os `Take` antes dela (rodam em todo nível e no dreno); texto das linhas
-  no nível completo igual ao da `speed`. Grupo novo `shaders` em `back_stats_selection.h` (bit 11, nome
-  `shaders`, depois de `held`). As `[Shaders] slow:` saem de `ShaderBuildDone`, fora do `Report`, com as
-  estatísticas ligadas (como na `speed`); `[Shaders] load:` sempre. Os acréscimos ao fim de linhas existentes seguem a
-  linha: V1.2 (`Split drains by caller`, split/médio), V2.1 (`View resolution (P8)` item 13, textures/completo), V9
-  (`Acquire fence waits (D5)`, split/completo, com o alarme do `dev`), V8.3 (`Native storage bindings`,
-  storage/médio), V4.3 item 6 (`View resolution`).
-
-  | Linha nova | Grupo | Nível | Vizinha |
-  | --- | --- | --- | --- |
-  | `Shader builds:` (V4.3) | shaders | médio | última do relatório |
-  | `Texture spans by compact table (V10.3 item 3 ...` | textures | completo | `Back thread draw spans` |
-  | `Back thread ring by engine (V10.3 items 5 and 6) ...` | engine | completo | `Back thread ring` |
-  | `Draw coherence with the last use of the same pipeline (V10.3 item 1) ...` | descriptors | completo | `Back thread descriptors:` |
-  | `Front macro writes, 3D engine (V10.3 item 5) ...` | engine | completo | `Register writes applied` |
-  | `Fast uniform copies (V10.3 item 2) ...` | storage | completo | `Native storage bindings` |
-  | `Flush caching batches by origin (V10.3 item 4) ...` | held | completo | `Invalidation batches:` |
-
-  Linhas por nível no `back-stats-harness`: básico 6, médio **17**, completo **39** (eram 6, 16 e 32); "1,storage"
-  dá 10 (eram 9); o parser lê o grupo `shaders`. A atualização entrou nos commits `68d0d876` (Shader builds) e
-  `e1cd9188` (as seis do V10.3); entre `f159ffb3` e `3d37ebe3` o caso das linhas por nível não bate (espera 33), por
-  construção. Três linhas do V10.3 tinham entrado sem conflito como `LOG_INFO` (`e32891d5`, `1be0831f`,
-  `3d37ebe3`): corrigidas por fixup no próprio commit.
-- **`perf_report.py`:** o bloco `shaders` entrou sem conflito; sem linha `Shader builds` e com relatórios abaixo do
-  nível completo, `shaders builds` e `shaders attribution` dizem `not in this log (level L, groups G)` (o
-  `absence_text` do `dev`; a forma `outside the level` foi trocada por essa em Stats-D1), em vez de "a build before
-  V4.3". Caso novo em `test_perf_report.py` (falha sem a mudança, conferido). Fixup em `e740cd0c`.
-- **Revisões de tradução** (`4a82fe4d` → `b13128ed`): `RECORD_REVISION = 8`, `TRANSLATION_REVISION = 8`; Vulkan 47
-  (39 + 8), OpenGL 25 (17 + 8); `static_assert(RECORD_REVISION != 8 || CACHE_VERSION == 47)` e `== 25`; histórico do
-  cabeçalho: até 8 uma revisão só, a separação chegou ao `dev` depois da 8 e começou as duas em 8. O
-  `test_fingerprint.py` que lia a revisão da árvore passou a esperar `record_revision 18 -> 8` (fixup em
-  `d2c08c0b`). `docs/dumps/translation.fingerprint` regenerado com `fingerprint.sh write` (formato 2) em `d2c08c0b`:
-  digest **`1c938d8584c751f0`** (o mesmo do `dev`), 1.899 programas (1.766 módulos), lowering 3.202 aceitos, digest do
-  lowering **`61fdf9ad296b262d`**. Construtores dos harnesses de shader e `build_identity.sh` do `dev` intactos.
-- `address_tracking.cpp`: nenhum conflito; vale o do `dev`.
-- **Docs:** `AGENTS.md` 6 (linha da impressão digital: texto da `speed` com a lista de rodada inválida e o 12.6.14 do
-  `dev`) e 11 (texto da `speed`, que substitui o parágrafo de uma revisão só); `tools/README.md` (linha do
-  `back-stats-harness` do `dev` mais a do `cq-harness` da `speed`); `tools/storage-cache-harness/README.md` (os
-  dois parágrafos, 7.9.59 e V8.3); `docs/handoff-coder.md` (as linhas dos dois lados); `validation-log.md` (todas as
-  linhas, as da `speed` no fim, na ordem); `docs/logs/INDEX.md` regenerado. `handoff-planner.md` e
-  `windows-pending.md` sem mudança. `tools/command-list-harness`: só o README e o fake da `speed` (sem conflito; a nota
-  diz o padrão `force`); não foi compilado nesta integração.
-
-### I.3 O que rodou na árvore integrada (`41b21e29` mais este commit)
-
-- `msvc-check` contra `c5039a36`: 65 arquivos, 64 conferidos, 1 parcial; **0 achados nos arquivos do build**; os 28
-  achados são todos de `src/tests/video_core/fence_manager_deferred.cpp` (o parcial), fora do `CMakeLists.txt`
-  (`test-suite-health.md`, Rot-D6) e já quebrado no `dev` (`Settings::FenceMode` não existe); a `speed` já registrava o
-  mesmo.
-- `back-stats-harness/run.sh`: 13 casos, 12 passam; falha o caso E2E (`perf-report` num relatório básico), que **falha
-  igual no `origin/dev`** (espera `outside the level (basic)`; a ferramenta diz `not in this log (level basic, groups
-  none)` desde Stats-D1): preexistente. Por isso o `mutants.py` dele recusa a rodada (controle sem mutação falha):
-  **mutação não rodou**.
-- `frame-stats-harness/run.sh`: -O2, TSan, ASan+UBSan, 114 casos, 6.306 asserções cada. Antes da ordem de encurtar
-  também rodaram, todos mortos: `compaction-mutants` 19/19, `contiguous-run-mutants` 14/14, `draw-path-mutants`
-  35/35, `work-mutants` 43/43.
-- `policy-harness/run.sh`: passou (68 casos, 945 asserções, por seleção). `policy-harness/mutants.sh`: interrompido
-  pela ordem de encurtar (as 26 primeiras mutações mortas por asserção; o resto **não rodou**).
-- `storage-cache-harness/run.sh`: 31 casos em todas as rodadas (1.476, 1.522 e 1.529 asserções por configuração).
-  `upload-staging-harness/run.sh`: 6 casos, 31 asserções, 3 rodadas. `query-publication-harness/fence.sh`: 9 casos,
-  42 asserções, 9 rodadas.
-- `test_perf_report.py` 42 OK; `test_fingerprint.py` 41 OK; `fingerprint.sh check` **OK** (revisões 8/8, Vulkan 47).
-- `code_index.py --check` 0 problemas; `logs_index.py --check` 0 problemas, 10 avisos (pastas acima de 1 MiB, CSV
-  faltando, um perfil solto; todos de antes).
-- **Não rodou:** mutações do `back-stats-harness` (acima) e o resto das do `policy-harness`; os mutantes de
-  `storage-cache`, `upload-staging` e `query-publication`; `command-list-harness`; compilação de cada commit
-  intermediário (só a ponta). Só o Windows compila `back_thread_stats.cpp`, `vk_*`, `gl_shader_cache.cpp`,
-  `shader_cache.cpp`, `gpu.cpp`, `puller.cpp`.
-- **Para a rodada do Windows:** com os níveis, `EDEN_BACK_THREAD_STATS=1` é o nível básico; as linhas que os roteiros
-  de W.2 pedem (D5, `Native storage bindings`, V10.3, `Shader builds`) precisam de `=3` ou dos grupos
-  (`split,storage,shaders,...`).
