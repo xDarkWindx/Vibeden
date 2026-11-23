@@ -115,6 +115,11 @@ Decisão de custo por camada: `plan.md` 4.
 - **Linhas:** `front`, `back`, `render`, `worker`, `fence`, `game` (o núcleo mais ocupado), em ms por quadro
   (fração × 1000 / FPS do jogo); `limited by <thread>` quando o trabalho de uma passa de 85% do quadro
   (`ThreadBudgetView::LimitShare`). Grupo sem thread não aparece.
+- **Primeira captura no Windows (`64b0137f`, usuário, 2026-11-23):** as linhas aparecem e batem com o perfil de CPU de
+  32.162 (trás 24,3 ms de trabalho, render 10,7 de giro). Dois defeitos corrigidos em seguida: o veredito dizia
+  `limited by game`, porque o núcleo do jogo conta como CPU a espera ativa do próprio jogo (o jogo saiu do veredito); e a
+  lista de políticas empurrava o overlay para fora da janela (`OverlayFigures::CompactPolicies` junta os `route_drain_*`
+  e corta depois de 8).
 - **Limites declarados:** o giro é medido em tempo de parede, então uma preempção no meio do giro baixa um pouco o
   trabalho (satura em zero); worker, fence e os núcleos do jogo não têm carimbo de giro; dormir não conta em nenhum dos
   dois. A linha de GPU ocupada da referência (timestamps por submissão) não foi portada.

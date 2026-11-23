@@ -126,7 +126,10 @@ struct View {
         }
         row.work_ms = row.work_share * view.frame_ms;
         row.spin_ms = row.spin_share * view.frame_ms;
-        if (row.work_share >= LimitShare && (!view.limited || row.work_share > view.limit_share)) {
+        // The game's cores are never the verdict: their CPU time includes the guest's own busy waits (a game thread
+        // that polls for the GPU reads as fully busy), which nothing here can stamp as spin.
+        if (static_cast<Group>(group) != Group::Game && row.work_share >= LimitShare &&
+            (!view.limited || row.work_share > view.limit_share)) {
             view.limited = true;
             view.limit = static_cast<Group>(group);
             view.limit_share = row.work_share;

@@ -257,7 +257,7 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
 
 void PerformanceOverlay::updateContext() {
     namespace F = Common::OverlayFigures;
-    const std::string policies = Core::Policy::NonDefaultPolicies();
+    const std::string policies = F::CompactPolicies(Core::Policy::NonDefaultPolicies());
     const QString policyText = policies.empty() ? tr("policies: default")
                                                 : tr("policies: %1").arg(QString::fromStdString(policies));
     const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_gameStart);

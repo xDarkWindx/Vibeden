@@ -83,6 +83,13 @@ TEST_CASE("Overlay threads: limited by the thread whose work passes 85% of the f
     REQUIRE(render.limit == Group::Render);
     REQUIRE(render.limit_share == Approx(0.97));
     REQUIRE(TV::Lines(render).find("limited by render (97% of the frame)") != std::string::npos);
+
+    // The game is never the verdict: its CPU time includes the guest's own busy waits.
+    const auto game = TV::Make(Valid({{Group::Back, 0.63, 0.0}, {Group::Game, 0.93, 0.0}}), 26.0);
+    REQUIRE_FALSE(game.limited);
+    REQUIRE(TV::Lines(game).find("limited") == std::string::npos);
+    const auto behind_game = TV::Make(Valid({{Group::Back, 0.9, 0.0}, {Group::Game, 0.99, 0.0}}), 26.0);
+    REQUIRE(behind_game.limit == Group::Back);
 }
 
 TEST_CASE("Overlay threads: a group without a thread has no row", "[overlay][threads]") {

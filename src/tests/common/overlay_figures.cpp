@@ -146,3 +146,18 @@ TEST_CASE("Overlay frame capture: frames nobody takes are bounded and the loss i
     REQUIRE(capture.Take(&dropped).empty());
     REQUIRE(dropped == 0);
 }
+
+TEST_CASE("Overlay policies: the drain routes fold into one entry and a long list is cut and counted", "[overlay]") {
+    namespace F = Common::OverlayFigures;
+    REQUIRE(F::CompactPolicies("") == "");
+    REQUIRE(F::CompactPolicies("render_thread=on, front_wake=event") == "render_thread=on, front_wake=event");
+    // The family folds where its first entry was, by mode, with the count.
+    REQUIRE(F::CompactPolicies("a=1, route_drain_acquire=e, route_drain_list_cut=e, b=2, route_drain_bind=e-r, "
+                               "route_carried_draw=post") ==
+            "a=1, route_drain_*=e (2), route_drain_*=e-r (1), b=2, route_carried_draw=post");
+    // Past the limit the rest is counted, after folding.
+    REQUIRE(F::CompactPolicies("a=1, b=2, c=3, d=4", 2) == "a=1, b=2, +2 more");
+    REQUIRE(F::CompactPolicies("a=1, b=2", 2) == "a=1, b=2");
+    REQUIRE(F::CompactPolicies("route_drain_x=e, route_drain_y=e, a=1", 1) == "route_drain_*=e (2), +1 more");
+}
+
