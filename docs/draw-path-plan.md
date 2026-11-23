@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). **BAL-0 a BAL-2 e P-4 `retirado`: medidos sem ganho (32.164); o código saiu.** `posted`, `direct` e SP-T `retirado`. No Combo a trás trabalha o mesmo que na Base | 32.156 a 32.164; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). BAL-0 a BAL-2 `entregue`, **sem medida válida**: a rodada de 32.164 comparou tipos de build diferentes (32.165); falta o par no mesmo build `Release`. P-4 `retirado` (sem ganho no mesmo build; código fora). `posted`, `direct` e SP-T `retirado` | 32.156 a 32.165; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -499,4 +499,16 @@ O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por n�
   overlay por thread e as estatísticas por nível, que funcionaram.
 - **O que derrubaria esta leitura:** o controle `combo-sl` repetido no build `95637bee` dar ~42 ms (a diferença seria
   do build ou do dia, não do BAL).
+
+### 32.165 Retirada da leitura de 32.164 sobre o BAL: o controle e os braços eram de tipos de build diferentes (planejador, 2026-11-23)
+
+- **Verificado nos `.info`:** o controle `combo-sl` (`64b0137f`) é `BuildType: Release`; as três partidas de `95637bee`
+  são `BuildType: RelWithDebInfo` (a configuração local do usuário mudou entre os dois builds). O projeto só põe as
+  opções de otimização do MSVC no `Release`; `RelWithDebInfo` fica com `/Ob1` e é mais lento (`vibeden.ps1` avisa no
+  configure). Eu não conferi o `.info` antes de comparar (`AGENTS.md` 7: os dois braços na mesma configuração).
+- **Cai:** "o BAL piorou o quadro ~3 ms" e "no Combo a trás trabalha 24 a 28 ms" (o 28 é do build lento; o 24,3 do
+  `Release` fica). **O código do BAL voltou ao `dev`** (reversão da retirada `e07dd911`).
+- **Fica:** o P-4 sem ganho (42,2 contra 43,9 ms, os dois no mesmo build, uma partida cada) e fora do `dev`; a BAL-2
+  sem ação na sacada (0 draws levados por segundo); a espera pelo R no dreno em 0,0 ms/s com a rota `e`.
+- **Falta, para decidir o BAL:** `combo-sl` e `combo-bal` no mesmo build `Release` (`windows-pending.md`).
 

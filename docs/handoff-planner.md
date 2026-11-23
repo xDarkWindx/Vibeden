@@ -8,7 +8,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   a distância é tempo morto. Hoje: Base `pin` 36 a 38 ms, Combo 37,4 ms, sem stats.
 - **Plano SL medido, sem ganho de quadro (32.156):** cada política faz o que devia, mas a espera mudou de lugar duas
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
-- **BAL e P-4 medidos sem ganho e `retirado` (32.164):** o quadro piorou ~3 ms; o código saiu do `dev`. No Combo a trás trabalha 24 a 28 ms, o mesmo da Base: a render não tirou trabalho dela.
+- **BAL sem medida válida (32.165):** a rodada de 32.164 comparou `Release` com `RelWithDebInfo`; o código voltou ao
+  `dev`. P-4 `retirado` (sem ganho no mesmo build). **Conferir `BuildType` no `.info` antes de comparar partidas.**
 - **Próxima ação:** a referência é Clang, nós MSVC: build `-Clang` (`windows-pending.md`), depois PGO (SL-0).
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
