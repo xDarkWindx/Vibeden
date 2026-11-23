@@ -34,6 +34,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/ring_publish.h"
 #include "video_core/ring_shortcuts.h"
+#include "video_core/macro_write_batch.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
@@ -572,6 +573,9 @@ struct Shared {
     /// docs/draw-path-plan.md 23 (RR1, policy ring_shortcuts): how often each cut of the register writes acted, and the
     /// self-check of the quiet skip of the constant buffer words.
     RingShortcuts::Counters ring_shortcuts;
+    /// P-4 (docs/ocarina-walk-design.md 5, policy macro_write_batch): the runs of quiet macro writes and the blocks made of
+    /// them (front), the pairs the back applied by CallMethod, and the checks of verify.
+    MacroWriteBatch::Counters macro_write_batch;
     /// docs/draw-path-plan.md 32.30 item 1 (BC-U1, policy uniform_stream_reuse): the uniform stream copies reused.
     UniformStreamReuse::Counters uniform_stream_reuse;
     UniformStreamReuse::KeepCounters uniform_stream_keep;

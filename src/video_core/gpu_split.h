@@ -16,6 +16,7 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/macro_read_md.h"
 #include "video_core/macro_read_sim.h"
+#include "video_core/macro_write_batch.h"
 #include "video_core/render_thread.h"
 #include "video_core/ring_publish.h"
 
@@ -101,6 +102,19 @@ public:
                    (u64{method & 0xffff} << 8) | (u64{argument} << 32);
         Commit(1);
         NoteOtherEngineEntry(method, &argument, 1);
+    }
+    /// P-4 (policy macro_write_batch on or verify; docs/ocarina-walk-design.md 5): a macro write Maxwell3D marked quiet. Alone
+    /// it is MacroWrite(engine, method, argument, true)'s entry; the next quiet write joins it into a MacroBlock entry
+    /// while nothing else was written after it and it was not published (MacroWriteBatch::Append). Returns what it did.
+    MacroWriteBatch::Start MacroWriteQuiet(Tegra::Engines::EngineInterface* engine, u32 method, u32 argument) {
+        SelectEngine(engine);
+        BlockRing access{*this};
+        const u64 single = static_cast<u64>(Kind::Method) | IsLast | Direct | Quiet | (u64{method & 0xffff} << 8) |
+                           (u64{argument} << 32);
+        const MacroWriteBatch::Start start =
+            MacroWriteBatch::Append(macro_block, access, static_cast<u64>(Kind::MacroBlock), single, method, argument);
+        NoteOtherEngineEntry(method, &argument, 1);
+        return start;
     }
 
     /// Runs `func` on the back after everything sent before it. Must be trivially copyable. For the statistics of
@@ -323,6 +337,7 @@ private:
         Multi,  ///< Bits 8-23 method, 32-63 amount; word 1 methods pending, [segment], words
         Call,   ///< Bits 8-31 payload size in words; word 1 thunk, then the payload
         MacroEnd, ///< Word 1 the engine whose native failure flags clear (ClearNativeFailures), as a Call of it would
+        MacroBlock, ///< P-4: bits 32-63 the pairs that follow, each a 3D macro write marked quiet (MacroWriteBatch)
     };
     static constexpr u64 IsLast = 1 << 4;
     static constexpr u64 HasSegment = 1 << 5;
@@ -390,6 +405,17 @@ private:
         return ReserveSlow(words);
     }
     u64* ReserveSlow(size_t words);
+    /// P-4: the ring as MacroWriteBatch::Append sees it (the front's own positions; Reserve and Commit unchanged).
+    struct BlockRing {
+        GpuSplit& split;
+        [[nodiscard]] u64 WritePosition() const { return split.write_position; }
+        [[nodiscard]] u64 Published() const { return split.published_local; }
+        [[nodiscard]] u64 Consumed() const { return split.consumed_cache; }
+        [[nodiscard]] static constexpr u64 Words() { return RingWords; }
+        [[nodiscard]] u64& Word(u64 position) { return split.ring[position & RingMask]; }
+        u64* Reserve(size_t words) { return split.Reserve(words); }
+        void Commit(size_t words) { split.Commit(words); }
+    };
     void Commit(size_t words) {
         // PD2-E4-B8: sending new work ends the front's full-drain interval before the back can observe it.
         RenderThread::LeaveFrontDrain();
@@ -436,6 +462,8 @@ private:
     void BackLoop(std::stop_token stop_token);
     template<bool Diagnostic> void BackLoopImpl(std::stop_token stop_token);
     size_t Execute(const u64* entry);
+    /// P-4: a Kind::MacroBlock entry (Execute); returns its words.
+    size_t ExecuteMacroBlock(const u64* entry);
 
     Core::System* system{};
     std::vector<std::function<void()>> on_stop;
@@ -458,6 +486,9 @@ private:
     RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
     u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
+    /// P-4 (front only): the open run of quiet macro writes (MacroWriteQuiet). Positions restart with each back thread: Stop
+    /// forgets it.
+    MacroWriteBatch::Block macro_block;
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
@@ -475,6 +506,10 @@ private:
 
     // Back side.
     Tegra::Engines::EngineInterface* back_engine{};
+    /// P-4: macro_write_batch=verify, read at each start before the back starts (the back applies each pair of a block as
+    /// its own entry and checks it).
+    bool macro_block_verify{};
+    u32 macro_block_logged{}; ///< verify: the differences logged (back only; reset at each start)
 
     static GpuSplit instance;
     static inline std::atomic<bool> native_channel_seen{};

@@ -1483,6 +1483,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Held, Full, false, "{}",
                RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),
                                      seconds));
+    // P-4 (docs/ocarina-walk-design.md 5): the blocks of quiet macro writes, while the policy is not off.
+    if (const auto batch_mode = static_cast<MacroWriteBatch::Mode>(Core::Policy::Session().macro_write_batch);
+        batch_mode != MacroWriteBatch::Mode::Off) {
+        const MacroWriteBatch::Totals batch = MacroWriteBatch::Take(shared.macro_write_batch, batch_mode);
+        STATS_LINE(Perf, Basic, batch.verify_mismatches != 0, "{}", MacroWriteBatch::Format(batch, seconds));
+    }
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
