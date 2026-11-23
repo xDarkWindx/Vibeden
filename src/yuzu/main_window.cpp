@@ -128,6 +128,7 @@ static FileSys::VirtualFile VfsDirectoryCreateFileWrapper(const FileSys::Virtual
 #include "common/scm_rev.h"
 #include "common/scope_exit.h"
 #include "common/string_util.h"
+#include "common/thread_budget.h"
 
 #ifdef ARCHITECTURE_x86_64
 #include "common/cpu_features.h"
@@ -4184,6 +4185,8 @@ void MainWindow::UpdateStatusBar() {
     const bool overlay_visible = perf_overlay != nullptr && perf_overlay->isVisible();
     auto& frame_capture = QtCommon::system->GetPerfStats().GameFrameCapture();
     frame_capture.Enable(overlay_visible);
+    // The overlay's thread rows (common/thread_budget.h): the GPU threads stamp their spin only while it is visible.
+    Common::ThreadBudget::SetWanted(overlay_visible);
     if (overlay_visible) {
         perf_overlay->setFrameTimes(frame_capture.Take());
         u64 vram_used{};

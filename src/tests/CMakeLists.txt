@@ -9,6 +9,7 @@ add_executable(tests
     common/commit_wait.cpp
     common/log_budget.cpp
     common/overlay_figures.cpp
+    common/thread_budget.cpp
     common/cityhash.cpp
     common/container_hash.cpp
     common/fibers.cpp

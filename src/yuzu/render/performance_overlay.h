@@ -83,6 +83,9 @@ private:
     bool m_vramAvailable = false;
     std::uint64_t m_vramUsed = 0;
     std::uint64_t m_vramBudget = 0;
+    // Thread rows (common/thread_budget_view.h): taken at the stats rate while visible; logged every ~10 s.
+    QString m_threadText;
+    std::chrono::steady_clock::time_point m_threadLogAt;
 
     // drag
     QPoint m_drag_start_pos;

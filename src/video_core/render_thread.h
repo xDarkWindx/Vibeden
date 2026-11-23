@@ -15,6 +15,7 @@
 #include <tuple>
 #include <utility>
 
+#include "common/thread_budget.h"
 #include "video_core/draw_side_worker.h"
 #include "video_core/shader_build_stats.h"
 
@@ -333,9 +334,12 @@ public:
         // Counted only on the path that really waits (the early return above is the common "already played" one), so a
         // test can tell the call is past its check before it lets R retire the packet.
         front_waiters.fetch_add(1, std::memory_order_seq_cst);
+        // The overlay's thread rows (common/thread_budget.h): the spin is stamped at its edges only.
+        std::uint64_t spin = Common::ThreadBudget::SpinBegin();
         for (std::uint32_t round = 0;; ++round) {
             const std::uint64_t now = played.load(std::memory_order_acquire);
             if (now >= target) {
+                Common::ThreadBudget::SpinEnd(spin);
                 front_waiters.fetch_sub(1, std::memory_order_seq_cst);
                 return true;
             }
@@ -343,6 +347,7 @@ public:
                 DrawSideWorker::Detail::Relax();
                 continue;
             }
+            Common::ThreadBudget::SpinEnd(spin);
             played.wait(now, std::memory_order_acquire);
         }
     }
@@ -495,17 +500,23 @@ private:
     /// `counters.e_sleep_ticks`. With the clock off the only extra work is the null test.
     std::uint64_t Park(std::uint64_t number) {
         std::uint64_t slept = 0;
+        std::uint64_t spin = 0; // the overlay's thread rows (common/thread_budget.h): stamped at the spin's edges only
         for (std::uint32_t round = 0;; ++round) {
             if (played.load(std::memory_order_acquire) >= number) {
+                Common::ThreadBudget::SpinEnd(spin);
                 if (slept != 0) {
                     Detail::Add(counters.e_sleep_ticks, slept);
                 }
                 return slept;
             }
             if (round < spins) {
+                if (round == 0) {
+                    spin = Common::ThreadBudget::SpinBegin();
+                }
                 DrawSideWorker::Detail::Relax();
                 continue;
             }
+            Common::ThreadBudget::SpinEnd(spin);
             e_sleeping.store(true, std::memory_order_seq_cst);
             const std::uint32_t seen = e_wake.load(std::memory_order_seq_cst);
             if (played.load(std::memory_order_seq_cst) < number) {
@@ -597,12 +608,16 @@ private:
 
     /// R: spins, then sleeps until a packet or Stop.
     void WaitForPacket() {
+        // The overlay's thread rows (common/thread_budget.h): R's spin between packets, stamped at its edges only.
+        std::uint64_t spin = Common::ThreadBudget::SpinBegin();
         for (std::uint32_t round = 0; round < spins; ++round) {
             if (ring.HasPacket() || stopping.load(std::memory_order_relaxed)) {
+                Common::ThreadBudget::SpinEnd(spin);
                 return;
             }
             DrawSideWorker::Detail::Relax();
         }
+        Common::ThreadBudget::SpinEnd(spin);
         r_sleeping.store(true, std::memory_order_seq_cst);
         const std::uint32_t seen = r_wake.load(std::memory_order_seq_cst);
         if (!ring.HasPacket() && !stopping.load(std::memory_order_seq_cst)) {

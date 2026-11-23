@@ -12,6 +12,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/thread.h"
+#include "common/thread_budget.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
 #include "video_core/render_route.h"
@@ -325,15 +326,22 @@ void GpuSplit::WaitForBack(u32 spin_limit, std::atomic<bool>& waiting, Done&& do
     // took, often on the same physical core as the back thread itself, which is the bottleneck
     // in draw-heavy scenes. The waiting flag and consumed form a Dekker pair with the back's
     // consumed store and waiting flag load (all seq_cst), so a wake-up is never missed.
+    // The overlay's thread rows (common/thread_budget.h): the spin is stamped at its two edges, not per pause.
+    u64 spin = 0;
     for (u32 spins = 0;; ++spins) {
         consumed_cache = consumed.load(std::memory_order_acquire);
         if (done()) {
+            Common::ThreadBudget::SpinEnd(spin);
             return;
         }
         if (spins < spin_limit) {
+            if (spins == 0) {
+                spin = Common::ThreadBudget::SpinBegin();
+            }
             Pause();
             continue;
         }
+        Common::ThreadBudget::SpinEnd(spin);
         // Statistics: a stamp left by a call this front did not sleep through is not this sleep's.
         consumed_notify_stamp.store(0, std::memory_order_relaxed);
         waiting.store(true, std::memory_order_seq_cst);
@@ -792,10 +800,12 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                 ++BackStats::draw_thread.back_idle_episodes;
             }
             // The front usually sends more within microseconds: spin briefly before sleeping.
+            u64 spin = Common::ThreadBudget::SpinBegin();
             for (u32 spins = 0; spins < 8192 && available == read_position; ++spins) {
                 Pause();
                 available = published.load(std::memory_order_acquire);
             }
+            Common::ThreadBudget::SpinEnd(spin);
             if (available == read_position) {
                 // Publish bumps `wake` when it sees back_waiting: read it before the last look
                 // at `published`, so a publish in between ends the wait at once.
