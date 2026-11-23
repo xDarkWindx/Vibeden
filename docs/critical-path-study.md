@@ -562,6 +562,8 @@ das seis últimas janelas de 4 s, divididos pelo FPS da janela; o que é hipóte
 | F: listas escritas pela GPU | 2,8 ms | — |
 | F: esperando o jogo | 0,0 ms | — |
 
+- **Reproduzido numa segunda partida** (`220158`, `fa696baa`, Base com `keep`, 40,4 ms com stats): 118 drenos e 18,9 ms
+  de F parada por quadro, fence 4,9 ms em 7,3 esperas, E parado 8,3 ms, 122 acquires. A conta é a mesma.
 - **A F nunca espera o jogo.** O quadro é o caminho da F: trabalho, mais esperas pelo E, mais esperas pela GPU.
 - **O trabalho do E já é o quadro das referências de uma thread de trás.** Fritchii com o render thread desligado: 41
   FPS, 23,0 ms de trás num quadro de 24,4 ms (Extra, `PlanoCompartilhado.md`). Lichii: 43 FPS. Aqui: 23,3 ms de
@@ -675,6 +677,8 @@ não atende acquire nenhum (`ready after releasing fences 0/s`): serve só para 
 - Uma partida por número; stats inflam o E em ~6 ms; o `CvTrace` e o ETL são do mesmo dia, janelas curtas.
 - Os 43 FPS do Lichii e os 41 do Fritchii sem render thread são relatos de partidas do usuário e do Extra, não medidos
   nesta sessão; a configuração de fence deles não foi conferida (abaixo de `High` o Lichii não espera; em `High`, espera).
+- **`uniform_stream_reuse=keep` nunca foi isolado.** Em `220158`, com stats, o trecho `stage buffers` custa 2,01 µs por
+  draw contra 1,11 nas partidas sem `keep` (+2,5 ms por quadro). Pode ser custo só da estatística; falta o par sem stats.
 - O `idle` é teto: com a liberação atrás do fence o jogo espera onde precisa, e parte dos 3,5 ms pode voltar.
 - A leitura do gargalo já mudou cinco vezes nesta semana. O que derruba esta: SL-2 com a imagem certa ganhar menos de
   2,5 ms nos dois braços.

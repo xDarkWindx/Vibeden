@@ -107,6 +107,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Onde está a distância do Ocarina para as referências (28 contra 41 a 55 FPS)? | Em tempo morto, não em trabalho: o E trabalha 23,3 ms num quadro de 36,1 (Fritchii sem render thread: 23,0 em 24,4). Fence forçado 5 ms, listas, e passo travado (121 drenos por quadro). | medido, 1 partida por braço | `critical-path-study.md` 8.1 |
 | O que a Frente fazia enquanto o E passava fome (Combo, kernel)? | De 11,55 ms por quadro: 5,62 esperando a thread de fences, 3,93 esperando o driver, 1,04 na CPU. O dreno não é tempo morto: o E trabalha em 92% dele. | medido, ETL de 37 quadros, `tools/etl-ledger` | `critical-path-study.md` 8.1 |
 | Por que a Frente drena em 73 acquires por quadro? | 51 são "maior ou igual" sobre QMD por sinal (sem nota na Frente), 15 são igualdade com o alvo já publicado, 7 legítimos; mais 33 rechecagens de igualdade, que drenam sempre. | medido (`095412`) e verificado no código | `critical-path-study.md` 8.3 |
+| `uniform_stream_reuse=keep` rende na Base? | Não isolado. Com stats (`220158`, `fa696baa`) o trecho `stage buffers` sobe de 1,11 para 2,01 µs por draw (+2,5 ms por quadro) contra as partidas sem `keep`; sem stats falta o par. | hipótese; medido só com stats, 1 partida | `critical-path-study.md` 8.7 |
 
 ## Desempenho: o que os forks fazem
 
