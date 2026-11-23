@@ -988,14 +988,41 @@ inline void MarkFrontThread() noexcept {
 /// the front commits or publishes more work or the split starts/stops. Thread-local so another thread (e.g. a syncpoint
 /// action's Composite) is never accepted while the front is in its drained interval.
 inline thread_local bool front_drained{false};
+/// docs/draw-path-plan.md 32.160 (BAL-1, route e of a drain site): true on the split's front while it stands in for a
+/// drained E (E consumed everything sent) WITHOUT having waited for R: the front may read and write what E owns (E runs
+/// ahead of R the same way), and every rasterizer entry that touches what R owns catches R up first (CatchUpRender's front
+/// branch), which then promotes the interval to the full-drain one (PromoteFrontDrain). Cleared with front_drained.
+inline thread_local bool front_e_drained{false};
 inline void EnterFrontDrain() noexcept {
     front_drained = true;
 }
+/// BAL-1: a drain that waited for E only. `site` is the drain's (BackStats::DrainSite), kept for the statistics of the
+/// catch-up it defers.
+inline thread_local std::uint32_t front_e_drain_site{0};
+inline void EnterFrontEDrain(std::uint32_t site) noexcept {
+    front_e_drained = true;
+    front_e_drain_site = site;
+}
 inline void LeaveFrontDrain() noexcept {
     front_drained = false;
+    front_e_drained = false;
 }
 [[nodiscard]] inline bool OnFrontDrained() noexcept {
     return front_thread && front_drained;
+}
+/// BAL-1: the front inside an interval opened by a drain that waited for E only (whether R was caught up since or not).
+[[nodiscard]] inline bool OnFrontEDrained() noexcept {
+    return front_thread && front_e_drained;
+}
+/// BAL-1: after the front waited for R to play every packet E posted (and for E's carried operations) inside an E-drained
+/// interval: the interval is now the full-drain one (E consumed everything, R played everything, until the next publish).
+/// Returns whether it promoted (false outside such an interval, or when it already was one).
+inline bool PromoteFrontDrain() noexcept {
+    if (!front_thread || !front_e_drained || front_drained) {
+        return false;
+    }
+    front_drained = true;
+    return true;
 }
 
 /// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs

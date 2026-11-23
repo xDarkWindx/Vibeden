@@ -35,7 +35,7 @@ REASONS = {
                   'Video memory)',
     'basic-wait': 'a stamp around a wait or once per submission, frame or command, for a basic line',
     'policy-line': 'a counter of a basic line that prints only with its policy (acquire answer, GPU-written lists, '
-                   'render thread, memos, buffer commands, draw sides parallel)',
+                   'routes, render thread, memos, macro write batch, buffer commands, draw sides parallel)',
     'alarm': 'feeds an alarm, which prints its line at every level',
     'frame-stats': 'the frame CSV and the [FrameStats] lines, outside the report',
     'shader-builds': 'the [Shaders] slow lines, at every level',
