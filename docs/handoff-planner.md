@@ -13,7 +13,7 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **Próxima ação: a rodada BAL e P-4, uma só** (`windows-pending.md`). Depois, o resto do lote de 32.162, se o P-4 render.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
-  do diagnóstico por camada: `plan.md` 4; o próximo item é reclassificar as sondas das estatísticas por nível (`backlog.md`).
+  do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
 - **Perfis** em `tools/windows/vibeden.profiles.psd1`; `play` é o padrão; `eosnow` só em jogo novo.
 - **Limpeza de docs de 2026-11-23:** ~1,2 MB foram aos registros de `history/`; 32 pastas saíram de `docs/logs`.
 - Bloqueio: nenhum.

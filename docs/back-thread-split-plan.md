@@ -9,7 +9,7 @@ fase 0 (3.1 a 3.6), as rodadas 3.7 a 3.22 (fica a 3.14) e o item L (6).
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
 | Níveis e grupos do relatório de estatísticas | `aprovado`; Stats-D1 entregue em 3.36; MSVC e básico no FE vistos; médio/verify e serviço AM seguem no lote existente | usuário | 3.34; `windows-pending.md` |
-| Custo das estatísticas por nível (3.38) | `em implementação` | codador (subagente) | — |
+| Custo das estatísticas por nível (3.38) | `entregue` (3.39); falta o revisor e a medida `play` contra `base` | revisor; usuário | — |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -513,4 +513,31 @@ ficou mais barato: é uma partida `play` contra `base` no Windows, e o que derru
 
 **Fora deste item.** Os 41 contadores do `Render thread` e de `Routes` que não passam por `Enabled()`; a linha de GPU
 ocupada; transformar `report_dropped` em alarme.
+
+### 3.39 Relato: custo das estatísticas por nível (codador por subagente, 2026-11-23; `912e6436`..`0cf47e26`, merge `6bc6ef74`; conferido pelo planejador na árvore juntada; sem build do Windows)
+
+- **Sítios:** 150 `Enabled()` saíram dos chamadores (96 portões de médio, 66 de completo); pelo cabeçalho mudaram
+  `Mark` (~40 sítios, `SpanProbes`), `LockTimer` (24, `LockProbes`), os callbacks do jogo, `MacroWriteScope` e
+  `CountInvalidations`. Ficaram em `Enabled()` 131, todos em `tools/stats-sites/enabled-sites.tsv` com o motivo
+  (linha de política 40, espera do básico 24, alarme 14, shader builds 11, FrameStats 10, linha do básico 6, o resto misto).
+- **Relatório (harness, políticas padrão):** básico 8 linhas (`Back thread`, `Threads`, `Video memory`,
+  `Back thread waits`, `Vulkan worker`, listas da GPU, `Split handoffs`, `Geometry bind memo`); médio 31; completo 64,
+  com a linha `Statistics change the run at this level: ...` depois do cabeçalho. Alarme abaixo do nível da linha sai
+  curto, só com o campo do alarme.
+- **No básico, por draw:** 2 carimbos de `prepare` (o fim é `BackStats::PrepareEndStamp`), 2 do `DrawLockHold`,
+  incrementos não atômicos e ~30 leituras de `probe_lines` com desvio. Por entrada do anel: classificação e um teste.
+  Por escrita do jogo: nenhum atômico nem carimbo.
+- **`ThreadBudget`** ganhou um leitor por consumidor (`Reader`) e `SetReportWanted`, independente do overlay.
+- **Desvios decididos pelo codador:** `Report` não toma contador de linha que não imprime (contraria 3.29, ponto 4.3;
+  o caso de resíduo do harness segue o contrato novo). **A linha `Cache locks` foi ao médio levando
+  `Split front: drains/s waiting`, de contadores básicos: pedido de seguimento para trazê-la à `Split handoffs`.**
+- **Conferido pelo planejador na árvore juntada:** `msvc-check` 0 achados em 40 arquivos (1 não verificado,
+  `vk_texture_cache.cpp`), `back-stats` 46 casos em 6 execuções, `stats_sites.py --check` 131 sítios e 0 problemas,
+  `policy` 123, `overlay-figures` 29 em 9, `test_perf_report.py`, `frame-stats` `o2` 520 em 3 execuções seguidas. Uma
+  execução do `frame-stats` ao lado de outro harness falhou num caso antigo de concorrência (`render thread PD2-E4-B3`,
+  `submits > 0`): carga da máquina, sozinho passa; está no `backlog.md`.
+- **Relato, não conferido por mim:** as mutações (33 de 34 do back-stats, 10 do thread budget, 8 do stats-sites, todas
+  mortas), os outros harnesses e o `msvc-check --all-lines` das unidades do Vulkan (1 achado antigo, de `6551f30fb`).
+- **Não rodou:** `storage-cache-harness` e `command-list-harness` já não compilavam na base; nenhum jogo.
+- **O que derrubaria:** `play` contra `base` no Windows com a diferença ainda em ~1 FPS.
 
