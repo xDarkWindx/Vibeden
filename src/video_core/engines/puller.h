@@ -154,6 +154,9 @@ private:
     /// suspension already logged the alarm.
     u64 suspended_since_ns{};
     bool suspension_alarmed{};
+    /// SL-3 (acquire_equal=latched): the word of this suspension is in the latch table, at this device address.
+    bool latch_registered{};
+    u64 latch_device{};
     void BeginSuspension(DmaPusher& dma_pusher);
     void CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns);
 

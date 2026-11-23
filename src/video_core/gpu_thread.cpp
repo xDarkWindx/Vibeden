@@ -57,6 +57,10 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         const bool event_wake = Core::Policy::Session().front_wake_event;
         FW::SessionWords().Clear();
         FW::enabled.store(event_wake, std::memory_order_relaxed);
+        // SL-3: the latch is lit by the landing writes with or without the event wake.
+        const bool latch = Core::Policy::Session().acquire_equal_latched;
+        FW::latching.store(latch, std::memory_order_relaxed);
+        FW::tracking.store(event_wake || latch, std::memory_order_relaxed);
         constexpr auto PendingPoll = std::chrono::microseconds{500};
         constexpr auto PendingPollSlice = std::chrono::microseconds{20};
         constexpr auto PendingSleep = std::chrono::microseconds{500};

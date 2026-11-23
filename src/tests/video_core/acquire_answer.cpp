@@ -995,3 +995,129 @@ TEST_CASE("AcquireAnswer counters: not met by producer and the equal ones whose 
                     "other 0/s; equal acquires not met with the target already published: fresh 1/s, polls 1/s") !=
           std::string::npos);
 }
+
+// SL-3 (acquire_equal=latched, docs/critical-path-study.md 8.6): the latch of a suspended equal acquire.
+TEST_CASE("AcquireAnswer SL-3: a write that lands with the target lights the latch, which stays lit until taken",
+          "[acquire-answer][sl3]") {
+    namespace FW = VideoCommon::FrontWake;
+    FW::SuspendedWords words;
+    int owner = 0;
+    std::uint64_t position = 0;
+    REQUIRE(words.Add(&owner, 0x1000, 5, A::OpAcquireEqual));
+    CHECK_FALSE(words.TakeLit(&owner, position));
+    // A write that does not meet it, or lands on another word, lights nothing.
+    CHECK_FALSE(words.OnWrite(0x1000, 4, 30));
+    CHECK_FALSE(words.OnWrite(0x1004, 5, 30));
+    CHECK_FALSE(words.TakeLit(&owner, position));
+    CHECK(words.OnWrite(0x1000, 5, 40));
+    CHECK(words.TakeLit(&owner, position));
+    CHECK(position == 40);
+    CHECK_FALSE(words.TakeLit(&owner, position)); // taken: dark again
+}
+
+TEST_CASE("AcquireAnswer SL-3: a counter that goes from N to N+1 before the poll is seen by the latch",
+          "[acquire-answer][sl3]") {
+    namespace FW = VideoCommon::FrontWake;
+    FW::SuspendedWords words;
+    int owner = 0;
+    std::uint64_t position = 0;
+    REQUIRE(words.Add(&owner, 0x2000, 7, A::OpAcquireEqual));
+    CHECK(words.OnWrite(0x2000, 7, 50));
+    CHECK_FALSE(words.OnWrite(0x2000, 8, 60)); // N+1 does not meet N, and does not unlight it
+    // The poll comes after both: with the word read it would see 8 and wait for ever; the latch says 7 landed.
+    CHECK(words.TakeLit(&owner, position));
+    CHECK(position == 50);
+    // Two lighting writes before one poll: the front waits for the later entry.
+    CHECK(words.OnWrite(0x2000, 7, 70));
+    CHECK(words.OnWrite(0x2000, 7, 90));
+    CHECK(words.TakeLit(&owner, position));
+    CHECK(position == 90);
+    // A new registration (a new suspension) starts dark; a removed one lights nothing.
+    CHECK(words.OnWrite(0x2000, 7, 100));
+    REQUIRE(words.Add(&owner, 0x2000, 7, A::OpAcquireEqual));
+    CHECK_FALSE(words.TakeLit(&owner, position));
+    words.Remove(&owner);
+    CHECK_FALSE(words.OnWrite(0x2000, 7, 110));
+}
+
+TEST_CASE("AcquireAnswer SL-3: a full table does not register (the poll keeps the drain)", "[acquire-answer][sl3]") {
+    namespace FW = VideoCommon::FrontWake;
+    FW::SuspendedWords words;
+    std::array<int, FW::SuspendedWords::Capacity + 1> owners{};
+    for (std::size_t i = 0; i < FW::SuspendedWords::Capacity; ++i) {
+        REQUIRE(words.Add(&owners[i], 0x1000 + 4 * i, 1, A::OpAcquireEqual));
+    }
+    CHECK_FALSE(words.Add(&owners[FW::SuspendedWords::Capacity], 0x9000, 1, A::OpAcquireEqual));
+    std::uint64_t position = 0;
+    CHECK_FALSE(words.OnWrite(0x9000, 1, 5));
+    CHECK_FALSE(words.TakeLit(&owners[FW::SuspendedWords::Capacity], position));
+    // A mask acquire is never met by the latch.
+    words.Clear();
+    REQUIRE(words.Add(&owners[0], 0x1000, 1, 0x8));
+    CHECK_FALSE(words.OnWrite(0x1000, 1, 5));
+}
+
+TEST_CASE("AcquireAnswer SL-3: OnLanded lights the latch only while it is tracked", "[acquire-answer][sl3]") {
+    namespace FW = VideoCommon::FrontWake;
+    int owner = 0;
+    std::uint64_t position = 0;
+    FW::SessionWords().Clear();
+    REQUIRE(FW::SessionWords().Add(&owner, 0x3000, 2, A::OpAcquireEqual));
+    FW::tracking.store(false);
+    FW::OnLanded(0x3000, 2, 11);
+    CHECK_FALSE(FW::SessionWords().TakeLit(&owner, position)); // default: nothing runs
+    FW::latching.store(true);
+    FW::tracking.store(true); // the latch without front_wake: lit, and no notification
+    (void)FW::SessionEvent().TakeNotified(FW::Origin::Latch);
+    FW::OnLanded(0x3000, 2, 12);
+    CHECK(FW::SessionWords().TakeLit(&owner, position));
+    CHECK(position == 12);
+    CHECK(FW::SessionEvent().TakeNotified(FW::Origin::Latch) == 0);
+    FW::latching.store(false);
+    FW::tracking.store(false);
+    FW::SessionWords().Clear();
+}
+
+TEST_CASE("AcquireAnswer SL-3: the poll of a suspended equal acquire resumes, waits or drains by the valve",
+          "[acquire-answer][sl3]") {
+    CHECK(A::OnEqualPoll(true, false) == A::EqualPollStep::Resume);
+    CHECK(A::OnEqualPoll(true, true) == A::EqualPollStep::Resume);
+    CHECK(A::OnEqualPoll(false, false) == A::EqualPollStep::Wait);
+    CHECK(A::OnEqualPoll(false, true) == A::EqualPollStep::Drain);
+    // The valve: the drain of the suspension arms it, 1 ms later it opens (a write the latch does not see: the guest CPU).
+    A::Valve valve;
+    valve.Drained(1'000'000);
+    CHECK(A::OnEqualPoll(false, valve.Open(1'500'000)) == A::EqualPollStep::Wait);
+    CHECK(A::OnEqualPoll(false, valve.Open(2'000'000)) == A::EqualPollStep::Drain);
+}
+
+TEST_CASE("AcquireAnswer SL-3: a fresh equal acquire is a candidate only with the target published and nothing queued",
+          "[acquire-answer][sl3]") {
+    A::Inputs in = Ready(5);
+    in.op = A::OpAcquireEqual;
+    in.published = {true, 5, 77, A::Producer::Qmd};
+    const A::Decision published = A::Decide(in);
+    CHECK(A::FreshEqualCandidate(A::OpAcquireEqual, published));
+    CHECK(published.published_position == 77);
+    // Memory decides: equal goes on, anything else (the guest CPU reset the word) is today's drain.
+    CHECK(A::FreshEqualMemoryAgrees(5, 5));
+    CHECK_FALSE(A::FreshEqualMemoryAgrees(0, 5));
+    CHECK_FALSE(A::FreshEqualMemoryAgrees(6, 5));
+    // A published value that is not the target, a gequal acquire, a queued release, a GPU-written page: not a candidate.
+    in.published.value = 4;
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
+    in = Ready(5);
+    in.published = {true, 5, 77, A::Producer::Qmd};
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireGequal, A::Decide(in)));
+    in.op = A::OpAcquireEqual;
+    in.queued = Q(A::QueuedKind::Known, 6, 90);
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
+    in.queued = Q(A::QueuedKind::Unknown, 0, 90);
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
+    in.queued = {};
+    in.page_gpu_written = true;
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
+    in.page_gpu_written = false;
+    in.published.found = false;
+    CHECK_FALSE(A::FreshEqualCandidate(A::OpAcquireEqual, A::Decide(in)));
+}

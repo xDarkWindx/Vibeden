@@ -443,6 +443,10 @@ struct Shared {
     /// landing; forced fence waits the unmet acquire skipped; deferred reports the publication dropped (any mode).
     std::atomic<u64> landing_fenced{}, landing_fenced_ticks{}, landing_forced_waits_avoided{};
     std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
+    /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
+    /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
+    std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},
+        acquire_equal_fresh_answered{}, acquire_equal_fresh_memory_differs{};
     /// C-2 (docs/ocarina-walk-design.md 38): draw.end in an instance loop the front left out (Maxwell3D::FrontWrite);
     /// each would have been an instance accumulated on the back (DrawEndOutcomes, the D4 line).
     std::atomic<u64> draw_end_not_sent{};

@@ -104,7 +104,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     ++list_cut_epoch; // 15.59: the cuts before this start are forgotten
     // docs/draw-path-plan.md 27 (the QMD feed): with acquire_answer other than drain the back publishes the semaphore
     // words it writes; a new ring starts the table empty (its positions are of the old ring). Before the back starts.
-    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain) {
+    // SL-3 (acquire_equal=latched) needs the published words and the notes too.
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain ||
+        Core::Policy::Session().acquire_equal_latched) {
         Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
         Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
     }
@@ -158,7 +160,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
     front_notes = macro_sim != nullptr || macro_md != nullptr;
     // C-3 relaxed (docs/draw-path-plan.md 27): the release notes exist with acquire_answer at noted or verify; a new ring
     // starts them empty (positions begin again).
-    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain) {
+    if (Core::Policy::Session().acquire_answer != Core::Policy::AcquireAnswer::Drain ||
+        Core::Policy::Session().acquire_equal_latched) {
         release_notes = std::make_unique<Tegra::Engines::AcquireAnswer::ReleaseNotes>();
         BackStats::shared.acquire_answer.mode.store(static_cast<u8>(Core::Policy::Session().acquire_answer),
                                                     std::memory_order_relaxed); // the "Acquire answer" line prints

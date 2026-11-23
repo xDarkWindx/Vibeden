@@ -253,6 +253,12 @@ NativeAcquireFences::Mode AcquireFencesMode() {
     return mode;
 }
 
+// SL-3 (docs/critical-path-study.md 8.6): policy acquire_equal, read once by the front.
+bool EqualLatched() {
+    static const bool latched = Core::Policy::Session().acquire_equal_latched;
+    return latched;
+}
+
 // SL-2 (docs/critical-path-study.md 8.6): policy release_landing, read once by the front.
 bool ReleaseLandingFenced() {
     static const bool fenced = Core::Policy::Session().release_landing_fenced;
@@ -376,10 +382,13 @@ void Puller::BeginSuspension(DmaPusher& dma_pusher) {
     suspended_since_ns = NowNanoseconds();
     suspension_alarmed = false;
     // SL-1 (front_wake=event): the word this channel waits for, so that the write that lands on it wakes the front.
-    if (VideoCommon::FrontWake::enabled.load(std::memory_order_relaxed) && native_acquire) {
+    // SL-3 (acquire_equal=latched): the same registration holds the latch the poll of an equal acquire looks at.
+    latch_registered = false;
+    if (VideoCommon::FrontWake::tracking.load(std::memory_order_relaxed) && native_acquire) {
         if (const auto device = dma_pusher.memory_manager.GpuToCpuAddress(native_acquire->address)) {
-            (void)VideoCommon::FrontWake::SessionWords().Add(this, *device, native_acquire->value,
-                                                             native_acquire->operation);
+            latch_registered = VideoCommon::FrontWake::SessionWords().Add(this, *device, native_acquire->value,
+                                                                          native_acquire->operation);
+            latch_device = *device;
         }
     }
 }
@@ -426,6 +435,47 @@ bool Puller::CanResumeNativeAcquire(DmaPusher& dma_pusher, bool idle) {
     }
     CheckSuspensionAlarm(dma_pusher, NowNanoseconds());
     namespace BackStats = VideoCommon::BackStats;
+    // SL-3 (acquire_equal=latched, docs/critical-path-study.md 8.6; the model of xLichx 1d471c6 puller.cpp CanResumeAcquire):
+    // a poll of an equal acquire whose word is in the latch table does not drain. The write that lands with the target
+    // value (the back, the fence thread) lights the latch, so the counter that goes on to N+1 is not missed; a write the
+    // latch does not see (the guest CPU) is found by the drain of the 1 ms valve, which takes the path below as before.
+    // A mask acquire, a full table (latch_registered false) and a moved mapping keep the drain.
+    if (native_acquire->operation == AA::OpAcquireEqual && latch_registered && EqualLatched() &&
+        !dma_pusher.memory_manager.IsShuttingDown()) {
+        const u64 latch_now = NowNanoseconds();
+        const auto device = dma_pusher.memory_manager.GpuToCpuAddress(native_acquire->address);
+        if (device && *device == latch_device) {
+            u64 latch_position = 0;
+            const bool lit = VideoCommon::FrontWake::SessionWords().TakeLit(this, latch_position);
+            switch (AA::OnEqualPoll(lit, acquire_valve.Open(latch_now))) {
+            case AA::EqualPollStep::Resume:
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.acquire_equal_latch_resumed, 1);
+                }
+                // What the front reads after the acquire waits for the entry that wrote the word.
+                VideoCommon::GpuSplit::Get().NoteQueuedRelease(latch_position);
+                acquire_observed = native_acquire->value; // what the latch saw land; the word is not read
+                if (VideoCommon::CmdDiag::enabled.load(std::memory_order_relaxed)) {
+                    auto& split = VideoCommon::GpuSplit::Get();
+                    VideoCommon::CmdDiag::NoteDependency({reinterpret_cast<u64>(&dma_pusher.channel_state),
+                        dma_pusher.memory_manager.GetID(), split.Active() ? split.CommandCapturePosition() : VideoCommon::CmdDiag::owner_position,
+                        native_acquire->address, acquire_observed, native_acquire->value, true, false});
+                }
+                return true;
+            case AA::EqualPollStep::Wait:
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.acquire_equal_poll_waits, 1);
+                }
+                return false;
+            case AA::EqualPollStep::Drain:
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.acquire_equal_valve_drains, 1);
+                }
+                acquire_valve.Drained(latch_now);
+                break;
+            }
+        }
+    }
     // docs/draw-path-plan.md 27 (C-3 relaxed): acquire_answer=noted resumes the channel without the drain when a queued
     // release meets the acquire, and a busy poll whose queued release falls short waits without the drain until the
     // 1 ms valve opens; everything else drains, and the word is read only after it (C3-B1, 30.1). verify decides the
@@ -581,12 +631,15 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
         // decides the same, drains as drain does and compares after the drain.
         const AA::Mode answer_mode = dma_pusher.channel_state.native_abi ? AnswerMode() : AA::Mode::Drain;
         std::optional<AA::Decision> noted;
-        if (answer_mode != AA::Mode::Drain) {
+        // SL-3 (acquire_equal=latched): a fresh equal acquire is decided too, even with acquire_answer=drain.
+        const bool latched_equal = dma_pusher.channel_state.native_abi && op == GpuSemaphoreOperation::AcquireEqual &&
+                                   EqualLatched();
+        if (answer_mode != AA::Mode::Drain || latched_equal) {
             namespace BackStats = VideoCommon::BackStats;
             auto& split = VideoCommon::GpuSplit::Get();
             noted = DecideWithoutDrain(dma_pusher, static_cast<u32>(op), regs.semaphore_address.SemaphoreAddress(),
                                        regs.semaphore_sequence);
-            if (BackStats::Enabled()) {
+            if (answer_mode != AA::Mode::Drain && BackStats::Enabled()) {
                 auto& counters = BackStats::shared.acquire_answer;
                 AA::CountDecision(counters.fresh, *noted);
                 // The share a front prediction of compute QMD releases could answer (not built: the QMD is read on the
@@ -599,6 +652,24 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                 // What the front reads after the acquire waits for the work sent before the release.
                 split.NoteQueuedRelease(noted->release_position);
                 return;
+            }
+            // SL-3: the back published exactly the target, nothing is queued to the word and its page is not
+            // GPU-written (Decide); the word in guest memory must say the same before the acquire goes on. The read is
+            // unsynchronised (the guest CPU may be storing the word, C3-B1): a stale value only sends the acquire to
+            // the drain below, which is what happened before; the published value alone is not trusted, since the guest
+            // CPU resets equality words without the table seeing it.
+            if (latched_equal && answer_mode != AA::Mode::Verify && AA::FreshEqualCandidate(static_cast<u32>(op), *noted)) {
+                const u32 memory_word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
+                if (AA::FreshEqualMemoryAgrees(memory_word, regs.semaphore_sequence)) {
+                    if (BackStats::Enabled()) {
+                        BackStats::Add(BackStats::shared.acquire_equal_fresh_answered, 1);
+                    }
+                    split.NoteQueuedRelease(noted->published_position);
+                    return;
+                }
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.acquire_equal_fresh_memory_differs, 1);
+                }
             }
         }
         // Acquires read what the back may still have to write: let it finish first. From here
@@ -687,7 +758,7 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         native_acquire = NativeSemaphoreWait{regs.semaphore_address.SemaphoreAddress(), regs.semaphore_sequence, static_cast<u32>(op)};
                         BeginSuspension(dma_pusher);
                         acquire_fences.Begin(); // a new suspension owes its forced wait (V1.2)
-                        if (answer_mode != AA::Mode::Drain) {
+                        if (answer_mode != AA::Mode::Drain || latched_equal) {
                             acquire_valve.Drained(NowNanoseconds()); // the drain above opens the 1 ms window
                         }
                         acquire_observed = word;

@@ -505,6 +505,19 @@ inline constexpr std::array<Machine::Mode, 2> kReleaseLandingModes{{
      "experiment SL-2: a release marked as a fence lands behind a fence of its own, after the downloads before it; the "
      "unmet acquire does not wait for the GPU; off by default"},
 }};
+// acquire_equal (docs/critical-path-study.md 8.3 to 8.6, SL-3): how the front answers an AcquireEqual semaphore acquire
+// without draining the back. "drain" (the default) as before: a fresh one never answers from a published word, and every
+// poll of a suspended one drains. "latched" (experiment; the model of xDarkWindx/xLichx 1d471c6, nx2.h
+// Nx2SemaphoreWaiters and puller.cpp CanResumeAcquire): a poll of a suspended one waits for the latch the landing write
+// lights (the back or the fence thread; the guest CPU is seen by the 1 ms valve), and a fresh one whose target the back
+// published, with no release queued and the word in memory equal, goes on without the drain. Needs the notes of
+// acquire_answer (it turns them on by itself). Read once. No alias.
+inline constexpr std::array<Machine::Mode, 2> kAcquireEqualModes{{
+    {"drain", "compat", ""},
+    {"latched", "experimental",
+     "experiment SL-3: an equal acquire is not drained for: a suspended one waits for the latch of the landing write, a "
+     "fresh one met by the published word and memory goes on; off by default"},
+}};
 inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
     {"skip-free", "experimental",
      "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
@@ -529,7 +542,7 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 40> kEntries{{
+inline constexpr std::array<Machine::Entry, 41> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -584,6 +597,7 @@ inline constexpr std::array<Machine::Entry, 40> kEntries{{
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_wake", kFrontWakeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"release_landing", kReleaseLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -701,6 +715,8 @@ struct Snapshot {
     bool front_wake_event;
     /// release_landing (docs/critical-path-study.md 8.6, SL-2): true for "fenced", false for "at-once".
     bool release_landing_fenced;
+    /// acquire_equal (docs/critical-path-study.md 8.6, SL-3): true for "latched", false for "drain".
+    bool acquire_equal_latched;
 };
 
 template <class Reader>
@@ -796,6 +812,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool collector_reach_skip_free = resolution.selected[37].mode == 0;
     const bool front_wake_event = resolution.selected[38].mode == 1;
     const bool release_landing_fenced = resolution.selected[39].mode == 1;
+    const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -803,7 +820,7 @@ Snapshot Resolve(Reader&& reader) {
             ring_shortcuts_on, draw_sides_split, draw_sides_parallel, gpu_list_reads, superseded_targets_sweep,
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
-            geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced};
+            geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

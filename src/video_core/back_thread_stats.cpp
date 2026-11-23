@@ -1168,6 +1168,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
                    per_s(Take(shared.report_dropped_suppressed)));
     }
+    // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
+    STATS_LINE(Split, Medium, false,
+               "Acquire equal (SL-3, acquire_equal={}): polls resumed by the latch {:.0f}/s, polls that waited {:.0f}/s, "
+               "valve drains {:.0f}/s; fresh acquires answered by the published word and memory {:.0f}/s, fresh ones where "
+               "memory disagreed {:.0f}/s",
+               Core::Policy::Session().acquire_equal_latched ? "latched" : "drain",
+               per_s(Take(shared.acquire_equal_latch_resumed)), per_s(Take(shared.acquire_equal_poll_waits)),
+               per_s(Take(shared.acquire_equal_valve_drains)), per_s(Take(shared.acquire_equal_fresh_answered)),
+               per_s(Take(shared.acquire_equal_fresh_memory_differs)));
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "

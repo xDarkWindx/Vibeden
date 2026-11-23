@@ -357,7 +357,10 @@ private:
 
 /// Called where a write lands in guest memory (query cache, compute reduction): `value` at `device_address`.
 inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
-    VideoCommon::FrontWake::OnLanded(device_address, value); // SL-1: wherever it lands (one load while off)
+    // SL-1, SL-3: wherever it lands (one load while off); the position is the one the publication would carry.
+    VideoCommon::FrontWake::OnLanded(device_address, value,
+                                     publishing.active ? publishing.position
+                                                       : VideoCommon::FrontWake::SuspendedWords::UnknownPosition);
     if (publishing.active) [[unlikely]] {
         SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer);
     }
@@ -372,7 +375,9 @@ inline void ForgetLanded(std::uint64_t device_address) {
 /// A query report landed at `device_address` (query_cache.h): `value` as one word, or (`long_report`) as two words
 /// followed by a timestamp, which is not a semaphore value and is forgotten.
 inline void PublishLandedReport(std::uint64_t device_address, std::uint64_t value, bool long_report) {
-    VideoCommon::FrontWake::OnLanded(device_address, static_cast<std::uint32_t>(value)); // SL-1
+    VideoCommon::FrontWake::OnLanded(device_address, static_cast<std::uint32_t>(value), // SL-1, SL-3
+                                     publishing.active ? publishing.position
+                                                       : VideoCommon::FrontWake::SuspendedWords::UnknownPosition);
     if (!publishing.active) [[likely]] {
         return;
     }
@@ -442,6 +447,9 @@ struct Decision {
     /// NotMet of an equal acquire by a published value that already equals the target (C3-E3-D2, statistics): the word
     /// held what it asked for, but the front cannot trust it (the guest CPU resets equality words).
     bool published_equals_target{};
+    /// SL-3: NotMet of an equal acquire by a published value (published_equals_target says whether it is the target):
+    /// the position the back ran that release by. Read only with acquire_equal=latched.
+    std::uint64_t published_position{};
 };
 
 /// The reason, among those that need neither the notes' payload nor the word, why the decision drains; None if none.
@@ -539,6 +547,8 @@ struct Decision {
         if (in.op == OpAcquireEqual) {
             Decision not_met{Answer::NotMet, Reason::None, 0, in.published.producer, in.published.value};
             not_met.published_equals_target = in.published.value == in.value;
+            // SL-3 (acquire_equal=latched): the position the back ran the release by, for the fresh acquire it answers.
+            not_met.published_position = in.published.position;
             return not_met;
         }
         if (in.published.value >= in.value) {
@@ -618,6 +628,33 @@ private:
         return {PollStep::Drain, DrainCause::Valve};
     }
     return {PollStep::Wait, DrainCause::None};
+}
+
+/// SL-3 (docs/critical-path-study.md 8.6, acquire_equal=latched), a suspended equal acquire whose channel waits in the
+/// latch table. The latch is lit by the write that lands with the target value (FrontWake::SuspendedWords::OnWrite: the
+/// back or the fence thread), so a counter that goes on from N to N+1 is not missed by the poll that waited for N. A
+/// write the latch does not see (the guest CPU) is found by the drain the 1 ms valve opens.
+enum class EqualPollStep : std::uint8_t {
+    Resume, ///< the latch is lit: the channel goes on without a drain
+    Wait,   ///< dark, the valve closed: poll again later without a drain
+    Drain,  ///< dark and the valve open: drain and read as before
+};
+[[nodiscard]] constexpr EqualPollStep OnEqualPoll(bool latch_lit, bool valve_open) {
+    if (latch_lit) {
+        return EqualPollStep::Resume;
+    }
+    return valve_open ? EqualPollStep::Drain : EqualPollStep::Wait;
+}
+
+/// SL-3, a fresh equal acquire: the decision is a candidate to be answered by the published word when the back published
+/// exactly the target with no release queued to the word, the page not GPU-written and the mapping stable (Decide
+/// reached its published branch). The caller then reads the word from guest memory and asks FreshEqualMemoryAgrees.
+[[nodiscard]] constexpr bool FreshEqualCandidate(std::uint32_t op, const Decision& decision) {
+    return op == OpAcquireEqual && decision.answer == Answer::NotMet && decision.published_equals_target;
+}
+/// The word read from guest memory (without a lock: a stale value only sends the acquire to the drain) equals the target.
+[[nodiscard]] constexpr bool FreshEqualMemoryAgrees(std::uint32_t memory_word, std::uint32_t target) {
+    return memory_word == target;
 }
 
 /// Verify: how the drained word disagrees with what noted would have answered.

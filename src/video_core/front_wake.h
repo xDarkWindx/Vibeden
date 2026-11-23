@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -73,6 +74,11 @@ private:
 
 /// Off unless front_wake=event (set before the GPU thread starts): the hooks then cost one relaxed load.
 inline std::atomic<bool> enabled{false};
+/// SL-3 (acquire_equal=latched, set with `enabled` before the GPU thread starts): the landed writes light the latch of
+/// the words suspended channels wait for, with or without front_wake. `tracking` is `enabled || latching`: the one load
+/// of OnLanded while both are off.
+inline std::atomic<bool> latching{false};
+inline std::atomic<bool> tracking{false};
 
 [[nodiscard]] inline Event& SessionEvent() {
     static Event event;
@@ -88,7 +94,11 @@ public:
     static constexpr std::uint32_t OpEqual = 0x1;
     static constexpr std::uint32_t OpGequal = 0x4;
 
+    /// A position the front cannot wait for precisely: it waits for everything sent (NoteQueuedRelease clamps it).
+    static constexpr std::uint64_t UnknownPosition = ~std::uint64_t{0};
+
     /// False when the table is full: that channel is not woken by its latch (the polls still find it).
+    /// A new registration starts with the latch dark.
     bool Add(const void* owner, std::uint64_t device, std::uint32_t value, std::uint32_t op) {
         std::scoped_lock lock{mutex};
         Entry* slot = nullptr;
@@ -137,15 +147,40 @@ public:
         return false;
     }
 
-    /// A write of `value` landed at the word at `device`: true when it meets a suspended channel (the caller wakes the
-    /// front). A mask acquire is never met here: its polls find it.
-    [[nodiscard]] bool OnWrite(std::uint64_t device, std::uint32_t value) {
+    /// A write of `value` landed at the word at `device`, by the entry that the back runs by `position`: true when it
+    /// meets a suspended channel (the caller wakes the front), whose latch it lights, and stays lit until the front
+    /// takes it (TakeLit): a counter that goes on to N+1 does not unlight the latch a write of N lit. A mask acquire is
+    /// never met here: its polls find it.
+    [[nodiscard]] bool OnWrite(std::uint64_t device, std::uint32_t value, std::uint64_t position = UnknownPosition) {
         if (count.load(std::memory_order_acquire) == 0) [[likely]] {
             return false;
         }
         std::scoped_lock lock{mutex};
-        for (const auto& entry : entries) {
+        bool met = false;
+        for (auto& entry : entries) {
             if (entry.owner != nullptr && entry.device == device && Meets(entry.op, entry.value, value)) {
+                // The latest position of the lit writes: what the front waits for after it resumes.
+                entry.lit_position = entry.lit ? (std::max)(entry.lit_position, position) : position;
+                entry.lit = true;
+                met = true;
+            }
+        }
+        return met;
+    }
+
+    /// Front (SL-3): whether the latch of `owner` is lit; takes it (dark again) and gives the position of the write.
+    [[nodiscard]] bool TakeLit(const void* owner, std::uint64_t& position) {
+        if (count.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        for (auto& entry : entries) {
+            if (entry.owner == owner) {
+                if (!entry.lit) {
+                    return false;
+                }
+                position = entry.lit_position;
+                entry.lit = false;
                 return true;
             }
         }
@@ -168,6 +203,8 @@ private:
         std::uint64_t device{};
         std::uint32_t value{};
         std::uint32_t op{};
+        bool lit{};
+        std::uint64_t lit_position{};
     };
     std::mutex mutex;
     std::array<Entry, Capacity> entries{};
@@ -179,9 +216,14 @@ private:
     return words;
 }
 
-/// Called where a write lands in guest memory (acquire_answer.h PublishLanded and PublishLandedReport).
-inline void OnLanded(std::uint64_t device, std::uint32_t value) {
-    if (enabled.load(std::memory_order_relaxed) && SessionWords().OnWrite(device, value)) [[unlikely]] {
+/// Called where a write lands in guest memory (acquire_answer.h PublishLanded and PublishLandedReport): `position` is
+/// the one the back runs the write's entry by (SuspendedWords::UnknownPosition when no publishing scope is active).
+inline void OnLanded(std::uint64_t device, std::uint32_t value,
+                     std::uint64_t position = SuspendedWords::UnknownPosition) {
+    if (!tracking.load(std::memory_order_relaxed)) [[likely]] {
+        return;
+    }
+    if (SessionWords().OnWrite(device, value, position) && enabled.load(std::memory_order_relaxed)) [[unlikely]] {
         SessionEvent().Notify(Origin::Latch);
     }
 }
