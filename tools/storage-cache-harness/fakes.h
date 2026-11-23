@@ -78,6 +78,9 @@ struct Engine {
              u32 const_buffer_enable_mask=0; std::array<Cbuf,8> const_buffer_config{}; } launch_description;
     std::optional<GPUVAddr> indirect;
     std::optional<GPUVAddr> GetIndirectComputeAddress() const { return indirect; }
+    // docs/critical-path-study.md 8.6, SL-5: a grid a list slot holds is unknown, as an indirect one.
+    std::optional<u32> list_slot;
+    std::optional<u32> GetIndirectListSlot() const { return list_slot; }
 };
 using GLintptr = long long;
 inline int gl_calls=0;

@@ -112,7 +112,7 @@ GROUPS=[
    'native-window-without-prefix': ('const u64 prefix = is_written ? gpu_prefix : device_prefix;', 'const u64 prefix = 0 * (gpu_prefix + device_prefix);'),
    'native-marked-bytes-count-reads': ('if (effects.is_written && VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State', 'if (VideoCommon::BackStats::Enabled()) {\n        namespace BackStats = VideoCommon::BackStats;\n        using State'),
    # Inventory 7.9.26 (7.9-B5): the real adapter, from the QMD to the mark of the Binding.
-   'reach-ignores-indirect': ('if (!kepler_compute->GetIndirectComputeAddress()) {', 'if (true) {'),
+   'reach-ignores-indirect': ('if (!kepler_compute->GetIndirectComputeAddress() && !kepler_compute->GetIndirectListSlot()) {', 'if (true) {'),
    'reach-indirect-grid-of-one': ('std::optional<std::array<u32, 3>> grid;', 'std::optional<std::array<u32, 3>> grid{std::array<u32, 3>{1, 1, 1}};'),
    'reach-fixed-block': ('const std::array<u32, 3> block{launch_desc.block_dim_x, launch_desc.block_dim_y, launch_desc.block_dim_z};', 'const std::array<u32, 3> block{1, 1, 1}; (void)launch_desc;'),
    'reach-fixed-grid': ('grid = std::array<u32, 3>{launch_desc.grid_dim_x, launch_desc.grid_dim_y, launch_desc.grid_dim_z};', 'grid = std::array<u32, 3>{1, 1, 1};'),
