@@ -492,6 +492,110 @@ TEST_CASE("AcquireAnswer published: the back publishes while the front reads; a 
     CHECK(positions_back == 0);
 }
 
+TEST_CASE("AcquireAnswer published: two writers on one word; the same writer's last publish wins, a handoff with another "
+          "value invalidates until the last writer publishes again",
+          "[acquire-answer]") {
+    using W = A::PublishedWords::Writer;
+    A::PublishedWords table;
+    constexpr std::uint64_t word = 0x5000;
+    // One writer: program order, the last publish wins (the default writer is the back).
+    table.Publish(word, 1, 10, A::Producer::Puller);
+    table.Publish(word, 2, 20, A::Producer::Qmd);
+    CHECK(table.At(word).value == 2);
+    CHECK(table.At(word).position == 20);
+    CHECK(table.At(word).producer == A::Producer::Qmd);
+    // The fence thread lands the same value: the table is right either way; the larger position and the later meta stay.
+    table.Publish(word, 2, 15, A::Producer::Report3D, W::Fence);
+    CHECK(table.At(word).found);
+    CHECK(table.At(word).position == 20);
+    CHECK(table.At(word).producer == A::Producer::Report3D);
+    // The back publishes another value after the fence thread's: memory may hold either; the slot says "not found".
+    table.Publish(word, 3, 30, A::Producer::Report3D, W::Back);
+    CHECK_FALSE(table.At(word).found);
+    // The writer that wrote last publishes again: its own order holds, the slot is valid.
+    table.Publish(word, 4, 40, A::Producer::Report3D, W::Back);
+    REQUIRE(table.At(word).found);
+    CHECK(table.At(word).value == 4);
+    CHECK(table.At(word).position == 40);
+    // The fence thread publishes another value over the back's: invalid; the other word of the table is untouched.
+    table.Publish(word + 4, 9, 41, A::Producer::Qmd, W::Fence);
+    table.Publish(word, 5, 50, A::Producer::Qmd, W::Fence);
+    CHECK_FALSE(table.At(word).found);
+    CHECK(table.At(word + 4).value == 9);
+    // An invalid slot stays invalid for the writer that did not write last (it is a handoff again) ...
+    table.Publish(word, 6, 60, A::Producer::Qmd, W::Back);
+    CHECK_FALSE(table.At(word).found);
+    // ... and a Forget by one writer is a write of an unknown value: invalid, valid again at the same writer's publish.
+    table.Publish(word, 7, 70, A::Producer::Qmd, W::Back);
+    CHECK(table.At(word).value == 7);
+    table.Publish(word, 7, 75, A::Producer::Qmd, W::Fence); // same value, other writer: kept
+    CHECK(table.At(word).position == 75);
+    CHECK(table.At(word).value == 7);
+    table.Forget(word, W::Fence);
+    CHECK_FALSE(table.At(word).found);
+    table.Publish(word, 8, 80, A::Producer::Qmd, W::Fence);
+    CHECK(table.At(word).value == 8);
+    table.Forget(word, W::Back);
+    table.Publish(word, 8, 90, A::Producer::Qmd, W::Fence); // the same value does not rescue a forgotten word
+    CHECK_FALSE(table.At(word).found);
+    // A Forget of a word that is not in the slot leaves the slot's word alone.
+    table.Publish(word, 11, 100, A::Producer::Qmd, W::Fence);
+    table.Forget(word + 8, W::Back);
+    CHECK(table.At(word).value == 11);
+}
+
+TEST_CASE("AcquireAnswer published: two writers and a reader on one slot never see a value with another write's meta "
+          "(TSan)",
+          "[acquire-answer]") {
+    using W = A::PublishedWords::Writer;
+    A::PublishedWords table;
+    constexpr std::uint64_t word = 0x7000;
+    constexpr std::uint32_t Rounds = 60000;
+    // Every write carries value v, position v * 2 + 1 and producer v % 5: a pair from two writes breaks one of them.
+    // The back writes even values, the fence thread odd ones, so every handoff changes the value.
+    const auto writer = [&](std::uint32_t first, W who) {
+        for (std::uint32_t v = first; v <= Rounds; v += 2) {
+            table.Publish(word, v, std::uint64_t{v} * 2 + 1, static_cast<A::Producer>(v % 5), who);
+            if (v % 97 == 0) {
+                table.Forget(word + 4, who); // another word of the slot's neighbourhood: must not disturb this one
+            }
+        }
+    };
+    std::atomic<int> finished{};
+    std::thread back([&] {
+        writer(2, W::Back);
+        finished.fetch_add(1);
+    });
+    std::thread fence([&] {
+        writer(1, W::Fence);
+        finished.fetch_add(1);
+    });
+    std::uint64_t found = 0, torn = 0;
+    for (bool last = false; !last;) {
+        last = finished.load() == 2; // one more pass after both stopped
+        for (int i = 0; i < 64; ++i) {
+            const auto seen = table.At(word);
+            if (!seen.found) {
+                continue;
+            }
+            ++found;
+            const std::uint32_t v = seen.value;
+            torn += (v == 0 || v > Rounds || seen.position != std::uint64_t{v} * 2 + 1 ||
+                     seen.producer != static_cast<A::Producer>(v % 5))
+                        ? 1
+                        : 0;
+        }
+    }
+    back.join();
+    fence.join();
+    CHECK(torn == 0);
+    // The last write to each writer's own value is Rounds - 1 (odd, fence) or Rounds (even, back): after both stopped
+    // the table either holds the last publish in lock order or is invalid, never anything else.
+    const auto end = table.At(word);
+    CHECK((!end.found || end.value == Rounds || end.value == Rounds - 1));
+    CHECK(found > 0);
+}
+
 TEST_CASE("AcquireAnswer polls: met resumes; not met waits until the 1 ms valve; idle turns and drain reasons drain",
           "[acquire-answer]") {
     A::Decision queued{A::Answer::MetByQueued, A::Reason::None, 9};
