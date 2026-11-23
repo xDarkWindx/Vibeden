@@ -9,6 +9,7 @@ fase 0 (3.1 a 3.6), as rodadas 3.7 a 3.22 (fica a 3.14) e o item L (6).
 | --- | --- | --- | --- |
 | Smell-D19: reinício do relatório por partida | `aprovado`; Stats-B1 fechado; compila no MSVC (partida `093557` em `d1930fc`), falta a validação em duas partidas | usuário | 3.28; `windows-pending.md` |
 | Níveis e grupos do relatório de estatísticas | `aprovado`; Stats-D1 entregue em 3.36; MSVC e básico no FE vistos; médio/verify e serviço AM seguem no lote existente | usuário | 3.34; `windows-pending.md` |
+| Custo das estatísticas por nível (3.38) | `em implementação` | codador (subagente) | — |
 
 **Estado (2026-11-07, planejador).** Este plano nasceu no eden-fefw; o branch `perf/back-thread-split` e os commits
 das rodadas ficaram lá, e o que valeu entrou na árvore do Vibeden. Resumo do que vale hoje:
@@ -459,4 +460,57 @@ Duas formas, para escolher com os números da fase 0 (baldes 2 e 3a contra o res
 
 Decisão: se a fase 1 der ≥ +5% e nenhuma regressão, B-split é o candidato natural, com a fase 0 dizendo o
 balanço. Se B não fechar no papel, C (heap bindless) volta a ser a alternativa.
+
+### 3.38 Custo das estatísticas por nível: desenho fechado (planejador, 2026-11-23; decisão do usuário em `plan.md` 4; três levantamentos por subagente, 614 sítios, só leitura; classe localizada)
+
+**Problema (verificado no código).** Os níveis só escolhem o que `Report` imprime: `BackStats::Enabled()` liga em
+qualquer nível e cobre quase todas as sondas; `BackStats::Probes(grupo, nível)` cobre poucas. Dos 614 sítios
+levantados, ~276 rodam hoje no básico e só alimentam linha de nível médio ou completo. Os mais caros no básico:
+`Mark` (20 a 28 carimbos por draw, para os spans), `LockTimer` (2 carimbos e 2 atômicos compartilhados por aquisição),
+`NoteRegisterWrite` (2 atômicos por escrita de registrador), o hash dos bytes de cada upload, os carimbos por upload e
+por imagem apagada, e ~18 atômicos por escrita retida na thread do jogo. O código tem 74 linhas (19 no básico, 20 no
+médio, 35 no completo); a tabela de 3.29 tem 32 e está defasada.
+
+**Regra.** O nível decide o que se **mede**, não só o que se imprime:
+- **Básico (`1`): mínimo e útil.** Contadores; carimbo só em volta de espera, por quadro, por submissão e os dois de
+  `prepare` por draw; nada de hash, laço, trava, nem atômico compartilhado por draw, por escrita de registrador ou por
+  escrita do jogo. Entradas de alarme rodam em qualquer nível.
+- **Médio (`2`):** mais os carimbos por etapa do draw (`Mark`, os spans), `LockTimer`, resultado do trabalho, saúde,
+  fences, contadores por binding.
+- **Completo (`3`):** tudo, sem cuidar do custo; pode mudar o comportamento, e o cabeçalho do relatório diz como.
+- Cada sítio passa de `Enabled()` para `Probes(grupo, nível)` da linha **mais barata** que ele alimenta (o grupo pedido
+  na variável continua ligando as sondas do grupo). Contador lido por linha do básico fica em `Enabled()`.
+- Numerador e denominador de uma mesma conta têm o mesmo portão. Linha só imprime campo coletado: campo fora do nível
+  sai como `n/a`, nunca como zero.
+
+**O básico depois da mudança.**
+
+| Linha | No básico |
+| --- | --- |
+| `Back thread:` | fica: draws/s, ocupado e ocioso, `prepare` e µs por draw, composite, clear, compute, dma, inline upload (carimbo por comando, não por draw); `spans` vira `n/a` |
+| `Threads:` (nova) | trabalho e giro de frente, trás, render, worker, fence e jogo, de `Common::ThreadBudget` (uma leitura por relatório; `measurement.md` 2.1) |
+| `Back thread waits:`, `Vulkan worker:`, `Split handoffs:` | ficam (carimbo só em volta de espera e por submissão) |
+| `Video memory:` | fica |
+| linhas de política (`Acquire answer`, listas da GPU, `Routes`, `Render thread`, memos, `Macro write batch`, `Buffer commands`, `Draw sides parallel`) | só os contadores, e **só com a política ativa** (hoje duas saem sempre, com zeros); os carimbos por pacote do `Render thread` vão ao médio |
+| alarmes (13) | saem em qualquer nível, só com o campo do alarme quando o resto não foi coletado |
+| `Back thread draw spans`, `Cache locks:`, `Guest callbacks by core` | **vão ao médio** |
+
+**Consertos que entram junto.** `Report` pede o censo de imagens em todo relatório, fora do `if` da linha
+(`back_thread_stats.cpp`): passa para dentro. `Report` formata as linhas que não imprime: deixa de formatar. No
+completo, `facts.diagnostic` tira o draw do caminho postado, `sides_on` desliga `draw_sides=parallel`, e
+`uniform_stream_reuse` é desviado: o cabeçalho do relatório completo passa a dizer isso numa linha.
+
+**O que muda fora do emulador.** `tools/perf-report/perf_report.py` lê o básico novo (`spans` e `Cache locks` ausentes
+dizem "peça o médio") e a linha `Threads:`. `tools/back-stats-harness` afirma a tabela nova por nível.
+`tools/windows/README.md` e `windows-pending.md` (parágrafo dos níveis) acompanham. 3.29 fica como história da variável.
+
+**Guarda contra a volta.** Uma tabela versionada dos sítios que ficam em `Enabled()`, com o motivo de cada um, e um
+conferidor que falha quando aparece um sítio novo fora dela (`tools/`, com linha em `tools/README.md`).
+
+**Verificação.** Harness do relatório nos três níveis; `msvc-check` com as unidades do Vulkan em `--all-lines`
+(`buffer_cache.h` e `texture_cache.h` são gabaritos); mutações só dos casos novos. Não se prova na nuvem que o básico
+ficou mais barato: é uma partida `play` contra `base` no Windows, e o que derrubaria é a diferença continuar em ~1 FPS.
+
+**Fora deste item.** Os 41 contadores do `Render thread` e de `Routes` que não passam por `Enabled()`; a linha de GPU
+ocupada; transformar `report_dropped` em alarme.
 

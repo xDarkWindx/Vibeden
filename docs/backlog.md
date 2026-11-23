@@ -5,7 +5,6 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| **Custo das estatísticas por nível** (usuário, 2026-11-23; decisão em `plan.md` 4): cada sonda atrás de `BackStats::Enabled()` ganha o nível da linha que a consome; o básico fica sem carimbo por item, com os tempos por thread do overlay; as entradas dos alarmes ficam em qualquer nível. Primeiro o levantamento sonda por sonda | alta: próximo item depois do overlay | `back-thread-split-plan.md` 3.29 |
 | Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | `critical-path-study.md` 8.6 |
 | `storage-cache-harness` não compila no `dev` (`NoteGuestWrite`, `SynchronizeAndMarkStorageBinding`), já em `c9529fe3` | média: harness parado esconde regressão | `draw-path-plan.md` 32.153 |
 | Retirar `uniform_stream_reuse=keep` (mitigação relaxada sem ganho demonstrado na Base); antes, um par no Combo sem stats | baixa: limpeza | `draw-path-plan.md` 32.148 |
