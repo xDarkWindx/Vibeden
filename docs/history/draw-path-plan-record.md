@@ -8105,3 +8105,113 @@ Os três bloqueios procedem. Delta **NAF-M-D1**, no lote de diagnósticos (`inbo
   harness; corrigido em commit próprio). Os fakes do `command-list-harness` ganharam `OnGpuThreadIdle` e `GetPointer`.
 - **Não feito:** o item de tempo dos harnesses (pedido à parte em `inbox/coder.md`) e o XP-3 (próxima entrega).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.140 Lote XP: as paradas e a camada 2 viram experimentos (planejador, 2026-11-22; sobre `5c61ed2f`)
+
+Regra nova (`AGENTS.md` 4.1): desempenho começa por experimento desligado por padrão, sem desenho nem revisão prévia.
+
+- **1A e 1B saem de `parado`.** O desenho de 32.116 recusou o mecanismo da referência (leitura direta da palavra,
+  release de fence postado) e pôs um próprio no lugar; foi o próprio que SP-B1 a SP-B4 bloquearam. Os dois voltam na
+  forma da referência, como XP-1 e XP-2. SP-B1 a SP-B4 passam a valer na promoção, com a medida na mão.
+- **A camada 2 (32.136) vai ao codador sem esperar o parecer:** já age só com `render_thread=on`, que é opt-in.
+- **A partida da linha D5 e o NAF-M-D1 (32.137) saem da fila:** o XP-1 responde mais barato o que eles iam medir.
+
+| | O que faz, como a referência | Política (padrão desligado) | Grandeza e previsão (hipótese) | Derruba |
+| --- | --- | --- | --- | --- |
+| XP-1 | O acquire não atendido deixa de parar F e E: a Frente posta `ReleaseFences()` no anel e suspende o canal (`xFritchx` `c36d853`, `engines/puller.cpp`, `ReleaseFencesForReadable`, ramo `no_wait`). Para a imagem, o release que o jogo espera só pousa depois do fence que leva os downloads comitados antes dele (`xLichx` `1d471c6`, `query_cache/query_cache.h:399-402`, `fence_manager.h:88-97`), ou na hora quando não há download de buffer pendente (`xFritchx`, `RasterizerVulkan::OneFollowerFenceClean`). O codador escolhe a que couber no nosso gerente de fences | `native_acquire_fences=posted` | fome do E: −3,5 ms na Base e −5 ms no Combo, o que `idle` já mediu com a imagem quebrada (32.116) | brilho ou folhagem mudam (roteiro de `speed-round.md` V1.5); menos de 1,5 ms na Base |
+| XP-2 | O acquire que a Frente não prova suspende o canal sem dreno. A Frente lê a palavra direto da memória do jogo, sem trava (valor velho só atrasa a retomada em uma volta), com latch aceso na escrita da trás e válvula de 1 ms (`xFritchx`, `engines/puller.cpp` 2540 a 2600; `nx2.h`, `Nx2SemaphoreWaiters::OnWrite`; `gpu_thread.cpp:92`) | `acquire_answer=direct` | fome do E: −1 a −2 ms na Base; no Combo cada dreno evitado também deixa de esperar o R (~3 ms) | canal preso; imagem errada |
+| XP-3 | C2-1 a C2-5 de 32.136, na ordem de lá, um commit cada | `render_thread=on` (já opt-in) | maior estágio: E do Combo de ~22 para ~17 ms | o E do Combo não cai 3 ms |
+
+- **Medida.** As peças só rendem juntas (Etapa 0: no Combo, tirar só as listas piorou), então medem-se juntas primeiro
+  e separadas depois: 60 s parado na sacada, sem stats, Base e Combo de hoje (36,1 e 39,5 ms) contra os mesmos com as
+  políticas novas. Previsto para o conjunto: Combo em 27 a 31 ms (32 a 37 FPS).
+- **O que fica para depois deste lote:** as listas sem leitura de volta (1C de 32.116, cerca de 2 ms) e o que a fome
+  do E ainda mostrar. O piso é a Frente, 18,6 ms (32.119 §1).
+- **Promoção** de cada política: com ganho e imagem certa, desenho curto do que ficou, testes, revisão do diff e A/B.
+  Sem ganho, o código sai no commit seguinte e a linha vai a `plan.md` 5.
+
+### 32.143 Leitura: Base com XP-1 e XP-2 travou aos 26 s (planejador, 2026-11-22; `3dd39272`, `docs/logs/2026-11-22-xp-3dd3927/`)
+
+- **Verificado no log (uma partida, sem stats).** `[Policy]` confirma `native_acquire_fences=posted` e
+  `acquire_answer=direct`, `render_thread=off`. A imagem 512 sai aos 23,2 s; a sessão fecha com 707 imagens; a última
+  linha do jogo é de 25,98 s e a seguinte é o `ForceStop` aos 104,1 s. 8.192 retomadas de canal até 24,6 s, sem erro
+  nem alarme. O jogo parou logo depois do vídeo de abertura, em silêncio.
+- **Hipótese (não confirmada).** Com `posted`, o release com download pendente fica em `uncommitted_operations` à
+  espera de um fence; a Frente pede esse fence uma vez por suspensão (32.141). Se o fence não nasce, o release não
+  pousa, o latch de `direct` não acende e o canal fica suspenso para sempre.
+- **Falta saber qual dos dois trava:** uma partida só com `posted` e uma só com `direct`.
+- **Regra violada pelo experimento:** nada falha em silêncio (`AGENTS.md` 5.1). Canal suspenso por mais de 2 s tem de
+  virar erro no log, com o canal, a palavra e o que está pendente, em qualquer nível de stats.
+- **C2-5 (32.142):** `parado`; a razão do codador vale (pede retrato do estado do compute e ordem do cache de buffers).
+  Retoma se, depois da medida do XP-3, o dispatch for o maior resto do E.
+
+### 32.144 Relato: o travamento do XP-1 e o alarme de 2 s (codador, 2026-11-22; causa verificada no código, não medida em jogo)
+
+- **Causa (verificado no código).** Com `native_acquire_fences=posted`, o release de um report final na criação
+  (`is_synced`, `QueryCacheBase::CounterReportAt`) ia a `FenceManager::SignalFenceCoalesced`, que o adiava para depois de um
+  fence quando havia download pendente (32.141). Logo depois da chamada o produtor faz `streamer->Free(new_query_id)`: a
+  operação adiada lia `query_base->value` de um slot liberado, que outro report reaproveita. A palavra recebia outro
+  valor, o latch do `direct` não acendia e o canal ficava suspenso para sempre. Era um defeito do XP-1, com ou sem XP-2.
+- **Correção.** O query cache pergunta antes (`RasterizerInterface::PostedReleaseMustWait`) e, com download pendente, toma
+  o caminho adiado que já existe (`SignalFenceCoalescedDeferred`, a query fica registrada até a operação rodar). O
+  `SignalFenceCoalesced` só adia o que não tem slot (o release de QMD com soma, uma closure). E a hipótese de 32.143
+  também foi atendida: em `posted`, a Frente pede o fence a cada turno ocioso e a cada checagem drenada que acha
+  release esperando fence (`DeferredReleasePending`), não uma vez por suspensão.
+- **Alarme.** Em todo modo e sem estatísticas: canal suspenso num acquire nativo por mais de 2 s escreve
+  `[AcquireAlarm]`, uma vez por suspensão, com canal, palavra lida (depois de um dreno, só nesse caminho de erro) e a
+  última vista, operação e valor esperado, os dois modos, release adiado pendente, o estado do gerente de fences e o
+  latch (`none`, `armed`, `lit`). Custo no caminho comum: um relógio por checagem de canal suspenso.
+- **Não provado em jogo:** que não haja outra causa. A partida seguinte com `posted,direct` diz: sem travar, ou com o
+  alarme apontando o que falta.
+
+### 32.147 Relato: XP-1 e XP-2 retirados; XP-4, os dois contadores de teto (codador, 2026-11-23; verificado no código e nos harnesses, não medido em jogo)
+
+- **Retirada.** Saíram `native_acquire_fences=posted` (XP-1, com a correção `57854473`) e `acquire_answer=direct` (XP-2):
+  código, modos das políticas, linhas `Posted fence releases` e `Direct acquires`, `env-switches.md`. O nome dos modos agora
+  é recusado como desconhecido. Fica o `[AcquireAlarm]` (32.144), sem o release adiado e o latch, que só existiam nos dois.
+- **Teto A, draws repetidos** (`RasterizerVulkan::NoteRepeatDraw`; em `PrepareDraw` e, com `render_thread=on`, em
+  `TryPostDraw`). Assinatura em três partes: pipeline (`GraphicsPipeline::PipelineHash`); texturas (os endereços dos pools de
+  TIC e TSC e o conteúdo da captura de handles, `HandleCapture::ContentHash`, a mesma que o R lê; sem render thread, uma
+  captura feita só para isto); buffers (ligações de cbuf, slots de storage lidos da memória por
+  `GraphicsPipeline::StorageBindingsHash`, fluxos de vértice com limite e passo, e o índice com formato, primeiro e
+  contagem). "Repetido" é estar no conjunto do quadro anterior que teve draws; o quadro é um `TickFrame` do rasterizador.
+- **Teto B, command lists repetidas** (`DmaPusher::ProcessCommands`, uma vez por lista ao começar; a retomada depois de um
+  acquire não conta de novo): hash das palavras, palavras por quadro, fração das palavras em listas cujo hash estava no
+  quadro anterior, e fração das palavras de dados enviadas a métodos de macro (0xE00 em diante, por `ScanList`).
+- **Linha** `Repeat ceiling (XP-4)`, grupo `work`, nível `medium`, com a interferência declarada. Desligado: um teste de
+  "ligado" por draw e por lista.
+- **Lacunas decididas.** (1) O nível de 70% de 32.145 se lê na linha; nada decide sozinho. (2) A assinatura de buffers não vê
+  o conteúdo dos buffers, só as ligações: draw "repetido" pode ter dados novos no mesmo endereço. (3) Sem render thread,
+  a captura de handles feita para a estatística toma a trava do cache de buffers por draw. (4) As listas com palavras
+  escritas pela GPU entram pelo mesmo `ProcessCommands`, com as palavras compostas.
+- **Testes:** `repeat_ceiling.cpp` (três casos, `clear-cover-harness`) e oito mutantes `rc-*`, mortos.
+
+### 32.150 SL-3 entregue por subagente e junto no `dev`: `acquire_equal=latched` (planejador, 2026-11-23; `6db94afb`; relato, não medido em jogo)
+
+- **O quê** (`critical-path-study.md` 8.6, SL-3; padrão `drain`, desligado). Rechecagem de canal suspenso em igualdade:
+  retoma pelo latch aceso pela escrita que pousa (`FrontWake::SuspendedWords`, `TakeLit`), espera sem dreno, e só drena
+  quando a válvula de 1 ms abre. Acquire novo de igualdade com o alvo já publicado: segue sem dreno se não há nota na
+  fila, a página não é escrita pela GPU e a palavra lida da memória do jogo (sem trava; valor velho só manda ao dreno)
+  também é o alvo. Linha `Acquire equal (SL-3)`.
+- **Conferido pelo planejador:** o commit, os arquivos tocados e a entrada da política com padrão `drain`. O resto é
+  relato do subagente: `msvc-check` 0 achados; `frame-stats-harness` 493 casos nos três builds; `policy-harness` e
+  `command-list-harness` passam; 7 casos novos, sem mutação.
+- **Lacunas decididas pelo codador:** `latched` liga sozinho as notas e a publicação mesmo com `acquire_answer=drain`;
+  escrita que pousa entre o dreno da suspensão e o registro não acende (a válvula acha); pouso sem escopo de publicação
+  faz a Frente esperar o anel inteiro; no turno ocioso a igualdade espera a válvula; `puller.cpp` e `gpu_thread.cpp` não
+  compilam na nuvem (o primeiro build no Windows é a primeira compilação real).
+
+### 32.151 Limpeza entregue por subagente e junta no `dev`: contadores do XP-4 fora, harnesses em paralelo, `RingPublish` estável (planejador, 2026-11-23; `50614682` a `20ea4e82`; relato)
+
+- **XP-4 retirado** (`50614682`): `repeat_ceiling.h`, o teste, a linha `Repeat ceiling`, os sítios de chamada e os mutantes
+  `rc-*`. Conferido pelo planejador: os arquivos sumiram e a junção não conflitou com o SL-3.
+- **Harnesses** (relato; mesmas contagens antes e depois): `policy-harness` 89 → 64 s, `clear-cover-harness` 38 → 17 s,
+  `cq-harness` 80 → 49 s; variáveis `POLICY_JOBS`, `CLEAR_COVER_JOBS`, `CQ_JOBS`.
+- **`RingPublish model`** (`20ea4e82`): a Frente tirava a primeira decisão antes de a trás ficar ociosa; o teste agora
+  espera esse estado antes de começar. Relato: 15 falhas em 30 antes, 0 em 40 depois (ASan e TSan); a mutação derruba.
+- **Achado, preexistente:** `back-stats-harness` falha 1 de 38 casos em `dae6b1af`: a tabela de linhas do relatório em
+  `tools/back-stats-harness/cases.cpp` não tem as linhas do SL-1 e do SL-2. Pedido a um subagente.
+- **Armadilha:** dois codadores em paralelo dividem `/tmp/frame-stats-harness`; cada um usa `FRAME_STATS_OUT` próprio.
+
