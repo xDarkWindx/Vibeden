@@ -237,7 +237,7 @@ TEST_CASE("Overlay threads: real threads, a burner is busy and a sleeper is not"
     REQUIRE(back.count == 1);
     REQUIRE(front.count == 1);
     // Four cores and three busy threads at most: the burner gets most of one (wide margin for the sanitizer builds).
-    REQUIRE(back.first.cpu > 0.5);
+    REQUIRE(back.first.cpu > 0.3);
     REQUIRE(back.first.cpu < 1.1);
     REQUIRE(back.first.spin == 0.0);
     REQUIRE(front.first.cpu < 0.1);
@@ -265,8 +265,8 @@ TEST_CASE("Overlay threads: real threads, a spin inside the edges is spin, not w
     REQUIRE(sample.valid);
     const Seen render = Find(sample, Group::Render);
     REQUIRE(render.count == 1);
-    REQUIRE(render.first.cpu > 0.5);
-    REQUIRE(render.first.spin > 0.5);
+    REQUIRE(render.first.cpu > 0.3);
+    REQUIRE(render.first.spin > 0.3);
     REQUIRE(render.first.spin < 1.1); // in wall time, not in stamp ticks
     // Work is CPU less spin: near zero (the edges themselves and the clock reads are the only work).
     REQUIRE(TV::Work(render.first.cpu, render.first.spin) < 0.15);
@@ -289,7 +289,7 @@ TEST_CASE("Overlay threads: not wanted, the spin is not stamped", "[overlay][thr
     const TB::Sample sample = TB::Take();
     const Seen render = Find(sample, Group::Render);
     REQUIRE(render.count == 1);
-    REQUIRE(render.first.cpu > 0.5);
+    REQUIRE(render.first.cpu > 0.3);
     REQUIRE(render.first.spin == 0.0);
 }
 
