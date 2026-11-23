@@ -69,8 +69,12 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (drain) is the last.
-const std::string acquire_equal_default = ", acquire_equal=drain (origin: default; compat; boundary: process)";
+// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) is the last.
+const std::string front_release_notes_default =
+    ", front_release_notes=inline (origin: default; compat; boundary: process)";
+// The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (drain) comes before it.
+const std::string acquire_equal_default =
+    ", acquire_equal=drain (origin: default; compat; boundary: process)" + front_release_notes_default;
 // The fortieth (docs/critical-path-study.md 8.6, SL-2, release_landing) at its default (at-once) comes before it.
 const std::string release_landing_default =
     ", release_landing=at-once (origin: default; compat; boundary: process)" + acquire_equal_default;
@@ -1384,7 +1388,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 41);
+    CHECK(P::kEntries.size() == 42);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2750,7 +2754,7 @@ TEST_CASE("policy acquire_equal: drain by default, latched selectable, said in t
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "acquire_equal=latched"}}), {}, settings)[0].text.ends_with(
         ", acquire_equal=latched (origin: EDEN_POLICY; experimental: experiment SL-3: an equal acquire is not drained "
         "for: a suspended one waits for the latch of the landing write, a fresh one met by the published word and "
-        "memory goes on; off by default; boundary: process)"));
+        "memory goes on; off by default; boundary: process)" + front_release_notes_default));
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).acquire_equal_latched);
     for (const char* raw : {"acquire_equal=Latched", "acquire_equal=", "acquire_equal=1",
                             "acquire_equal=latched,acquire_equal=drain"}) {
@@ -2763,4 +2767,26 @@ TEST_CASE("policy acquire_equal: drain by default, latched selectable, said in t
     CHECK(P::kEntries[40].name == "acquire_equal");
     CHECK(P::kEntries[40].default_mode == 0);
     CHECK(P::kEntries[40].alias.empty());
+}
+
+TEST_CASE("policy front_release_notes: inline by default, all selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK_FALSE(Resolve().front_release_notes_all);
+    CHECK(Resolve().resolution.selected[41].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).front_release_notes_all);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
+        ", front_release_notes=all (origin: EDEN_POLICY; experimental: experiment SL-4: the front also notes 3D reports, "
+        "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)"));
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
+    for (const char* raw : {"front_release_notes=All", "front_release_notes=", "front_release_notes=1",
+                            "front_release_notes=all,front_release_notes=inline"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK_FALSE(s.front_release_notes_all);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[41].name == "front_release_notes");
+    CHECK(P::kEntries[41].default_mode == 0);
+    CHECK(P::kEntries[41].alias.empty());
 }

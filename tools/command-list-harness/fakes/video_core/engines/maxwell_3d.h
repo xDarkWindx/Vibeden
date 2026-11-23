@@ -61,6 +61,8 @@ public:
     bool ReadMacroMemory(u64,std::span<u32>) { throw std::runtime_error("unexpected macro DMA"); }
     // MD: the notes of the front (the real ones are tested by tools/cq-harness and frame-stats-harness).
     void NoteFrontEntry(VideoCommon::GpuSplit&,const u32*,u32,const u32*,u32) {}
+    // SL-4: the report notes (front_release_notes=all; the pure parts are tested by frame-stats-harness).
+    void FrontNoteReport(VideoCommon::GpuSplit&,const u32*,u32) {}
     void FinishFrontMacro(Core::System&) {}
     // RR1 item 1: a quiet macro write (execution_mask false) is applied as the register store; the fixture records it.
     void ApplyQuietMacroWrite(u32 method, u32 value);

@@ -17,6 +17,7 @@
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
 #include "video_core/engines/engine_interface.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/puller.h"
 #include "video_core/gpu_written_list.h"
 #include "video_core/list_diag/cmd.h"
@@ -197,6 +198,10 @@ private:
     void CallMethod(u32 argument);
     template<bool Observe> void CallMultiMethod(const u32* base_start, u32 num_methods);
     [[nodiscard]] bool WantsSegment() const;
+    /// SL-4 (front_release_notes=all): `count` words of `method` were just sent to the copy engine `engine`: its
+    /// semaphore registers are copied, and a launch notes the semaphore it releases.
+    void NoteCopyWrites(const Engines::EngineInterface* engine, u32 method, const u32* words, u32 count);
+    Engines::FrontReleaseNotes::CopySemaphoreCopy copy_semaphore; ///< Front only (NoteCopyWrites)
 
 public:
     Common::ScratchBuffer<CommandHeader> command_headers; ///< Buffer for list of commands fetched at once

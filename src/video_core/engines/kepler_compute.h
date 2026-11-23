@@ -298,6 +298,31 @@ private:
     /// ProcessNativeMethod at 0x107), and the ones in force while that QMD's releases run. Back thread only.
     InlineQmdTargets next_inline_qmd_targets{};
     InlineQmdTargets inline_release_targets{};
+    /// SL-4 (front_release_notes=all): what the front predicted for the next QMD signal the back runs (a PCAS method, or
+    /// the launch of an inline QMD): the first releases in order, each bound to the device word the front noted
+    /// (C3-B2), and how many releases in all. Set by a deferred call right before the signal's entry, taken by
+    /// ProcessNativeMethod there; the back counts where it releases otherwise. Back thread only.
+    struct QmdSignalTargets {
+        static constexpr u32 Capacity = 8;
+        std::array<u64, Capacity> gpu_address{};
+        std::array<u64, Capacity> device{};
+        std::array<u32, Capacity> payload{};
+        std::array<bool, Capacity> bound{};
+        u32 count{};    ///< slots filled
+        u32 releases{}; ///< releases predicted in all
+        bool sent{};
+    };
+    QmdSignalTargets next_signal_targets{};
+    /// SL-4: the front's side of a compute entry with front_release_notes=all (kepler_compute.cpp): what it writes is
+    /// placed for the front's QMD view, a QMD signal is valued on the view's table and its releases noted. `send` sends
+    /// the entry. FrontNoteFlush: a deferred partial upload flush (`send` defers it).
+    template <class Send>
+    void FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& state, u32 method, std::span<const u32> words,
+                        Send&& send);
+    template <class Send>
+    void FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& state, Send&& send);
+    struct FrontQmd;
+    FrontQmd& FrontQmdOf(VideoCommon::GpuSplit& split, FrontState& state);
     std::unique_ptr<FrontState> front;
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
 

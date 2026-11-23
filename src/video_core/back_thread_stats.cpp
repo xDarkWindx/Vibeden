@@ -21,6 +21,7 @@
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
 #include "video_core/front_wake.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/buffer_cache/binding_memo.h"
 #include "video_core/health.h"
 #include "video_core/mesh_stats.h"
@@ -1162,6 +1163,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(Take(shared.acquire_equal_latch_resumed)), per_s(Take(shared.acquire_equal_poll_waits)),
                per_s(Take(shared.acquire_equal_valve_drains)), per_s(Take(shared.acquire_equal_fresh_answered)),
                per_s(Take(shared.acquire_equal_fresh_memory_differs)));
+    {
+        // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all moves the notes; the acquires met by a queued
+        // release count in any mode. Taken every window.
+        const std::string front_release_notes = Tegra::Engines::FrontReleaseNotes::Format(
+            Core::Policy::Session().front_release_notes_all, seconds);
+        STATS_LINE(Split, Medium, false, "{}", front_release_notes);
+    }
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "

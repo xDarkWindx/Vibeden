@@ -9,6 +9,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace Tegra {
 
@@ -39,6 +40,39 @@ public:
     /// ~32 MiB with a conservative 128 B per entry (MSVC's list nodes are larger). One scheduler per address space.
     static constexpr std::size_t kDefaultMaxStates = std::size_t{1} << 18;
     explicit NativeQmdScheduler(std::size_t max_states = kDefaultMaxStates) : max_states{max_states} {}
+    /// SL-4 (docs/critical-path-study.md 8.6, front_release_notes=all; own port of xDarkWindx/xLichx 1d471c6 native_qmd.h
+    /// OwnTable, CopyStates, BeginAttempt): the split's front runs the scheduling on a table of its own ahead of the back
+    /// (VideoCommon::FrontQmdView). It takes the back's QMD states over while the back runs nothing (CopyStatesFrom;
+    /// the map reuses its nodes), and runs a signal it may have to take back: from BeginAttempt on, Signal records the
+    /// state each QMD had before it changed it, until CommitAttempt keeps the changes or RollbackAttempt restores them.
+    void CopyStatesFrom(const NativeQmdScheduler& other) {
+        if (this != &other) {
+            states = other.states;
+        }
+    }
+    [[nodiscard]] std::size_t StateCount() const {
+        return states.size();
+    }
+    void BeginAttempt() {
+        undo.clear();
+        attempting = true;
+    }
+    void CommitAttempt() {
+        undo.clear();
+        attempting = false;
+    }
+    void RollbackAttempt() {
+        // Newest first: each QMD ends with the state it had before the attempt.
+        for (auto it = undo.rbegin(); it != undo.rend(); ++it) {
+            if (it->had) {
+                states.insert_or_assign(it->address, it->state);
+            } else {
+                states.erase(it->address);
+            }
+        }
+        undo.clear();
+        attempting = false;
+    }
     struct RejectShaderDispatch { bool operator()(const Descriptor&) const { return false; } };
     template <typename Read, typename Release>
     std::string_view Signal(Address address, Word argument, Read read, Release release) {
@@ -57,6 +91,11 @@ public:
             const auto request = pending[i];
             // Refuse before creating anything: no state, read or release for an address that cannot be remembered.
             if (states.size() >= max_states && !states.contains(request.address)) return "QMD history limit";
+            if (attempting) [[unlikely]] {
+                const auto found = states.find(request.address);
+                undo.push_back(found != states.end() ? Undo{request.address, found->second, true}
+                                                     : Undo{request.address, State{}, false});
+            }
             auto& state = states[request.address];
             // The descriptor is only ever used inside this iteration: read where it is used, never kept in the state.
             Descriptor descriptor{};
@@ -137,8 +176,15 @@ private:
         bool scheduled{};
         bool completed{};
     };
+    struct Undo {
+        Address address;
+        State state;
+        bool had;
+    };
     std::size_t max_states;
     std::unordered_map<Address, State> states;
+    std::vector<Undo> undo; ///< SL-4: see BeginAttempt
+    bool attempting{};
 };
 
 /// docs/draw-path-plan.md 32.20 item 2 (C3-E2): the releases of an inline QMD (method 0x107), from its 64 words alone,

@@ -7,6 +7,8 @@
 #include <atomic>
 #include <bitset>
 #include <cstdlib>
+#include <cstring>
+#include <map>
 #include <unordered_set>
 #include <utility>
 #include "common/assert.h"
@@ -15,7 +17,10 @@
 #include "core/core.h"
 #include "core/policy_registry.h"
 #include "video_core/engines/acquire_answer.h"
+#include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/kepler_compute.h"
+#include "video_core/front_qmd.h"
+#include "video_core/map_generation.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
@@ -30,6 +35,14 @@
 #endif
 
 namespace Tegra::Engines {
+
+// SL-4 (front_release_notes=all): the front's QMD view of the back table this engine signals (front_qmd.h), and what
+// the front tracks of the compute inline upload for it. Created at the first entry the front notes.
+struct KeplerCompute::FrontQmd {
+    VideoCommon::FrontQmdView view;
+    u64 seen_signals{};  ///< FrontSignalCount of the table when the view was last the back's
+    bool upload_pending{}; ///< a data word was sent the back may hold for a partial flush (FrontNoteFlush)
+};
 
 // Split GPU thread with macros on its front half (gpu_split.h, EDEN_GPU_SPLIT=2; ported from
 // Eglantine): the front runs compute macros against its own copy of the native registers (which
@@ -46,6 +59,7 @@ struct KeplerCompute::FrontState {
     /// dependencies of a QMD not loaded yet. An inline QMD written there inherits them, so its releases are not noted;
     /// the inline QMD that loads it takes them over, which erases the entry (the front sees this engine's writes only).
     std::unordered_set<GPUVAddr> deferred_dep_addresses;
+    std::unique_ptr<FrontQmd> qmd; ///< SL-4, front_release_notes=all only
 };
 
 KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
@@ -134,6 +148,11 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
     if (method == 0x107) {
         // C3-E2: the targets the front bound for this write (never kept past it, whatever it does).
         const InlineQmdTargets bound_targets = std::exchange(next_inline_qmd_targets, InlineQmdTargets{});
+        // SL-4: the front's prediction for the launch below (the 0xb0 it runs takes it); dropped without a launch.
+        std::optional<QmdSignalTargets> launch_targets;
+        if (next_signal_targets.sent) [[unlikely]] {
+            launch_targets.emplace(std::exchange(next_signal_targets, QmdSignalTargets{}));
+        }
         const GPUVAddr address = ((GPUVAddr{native_registers[0xc6]} << 32) |
             native_registers[0xc7]) << 8;
         const u32 control = native_registers[0xa7];
@@ -148,6 +167,9 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             const u32 previous = native_registers[0xad];
             native_registers[0xad] = static_cast<u32>(address >> 8);
             inline_release_targets = bound_targets;
+            if (launch_targets) [[unlikely]] {
+                next_signal_targets = *launch_targets; // taken by the 0xb0 below, first thing
+            }
             ProcessNativeMethod(system, 0xb0, 3, true);
             inline_release_targets = {};
             native_registers[0xad] = previous;
@@ -166,6 +188,12 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         else LOG_ERROR(HW_GPU, "Native compute macro bind out of bounds");
         return true;
     case 0xae: case 0xaf: case 0xb0: {
+        // SL-4: what the front predicted for this signal (never kept past it, whatever it does).
+        std::optional<QmdSignalTargets> signal_targets;
+        if (next_signal_targets.sent) [[unlikely]] {
+            signal_targets.emplace(std::exchange(next_signal_targets, QmdSignalTargets{}));
+        }
+        u32 release_index = 0;
         const GPUVAddr qmd_address = GPUVAddr{native_registers[0xad]} << 8;
         auto& scheduler = native_context
             ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
@@ -189,6 +217,21 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                     if (inline_release_targets.gpu_address[slot] == address) {
                         target = {inline_release_targets.device[slot], true};
                         break;
+                    }
+                }
+                if (signal_targets) [[unlikely]] {
+                    // SL-4: the front's prediction, release by release in the order the scheduling runs them. A release
+                    // it did not predict is counted (an error: the front noted another value) and not bound.
+                    const u32 i = release_index++;
+                    if (i < signal_targets->count) {
+                        if (signal_targets->gpu_address[i] == address && signal_targets->payload[i] == payload) {
+                            if (signal_targets->bound[i]) {
+                                target = {signal_targets->device[i], true};
+                            }
+                        } else if (VideoCommon::BackStats::Enabled()) {
+                            Tegra::Engines::FrontReleaseNotes::Count(
+                                Tegra::Engines::FrontReleaseNotes::SessionCounters().qmd_mispredicted);
+                        }
                     }
                 }
                 if (flags & (1U << 26)) {
@@ -243,6 +286,11 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 }
                 return true;
             }, [&](const auto& descriptor) { return DispatchNativeCompute(descriptor); });
+        if (signal_targets && release_index != signal_targets->releases && VideoCommon::BackStats::Enabled())
+            [[unlikely]] {
+            Tegra::Engines::FrontReleaseNotes::Count(
+                Tegra::Engines::FrontReleaseNotes::SessionCounters().qmd_mispredicted); // SL-4: another number
+        }
         if (error.empty()) {
             LOG_DEBUG(HW_GPU, "Native QMD control action={:#x}, QMD={:#x}", argument, qmd_address);
             return true;
@@ -443,6 +491,9 @@ void KeplerCompute::FrontModeChanged(bool context_changed) {
     // only starts over with another context, as SetNativeMacroMode does.
     if (context_changed) {
         front->compute_uploaded = false;
+        if (front->qmd) {
+            front->qmd->view.Lose(); // SL-4: another context, another back table
+        }
     }
     front->macro = native_macro;
 }
@@ -513,6 +564,298 @@ std::span<u32> KeplerCompute::FrontMacroPositions(FrontState& fs) {
     return native_macro_positions;
 }
 
+namespace {
+
+// SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): how many QMD signals the compute engines' fronts sent
+// to each back table, keyed by what names the table (the native context and the address space, or the engine with its
+// scheduler of its own): a view whose count moved without it lost the table to another engine. Front thread only.
+std::map<std::pair<const void*, u64>, u64>& FrontSignalCounts() {
+    static std::map<std::pair<const void*, u64>, u64> counts;
+    return counts;
+}
+
+// The line's names follow the view's results past Valued (front_release_notes.h QmdUnvaluedNames).
+static_assert(static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Valued) == 0 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Waited) == 1 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Behind) == 2 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Unreadable) == 3 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::ReleasedInto) == 4 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Mappings) == 5 &&
+              static_cast<std::size_t>(VideoCommon::FrontQmdView::Result::Shared) == 6);
+static_assert(VideoCommon::FrontQmdView::ResultCount == FrontReleaseNotes::QmdUnvaluedNames.size() + 1 &&
+              VideoCommon::FrontQmdView::ResultCount <= 8);
+
+// The key of the back table an engine signals: its native context's table of the address space, or its own.
+std::pair<const void*, u64> QmdTableKey(const void* context, u64 space, const void* engine) {
+    return context != nullptr ? std::pair<const void*, u64>{context, space} : std::pair<const void*, u64>{engine, ~u64{0}};
+}
+
+// Whether a PCAS method signals the QMD scheduling, as ProcessNativeMethod filters them.
+bool SignalsQmd(u32 method, u32 argument) {
+    if (method == 0xaf) {
+        return (argument & 2) != 0;
+    }
+    return method == 0xb0 && (argument & 15) != 0 && (argument & 15) != 1;
+}
+
+// What the front's QMD view reads (front_qmd.h Env): the engine's address space as the front sees it now.
+struct FrontQmdEnv {
+    const MemoryManager& memory;
+    u64 consumed;
+    bool lists_fed;
+
+    [[nodiscard]] u64 Consumed() const {
+        return consumed;
+    }
+    [[nodiscard]] bool Mapped(u64 address, u64 size) const {
+        return memory.IsFullyMappedRange(address, size);
+    }
+    [[nodiscard]] std::optional<u64> Device(u64 address) const {
+        const auto device = memory.GpuToCpuAddress(address);
+        return device ? std::optional<u64>{static_cast<u64>(*device)} : std::nullopt;
+    }
+    [[nodiscard]] bool Readable(u64 device) const {
+        // A QMD (256 bytes at a 256-byte boundary) lies in one 4 KiB page.
+        return lists_fed && !VideoCommon::SessionGpuWrittenPages().Test(device);
+    }
+    void Read(u64 address, NativeQmdScheduler::Descriptor& descriptor) const {
+        memory.ReadBlockUnsafe(address, descriptor.data(), sizeof(descriptor));
+    }
+};
+
+// The device range a linear inline upload of the compute engine writes, from the front's registers after exec_upload
+// (Upload::State::ProcessExec and ProcessData); none when the front cannot tell it (block linear, over 64 KiB, not mapped
+// to one contiguous device range).
+std::optional<std::pair<u64, u64>> UploadDeviceRange(const MemoryManager& memory, const u32* registers) {
+    Upload::Registers upload;
+    std::memcpy(&upload, registers + KEPLER_COMPUTE_REG_INDEX(upload), sizeof(upload));
+    if ((registers[KEPLER_COMPUTE_REG_INDEX(exec_upload)] & 1) == 0) {
+        return std::nullopt;
+    }
+    if (upload.line_count == 0 || upload.line_length_in == 0) {
+        return std::pair<u64, u64>{0, 0};
+    }
+    const u64 size = u64{upload.line_count - 1} * upload.dest.pitch + upload.line_length_in;
+    if (size > 64 * 1024) {
+        return std::nullopt;
+    }
+    const GPUVAddr begin = upload.dest.Address();
+    const auto first = memory.GpuToCpuAddress(begin);
+    if (!first) {
+        return std::nullopt;
+    }
+    constexpr u64 PageSize = 0x1000;
+    for (GPUVAddr page = (begin & ~(PageSize - 1)) + PageSize; page < begin + size; page += PageSize) {
+        const auto device = memory.GpuToCpuAddress(page);
+        if (!device || *device != *first + (page - begin)) {
+            return std::nullopt;
+        }
+    }
+    return std::pair<u64, u64>{*first, *first + size};
+}
+
+} // Anonymous namespace
+
+KeplerCompute::FrontQmd& KeplerCompute::FrontQmdOf(VideoCommon::GpuSplit& split, FrontState& fs) {
+    if (!fs.qmd) [[unlikely]] {
+        fs.qmd = std::make_unique<FrontQmd>();
+    }
+    FrontQmd& q = *fs.qmd;
+    // Retake the back's table once the back ran everything sent (it runs nothing then, and its writes are visible
+    // after the acquire load of ConsumedNow): also how a table lost or behind comes back.
+    if (!q.view.Current()) {
+        const u64 sent = split.CommandCapturePosition();
+        if (split.ConsumedNow() >= sent) {
+            const u64 generation = memory_manager.CommandMapGeneration();
+            if (VideoCommon::MapGeneration::Stable(generation)) {
+                const auto& back =
+                    native_context ? native_context->GetQmdScheduler(memory_manager.GetID()) : native_qmd;
+                q.view.Retake(back, sent, generation);
+                q.seen_signals = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
+                if (VideoCommon::BackStats::Enabled()) {
+                    FrontReleaseNotes::Count(FrontReleaseNotes::SessionCounters().qmd_retakes);
+                }
+            }
+        }
+    }
+    return q;
+}
+
+template <class Send>
+void KeplerCompute::FrontNoteFlush(VideoCommon::GpuSplit& split, FrontState& fs, Send&& send) {
+    FrontQmd& q = FrontQmdOf(split, fs);
+    q.view.BeginEntry(split.CommandCapturePosition());
+    send();
+    // Upload::State::FlushPartial writes what a partial upload held back, inside the current upload.
+    if (q.upload_pending) {
+        q.view.PlaceUpload(split.CommandCapturePosition());
+        q.upload_pending = false;
+    }
+    q.view.EndEntry(split.CommandCapturePosition());
+}
+
+template <class Send>
+void KeplerCompute::FrontNoteEntry(VideoCommon::GpuSplit& split, FrontState& fs, u32 method,
+                                   std::span<const u32> words, Send&& send) {
+    namespace AA = AcquireAnswer;
+    namespace FRN = FrontReleaseNotes;
+    using View = VideoCommon::FrontQmdView;
+    FrontQmd& q = FrontQmdOf(split, fs);
+    View& view = q.view;
+    view.BeginEntry(split.CommandCapturePosition());
+    const bool stats = VideoCommon::BackStats::Enabled();
+    const bool one = words.size() == 1;
+    // What the back does at this entry (ProcessNativeMethod): an inline QMD write and maybe its launch, a signal.
+    GPUVAddr inline_address = 0;
+    bool inline_mapped = false;
+    NativeQmdScheduler::Descriptor inline_qmd{};
+    bool signal = false;
+    GPUVAddr signal_address = 0;
+    u32 signal_argument = 0;
+    if (one && method == 0x107) {
+        inline_address = ((GPUVAddr{fs.registers[0xc6]} << 32) | fs.registers[0xc7]) << 8;
+        inline_mapped = memory_manager.IsFullyMappedRange(inline_address, 256);
+        std::memcpy(inline_qmd.data(), fs.registers.data() + 0xc8, sizeof(inline_qmd));
+        if (inline_mapped && ((fs.registers[0xa7] & (1U << 24)) || !(fs.registers[0xcc] & (1U << 12)))) {
+            signal = true;
+            // The back signals the address as a 32-bit page number shifted by 8.
+            signal_address = GPUVAddr{static_cast<u32>(inline_address >> 8)} << 8;
+            signal_argument = 3;
+        }
+    } else if (one && (method == 0xae || method == 0xaf || method == 0xb0) && SignalsQmd(method, words[0])) {
+        signal = true;
+        signal_address = GPUVAddr{fs.registers[0xad]} << 8;
+        signal_argument = words[0];
+    }
+    if (!signal) {
+        if (method == KEPLER_COMPUTE_REG_INDEX(exec_upload)) {
+            view.BeginUpload(UploadDeviceRange(memory_manager, fs.registers.data()));
+            q.upload_pending = false;
+        }
+        send();
+        const u64 position = split.CommandCapturePosition();
+        if (method == KEPLER_COMPUTE_REG_INDEX(data_upload)) {
+            // ProcessData writes at the method's last word, or holds the words for a partial flush.
+            view.PlaceUpload(position);
+            q.upload_pending = true;
+        } else if (inline_mapped) {
+            if (const auto device = memory_manager.GpuToCpuAddress(inline_address)) {
+                view.PlaceInline(*device, inline_qmd, position);
+            } else {
+                view.PlaceUnplaced(position);
+            }
+        }
+        view.EndEntry(position);
+        return;
+    }
+    // Value the signal before its entry is sent (the back cannot have run it): the view's table runs it as the back will.
+    u64& signals_sent = FrontSignalCounts()[QmdTableKey(native_context, memory_manager.GetID(), this)];
+    const u64 generation = memory_manager.CommandMapGeneration();
+    View::Result result = View::Result::Behind;
+    if (view.Current() && signals_sent != q.seen_signals) {
+        view.Lose();
+        result = View::Result::Shared;
+    } else if (!VideoCommon::MapGeneration::Stable(generation)) {
+        view.Lose();
+        result = View::Result::Mappings;
+    } else {
+        static const bool lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+        const FrontQmdEnv env{memory_manager, split.ConsumedNow(), lists_fed};
+        result = view.Value(env, signal_address, signal_argument,
+                            signal_address == inline_address && inline_mapped ? &inline_qmd : nullptr, generation);
+    }
+    // The device words of the releases, translated now (C3-B3: the generation again after the lookups).
+    struct Noted {
+        std::optional<u64> device;
+        bool known;
+    };
+    std::array<Noted, 64> noted{};
+    const auto& releases = view.Releases();
+    if (result == View::Result::Valued && releases.size() > noted.size()) {
+        view.Lose();
+        result = View::Result::Behind; // more than a chain the front follows: not valued
+    }
+    if (result == View::Result::Valued) {
+        for (std::size_t i = 0; i < releases.size(); ++i) {
+            const u64 gpu = releases[i].gpu;
+            noted[i].device = memory_manager.GpuToCpuAddress(gpu);
+            noted[i].known = noted[i].device && (gpu & 3) == 0 &&
+                             !memory_manager.OverlapsSyncpointShim(gpu, sizeof(u32)) &&
+                             !VideoCommon::SessionGpuWrittenPages().Test(*noted[i].device);
+        }
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (memory_manager.CommandMapGeneration() != generation) {
+            view.Lose();
+            result = View::Result::Mappings;
+        }
+    }
+    if (result == View::Result::Valued) {
+        // The back binds the releases to the words noted (C3-B2) and checks them against the prediction; sent right
+        // before the signal, in order.
+        QmdSignalTargets targets{};
+        targets.sent = true;
+        targets.releases = static_cast<u32>(releases.size());
+        for (std::size_t i = 0; i < releases.size() && i < QmdSignalTargets::Capacity; ++i) {
+            targets.gpu_address[i] = releases[i].gpu;
+            targets.payload[i] = releases[i].payload;
+            targets.bound[i] = noted[i].known;
+            targets.device[i] = noted[i].known ? *noted[i].device : 0;
+            targets.count = static_cast<u32>(i + 1);
+        }
+        split.DeferClassified([this, targets] { next_signal_targets = targets; });
+    }
+    send();
+    const u64 position = split.CommandCapturePosition();
+    ++signals_sent;
+    if (inline_mapped) {
+        if (const auto device = memory_manager.GpuToCpuAddress(inline_address)) {
+            view.PlaceInline(*device, inline_qmd, position);
+        } else {
+            view.PlaceUnplaced(position);
+        }
+    }
+    if (result == View::Result::Valued) {
+        q.seen_signals = signals_sent;
+        const AA::Translation translation{memory_manager.GetID(), generation};
+        for (std::size_t i = 0; i < releases.size(); ++i) {
+            if (!noted[i].device) {
+                continue; // An acquire there does not translate either
+            }
+            const u64 device = *noted[i].device;
+            view.PlaceWrite(device, sizeof(u32), position);
+            // Past the targets the back binds: noted unknown, as a word the front cannot name exactly.
+            if (!noted[i].known || i >= QmdSignalTargets::Capacity) {
+                split.NoteUnknownRelease(device, sizeof(u32), translation, AA::Producer::Qmd);
+                if (stats) {
+                    FRN::Count(FRN::SessionCounters().qmd_release_unknown);
+                }
+            } else if (releases[i].IsAdd()) {
+                split.NoteReleaseAdd(device, releases[i].payload, translation);
+                if (stats) {
+                    FRN::Count(FRN::SessionCounters().qmd_release_known);
+                }
+            } else {
+                split.NoteRelease(device, releases[i].payload, sizeof(u32), translation, AA::Producer::Qmd);
+                if (stats) {
+                    FRN::Count(FRN::SessionCounters().qmd_release_known);
+                }
+            }
+        }
+        if (stats) {
+            FRN::Count(FRN::SessionCounters().qmd_valued);
+        }
+    } else {
+        // Not valued: its releases are writes the front cannot name, anywhere (QMDs included), until the back ran them.
+        view.NotValued();
+        view.PlaceUnplaced(position);
+        split.NoteBlindRelease();
+        if (stats) {
+            FRN::Count(FRN::SessionCounters().qmd_unvalued[static_cast<std::size_t>(result)]);
+        }
+    }
+    view.EndEntry(position);
+}
+
 void KeplerCompute::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit& split,
                                     u32 method, u32 argument, bool is_last_call,
                                     const GPUVAddr* segment) {
@@ -536,6 +879,12 @@ void KeplerCompute::FrontCallMethod(Core::System& system, VideoCommon::GpuSplit&
         return;
     }
     FrontApply(fs, method, argument);
+    if (split.AllReleaseNotes()) [[unlikely]] {
+        // SL-4: the QMD view places what the entry writes and values a QMD signal (it replaces the inline QMD notes).
+        FrontNoteEntry(split, fs, method, std::span<const u32>{&argument, 1},
+                       [&] { split.Method(this, method, argument, is_last_call, segment); });
+        return;
+    }
     if (method == 0x107) {
         const InlineQmdPlan plan = FrontPrepareInlineQmd(split, fs);
         split.Method(this, method, argument, is_last_call, segment);
@@ -562,9 +911,21 @@ void KeplerCompute::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuS
         }
         return;
     }
+    if ((method == 0xae || method == 0xaf || method == 0xb0) && split.AllReleaseNotes()) [[unlikely]] {
+        // SL-4: each word may signal the QMD scheduling, which the front values, one entry per word.
+        for (u32 i = 0; i < amount; ++i) {
+            FrontCallMethod(system, split, method, base_start[i], methods_pending - i <= 1, segment);
+        }
+        return;
+    }
     if (method < fs.registers.size()) {
         for (u32 i = 0; i < amount; ++i) {
             FrontApply(fs, method, base_start[i]);
+        }
+        if (split.AllReleaseNotes()) [[unlikely]] {
+            FrontNoteEntry(split, fs, method, std::span<const u32>{base_start, amount},
+                           [&] { split.MultiMethod(this, method, base_start, amount, methods_pending, segment); });
+            return;
         }
     }
     split.MultiMethod(this, method, base_start, amount, methods_pending, segment);
@@ -662,7 +1023,12 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
     // An inline upload the pushbuffer left unfinished is flushed before the macro's writes and
     // after them, as ProcessNativeMethod's emits do.
     // MD (draw-path-plan 14.3): FlushPartial writes the end of an inline upload to a range the front does not follow.
-    split.DeferUnranged([this] { upload_state.FlushPartial(); });
+    const bool all_notes = split.AllReleaseNotes();
+    if (all_notes) [[unlikely]] {
+        FrontNoteFlush(split, fs, [&] { split.DeferUnranged([this] { upload_state.FlushPartial(); }); }); // SL-4
+    } else {
+        split.DeferUnranged([this] { upload_state.FlushPartial(); });
+    }
     const auto read = [&fs](u32 address) {
         return address < fs.registers.size() ? fs.registers[address] : 0U;
     };
@@ -671,6 +1037,11 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
             return false;
         }
         FrontApply(fs, address, value);
+        if (all_notes) [[unlikely]] {
+            FrontNoteEntry(split, fs, address, std::span<const u32>{&value, 1},
+                           [&] { split.MacroWrite(this, address, value); }); // SL-4
+            return true;
+        }
         if (address == 0x107) {
             const InlineQmdPlan plan = FrontPrepareInlineQmd(split, fs);
             split.MacroWrite(this, address, value);
@@ -693,11 +1064,18 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         return native_interpreter.ExecuteDecoded(macro.native_decoded_code, start, fs.parameters,
                                                  read, emit);
     }();
-    split.DeferUnranged([this] {
-        upload_state.FlushPartial();
-        // A failure the macro's writes caused lasts until it ends, as on one thread.
-        VideoCommon::GpuSplit::ClearNativeFailures(this);
-    });
+    const auto flush_end = [&] {
+        split.DeferUnranged([this] {
+            upload_state.FlushPartial();
+            // A failure the macro's writes caused lasts until it ends, as on one thread.
+            VideoCommon::GpuSplit::ClearNativeFailures(this);
+        });
+    };
+    if (all_notes) [[unlikely]] {
+        FrontNoteFlush(split, fs, flush_end); // SL-4
+    } else {
+        flush_end();
+    }
     if (!result.success) {
         // On one thread the failure flag only matters to the method's own draws (none here):
         // DmaPusher clears it right after.

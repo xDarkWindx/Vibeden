@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -264,6 +265,11 @@ public:
                 if (cell.key == key && cell.translation.space == translation.space &&
                     cell.translation.generation == translation.generation &&
                     (cell.kind == QueuedKind::Known || cell.kind == QueuedKind::KnownAdd) && cell.payload <= Max - delta) {
+                    // SL-4: a blind write queued after the base may have raised the word: the sum is a lower bound.
+                    if (BlindAfter(cell.position, consumed)) [[unlikely]] {
+                        cell.kind = QueuedKind::KnownAdd;
+                        cell.producer = static_cast<std::uint8_t>(Producer::QmdAdd);
+                    }
                     cell.payload += delta;
                     cell.position = position;
                     return;
@@ -286,11 +292,28 @@ public:
         if (cell.key != key) {
             return {QueuedKind::Evicted, 0, cell.position, {}};
         }
+        // SL-4: a blind write queued after a known payload may change the word: what the payload says holds only as a
+        // lower bound (the monotone assumption of KnownAdd), so an equal acquire drains.
+        if (cell.kind == QueuedKind::Known && BlindAfter(cell.position, consumed)) [[unlikely]] {
+            return {QueuedKind::KnownAdd, cell.payload, cell.position, cell.translation, cell.producer};
+        }
         return {cell.kind, cell.payload, cell.position, cell.translation, cell.producer};
+    }
+    /// SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): a release to words the front cannot name was sent
+    /// at `position` (a PCAS signal whose QMD the front could not read as the back will, a copy semaphore whose address
+    /// it does not know). Until the back ran it, a Known note older than it reads as KnownAdd (At, NoteAdd). Words with
+    /// no note keep what the back published decide, as for every unnoted write (the blind spot above).
+    void NoteBlind(std::uint64_t position) {
+        blind = (std::max)(blind, position);
+    }
+    /// Whether a blind write sent after `position` may still be queued, the back having run everything below `consumed`.
+    [[nodiscard]] bool BlindAfter(std::uint64_t position, std::uint64_t consumed) const {
+        return blind > consumed && position < blind;
     }
     /// A new ring (the split restarted): positions begin again, so nothing noted before means anything.
     void Reset() {
         cells.fill(Cell{});
+        blind = 0;
     }
 
 private:
@@ -313,6 +336,7 @@ private:
                             static_cast<std::uint8_t>(producer)};
     }
     std::array<Cell, Slots> cells{};
+    std::uint64_t blind{}; ///< see NoteBlind (0: none)
 };
 
 /// The table of the session (the split's back writes it while the policy is not drain).
@@ -746,12 +770,19 @@ inline void Add(std::atomic<std::uint64_t>& counter) {
     counter.fetch_add(1, std::memory_order_relaxed);
 }
 
+/// SL-4 (statistics, the "Front release notes (SL-4)" line): the acquires, fresh and polled, met by a queued release, by
+/// the producer of its note. Taken by the report thread.
+inline std::array<std::atomic<std::uint64_t>, ProducerCount> met_by_queued_producer{};
+
 /// One decision at a site (a fresh acquire, or a poll of a suspended one).
 inline void CountDecision(Counters::Site& site, const Decision& decision) {
     Add(site.seen);
     switch (decision.answer) {
     case Answer::MetByQueued:
         Add(site.by_queued);
+        Add(met_by_queued_producer[static_cast<std::size_t>(decision.producer) < ProducerCount
+                                       ? static_cast<std::size_t>(decision.producer)
+                                       : ProducerCount - 1]);
         break;
     case Answer::MetByPublished:
         Add(site.by_published[static_cast<std::size_t>(decision.producer)]);
