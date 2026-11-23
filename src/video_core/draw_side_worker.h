@@ -396,12 +396,18 @@ struct ParallelStats {
 };
 inline ParallelStats parallel_stats;
 
-[[nodiscard]] inline std::string FormatLine(const ParallelStats& s, double ticks_per_us, double seconds) {
+/// `timed`: whether the worker had a clock (docs/back-thread-split-plan.md 3.38: the per-draw times are of the medium
+/// level of the statistics); without, they say n/a.
+[[nodiscard]] inline std::string FormatLine(const ParallelStats& s, double ticks_per_us, double seconds,
+                                            bool timed = true) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
     };
-    const auto us_per_draw = [&](std::uint64_t ticks) {
+    const auto us_per_draw = [&](std::uint64_t ticks) -> std::string {
+        if (!timed) {
+            return "n/a";
+        }
         return Fixed(ticks_per_us > 0.0 && s.draws != 0
                          ? static_cast<double>(ticks) / ticks_per_us / static_cast<double>(s.draws)
                          : 0.0,

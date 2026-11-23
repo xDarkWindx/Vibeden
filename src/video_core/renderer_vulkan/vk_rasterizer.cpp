@@ -1290,7 +1290,8 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
         gpu.TickWork();
         BackStats::Mark(BackStats::TickWork);
         if (prepare_start != 0) {
-            BackStats::draw_thread.prepare += BackStats::draw_thread.last - prepare_start;
+            // docs/back-thread-split-plan.md 3.38: the last span's end with the spans measured, a stamp of its own without.
+            BackStats::draw_thread.prepare += BackStats::PrepareEndStamp() - prepare_start;
         }
     };
     bool submitted = false;
@@ -1845,7 +1846,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     // PD2-E4-B1: the statistics report closes its window on E, the owner of the plain counters it takes (the buffer
     // commands' Stats); the render thread never reports while E runs (a lent draw reports with E parked).
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
-    if (BackStats::Enabled()) {
+    if (BackStats::SpanProbes()) {
         // L4-0 (32.49, 32.53): the spans of a posted draw start here (the time since the last one is other busy), and
         // the post entry span ends at Configure.
         BackStats::draw_thread.last = BackStats::Stamp();

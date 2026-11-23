@@ -77,10 +77,24 @@ extern const int mode;
 extern std::uint64_t probe_lines;
 
 /// Whether a probe that only feeds a report line of `group` and `level` runs: the line prints with the selection (its
-/// level asked, or its group). Enabled() is for what the basic performance lines use; a measure that hashes or walks
-/// per draw asks this instead, so the basic level pays only for what it prints.
+/// level asked, or its group). docs/back-thread-split-plan.md 3.38: every probe asks this with the group and level of the
+/// cheapest line it feeds; Enabled() is left for the counters of the basic lines and the alarms (the sites and their
+/// reasons: tools/stats-sites/enabled-sites.tsv, kept by tools/stats-sites/stats_sites.py).
 [[nodiscard]] inline bool Probes(BackStatsSelection::Group group, BackStatsSelection::Level level) {
     return BackStatsSelection::ProbeBit(probe_lines, group, level);
+}
+
+/// 3.38: the draw spans (Mark) feed the medium spans line and, through draw_thread.draw, the full texture split of V10.3
+/// item 3; the basic level times a draw with its two PrepareDraw stamps only.
+[[nodiscard]] inline bool SpanProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||
+           Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Full);
+}
+
+/// 3.38: the cache lock timers (LockTimer) feed the medium "Cache locks" line and the full "Lock waits by guest core".
+[[nodiscard]] inline bool LockProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||
+           Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full);
 }
 
 /// Inventory 7.9.37 (7.9-D24): with mode 2 (the part `verify`), every hit of a binding memo is computed again and compared; a difference is
@@ -844,7 +858,8 @@ struct ReleaseNote {
 extern std::array<ReleaseNote, 1024> release_notes;
 
 inline void NoteRelease(u64 gpu_address, ReleaseSource source) {
-    if (Enabled()) {
+    // 3.38: read only for the acquire sources of the medium "Split drains by caller" line.
+    if (Probes(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium)) {
         release_notes[(gpu_address >> 2) & (release_notes.size() - 1)] = {gpu_address, source};
     }
 }
@@ -869,10 +884,14 @@ inline void NoteGuestCore(size_t host_thread_id) {
         guest_core = static_cast<u32>((std::min)(host_thread_id, size_t{Core::Hardware::NUM_CPU_CORES}));
     }
 }
-/// docs/draw-path-plan.md 19.1: counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index). One load and
-/// a branch when statistics are off.
+/// docs/draw-path-plan.md 19.1: whether the guest callbacks are counted: while their line prints (medium level of the perf
+/// group, 3.38). One load and a branch otherwise.
+[[nodiscard]] inline bool GuestCallbackProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);
+}
+/// Counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index).
 inline void NoteGuestCallback(size_t core, GuestCallbacks::Kind kind, u64 n = 1) {
-    if (Enabled()) {
+    if (GuestCallbackProbes()) {
         shared.guest_callbacks.Add(core, kind, n);
     }
 }
@@ -884,7 +903,7 @@ inline thread_local u32 guest_read_core{no_guest_read};
 /// calls made by the HLE services (ReadBlock) are not counted as the guest's.
 class GuestReadScope {
 public:
-    GuestReadScope(size_t core, u64 reads) : active{Enabled()} {
+    GuestReadScope(size_t core, u64 reads) : active{GuestCallbackProbes()} {
         if (active) {
             previous = guest_read_core;
             shared.guest_callbacks.Add(core, GuestCallbacks::Kind::SlowRead, reads);
@@ -960,10 +979,11 @@ inline void NoteUnifiedMemoryWrite(u64 device_addr, u64 size) {
            shared.inline_upload.load(std::memory_order_relaxed);
 }
 
-/// Marks the writes applied in its scope as a macro's, with the statistics on.
+/// Marks the writes applied in its scope as a macro's, while the D3 line (full level of the engine group) prints.
 class MacroWriteScope {
 public:
-    MacroWriteScope() : active{Enabled() && !applying_macro_write} {
+    MacroWriteScope()
+        : active{Probes(BackStatsSelection::Group::Engine, BackStatsSelection::Level::Full) && !applying_macro_write} {
         if (active) {
             applying_macro_write = true;
         }
@@ -1028,10 +1048,11 @@ inline void Max(std::atomic<u64>& counter, u64 value) {
     }
 }
 
-/// Counts a batch of (address, size) ranges into `counters` (statistics only; sorts a copy).
+/// Counts a batch of (address, size) ranges into `counters` (statistics only; sorts a copy), while the "Invalidation
+/// batches" line (full level of the held group) prints.
 template <typename Address, typename Size>
 void CountInvalidations(InvalidationCounters& counters, std::span<const std::pair<Address, Size>> batch) {
-    if (!Enabled() || batch.empty()) {
+    if (!Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full) || batch.empty()) {
         return;
     }
     static thread_local std::vector<std::pair<u64, u64>> ranges;
@@ -1068,19 +1089,27 @@ void CountInvalidations(InvalidationCounters& counters, std::span<const std::pai
 
 /// Ends the current draw span in `bucket` and starts the next. On the helper thread of draw_sides=parallel it does nothing:
 /// the spans are the back thread's (docs/draw-path-plan.md 26, item 6; the texture side's time is inside the back's
-/// buffer side and side join spans).
+/// buffer side and side join spans). Only while a line of the spans prints (SpanProbes, 3.38).
 inline void Mark(Draw bucket) {
-    if (Enabled() && !DrawSideWorker::OnHelper()) {
+    if (SpanProbes() && !DrawSideWorker::OnHelper()) {
         const u64 now = Stamp();
         draw_thread.draw[bucket] += now - draw_thread.last;
         draw_thread.last = now;
     }
 }
 
-/// Adds the time of a scope to a draw-thread counter.
+/// The end of a PrepareDraw whose start stamp is not zero: the last span's end while the spans are measured (the last
+/// Mark left it in draw_thread.last), one stamp of its own otherwise (3.38: two stamps per draw at the basic level).
+[[nodiscard]] inline u64 PrepareEndStamp() {
+    return SpanProbes() ? draw_thread.last : Stamp();
+}
+
+/// Adds the time of a scope to a draw-thread counter: with the statistics on (a counter of a basic line), or with
+/// `active` (3.38: Probes of the cheapest line the counter feeds).
 class ScopedTime {
 public:
-    explicit ScopedTime(u64& counter_) : counter{counter_}, start{Enabled() ? Stamp() : 0} {}
+    explicit ScopedTime(u64& counter_) : ScopedTime{counter_, Enabled()} {}
+    ScopedTime(u64& counter_, bool active) : counter{counter_}, start{active ? Stamp() : 0} {}
     ~ScopedTime() {
         if (start != 0) {
             counter += Stamp() - start;
@@ -1094,11 +1123,11 @@ private:
     u64 start;
 };
 
-/// Adds the time of a scope to a shared counter (any thread).
+/// Adds the time of a scope to a shared counter (any thread): with the statistics on, or with `active` (see ScopedTime).
 class ScopedSharedTime {
 public:
-    explicit ScopedSharedTime(std::atomic<u64>& counter_)
-        : counter{counter_}, start{Enabled() ? Stamp() : 0} {}
+    explicit ScopedSharedTime(std::atomic<u64>& counter_) : ScopedSharedTime{counter_, Enabled()} {}
+    ScopedSharedTime(std::atomic<u64>& counter_, bool active) : counter{counter_}, start{active ? Stamp() : 0} {}
     ~ScopedSharedTime() {
         if (start != 0) {
             Add(counter, Stamp() - start);
@@ -1146,12 +1175,13 @@ inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes
     }
 }
 
-/// Times a cache lock acquisition outside draws: construct before the lock, call Acquired after it.
+/// Times a cache lock acquisition outside draws: construct before the lock, call Acquired after it. Only while its lines
+/// print (LockProbes, 3.38): the medium "Cache locks" line takes `counters`, the full line by guest core `by_core`.
 class LockTimer {
 public:
     explicit LockTimer(LockCounters& counters_)
         : counters{is_draw_thread ? shared.draw_thread_locks : counters_},
-          start{Enabled() ? Stamp() : 0} {
+          start{LockProbes() ? Stamp() : 0} {
         // docs/draw-path-plan.md 11.1: also by guest core, only for the two buckets of that line, not for the draw
         // thread (it has its own bucket), and only when the line prints.
         if (start != 0 && !is_draw_thread &&
@@ -1166,8 +1196,10 @@ public:
     void Acquired() const {
         if (start != 0) {
             const u64 ticks = Stamp() - start;
-            Add(counters.count, 1);
-            Add(counters.ticks, ticks);
+            if (Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)) {
+                Add(counters.count, 1);
+                Add(counters.ticks, ticks);
+            }
             if (by_core != nullptr) {
                 Add(by_core->count, 1);
                 Add(by_core->ticks, ticks);

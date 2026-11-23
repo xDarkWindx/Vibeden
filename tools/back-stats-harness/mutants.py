@@ -75,7 +75,15 @@ PARSER = 'BackStats levels: the parser reads levels, groups and verify in any or
 PER_LEVEL = 'BackStats levels: each level prints the lines of the table, in the order of the full report'
 ALARMS = 'BackStats levels: each of the eight alarms prints its line at the basic level'
 MESH = 'BackStats levels: the per-pipeline Mesh program line follows the group mesh'
-RESIDUE = 'BackStats levels: a line out of the level still takes its counters, so no residue reaches a later window'
+RESIDUE = 'BackStats levels: a line out of the level is not formatted and leaves its counters; the drain takes them'
+CHANGES = 'BackStats levels: the line after the header says what the statistics change in the run, only when they do'
+SHORT = "BackStats cost: an alarm below its line's level prints the alarm's field only, never zeros for the rest"
+SPANS = 'BackStats cost: the spans field of the basic line is n/a unless the spans are measured'
+CENSUS = 'BackStats cost: the census of the images is asked only while its line prints'
+GATES = 'BackStats cost: the probes of the header gates answer as the lines they feed'
+POLICY = 'BackStats cost: the policy lines print only with their policy'
+SPAN_GATE = "BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines"
+SPIN = 'BackStats cost: a game with the statistics on asks the thread budget for the spin edges'
 HEADER = 'BackStats levels: every windowed report opens with its header and the drain writes nothing'
 ANNOUNCE = 'BackStats levels: BeginSession announces the selection and logs an error for a part not recognised'
 E2E = 'BackStats levels: a basic report written as a log gives tools/perf-report its figures'
@@ -98,7 +106,7 @@ READS = ('BackStats levels: the macro memory read simulation line follows the fr
          'level (draw-path-plan 14.1)')
 MD_LINE = ('BackStats levels: the macro memory reads line of the MD mechanism prints only while a mechanism runs, only with '
            'its group or level (draw-path-plan 14.3)')
-GCB_LINE = ('BackStats levels: the guest callbacks line prints per second figures by core, at the basic level, and takes its '
+GCB_LINE = ('BackStats levels: the guest callbacks line prints per second figures by core, at the medium level, and takes its '
             'counters (draw-path-plan 19.1)')
 GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the thread inside a slow read, and do nothing with '
              'statistics off (draw-path-plan 19.1)')
@@ -162,7 +170,8 @@ MUTATIONS = [
     ('mob-not-taken', 'MacroOnBack::TakeCounters(shared.macro_on_back)',
      '[&] { auto t = MacroOnBack::TakeCounters(shared.macro_on_back); shared.macro_on_back.calls.store(t.calls); return t; }()',
      [MOB_LINE]),
-    ('mob-line-basic', 'STATS_LINE(Engine, Full, faults_rose,', 'STATS_LINE(Perf, Basic, faults_rose,', [MOB_LINE]),
+    ('mob-line-basic', 'full_form(BackStatsSelection::Group::Engine, BackStatsSelection::Level::Full)) {',
+     'full_form(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Basic)) {', [SHORT]),
     ('mob-ticks-not-converted', 'MacroOnBack::FormatMacroOnBack(on_back, ticks_per_us, seconds)',
      'MacroOnBack::FormatMacroOnBack(on_back, 1.0, seconds)', [MOB_LINE]),
     ('sst-deletions-are-another-path', 'per_s(deleted_by[8]), mib_per_s(superseded_bytes), per_s(Take(shared.superseded_kept[1])),',
@@ -180,9 +189,9 @@ MUTATIONS = [
     ('sst-mib-per-s-is-kib', 'return static_cast<double>(bytes) / 1024.0 / 1024.0 / seconds;',
      'return static_cast<double>(bytes) / 1024.0 / seconds;', [SUPERSEDED, VIDEO_MEMORY]),
     # draw-path-plan 19.1: the guest callbacks line is in the wrong level or group, not taken, not per second.
-    ('gcb-line-medium', 'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format',
-     'STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
-    ('gcb-line-held-full', 'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format',
+    ('gcb-line-basic', 'STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format',
+     'STATS_LINE(Perf, Basic, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
+    ('gcb-line-held-full', 'STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format',
      'STATS_LINE(Held, Full, false, "{}", GuestCallbacks::Format', [PER_LEVEL, GCB_LINE]),
     ('gcb-not-taken', 'GuestCallbacks::Take(shared.guest_callbacks), seconds)',
      '[&] { auto t = GuestCallbacks::Take(shared.guest_callbacks); shared.guest_callbacks.rows[4].cell[1].store(t.rows[4][1]); '
@@ -261,7 +270,7 @@ MUTATIONS = [
     ('locks-not-taken', 'Take(shared.core_locks[core][0].count)', 'shared.core_locks[core][0].count.load()',
      [LOCK_LINE]),
     # The item itself: the first report of a session no longer empties the counters of the game before.
-    ('no-drain', '        Report(true, now_time, now_stamp);\n', '', [QUIET, EXACT, TOTALS]),
+    ('no-drain', '        Report(true, now_time, now_stamp, nullptr, nullptr);\n', '', [QUIET, EXACT, TOTALS]),
     # The drain runs but its log lines do not evaluate their arguments, so no Take runs.
     ('drain-skips-takes', 'DiscardLogLine(__VA_ARGS__); /* the drain */', '(void)0; /* the drain */', [QUIET, EXACT, TOTALS]),
     # The drain prints.
@@ -275,9 +284,31 @@ MUTATIONS = [
      [EXACT]),
     # The normal report loses its function name (the log line prefix).
     ('wrong-function-name', 'static void Report(bool drain,', 'static void ReportWindow(bool drain,', [SHAPE]),
- # Levels: a line out of the level no longer evaluates its arguments, so its counters keep a residue.
-    ('outside-skips-takes', 'DiscardLogLine(__VA_ARGS__); /* outside the level */', '(void)0; /* outside the level */',
-     [RESIDUE]),
+    # 3.38: a line out of the level evaluates its arguments again (formats, and takes what it does not print).
+    ('outside-evaluates', '        }                                                                                                              \\\n    } while (false)\n// 3.38: a line with an alarm',
+     '        } else {                                                                                                       \\\n            DiscardLogLine(__VA_ARGS__);                                                                               \\\n        }                                                                                                              \\\n    } while (false)\n// 3.38: a line with an alarm', [RESIDUE]),
+    # 3.38: the Threads line is gone from the report.
+    ('threads-line-missing', 'STATS_LINE(Perf, Basic, false, "{}",\n               Common::ThreadBudgetView::ReportLine',
+     'DiscardLogLine("{}",\n               Common::ThreadBudgetView::ReportLine', [PER_LEVEL]),
+    # 3.38: the spans field says a number though the spans were not measured.
+    ('spans-always-measured', 'const bool spans_measured = SpanProbes();', 'const bool spans_measured = true;', [SPANS]),
+    # 3.38: the census is asked at every level again.
+    ('census-always-asked', 'if (BackStatsSelection::Prints(selection, BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium,\n                                       false)) {',
+     'if (true) {', [CENSUS]),
+    # 3.38: the draw sides parallel line prints whatever the policy.
+    ('parallel-line-always', 'Core::Policy::Session().draw_sides_parallel) {', 'true) {', [PER_LEVEL, POLICY]),
+    # 3.38: the GPU-written list line prints whatever the policy.
+    ('gpu-lists-line-always', 'if (!emit || Core::Policy::Session().gpu_written_lists_cut) {', 'if (true) {', [POLICY]),
+    # 3.38: the short form of an alarm prints without the alarm.
+    ('alarm-only-ignores-alarm', '        if (emit && (alarm)) {', '        if (emit) {', [ALARMS]),
+    # 3.38: the draw ends line keeps its full form below its level (zeros for what was not counted).
+    ('draw-ends-full-below-level', 'if (full_form(BackStatsSelection::Group::Work, BackStatsSelection::Level::Medium)) {',
+     'if (true) {', [SHORT]),
+    # 3.38: the line of what the statistics change is gone.
+    ('changes-line-missing', 'STATS_LINE(Ungrouped, Basic, false, "Statistics change the run at this level: {}", changes);',
+     '(void)changes;', [CHANGES]),
+    # 3.38: a game with the statistics on does not ask for the spin edges.
+    ('spin-not-asked', '    Common::ThreadBudget::SetReportWanted(selection.on);\n', '', [SPIN]),
     # Levels: the alarm is ignored.
     ('alarm-ignored', 'BackStatsSelection::Level::level, (alarm))) {', 'BackStatsSelection::Level::level, false)) {',
      [ALARMS]),
@@ -321,9 +352,9 @@ SELECTION_MUTATIONS = [
 HEADER_MUTATIONS = [
     # draw-path-plan 19.1: the notes run with statistics off, the scope is not restored or marks outside, the cached and the
     # modified reads count where they should not or in each other's cell, a thread that is not a core lands on a core.
-    ('gcb-note-not-gated', 'if (Enabled()) {\n        shared.guest_callbacks.Add(core, kind, n);',
+    ('gcb-note-not-gated', 'if (GuestCallbackProbes()) {\n        shared.guest_callbacks.Add(core, kind, n);',
      'if (true) {\n        shared.guest_callbacks.Add(core, kind, n);', [GCB_SCOPE]),
-    ('gcb-scope-not-gated', 'GuestReadScope(size_t core, u64 reads) : active{Enabled()}',
+    ('gcb-scope-not-gated', 'GuestReadScope(size_t core, u64 reads) : active{GuestCallbackProbes()}',
      'GuestReadScope(size_t core, u64 reads) : active{true}', [GCB_SCOPE]),
     ('gcb-scope-not-restored', 'guest_read_core = previous;', 'guest_read_core = no_guest_read;', [GCB_SCOPE]),
     ('gcb-scope-core-unclamped-to-last', 'guest_read_core = static_cast<u32>((std::min)(core, size_t{Core::Hardware::NUM_CPU_CORES}));',
@@ -377,6 +408,20 @@ HEADER_MUTATIONS = [
      'size_t{Core::Hardware::NUM_CPU_CORES - 1}));\n    }\n}', [LOCKS]),
     # 11.1: the ticks of the row are not the ones of the bucket.
     ('locks-row-ticks-halved', 'Add(by_core->ticks, ticks);', 'Add(by_core->ticks, ticks / 2);', [LOCKS]),
+    # 3.38: the spans also run for the full texture split only; the lock timers for the line by core only.
+    ('span-probes-perf-only', 'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||\n           Probes(BackStatsSelection::Group::Textures, BackStatsSelection::Level::Full);',
+     'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);', [SPANS, GATES]),
+    ('lock-probes-perf-only', 'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) ||\n           Probes(BackStatsSelection::Group::Held, BackStatsSelection::Level::Full);',
+     'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);', [GATES, LOCKS]),
+    # 3.38: the "Cache locks" bucket counts at every level the timer runs.
+    ('lock-bucket-not-gated', '            if (Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)) {\n                Add(counters.count, 1);',
+     '            if (true) {\n                Add(counters.count, 1);', [LOCKS]),
+    # 3.38: Mark stamps whenever the statistics are on, or never moves the clock of the spans.
+    ('mark-not-gated', 'if (SpanProbes() && !DrawSideWorker::OnHelper()) {', 'if (!DrawSideWorker::OnHelper()) {', [SPAN_GATE]),
+    ('prepare-end-is-last-span', 'return SpanProbes() ? draw_thread.last : Stamp();', 'return draw_thread.last;', [SPAN_GATE]),
+    # 3.38: the guest callbacks count at the basic level.
+    ('gcb-probes-basic', 'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);\n}\n/// Counts one JIT',
+     'return probe_lines != 0;\n}\n/// Counts one JIT', [GATES, GCB_SCOPE]),
     # 11.1: the default of a thread that never noted a core is core 0.
     ('locks-default-core-0', 'inline thread_local u32 guest_core{Core::Hardware::NUM_CPU_CORES};',
      'inline thread_local u32 guest_core{0};', [LOCKS]),
