@@ -93,27 +93,100 @@ TEST_CASE("route policies: by default every row runs today's route, with no line
     CHECK(RR::Describe(s.routes) == "all at today's");
 }
 
-TEST_CASE("route policies: a listed route not implemented is an error on the [Policy] line and the row keeps today's; "
-          "the other items of EDEN_POLICY apply", "[policy-pure][route]") {
+TEST_CASE("route policies: a refused route is an error on the [Policy] line and the row keeps today's, its selection back "
+          "at the default; the other items of EDEN_POLICY apply", "[policy-pure][route]") {
+    std::string items;
+    for (const RR::Entry entry : RR::kMovable) {
+        items += "route_" + std::string{RR::RowOf(entry).name} + "=" +
+                 std::string{RR::RouteName(RR::PolicyRoutes(entry)[1])} + ",";
+    }
+    const Env env{{"EDEN_POLICY", items + "front_wake=event"}};
+    M::Resolution resolution = M::Resolve(P::kEntries, [&env](std::string_view key) -> std::optional<std::string> {
+        const auto it = env.find(std::string{key});
+        return it == env.end() ? std::nullopt : std::optional{it->second};
+    });
+    REQUIRE(resolution.problems.empty());
+    // A chooser that refuses every asked route, as Choose does for a route the table lists and does not implement.
+    const auto refuse = [](RR::Entry entry, RR::Route asked) -> RR::Choice {
+        return {RR::RowOf(entry).today, std::string{RR::RowOf(entry).name} + " refused " + std::string{RR::RouteName(asked)}};
+    };
+    const RR::Selection selection = P::ResolveRoutes(resolution, refuse);
+    CHECK(selection == RR::Selection{});
+    REQUIRE(resolution.problems.size() == RR::kMovable.size());
+    for (std::size_t k = 0; k < RR::kMovable.size(); ++k) {
+        INFO(k);
+        CHECK(resolution.problems[k].level == M::Level::Error);
+        CHECK(resolution.problems[k].text == "[Policy] " + std::string{RR::RowOf(RR::kMovable[k]).name} + " refused " +
+                                                 std::string{RR::RouteName(RR::PolicyRoutes(RR::kMovable[k])[1])});
+        // The effective line says what runs: the default, from the default.
+        CHECK(resolution.selected[P::kFirstRoutePolicy + k].mode == 0);
+        CHECK(resolution.selected[P::kFirstRoutePolicy + k].origin == M::Origin::Default);
+    }
+    CHECK(resolution.selected[38].mode == 1); // front_wake=event applies
+    CHECK(resolution.selected[38].origin == M::Origin::Policy);
+    CHECK(M::Effective(P::kEntries, resolution).text.find("route_carried_draw=lend (origin: default; compat;") !=
+          std::string::npos);
+}
+
+TEST_CASE("route table: Choose refuses a listed route the row does not implement, with the row's reason",
+          "[policy-pure][route]") {
+    const RR::Choice post = RR::Choose(RR::Entry::OpQuery, RR::Route::Post);
+    CHECK(post.route == RR::Route::E);
+    REQUIRE(post.error);
+    CHECK(*post.error == "route_op_query=post: route not implemented (" + std::string{RR::OpWhy} + "); keeps e");
+    const RR::Choice lend = RR::Choose(RR::Entry::OpDispatchCompute, RR::Route::Lend);
+    CHECK(lend.route == RR::Route::E);
+    CHECK(lend.error);
+}
+
+TEST_CASE("route policies: an implemented route is taken from EDEN_POLICY, said in the effective line, with no error",
+          "[policy-pure][route]") {
     for (std::size_t k = 0; k < RR::kMovable.size(); ++k) {
         const RR::Entry entry = RR::kMovable[k];
         const auto routes = RR::PolicyRoutes(entry);
-        if (RR::Has(RR::RowOf(entry).implemented, routes[1])) {
+        if (!RR::Has(RR::RowOf(entry).implemented, routes[1])) {
             continue;
         }
         const std::string item = "route_" + std::string{RR::RowOf(entry).name} + "=" + std::string{RR::RouteName(routes[1])};
         INFO(item);
-        const P::Snapshot s = ResolveWith({{"EDEN_POLICY", item + ",front_wake=event"}});
-        CHECK(s.routes.Of(entry) == routes[0]);
-        CHECK(s.front_wake_event);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems[0].level == M::Level::Error);
-        CHECK(s.resolution.problems[0].text.starts_with("[Policy] " + item + ": route not implemented ("));
-        CHECK(s.resolution.problems[0].text.ends_with("); keeps " + std::string{RR::RouteName(routes[0])}));
-        // The effective line says what runs: the default, from the default.
-        CHECK(s.resolution.selected[P::kFirstRoutePolicy + k].mode == 0);
-        CHECK(s.resolution.selected[P::kFirstRoutePolicy + k].origin == M::Origin::Default);
+        const P::Snapshot s = ResolveWith({{"EDEN_POLICY", item}});
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.routes.Of(entry) == routes[1]);
+        CHECK(s.resolution.selected[P::kFirstRoutePolicy + k].mode == 1);
+        CHECK(s.resolution.selected[P::kFirstRoutePolicy + k].origin == M::Origin::Policy);
+        CHECK(M::Effective(P::kEntries, s.resolution).text.find(", " + item + " (origin: EDEN_POLICY; experimental: ") !=
+              std::string::npos);
+        for (const RR::Entry other : RR::kMovable) {
+            if (other != entry) {
+                CHECK(s.routes.Of(other) == RR::RowOf(other).today);
+            }
+        }
     }
+}
+
+TEST_CASE("route table BAL-1: route e is implemented for the drain rows the audit proves, and only those",
+          "[policy-pure][route]") {
+    std::vector<RR::Entry> with_e;
+    for (std::size_t i = 0; i < RR::DrainSiteCount; ++i) {
+        const RR::Row& row = RR::kTable[i];
+        if (RR::Has(row.implemented, RR::Route::E)) {
+            with_e.push_back(row.entry);
+            CHECK(row.why == RR::ERead);
+        }
+    }
+    CHECK(with_e == std::vector<RR::Entry>{RR::Entry::DrainNativeAcquire, RR::Entry::DrainSemaphoreAcquire,
+                                           RR::Entry::DrainAcquire, RR::Entry::DrainMacroMemory,
+                                           RR::Entry::DrainSignalSync, RR::Entry::DrainListCut,
+                                           RR::Entry::DrainGpuWrittenList, RR::Entry::DrainBackMacroRead,
+                                           RR::Entry::DrainBackMacroReplay, RR::Entry::DrainBackMacroCode,
+                                           RR::Entry::DrainBackMacroEscape});
+    const P::Snapshot all = ResolveWith(
+        {{"EDEN_POLICY", "route_drain_native_acquire=e,route_drain_acquire=e,route_drain_back_macro_escape=e"}});
+    CHECK(all.resolution.problems.empty());
+    CHECK(all.routes.drain_e == ((1U << static_cast<unsigned>(RR::Entry::DrainNativeAcquire)) |
+                                 (1U << static_cast<unsigned>(RR::Entry::DrainAcquire)) |
+                                 (1U << static_cast<unsigned>(RR::Entry::DrainBackMacroEscape))));
+    CHECK(RR::Describe(all.routes) == "drain_native_acquire=e, drain_acquire=e, drain_back_macro_escape=e");
 }
 
 TEST_CASE("route policies: an unknown route name is the registry's error and EDEN_POLICY is not applied",

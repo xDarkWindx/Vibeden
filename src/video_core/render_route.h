@@ -133,6 +133,17 @@ inline constexpr std::string_view OpWhy =
     "lend and post not implemented: 32.160 part 1 (lending only moves the CPU time; posting needs the operation's state "
     "snapshot and the buffer cache's order between E and R, C2-5)";
 
+// BAL-1: why route e is sound for a drain row that implements it. What the front reads or writes after it is E's (E runs
+// ahead of R with the same reads and writes), or goes through a rasterizer entry that catches R up first (CatchUpRender's
+// front branch; MustFlushRegion only for its texture part). A posted operation writes no guest word while R plays it: a
+// samples report goes to the fence manager's uncommitted operations (query_cache.h CounterReportAt: SyncOperation or
+// SignalFenceCoalescedDeferred), which only a fence entry runs, and those catch R up; with release_landing=fenced its own
+// fence lands on the fence thread, as late as the GPU makes it. So the reference's mark of the last guest-writing
+// operation (xFritchx gpu_split.cpp GuestWriteOpMark) has nothing to cover here.
+inline constexpr std::string_view ERead =
+    "e: the caller reads E's state or guest memory no posted operation writes while R plays it; what it reaches of R "
+    "goes through a rasterizer entry that catches R up first";
+
 inline constexpr std::array<Row, EntryCount> kTable{{
     {Entry::DrainOther, Kind::Drain, "drain_other", Route::EThenR, DrainToday, DrainToday,
      "unknown: a caller that names no site", "e not listed: an unknown caller cannot be audited"},
@@ -141,38 +152,40 @@ inline constexpr std::array<Row, EntryCount> kTable{{
      "native_turing (Puller::ProcessBindMethod)",
      "e not listed: R reads both while it plays (the texture cache's tiling through the memory manager, the view "
      "engine's macro context); only E's state may be written with R running"},
-    {Entry::DrainNativeAcquire, Kind::Drain, "drain_native_acquire", Route::EThenR, DrainBoth, DrainToday,
-     "the semaphore word (ReadNativeSemaphoreWord: MustFlushRegion and FlushRegion for the buffer cache, then guest "
-     "memory), PendingFenceWork, ReleaseFences",
-     "e not implemented yet (BAL-1)"},
-    {Entry::DrainSemaphoreAcquire, Kind::Drain, "drain_semaphore_acquire", Route::EThenR, DrainBoth, DrainToday,
-     "the semaphore word (guest memory; ReadNativeSemaphoreWord on a native channel), ReleaseFences",
-     "e not implemented yet (BAL-1)"},
-    {Entry::DrainAcquire, Kind::Drain, "drain_acquire", Route::EThenR, DrainBoth, DrainToday,
-     "the semaphore word (guest memory), ReleaseFences", "e not implemented yet (BAL-1)"},
-    {Entry::DrainMacroMemory, Kind::Drain, "drain_macro_memory", Route::EThenR, DrainBoth, DrainToday,
-     "guest memory through the memory manager's ReadBlock (FlushRegion of every cache), the GPU-written page bits",
-     "e not implemented yet (BAL-1)"},
+    {Entry::DrainNativeAcquire, Kind::Drain, "drain_native_acquire", Route::EThenR, DrainBoth, DrainBoth,
+     "the semaphore word (ReadNativeSemaphoreWord: MustFlushRegion for the buffer cache, FlushRegion when it must, then "
+     "guest memory), PendingFenceWork, ReleaseFences; E's release notes",
+     ERead},
+    {Entry::DrainSemaphoreAcquire, Kind::Drain, "drain_semaphore_acquire", Route::EThenR, DrainBoth, DrainBoth,
+     "the semaphore word (guest memory; ReadNativeSemaphoreWord on a native channel), ReleaseFences; E's release notes",
+     ERead},
+    {Entry::DrainAcquire, Kind::Drain, "drain_acquire", Route::EThenR, DrainBoth, DrainBoth,
+     "the semaphore word (guest memory), ReleaseFences", ERead},
+    {Entry::DrainMacroMemory, Kind::Drain, "drain_macro_memory", Route::EThenR, DrainBoth, DrainBoth,
+     "guest memory through the memory manager's ReadBlock (FlushRegion of every cache), the GPU-written page bits, the "
+     "posted marks (atomics)",
+     ERead},
     {Entry::DrainFront3D, Kind::Drain, "drain_front_3d", Route::EThenR, DrainToday, DrainToday,
      "the 3D engine's registers, shadow and method sink (ConsumeSink runs the held writes)",
      "e not listed: once per front state; the sink's writes are not audited against R"},
     {Entry::DrainFrontCompute, Kind::Drain, "drain_front_compute", Route::EThenR, DrainToday, DrainToday,
      "the compute engine's registers (the front takes its macros)",
      "e not listed: once per front state, nothing to gain"},
-    {Entry::DrainSignalSync, Kind::Drain, "drain_signal_sync", Route::EThenR, DrainBoth, DrainToday,
-     "nothing; then SignalFence", "e not implemented yet (BAL-1)"},
-    {Entry::DrainListCut, Kind::Drain, "drain_list_cut", Route::EThenR, DrainBoth, DrainToday,
-     "the command list entry: guest memory through ReadBlock, or the GPU-written list reads", "e not implemented yet (BAL-1)"},
-    {Entry::DrainGpuWrittenList, Kind::Drain, "drain_gpu_written_list", Route::EThenR, DrainBoth, DrainToday,
-     "ReadGpuWrittenList, TakeGpuWrittenListSnapshot, ReadListSlots, the page table", "e not implemented yet (BAL-1)"},
-    {Entry::DrainBackMacroRead, Kind::Drain, "drain_back_macro_read", Route::EThenR, DrainBoth, DrainToday,
-     "a 3D register a back-run macro may have written (E's engine)", "e not implemented yet (BAL-1)"},
-    {Entry::DrainBackMacroReplay, Kind::Drain, "drain_back_macro_replay", Route::EThenR, DrainBoth, DrainToday,
-     "a shadow word a back-run macro may have written (E's engine)", "e not implemented yet (BAL-1)"},
-    {Entry::DrainBackMacroCode, Kind::Drain, "drain_back_macro_code", Route::EThenR, DrainBoth, DrainToday,
-     "nothing of R: the old macro code's calls are run by E", "e not implemented yet (BAL-1)"},
-    {Entry::DrainBackMacroEscape, Kind::Drain, "drain_back_macro_escape", Route::EThenR, DrainBoth, DrainToday,
-     "E's 3D registers and shadow, copied to the front", "e not implemented yet (BAL-1)"},
+    {Entry::DrainSignalSync, Kind::Drain, "drain_signal_sync", Route::EThenR, DrainBoth, DrainBoth,
+     "nothing; then SignalFence", ERead},
+    {Entry::DrainListCut, Kind::Drain, "drain_list_cut", Route::EThenR, DrainBoth, DrainBoth,
+     "the command list entry: the words as submitted, guest memory through ReadBlock, or the GPU-written list reads",
+     ERead},
+    {Entry::DrainGpuWrittenList, Kind::Drain, "drain_gpu_written_list", Route::EThenR, DrainBoth, DrainBoth,
+     "ReadGpuWrittenList, TakeGpuWrittenListSnapshot, ReadListSlots (all catch R up first), the page table", ERead},
+    {Entry::DrainBackMacroRead, Kind::Drain, "drain_back_macro_read", Route::EThenR, DrainBoth, DrainBoth,
+     "a 3D register a back-run macro may have written (E's engine)", ERead},
+    {Entry::DrainBackMacroReplay, Kind::Drain, "drain_back_macro_replay", Route::EThenR, DrainBoth, DrainBoth,
+     "a shadow word a back-run macro may have written (E's engine)", ERead},
+    {Entry::DrainBackMacroCode, Kind::Drain, "drain_back_macro_code", Route::EThenR, DrainBoth, DrainBoth,
+     "nothing of R: the old macro code's calls are run by E", ERead},
+    {Entry::DrainBackMacroEscape, Kind::Drain, "drain_back_macro_escape", Route::EThenR, DrainBoth, DrainBoth,
+     "E's 3D registers and shadow, copied to the front", ERead},
     {Entry::DrainBackMacroVerify, Kind::Drain, "drain_back_macro_verify", Route::EThenR, DrainToday, DrainToday,
      "E's 3D registers around a checked call (macro_on_back=verify)", "e not listed: a diagnostic mode"},
     {Entry::OpClear, Kind::Operation, "op_clear", Route::E, OpListed, OpToday,

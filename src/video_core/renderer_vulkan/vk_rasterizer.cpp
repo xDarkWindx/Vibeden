@@ -1496,8 +1496,25 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         // that finds R still playing (a wait that returned early, or a path without the drain) waits here, before any
         // lock, instead of sharing the scheduler with R (owner checks: the "GPU" thread while R plays). BC1-D7: and for the
         // carried operations E holds (WaitRenderAtFrontDrain), so no entry of the front passes with one pending.
-        if (render_thread_on && VideoCommon::RenderThread::OnFront() && WaitRenderAtFrontDrain()) [[unlikely]] {
-            RV::CheckCounters::Add(RV::checks.front_catch_ups, 1);
+        if (render_thread_on && VideoCommon::RenderThread::OnFront()) {
+            namespace RT = VideoCommon::RenderThread;
+            // BAL-1 (route e of a drain site): the drain left R to this first entry that needs it; timed for the Routes
+            // line by the drain's site.
+            const bool deferred = RT::front_e_drained && !RT::OnFrontDrained();
+            const u64 start = deferred && BackStats::Enabled() ? BackStats::Stamp() : 0;
+            if (WaitRenderAtFrontDrain()) [[unlikely]] {
+                RV::CheckCounters::Add(RV::checks.front_catch_ups, 1);
+            }
+            if (deferred) [[unlikely]] {
+                // R played every packet E posted, and E's carried operations, with E drained: the full-drain interval
+                // (PD2-E4-B8) from here to the next publish.
+                (void)RT::PromoteFrontDrain();
+                namespace RR = VideoCommon::RenderRoute;
+                if (start != 0 && RT::front_e_drain_site < RR::DrainSiteCount) {
+                    RR::Counters::Add(RR::counters.later_waits[RT::front_e_drain_site], 1);
+                    RR::Counters::Add(RR::counters.later_r_ticks[RT::front_e_drain_site], BackStats::Stamp() - start);
+                }
+            }
         }
         return;
     }
@@ -3710,7 +3727,14 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    // BAL-1 (docs/draw-path-plan.md 32.160): the buffer cache's answer is E's state, read under its mutex; the split's
+    // front standing in for a drained E (route e of its drain) asks it without catching R up, as E does while R plays.
+    // The texture cache's answer is R's: that part catches R up as before.
+    const bool texture_part = True(which & VideoCommon::CacheType::TextureCache) &&
+                              VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
+    if (texture_part || !render_thread_on || !VideoCommon::RenderThread::OnFrontEDrained()) {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    }
     DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};

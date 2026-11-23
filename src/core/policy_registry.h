@@ -780,7 +780,11 @@ struct Snapshot {
 /// BAL-0: the route_* selections as the route table allows them. A route the table does not implement is refused: an
 /// error line in `resolution.problems`, and the policy's selection goes back to its default (the effective line then says
 /// what runs).
-inline VideoCommon::RenderRoute::Selection ResolveRoutes(Machine::Resolution& resolution) {
+/// `choose` is RenderRoute::Choose; the tests give one that refuses, to reach the refusal with every route implemented.
+inline VideoCommon::RenderRoute::Selection ResolveRoutes(
+    Machine::Resolution& resolution,
+    VideoCommon::RenderRoute::Choice (*choose)(VideoCommon::RenderRoute::Entry,
+                                               VideoCommon::RenderRoute::Route) = &VideoCommon::RenderRoute::Choose) {
     namespace RR = VideoCommon::RenderRoute;
     RR::Selection selection;
     for (size_t k = 0; k < RR::kMovable.size(); ++k) {
@@ -788,7 +792,7 @@ inline VideoCommon::RenderRoute::Selection ResolveRoutes(Machine::Resolution& re
         auto& selected = resolution.selected[index];
         const RR::Entry entry = RR::kMovable[k];
         const RR::Route asked = RR::PolicyRoutes(entry)[selected.mode < 2 ? selected.mode : 0];
-        const RR::Choice choice = RR::Choose(entry, asked);
+        const RR::Choice choice = choose(entry, asked);
         if (choice.error) {
             resolution.problems.push_back({Machine::Level::Error, "[Policy] " + *choice.error});
             selected.mode = kEntries[index].default_mode;
