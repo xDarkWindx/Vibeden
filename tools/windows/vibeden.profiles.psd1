@@ -26,12 +26,16 @@
         eosnow   = @{ EDEN_NX2_VDEC_EOS_RELEASE_NOW = '1' }
         av1ff    = @{ EDEN_NX2_AV1_DECODER = 'ffmpeg' }
 
-        # The open performance rounds (docs/draw-path-plan.md 32.153 to 32.161), without statistics. Pieces, to compose:
+        # The open performance rounds (docs/draw-path-plan.md 32.153 to 32.163), without statistics. Pieces, to compose:
         # "pin" is the Base, "pin combo" the Combo, "pin sl", "pin combo sl ind"; with statistics, "medio combo-bal".
         pin      = @{ EDEN_POLICY = 'gpu_thread_placement=pin' }
         combo    = @{ EDEN_POLICY = 'render_thread=on,macro_query_reads=stale' }
         sl       = @{ EDEN_POLICY = 'front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all' }
         ind      = @{ EDEN_POLICY = 'gpu_written_lists=indirect' }
+        # P-4 (32.163): runs of quiet macro writes as one ring entry. p4 to measure ("combo-bal p4", "pin p4"); p4v checks
+        # every pair against the single-entry path and is not for measuring (use it alone with a round: "medio combo-bal p4v").
+        p4       = @{ EDEN_POLICY = 'macro_write_batch=on' }
+        p4v      = @{ EDEN_POLICY = 'macro_write_batch=verify' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

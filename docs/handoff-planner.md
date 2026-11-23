@@ -9,7 +9,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **Plano SL medido, sem ganho de quadro (32.156):** cada política faz o que devia, mas a espera mudou de lugar duas
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL-0 a BAL-2 no `dev` (32.161), desligados, sem build do Windows:** políticas `route_<linha>`. O desenho é 32.160.
-- **Próxima ação: a rodada BAL, uma só** (`windows-pending.md`): `combo-sl`, `combo-bal`, `medio combo-bal` com perfil.
+- **P-4 no `dev` (32.163), desligado:** `macro_write_batch`. O perfil do E e o lote de cortes pequenos: 32.162.
+- **Próxima ação: a rodada BAL e P-4, uma só** (`windows-pending.md`). Depois, o resto do lote de 32.162, se o P-4 render.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Perfis de partida** rastreados em `tools/windows/vibeden.profiles.psd1`; `play` é o padrão; `eosnow` só em jogo novo.
 - **Limpeza de docs de 2026-11-23** (usuário: "na dúvida, pode arquivar"): ~1,2 MB de seções foram aos registros de

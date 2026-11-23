@@ -88,7 +88,7 @@ The variables and their values are in `docs/env-switches.md`. The file keeps two
 turns the statistics on at the basic level (the performance lines of the report); and `medio`, `full` and `verify`, which
 add a level or the check of the binding memos (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
-open performance rounds: the pieces `pin`, `combo`, `sl`, `ind`, `bal`, and whole rounds such as `sl-todas`, `combo-sl`
+open performance rounds: the pieces `pin`, `combo`, `sl`, `ind`, `bal`, `p4` (and `p4v`, its check), and whole rounds such as `sl-todas`, `combo-sl`
 and `combo-bal`, without statistics (`medio combo-bal` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 

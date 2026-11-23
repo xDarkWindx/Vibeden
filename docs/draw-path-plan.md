@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Desenho SP, camada 2 e as duas primeiras leituras SL no registro (32.116 a 32.155). Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). SL-5 com o tipo draw e BAL-0 a BAL-2 `entregue` como políticas desligadas, sem build do Windows nem partida (32.158, 32.161). Falta a rodada BAL (BAL-M). `posted`, `direct` e SP-T `retirado` | 32.156 a 32.161; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Desenho SP, camada 2 e as duas primeiras leituras SL no registro (32.116 a 32.155). Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). SL-5 com o tipo draw e BAL-0 a BAL-2 `entregue` como políticas desligadas, sem build do Windows nem partida (32.158, 32.161). P-4 (`macro_write_batch`) `entregue`, desligado (32.163). Falta a rodada BAL (BAL-M). `posted`, `direct` e SP-T `retirado` | 32.156 a 32.163; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -450,4 +450,27 @@ a árvore em 0,5% da thread: metade do tempo próprio está em folhas podadas e 
   cortar também entradas enviadas pela Frente.
 - **O que derrubaria:** o quadro não acompanhar o corte (o E já espera a Frente ~9 a 12 ms por quadro, giro incluído:
   cortar trabalho do E pode só virar mais espera).
+
+### 32.163 P-4, escritas de macro em bloco, entregue por subagente e junto no `dev` (planejador, 2026-11-23; `33354e4f`, `bf005548`, `c3dcf6a0`, merge `082b3e83`; relato, não medido em jogo)
+
+Experimento de 4.1: política `macro_write_batch=off|on|verify`, **`off` por padrão**. Estado: `entregue`, sem build do
+Windows e sem partida. Pré-desenho: `ocarina-walk-design.md` 5.
+
+- **Forma:** só entra a escrita de macro 3D que a Frente já marca quieta (`ring_shortcuts=on`, método fora da máscara de
+  execução). Sozinha, sai como a entrada de hoje; se a seguinte chega com ela ainda aberta e não publicada, a entrada
+  vira no lugar um `Kind::MacroBlock` e as próximas entram no fim (`MacroWriteBatch::Append`, `video_core/macro_write_batch.h`).
+  Fecha em qualquer outra entrada, na publicação, em 256 pares, no fim do anel ou na falta de espaço.
+- **Na trás:** `GpuSplit::ExecuteMacroBlock` consome o sink uma vez e `Maxwell3D::ApplyQuietMacroWriteBlock` aplica par a
+  par, em ordem, refazendo a checagem de rota; o par recusado vai por `CallMethod` e é contado. O `view_epoch` sobe por par.
+- **A referência faz parecido** (`PairWrite` e `pairs_header` no `xFritchx`, relato do codador): lá o bloco adia a
+  publicação; aqui não, para não mexer em `front_publish`, então a publicação a cada 8 palavras corta blocos.
+- **Conferido por mim no diff:** com `off`, `Maxwell3D::FrontWrite` chama `GpuSplit::MacroWrite` como antes, atrás de um
+  teste de `bool`; o `case` novo de `GpuSplit::Execute` não é atingido.
+- **`verify`:** aplica cada par como entrada própria e confere rota, registrador, sombra e flags de sujo; conta e loga as
+  16 primeiras diferenças. Não serve para medir.
+- **Linha nova** `Macro write batch (P-4)`: blocos/s, escritas por bloco, quietas sozinhas, pares que a trás recusou.
+- **Estimativa do codador (hipótese):** ~26 mil escritas por quadro em ~9 mil blocos (base: partida `084040`, 2,16
+  escritas por corrida), ~17 mil despachos a menos; ganho no E de **0,2 a 0,7 ms**, abaixo do 1,0 a 1,5 de 32.162, porque o
+  trabalho de `ApplyQuietMacroWrite` continua e só o despacho por entrada sai.
+- **O que derrubaria:** `escritas por bloco` perto de 2 com o quadro igual; ou diferença no `verify`.
 
