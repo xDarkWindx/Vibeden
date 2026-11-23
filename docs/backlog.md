@@ -5,7 +5,7 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 
 | Item | Prioridade | Fonte |
 | --- | --- | --- |
-| **Custo das estatísticas por nível** (usuário, 2026-11-23; decisão em `plan.md` 4): cada sonda atrás de `BackStats::Enabled()` ganha o nível da linha que a consome (`BackStats::Probes`); o básico fica com contadores e com os tempos por thread da mesma fonte barata do overlay, sem carimbo por item; as entradas dos alarmes continuam em qualquer nível. Primeiro o levantamento sonda por sonda (sítio, linha, nível), depois a troca | alta: o usuário mede com stats; próximo item do planejador depois do overlay | `back-thread-split-plan.md` 3.29 |
+| **Custo das estatísticas por nível** (usuário, 2026-11-23; decisão em `plan.md` 4): cada sonda atrás de `BackStats::Enabled()` ganha o nível da linha que a consome; o básico fica sem carimbo por item, com os tempos por thread do overlay; as entradas dos alarmes ficam em qualquer nível. Primeiro o levantamento sonda por sonda | alta: próximo item depois do overlay | `back-thread-split-plan.md` 3.29 |
 | Gravação Vulkan em paralelo (command buffers secundários por render pass) | baixa até a Render ser o maior estágio | `critical-path-study.md` 8.6 |
 | `storage-cache-harness` não compila no `dev` (`NoteGuestWrite`, `SynchronizeAndMarkStorageBinding`), já em `c9529fe3` | média: harness parado esconde regressão | `draw-path-plan.md` 32.153 |
 | Retirar `uniform_stream_reuse=keep` (mitigação relaxada sem ganho demonstrado na Base); antes, um par no Combo sem stats | baixa: limpeza | `draw-path-plan.md` 32.148 |
@@ -43,7 +43,7 @@ O que está aberto e ainda não ganhou pedido. Item que ganha pedido sai daqui e
 | Fim de stream e reinício (V-d, V-e, V-f), com desenho; inclui a imagem ociosa do Bananza | média; espera a rodada do Bananza | `video-plan.md` 3 e 4 |
 | 7.1, problema A (download antigo sobre escrita pendente); H1-b (`ObtainCPUBuffer` sem marca); resíduo do T4.3 | contrato; sem data | `t4-coherence-fix-plan.md` 2, 11.5.1, 11.5.5 |
 | 7.8: mudar o dono do `Composite` (precondição de mexer no dono do scheduler); ações de fence no `SyncpointManager` capturam o `this` do `GPU::Impl`, e a GPU morre antes do `Host1x` (hipótese) | sem desenho; latente | `gpu-contract-inventory.md` 7.8; `frame-stats-design.md` 8.4 |
-| Decidir o estado de S11, S12, S13b, S13c, S13d, S15 e S16.44: estão `aprovado` com "falta Windows" no quadro e não têm linha em `windows-pending.md`; ou ganham a linha com o que falta mostrar, ou passam a `encerrado` e as seções vão ao registro | baixa: limpeza; o Ocarina roda com eles todo dia | `native-shader-gaps.md`, quadro |
+| Decidir o estado de S11, S12, S13b, S13c, S13d, S15 e S16.44: estão `aprovado` com "falta Windows" no quadro e não têm linha em `windows-pending.md`; ou ganham a linha, ou passam a `encerrado` | baixa: limpeza | `native-shader-gaps.md`, quadro |
 | S11-D: `Workgroup` na interface do `OpEntryPoint` com SPIR-V 1.3, preexistente | decidir pedido localizado | `native-shader-gaps.md` S11.2 |
 | S10-D: anchor `gather-half-order-swapped` com zero ocorrências | decidir pedido mecânico | `native-shader-gaps.md` S10.5, S11.2 |
 | Observações de log sem item: as do Ocarina (nifm 101, assert de formato 0, e outras) e as leituras de memória não mapeada ("Unmapped Device ReadBlock") no FE e no Bananza | não analisadas; preexistentes | `ocarina-plan.md`, "Observações dos logs sem item"; zips `...232922`, `...235302` |
