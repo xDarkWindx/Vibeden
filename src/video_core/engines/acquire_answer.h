@@ -101,17 +101,37 @@ inline constexpr std::size_t ProducerCount = static_cast<std::size_t>(Producer::
 /// in guest memory (the query cache's payload writes, the compute QMD reduction), whoever sent it; the front reads it to
 /// answer an acquire whose release already ran, without reading guest memory (C3-B1: the table is the only shared state,
 /// and both sides use atomics on it). Keyed by the device address the back actually wrote, so a remap cannot make it
-/// name another word (C3-B2). One writer (the split's back thread), one reader (the front); direct-mapped: a slot holds
-/// the last word published there, and a lookup of another word finds nothing.
+/// name another word (C3-B2). Direct-mapped: a slot holds the last word published there, and a lookup of another word
+/// finds nothing.
 /// What it cannot see: a write by the guest CPU or by a writer that does not publish (copies, inline uploads, the
 /// buffer cache's downloads; the last are excluded by the GPU-written page test). With the monotone assumption a value
 /// that met the acquire still does; verify counts where the drained word says otherwise ("wrong", "decreased").
+///
+/// Writers and readers (docs/draw-path-plan.md 32.149): two writers, the back thread and, with release_landing=fenced,
+/// the fence thread; one lock-free reader, the front. Each slot is a seqlock: a writer takes the slot (sequence odd) with
+/// one compare-exchange, so two writers never interleave on a slot, and publishes key, value and meta between two
+/// sequence steps; the reader takes a copy and keeps it only when the sequence did not move, so it never pairs the value
+/// of one write with the meta of another. A reader that meets a write in progress retries a few times and then answers
+/// "not found" (the front drains: safe); it never waits for a writer.
+/// Order of the two writers on one word. Memory holds the value of the store that ran last in real time, but the table
+/// only sees the order in which the Publish calls took the slot, and a thread's store and its Publish are not one step.
+/// So: the same writer twice in a row is in program order and the table is right (the last Publish wins); the other
+/// writer publishing the same word with another value is a handoff whose real order the table cannot know, so the slot
+/// is invalidated ("not found": the front drains and reads memory) and stays so until the writer that wrote the word
+/// last publishes it again. The same value from the other writer keeps the slot (the table is right whichever store was
+/// last; the larger position is kept, since a position only says "at or after"). Forget is a write of an unknown value
+/// and follows the same rule. Left open (both need a second race inside the window of one Publish, or a collision, and
+/// the worst case is the old one: a value the monotone assumption tolerates, which verify counts): a word evicted from
+/// its slot between two racing writes of it takes the history away; and after an invalidation the writer that wrote
+/// last may publish while the other's store is still in flight.
 class PublishedWords {
 public:
     static constexpr std::size_t SlotBits = 12;
     static constexpr std::size_t Slots = std::size_t{1} << SlotBits;
     /// Positions are kept below this bit; the producer is above it.
     static constexpr unsigned ProducerShift = 59;
+    /// Who writes: the back thread, or the fence thread of release_landing=fenced.
+    enum class Writer : std::uint8_t { Back, Fence };
 
     struct Seen {
         bool found{};
@@ -120,55 +140,113 @@ public:
         Producer producer{Producer::Other};
     };
 
-    /// Back: `value` landed at the word `device_address`, written by `producer` during the entry that ends before
+    /// Writer: `value` landed at the word `device_address`, written by `producer` during the entry that ends before
     /// `position`. Unaligned addresses and the first word of the space are not kept (the key 0 means empty).
-    void Publish(std::uint64_t device_address, std::uint32_t value, std::uint64_t position, Producer producer) {
+    void Publish(std::uint64_t device_address, std::uint32_t value, std::uint64_t position, Producer producer,
+                 Writer writer = Writer::Back) {
         const std::uint64_t key = device_address >> 2;
         if ((device_address & 3) != 0 || key == 0 || key > 0xffffffffULL) {
             return;
         }
         Cell& cell = cells[Slot(key)];
-        // The meta first: a reader that sees the packed word sees this meta or a later one (a later position).
-        cell.meta.store((position & ((std::uint64_t{1} << ProducerShift) - 1)) |
-                            (std::uint64_t(producer) << ProducerShift),
-                        std::memory_order_relaxed);
-        cell.packed.store((key << 32) | value, std::memory_order_release);
+        const std::uint32_t seq = Lock(cell);
+        const std::uint64_t old_packed = cell.packed.load(std::memory_order_relaxed);
+        const std::uint64_t old_meta = cell.meta.load(std::memory_order_relaxed);
+        const std::uint64_t position_bits = position & PositionMask;
+        std::uint64_t new_meta = position_bits | (std::uint64_t(producer) << ProducerShift) | WriterBit(writer);
+        if ((old_packed >> 32) == key && WriterOf(old_meta) != writer) {
+            // The other writer wrote this word last: the order of the two stores in memory is not known here.
+            if ((old_meta & InvalidBit) == 0 && static_cast<std::uint32_t>(old_packed) == value) {
+                new_meta = std::max(position_bits, old_meta & PositionMask) |
+                           (std::uint64_t(producer) << ProducerShift) | WriterBit(writer);
+            } else {
+                new_meta |= InvalidBit;
+            }
+        }
+        Unlock(cell, seq, (key << 32) | value, new_meta);
     }
-    /// Back: the word was written with a value the back does not publish (a report's timestamp): forget it.
-    void Forget(std::uint64_t device_address) {
+    /// Writer: the word was written with a value the back does not publish (a report's timestamp): forget it.
+    void Forget(std::uint64_t device_address, Writer writer = Writer::Back) {
         const std::uint64_t key = device_address >> 2;
         Cell& cell = cells[Slot(key)];
-        if ((cell.packed.load(std::memory_order_relaxed) >> 32) == key) {
-            cell.packed.store(0, std::memory_order_release);
-        }
+        const std::uint32_t seq = Lock(cell);
+        const std::uint64_t old_packed = cell.packed.load(std::memory_order_relaxed);
+        const std::uint64_t meta =
+            (old_packed >> 32) == key ? InvalidBit | WriterBit(writer) : cell.meta.load(std::memory_order_relaxed);
+        Unlock(cell, seq, old_packed, meta);
     }
-    /// Front: what the back last published at the aligned word `device_address`.
+    /// Front: what the writers last published at the aligned word `device_address`; not found when a write is in
+    /// progress or the slot was invalidated (a race of the two writers, or a forgotten word).
     [[nodiscard]] Seen At(std::uint64_t device_address) const {
         const std::uint64_t key = device_address >> 2;
-        const Cell& cell = cells[Slot(key)];
-        const std::uint64_t packed = cell.packed.load(std::memory_order_acquire);
-        if (key == 0 || (packed >> 32) != key) {
+        if (key == 0) {
             return {};
         }
-        const std::uint64_t meta = cell.meta.load(std::memory_order_relaxed);
-        const auto producer = static_cast<std::size_t>(meta >> ProducerShift);
-        return {true, static_cast<std::uint32_t>(packed),
-                meta & ((std::uint64_t{1} << ProducerShift) - 1),
-                producer < ProducerCount ? static_cast<Producer>(producer) : Producer::Other};
+        const Cell& cell = cells[Slot(key)];
+        for (int attempt = 0; attempt < 8; ++attempt) {
+            const std::uint32_t before = cell.seq.load(std::memory_order_acquire);
+            if ((before & 1) != 0) {
+                continue;
+            }
+            // Acquire loads: the second look at the sequence cannot move above them.
+            const std::uint64_t packed = cell.packed.load(std::memory_order_acquire);
+            const std::uint64_t meta = cell.meta.load(std::memory_order_acquire);
+            if (cell.seq.load(std::memory_order_relaxed) != before) {
+                continue;
+            }
+            if ((packed >> 32) != key || (meta & InvalidBit) != 0) {
+                return {};
+            }
+            const auto producer = static_cast<std::size_t>((meta >> ProducerShift) & 7);
+            return {true, static_cast<std::uint32_t>(packed), meta & PositionMask,
+                    producer < ProducerCount ? static_cast<Producer>(producer) : Producer::Other};
+        }
+        return {};
     }
-    /// With the back stopped (a new ring: positions begin again).
+    /// With the writers stopped (a new ring: positions begin again).
     void Reset() {
         for (Cell& cell : cells) {
             cell.packed.store(0, std::memory_order_relaxed);
             cell.meta.store(0, std::memory_order_relaxed);
+            cell.seq.store(0, std::memory_order_relaxed);
         }
     }
 
 private:
+    static constexpr std::uint64_t PositionMask = (std::uint64_t{1} << ProducerShift) - 1;
+    static constexpr std::uint64_t WriterFenceBit = std::uint64_t{1} << 62;
+    static constexpr std::uint64_t InvalidBit = std::uint64_t{1} << 63;
+    [[nodiscard]] static constexpr std::uint64_t WriterBit(Writer writer) {
+        return writer == Writer::Fence ? WriterFenceBit : 0;
+    }
+    [[nodiscard]] static constexpr Writer WriterOf(std::uint64_t meta) {
+        return (meta & WriterFenceBit) != 0 ? Writer::Fence : Writer::Back;
+    }
     struct Cell {
+        std::atomic<std::uint32_t> seq{};    ///< even: stable; odd: a writer holds the cell
         std::atomic<std::uint64_t> packed{}; ///< key (device word) << 32 | value; 0: empty
-        std::atomic<std::uint64_t> meta{};   ///< position | producer << ProducerShift
+        std::atomic<std::uint64_t> meta{};   ///< position | producer << ProducerShift | writer << 62 | invalid << 63
     };
+    /// Takes the cell (writers serialize here; uncontended it is one compare-exchange). Returns the even sequence.
+    [[nodiscard]] static std::uint32_t Lock(Cell& cell) {
+        std::uint32_t seq = cell.seq.load(std::memory_order_relaxed);
+        for (;;) {
+            if ((seq & 1) == 0 &&
+                cell.seq.compare_exchange_weak(seq, seq + 1, std::memory_order_acquire, std::memory_order_relaxed)) {
+                return seq;
+            }
+            if ((seq & 1) != 0) {
+                seq = cell.seq.load(std::memory_order_relaxed); // the holder is inside a few stores: spin
+            }
+        }
+    }
+    /// Stores under the cell and releases it. The data stores are release so a reader's acquire load of them also
+    /// sees the odd sequence (or a later one) when it looks again.
+    static void Unlock(Cell& cell, std::uint32_t seq, std::uint64_t packed, std::uint64_t meta) {
+        cell.packed.store(packed, std::memory_order_release);
+        cell.meta.store(meta, std::memory_order_release);
+        cell.seq.store(seq + 2, std::memory_order_release);
+    }
     [[nodiscard]] static std::size_t Slot(std::uint64_t key) {
         return static_cast<std::size_t>((key ^ (key >> SlotBits)) & (Slots - 1));
     }
@@ -379,6 +457,12 @@ private:
     Publishing saved;
 };
 
+/// Which writer of PublishedWords this thread is: the back thread, or (release_landing=fenced) the fence thread that
+/// runs a release the back handed over.
+[[nodiscard]] inline PublishedWords::Writer CurrentPublishWriter() {
+    return on_back_thread ? PublishedWords::Writer::Back : PublishedWords::Writer::Fence;
+}
+
 /// Called where a write lands in guest memory (query cache, compute reduction): `value` at `device_address`.
 inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
     // SL-1, SL-3: wherever it lands (one load while off); the position is the one the publication would carry.
@@ -386,13 +470,14 @@ inline void PublishLanded(std::uint64_t device_address, std::uint32_t value) {
                                      publishing.active ? publishing.position
                                                        : VideoCommon::FrontWake::SuspendedWords::UnknownPosition);
     if (publishing.active) [[unlikely]] {
-        SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer);
+        SessionPublishedWords().Publish(device_address, value, publishing.position, publishing.producer,
+                                        CurrentPublishWriter());
     }
 }
 /// The same for a word written with a value the back does not publish.
 inline void ForgetLanded(std::uint64_t device_address) {
     if (publishing.active) [[unlikely]] {
-        SessionPublishedWords().Forget(device_address);
+        SessionPublishedWords().Forget(device_address, CurrentPublishWriter());
     }
 }
 
@@ -406,12 +491,13 @@ inline void PublishLandedReport(std::uint64_t device_address, std::uint64_t valu
         return;
     }
     PublishedWords& table = SessionPublishedWords();
-    table.Publish(device_address, static_cast<std::uint32_t>(value), publishing.position, publishing.producer);
+    const PublishedWords::Writer writer = CurrentPublishWriter();
+    table.Publish(device_address, static_cast<std::uint32_t>(value), publishing.position, publishing.producer, writer);
     if (long_report) {
         table.Publish(device_address + 4, static_cast<std::uint32_t>(value >> 32), publishing.position,
-                      publishing.producer);
-        table.Forget(device_address + 8);
-        table.Forget(device_address + 12);
+                      publishing.producer, writer);
+        table.Forget(device_address + 8, writer);
+        table.Forget(device_address + 12, writer);
     }
 }
 
