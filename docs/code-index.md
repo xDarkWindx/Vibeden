@@ -184,6 +184,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/buffer_cache/guest_write_notice.h`, `src/tests/video_core/guest_write_notice.cpp` | aviso por segmento mapeado de uma escrita do guest feita por trás dos bits sujos da CPU (download de textura, `remap_const`), BC3-B7 (`gpu-written-lists-harness`) |
 | `tools/gpu-written-lists-harness/keep_sites.py` | confere por texto a chamada do aviso no `NoteDirectGuestWrite` do rasterizador (BC3-B7), com autoteste que remove cada uma; download de textura e `remap_const` rodam extraídos em `cache_hooks.cpp` (32.109) |
 | `src/tests/video_core/gpu_written_list.cpp` | composição de 15.13 passo 5(c) contra oráculo por byte (`gpu-written-lists-harness`) |
+| `src/tests/video_core/gpu_written_list_indirect.cpp` | SL-5: tipos de entrada e motivos de queda de `gpu_written_list_indirect.h` (`gpu-written-lists-harness`) |
+| `src/tests/video_core/gpu_written_list_indirect_front.cpp` | SL-5: marcadores, tabela de slots, execução marcada contra o interpretador real em macros aleatórias e `ComputeFront` com motor substituto (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_written_registry.cpp` | registro de 15.25 com o `RangeSet` real e as sequências de 15.21, 15.24, CL-D6 e 15.34 (retirada pela escrita da CPU, 15.36) num modelo do cache com o `PlanNativeStorageUse` real (`gpu-written-lists-harness`) |
 | `src/tests/video_core/gpu_wait_origins.cpp` | GW: contadores e linha (`[gpu-wait-origins]`, `frame-stats-harness`) |
 | `src/tests/video_core/gpu_written_pages.cpp` | bits de página e memo (`gpu-written-lists-harness`) |
@@ -275,6 +277,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/frame_stats_session.cpp` | Numbers `sessao N` in the log and in the file name. The only process-wide state of the feature, |
 | `src/video_core/frame_stats_session.h` | Glue of the completion-cadence statistics (docs/frame-stats-design.md): the real clock, the |
 | `src/video_core/gpu_written_list.h` | `SplitByPage` e `Compose` (15.13 passo 5(c)); puro |
+| `src/video_core/gpu_written_list_indirect.h` | SL-5 (`gpu_written_lists=indirect`): `Classify` (tipos de entrada), motivos de queda e de leitura de volta, marcadores (`Placeholder`, `GridSlot`), `SlotTable`; puro |
+| `src/video_core/gpu_written_list_indirect_front.h` | SL-5: `RunTagged` (execução marcada do nosso interpretador Turing), `Places`, `ComputeFront` (porte próprio do xLichx `nx2_list_indirect.h`); puro |
 | `src/video_core/gpu_wait_origins.h` | GW: esperas de GPU fora da trás por origem; puro |
 | `src/video_core/guest_callback_stats.h` | 19.1: chamadas do JIT por núcleo do jogo e sua linha; puro |
 | `src/video_core/unified_memory_eligibility.h` | UM-1 (docs/unified-memory-plan.md 4.2), só estatística: elegibilidade dos bindings à memória do jogo, tabela de páginas escritas e linha; puro |
@@ -349,6 +353,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/renderer_vulkan/compute_write_order.h` | S16.44: as barreiras da ordem das escritas de compute (antes do dispatch, antes do render pass seguinte, no `WaitForIdle`) por modo da política `compute_write_order`, e o bit "escrita de compute pendente" do scheduler (`Tracker`); só inteiros, conferidos por `static_assert` em `vk_rasterizer.cpp` e `vk_scheduler.cpp`; porte próprio do Fritchii `57ed438cdc` |
 | `src/video_core/renderer_vulkan/guest_memory_import.h` | UM-0: tipo de memória, alinhamento, comparação; puro |
 | `src/video_core/renderer_vulkan/guest_memory_import_probe.cpp` | UM-0: a sonda `guest_memory_import=probe` |
+| `src/video_core/renderer_vulkan/vk_list_slots.h`, `src/video_core/renderer_vulkan/vk_list_slots.cpp` | SL-5: `ListSlotBuffer`, os slots das palavras carregadas no host (cópia no lugar da entrada, forma de dispatch indireto, leitura de volta); porte próprio do xLichx `Nx2ListSlots`, sem palavras devidas |
 | `src/video_core/renderer_vulkan/guest_memory_import_probe.h` | UM-0: `RunGuestMemoryImportProbe` |
 | `src/video_core/renderer_vulkan/pipeline_cache_owner.h` | V3.1 item 4 (docs/speed-round.md): quem guarda o cache dos pipelines no Vulkan, pela política `vk_pipeline_cache=auto/driver/app` (`auto`: o driver nos proprietários NVIDIA e AMD), e a linha de log do valor efetivo; ids conferidos por `static_assert` em `vk_pipeline_cache.cpp`; porte próprio do Fritchii `70b39fe1` |
 | `src/video_core/renderer_vulkan/pipeline_key_registers.h` | 18.2 item 1: registradores que `FixedPipelineState::Refresh` lê (terceira tabela suja, flag `Dirty::PipelineKey`) e as entradas que não são registrador |

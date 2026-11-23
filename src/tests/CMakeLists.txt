@@ -95,6 +95,7 @@ add_executable(tests
     video_core/gpu_timestamp.cpp
     video_core/gpu_written_list.cpp
     video_core/gpu_written_list_indirect.cpp
+    video_core/gpu_written_list_indirect_front.cpp
     video_core/gpu_written_pages.cpp
     video_core/gpu_written_registry.cpp
     video_core/diag_skip.cpp

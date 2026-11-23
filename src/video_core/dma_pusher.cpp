@@ -4,8 +4,11 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
+#include <utility>
 
 #include "common/logging.h"
 #include "common/settings.h"
@@ -201,7 +204,13 @@ bool DmaPusher::Step() {
             }
         }
         if (header.size > 0) {
-            cut_split.WaitListCut();
+            // SL-5: an entry of the compute kind already known GPU-written (the page bits are sticky) need not wait:
+            // carried, the back takes its words at its place; falling back, it waits below before it is read.
+            if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
+                indirect_cut_skipped = true;
+            } else {
+                cut_split.WaitListCut();
+            }
         }
     }
 
@@ -242,17 +251,29 @@ bool DmaPusher::Step() {
             }
         }
         const bool gpu_written = entry_pages.written;
+        bool carried = false;
         if (gpu_written && lists_indirect) [[unlikely]] {
-            // docs/critical-path-study.md 8.6, SL-5: no kind is carried yet; each GPU-written entry falls back to cut,
-            // counted by kind or by reason.
-            const VideoCommon::ListIndirect::Classified classified = ClassifyIndirectEntry(static_cast<u32>(header.size));
+            // docs/critical-path-study.md 8.6, SL-5: an entry of the compute kind is carried (placeholders in
+            // command_headers, processed below); the draw kind is not carried yet. Every other GPU-written entry falls
+            // back to cut, counted by kind or by reason.
+            namespace LI = VideoCommon::ListIndirect;
+            const LI::Classified classified = ClassifyIndirectEntry(static_cast<u32>(header.size));
+            LI::FallBack reason = classified.reason;
             if (classified.candidate) {
                 NoteIndirectCandidate(classified.kind);
-                NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack::KindNotCarried);
-            } else {
-                NoteIndirectFallBack(classified.reason);
+                reason = classified.kind == LI::Kind::ComputeCall ? CarryComputeEntry(command_list, header)
+                                                                  : LI::FallBack::KindNotCarried;
+            }
+            carried = reason == LI::FallBack::Count;
+            if (!carried) {
+                NoteIndirectFallBack(reason);
             }
         }
+        if (!carried && std::exchange(indirect_cut_skipped, false)) [[unlikely]] {
+            // SL-5: read as cut after all: the wait skipped above (the entry's page bits were set already).
+            VideoCommon::GpuSplit::Get().WaitListCut();
+        }
+        indirect_cut_skipped = false;
         // The words as submitted, unless this entry resumes after an acquire (the words after it
         // may be new) or the GPU has newer words that the safe read would flush.
         const bool submitted = command_resume_offset == 0 &&
@@ -345,7 +366,11 @@ bool DmaPusher::Step() {
                 LOG_ERROR(HW_GPU, "[CmdDiag] front capture failed; continuing legacy source: {}", error.what());
             }
         }
-        if (gpu_written && ProcessGpuWrittenEntry(command_list, header)) {
+        if (carried) [[unlikely]] {
+            // SL-5: the words stay on the host GPU; the front parses their slot's placeholders.
+            const std::span<const CommandHeader> commands{command_headers.data(), header.size};
+            command_resume_offset += ProcessCommands(commands, 0);
+        } else if (gpu_written && ProcessGpuWrittenEntry(command_list, header)) {
             // Processed from the composed words.
         } else if (submitted) {
             const std::span<const CommandHeader> commands{
@@ -451,6 +476,113 @@ VideoCommon::ListIndirect::Classified DmaPusher::ClassifyIndirectEntry(u32 size)
                                                                    : LI::Engine::Other;
     }
     return LI::Classify(shape);
+}
+
+bool DmaPusher::IndirectSkipsCut(u32 size) const {
+    const VideoCommon::ListIndirect::Classified classified = ClassifyIndirectEntry(size);
+    return classified.candidate && classified.kind == VideoCommon::ListIndirect::Kind::ComputeCall &&
+           ClassifyGpuWrittenEntry(dma_state.dma_get, u64{size} * sizeof(u32)).written;
+}
+
+VideoCommon::ListIndirect::FallBack DmaPusher::CarryComputeEntry(const CommandList& command_list,
+                                                                 const CommandListHeader& header) {
+    namespace LI = VideoCommon::ListIndirect;
+    namespace BackStats = VideoCommon::BackStats;
+    auto& split = VideoCommon::GpuSplit::Get();
+    const u32 count = static_cast<u32>(header.size);
+    if (!split.Active() || !split.FrontMacros()) {
+        return LI::FallBack::FrontOff;
+    }
+    auto* const compute = static_cast<Engines::KeplerCompute*>(subchannels[dma_state.subchannel]);
+    if (!compute->FrontRunsMacros()) {
+        return LI::FallBack::FrontOff;
+    }
+    LI::SlotTable* const slots = rasterizer->ListSlots();
+    if (slots == nullptr) {
+        return LI::FallBack::NoSlot;
+    }
+    // The words must be on one contiguous mapped device range now; the back translates them again at its place (a remap
+    // in between is the limit "cut" declares too, docs/gpu-produced-data-plan.md 15.13 step 6(iii)).
+    const u64 bytes = u64{count} * sizeof(u32);
+    const auto first = memory_manager.GpuToCpuAddress(dma_state.dma_get);
+    const auto last = memory_manager.GpuToCpuAddress(dma_state.dma_get + bytes - 1);
+    if (!first || !last || *last != *first + bytes - 1) {
+        return LI::FallBack::Placement;
+    }
+    const std::optional<u32> slot = slots->Acquire();
+    if (!slot) {
+        return LI::FallBack::NoSlot;
+    }
+    const LI::FallBack taken = compute->FrontTakeListWords(split, dma_state.method, count, *slot);
+    if (taken != LI::FallBack::Count) {
+        slots->Release(*slot); // Nothing was sent with it
+        return taken;
+    }
+    // At the entry's place: after the work sent before it, the host GPU copies the words into the slot.
+    split.Defer([rasterizer_ = rasterizer, address = GPUVAddr{dma_state.dma_get}, count, slot_ = *slot] {
+        rasterizer_->SnapshotListWords(address, count, slot_);
+    });
+    if (indirect_verify) [[unlikely]] {
+        VerifyCarriedEntry(command_list, header, *slot);
+    }
+    command_headers.resize_destructive(count);
+    for (u32 k = 0; k < count; ++k) {
+        command_headers[k].argument = LI::Placeholder(*slot, k);
+    }
+    if (BackStats::Enabled()) {
+        auto& indirect = BackStats::shared.list_indirect;
+        BackStats::Add(indirect.carried[static_cast<size_t>(LI::Kind::ComputeCall)], 1);
+        BackStats::Add(indirect.words_placed, count);
+        BackStats::Add(indirect.cut_waits_skipped, indirect_cut_skipped ? 1 : 0);
+    }
+    return LI::FallBack::Count;
+}
+
+void DmaPusher::VerifyCarriedEntry(const CommandList& command_list, const CommandListHeader& header, u32 slot) {
+    namespace LI = VideoCommon::ListIndirect;
+    namespace BackStats = VideoCommon::BackStats;
+    // gpu_list_reads=verify: the words "cut" reads (after a drain, composed with the provenance as entry) against the
+    // slot's, which the host GPU copied at the entry's place. They may differ legitimately where a producer sent after
+    // the last cut wrote the words (cut does not see it, the slot does); otherwise a difference is a defect of one of
+    // the two. The carried words are used either way. The drain and the reads change the timing.
+    auto& split = VideoCommon::GpuSplit::Get();
+    const u32 count = static_cast<u32>(header.size);
+    const u64 bytes = u64{count} * sizeof(u32);
+    split.Drain(BackStats::DrainGpuWrittenList);
+    const VideoCommon::GpuWrittenList::Chunks chunks = VideoCommon::GpuWrittenList::SplitByPage(
+        dma_state.dma_get, bytes, [this](GPUVAddr page) { return memory_manager.GpuToCpuAddress(page); });
+    std::span<const u8> submitted_bytes;
+    if (command_resume_offset == 0 && dma_pushbuffer_subindex < command_list.submitted_offsets.size()) {
+        submitted_bytes = {reinterpret_cast<const u8*>(command_list.submitted_words.data() +
+                                                       command_list.submitted_offsets[dma_pushbuffer_subindex]),
+                           static_cast<size_t>(bytes)};
+    }
+    std::array<u32, LI::SlotWords> cut_words{};
+    const std::span<u8> out{reinterpret_cast<u8*>(cut_words.data()), static_cast<size_t>(bytes)};
+    const std::optional<VideoCommon::GpuWrittenList::EntryRead> read =
+        rasterizer->ReadGpuWrittenList(chunks, submitted_bytes, out);
+    std::array<u32, LI::SlotWords> slot_words{};
+    rasterizer->ReadListSlots(std::span<const u32>{&slot, 1}, slot_words);
+    if (!read) {
+        return; // Not composed: the renderer's error, counted by the cut path when it reads
+    }
+    const bool different = !std::equal(cut_words.begin(), cut_words.begin() + count, slot_words.begin());
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.list_indirect.verify_compared, 1);
+        BackStats::Add(BackStats::shared.list_indirect.verify_different, different ? 1 : 0);
+    }
+    if (!different) {
+        return;
+    }
+    static Common::LogBudget budget{16};
+    if (const auto note = budget.Next(); note.log) {
+        LOG_ERROR(HW_GPU,
+                  "[ListIndirect] verify difference at {:#x} (method {:#x}): slot {} holds {:#010x} {:#010x} {:#010x}, "
+                  "cut reads {:#010x} {:#010x} {:#010x} ({} words; a producer after the last cut is a legitimate "
+                  "difference); the slot's words are used; {} entries in this session",
+                  dma_state.dma_get, dma_state.method, slot, slot_words[0], slot_words[1], slot_words[2], cut_words[0],
+                  cut_words[1], cut_words[2], count, note.total);
+    }
 }
 
 void DmaPusher::NoteIndirectCandidate(VideoCommon::ListIndirect::Kind kind) {
@@ -1011,7 +1143,16 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     const bool has_consumer = rasterizer != nullptr && rasterizer->SupportsGpuWrittenLists();
     lists_cut = VideoCommon::GpuWrittenList::ConsumerOn(GpuWrittenListsCut(), has_consumer);
     // SL-5: indirect is cut with the carried kinds on top; without the consumer it is off like cut (said below).
+    // Without the renderer's slots every entry falls back (counted, "no slot"), said once here.
     lists_indirect = lists_cut && GpuWrittenListsIndirect();
+    indirect_verify = lists_indirect && GpuListReadsPolicy() == Core::Policy::GpuListReads::Verify;
+    if (lists_indirect && rasterizer->ListSlots() == nullptr) {
+        static Common::LogBudget budget{1};
+        if (const auto note = budget.Next(); note.total == 1) {
+            LOG_WARNING(HW_GPU, "[ListIndirect] gpu_written_lists=indirect requested, the renderer has no list slots: "
+                                "every entry is read as cut (docs/critical-path-study.md 8.6, SL-5)");
+        }
+    }
     // docs/gpu-produced-data-plan.md 15.59: the snapshot holds while the CPU-overwrite generation does not move, and
     // only OnCPUWrite moves it before the held write is applied. held_write_answer=lock collects a write on the page a
     // core last had held without asking (core/memory.cpp), list page or not, so the generation would see it only when

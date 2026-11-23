@@ -2,9 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
+#include <unordered_map>
 
 // docs/critical-path-study.md 8.6, SL-5 (policy gpu_written_lists=indirect, an experiment off by default): command list
 // entries whose words the GPU wrote, carried without reading them back. Under "cut" the front drains the split at such an
@@ -54,10 +59,12 @@ enum class ReadBack : std::uint8_t {
     MacroCode, ///< A macro that sees carried words loads or binds macro code
     Stop,      ///< The split stopped with carried words held
     Grid,      ///< The back met a QMD grid that is not one slot's three placeholders in order
+    NotTaken,  ///< The call the front prepared for an entry did not take its placeholders (never expected)
     Count,
 };
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(ReadBack::Count)> read_back_names{
-    "escaped", "dry run failed", "other register", "inline upload", "macro code", "split stopped", "mixed grid"};
+    "escaped", "dry run failed", "other register", "inline upload", "macro code", "split stopped", "mixed grid",
+    "prepared call not taken"};
 
 /// The engine bound to the entry's subchannel, as far as the kinds go.
 enum class Engine : std::uint8_t { None, Compute, Maxwell3D, Other };
@@ -104,5 +111,153 @@ struct Classified {
     }
     return {false, Kind::Count, FallBack::OtherEngine};
 }
+
+// The placeholders (port of xLichx 1d471c6 nx2_list_indirect.h, Placeholder to GridSlot, unchanged in value).
+
+/// Slots the back keeps carried words in, and the words a slot holds.
+inline constexpr std::uint32_t SlotCount = 4096;
+inline constexpr std::uint32_t SlotWords = MaxCallWords;
+
+/// The value the front carries for word `word` of the entry in `slot`. A real grid never has a width this large (over 4
+/// billion groups). Word 0 is never 0 and the low 16 bits of words 1 and 2 never are, so the QMD scheduler's empty grid
+/// check (native_qmd.h) never drops a dispatch whose grid is placeholders.
+inline constexpr std::uint32_t PlaceholderMagic = 0xF1A90000U;
+static_assert((SlotCount << 2) <= 0x10000);
+
+[[nodiscard]] constexpr std::uint32_t Placeholder(std::uint32_t slot, std::uint32_t word) {
+    return PlaceholderMagic | (slot << 2) | word;
+}
+[[nodiscard]] constexpr std::uint32_t PlaceholderSlot(std::uint32_t value) {
+    return (value & 0xFFFFU) >> 2;
+}
+[[nodiscard]] constexpr std::uint32_t PlaceholderWord(std::uint32_t value) {
+    return value & 3;
+}
+/// The guest can write any word where placeholders go: one with the magic and a word past the last is none.
+[[nodiscard]] constexpr bool IsPlaceholder(std::uint32_t value) {
+    return (value & 0xFFFF0000U) == PlaceholderMagic && (value & 3) < SlotWords && PlaceholderSlot(value) < SlotCount;
+}
+static_assert(Placeholder(0, 0) != 0 && (Placeholder(0, 1) & 0xFFFF) != 0 && (Placeholder(0, 2) & 0xFFFF) != 0);
+
+/// The slot whose three words a QMD's grid (words 12 to 14) is, in order, if it is one.
+[[nodiscard]] constexpr std::optional<std::uint32_t> GridSlot(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    if (!IsPlaceholder(x) || x != Placeholder(PlaceholderSlot(x), 0)) {
+        return std::nullopt;
+    }
+    const std::uint32_t slot = PlaceholderSlot(x);
+    if (y != Placeholder(slot, 1) || z != Placeholder(slot, 2)) {
+        return std::nullopt;
+    }
+    return slot;
+}
+
+/// Whether any of a QMD's grid words is a placeholder.
+[[nodiscard]] constexpr bool AnyPlaceholder(std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+    return IsPlaceholder(x) || IsPlaceholder(y) || IsPlaceholder(z);
+}
+
+/// Who keeps a slot from being taken again (the renderer owns one table; xLichx keeps the same counts in its
+/// Nx2ListSlots and FrontHolds). A slot is free when its count is 0:
+/// - Acquire gives the front one hold for all of its uses (the macro call that takes the words, the data RAM words and
+///   registers that hold placeholders). The front counts those uses itself (FrontHold, FrontDrop, front thread only);
+///   when they reach 0 it drops its hold with Release on the back, after everything it sent with the placeholders.
+/// - The back holds a slot while an inline QMD it wrote to memory has the slot's placeholders as its grid (NoteQmdGrid,
+///   back thread only), until another inline QMD is written at that address.
+class SlotTable {
+public:
+    /// The front: a free slot, held once for the caller; none when every slot is held.
+    [[nodiscard]] std::optional<std::uint32_t> Acquire() {
+        for (std::uint32_t i = 0; i < SlotCount; ++i) {
+            const std::uint32_t slot = (next + i) % SlotCount;
+            std::uint32_t expected = 0;
+            if (holds[slot].compare_exchange_strong(expected, 1, std::memory_order_acq_rel)) {
+                next = slot + 1;
+                return slot;
+            }
+        }
+        return std::nullopt;
+    }
+    /// Any thread: drops one hold. False (nothing dropped) when the slot had none: a caller's error.
+    bool Release(std::uint32_t slot) {
+        if (slot >= SlotCount) {
+            return false;
+        }
+        std::uint32_t current = holds[slot].load(std::memory_order_acquire);
+        while (current != 0) {
+            if (holds[slot].compare_exchange_weak(current, current - 1, std::memory_order_acq_rel)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    [[nodiscard]] bool Held(std::uint32_t slot) const {
+        return slot < SlotCount && holds[slot].load(std::memory_order_acquire) != 0;
+    }
+    [[nodiscard]] std::uint32_t Holds(std::uint32_t slot) const {
+        return slot < SlotCount ? holds[slot].load(std::memory_order_acquire) : 0;
+    }
+
+    /// The front: one more use of the slot's placeholders.
+    void FrontHold(std::uint32_t slot) {
+        ++front[slot];
+    }
+    /// The front: one use fewer; true when it was the last (the caller then sends Release to the back).
+    [[nodiscard]] bool FrontDrop(std::uint32_t slot) {
+        return front[slot] != 0 && --front[slot] == 0;
+    }
+    [[nodiscard]] std::uint32_t FrontHolds(std::uint32_t slot) const {
+        return front[slot];
+    }
+
+    /// The back: the inline QMD at `address` was just written with grid words x, y, z. Its placeholders' slots are held
+    /// from now on, and those of the QMD written there before are let go (after: a slot in both stays held).
+    void NoteQmdGrid(std::uint64_t address, std::uint32_t x, std::uint32_t y, std::uint32_t z) {
+        std::array<std::uint32_t, 3> taken{NoSlot, NoSlot, NoSlot};
+        std::size_t count = 0;
+        for (const std::uint32_t word : {x, y, z}) {
+            if (!IsPlaceholder(word)) {
+                continue;
+            }
+            const std::uint32_t slot = PlaceholderSlot(word);
+            if (std::find(taken.begin(), taken.end(), slot) == taken.end()) {
+                taken[count++] = slot;
+            }
+        }
+        if (count == 0 && qmd_slots.empty()) {
+            return;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            holds[taken[i]].fetch_add(1, std::memory_order_acq_rel);
+        }
+        const auto it = qmd_slots.find(address);
+        if (it == qmd_slots.end()) {
+            if (count != 0) {
+                qmd_slots.emplace(address, taken);
+            }
+            return;
+        }
+        for (const std::uint32_t slot : it->second) {
+            if (slot != NoSlot) {
+                Release(slot);
+            }
+        }
+        if (count == 0) {
+            qmd_slots.erase(it);
+        } else {
+            it->second = taken;
+        }
+    }
+    /// The back: QMD addresses whose grid holds slots.
+    [[nodiscard]] std::size_t QmdHolders() const {
+        return qmd_slots.size();
+    }
+
+private:
+    static constexpr std::uint32_t NoSlot = ~0U;
+    std::array<std::atomic<std::uint32_t>, SlotCount> holds{};
+    std::array<std::uint32_t, SlotCount> front{}; ///< The front thread's
+    std::uint32_t next{};                          ///< The front thread's: where Acquire looks first
+    std::unordered_map<std::uint64_t, std::array<std::uint32_t, 3>> qmd_slots; ///< The back thread's, by QMD address
+};
 
 } // namespace VideoCommon::ListIndirect

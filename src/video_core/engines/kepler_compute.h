@@ -16,6 +16,7 @@
 #include "common/common_types.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/engines/engine_upload.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/macro.h"
 #include "video_core/native_qmd.h"
 #include "video_core/textures/texture.h"
@@ -30,6 +31,10 @@ class MemoryManager;
 
 namespace VideoCommon {
 class GpuSplit;
+}
+
+namespace VideoCommon::ListIndirect {
+class ComputeFront;
 }
 
 namespace VideoCore {
@@ -238,6 +243,18 @@ public:
     std::optional<GPUVAddr> GetIndirectComputeAddress() const {
         return indirect_compute;
     }
+    /// docs/critical-path-study.md 8.6, SL-5: the slot the host GPU takes the dispatch being made's grid from (its QMD's
+    /// grid is the slot's placeholders), during DispatchNativeCompute only. The grid is then unknown to the CPU, as an
+    /// indirect dispatch's.
+    std::optional<u32> GetIndirectListSlot() const {
+        return indirect_list_slot;
+    }
+
+    /// SL-5, the DmaPusher at a GPU-written entry of `count` words that are all the parameters of the call of `method`
+    /// about to run: whether the front takes them as `slot`'s placeholders (a dry run of the call leaves them only where
+    /// the back takes them over). FallBack::Count when it does; otherwise why not, and nothing was kept.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack FrontTakeListWords(VideoCommon::GpuSplit& split, u32 method,
+                                                                       u32 count, u32 slot);
 
     bool IsNativeMode() const { return native_mode; }
 
@@ -273,6 +290,11 @@ private:
     MacroEngine& FrontMacroEngine(FrontState& state);
     std::span<u32> FrontMacroPositions(FrontState& state);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state);
+    /// SL-5: the call FrontRunMacro is about to run, while carried words are about (list_front): true when it ran tagged
+    /// (its writes went out through `emit`); false when the caller runs it as before (its carried words read back first
+    /// if it would use them otherwise than moving them).
+    template <typename Macro, typename Emit>
+    bool FrontRunCarried(VideoCommon::GpuSplit& split, FrontState& state, u32 start, Macro& macro, const Emit& emit);
     void FrontModeChanged(bool context_changed);
     void LeaveFront();
     /// C3-E2 (docs/draw-path-plan.md 32.20 item 2): the front's notes of an inline QMD's releases. `Prepare` runs before
@@ -350,6 +372,10 @@ private:
     };
     std::vector<UploadInfo> uploads;
     std::optional<GPUVAddr> indirect_compute{};
+    /// SL-5: the carried words the front's macros hold (front thread only; created at the first carried entry), and the
+    /// slot of the dispatch being made (back).
+    std::unique_ptr<VideoCommon::ListIndirect::ComputeFront> list_front;
+    std::optional<u32> indirect_list_slot{};
 };
 
 #define ASSERT_REG_POSITION(field_name, position)                                                  \

@@ -813,6 +813,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler),
       wfi_event(device.GetLogical().CreateEvent()) {
     scheduler.SetQueryCache(query_cache);
+    // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
+    if (Core::Policy::Session().gpu_written_lists_indirect) {
+        list_slots = std::make_unique<ListSlotBuffer>(memory_allocator, scheduler);
+    }
     // D2 (docs/ocarina-walk-design.md 12): the GPU's frame statistics, declared before the renderer in GPU::Impl,
     // outlive both caches.
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
@@ -3154,6 +3158,39 @@ void RasterizerVulkan::DispatchCompute() {
     }
 
     const auto& qmd{kepler_compute->launch_description};
+    if (const std::optional<u32> list_slot = kepler_compute->GetIndirectListSlot()) [[unlikely]] {
+        // docs/critical-path-study.md 8.6, SL-5: the grid is a carried entry's words, which the host GPU copied into the
+        // slot at the entry's place (in the dispatch form, DispatchNativeCompute's masks applied).
+        const std::pair<VkBuffer, VkDeviceSize> arguments =
+            list_slots ? list_slots->DispatchArguments(*list_slot) : std::pair{VkBuffer{VK_NULL_HANDLE}, VkDeviceSize{}};
+        const VkBuffer slot_buffer = arguments.first;
+        const VkDeviceSize slot_offset = arguments.second;
+        if (slot_buffer == VK_NULL_HANDLE) {
+            static std::atomic<u64> refusals{};
+            if (const u64 count = ++refusals; count <= 8 || std::has_single_bit(count)) {
+                LOG_ERROR(Render_Vulkan, "[ListIndirect] dispatch skipped: no slot buffer for slot {} ({} so far)",
+                          *list_slot, count);
+            }
+            VideoCommon::NoteHealth(VideoCommon::HealthSign::DispatchConfigure);
+            note_outcome(WorkEvent::DispatchConfigure);
+            return;
+        }
+        scheduler.RequestOutsideRenderPassOperationContext();
+        RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Indirect);
+        scheduler.Record([pipeline, slot_buffer, slot_offset](vk::CommandBuffer cmdbuf) {
+            if (!pipeline->IsBound()) {
+                return;
+            }
+            cmdbuf.DispatchIndirect(slot_buffer, slot_offset);
+        });
+        scheduler.NoteComputeDispatch();
+        if (BackStats::Enabled()) {
+            BackStats::Add(BackStats::shared.list_indirect.indirect_dispatches, 1);
+        }
+        note_outcome(WorkEvent::DispatchRecorded);
+        dispatched = true;
+        return;
+    }
     auto indirect_address = kepler_compute->GetIndirectComputeAddress();
     if (indirect_address) {
         // DispatchIndirect
@@ -3434,6 +3471,58 @@ std::optional<VideoCommon::GpuWrittenList::SnapshotTaken> RasterizerVulkan::Take
     lock_timer.Acquired();
     taken.downloaded_bytes = buffer_cache.SnapshotGpuWrittenLists(epoch, snapshot);
     return taken;
+}
+
+VideoCommon::ListIndirect::SlotTable* RasterizerVulkan::ListSlots() {
+    return list_slots ? &list_slots->Table() : nullptr;
+}
+
+void RasterizerVulkan::SnapshotListWords(GPUVAddr gpu_addr, u32 count, u32 slot) {
+    // docs/critical-path-study.md 8.6, SL-5: the back at the carried entry's place. The host GPU copies the words from the
+    // buffer cache, synchronized as an indirect dispatch's arguments are (ObtainBuffer, FullSynchronize): the work sent
+    // before wrote them there. Recorded in order, outside a posted packet or a draw scope (as the LW-2 copies).
+    if (!list_slots) {
+        return;
+    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::DispatchCompute);
+    namespace BackStats = VideoCommon::BackStats;
+    const u32 bytes = count * static_cast<u32>(sizeof(u32));
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        const bool unordered = VideoCommon::RenderPages::playing_packet != 0 || buffer_cache.runtime.CommandsOpen();
+        if (!unordered) {
+            const auto [buffer, offset] = buffer_cache.ObtainBuffer(
+                gpu_addr, bytes, VideoCommon::ObtainBufferSynchronize::FullSynchronize,
+                VideoCommon::ObtainBufferOperation::DoNothing);
+            if (buffer != nullptr && buffer->Handle() != VK_NULL_HANDLE) {
+                buffer->MarkUsage(offset, bytes);
+                list_slots->Snapshot(buffer->Handle(), offset, count, slot);
+                if (BackStats::Enabled()) {
+                    BackStats::Add(BackStats::shared.list_indirect.snapshots, 1);
+                }
+                return;
+            }
+        }
+    }
+    // No buffer (unmapped) or no order: the words through the caches' flush (it waits for the host GPU), counted. The
+    // slot then holds what "cut" would read after a drain at this place.
+    std::array<u32, VideoCommon::ListIndirect::SlotWords> words{};
+    gpu_memory->ReadBlock(gpu_addr, words.data(), bytes);
+    list_slots->SnapshotWords(std::span<const u32>{words.data(), count}, slot);
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.list_indirect.snapshots_read, 1);
+    }
+}
+
+void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> words) {
+    // SL-5: by the back (a mixed grid), by the front with the back drained, or with the split stopped.
+    if (!list_slots) {
+        std::fill(words.begin(), words.end(), 0U);
+        return;
+    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    list_slots->Read(slots, words);
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {

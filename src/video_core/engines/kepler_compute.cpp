@@ -24,6 +24,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_written_list_indirect_front.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/memory_manager.h"
 #include "video_core/native_qmd.h"
@@ -61,6 +62,103 @@ struct KeplerCompute::FrontState {
     std::unordered_set<GPUVAddr> deferred_dep_addresses;
     std::unique_ptr<FrontQmd> qmd; ///< SL-4, front_release_notes=all only
 };
+
+namespace {
+
+namespace LI = VideoCommon::ListIndirect;
+
+/// docs/critical-path-study.md 8.6, SL-5: gpu_written_lists=indirect, read once. Off, the back never looks for
+/// placeholders in a grid and the front never holds any.
+bool ListIndirectOn() {
+    static const bool on = Core::Policy::Session().gpu_written_lists_indirect;
+    return on;
+}
+
+void ReleaseListSlotNow(LI::SlotTable* table, u32 slot) {
+    if (!table->Release(slot)) {
+        // Nothing fails in silence (AGENTS.md 5.1): a release without a hold is a bookkeeping error.
+        static std::atomic<u32> logged{};
+        if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+            LOG_ERROR(HW_GPU, "[ListIndirect] slot {} released without a hold", slot);
+        }
+    }
+}
+
+/// SL-5: the front let go of `slot`: the back drops the front's hold after everything sent with its placeholders; at
+/// once with the split stopped (the back is gone).
+void ReleaseListSlot(VideoCommon::GpuSplit& split, VideoCore::RasterizerInterface* rasterizer, u32 slot) {
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    if (table == nullptr) {
+        return;
+    }
+    if (!split.Active()) {
+        ReleaseListSlotNow(table, slot);
+        return;
+    }
+    split.DeferClassified([table, slot] { ReleaseListSlotNow(table, slot); });
+}
+
+/// SL-5: the words of `slots` for the front: it drains the split (the back recorded every snapshot sent before) and
+/// reads them on the host GPU, as the "cut" path reads an entry. With the split stopped, at once.
+void ReadListSlots(VideoCommon::GpuSplit& split, VideoCore::RasterizerInterface* rasterizer,
+                   std::span<const u32> slots, std::span<u32> words) {
+    namespace BackStats = VideoCommon::BackStats;
+    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    if (split.Active()) {
+        split.Drain(BackStats::DrainGpuWrittenList);
+    }
+    rasterizer->ReadListSlots(slots, words);
+    if (read_start != 0) {
+        BackStats::Add(BackStats::shared.list_indirect.slots_read, slots.size());
+        BackStats::Add(BackStats::shared.list_indirect.read_ticks, BackStats::Stamp() - read_start);
+    }
+}
+
+void NoteListReadBack(LI::ReadBack reason) {
+    if (VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(
+            VideoCommon::BackStats::shared.list_indirect.read_back[static_cast<size_t>(reason)], 1);
+    }
+}
+
+/// A compute macro call as LI::ComputeFront sees it (its Context).
+template <typename EmitFunc>
+struct ListCallContext {
+    std::span<const LI::MacroInstruction> code;
+    u64 generation;
+    u32 start;
+    std::vector<u32>& params;
+    std::span<u32> data_ram;
+    std::span<const u32> registers;
+    LI::SlotTable& slot_table;
+    VideoCommon::GpuSplit& split;
+    VideoCore::RasterizerInterface* rasterizer;
+    EngineInterface* engine;
+    std::array<u32, 0x1000>& front_registers;
+    std::array<u32, 0x1000>& engine_registers; ///< Written directly once the split stopped
+    const EmitFunc& emit;
+
+    void Emit(u32 method, u32 value) const {
+        emit(method, value);
+    }
+    void Release(u32 slot) const {
+        ReleaseListSlot(split, rasterizer, slot);
+    }
+    void ReadSlots(std::span<const u32> read, std::span<u32> words) const {
+        ReadListSlots(split, rasterizer, read, words);
+    }
+    void SetRegister(u32 method, u32 value) const {
+        // Only grid words hold carried words (LI::Places): a plain register store on the back.
+        front_registers[method] = value;
+        if (split.Active()) {
+            split.MacroWrite(engine, method, value);
+        } else {
+            engine_registers[method] = value;
+        }
+    }
+};
+
+} // Anonymous namespace
 
 KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     : memory_manager{memory_manager_}
@@ -163,6 +261,13 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
         }
         rasterizer->AccelerateInlineToMemory(address, 256,
             std::span<const u8>{reinterpret_cast<const u8*>(native_registers.data() + 0xc8), 256});
+        if (ListIndirectOn()) [[unlikely]] {
+            // SL-5: the QMD in memory holds the slot its grid's placeholders name until another is written there.
+            if (LI::SlotTable* const table = rasterizer->ListSlots()) {
+                table->NoteQmdGrid(address, native_registers[LI::InlineQmdGridFirst],
+                                   native_registers[LI::InlineQmdGridFirst + 1], native_registers[LI::InlineQmdGridLast]);
+            }
+        }
         if ((control & (1U << 24)) || !(native_registers[0xcc] & (1U << 12))) {
             const u32 previous = native_registers[0xad];
             native_registers[0xad] = static_cast<u32>(address >> 8);
@@ -402,7 +507,49 @@ void KeplerCompute::CallMultiMethod(Core::System& system, u32 method, const u32*
     }
 }
 
-bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& qmd) {
+bool KeplerCompute::DispatchNativeCompute(const NativeQmdScheduler::Descriptor& descriptor) {
+    // SL-5: a grid of carried words (one slot's three placeholders in order) is dispatched from the slot on the host
+    // GPU; placeholders mixed otherwise are read back here (the back waits for the host GPU; counted).
+    const NativeQmdScheduler::Descriptor* source = &descriptor;
+    NativeQmdScheduler::Descriptor resolved;
+    if (ListIndirectOn() && LI::AnyPlaceholder(descriptor[12], descriptor[13], descriptor[14]) &&
+        rasterizer->ListSlots() != nullptr) [[unlikely]] {
+        LI::SlotTable* const table = rasterizer->ListSlots();
+        indirect_list_slot = LI::GridSlot(descriptor[12], descriptor[13], descriptor[14]);
+        if (indirect_list_slot && !table->Held(*indirect_list_slot)) {
+            // The grid names a slot nobody holds: its words may be another entry's. Never expected.
+            static std::atomic<u32> logged{};
+            if (logged.fetch_add(1, std::memory_order_relaxed) < 16) {
+                LOG_ERROR(HW_GPU, "[ListIndirect] a QMD grid names slot {} that no hold keeps: its words are read back",
+                          *indirect_list_slot);
+            }
+            indirect_list_slot.reset();
+        }
+        if (!indirect_list_slot) {
+            resolved = descriptor;
+            for (const u32 word : {12U, 13U, 14U}) {
+                if (LI::IsPlaceholder(resolved[word])) {
+                    const u32 slot = LI::PlaceholderSlot(resolved[word]);
+                    std::array<u32, LI::SlotWords> words{};
+                    rasterizer->ReadListSlots(std::span<const u32>{&slot, 1}, words);
+                    resolved[word] = words[LI::PlaceholderWord(resolved[word])];
+                }
+            }
+            NoteListReadBack(LI::ReadBack::Grid);
+            // An empty grid dispatches nothing (NativeQmdScheduler::Signal does not call this for one).
+            if (!(resolved[12] && (resolved[13] & 0xffff) && (resolved[14] & 0xffff))) {
+                return true;
+            }
+            source = &resolved;
+        }
+    }
+    const auto& qmd = *source;
+    struct ResetListSlot {
+        std::optional<u32>& slot;
+        ~ResetListSlot() {
+            slot.reset();
+        }
+    } reset_list_slot{indirect_list_slot};
     launch_description = {};
     launch_description.grid_dim_x.Assign(qmd[12]);
     launch_description.grid_dim_y.Assign(qmd[13] & 0xffff);
@@ -501,6 +648,28 @@ void KeplerCompute::FrontModeChanged(bool context_changed) {
 void KeplerCompute::LeaveFront() {
     if (!front) {
         return;
+    }
+    if (list_front && list_front->Busy()) [[unlikely]] {
+        // SL-5: the engine runs its macros on the words themselves from now on: every carried word is read back.
+        if (LI::SlotTable* const table = rasterizer->ListSlots()) {
+            auto& macro = FrontMacroEngine(*front);
+            const auto no_emit = [](u32, u32) {};
+            ListCallContext<decltype(no_emit)> context{macro.native_decoded_code,
+                                                       macro.native_code_generation,
+                                                       0,
+                                                       front->parameters,
+                                                       native_interpreter.dram,
+                                                       front->registers,
+                                                       *table,
+                                                       VideoCommon::GpuSplit::Get(),
+                                                       rasterizer,
+                                                       this,
+                                                       front->registers,
+                                                       native_registers,
+                                                       no_emit};
+            list_front->ConcretizeAll(context);
+            NoteListReadBack(LI::ReadBack::Stop);
+        }
     }
     // The back thread is gone: the engine runs its macros itself again.
     native_executing_macro = front->executing_macro;
@@ -1014,6 +1183,75 @@ void KeplerCompute::FrontCommitInlineQmd(VideoCommon::GpuSplit& split, const Inl
     }
 }
 
+LI::FallBack KeplerCompute::FrontTakeListWords(VideoCommon::GpuSplit& split, u32 method, u32 count, u32 slot) {
+    auto& fs = Front(split);
+    // The entry holds the call's parameters from its first: none taken yet.
+    if (fs.executing_macro || !fs.parameters.empty()) {
+        return LI::FallBack::CallStarted;
+    }
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    const auto positions = FrontMacroPositions(fs);
+    if (table == nullptr || positions.empty()) {
+        return LI::FallBack::NoSlot;
+    }
+    const u32 start = positions[((method - 0xe00) / 2) % positions.size()];
+    auto& macro = FrontMacroEngine(fs);
+    if (!list_front) {
+        list_front = std::make_unique<LI::ComputeFront>();
+    }
+    std::vector<u32> no_params;
+    const auto no_emit = [](u32, u32) {};
+    ListCallContext<decltype(no_emit)> context{macro.native_decoded_code,
+                                               macro.native_code_generation,
+                                               start,
+                                               no_params,
+                                               native_interpreter.dram,
+                                               fs.registers,
+                                               *table,
+                                               split,
+                                               rasterizer,
+                                               this,
+                                               fs.registers,
+                                               native_registers,
+                                               no_emit};
+    LI::ReadBack refusal{};
+    return list_front->PrepareCall(context, slot, count, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
+}
+
+template <typename Macro, typename Emit>
+bool KeplerCompute::FrontRunCarried(VideoCommon::GpuSplit& split, FrontState& fs, u32 start, Macro& macro,
+                                    const Emit& emit) {
+    if (!list_front->Busy()) {
+        return false;
+    }
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    if (table == nullptr) {
+        return false;
+    }
+    ListCallContext<Emit> context{macro.native_decoded_code,
+                                  macro.native_code_generation,
+                                  start,
+                                  fs.parameters,
+                                  native_interpreter.dram,
+                                  fs.registers,
+                                  *table,
+                                  split,
+                                  rasterizer,
+                                  this,
+                                  fs.registers,
+                                  native_registers,
+                                  emit};
+    bool concretized{};
+    LI::ReadBack reason{};
+    if (list_front->Run(context, concretized, reason)) {
+        return true;
+    }
+    if (concretized) {
+        NoteListReadBack(reason);
+    }
+    return false;
+}
+
 void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                                   FrontState& fs) {
     const auto positions = FrontMacroPositions(fs);
@@ -1052,6 +1290,13 @@ void KeplerCompute::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& s
         return true;
     };
     const auto result = [&] {
+        // SL-5 (gpu_written_lists=indirect): a call that takes or may read carried words runs tagged (or reads them
+        // back first); without them the macro runs as before.
+        if (list_front != nullptr) [[unlikely]] {
+            if (FrontRunCarried(split, fs, start, macro, emit)) {
+                return TuringMacroInterpreter::Result{true, start, fs.parameters.size(), {}};
+            }
+        }
 #ifdef ARCHITECTURE_x86_64
         if (!macro.native_jit) {
             macro.native_jit = std::make_shared<TuringMacroJit>();

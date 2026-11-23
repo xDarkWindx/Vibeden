@@ -136,6 +136,7 @@ add_library(video_core STATIC
     gpu_timestamp.h
     gpu_written_list.h
     gpu_written_list_indirect.h
+    gpu_written_list_indirect_front.h
     gpu_written_pages.h
     guest_memory.h
     health.cpp
@@ -219,6 +220,8 @@ add_library(video_core STATIC
     renderer_vulkan/vk_graphics_pipeline.h
     renderer_vulkan/vk_multi_range_buffer.cpp
     renderer_vulkan/vk_multi_range_buffer.h
+    renderer_vulkan/vk_list_slots.cpp
+    renderer_vulkan/vk_list_slots.h
     renderer_vulkan/vk_master_semaphore.cpp
     renderer_vulkan/vk_master_semaphore.h
     renderer_vulkan/vk_pipeline_cache.cpp

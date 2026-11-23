@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #pragma once
+#include <algorithm>
 #include <memory>
 
 #include <functional>
@@ -19,6 +20,7 @@
 #include "video_core/fence_wait_stats.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_written_list.h"
+#include "video_core/gpu_written_list_indirect.h"
 #include "video_core/held_write_answer.h"
 #include "video_core/query_cache/types.h"
 #include "video_core/rasterizer_download_area.h"
@@ -283,6 +285,21 @@ public:
         [[maybe_unused]] std::span<const VideoCommon::GpuWrittenList::Chunk> chunks, [[maybe_unused]] u64 epoch,
         [[maybe_unused]] VideoCommon::GpuWrittenList::ListSnapshot& snapshot) {
         return std::nullopt;
+    }
+
+    /// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): the slots the back keeps carried command list
+    /// words in (video_core/gpu_written_list_indirect.h). nullptr: the backend has none, and no entry is carried.
+    [[nodiscard]] virtual VideoCommon::ListIndirect::SlotTable* ListSlots() {
+        return nullptr;
+    }
+    /// SL-5, the back at a carried entry's place (after the work the front sent before it): the host GPU copies the
+    /// `count` words at `gpu_addr` into `slot`.
+    virtual void SnapshotListWords([[maybe_unused]] GPUVAddr gpu_addr, [[maybe_unused]] u32 count,
+                                   [[maybe_unused]] u32 slot) {}
+    /// SL-5: the words of `slot_ids`, three a slot, once the host GPU wrote them (submits and waits). Called by the back, by
+    /// the front with the back drained, or with the split stopped.
+    virtual void ReadListSlots([[maybe_unused]] std::span<const u32> slot_ids, std::span<u32> words) {
+        std::fill(words.begin(), words.end(), 0U);
     }
 
     virtual bool SupportsCommandCapture() const { return false; }
