@@ -59,6 +59,20 @@ public:
     bool FrontTakeOver(VideoCommon::GpuSplit&,FrontState&,u32) { throw std::runtime_error("unexpected macro_on_back"); }
     static bool FrontHandledOutsideDrawManager(u32) { return false; }
     bool ReadMacroMemory(u64,std::span<u32>) { throw std::runtime_error("unexpected macro DMA"); }
+    // SL-5 (gpu_written_lists=indirect), the draw kind: no carried words in the fixture, the macros run as before; the
+    // carried path (DrawFront) is tested by tools/gpu-written-lists-harness.
+    struct NoDrawFront {
+        bool Holds(u32, u32) const { return false; }
+    };
+    std::unique_ptr<NoDrawFront> list_draw_front;
+    VideoCommon::ListIndirect::FallBack FrontTakeListDraw(Core::System&, VideoCommon::GpuSplit&, u32, u32,
+                                                          VideoCommon::ListIndirect::DrawWords&) {
+        return VideoCommon::ListIndirect::FallBack::Refused;
+    }
+    template <class Emit>
+    bool FrontRunCarriedDraw(VideoCommon::GpuSplit&, FrontState&, u32, std::span<const u32>&, const Emit&) { return false; }
+    void FrontConcretizeListDraws(VideoCommon::GpuSplit&, FrontState&, VideoCommon::ListIndirect::ReadBack) {}
+    void FrontListDrawsShadowMode(VideoCommon::GpuSplit&, FrontState&, u32) {}
     // MD: the notes of the front (the real ones are tested by tools/cq-harness and frame-stats-harness).
     void NoteFrontEntry(VideoCommon::GpuSplit&,const u32*,u32,const u32*,u32) {}
     // SL-4: the report notes (front_release_notes=all; the pure parts are tested by frame-stats-harness).

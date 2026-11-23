@@ -187,8 +187,13 @@ private:
     /// docs/critical-path-study.md 8.6, SL-5 (gpu_written_lists=indirect): what the entry about to be read is, as the
     /// kinds of video_core/gpu_written_list_indirect.h see it (dma_state and the bound engine).
     [[nodiscard]] VideoCommon::ListIndirect::Classified ClassifyIndirectEntry(u32 size) const;
-    /// SL-5, before the cut wait: whether the entry is of the compute kind and its pages are known GPU-written already.
+    /// SL-5, before the cut wait: whether the entry is of a carried kind and its pages are known GPU-written already.
     [[nodiscard]] bool IndirectSkipsCut(u32 size) const;
+    /// SL-5: carries a GPU-written entry of the draw kind: the 3D call takes a slot's placeholders (in command_headers,
+    /// which the caller processes) and the back copies the words into the slot, and builds its draw command, at the
+    /// entry's place. FallBack::Count when carried; otherwise why not, and nothing was kept or sent.
+    [[nodiscard]] VideoCommon::ListIndirect::FallBack CarryDrawEntry(const CommandList& command_list,
+                                                                     const CommandListHeader& header);
     /// SL-5: carries a GPU-written entry of the compute kind: the call takes a slot's placeholders (in command_headers,
     /// which the caller processes) and the back copies the words into the slot at the entry's place.
     /// FallBack::Count when carried; otherwise why not, and nothing was kept or sent.

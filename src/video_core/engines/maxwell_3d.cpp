@@ -23,6 +23,7 @@
 #include "video_core/engines/front_method_class.h"
 #include "video_core/engines/front_release_notes.h"
 #include "video_core/engines/front_sim_note.h"
+#include "video_core/engines/list_indirect_engine.h"
 #include "video_core/engines/macro_back_writable.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/render_view.h"
@@ -30,6 +31,7 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/gpu_split.h"
+#include "video_core/gpu_written_list_indirect_front.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
@@ -982,7 +984,135 @@ bool FrontHandledOutsideDrawManager(u32 method) {
     return (FrontMethodClass::Of(method) & FrontMethodClass::OutsideDrawManager) != 0;
 }
 
+namespace LI = VideoCommon::ListIndirect;
+
+/// docs/critical-path-study.md 8.6, SL-5: a 3D macro call as LI::DrawFront sees it (its Context). `Write` sends a write
+/// of the macro, `Set` a draw parameter read back (a plain method write on the front and the back).
+template <typename Write, typename Set>
+struct ListDrawContext {
+    std::span<const LI::MacroInstruction> code;
+    u32 start;
+    std::span<const u32> data_ram;
+    std::span<const u32> registers;
+    LI::SlotTable& slot_table;
+    VideoCommon::GpuSplit& split;
+    VideoCore::RasterizerInterface* rasterizer;
+    const Write& write;
+    const Set& set;
+
+    void Emit(u32 method, u32 value) const {
+        write(method, value);
+    }
+    void Release(u32 slot) const {
+        LI::EngineSide::ReleaseSlot(split, rasterizer, slot);
+    }
+    void ReadSlots(std::span<const u32> slots, std::span<u32> words) const {
+        LI::EngineSide::ReadSlots(split, rasterizer, slots, words);
+    }
+    void SetRegister(u32 method, u32 value) const {
+        set(method, value);
+    }
+};
+
+template <typename Write, typename Set>
+ListDrawContext(std::span<const LI::MacroInstruction>, u32, std::span<const u32>, std::span<const u32>,
+                LI::SlotTable&, VideoCommon::GpuSplit&, VideoCore::RasterizerInterface*, const Write&, const Set&)
+    -> ListDrawContext<Write, Set>;
+
 } // Anonymous namespace
+
+// docs/critical-path-study.md 8.6, SL-5, the draw kind (gpu_written_lists=indirect; video_core/gpu_written_list_indirect_
+// front.h, DrawFront). The DmaPusher prepares the call of a carried entry; FrontRunMacro runs it tagged, so that the
+// vertex count and first vertex hold the slot's placeholders here and on the back, where an array draw takes the words
+// from the slot (RasterizerVulkan::DrawCarried). A macro that reads them gets the words, read back first.
+
+LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::GpuSplit& split, u32 method, u32 slot,
+                                          LI::DrawWords& words) {
+    static_assert(LI::DrawFirstRegister == MAXWELL3D_REG_INDEX(vertex_buffer.first) &&
+                  LI::DrawCountRegister == MAXWELL3D_REG_INDEX(vertex_buffer.count) &&
+                  LI::ShadowRamControl3D == MAXWELL3D_REG_INDEX(shadow_ram_control) &&
+                  LI::MacroCodeFirst == MAXWELL3D_REG_INDEX(load_mme.instruction_ptr) &&
+                  LI::MacroCodeLast == MAXWELL3D_REG_INDEX(load_mme.start_address));
+    auto& fs = Front(system, split);
+    // The entry holds the call's parameters from its first: none taken yet.
+    if (fs.executing_macro != 0 || !fs.parameters.empty()) {
+        return LI::FallBack::CallStarted;
+    }
+    // Under replay the registers would take the shadow words, not the call's; under macro_on_back a back-run call may
+    // own the registers the call writes (FrontOwnedRegister).
+    if (fs.control == Regs::ShadowRamControl::Replay) {
+        return LI::FallBack::ShadowReplay;
+    }
+    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) {
+        return LI::FallBack::MacroOnBack;
+    }
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    const auto positions = GetNativeMacroPositions();
+    if (table == nullptr || positions.empty()) {
+        return LI::FallBack::NoSlot;
+    }
+    const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
+    if (!list_draw_front) {
+        list_draw_front = std::make_unique<LI::DrawFront>();
+    }
+    const auto no_write = [](u32, u32) {};
+    const auto set = [&](u32 register_method, u32 value) { FrontWrite(split, fs, register_method, value, true, false); };
+    ListDrawContext context{GetNativeMacroEngine().native_decoded_code, start, native_interpreter.dram, fs.regs, *table,
+                            split, rasterizer, no_write, set};
+    LI::ReadBack refusal{};
+    return list_draw_front->PrepareCall(context, slot, words, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
+}
+
+template <typename Emit>
+bool Maxwell3D::FrontRunCarriedDraw(VideoCommon::GpuSplit& split, FrontState& fs, u32 start,
+                                    std::span<const u32>& params, const Emit& emit) {
+    if (!list_draw_front->Pending()) {
+        return false;
+    }
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    if (table == nullptr) {
+        return false;
+    }
+    list_draw_params.assign(params.begin(), params.end());
+    const auto write = [&](u32 method, u32 value) { (void)emit(method, value); };
+    const auto set = [&](u32 method, u32 value) { FrontWrite(split, fs, method, value, true, false); };
+    ListDrawContext context{GetNativeMacroEngine().native_decoded_code, start, native_interpreter.dram, fs.regs, *table,
+                            split, rasterizer, write, set};
+    bool concretized{};
+    LI::ReadBack reason{};
+    if (list_draw_front->Run(context, std::span<u32>{list_draw_params}, concretized, reason)) {
+        return true;
+    }
+    if (concretized) {
+        LI::EngineSide::NoteReadBack(reason);
+        params = std::span<const u32>{list_draw_params};
+    }
+    return false;
+}
+
+void Maxwell3D::FrontConcretizeListDraws(VideoCommon::GpuSplit& split, FrontState& fs, LI::ReadBack reason) {
+    LI::SlotTable* const table = rasterizer->ListSlots();
+    if (table == nullptr || !list_draw_front || !list_draw_front->Busy()) {
+        return;
+    }
+    const auto no_write = [](u32, u32) {};
+    const auto set = [&](u32 method, u32 value) { FrontWrite(split, fs, method, value, true, false); };
+    ListDrawContext context{GetNativeMacroEngine().native_decoded_code, 0, native_interpreter.dram, fs.regs, *table,
+                            split, rasterizer, no_write, set};
+    list_draw_front->ConcretizeAll(context);
+    LI::EngineSide::NoteReadBack(reason);
+}
+
+void Maxwell3D::FrontListDrawsShadowMode(VideoCommon::GpuSplit& split, FrontState& fs, u32 mode) {
+    // While the shadow RAM tracks, it takes every write of the two registers as they do; once it stops (passthrough or
+    // replay), a register written over would leave its placeholder in the shadow for a later replay. Read back first,
+    // in the mode before this write.
+    const auto control = static_cast<Regs::ShadowRamControl>(mode);
+    if (control == Regs::ShadowRamControl::Track || control == Regs::ShadowRamControl::TrackWithFilter) {
+        return;
+    }
+    FrontConcretizeListDraws(split, fs, LI::ReadBack::ShadowMode);
+}
 
 // SL-4 (front_release_notes=all, docs/critical-path-study.md 8.6): what ProcessQueryGet writes on the back for the
 // report_semaphore.query words just sent, from the front's copy of the registers (no back-run macro writes them:
@@ -1067,6 +1197,25 @@ void Maxwell3D::LeaveFront() {
         // V10.3 item 5: what the last macro left unpublished (the command stream repeats since it).
         VideoCommon::DrawPathStats::Publish(front->runs, VideoCommon::BackStats::shared.macro_writes);
     }
+    if (list_draw_front != nullptr && list_draw_front->Busy()) [[unlikely]] {
+        // SL-5: the engine runs its macros on the registers themselves from now on: every carried word is read back
+        // (the split is stopped: the slots are read at once) and written where it still is, register and shadow word.
+        if (LI::SlotTable* const table = rasterizer->ListSlots()) {
+            const auto no_write = [](u32, u32) {};
+            const auto set = [this](u32 method, u32 value) {
+                const u32 old = regs.reg_array[method];
+                regs.reg_array[method] = value;
+                if (shadow_state.reg_array[method] == old) {
+                    shadow_state.reg_array[method] = value;
+                }
+                front->regs[method] = value;
+            };
+            ListDrawContext context{GetNativeMacroEngine().native_decoded_code, 0, native_interpreter.dram,
+                                   front->regs, *table, VideoCommon::GpuSplit::Get(), rasterizer, no_write, set};
+            list_draw_front->ConcretizeAll(context, std::span<u32>{front->parameters});
+            LI::EngineSide::NoteReadBack(LI::ReadBack::Stop);
+        }
+    }
     // The back thread is gone: hand an unfinished macro call back to ProcessMacro.
     executing_macro = front->executing_macro;
     macro_params = std::move(front->parameters);
@@ -1136,6 +1285,9 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
         constexpr u32 cb_data = MAXWELL3D_REG_INDEX(const_buffer.buffer);
         switch (method) {
         case MAXWELL3D_REG_INDEX(shadow_ram_control):
+            if (list_draw_front != nullptr) [[unlikely]] {
+                FrontListDrawsShadowMode(split, fs, argument); // SL-5: before the mode changes, here and on the back
+            }
             // The back's mode is shadow_state.shadow_ram_control: the shadow copy of this very
             // register, which a later Replay write reads back.
             fs.control = static_cast<Regs::ShadowRamControl>(argument);
@@ -1274,6 +1426,12 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     } else {
         // CallMethod for each word, macro uploads among them (load_mme.instruction). A word may
         // change the shadow RAM mode for the next (a run of SET_SHADOW_RAM_CONTROL writes).
+        if (method == MAXWELL3D_REG_INDEX(shadow_ram_control) && list_draw_front != nullptr) [[unlikely]] {
+            // SL-5: in the mode before the words (their entry is sent after the read back).
+            for (u32 i = 0; i < amount; ++i) {
+                FrontListDrawsShadowMode(split, fs, base_start[i]);
+            }
+        }
         for (u32 i = 0; i < amount; ++i) {
             const u32 argument = base_start[i];
             u32 value = argument;
@@ -1345,6 +1503,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
         }
         if (fs.owner.Any()) [[unlikely]] {
             return FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
+        }
+        if (list_draw_front != nullptr) [[unlikely]] {
+            // SL-5: a draw parameter that holds a carried word is the word itself to the macro.
+            if (list_draw_front->Holds(address, fs.regs[address])) {
+                FrontConcretizeListDraws(split, fs, VideoCommon::ListIndirect::ReadBack::DrawRead);
+            }
         }
         return fs.regs[address];
     };
@@ -1465,6 +1629,12 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const MemoryReadView memory_read{memory_read_fn};
     auto& dram = native_interpreter.dram;
     const auto result = [&] {
+        // SL-5 (gpu_written_lists=indirect), the draw kind: the call prepared for a carried entry runs tagged.
+        if (list_draw_front != nullptr) [[unlikely]] {
+            if (FrontRunCarriedDraw(split, fs, start, params, emit)) {
+                return TuringMacroInterpreter::Result{true, start, params.size(), {}};
+            }
+        }
 #ifdef ARCHITECTURE_x86_64
         if (!engine.native_jit) {
             engine.native_jit = std::make_shared<TuringMacroJit>();

@@ -30,6 +30,7 @@ class RasterizerInterface { public:
     // docs/critical-path-study.md 8.6, SL-5: no list slots here, as the real base class (every entry reads as cut).
     [[nodiscard]] virtual VideoCommon::ListIndirect::SlotTable* ListSlots() { return nullptr; }
     virtual void SnapshotListWords(GPUVAddr, u32, u32) {}
+    virtual void SnapshotListDraw(GPUVAddr, u32, VideoCommon::ListIndirect::DrawWords) {}
     virtual void ReadListSlots(std::span<const u32>, std::span<u32> words) { std::fill(words.begin(), words.end(), 0U); }
     virtual bool SupportsCommandCapture() const { return false; }
     virtual void CaptureCommandList(const std::shared_ptr<VideoCommon::CmdDiag::Session>&,const std::shared_ptr<VideoCommon::CmdDiag::Request>&,const std::shared_ptr<Tegra::MemoryManager>&) {}

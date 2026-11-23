@@ -204,7 +204,7 @@ bool DmaPusher::Step() {
             }
         }
         if (header.size > 0) {
-            // SL-5: an entry of the compute kind already known GPU-written (the page bits are sticky) need not wait:
+            // SL-5: an entry of a carried kind already known GPU-written (the page bits are sticky) need not wait:
             // carried, the back takes its words at its place; falling back, it waits below before it is read.
             if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
                 indirect_cut_skipped = true;
@@ -253,16 +253,16 @@ bool DmaPusher::Step() {
         const bool gpu_written = entry_pages.written;
         bool carried = false;
         if (gpu_written && lists_indirect) [[unlikely]] {
-            // docs/critical-path-study.md 8.6, SL-5: an entry of the compute kind is carried (placeholders in
-            // command_headers, processed below); the draw kind is not carried yet. Every other GPU-written entry falls
-            // back to cut, counted by kind or by reason.
+            // docs/critical-path-study.md 8.6, SL-5: an entry of the compute or the draw kind is carried (placeholders
+            // in command_headers, processed below). Every other GPU-written entry falls back to cut, counted by kind or
+            // by reason.
             namespace LI = VideoCommon::ListIndirect;
             const LI::Classified classified = ClassifyIndirectEntry(static_cast<u32>(header.size));
             LI::FallBack reason = classified.reason;
             if (classified.candidate) {
                 NoteIndirectCandidate(classified.kind);
                 reason = classified.kind == LI::Kind::ComputeCall ? CarryComputeEntry(command_list, header)
-                                                                  : LI::FallBack::KindNotCarried;
+                                                                  : CarryDrawEntry(command_list, header);
             }
             carried = reason == LI::FallBack::Count;
             if (!carried) {
@@ -479,9 +479,9 @@ VideoCommon::ListIndirect::Classified DmaPusher::ClassifyIndirectEntry(u32 size)
 }
 
 bool DmaPusher::IndirectSkipsCut(u32 size) const {
+    // Every kind is carried now (compute and draw): a candidate falling back waits after all (the caller).
     const VideoCommon::ListIndirect::Classified classified = ClassifyIndirectEntry(size);
-    return classified.candidate && classified.kind == VideoCommon::ListIndirect::Kind::ComputeCall &&
-           ClassifyGpuWrittenEntry(dma_state.dma_get, u64{size} * sizeof(u32)).written;
+    return classified.candidate && ClassifyGpuWrittenEntry(dma_state.dma_get, u64{size} * sizeof(u32)).written;
 }
 
 VideoCommon::ListIndirect::FallBack DmaPusher::CarryComputeEntry(const CommandList& command_list,
@@ -532,6 +532,61 @@ VideoCommon::ListIndirect::FallBack DmaPusher::CarryComputeEntry(const CommandLi
     if (BackStats::Enabled()) {
         auto& indirect = BackStats::shared.list_indirect;
         BackStats::Add(indirect.carried[static_cast<size_t>(LI::Kind::ComputeCall)], 1);
+        BackStats::Add(indirect.words_placed, count);
+        BackStats::Add(indirect.cut_waits_skipped, indirect_cut_skipped ? 1 : 0);
+    }
+    return LI::FallBack::Count;
+}
+
+VideoCommon::ListIndirect::FallBack DmaPusher::CarryDrawEntry(const CommandList& command_list,
+                                                              const CommandListHeader& header) {
+    namespace LI = VideoCommon::ListIndirect;
+    namespace BackStats = VideoCommon::BackStats;
+    auto& split = VideoCommon::GpuSplit::Get();
+    const u32 count = static_cast<u32>(header.size);
+    if (!split.Active() || !split.FrontMacros()) {
+        return LI::FallBack::FrontOff;
+    }
+    auto* const maxwell3d = static_cast<Engines::Maxwell3D*>(subchannels[dma_state.subchannel]);
+    if (!maxwell3d->FrontRunsMacros()) {
+        return LI::FallBack::FrontOff;
+    }
+    LI::SlotTable* const slots = rasterizer->ListSlots();
+    if (slots == nullptr) {
+        return LI::FallBack::NoSlot;
+    }
+    // As the compute kind (CarryComputeEntry): one contiguous mapped device range now.
+    const u64 bytes = u64{count} * sizeof(u32);
+    const auto first = memory_manager.GpuToCpuAddress(dma_state.dma_get);
+    const auto last = memory_manager.GpuToCpuAddress(dma_state.dma_get + bytes - 1);
+    if (!first || !last || *last != *first + bytes - 1) {
+        return LI::FallBack::Placement;
+    }
+    const std::optional<u32> slot = slots->Acquire();
+    if (!slot) {
+        return LI::FallBack::NoSlot;
+    }
+    LI::DrawWords words{};
+    const LI::FallBack taken = maxwell3d->FrontTakeListDraw(system, split, dma_state.method, *slot, words);
+    if (taken != LI::FallBack::Count) {
+        slots->Release(*slot); // Nothing was sent with it
+        return taken;
+    }
+    // At the entry's place: after the work sent before it, the host GPU copies the words into the slot and builds the
+    // draw command from them (outside the render pass: the draw right after begins it again).
+    split.Defer([rasterizer_ = rasterizer, address = GPUVAddr{dma_state.dma_get}, slot_ = *slot, words] {
+        rasterizer_->SnapshotListDraw(address, slot_, words);
+    });
+    if (indirect_verify) [[unlikely]] {
+        VerifyCarriedEntry(command_list, header, *slot);
+    }
+    command_headers.resize_destructive(count);
+    for (u32 k = 0; k < count; ++k) {
+        command_headers[k].argument = LI::Placeholder(*slot, k);
+    }
+    if (BackStats::Enabled()) {
+        auto& indirect = BackStats::shared.list_indirect;
+        BackStats::Add(indirect.carried[static_cast<size_t>(LI::Kind::DrawCall)], 1);
         BackStats::Add(indirect.words_placed, count);
         BackStats::Add(indirect.cut_waits_skipped, indirect_cut_skipped ? 1 : 0);
     }
