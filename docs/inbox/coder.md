@@ -1,20 +1,23 @@
 # Pedido em aberto ao codador
 
-**Delta do lote XP entregue (`draw-path-plan.md` 32.144): alarme e correção do travamento.**
-
 ```text
 Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
-Item: delta do lote XP: o travamento de XP-1 com XP-2 (`draw-path-plan.md` 32.143).
-Classe: experimento (`AGENTS.md` 4.1).
-Especificação:
-  1. Alarme (vale para os dois modos e para o padrão): canal suspenso num acquire nativo por mais de 2 s escreve um
-     erro no log, uma vez por suspensão, com canal, palavra, valor lido e esperado, modo das duas políticas, se há
-     release adiado pendente, o estado do gerente de fences e se o latch existe. Sem depender das estatísticas.
-  2. Ache o travamento. Hipótese de 32.143, a conferir: release adiado à espera de um fence que ninguém pede de novo.
-     Se for isso: enquanto houver canal suspenso e release adiado pendente, a Frente pede o fence a cada turno
-     ocioso e a cada abertura da válvula de 1 ms, não uma vez por suspensão.
-  3. Se não der para provar a causa pelo código, entregue só o alarme: a partida seguinte diz.
-Não fazer: mudar padrão; mexer no C2-5 (`parado`, 32.143).
+Item: retirada do XP-2 e XP-4, dois contadores de teto (`draw-path-plan.md` 32.145).
+Classe: experimento e diagnóstico (`AGENTS.md` 4.1); nenhum muda comportamento.
+Especificação, um commit cada:
+  1. Retirar `acquire_answer=direct` (XP-2): código, política, linha de stats, `env-switches.md`. Fica o alarme de 2 s
+     (`[AcquireAlarm]`). `native_acquire_fences=posted` fica até a partida dele.
+  2. Contador A, draws repetidos. Só com as estatísticas ligadas (grupo novo ou `work`, nível `medium`): por draw, uma
+     assinatura do que a trás resolve (chave do pipeline; handles de textura e sampler capturados; ligações de cbuf e
+     de storage, endereço e tamanho; vértices e índices, endereço, tamanho e formato). Linha por janela: draws por
+     quadro e a fração cuja assinatura estava no conjunto do quadro anterior, no total e por parte (só pipeline, só
+     texturas, só buffers), para se saber qual parte quebra a repetição.
+  3. Contador B, command lists repetidas. Idem na Frente: por lista submetida, hash do conteúdo; linha por janela com
+     palavras por quadro e a fração em listas cujo hash estava no conjunto do quadro anterior, mais a fração das
+     palavras que são chamadas de macro.
+  Os dois: custo zero com as estatísticas desligadas além do teste de "ligado"; a linha declara a própria
+  interferência (`AGENTS.md` 5.9).
+Não fazer: nenhum cache nem atalho ainda; o mecanismo só abre se o teto justificar (70% ou mais).
 Pare: no fim da entrega.
 Resposta: modelo 4.2.
 ```

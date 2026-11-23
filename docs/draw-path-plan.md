@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global: espera de fence postada, acquire lido direto, listas sem leitura de volta e corte E/R | **Lote XP `em implementação`** (32.140): XP-1 `native_acquire_fences=posted`, XP-2 `acquire_answer=direct`, XP-3 camada 2 (32.136), cada um atrás de política desligada por padrão, sem rodada de desenho (`AGENTS.md` 4.1). SP-T `retirado` (32.131). SP-B1 a SP-B4 (32.117) valem na promoção | 32.116 a 32.140 |
+| SP | pipeline sem parada global e Trás mais leve | Rodada lida (32.145): XP-2 `direct` `retirado` (+15 ms e imagem errada); XP-3 camada 2 fica atrás de `render_thread=on` (−1,3 a −2,5 ms, imagem certa); XP-1 `posted` espera uma partida. Próximo: XP-4, contadores de teto de reaproveitamento (`em implementação`). SP-T `retirado` (32.131) | 32.116 a 32.145 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -954,4 +954,31 @@ Tudo age só com `render_thread=on` (opt-in); com a política no padrão o camin
   latch (`none`, `armed`, `lit`). Custo no caminho comum: um relógio por checagem de canal suspenso.
 - **Não provado em jogo:** que não haja outra causa. A partida seguinte com `posted,direct` diz: sem travar, ou com o
   alarme apontando o que falta.
+
+### 32.145 Leitura da rodada do lote XP: `direct` retirado, camada 2 fica, `posted` sem medida própria (planejador, 2026-11-23; `fa696baa`)
+
+Ocarina, sacada, parado, sem stats, uma partida por braço; números lidos do overlay nas capturas do usuário (média do
+frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 40,7 ms).
+
+| Perfil | Build | Quadro | Imagem |
+| --- | --- | ---: | --- |
+| Base (`pin`, `keep`) | `3dd39272` | 35,3 ms | certa |
+| Combo | `3dd39272` | 40,7 ms | certa |
+| Combo, com XP-3 (C2-1 a C2-4) | `fa696baa` | 38,2 ms | certa |
+| Base + `acquire_answer=direct` | `fa696baa` | 50,2 ms | folhas, galhos e sombras somem ao girar a câmera |
+| Combo + `direct` | `fa696baa` | 51,6 ms | idem |
+| Combo + `direct` + `native_acquire_fences=posted` | `fa696baa` | 65,8 ms | idem |
+
+- **XP-2 `acquire_answer=direct`: `retirado`.** Sozinho custa ~15 ms na Base e quebra a imagem. O código sai; o alarme
+  de 2 s (32.144) fica. Previsto −1 a −2 ms; medido +15 ms.
+- **XP-3 (C2-1 a C2-4): fica, com ganho de 1,3 a 2,5 ms** (previsto ~5 ms no E; o quadro do Combo segue acima da Base).
+  Imagem certa. Promoção só se o Combo virar o caminho mais rápido; até lá segue atrás de `render_thread=on`.
+- **XP-1 `native_acquire_fences=posted`: sem medida própria.** Só rodou junto com `direct`, onde soma 14 ms. Uma
+  partida da Base só com `posted` decide; sem ganho, sai.
+- **Retirado:** a previsão do conjunto (Combo em 27 a 31 ms) e a premissa de 32.140 de que a forma da referência cabia
+  numa política: no `xFritchx` o pouso dos reports vai à thread de render como operação própria, com as contagens de
+  oclusão sincronizadas em buffers (`vk_rasterizer.cpp`, ramo `OneF::PostFenceOn`), não é só deixar de esperar.
+  Retirada também a hipótese, dita ao usuário, de que a camada 2 quebrava a imagem.
+- **Próximo:** parar de mexer na sincronização e medir o teto de duas ideias que tiram trabalho (32.145 XP-4, no
+  pedido do codador): draws cujo estado resolvido repete o do quadro anterior, e palavras de command list repetidas.
 

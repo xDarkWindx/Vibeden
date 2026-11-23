@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina: SP, pipeline sem parada global** (Base+`pin`+`keep` 28 FPS, Combo 26 FPS em `99a68c06`) | **Lote XP `em implementação`** (32.140): as paradas na forma da referência (XP-1 espera de fence postada, XP-2 acquire lido direto) e a camada 2 (XP-3), cada um atrás de política desligada por padrão, sem rodada de desenho. Previsto para o conjunto: Combo de 39,5 para 27 a 31 ms. Depois: listas sem leitura de volta (1C). SP-T `retirado` (32.131). Etapa 0: 37,5 → 26,9 → 18,6 ms | codador / usuário (Windows) / planejador | `draw-path-plan.md` 32.116 a 32.140 |
+| 2 | **Desempenho do Ocarina** (Base+`pin`+`keep` 35,3 ms; Combo com camada 2 38,2 ms em `fa696baa`) | Rodada do lote XP lida (32.145): `direct` `retirado`, camada 2 fica (−1,3 a −2,5 ms), `posted` espera uma partida. **XP-4 `em implementação`**: contadores de teto para reaproveitar o draw do quadro anterior e command lists repetidas, antes de qualquer mecanismo | codador / usuário (Windows) / planejador | `draw-path-plan.md` 32.140 a 32.145 |
 | 3 | **Memória de vídeo andando no Ocarina (VM-1)** | **Resolvido no `dev`, medido num par** (7.10.47): com `collector_reach=skip-free` o cache fica em 5,1 a 6,1 GB andando; em `legacy` vai a 10,5 GB. O quadro andando não mudou. Falta antes do `main`: custo da passada (VM-1-D2, com o codador) e imagem conferida nos dois modos | codador / usuário | `gpu-contract-inventory.md` 7.10.47 |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -24,13 +24,13 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47):** resolvido no `dev` com `collector_reach=skip-free`; antes do `main` faltam o VM-1-D2 e a imagem conferida.
-- **Lote XP (`draw-path-plan.md` 32.140):** XP-1, XP-2 e XP-3 como experimentos; com o codador.
+- **XP-4 (`draw-path-plan.md` 32.145):** dois contadores de teto; com o codador.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Lote XP (32.140): XP-1 e XP-2 entregues (32.141); XP-3 C2-1 a C2-4 entregues, C2-5 `parado` (32.143); delta do travamento e alarme entregue (32.144). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
+| Codador | Retirar o XP-2 `direct`; XP-4, os dois contadores de teto (32.145). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
 | Usuário (Windows) | XP-1 e XP-2 entregues (32.141): build e as quatro partidas de 32.140 (o quadro de comandos vem com a leitura da entrega). Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.140 |
 
@@ -65,6 +65,7 @@ Conclusões que caíram e ainda enganam quem chega. As demais: `history/handoff-
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "O lote XP leva o Combo a 27 a 31 ms" e "a forma da referência para a espera de fence e o acquire cabe numa política" | `direct` custou +15 ms e quebrou a imagem; a camada 2 rendeu 1,3 a 2,5 ms; a referência usa um mecanismo maior (`draw-path-plan.md` 32.145) |
 | "A reversão do 7.9 tirou uma correção de que o Ocarina dependia" | a reversão não toca o tradutor; a queda era o O5 (`ocarina-plan.md` O0.18.4) |
 | "Vulkan emite `OpInterpolateAtCentroid` para FragCoord.w" como certo | o Vulkan não tem `FragCoord` centroid e o driver cai com a forma (O0.19.2) |
 | "No FE cada binding nativo escrito tem 210 a 254 MiB" | o rótulo é a média de todos; o escrito é ~34 MiB por dispatch (`gpu-contract-inventory.md` 7.9.9) |
