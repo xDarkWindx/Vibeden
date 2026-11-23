@@ -529,8 +529,10 @@ ocupada; transformar `report_dropped` em alarme.
   Por escrita do jogo: nenhum atômico nem carimbo.
 - **`ThreadBudget`** ganhou um leitor por consumidor (`Reader`) e `SetReportWanted`, independente do overlay.
 - **Desvios decididos pelo codador:** `Report` não toma contador de linha que não imprime (contraria 3.29, ponto 4.3;
-  o caso de resíduo do harness segue o contrato novo). **A linha `Cache locks` foi ao médio levando
-  `Split front: drains/s waiting`, de contadores básicos: pedido de seguimento para trazê-la à `Split handoffs`.**
+  o caso de resíduo do harness segue o contrato novo). A linha `Cache locks` tinha ido ao médio levando
+  `Split front: drains/s waiting`, de contadores básicos: **no seguimento (`b39a18b1`, `b4c71277`) o trecho passou a
+  fechar a linha básica `Split handoffs:`**, e o `perf_report` volta a dar "front waiting on the back" no básico
+  (`back-stats` 47 casos, mutação nova morta).
 - **Conferido pelo planejador na árvore juntada:** `msvc-check` 0 achados em 40 arquivos (1 não verificado,
   `vk_texture_cache.cpp`), `back-stats` 46 casos em 6 execuções, `stats_sites.py --check` 131 sítios e 0 problemas,
   `policy` 123, `overlay-figures` 29 em 9, `test_perf_report.py`, `frame-stats` `o2` 520 em 3 execuções seguidas. Uma
