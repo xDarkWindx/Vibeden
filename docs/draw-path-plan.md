@@ -885,3 +885,24 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   correção, e a medida seguinte decide: se, corrigido e com a imagem certa, ganhar menos de 2,5 ms, a alavanca cai
   (`critical-path-study.md` 8.7). SL-3 a SL-5 esperam.
 
+### 32.155 Correção dos travamentos do `fenced` e do `latched`, por subagente, junta no `dev` (planejador, 2026-11-23; `2bec995f`, `a83f0e1c`, `43680d3d`; relato, não medido em jogo)
+
+- **Causa do canal atendido que não retoma (verificada no código pelo codador; os alarmes batem):** uma retomada olha
+  o canal duas vezes, o predicado de `Scheduler::ResumePending` e depois o passo em `Puller::ResumeNativeAcquire`. A
+  primeira olhada gasta o que a tornou atendida (fecha a válvula ao drenar, ou toma o latch); a segunda decide de novo,
+  acha "espere" e devolve falso. Todo turno repete o par. **Conserto:** `AcquireAnswer::ResumeMemo` guarda a resposta
+  atendida até o passo, só com `release_landing=fenced` ou `acquire_equal=latched`. É a mesma assinatura do `posted`
+  (32.146).
+- **Report descartado:** em `QueryCacheBase::CounterReportAt` um report mais novo marcava o anterior como reescrito e o
+  valor não pousava. Em `fenced`, report marcado sobre report marcado não reescreve: os dois pousam em ordem
+  (`QueryPublication::Supersede`, `InOrderReports`) e cada um acende o latch. Seguem possíveis, com `[ReleaseLanding]`:
+  invalidação e escritor fora de ordem.
+- **Soma de QMD volta a pousar na execução**, como na referência (`front_qmd.h:591-592`). Atrás de fence ficam: release
+  do puller com o bit de fence, release plano de QMD, report 3D com o bit, semáforo da cópia.
+- **Conferido pelo planejador na junção:** `msvc-check` contra `78a9ad04`, 10 arquivos, 0 achados; `frame-stats-harness`
+  `o2`, 508 casos. Relato: os três builds, `policy`, `back-stats`, `command-list`, `query-publication` (14 e 16 casos); os
+  casos novos falham sem o conserto.
+- **Deixas do codador:** (1) no padrão (`noted`), um "maior ou igual" atendido só por escritor que não publica (CPU do
+  jogo) cairia no mesmo laço; nunca visto em jogo; o memo está desligado no padrão. (2) O release "máximo" de QMD
+  (bit 19) aqui é tratado como plano; a referência faz `max(palavra, payload)` na execução.
+
