@@ -29,6 +29,7 @@
 #include "common/alignment.h"
 #include "common/log_budget.h"
 #include "core/gpu_dirty_memory_manager.h"
+#include "video_core/back_stats_selection.h"
 #include "video_core/buffer_cache/guest_write_notice.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
@@ -87,6 +88,10 @@ inline void NoteUnifiedMemoryWrite(std::uint64_t, std::uint64_t) {}
 inline bool enabled = true;
 inline u64 clock = 0;
 [[nodiscard]] inline bool Enabled() {
+    return enabled;
+}
+/// docs/back-thread-split-plan.md 3.38: the probes of a level ask this; here every line counts while `enabled`.
+[[nodiscard]] inline bool Probes(BackStatsSelection::Group, BackStatsSelection::Level) {
     return enabled;
 }
 [[nodiscard]] inline u64 Stamp() {

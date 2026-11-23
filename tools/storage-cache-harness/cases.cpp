@@ -64,6 +64,9 @@ template<class... Args> void Capture(fmt::format_string<Args...> format,Args&&..
 // A report line of back_thread_stats.cpp (docs/back-thread-split-plan.md 3.29): captured whatever its level; its alarm is
 // compiled and evaluated here too.
 #define STATS_LINE(group, level, alarm, ...) ((void)(alarm), Capture(__VA_ARGS__))
+// docs/back-thread-split-plan.md 3.38: the short form of an alarm below its level; the extracted blocks take the full
+// form here (full_form is true), so this is never reached.
+#define STATS_ALARM_ONLY(alarm, ...) ((void)(alarm))
 #define LOG_ERROR(...) ((void)0)
 #undef LOG_DEBUG
 #undef LOG_WARNING
