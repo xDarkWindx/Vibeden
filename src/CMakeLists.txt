@@ -172,6 +172,14 @@ else()
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=missing-declarations>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shadow>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=unused>)
+    elseif (CXX_CLANG_CL)
+        # clang-cl reads -Wall as cl's /Wall, which is clang's -Weverything (hundreds of warnings per file, most of them
+        # from third-party headers); /W4 is its spelling of -Wall -Wextra.
+        add_compile_options(
+            /W4
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wmissing-declarations>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wshadow>
+            $<$<COMPILE_LANGUAGE:C,CXX>:-Wunused>)
     else()
         add_compile_options(
             $<$<COMPILE_LANGUAGE:C,CXX>:-Wall>
