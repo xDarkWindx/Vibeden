@@ -7,7 +7,10 @@
 
 #include "main_window.h"
 
+#include "common/logging.h"
 #include "common/policy.h"
+#include "common/thread_budget.h"
+#include "common/thread_budget_view.h"
 #include "core/policy_registry.h"
 #include "video_core/back_thread_stats.h"
 
@@ -106,6 +109,8 @@ PerformanceOverlay::PerformanceOverlay(MainWindow* parent)
 }
 
 PerformanceOverlay::~PerformanceOverlay() {
+    // No thread rows without the overlay: the spin edges go back to one relaxed load.
+    Common::ThreadBudget::SetWanted(false);
     delete ui;
 }
 
@@ -127,6 +132,10 @@ void PerformanceOverlay::clearSamples() {
 void PerformanceOverlay::showEvent(QShowEvent* event) {
     // Nothing is collected while hidden, so a shown overlay starts empty instead of with history.
     clearSamples();
+    // The thread rows too: the next Take only sets the baselines.
+    Common::ThreadBudget::Reset();
+    m_threadText = tr("threads: no data yet");
+    m_threadLogAt = std::chrono::steady_clock::now();
     QWidget::showEvent(event);
 }
 
@@ -233,6 +242,16 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
         }
     }
 
+    // Thread rows: CPU time of each GPU thread and guest core less the spin it stamped, per frame (1000 / the game's
+    // fps over the stats interval: the time a frame takes on the wall, not results.frametime, the guest frame's own).
+    const auto threads = Common::ThreadBudgetView::Make(Common::ThreadBudget::Take(), fps);
+    m_threadText = QString::fromStdString(Common::ThreadBudgetView::Lines(threads));
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_threadLogAt >= std::chrono::seconds{10}) {
+        m_threadLogAt = now;
+        LOG_INFO(Frontend, "{}", Common::ThreadBudgetView::LogLine(threads));
+    }
+
     updateContext();
 }
 
@@ -283,7 +302,7 @@ void PerformanceOverlay::updateContext() {
                        .arg(static_cast<double>(m_vramBudget) / MIB, 0, 'f', 0);
     }
 
-    m_contextLabel->setText(QStringList{policyText, statsText + QStringLiteral(" | ") + upText, tailText,
+    m_contextLabel->setText(QStringList{m_threadText, policyText, statsText + QStringLiteral(" | ") + upText, tailText,
                                         settleText + QStringLiteral(" | ") + shaderText, vramText}
                                 .join(QLatin1Char('\n')));
     // The context lines wrap at the overlay's width, so their height changes with the text: grow to what the layout
