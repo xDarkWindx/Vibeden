@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Rodada lida (32.145): XP-2 `direct` `retirado` (+15 ms e imagem errada); XP-3 camada 2 fica atrás de `render_thread=on` (−1,3 a −2,5 ms, imagem certa); XP-1 `posted` espera uma partida. Próximo: XP-4, contadores de teto de reaproveitamento (`em implementação`). SP-T `retirado` (32.131) | 32.116 a 32.145 |
+| SP | pipeline sem parada global e Trás mais leve | Rodada lida (32.145, 32.146): XP-1 `posted` `retirado` (trava) e XP-2 `direct` `retirado` (+15 ms e imagem errada); XP-3 camada 2 fica atrás de `render_thread=on` (−1,3 a −2,5 ms, imagem certa). Próximo: XP-4, contadores de teto de reaproveitamento (`em implementação`). SP-T `retirado` (32.131) | 32.116 a 32.146 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -981,4 +981,18 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   Retirada também a hipótese, dita ao usuário, de que a camada 2 quebrava a imagem.
 - **Próximo:** parar de mexer na sincronização e medir o teto de duas ideias que tiram trabalho (32.145 XP-4, no
   pedido do codador): draws cujo estado resolvido repete o do quadro anterior, e palavras de command list repetidas.
+
+### 32.146 Leitura: `posted` sozinho trava; XP-1 retirado (planejador, 2026-11-23; `fa696baa`, `docs/logs/2026-11-22-xp-3dd3927/`)
+
+- **Verificado em dois logs (Base, `posted`, `acquire_answer=noted`, sem stats; o usuário relata três travamentos).** O
+  jogo para antes de chegar à cena: 130 e 354 imagens na sessão, silêncio de 18,5 e 22,6 s até o `ForceStop`. O alarme
+  de 32.144 disparou 4 e 5 vezes: canais 2, 3 e 5 esperam `== 0x81` (e `== 0x161`) com a palavra uma unidade abaixo;
+  o gerente de fences está vazio em tudo (nada em voo, nada por comitar, nenhum release adiado), latch `none`.
+- **Leitura.** O release que esses canais esperam não está em fila nenhuma: ou se perdeu no caminho adiado, ou quem
+  o emite é o jogo, parado à espera de outra coisa. Não é a causa de 32.144 (slot liberado), que foi corrigida.
+- **Decisão: XP-1 `native_acquire_fences=posted` `retirado`; o código sai.** Não chegou a ter medida de quadro; o teto
+  conhecido é o de `idle` (3,5 ms na Base, 32.116); duas correções seguidas não o fizeram chegar ao jogo; e a premissa
+  caiu em 32.145. O que derrubaria a retirada: o mecanismo inteiro da referência (pouso dos reports na thread de
+  render), que é item de desenho próprio, não uma política.
+- **Fica:** o alarme `[AcquireAlarm]`, que deu a causa em uma partida.
 

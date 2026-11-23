@@ -5,14 +5,14 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 ## 1. Agora
 - **Regras (`5c61ed2f`; `AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
 - **Rodada do lote XP lida (`draw-path-plan.md` 32.145):** `acquire_answer=direct` `retirado` (+15 ms, imagem errada);
-  camada 2 (XP-3) fica atrás de `render_thread=on` (Combo 40,7 → 38,2 ms; Base 35,3 ms); `posted` espera uma partida
-  só dele. A forma da referência não cabe numa política (mecanismo maior no `xFritchx`).
+  `posted` `retirado` (trava, 32.146); camada 2 (XP-3) fica atrás de `render_thread=on` (Combo 40,7 → 38,2 ms; Base
+  35,3 ms). A forma da referência não cabe numa política (mecanismo maior no `xFritchx`).
 - **XP-4, com o codador:** dois contadores de teto (draws com estado resolvido repetido; command lists repetidas).
   Mecanismo só com teto de 70% ou mais. Ideia 3 (gravação Vulkan em paralelo) fica para depois.
 - **Etapa 0 (32.119 §1):** 37,5 → 26,9 → 18,6 ms; o piso é a Frente.
 - **Memória de vídeo: resolvida no `dev` (7.10.47).** Antes do `main`: VM-1-D2 e imagem.
 - **Etapa 1 do `32.115`**: segue aberta, com o usuário.
-- Próxima ação: ler a entrega do XP-4 e montar a partida com stats; ler a partida do `posted`.
+- Próxima ação: ler a entrega do XP-4 e montar a partida com stats.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
@@ -24,7 +24,7 @@ Atualizado: 2026-11-22 · `dev` no commit deste handoff · todas as frentes fora
 `capture_compat=on`.
 
 ## 4. Passagens em aberto
-- Para codador: retirada do XP-2 e XP-4, depois VM-1-D2 (`inbox/coder.md`).
+- Para codador: retirada do XP-1 e do XP-2 e XP-4, depois VM-1-D2 (`inbox/coder.md`).
 - Para revisor: nada (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

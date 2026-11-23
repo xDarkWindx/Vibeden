@@ -2,11 +2,12 @@
 
 ```text
 Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
-Item: retirada do XP-2 e XP-4, dois contadores de teto (`draw-path-plan.md` 32.145).
+Item: retirada do XP-1 e do XP-2, e XP-4, dois contadores de teto (`draw-path-plan.md` 32.145).
 Classe: experimento e diagnóstico (`AGENTS.md` 4.1); nenhum muda comportamento.
 Especificação, um commit cada:
-  1. Retirar `acquire_answer=direct` (XP-2): código, política, linha de stats, `env-switches.md`. Fica o alarme de 2 s
-     (`[AcquireAlarm]`). `native_acquire_fences=posted` fica até a partida dele.
+  1. Retirar os dois experimentos que caíram (32.145, 32.146): `acquire_answer=direct` (XP-2) e
+     `native_acquire_fences=posted` (XP-1, inclusive a correção de `57854473`): código, política, linhas de stats,
+     `env-switches.md`. Fica o alarme de 2 s (`[AcquireAlarm]`), sem os campos que só existiam para os dois modos.
   2. Contador A, draws repetidos. Só com as estatísticas ligadas (grupo novo ou `work`, nível `medium`): por draw, uma
      assinatura do que a trás resolve (chave do pipeline; handles de textura e sampler capturados; ligações de cbuf e
      de storage, endereço e tamanho; vértices e índices, endereço, tamanho e formato). Linha por janela: draws por
