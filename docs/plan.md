@@ -24,13 +24,13 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47):** resolvido no `dev` com `collector_reach=skip-free`; antes do `main` faltam o VM-1-D2 e a imagem conferida.
-- **XP-4 (`draw-path-plan.md` 32.145):** dois contadores de teto; com o codador.
+- **XP-4 (`draw-path-plan.md` 32.145, 32.147):** dois contadores de teto, entregues; falta a partida com stats.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Retirar o XP-1 `posted` e o XP-2 `direct`; XP-4, os dois contadores de teto (32.145). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
+| Codador | Retirada do XP-1 e do XP-2 e XP-4 entregues (32.147). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
 | Usuário (Windows) | XP-1 e XP-2 entregues (32.141): build e as quatro partidas de 32.140 (o quadro de comandos vem com a leitura da entrega). Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.140 |
 

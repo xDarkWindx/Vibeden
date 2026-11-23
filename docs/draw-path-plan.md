@@ -996,3 +996,25 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   render), que é item de desenho próprio, não uma política.
 - **Fica:** o alarme `[AcquireAlarm]`, que deu a causa em uma partida.
 
+### 32.147 Relato: XP-1 e XP-2 retirados; XP-4, os dois contadores de teto (codador, 2026-11-23; verificado no código e nos harnesses, não medido em jogo)
+
+- **Retirada.** Saíram `native_acquire_fences=posted` (XP-1, com a correção `57854473`) e `acquire_answer=direct` (XP-2):
+  código, modos das políticas, linhas `Posted fence releases` e `Direct acquires`, `env-switches.md`. O nome dos modos agora
+  é recusado como desconhecido. Fica o `[AcquireAlarm]` (32.144), sem o release adiado e o latch, que só existiam nos dois.
+- **Teto A, draws repetidos** (`RasterizerVulkan::NoteRepeatDraw`; em `PrepareDraw` e, com `render_thread=on`, em
+  `TryPostDraw`). Assinatura em três partes: pipeline (`GraphicsPipeline::PipelineHash`); texturas (os endereços dos pools de
+  TIC e TSC e o conteúdo da captura de handles, `HandleCapture::ContentHash`, a mesma que o R lê; sem render thread, uma
+  captura feita só para isto); buffers (ligações de cbuf, slots de storage lidos da memória por
+  `GraphicsPipeline::StorageBindingsHash`, fluxos de vértice com limite e passo, e o índice com formato, primeiro e
+  contagem). "Repetido" é estar no conjunto do quadro anterior que teve draws; o quadro é um `TickFrame` do rasterizador.
+- **Teto B, command lists repetidas** (`DmaPusher::ProcessCommands`, uma vez por lista ao começar; a retomada depois de um
+  acquire não conta de novo): hash das palavras, palavras por quadro, fração das palavras em listas cujo hash estava no
+  quadro anterior, e fração das palavras de dados enviadas a métodos de macro (0xE00 em diante, por `ScanList`).
+- **Linha** `Repeat ceiling (XP-4)`, grupo `work`, nível `medium`, com a interferência declarada. Desligado: um teste de
+  "ligado" por draw e por lista.
+- **Lacunas decididas.** (1) O nível de 70% de 32.145 se lê na linha; nada decide sozinho. (2) A assinatura de buffers não vê
+  o conteúdo dos buffers, só as ligações: draw "repetido" pode ter dados novos no mesmo endereço. (3) Sem render thread,
+  a captura de handles feita para a estatística toma a trava do cache de buffers por draw. (4) As listas com palavras
+  escritas pela GPU entram pelo mesmo `ProcessCommands`, com as palavras compostas.
+- **Testes:** `repeat_ceiling.cpp` (três casos, `clear-cover-harness`) e oito mutantes `rc-*`, mortos.
+

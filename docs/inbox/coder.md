@@ -1,27 +1,7 @@
 # Pedido em aberto ao codador
 
-```text
-Papel: codador. Traga o topo do `dev` (o commit deste pedido ou posterior).
-Item: retirada do XP-1 e do XP-2, e XP-4, dois contadores de teto (`draw-path-plan.md` 32.145).
-Classe: experimento e diagnóstico (`AGENTS.md` 4.1); nenhum muda comportamento.
-Especificação, um commit cada:
-  1. Retirar os dois experimentos que caíram (32.145, 32.146): `acquire_answer=direct` (XP-2) e
-     `native_acquire_fences=posted` (XP-1, inclusive a correção de `57854473`): código, política, linhas de stats,
-     `env-switches.md`. Fica o alarme de 2 s (`[AcquireAlarm]`), sem os campos que só existiam para os dois modos.
-  2. Contador A, draws repetidos. Só com as estatísticas ligadas (grupo novo ou `work`, nível `medium`): por draw, uma
-     assinatura do que a trás resolve (chave do pipeline; handles de textura e sampler capturados; ligações de cbuf e
-     de storage, endereço e tamanho; vértices e índices, endereço, tamanho e formato). Linha por janela: draws por
-     quadro e a fração cuja assinatura estava no conjunto do quadro anterior, no total e por parte (só pipeline, só
-     texturas, só buffers), para se saber qual parte quebra a repetição.
-  3. Contador B, command lists repetidas. Idem na Frente: por lista submetida, hash do conteúdo; linha por janela com
-     palavras por quadro e a fração em listas cujo hash estava no conjunto do quadro anterior, mais a fração das
-     palavras que são chamadas de macro.
-  Os dois: custo zero com as estatísticas desligadas além do teste de "ligado"; a linha declara a própria
-  interferência (`AGENTS.md` 5.9).
-Não fazer: nenhum cache nem atalho ainda; o mecanismo só abre se o teto justificar (70% ou mais).
-Pare: no fim da entrega.
-Resposta: modelo 4.2.
-```
+Retirada do XP-1 e do XP-2 e XP-4 entregues (`draw-path-plan.md` 32.147).
+
 
 **Tempo dos harnesses (usuário, 2026-11-22):** o `tools/frame-stats-harness/run.sh` já compila um objeto por arquivo,
 em paralelo e só o que mudou (planejador; do zero 3 min 50 s com 4 núcleos, mudando um header 2 min 36 s, sem mudança
