@@ -1832,7 +1832,7 @@ u64 TextureCacheRuntime::GetDeviceLocalMemory() const {
 }
 
 u64 TextureCacheRuntime::GetDeviceMemoryUsage() const {
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // item (7) of the full P8 line (docs/back-thread-split-plan.md 3.38)
         // docs/speed-round.md V4.3 item 6 (statistics only): the heap budget of the same query, for item (7) of the
         // View resolution (P8) line. Called once per frame by TickFrame; the usage returned is the same.
         u64 budget{};
@@ -1913,7 +1913,7 @@ bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& b
     }
     namespace BackStats = VideoCommon::BackStats;
     if (info.type != ImageType::e2D || info.size.depth != 1) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload path line (3.38)
             BackStats::Add(BackStats::shared.astc_route_refused[0], 1);
         }
         return false;
@@ -1924,7 +1924,7 @@ bool TextureCacheRuntime::TakesAstcTranscodeRoute(const ImageInfo& info, bool& b
     const bool is_bc3 = format == VK_FORMAT_BC3_UNORM_BLOCK || format == VK_FORMAT_BC3_SRGB_BLOCK;
     const bool is_bc1 = format == VK_FORMAT_BC1_RGBA_UNORM_BLOCK || format == VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
     if (!bc_encoder_pass || (is_bc3 ? !astc_transcode_bc3 : !is_bc1 || astc_transcode_bc3)) {
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
             BackStats::Add(BackStats::shared.astc_route_refused[1], 1);
         }
         return false;
@@ -1981,7 +1981,7 @@ TextureCacheRuntime::CreateAstcTranscodeTemporary(u32 width, u32 height, u32 lev
 
 void TextureCacheRuntime::NoteAstcTemporaryBytes() const {
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Max(BackStats::shared.astc_temporary_in_flight_peak, astc_temporary_in_flight_bytes);
         BackStats::Max(BackStats::shared.astc_temporary_free_peak, astc_temporary_free_bytes);
     }
@@ -2144,7 +2144,7 @@ void TextureCacheRuntime::TranscodeAstcToBc(Image& image, const StagingBufferRef
     retiring_transcodes.push_back(std::move(temporary));
 
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) {
         BackStats::Add(BackStats::shared.astc_gpu_transcodes, 1);
         BackStats::Add(BackStats::shared.astc_gpu_transcode_bytes, image.guest_size_bytes);
     }
@@ -2191,7 +2191,7 @@ void TextureCacheRuntime::TickFrame() {
         return scheduler.IsFree(pending.first);
     });
     namespace BackStats = VideoCommon::BackStats;
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Full)) { // item (12) of the full P8 line (3.38)
         // Statistics (docs/perf-ledger.md 6.2, docs/gpu-contract-inventory.md 7.10.19): what the allocator holds,
         // read once per report interval (the report advances the interval), not per frame. The report prints the
         // reading taken at the first frame of the interval it closes.

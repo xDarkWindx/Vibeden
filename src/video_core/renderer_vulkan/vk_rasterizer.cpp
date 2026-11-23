@@ -264,7 +264,7 @@ struct RasterizerVulkan::RenderViewState {
             update.stages = stages;
             sent_stages = stages;
             sent_engine = engine;
-            if (render_thread_on_policy && VideoCommon::BackStats::Enabled()) {
+            if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
             }
             return;
@@ -282,7 +282,7 @@ struct RasterizerVulkan::RenderViewState {
             }
         }
         update.cbuf_change_count = count;
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, count);
         }
@@ -868,8 +868,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                                      "the reference): draws run on the thread that prepares them (off); lent and verify "
                                      "stay selectable");
         } else {
+            // docs/back-thread-split-plan.md 3.38: the clock with the statistics on (E's sleeps, the counts of the basic
+            // line); a stamp per packet only from the medium level of perf.
             render_thread = std::make_unique<RT::Channel<>>(
-                RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr);
+                RT::stats, VideoCommon::BackStats::Enabled() ? &VideoCommon::BackStats::Stamp : nullptr, RT::DefaultSpins,
+                VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium));
             render_thread->Start(&StartRenderThread, &gpu);
             // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
             // bind does not come when the channel stays the same).
@@ -1246,7 +1249,7 @@ static void NoteMeshLaunch(const VideoCommon::MeshDraw::Launch& mesh_launch, u32
                                    "statistics on)",
                     mesh_launch.groups);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Mesh, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium [Mesh] line (3.38)
         VideoCommon::MeshStats::NoteDraw(VideoCommon::MeshStats::Get(), mesh_launch, instances > 1);
     }
 }
@@ -1386,7 +1389,9 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances
         return;
     }
     {
-        const BackStats::ScopedSharedTime prepare_time{BackStats::shared.sample_prepare};
+        // docs/back-thread-split-plan.md 3.38: the medium sample segments line.
+        const BackStats::ScopedSharedTime prepare_time{BackStats::shared.sample_prepare,
+                                                       BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     // Its own span: a pressure drain waits for the fencing thread and used to be counted as lock wait.
@@ -1941,6 +1946,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     }
     if (BackStats::Enabled()) {
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
+    }
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium D4 line (3.38)
         NoteOcclLeanCandidate(*pipeline); // PD2-E5-D1: a posted draw is counted here, by E
     }
     // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
@@ -2493,7 +2500,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         MaybeSubmitAfterPlay(slot.number);
     };
     {
-        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
+        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
+                                                                    VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock lock{texture_cache.mutex};
@@ -2732,7 +2740,7 @@ void RasterizerVulkan::DrawDirect(bool is_indexed, u32 instance_count, const Dra
         const u32 num_instances{instance_count};
         const DrawParams draw_params{MakeDrawParams(draw_state, num_instances, is_indexed)};
         // PD2-E5-D1: counted by the thread that prepares the draw (a draw lent to R is not: R does not own the counters).
-        if (VideoCommon::BackStats::Enabled() && (!render_thread || !render_thread->OnRender())) [[unlikely]] {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium) && (!render_thread || !render_thread->OnRender())) [[unlikely]] {
             if (const GraphicsPipeline* const current = pipeline_cache.CurrentGraphicsPipeline()) {
                 NoteOcclLeanCandidate(*current);
             }
@@ -2841,7 +2849,7 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
     } else {
         DrawCarriedDirect(*slot, &lookup);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium indirect lists line (3.38)
         BackStats::Add(BackStats::shared.list_indirect.indirect_draws, 1);
         BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, off_render && !posted ? 1 : 0);
     }
@@ -2875,7 +2883,7 @@ void RasterizerVulkan::ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack r
                       vertex_buffer.first, note.total);
         }
     }
-    const u64 read_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
+    const u64 read_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
     // One read per slot (the two parameters are usually one slot's): each waits for the host GPU.
     std::optional<u32> last_slot;
     std::array<u32, LI::SlotWords> last_words{};
@@ -2989,7 +2997,8 @@ void RasterizerVulkan::DrawTexture() {
     gpu_memory->FlushCaching();
 
     {
-        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
+        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
+                                                                    VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock l{texture_cache.mutex};
@@ -3058,7 +3067,8 @@ void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_coun
     }
 
     {
-        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare};
+        const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
+                                                                    VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
     std::scoped_lock lock{texture_cache.mutex};
@@ -3296,14 +3306,15 @@ void RasterizerVulkan::DispatchCompute() {
         VideoCommon::CmdDiag::Outcome(event == WorkEvent::DrawRecorded || event == WorkEvent::DispatchRecorded, command_work_begin);
         if (BackStats::Enabled()) {
             BackStats::NoteWorkOutcome(event);
-            if (event == WorkEvent::DispatchRecorded && kepler_compute->IsNativeMode()) {
+            if (event == WorkEvent::DispatchRecorded && kepler_compute->IsNativeMode() &&
+                BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (3.38)
                 BackStats::Add(BackStats::shared.native_dispatches, 1);
             }
             outcome_noted = true;
         }
     };
     const VideoCommon::BackStats::ScopedSharedTime compute_time{VideoCommon::BackStats::shared.compute};
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) { // "draws since the last compute dispatch", medium (3.38)
         VideoCommon::BackStats::draw_thread.last_compute_serial = VideoCommon::BackStats::draw_thread.draw_serial;
     }
     FlushWork();
@@ -3377,7 +3388,7 @@ void RasterizerVulkan::DispatchCompute() {
             cmdbuf.DispatchIndirect(slot_buffer, slot_offset);
         });
         scheduler.NoteComputeDispatch();
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.list_indirect.indirect_dispatches, 1);
         }
         note_outcome(WorkEvent::DispatchRecorded);
@@ -3417,7 +3428,7 @@ void RasterizerVulkan::DispatchCompute() {
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
         });
         scheduler.NoteComputeDispatch();
-        if (BackStats::Enabled()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
             BackStats::Add(BackStats::shared.indirect_dispatches, 1);
         }
         note_outcome(WorkEvent::DispatchRecorded);
@@ -3706,7 +3717,7 @@ void RasterizerVulkan::SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot,
                 } else {
                     list_slots->Snapshot(buffer->Handle(), offset, count, slot);
                 }
-                if (BackStats::Enabled()) {
+                if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                     BackStats::Add(BackStats::shared.list_indirect.snapshots, 1);
                 }
                 return;
@@ -3722,7 +3733,7 @@ void RasterizerVulkan::SnapshotList(GPUVAddr gpu_addr, u32 count, u32 slot,
     } else {
         list_slots->SnapshotWords(std::span<const u32>{words.data(), count}, slot);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.list_indirect.snapshots_read, 1);
     }
 }
@@ -4091,9 +4102,10 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
         return VideoCommon::HeldMirrorAnswer::NotCovered;
     }
     if (BackStats::Enabled()) {
-        // The answer OnCPUWrite would have counted as held, and (11.3) the hits of the mirror themselves.
-        BackStats::Add(BackStats::shared.cpu_write_held, 1);
+        // The answer OnCPUWrite would have counted as held, and (11.3) the hits of the mirror themselves: both full held
+        // lines (docs/back-thread-split-plan.md 3.38); the check of `verify` below runs at every level.
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
+            BackStats::Add(BackStats::shared.cpu_write_held, 1);
             BackStats::Add(BackStats::shared.held_mirror_hits, 1);
         }
         if (BackStats::VerifyHeldMirror()) {
@@ -4403,7 +4415,7 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 }
 
 void RasterizerVulkan::WaitForIdle() {
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
     }
     if (render_thread_on && TryPostWaitForIdle()) {
@@ -4646,12 +4658,12 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
             const VideoCommon::BackStats::ScopedSharedTime upload_time{VideoCommon::BackStats::shared.inline_upload};
             VideoCommon::BackStats::NoteUnifiedMemoryWrite(*inline_device, copy_size);
             gpu_memory->WriteBlockUnsafe(address, memory.data(), copy_size);
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_without_catch_up, 1);
             }
             return;
         }
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_inline_caught_up, 1);
         }
     }

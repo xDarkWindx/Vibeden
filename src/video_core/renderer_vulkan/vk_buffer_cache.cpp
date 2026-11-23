@@ -200,7 +200,7 @@ struct CopyRecorder {
                     return scheduler.ClaimUploadBegin();
                 }
                 void UploadBeginBarrier() {
-                    if (VideoCommon::BackStats::Enabled()) {
+                    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload reordering line (3.38)
                         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.upload_begin_barriers, 1);
                     }
                     upload_cmdbuf.PipelineBarrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
@@ -958,7 +958,7 @@ void BufferCacheRuntime::CopyBuffer(VkBuffer dst_buffer, VkBuffer src_buffer,
     boost::container::small_vector<VkBufferCopy, 8> vk_copies(copies.size());
     std::ranges::transform(copies, vk_copies.begin(), MakeBufferCopy);
     const bool stream = src_buffer == staging_pool.StreamBuf();
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Upload, VideoCommon::BackStatsSelection::Level::Full)) { // the full upload reordering line (3.38)
         // EFFECT (not permission): which path this copy takes. The permission, CanReorderUpload, is counted at
         // its callers (buffer_cache.h).
         u64 bytes = 0;

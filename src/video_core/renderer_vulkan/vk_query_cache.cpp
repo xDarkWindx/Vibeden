@@ -496,9 +496,9 @@ public:
     }
 
 private:
-    /// One event of the sample statistics (off unless EDEN_BACK_THREAD_STATS).
+    /// One event of the sample statistics (the medium sample segments line, docs/back-thread-split-plan.md 3.38).
     static void Count(std::atomic<u64>& counter) {
-        if (VideoCommon::BackStats::Enabled()) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(counter, 1);
         }
     }

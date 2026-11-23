@@ -427,14 +427,16 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                     // Policy buffer_table_depth_compare (S16.37), kept by the pipeline from its creation.
                     .null_depth_compare = null_depth_compare_tables,
                 });
-                if (choice == VideoCommon::BufferTextureView::UseColorUnderDepth && VideoCommon::BackStats::Enabled()) {
+                // docs/back-thread-split-plan.md 3.38: the medium tables and ranges line.
+                if (choice == VideoCommon::BufferTextureView::UseColorUnderDepth &&
+                    VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.buffer_view_color_under_depth, 1);
                 }
                 if (choice != VideoCommon::BufferTextureView::Use &&
                     choice != VideoCommon::BufferTextureView::UseColorUnderDepth &&
                     choice != VideoCommon::BufferTextureView::NullEmpty) {
                     namespace BackStats = VideoCommon::BackStats;
-                    if (BackStats::Enabled()) {
+                    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                         auto& shared = BackStats::shared;
                         BackStats::Add(choice == VideoCommon::BufferTextureView::NullInteger ? shared.buffer_view_null_integer
                                        : choice == VideoCommon::BufferTextureView::NullNoHandle ? shared.buffer_view_null_no_handle
@@ -545,7 +547,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             if (same_banks || patched) {
                 guest_descriptor_queue.AddEntries(cache.words.data(), desc.count);
                 // Not on the helper thread of draw_sides=parallel: draw_thread is the back's (draw-path-plan 26).
-                if (VideoCommon::BackStats::Enabled() && !VideoCommon::DrawSideWorker::OnHelper()) {
+                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors, VideoCommon::BackStatsSelection::Level::Full) && !VideoCommon::DrawSideWorker::OnHelper()) {
                     VideoCommon::BackStats::draw_thread.copied_bytes +=
                         u64{desc.count} * sizeof(DescriptorUpdateEntry);
                 }
