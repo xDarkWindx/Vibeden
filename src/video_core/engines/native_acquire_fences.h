@@ -23,9 +23,6 @@ enum class Mode : std::uint8_t {
     Idle,  ///< Not the default (V1.5): no forced wait at the acquire; one per suspension on an idle turn.
     Force, ///< The default, as before V1: the forced wait at every unmet acquire, none while suspended.
     Quiet, ///< V9.1: the forced wait at an unmet acquire unless no fence work is pending; none while suspended.
-    /// XP-1 (docs/draw-path-plan.md 32.140, experiment): no forced wait; the fence release is posted to the back's ring
-    /// at the acquire and once per suspension on an idle turn; the channel suspends.
-    Posted,
 };
 
 /// What the caller does with the fences, after its drain and with the word still unmet.
@@ -33,7 +30,6 @@ enum class Action : std::uint8_t {
     None,    ///< Nothing (and no second read of the word).
     Release, ///< ReleaseFences(false): release what the GPU finished, then read the word again.
     Force,   ///< ReleaseFences(true): wait for the GPU to finish all it was given, then read the word again.
-    Post,    ///< XP-1: post the fence release to the back (no wait, no second read): the channel suspends.
 };
 
 /// Whether AtAcquire needs the fence manager's state (RasterizerInterface::PendingFenceWork): only "quiet" decides
@@ -49,8 +45,6 @@ enum class Action : std::uint8_t {
     switch (mode) {
     case Mode::Idle:
         return Action::Release;
-    case Mode::Posted:
-        return Action::Post;
     case Mode::Quiet:
         return work && VideoCommon::FenceWaitStats::IsQuiet(*work) ? Action::Release : Action::Force;
     case Mode::Force:
@@ -70,15 +64,7 @@ public:
 
     /// A check of the suspended acquire (Puller::CanResumeNativeAcquire), after its drain and with the word unmet.
     /// `idle`: the guest queue was empty on this turn of the front loop (nothing else to process).
-    /// `deferred_pending` (posted only, 32.143): releases wait in the fence manager for a fence nothing has made yet.
-    [[nodiscard]] Action OnCheck(Mode mode, bool idle, bool deferred_pending = false) {
-        if (mode == Mode::Posted) {
-            // 32.143: posted asks for the fence at every idle turn and at every check that finds a release still
-            // waiting for one (the poll's drain comes at most once per 1 ms with acquire_answer=direct, every poll
-            // otherwise), not once per suspension: a release that waits for a fence nobody makes again never lands.
-            forced = true;
-            return idle || deferred_pending ? Action::Post : Action::None;
-        }
+    [[nodiscard]] Action OnCheck(Mode mode, bool idle) {
         if (mode != Mode::Idle || !idle) {
             // Force and quiet: before V1 a check neither waited nor released (quiet only changes the acquire). Idle
             // mode on a busy turn: the release most likely comes with the next guest command list.

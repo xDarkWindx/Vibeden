@@ -33,10 +33,6 @@ class RasterizerInterface { public:
     virtual void SignalReference() {} virtual void WaitForIdle() {} virtual void InvalidateGPUCache() {}
     // docs/speed-round.md V1.2: the native acquire releases or forces the fences; a test that counts them overrides this.
     virtual void ReleaseFences(bool) {}
-    // XP-1 (draw-path-plan.md 32.140): native_acquire_fences=posted posts this with a release to the back.
-    virtual void OnGpuThreadIdle() {}
-    // 32.143: the 2 s alarm asks it after its drain.
-    virtual bool DeferredReleasePending() { return false; }
     virtual std::optional<VideoCommon::FenceWaitStats::FenceWork> PendingFenceWork() { return std::nullopt; }
 };
 }

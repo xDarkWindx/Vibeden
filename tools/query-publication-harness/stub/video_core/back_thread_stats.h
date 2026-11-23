@@ -6,7 +6,6 @@
 namespace BackStats {
 struct Shared {
     u64 coalesced_delayed{}, coalesced_now{}, fences_signaled{};
-    u64 posted_release_at_once{}, posted_release_deferred{}; // XP-1
     VideoCommon::ForcedWaitSlice::TailTotals forced_wait_tail;  // NAF-M
 };
 inline Shared shared;

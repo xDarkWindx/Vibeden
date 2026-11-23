@@ -1113,15 +1113,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
              us_per_s(acquire_idle_force_ticks));
-    // XP-1 (docs/draw-path-plan.md 32.140): only native_acquire_fences=posted moves these; the line says the mode.
-    STATS_LINE(Split, Medium, false,
-               "Posted fence releases (XP-1, native_acquire_fences={}): forced waits avoided {:.0f}/s at the acquire, "
-               "{:.0f}/s on an idle turn of a suspension; releases at once {:.0f}/s, after their fence (downloads "
-               "pending) {:.0f}/s",
-               Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Posted ? "posted"
-                                                                                                         : "other",
-               per_s(Take(shared.acquire_fences_posted)), per_s(Take(shared.acquire_fences_posted_idle)),
-               per_s(Take(shared.posted_release_at_once)), per_s(Take(shared.posted_release_deferred)));
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these.
     STATS_LINE(Split, Medium, false,
                "Render thread packets (XP-3, render_thread={}): view updates with the shader stages whole {:.0f}/s, as "
@@ -1135,15 +1126,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(VideoCommon::RenderView::capture_stream_sorts.exchange(0, std::memory_order_relaxed)),
                per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
                per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
-    // XP-2 (docs/draw-path-plan.md 32.140): only acquire_answer=direct moves these.
-    STATS_LINE(Split, Medium, false,
-               "Direct acquires (XP-2, acquire_answer={}): met by the word without a drain {:.0f}/s, suspended without a "
-               "drain {:.0f}/s (fence releases posted {:.0f}/s); polls resumed by the latch {:.0f}/s, by the word "
-               "{:.0f}/s, waiting for the 1 ms valve instead of draining {:.0f}/s",
-               Core::Policy::Session().acquire_answer == Core::Policy::AcquireAnswer::Direct ? "direct" : "other",
-               per_s(Take(shared.direct_met_at_acquire)), per_s(Take(shared.direct_suspended)),
-               per_s(Take(shared.direct_posted_releases)), per_s(Take(shared.direct_resumed_latch)),
-               per_s(Take(shared.direct_resumed_word)), per_s(Take(shared.direct_poll_waits)));
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

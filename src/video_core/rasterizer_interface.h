@@ -111,16 +111,6 @@ public:
     /// relaxed fence behaviour the backend keeps it until a fence covers it (a list end, GPU thread
     /// idleness or any later fence) instead of running it at once. For reports whose value only exists
     /// after the GPU is done. Without a backend that coalesces, it is a plain fence.
-    /// XP-1 (docs/draw-path-plan.md 32.140, 32.143; native_acquire_fences=posted): whether a release made now must land
-    /// after the fence of the pending downloads. The query cache then takes its deferred path. False without the mode.
-    [[nodiscard]] virtual bool PostedReleaseMustWait() {
-        return false;
-    }
-    /// 32.143 (the 2 s alarm): operations wait in the fence manager for a fence nothing has made yet. Owner thread.
-    [[nodiscard]] virtual bool DeferredReleasePending() {
-        return false;
-    }
-
     virtual void SignalFenceCoalescedDeferred(std::function<void()>&& func) {
         SignalFence(std::move(func));
     }

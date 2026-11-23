@@ -126,8 +126,6 @@ public:
     void SignalFence(std::function<void()>&& func) override;
     void SignalFenceCoalesced(std::function<void()>&& func) override;
     void SignalFenceCoalescedDeferred(std::function<void()>&& func) override;
-    [[nodiscard]] bool PostedReleaseMustWait() override;
-    [[nodiscard]] bool DeferredReleasePending() override;
     void FlushCommandsBatched() override;
     void OnGpuThreadIdle() override;
     void SyncOperation(std::function<void()>&& func) override;
