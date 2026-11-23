@@ -874,3 +874,36 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   uma partida cada, overlay ainda assentando). Pode ser ruído ou custo no caminho comum das entregas do XP-3; confere-se
   na próxima rodada, que já mede a Base de controle.
 
+### 32.149 Relato: SL-1 e SL-2 entregues, experimentos desligados (codador, 2026-11-23; verificado no código e nos harnesses, não medido em jogo)
+
+- **SL-1, `front_wake=event`** (`video_core/front_wake.h`; laço da Frente em `gpu_thread.cpp`). Com canal suspenso e fila
+  vazia a Frente espera um evento. Acordam-na `ThreadManager::PushCommand` e a escrita que pousa numa palavra esperada com
+  valor que atende (`FrontWake::OnLanded`, chamado em `PublishLanded` e `PublishLandedReport`, na trás ou na thread de
+  fences). A palavra esperada é registrada na suspensão (`Puller::BeginSuspension`) e sai na retomada. Por 500 us depois do
+  último progresso (canal retomado ou comando tirado da fila) a Frente olha de novo a cada 20 us (a escrita da CPU do jogo
+  não avisa); depois dorme 500 us de cada vez. Linha `Front wake (SL-1)`.
+- **SL-2, `release_landing=fenced`.** (a) Report marcado como fence (`QueryCacheBase::CounterReportAt`) e release de QMD
+  com soma (`kepler_compute.cpp`) vão atrás de um fence próprio (`RasterizerInterface::SignalFenceBehind`, que é
+  `SignalFence(func, true)`), registrados até pousar; pousam na thread de fences depois do `PopAsyncFlushes` desse fence.
+  (b) O acquire não atendido, no acquire e no turno ocioso, troca a espera forçada por `ReleaseFences(false)` e suspende.
+  (c) O pouso publica a palavra com o produtor e a posição que a trás teria usado (o `PublishScope` da entrada, levado na
+  operação) e acende o latch do SL-1. (d) Com isso o publicado só vale depois do pouso; a nota na fila segue respondendo
+  (`MetByQueued`) como já fazia. Linha `Release landing (SL-2)`.
+- **Item 3.** Report adiado descartado por `QueryPublication::FinishReport` (`Invalidated`, `Suppressed`) conta em qualquer
+  modo e loga `[ReleaseLanding]` quando um canal suspenso espera aquela palavra (precisa do registro do SL-1).
+- **Lacunas decididas.**
+  1. Thread: a tabela `PublishedWords` passa a ter dois escritores (a trás e, com `fenced`, a thread de fences). Cada valor é
+     atômico, mas o par valor e meta (posição, produtor) pode misturar duas escritas; e um pouso atrasado pode sobrescrever
+     um valor mais novo que a trás publicou na mesma palavra.
+  2. Thread: o escopo de publicação (`AcquireAnswer::publishing`, `thread_local`) é posto e restaurado na thread de fences em
+     volta da operação.
+  3. Custo: um fence (e o submit que ele pede) por release marcado; o pedido é o mecanismo da referência.
+  4. A sondagem de 20 us gira com `yield`, não com espera de hardware nem leitura das palavras: cada volta chama o
+     `ResumePending` inteiro (que drena conforme o `acquire_answer`).
+  5. `SuspendedWords` guarda até 64 canais; cheia, o canal não acorda a Frente pelo latch (a sondagem ainda o acha). A
+     operação de máscara nunca acende o latch.
+  6. As duas políticas são independentes no código; o SL-2 sem o SL-1 deixa a Frente no sono de 1 ms (8.5 diz por que só
+     valem juntas).
+- **Medida:** Base e Combo, com `front_wake=event,release_landing=fenced` e sem. Derruba (8.6): brilho ou vegetação
+  diferentes, ganho abaixo de 2,5 ms na Base, canal preso (o `[AcquireAlarm]` diz).
+

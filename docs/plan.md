@@ -24,7 +24,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47):** resolvido no `dev` com `collector_reach=skip-free`; antes do `main` faltam o VM-1-D2 e a imagem conferida.
-- **SL-1 e SL-2 (`critical-path-study.md` 8.6):** porte do modelo de fence do Lichii; com o codador.
+- **SL-1 e SL-2 (`critical-path-study.md` 8.6):** porte do modelo de fence do Lichii; entregues (32.149), falta a partida.
 - **XP-4 lido (`draw-path-plan.md` 32.148):** draws repetidos 0,0%, palavras de lista repetidas 33,7%; as duas ideias de reaproveitamento caem e os contadores saem.
 
 ## 3. Esperando
@@ -33,7 +33,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | --- | --- | --- |
 | Codador | Retirar os contadores do XP-4 (32.148); SL-1 e SL-2 (`critical-path-study.md` 8.6). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | Nada até a entrega de SL-1 e SL-2 (opcional: SL-0, o build PGO). Depois: Base e Combo, com e sem as duas políticas, sem `keep`. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `critical-path-study.md` 8.6 |
+| Usuário (Windows) | SL-1 e SL-2 entregues (32.149; opcional: SL-0, o build PGO): Base e Combo, com e sem as duas políticas, sem `keep`. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `critical-path-study.md` 8.6 |
 
 Sem pedido nem dono: `backlog.md`.
 

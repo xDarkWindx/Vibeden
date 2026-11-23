@@ -270,6 +270,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/fence_shutdown.h` | The stop predicate and the transition to waiting use the same mutex. |
 | `src/video_core/contiguous_run_cache.h` | V8.3 (docs/speed-round.md): o memo de `MemoryManager::DeviceContiguousSize`, um trecho invalidado só por mudança da tabela que o toque, com marca de mudança em curso e época; puro |
 | `src/video_core/repeat_ceiling.h` | XP-4 (draw-path-plan.md 32.145), statistics only: the repeated-draw and repeated command list ceilings (signatures, previous-frame sets, the list scan). |
+| `src/video_core/front_wake.h` | SL-1 (critical-path-study.md 8.6), policy front_wake=event: the front's wake event and the table of words suspended channels wait for (the latch a landed write lights). |
 | `src/video_core/forced_wait_slice.h` | NAF-M (draw-path-plan.md 32.131), statistics only: the split of a forced fence wait (emission, fences ahead, tail, wake) and the buckets it shares; the name is that of the removed SP-T-M. |
 | `src/video_core/fence_wait_stats.h` | D5 (docs/ocarina-walk-design.md 30 and 31), statistics only: what the forced fence wait of an unmet native |
 | `src/video_core/frame_stats.h` | Completion cadence of RendererVulkan::Composite on the CPU (docs/frame-stats-design.md). |
