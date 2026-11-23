@@ -32,7 +32,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | --- | --- | --- |
 | Codador | Retirada do XP-1 e do XP-2 e XP-4 entregues (32.147). Depois, VM-1-D2 (7.10.46) | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | XP-1 e XP-2 entregues (32.141): build e as quatro partidas de 32.140 (o quadro de comandos vem com a leitura da entrega). Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.140 |
+| Usuário (Windows) | XP-4 entregue (32.147): partida da Base com `EDEN_BACK_THREAD_STATS=2` para ler a linha `Repeat ceiling (XP-4)`. Dizer se a imagem ficou igual nas partidas A e B do coletor. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md`; `draw-path-plan.md` 32.147 |
 
 Sem pedido nem dono: `backlog.md`.
 
