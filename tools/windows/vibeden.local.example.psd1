@@ -43,7 +43,8 @@
         '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded'
     )
 
-    # Local profiles only: the profiles everyone uses are tracked in vibeden.profiles.psd1, read from the tree on every
-    # use. Add here what is yours alone: name = @{ VARIABLE = 'value'; ... }. A name the tracked file uses is replaced by it.
-    Profiles     = @{ }
+    # The profiles are tracked in vibeden.profiles.psd1 and read from the tree on every use. Only what is yours alone goes
+    # here: name = @{ VARIABLE = 'value'; ... }. A name the tracked file uses is replaced by it. An old "Profiles" block
+    # in this file is no longer read (a name that is not found says so): delete it, or rename it to LocalProfiles to keep its profiles.
+    LocalProfiles = @{ }
 }

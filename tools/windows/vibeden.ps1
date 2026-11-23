@@ -9,7 +9,8 @@
     One entry point for the local workflow. Paths and CMake options live in a local config file
     (vibeden.local.psd1, next to this script, not committed), created from vibeden.local.example.psd1
     on the first use. The environment profiles of the runs are tracked: vibeden.profiles.psd1, read
-    from the main tree on every use, so a pull brings the new ones; the local file may add its own.
+    from the main tree on every use, so a pull brings the new ones; the local file may add its own
+    under LocalProfiles.
 
     Actions:
       menu       (default) an interactive menu
@@ -21,7 +22,8 @@
       all        update, build and deploy
       pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
       run        start the deployed executable with a profile; save the log of the run when it closes. -Profile
-                 takes a name, several composed ('base keep'), NAME=value pairs, or a mix (README, "Profiles")
+                 takes a name, several composed ('medio combo-sl'), NAME=value pairs, or a mix (README, "Profiles");
+                 without it, the profile 'play' (no variables)
       logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
                  origin for the planner to fetch (-Push)
       tests      configure and build the Catch2 'tests' target in its own build folder (TestBuildDir), run it
@@ -35,9 +37,10 @@
     .\vibeden.ps1 all
     .\vibeden.ps1 build -Tree Pai
     .\vibeden.ps1 pai -Commit 9657d6d
-    .\vibeden.ps1 run -Profile legacy64
+    .\vibeden.ps1 run
+    .\vibeden.ps1 run -Profile combo-bal
     .\vibeden.ps1 run -Profile base -Tree Pai
-    .\vibeden.ps1 run -Profile 'base keep'
+    .\vibeden.ps1 run -Profile 'medio combo-sl'
     .\vibeden.ps1 run -Profile 'base EDEN_POLICY=contained_images=keep,native_table_pointers=off'
     .\vibeden.ps1 logs -Pack
     .\vibeden.ps1 logs -Push
@@ -88,9 +91,16 @@ function Get-Config {
     foreach ($key in 'Source', 'Install', 'BuildDir', 'BuildType', 'Generator', 'ExeBase', 'Branch') {
         if (-not $cfg.ContainsKey($key)) { throw "Config $path has no '$key'." }
     }
-    if (-not $cfg.ContainsKey('Profiles') -or $null -eq $cfg['Profiles']) { $cfg['Profiles'] = @{ } }
-    # The profiles the repository tracks: read from the main tree (so a pull brings them), else from next to this
-    # script. Nothing to register in the local config; a local profile with a tracked name is replaced.
+    # The profiles: the local ones (LocalProfiles; optional), then the ones the repository tracks, read from the main
+    # tree (so a pull brings them), else from next to this script. A local profile with a tracked name is replaced. A
+    # "Profiles" block left in the local config by an older version of this script is not read (it held a copy of the
+    # example's profiles, removed ones included); a name that is not found says so (Get-UnknownProfileHint).
+    $cfg['IgnoredLocalProfiles'] = 0
+    if ($cfg.ContainsKey('Profiles') -and $null -ne $cfg['Profiles']) { $cfg['IgnoredLocalProfiles'] = @($cfg['Profiles'].Keys).Count }
+    $cfg['Profiles'] = @{ }
+    if ($cfg.ContainsKey('LocalProfiles') -and $null -ne $cfg['LocalProfiles']) {
+        foreach ($name in @($cfg['LocalProfiles'].Keys)) { $cfg['Profiles'][$name] = $cfg['LocalProfiles'][$name] }
+    }
     $tracked = Join-Path $cfg['Source'] 'tools\windows\vibeden.profiles.psd1'
     if (-not (Test-Path $tracked)) { $tracked = Join-Path $PSScriptRoot 'vibeden.profiles.psd1' }
     $cfg['TrackedProfilesPath'] = '(none)'
@@ -161,8 +171,22 @@ function Get-GitInfo($dir) {
     return $info
 }
 
+# What to add to "not a profile" when the local config still has the block this script no longer reads.
+function Get-UnknownProfileHint($cfg) {
+    if ($cfg['IgnoredLocalProfiles'] -gt 0) {
+        return " (The Profiles block of $($cfg.Path) is no longer read: rename it to LocalProfiles to keep its profiles.)"
+    }
+    return ''
+}
+
+# The profile a run gets when nothing is typed: no variables at all.
+$DefaultProfile = 'play'
+
+# The list order (and the numbers of the list): the default profile first, then by name.
 function Get-ProfileNames($cfg) {
-    return @($cfg.Profiles.Keys | Sort-Object)
+    $names = @($cfg.Profiles.Keys | Where-Object { $_ -ne $DefaultProfile } | Sort-Object)
+    if ($cfg.Profiles.ContainsKey($DefaultProfile)) { $names = @($DefaultProfile) + $names }
+    return $names
 }
 
 # Variables whose value is a comma list: composing two profiles joins their items instead of conflicting. The parts of
@@ -286,7 +310,7 @@ function Resolve-ProfileSpec($cfg, $spec) {
             $profileName = $names[$n - 1]
         }
         if (-not $profileName) {
-            throw "'$token' is neither a profile nor NAME=value. Profiles: $($names -join ', ')"
+            throw "'$token' is neither a profile nor NAME=value. Profiles: $($names -join ', ')$(Get-UnknownProfileHint $cfg)"
         }
         Merge-ProfileVars $vars $cfg.Profiles[$profileName] "profile '$profileName'"
         $labels += $profileName
@@ -621,7 +645,13 @@ function Invoke-Deploy($cfg, $tree) {
 # ---------------------------------------------------------------------------------------------- run
 
 function Invoke-Run($cfg, $tree, $spec) {
-    if (-not "$spec".Trim()) { throw "run needs -Profile <name, composition or NAME=value list>. Profiles: $((Get-ProfileNames $cfg) -join ', ')" }
+    if (-not "$spec".Trim()) {
+        if (-not $cfg.Profiles.ContainsKey($DefaultProfile)) {
+            throw "run needs -Profile <name, composition or NAME=value list>. Profiles: $((Get-ProfileNames $cfg) -join ', ')"
+        }
+        Write-Host "No profile given: running '$DefaultProfile'." -ForegroundColor Yellow
+        $spec = $DefaultProfile
+    }
     $resolved = Resolve-ProfileSpec $cfg $spec
     $profileName = $resolved.Label
     $vars = $resolved.Vars
@@ -945,7 +975,7 @@ function Read-ProfileChoice($cfg) {
         Write-Host 'Recent custom runs:'
         for ($i = 0; $i -lt $recent.Count; $i++) { Write-Host ("  r{0}) {1}" -f ($i + 1), $recent[$i]) }
     }
-    Write-Host 'Profile: a number or name; several to compose (base keep); NAME=value pairs (base EDEN_POLICY=x=y); r<n>.'
+    Write-Host "Profile: a number or name; several to compose (medio combo-sl); NAME=value pairs (base EDEN_POLICY=x=y); r<n>. Enter = $DefaultProfile."
     $answer = "$(Read-Host 'Profile')".Trim()
     if ($answer -match '^r(\d{1,2})$') {
         $n = [int]$Matches[1]
