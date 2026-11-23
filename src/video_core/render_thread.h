@@ -330,9 +330,13 @@ public:
         if (!Running() || OnRender() || played.load(std::memory_order_acquire) >= target) {
             return false;
         }
+        // Counted only on the path that really waits (the early return above is the common "already played" one), so a
+        // test can tell the call is past its check before it lets R retire the packet.
+        front_waiters.fetch_add(1, std::memory_order_seq_cst);
         for (std::uint32_t round = 0;; ++round) {
             const std::uint64_t now = played.load(std::memory_order_acquire);
             if (now >= target) {
+                front_waiters.fetch_sub(1, std::memory_order_seq_cst);
                 return true;
             }
             if (round < spins) {
@@ -341,6 +345,10 @@ public:
             }
             played.wait(now, std::memory_order_acquire);
         }
+    }
+    /// Threads inside WaitForAllPosted's wait right now (diagnostic; the tests).
+    [[nodiscard]] std::uint32_t FrontWaiters() const {
+        return front_waiters.load(std::memory_order_acquire);
     }
 
     /// E: runs `function(argument)` on R and returns when it ran; rethrows what it threw. In place (counted) when R does not
@@ -614,6 +622,7 @@ private:
     std::uint64_t next_number{0}; ///< E's
     alignas(64) std::atomic<std::uint64_t> played{0};
     std::atomic<std::uint64_t> posted_published{0}; ///< E's next_number, published for other threads
+    std::atomic<std::uint32_t> front_waiters{0}; ///< threads past the early return of WaitForAllPosted
     std::atomic<std::uint64_t> playing{0};  ///< the packet R plays, 0 between packets (owner checks)
     std::atomic<std::uint64_t> last_end{0}; ///< clock when R ended the last packet (published by `played`)
     std::exception_ptr kept_error;          ///< R writes before `played`, E reads after it

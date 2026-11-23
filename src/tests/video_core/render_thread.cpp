@@ -1043,6 +1043,11 @@ TEST_CASE("render thread: the split's front is marked per thread; its catch-up w
         CHECK(channel.Played() == 1);
         front_done.store(true);
     }};
+    // Release R only once the front is inside the wait: a call that starts after R retired the packet returns false
+    // ("did not wait"), which is correct and is not what this case checks.
+    while (channel.FrontWaiters() == 0) {
+        std::this_thread::yield();
+    }
     for (int i = 0; i < 1000; ++i) {
         std::this_thread::yield();
     }
