@@ -14,7 +14,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
 - **O usuário não quer mais rodadas de medida avulsas.** Não pedir partida sem um motivo forte e sem juntar tudo numa.
 - **Caíram (32.145 a 32.148):** `posted`, `direct`, reaproveitar draw, cache de listas; `keep` sem ganho.
 - **Por que não rendeu (32.157):** a espera mudou de lugar e a Base é limitada pelo E. SL-5 com draw no `dev` (32.158).
-- Próxima ação: se o usuário concordar, desenhar o C2-5 para equilibrar o Combo, E ~17 e R ~16 ms (32.159).
+- **Desenho BAL (32.160), rascunho:** o Combo perde por espera, não por divisão; C2-5 não entra. Próxima ação: com o
+  aval do usuário, pedir BAL-1 e BAL-2 como experimentos; a BAL-M (uma partida do Combo com stats e perfil) ordena o resto.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir

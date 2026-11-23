@@ -596,27 +596,6 @@ Os quatro procedem; não há contra-evidência.
 3. **1A e 1B** `parado`; **1C** atrás (teto de ~2 ms).
 4. **Piso da Frente** (18,6 ms): vira item quando o quadro chegar perto de 22 ms.
 
-### 32.131 SP-T retirado: leitura da partida `181128` e do parecer 32.130 (planejador, 2026-11-22; sobre `558694d8`)
-
-- **Medido (`181128`, `2a7dfb7b`, Base parada, janela 55 a 75 s, 27,1 FPS; `logs/2026-11-22-fatia-censo-2a7dfb7/`).**
-  130 esperas forçadas por segundo, 1,08 ms cada: **139 ms/s, 5,1 ms por quadro**. A próxima leitura de palavra vem
-  10 µs depois (p95 16 µs) e o E consome 0,15 ms/s nesse intervalo: fatia de 1,3 ms/s, 0,05 ms por quadro.
-- **O que a medida vale.** Esses 10 µs são o poll da mesma submissão, que o desenho pularia (32.130 SP-T-D3): o número
-  sozinho não é teto do desenho. Quem fecha a questão é o próprio 32.130: a chamada adiada de fim de lista, enviada
-  quando o `Step` para no acquire, já é portão, e só a escrita escalar que entra no `method_sink` passa antes da
-  entrega. O E não recebe draw, dispatch nem consumo do sink com o marcador aberto.
-- **Decisão: SP-T `retirado`.** SP-T-B1 de 32.130 procede e não ganha delta: com as guardas que a segurança exige, o
-  passo não alimenta o E, e é o E com fome o que ele atacava. O que o retomaria: uma prova por efeito que libere draw
-  ou dispatch antes da entrega, que é o desenho parado de 1A (32.117).
-- **O que fica de útil.** A espera forçada custa 5,1 ms por quadro, mais do que os 3,5 ms do teste com `idle`. A linha
-  `Forced fence wait slice` fica como contador dessa espera.
-- **Próxima medida, NAF-M (sem mudar comportamento; classe localizada).** Em cada espera forçada, na thread de fences:
-  quanto tempo passa entre a conclusão do último fence que já estava na fila antes do marcador e a conclusão do
-  marcador, e se o fence do marcador era real ou stub. É a parte da espera que existe só porque o marcador fecha um
-  lote novo no fim da fila. Se ela for 1,5 ms por quadro ou mais, cabe um desenho pequeno: esperar só o que já estava
-  comitado, com a Frente bloqueada como hoje (sem concorrência nova), e conferir a imagem. Abaixo disso, a espera
-  forçada só cai com 1A.
-
 ### 32.136 SP camada 2: a Trás mais leve com a Render ligada — rascunho de desenho (planejador, 2026-11-22; sobre `604db688`)
 
 Rascunho para a rodada única de revisão. Tudo aqui age só com `render_thread=on`, que segue opt-in: o padrão não muda.
@@ -689,164 +668,6 @@ parte: `E park sleep by site`; falta o giro). É o que diz se, depois dos itens,
 - **A espera forçada (5,1 ms por quadro):** depende da NAF-M (32.133). A referência não espera o host quando não há
   download pendente (`OneFollowerFenceClean`); o nosso `quiet` nunca pula porque conta fences em voo e queries.
 - **O piso da Frente (18,6 ms):** camada 3.
-
-### 32.139 Leitura da NAF-M em `185338`: a espera forçada é toda de fences já na fila (planejador, 2026-11-22; `4abf9cdd`)
-
-- **Medido (Base parada, 48 a 68 s, 26,7 FPS; linha de antes do delta NAF-M-D1).** 123 a 128 esperas/s de 0,99 ms:
-  **fences à frente 0,97 ms; cauda depois deles 1 µs (p95 4 µs)**; emissão 8 µs; despertar 9 µs. O marcador é stub em
-  100% das esperas: no acquire não atendido não há nada por comitar.
-- **Leitura.** A hipótese de 32.131 cai: a espera não existe por causa de um lote novo no fim da fila. Ela é a GPU
-  terminando fences reais que já estavam enfileirados. "Esperar só o que já estava comitado" é o que já acontece; o
-  desenho pequeno não abre. Os defeitos do diff (32.135) não mudam essa leitura: a cauda é mil vezes menor que a espera.
-- **O que sobra para os 5 ms por quadro.** Saber o que esses fences à frente entregam em cada espera. Se uma parte
-  das esperas não entrega buffer nem textura (só queries), cabe a regra da referência: não esperar o host quando não
-  há download pendente (`OneFollowerFenceClean`). A linha `Acquire fence waits (D5)` já conta isso no nível `full` do
-  grupo `split`: **uma partida parada, sem código**, com `EDEN_BACK_THREAD_STATS=2,split`.
-- **NAF-M-D1** continua no lote do codador só para a linha ficar correta; não decide mais nada.
-
-### 32.142 Relato: XP-3 C2-1 a C2-4 entregues, C2-5 não (codador, 2026-11-22; verificado no código e nos harnesses, não medido em jogo)
-
-Tudo age só com `render_thread=on` (opt-in); com a política no padrão o caminho é o de antes. Contadores: linha
-`Render thread packets (XP-3)` (split, `medium`). Um commit por item.
-
-- **C2-1.** A metade do E de um draw postado entra direto em `ConfigureSplitImpl` sem a checagem de VPRS (que a metade
-  do R do mesmo draw faz) e sem preparar o que só o lado de textura lê (`views`, `samplers`, memo de samplers).
-- **C2-2.** O pacote leva `shader_stages` inteiro só num seed (primeiro pacote a uma visão, `delta.seed`); nos outros,
-  só as ligações de cbuf que mudaram desde o último pacote à mesma visão, comparando com uma sombra no E
-  (`RenderViewState::FillStages`), seja quem for que escreveu (funil de bind, troca de canal, macro HLE). O `raised`
-  continua (não tirei).
-- **C2-3.** As palavras de handle capturadas ficam na ordem em que o E leu (ordem dos descritores): o E não ordena mais; o
-  R lê a próxima palavra do fluxo e só ordena uma cópia, uma vez por draw, quando uma leitura sai da ordem (contado).
-  Os blocos e registros continuam por chave.
-- **C2-4.** Upload inline sobre páginas todas quietas (nenhum cache tem nada nelas, sem remoção de shader pendente, sem a
-  comparação das estatísticas) é escrito pelo E sem alcançar o R; o resto alcança como antes.
-- **C2-5, não feito.** Postar o dispatch pede um retrato do estado do compute (QMD, registradores, cbufs) e a ordem do
-  cache de buffers entre E e R (o E segue gravando uploads de draws depois do dispatch, que o R rodaria depois). Não é
-  um mecanismo que dê para portar sem desenho: improvisado, a imagem errada viria do experimento, não da ideia.
-  Emprestar (o E parado enquanto o R roda o dispatch) não ganha nada sobre o alcance de hoje. Fica para decisão.
-- **Lacunas decididas.**
-  1. C2-2: a sombra supõe que cada atualização preenchida é aplicada uma vez e em ordem (verificado nos quatro pares
-     `Fill`/`ApplyViewUpdate` de hoje; `WaitForIdle` e `CarriedOnly` não preenchem). Um `Fill` sem aplicação deixaria o R
-     com uma ligação velha.
-  2. C2-3: a leitura pelo cursor devolve a entrada da posição; uma palavra lida duas vezes pelo E com valores diferentes
-     dentro do mesmo draw dá a segunda (antes, a primeira).
-  3. C2-4: os bits quietos são lidos antes da escrita; um cache que se arme na mesma página pelo R entre a leitura e a
-     escrita veria as palavras novas. `EDEN_INLINE_DEFER` ligado mantém o caminho de antes.
-  4. Os contadores do C2-5 (dispatches postados e no E) estão na linha e ficam em zero.
-
-### 32.145 Leitura da rodada do lote XP: `direct` retirado, camada 2 fica, `posted` sem medida própria (planejador, 2026-11-23; `fa696baa`)
-
-Ocarina, sacada, parado, sem stats, uma partida por braço; números lidos do overlay nas capturas do usuário (média do
-frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 40,7 ms).
-
-| Perfil | Build | Quadro | Imagem |
-| --- | --- | ---: | --- |
-| Base (`pin`, `keep`) | `3dd39272` | 35,3 ms | certa |
-| Combo | `3dd39272` | 40,7 ms | certa |
-| Combo, com XP-3 (C2-1 a C2-4) | `fa696baa` | 38,2 ms | certa |
-| Base + `acquire_answer=direct` | `fa696baa` | 50,2 ms | folhas, galhos e sombras somem ao girar a câmera |
-| Combo + `direct` | `fa696baa` | 51,6 ms | idem |
-| Combo + `direct` + `native_acquire_fences=posted` | `fa696baa` | 65,8 ms | idem |
-
-- **XP-2 `acquire_answer=direct`: `retirado`.** Sozinho custa ~15 ms na Base e quebra a imagem. O código sai; o alarme
-  de 2 s (32.144) fica. Previsto −1 a −2 ms; medido +15 ms.
-- **XP-3 (C2-1 a C2-4): fica, com ganho de 1,3 a 2,5 ms** (previsto ~5 ms no E; o quadro do Combo segue acima da Base).
-  Imagem certa. Promoção só se o Combo virar o caminho mais rápido; até lá segue atrás de `render_thread=on`.
-- **XP-1 `native_acquire_fences=posted`: sem medida própria.** Só rodou junto com `direct`, onde soma 14 ms. Uma
-  partida da Base só com `posted` decide; sem ganho, sai.
-- **Retirado:** a previsão do conjunto (Combo em 27 a 31 ms) e a premissa de 32.140 de que a forma da referência cabia
-  numa política: no `xFritchx` o pouso dos reports vai à thread de render como operação própria, com as contagens de
-  oclusão sincronizadas em buffers (`vk_rasterizer.cpp`, ramo `OneF::PostFenceOn`), não é só deixar de esperar.
-  Retirada também a hipótese, dita ao usuário, de que a camada 2 quebrava a imagem.
-- **Próximo:** parar de mexer na sincronização e medir o teto de duas ideias que tiram trabalho (32.145 XP-4, no
-  pedido do codador): draws cujo estado resolvido repete o do quadro anterior, e palavras de command list repetidas.
-
-### 32.146 Leitura: `posted` sozinho trava; XP-1 retirado (planejador, 2026-11-23; `fa696baa`, `docs/logs/2026-11-22-xp-3dd3927/`)
-
-- **Verificado em dois logs (Base, `posted`, `acquire_answer=noted`, sem stats; o usuário relata três travamentos).** O
-  jogo para antes de chegar à cena: 130 e 354 imagens na sessão, silêncio de 18,5 e 22,6 s até o `ForceStop`. O alarme
-  de 32.144 disparou 4 e 5 vezes: canais 2, 3 e 5 esperam `== 0x81` (e `== 0x161`) com a palavra uma unidade abaixo;
-  o gerente de fences está vazio em tudo (nada em voo, nada por comitar, nenhum release adiado), latch `none`.
-- **Leitura.** O release que esses canais esperam não está em fila nenhuma: ou se perdeu no caminho adiado, ou quem
-  o emite é o jogo, parado à espera de outra coisa. Não é a causa de 32.144 (slot liberado), que foi corrigida.
-- **Decisão: XP-1 `native_acquire_fences=posted` `retirado`; o código sai.** Não chegou a ter medida de quadro; o teto
-  conhecido é o de `idle` (3,5 ms na Base, 32.116); duas correções seguidas não o fizeram chegar ao jogo; e a premissa
-  caiu em 32.145. O que derrubaria a retirada: o mecanismo inteiro da referência (pouso dos reports na thread de
-  render), que é item de desenho próprio, não uma política.
-- **Fica:** o alarme `[AcquireAlarm]`, que deu a causa em uma partida.
-
-### 32.148 Leitura do XP-4 e do par do `keep`: os dois tetos caem (planejador, 2026-11-23; `20167ffd`, `docs/logs/2026-11-22-xp-3dd3927/`)
-
-- **Medido (`220805`, Base `pin` e `keep`, stats `medium`, parado, 19 janelas; a linha é estável em todas).** Draws:
-  2.690 por quadro, **0,0%** com a assinatura inteira no quadro anterior; por parte: pipeline 98,0%, texturas 53,7%,
-  **buffers 0,0%**. Command lists: 8.700 listas e 270 mil palavras por quadro; **33,7%** das palavras em listas
-  repetidas; 48,2% das palavras são chamadas de macro. A partida não mede quadro: com os contadores ligados deu 52,6 ms.
-- **Decisão: as duas ideias de reaproveitamento caem** (o critério de 32.145 era 70%). O draw nunca se repete porque
-  as ligações de buffer mudam todo quadro (endereços); o pipeline repete, mas já vem do cache. A lista repetida cobre
-  um terço das palavras. Retirado do `backlog.md`; fica a gravação Vulkan em paralelo.
-- **Os contadores saem do código** (`AGENTS.md` 5.7): estão no nível `medium` do grupo `work` e custam ~12 ms por
-  quadro com stats, o que estraga qualquer partida com stats daqui em diante. Pedido ao codador.
-- **Par do `keep`, sem stats, overlay, uma partida cada:** Base `pin` com `keep` 37,2 ms; sem `keep` 36,9 ms. **Sem
-  ganho demonstrado** (a diferença é menor que o ruído de ~1 ms). O +2,5 ms de `220158` era custo da estatística com
-  `keep` ligado. `keep` sai dos perfis de medida; a retirada do código vai ao `backlog.md`, e o que a derrubaria é um
-  par no Combo.
-- **Observação aberta:** a Base sem stats deu 36,9 a 37,2 ms em `20167ffd` contra 35,3 ms em `3dd39272` (mesma noite,
-  uma partida cada, overlay ainda assentando). Pode ser ruído ou custo no caminho comum das entregas do XP-3; confere-se
-  na próxima rodada, que já mede a Base de controle.
-
-### 32.149 Relato: SL-1 e SL-2 entregues, experimentos desligados (codador, 2026-11-23; verificado no código e nos harnesses, não medido em jogo)
-
-- **SL-1, `front_wake=event`** (`video_core/front_wake.h`; laço da Frente em `gpu_thread.cpp`). Com canal suspenso e fila
-  vazia a Frente espera um evento. Acordam-na `ThreadManager::PushCommand` e a escrita que pousa numa palavra esperada com
-  valor que atende (`FrontWake::OnLanded`, chamado em `PublishLanded` e `PublishLandedReport`, na trás ou na thread de
-  fences). A palavra esperada é registrada na suspensão (`Puller::BeginSuspension`) e sai na retomada. Por 500 us depois do
-  último progresso (canal retomado ou comando tirado da fila) a Frente olha de novo a cada 20 us (a escrita da CPU do jogo
-  não avisa); depois dorme 500 us de cada vez. Linha `Front wake (SL-1)`.
-- **SL-2, `release_landing=fenced`.** (a) Report marcado como fence (`QueryCacheBase::CounterReportAt`) e release de QMD
-  com soma (`kepler_compute.cpp`) vão atrás de um fence próprio (`RasterizerInterface::SignalFenceBehind`, que é
-  `SignalFence(func, true)`), registrados até pousar; pousam na thread de fences depois do `PopAsyncFlushes` desse fence.
-  (b) O acquire não atendido, no acquire e no turno ocioso, troca a espera forçada por `ReleaseFences(false)` e suspende.
-  (c) O pouso publica a palavra com o produtor e a posição que a trás teria usado (o `PublishScope` da entrada, levado na
-  operação) e acende o latch do SL-1. (d) Com isso o publicado só vale depois do pouso; a nota na fila segue respondendo
-  (`MetByQueued`) como já fazia. Linha `Release landing (SL-2)`.
-- **Item 3.** Report adiado descartado por `QueryPublication::FinishReport` (`Invalidated`, `Suppressed`) conta em qualquer
-  modo e loga `[ReleaseLanding]` quando um canal suspenso espera aquela palavra (precisa do registro do SL-1).
-- **Lacunas decididas.**
-  1. Thread: a tabela `PublishedWords` passa a ter dois escritores (a trás e, com `fenced`, a thread de fences). Cada valor é
-     atômico, mas o par valor e meta (posição, produtor) pode misturar duas escritas; e um pouso atrasado pode sobrescrever
-     um valor mais novo que a trás publicou na mesma palavra.
-  2. Thread: o escopo de publicação (`AcquireAnswer::publishing`, `thread_local`) é posto e restaurado na thread de fences em
-     volta da operação.
-  3. Custo: um fence (e o submit que ele pede) por release marcado; o pedido é o mecanismo da referência.
-  4. A sondagem de 20 us gira com `yield`, não com espera de hardware nem leitura das palavras: cada volta chama o
-     `ResumePending` inteiro (que drena conforme o `acquire_answer`).
-  5. `SuspendedWords` guarda até 64 canais; cheia, o canal não acorda a Frente pelo latch (a sondagem ainda o acha). A
-     operação de máscara nunca acende o latch.
-  6. As duas políticas são independentes no código; o SL-2 sem o SL-1 deixa a Frente no sono de 1 ms (8.5 diz por que só
-     valem juntas).
-- **Medida:** Base e Combo, com `front_wake=event,release_landing=fenced` e sem. Derruba (8.6): brilho ou vegetação
-  diferentes, ganho abaixo de 2,5 ms na Base, canal preso (o `[AcquireAlarm]` diz).
-
-### 32.152 SL-4 e a tabela de palavras publicadas, entregues por subagentes e juntos no `dev` (planejador, 2026-11-23; `e4df0841`, `04182582`, `77f6a649`; relato, não medido em jogo)
-
-- **SL-4, `front_release_notes=all`** (padrão `inline`; `critical-path-study.md` 8.6). Parte A: a Frente anota ao enviar o
-  report 3D (`Maxwell3D::FrontNoteReport`) e o semáforo da cópia (`DmaPusher::NoteCopyWrites`). Parte B: a Frente roda o
-  escalonador de QMD numa tabela própria (`video_core/front_qmd.h`, `FrontQmdView`; `NativeQmdScheduler` ganhou
-  `BeginAttempt`, `Commit`, `Rollback`) e anota o release dos QMDs por sinal; a trás confere cada previsão e conta
-  `mispredicted`. Linha `Front release notes (SL-4)`.
-- **Difere da referência (decisão do codador):** sinal em espera não é valorado depois (perde a tabela até a retomada);
-  QMD remendado por upload na fila não é lido; uma tabela por engine de compute; a soma segue a nossa regra de base, sem
-  ler a palavra na memória.
-- **Tabela `PublishedWords` com dois escritores** (`77f6a649`; lacuna 1 de 32.149): cada slot virou um seqlock; se a outra
-  thread publica um valor diferente na mesma palavra, o slot fica inválido e a Frente drena, até quem escreveu por
-  último publicar de novo. Custo no caminho padrão: uma troca atômica a mais por publicação, não medido.
-- **Junção (planejador):** `acquire_equal` ficou no índice 40 e `front_release_notes` no 41 do registro; a tabela do
-  `back-stats-harness` ganhou a linha nova. Na árvore junta: `policy-harness` e `back-stats-harness` (38 casos) passam;
-  `frame-stats-harness` 506 casos em `o2` e `tsan`; `msvc-check` contra `dae6b1af`, ver `validation-log.md`.
-- **Achado, preexistente:** `render_thread.cpp:1042` (`WaitForAllPosted`) falha 2 em 7 no build ASan, em código que a
-  noite não tocou. **Resolvido em `ff388cae`:** era o teste (a Frente chegava à espera depois de o R já ter retirado o
-  pacote); o canal não tem defeito. 0 falhas em 250 no ASan e no TSan (relato).
-- **Na partida:** `acquire_answer=verify` com as políticas novas tem de dar zero erros, e `mispredicted` zero.
 
 ### 32.153 SL-5 (parte de compute) entregue por subagente e junto no `dev`; quadro da rodada (planejador, 2026-11-23; `2b068cec` a `f0417f70`; relato, não medido em jogo)
 
@@ -994,4 +815,50 @@ Base `pin`, stats `medium`, parado, uma partida por coluna; por quadro (mediana 
   esperar (`Park`, `CatchUpRender` em upload, compute e leitura de lista).
 - **Antes de desenhar:** um perfil de CPU do Combo no build atual diria quanto a camada 2 já tirou; sem ele os números
   acima são de antes dela. Não pedido ao usuário agora.
+
+### 32.160 Desenho BAL: o que falta para o Combo render (planejador, 2026-11-23; rascunho; sobre `275aac08`)
+
+Pedido do usuário: desenhar o equilíbrio E ~17 ms e R ~16 ms. Dois mapas de código por subagentes (o nosso e o do
+`xFritchx` `c36d853`), com as linhas-chave conferidas pelo planejador. **O alvo de 32.159 muda com o que os mapas mostram.**
+
+#### 1. O que os mapas mostram (verificado)
+
+- **A divisão do draw já é a mesma da referência.** Lá o E faz `FlushCaching`, a busca do pipeline (padrão
+  `FRITCHII_ONEF_E_PIPELINE=1`), os valores de handle e a metade de buffers; o R faz texturas, descritores, estado
+  dinâmico e gravação (`one_follower.h:8-14`; `vk_one_follower_draw.cpp`, `FillAndPush`). Aqui é igual (`TryPostDraw`,
+  `PlayDraw`).
+- **Parte do "16,7 e 16,6" é contabilidade.** Lá o que não se posta é **emprestado**: o E dorme e o R executa a
+  chamada. No modo rápido deles (`FRITCHII_ONEF_LEAN`) o dispatch de compute e o upload inline seguem emprestados
+  (`OP_DISPATCH` e `COPY_E` são padrão 0). Aqui a mesma operação espera o R e roda no E (`CatchUpRender`). O tempo de
+  parede é o mesmo; só muda em qual thread a CPU aparece. **Postar o compute (C2-5) não é o que a referência usa para
+  chegar a 55 FPS.** Retirado de 32.159: "mudar de lado ~5 ms".
+- **O E quase não espera o R:** 44 ms/s no total, 1,85 ms por quadro (`095246`, `E waited for R by site`: query 0,8;
+  leitura de memória 0,55; corpo emprestado 0,25; o resto 0,25). Não é aí que o Combo perde.
+- **A Frente espera o R em todo dreno, sem condição:** `GpuSplit::Drain`, `WaitUntil` e `WaitListCutSlow` chamam
+  `RenderThread::WaitForRenderAtDrain` (`gpu_split.cpp:358`, `:385`, `:441`). Na referência, com `WAITS_E=1` (do modo
+  rápido), os drenos que leem coisa do E (palavra de semáforo, listas, QMD, DMA de macro) esperam só a posição do E,
+  mais o R até o último report que escreve na memória do jogo (`gpu_split.cpp:696-742`, `GuestWriteOpMark`).
+- **Onde o Combo perdia antes das políticas SL (kernel, 8.1 do estudo):** o E dormia 11,55 ms por quadro esperando a
+  Frente, presa em fence (5,6) e no driver (3,9; a cópia de lista, que no Combo passa por E, R e worker).
+
+#### 2. Itens, cada um atrás de política desligada
+
+| Item | O quê | Base | Teto |
+| --- | --- | --- | --- |
+| BAL-M | Uma partida do Combo com as cinco políticas e stats, e um perfil de CPU. Mais um contador: tempo da Frente esperando o R depois de o E já ter drenado, por sítio | não existe medida do Combo com as políticas SL | decide a ordem do resto |
+| BAL-1 | Dreno da Frente sem esperar o R: `Drain`, `WaitUntil` e `WaitListCutSlow` esperam só o E; a entrada do rasterizador que precisar do R o alcança na hora (`CatchUpRender` na Frente já faz isso), e a marca do último report postado cobre a leitura de palavra. Política `front_drain_render=wait\|lazy` | referência, `WAITS_E=1`; a espera incondicional daqui | não medido; 32.136 estimava 2,8 a 3,3 ms |
+| BAL-2 | Draw levado pelo slot (`DrawCarried`, SL-5) postado ao R em vez de emprestado | hoje todo draw levado estaciona o E com `render_thread=on` (32.158) | não medido |
+| BAL-3 | As listas no Combo: conferir no log da BAL-M se `indirect` zerou a espera da cópia | 3,9 ms por quadro no kernel antes do SL-5 | até 3,9 ms |
+
+- **Não entram:** postar o dispatch (C2-5) e o upload inline, pelo que está em 1; mover a metade de buffers para o R.
+- **Risco do BAL-1:** depois de um dreno a Frente usa o rasterizador supondo o R em dia (`EnterFrontDrain`,
+  `CheckThirdThread`). Em `lazy` esse estado só vale depois de a Frente alcançar o R de fato; cada entrada que hoje
+  confia no dreno precisa do alcance explícito. Contador de dono (`owner_third`) tem de ficar em zero.
+- **Derruba:** imagem diferente de `render_thread=off`; `owner checks` diferente de zero; Combo com tudo ligado acima da
+  Base com tudo ligado depois de BAL-1 e BAL-2.
+
+#### 3. O que não sei
+
+Sem a BAL-M não sei onde estão hoje os ~37 ms do Combo com as políticas ligadas. A leitura de que são as listas e a
+espera da Frente pelo R é hipótese, apoiada no kernel de antes das políticas e no que aconteceu na Base (32.157).
 
