@@ -110,8 +110,9 @@ void DmaPusher::DispatchCalls() {
     }
     if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
         split.Defer([gpu = &system.GPU()] {
+            // docs/back-thread-split-plan.md 3.38: read by the full ring line only.
             const VideoCommon::BackStats::ScopedSharedTime list_end{
-                VideoCommon::BackStats::shared.list_end};
+                VideoCommon::BackStats::shared.list_end, VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine, VideoCommon::BackStatsSelection::Level::Full)};
             gpu->FlushCommandsBatched();
             gpu->OnCommandListEnd();
         });
@@ -529,7 +530,7 @@ VideoCommon::ListIndirect::FallBack DmaPusher::CarryComputeEntry(const CommandLi
     for (u32 k = 0; k < count; ++k) {
         command_headers[k].argument = LI::Placeholder(*slot, k);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         auto& indirect = BackStats::shared.list_indirect;
         BackStats::Add(indirect.carried[static_cast<size_t>(LI::Kind::ComputeCall)], 1);
         BackStats::Add(indirect.words_placed, count);
@@ -584,7 +585,7 @@ VideoCommon::ListIndirect::FallBack DmaPusher::CarryDrawEntry(const CommandList&
     for (u32 k = 0; k < count; ++k) {
         command_headers[k].argument = LI::Placeholder(*slot, k);
     }
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         auto& indirect = BackStats::shared.list_indirect;
         BackStats::Add(indirect.carried[static_cast<size_t>(LI::Kind::DrawCall)], 1);
         BackStats::Add(indirect.words_placed, count);
@@ -622,7 +623,7 @@ void DmaPusher::VerifyCarriedEntry(const CommandList& command_list, const Comman
         return; // Not composed: the renderer's error, counted by the cut path when it reads
     }
     const bool different = !std::equal(cut_words.begin(), cut_words.begin() + count, slot_words.begin());
-    if (BackStats::Enabled()) {
+    if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         BackStats::Add(BackStats::shared.list_indirect.verify_compared, 1);
         BackStats::Add(BackStats::shared.list_indirect.verify_different, different ? 1 : 0);
     }
@@ -641,14 +642,14 @@ void DmaPusher::VerifyCarriedEntry(const CommandList& command_list, const Comman
 }
 
 void DmaPusher::NoteIndirectCandidate(VideoCommon::ListIndirect::Kind kind) {
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.list_indirect.candidates[static_cast<size_t>(kind)],
                                     1);
     }
 }
 
 void DmaPusher::NoteIndirectFallBack(VideoCommon::ListIndirect::FallBack reason) {
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
         VideoCommon::BackStats::Add(
             VideoCommon::BackStats::shared.list_indirect.fell_back[static_cast<size_t>(reason)], 1);
     }
@@ -1155,7 +1156,8 @@ void DmaPusher::NoteCopyWrites(const Engines::EngineInterface* engine, u32 metho
     namespace FRN = Engines::FrontReleaseNotes;
     auto& split = VideoCommon::GpuSplit::Get();
     const u64 stamp = split.Starts();
-    const bool stats = VideoCommon::BackStats::Enabled();
+    // docs/back-thread-split-plan.md 3.38: the counters of the medium "Front release notes" line.
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium);
     for (u32 i = 0; i < count; ++i) {
         copy_semaphore.Write(engine, method, words[i], stamp);
         if (method != FRN::CopySemaphoreCopy::LaunchMethod) {

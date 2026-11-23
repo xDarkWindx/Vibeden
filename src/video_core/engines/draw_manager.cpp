@@ -99,7 +99,7 @@ void Maxwell3D::DrawManager::DrawDeferred(Maxwell3D& maxwell3d) {
     if (draw_state.draw_mode != DrawMode::Instance || draw_state.instance_count == 0) {
         return;
     }
-    if (VideoCommon::BackStats::Enabled()) {
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium D4 line (docs/back-thread-split-plan.md 3.38)
         VideoCommon::DrawEndOutcomes::NoteDeferred(VideoCommon::BackStats::draw_thread.draw_end,
                                                    draw_state.instance_count + 1);
     }
@@ -227,7 +227,7 @@ void Maxwell3D::DrawManager::DrawEnd(Maxwell3D& maxwell3d, u32 instance_count, b
     switch (draw_state.draw_mode) {
     case DrawMode::Instance:
         if (!force_draw) {
-            if (VideoCommon::BackStats::Enabled()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) {
                 Outcomes::NoteAccumulated(VideoCommon::BackStats::draw_thread.draw_end);
             }
             break;
