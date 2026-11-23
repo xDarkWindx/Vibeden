@@ -907,3 +907,18 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
 - **Medida:** Base e Combo, com `front_wake=event,release_landing=fenced` e sem. Derruba (8.6): brilho ou vegetação
   diferentes, ganho abaixo de 2,5 ms na Base, canal preso (o `[AcquireAlarm]` diz).
 
+### 32.150 SL-3 entregue por subagente e junto no `dev`: `acquire_equal=latched` (planejador, 2026-11-23; `6db94afb`; relato, não medido em jogo)
+
+- **O quê** (`critical-path-study.md` 8.6, SL-3; padrão `drain`, desligado). Rechecagem de canal suspenso em igualdade:
+  retoma pelo latch aceso pela escrita que pousa (`FrontWake::SuspendedWords`, `TakeLit`), espera sem dreno, e só drena
+  quando a válvula de 1 ms abre. Acquire novo de igualdade com o alvo já publicado: segue sem dreno se não há nota na
+  fila, a página não é escrita pela GPU e a palavra lida da memória do jogo (sem trava; valor velho só manda ao dreno)
+  também é o alvo. Linha `Acquire equal (SL-3)`.
+- **Conferido pelo planejador:** o commit, os arquivos tocados e a entrada da política com padrão `drain`. O resto é
+  relato do subagente: `msvc-check` 0 achados; `frame-stats-harness` 493 casos nos três builds; `policy-harness` e
+  `command-list-harness` passam; 7 casos novos, sem mutação.
+- **Lacunas decididas pelo codador:** `latched` liga sozinho as notas e a publicação mesmo com `acquire_answer=drain`;
+  escrita que pousa entre o dreno da suspensão e o registro não acende (a válvula acha); pouso sem escopo de publicação
+  faz a Frente esperar o anel inteiro; no turno ocioso a igualdade espera a válvula; `puller.cpp` e `gpu_thread.cpp` não
+  compilam na nuvem (o primeiro build no Windows é a primeira compilação real).
+
