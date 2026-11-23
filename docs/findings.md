@@ -116,7 +116,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Juntar as escritas de macro quietas numa entrada do anel rende? | Não: 338 mil blocos/s com 2,74 escritas cada, 0 recusadas, e o quadro foi de 42,2 a 43,9 ms (os dois no mesmo build, `RelWithDebInfo`). O código saiu. | medido, 1 partida por braço, overlay | `draw-path-plan.md` 32.164, 32.165 |
 | No Combo a thread de render tira trabalho da trás? | Não aparece: no `Release` a trás trabalha 24,3 ms por quadro no Combo contra 23,8 ms na Base (perfil). **Retirada** do "até 28 ms", que era de um build `RelWithDebInfo`. | medido, 1 captura do overlay e 1 perfil | `draw-path-plan.md` 32.162, 32.165 |
 | No Combo, a divisão do draw entre E e R é pior que a da referência? | Não: é a mesma; o E espera o R só 1,85 ms por quadro. O que difere é a Frente esperar o R em todo dreno, e o draw levado ser emprestado. | verificado no código dos dois; a espera, medida em 1 partida | `draw-path-plan.md` 32.160 |
-| Dá para a Frente drenar só o E, e postar o draw levado? | Não medido de forma válida. **Retirada** de "o quadro piorou de 38,9 para 42,2 ms": o controle era `Release` e o braço `RelWithDebInfo`. Fica: com a rota `e` a espera pelo R no dreno vai a 0,0 ms/s, e o draw levado não ocorre na sacada. | verificado nos `.info` | `draw-path-plan.md` 32.165 |
+| Dá para a Frente drenar só o E, e postar o draw levado? | Dá e não rende: no mesmo build o Combo faz 37,6 ms sem e 37,7 ms com; o draw levado não ocorre na sacada. O código saiu. (A primeira leitura, "piorou 3 ms", comparava tipos de build: **retirada**.) | medido, 1 partida por braço, overlay | `draw-path-plan.md` 32.165, 32.166 |
 
 ## Desempenho: o que os forks fazem
 

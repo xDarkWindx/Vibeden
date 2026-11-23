@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 26441 KiB em 29 pastas, 96 partidas.
+- Total guardado: 27357 KiB em 29 pastas, 96 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -133,8 +133,10 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-23-bal-95637be` | `anexo-overlay-combo-sl-eda2322-37ms.webp` | webp | `draw-path-plan.md` 32.164 | `47cbb67a` | 466 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-sl-64b0137-38ms.webp` | webp | `draw-path-plan.md` 32.164 | `7408aea2` | 408 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-bal-p4-95637be-44ms.webp` | webp | `draw-path-plan.md` 32.164 | `06a2f2c5` | 372 |
+| `2026-11-23-bal-95637be` | `anexo-overlay-combo-bal-eda2322-37ms.webp` | webp | `draw-path-plan.md` 32.164 | `6010c3b4` | 449 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-bal-95637be-42ms.webp` | webp | `draw-path-plan.md` 32.164 | `d47a3449` | 391 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `cf439973` | 662 |
 | `2026-11-22-blocos1-4-99a68c0` | `anexo-oot-pin-keep-inline-semstats-28fps.jpg` | jpg | `draw-path-plan.md` 32.115 | `37a701d9` | 266 |

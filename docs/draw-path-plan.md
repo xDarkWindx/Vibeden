@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). BAL-0 a BAL-2 `entregue`, **sem medida válida**: a rodada de 32.164 comparou tipos de build diferentes (32.165); falta o par no mesmo build `Release`. P-4 `retirado` (sem ganho no mesmo build; código fora). `posted`, `direct` e SP-T `retirado` | 32.156 a 32.165; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). BAL `retirado`: empate no mesmo build, 37,6 contra 37,7 ms (32.166); P-4 `retirado` (32.164). `posted`, `direct` e SP-T `retirado`. Código de BAL e P-4 fora do `dev` | 32.156 a 32.166; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -511,4 +511,16 @@ O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por n�
 - **Fica:** o P-4 sem ganho (42,2 contra 43,9 ms, os dois no mesmo build, uma partida cada) e fora do `dev`; a BAL-2
   sem ação na sacada (0 draws levados por segundo); a espera pelo R no dreno em 0,0 ms/s com a rota `e`.
 - **Falta, para decidir o BAL:** `combo-sl` e `combo-bal` no mesmo build `Release` (`windows-pending.md`).
+
+### 32.166 O par do BAL no mesmo build: empate, o BAL cai (planejador, 2026-11-23; `eda23223`; duas capturas do overlay, sem `.info`)
+
+| Braço (mesmo build, sem stats) | Quadro (média) | Frente | Trás | Render | >40 ms | 1% low |
+| --- | --- | --- | --- | --- | --- | --- |
+| `combo-sl` | 37,6 ms | 15,3 (+8,0 de giro) | 25,1 (+3,8) | 10,9 (+10,6) | 472/min | 21,2 FPS |
+| `combo-bal` | 37,7 ms | 14,7 (+7,7) | 23,5 (+3,4) | 9,6 (+10,2) | 293/min | 22,1 FPS |
+
+- **Sem ganho de quadro** (0,1 ms, dentro do ruído). O trabalho por thread cai ~1 ms em cada uma e a cauda parece um
+  pouco melhor, com uma partida por braço: não basta para manter 1.100 linhas. **BAL `retirado`; o código saiu de novo.**
+- O tipo de build das duas não foi conferido (vieram só as capturas); as duas são do mesmo executável, o que basta para o par.
+- Fica do BAL o que ele mediu: a espera da Frente pelo R no dreno não é custo do Combo.
 
