@@ -934,3 +934,23 @@ frametime), não de CSV. Ruído entre dias no mesmo perfil: ~1 ms (Combo 39,5 e 
   `tools/back-stats-harness/cases.cpp` não tem as linhas do SL-1 e do SL-2. Pedido a um subagente.
 - **Armadilha:** dois codadores em paralelo dividem `/tmp/frame-stats-harness`; cada um usa `FRAME_STATS_OUT` próprio.
 
+### 32.152 SL-4 e a tabela de palavras publicadas, entregues por subagentes e juntos no `dev` (planejador, 2026-11-23; `e4df0841`, `04182582`, `77f6a649`; relato, não medido em jogo)
+
+- **SL-4, `front_release_notes=all`** (padrão `inline`; `critical-path-study.md` 8.6). Parte A: a Frente anota ao enviar o
+  report 3D (`Maxwell3D::FrontNoteReport`) e o semáforo da cópia (`DmaPusher::NoteCopyWrites`). Parte B: a Frente roda o
+  escalonador de QMD numa tabela própria (`video_core/front_qmd.h`, `FrontQmdView`; `NativeQmdScheduler` ganhou
+  `BeginAttempt`, `Commit`, `Rollback`) e anota o release dos QMDs por sinal; a trás confere cada previsão e conta
+  `mispredicted`. Linha `Front release notes (SL-4)`.
+- **Difere da referência (decisão do codador):** sinal em espera não é valorado depois (perde a tabela até a retomada);
+  QMD remendado por upload na fila não é lido; uma tabela por engine de compute; a soma segue a nossa regra de base, sem
+  ler a palavra na memória.
+- **Tabela `PublishedWords` com dois escritores** (`77f6a649`; lacuna 1 de 32.149): cada slot virou um seqlock; se a outra
+  thread publica um valor diferente na mesma palavra, o slot fica inválido e a Frente drena, até quem escreveu por
+  último publicar de novo. Custo no caminho padrão: uma troca atômica a mais por publicação, não medido.
+- **Junção (planejador):** `acquire_equal` ficou no índice 40 e `front_release_notes` no 41 do registro; a tabela do
+  `back-stats-harness` ganhou a linha nova. Na árvore junta: `policy-harness` e `back-stats-harness` (38 casos) passam;
+  `frame-stats-harness` 506 casos em `o2` e `tsan`; `msvc-check` contra `dae6b1af`, ver `validation-log.md`.
+- **Achado, preexistente:** `render_thread.cpp:1042` (`WaitForAllPosted`) falha 2 em 7 no build ASan, em código que a
+  noite não tocou. Pedido a um subagente.
+- **Na partida:** `acquire_answer=verify` com as políticas novas tem de dar zero erros, e `mispredicted` zero.
+
