@@ -425,3 +425,29 @@ Experimentos de 4.1: desligados por padrão, sem revisão prévia. Estado: `entr
   `tools/windows/vibeden.profiles.psd1`: `combo-sl` (controle) e `combo-bal`.
 - **O que derrubaria:** `Routes (BAL)` com a espera "later" igual à que saiu do dreno (a espera só mudou de lugar
   pela terceira vez), ou quadro igual entre `combo-sl` e `combo-bal`.
+
+### 32.162 Onde está o trabalho do E na Base, pelo perfil sem stats, e o lote de cortes (planejador, 2026-11-23; perfil `095547`, `99a68c06`; levantamento por subagente, tabelas conferidas contra `critical-path-study.md` 8.2)
+
+Medido numa partida, amostragem de 1 ms, 12.211 amostras da `GPUBack` em 16,3 s; ruído ~±0,1 ms por balde. O JSON poda
+a árvore em 0,5% da thread: metade do tempo próprio está em folhas podadas e entra no balde do pai.
+
+- **E na Base: 27,1 ms de CPU por quadro, dos quais 3,2 são giro do laço** (`GpuSplit::BackLoopImpl` em `Pause`: espera,
+  não trabalho). Trabalho de verdade ~23,8 ms: preparar draw 12,6 (buffers 3,3; texturas e views 3,1; uniformes 1,6;
+  pipeline 0,8; descritores 0,8; clear 0,7; resto 2,2), registradores e macros 3,6, compute 3,2, query e sync 2,2,
+  alocação e cópia 1,6, gravação Vulkan 0,2. Nenhuma função passa de 1,0 ms de tempo próprio.
+- **Combo:** E com registradores 4,4, draw 10,1 (3,4 são captura e empacotamento para o R), compute 3,7, giro 3,7,
+  `Park` 1,3. **R: 10,3 ms de giro em ~21 de CPU**, draw 7,9.
+- **Candidatos parados, conferidos no código** (teto no E; "realista" é hipótese): **P-4, escritas de macro em bloco**
+  (`GpuSplit::MacroWrite` ainda manda uma entrada por escrita): teto 2,9, realista 1,0 a 1,5. E7 (LRU de imagem) 0,3 a
+  0,5. DT 0,2 a 0,4. CQ3 0,1 a 0,2. FA 0,1 a 0,3: **retirada** da premissa de ~2% de 2026-11-15 (nenhum nó de alocação
+  passa de 0,5% no E). CQ1, E1 a E6: feitos ou invisíveis.
+- **Fora da lista:** contadores de query por draw (`ProcessQueryGet` 1,0, `StartCounter` 0,4 chamado em todo draw,
+  `SyncWrites` 0,3 com dois `std::vector` por pacote): realista 0,4 a 0,8. `RasterizerVulkan::FlushRegion` em toda
+  leitura de memória de macro (duas travas): 0,2 a 0,3. `GpuToCpuAddress` 0,6 e `TouchBuffer` 0,4, pulverizados: 0,3 a
+  0,5. Imagem criada por quadro no `Clear`: 0,2 a 0,4 (causa em hipótese). Cópia de UBO por draw 1,8: o `keep` já não rendeu.
+- **Leitura.** A soma central é ~2 ms por quadro e a otimista ~3,5: nenhum item passa sozinho do ruído de uma partida
+  (1,5 ms). Entram como lote, medido pelo perfil e por uma partida do conjunto; o P-4 primeiro, por ser o maior e por
+  cortar também entradas enviadas pela Frente.
+- **O que derrubaria:** o quadro não acompanhar o corte (o E já espera a Frente ~9 a 12 ms por quadro, giro incluído:
+  cortar trabalho do E pode só virar mais espera).
+
