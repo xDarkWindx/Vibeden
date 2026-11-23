@@ -27,6 +27,7 @@
 # Needs Catch2 3, libboost-dev, curl (fmt 12 headers, see fmt.sh) and Python 3 for mutants.py.
 #
 # Usage: sh tools/cq-harness/run.sh
+# Env:   CQ_OUT build directory; CQ_JOBS parallel compiler jobs (default: all processors)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -43,32 +44,43 @@ fil="$root/src/tests/video_core/front_instance_loop.cpp"
 fsn="$root/src/tests/video_core/front_sim_note.cpp"
 dt="$root/src/tests/video_core/descriptor_table.cpp"
 vdi="$root/src/tests/video_core/view_descriptor_index.cpp"
-rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/fsn "$out"/fsn-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan
-echo "== build: -O2"
-$CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" -O2 "$pfr" $libs -o "$out/pfr"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
-    "$fmc" $libs -o "$out/fmc"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
-    "$fil" $libs -o "$out/fil"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
-    "$fsn" $libs -o "$out/fsn"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
-    "$dt" $libs -o "$out/dt"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" -O2 \
-    "$vdi" $libs -o "$out/vdi"
-echo "== build: -fsanitize=address,undefined"
+# One binary per test file, the twelve builds in parallel, each rebuilt only when its source or a header it includes
+# changed (the compiler writes the dependency list next to each binary). CQ_JOBS: parallel jobs (default: all
+# processors). The builds ran one after the other.
+jobs=${CQ_JOBS:-$(nproc 2>/dev/null || echo 2)}
+strict="-std=c++20 -Wall -Wextra -Werror -I $root/src"
+table="-std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I $fmt_inc -I $root/src"
+o2="-O2"
 san="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -D_GLIBCXX_ASSERTIONS"
-$CXX -std=c++20 -Wall -Wextra -Werror -I "$root/src" $san "$pfr" $libs -o "$out/pfr-asan"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
-    "$fmc" $libs -o "$out/fmc-asan"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
-    "$fil" $libs -o "$out/fil-asan"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
-    "$fsn" $libs -o "$out/fsn-asan"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
-    "$dt" $libs -o "$out/dt-asan"
-$CXX -std=c++20 -Wall -Wextra -Wno-attributes -Wno-unused-parameter -DFMT_HEADER_ONLY -I "$fmt_inc" -I "$root/src" $san \
-    "$vdi" $libs -o "$out/vdi-asan"
+mk="$out/Makefile"
+{
+    printf 'all:\n'
+    # name, source, flags of the build
+    while read -r name file flags; do
+        printf 'all: %s/%s\n%s/%s: %s\n\t%s %s -MMD -MF %s/%s.d %s %s -o $@\n-include %s/%s.d\n' \
+            "$out" "$name" "$out" "$name" "$file" "$CXX" "$flags" "$out" "$name" "$file" "$libs" "$out" "$name"
+    done <<EOF_BUILDS
+pfr $pfr $strict $o2
+fmc $fmc $table $o2
+fil $fil $table $o2
+fsn $fsn $table $o2
+dt $dt $table $o2
+vdi $vdi $table $o2
+pfr-asan $pfr $strict $san
+fmc-asan $fmc $table $san
+fil-asan $fil $table $san
+fsn-asan $fsn $table $san
+dt-asan $dt $table $san
+vdi-asan $vdi $table $san
+EOF_BUILDS
+} > "$mk.new"
+# A changed flag set or file list rebuilds everything: the binaries depend on the makefile's text.
+if ! cmp -s "$mk.new" "$mk"; then
+    rm -f -- "$out"/pfr "$out"/pfr-asan "$out"/fmc "$out"/fmc-asan "$out"/fil "$out"/fil-asan "$out"/fsn "$out"/fsn-asan "$out"/dt "$out"/dt-asan "$out"/vdi "$out"/vdi-asan
+    mv "$mk.new" "$mk"
+fi
+echo "== build: -O2 and -fsanitize=address,undefined ($jobs jobs)"
+make -s -j "$jobs" -f "$mk"
 total=0
 for bin in pfr pfr-asan fmc fmc-asan fil fil-asan fsn fsn-asan dt dt-asan vdi vdi-asan; do
     echo "== run: $bin, declared order"
