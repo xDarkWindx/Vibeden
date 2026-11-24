@@ -10,7 +10,8 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Próxima ação:** a referência é Clang, nós MSVC: build `-Clang` (`windows-pending.md`), depois PGO (SL-0).
+- **Clang não é a diferença:** `-Clang` faz 37,2 ms, igual ao MSVC. O Fritchii v6.2 faz a trás em 15,4 ms e as threads
+  dele não dormem (ETL em `logs/2026-11-23-cv-40bfb48/`). **Próxima ação:** comparar por função o trabalho da trás.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
