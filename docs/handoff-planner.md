@@ -10,12 +10,12 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Clang não é a diferença:** `-Clang` faz 37,2 ms, igual ao MSVC. O Fritchii v6.2 faz a trás em 15,4 ms e as threads
-  dele não dormem (ETL em `logs/2026-11-23-cv-40bfb48/`). **Próxima ação:** comparar por função o trabalho da trás.
+- **Duas causas (32.167):** espera (QR-1 `qmd_read` no `dev`, desligado) e divisão Trás/Render (a retirada de 32.160
+  caiu). Clang não é a diferença (37,2 ms). **Próxima ação:** ler a rodada de 32.167 e, com os JSONs com símbolos,
+  comparar por função a trás do Fritchii v6.2 com a nossa; marca de decisão: explicar ≥ ~6 ms, senão testar a configuração.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
-- **Perfis** em `tools/windows/vibeden.profiles.psd1`; `play` é o padrão; `eosnow` só em jogo novo.
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir

@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Plano SL `entregue` e medido, sem ganho de quadro (32.156, 32.157). BAL `retirado`: empate no mesmo build, 37,6 contra 37,7 ms (32.166); P-4 `retirado` (32.164). `posted`, `direct` e SP-T `retirado`. Código de BAL e P-4 fora do `dev` | 32.156 a 32.166; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156, 32.164, 32.166); BAL e P-4 `retirado`. **Aberto de novo: a divisão Trás/Render** (32.167), com comparação por função contra o Fritchii v6.2 e o teste `macro_on_back=off`. QR-1 (`qmd_read`) `entregue`, desligado | 32.156 a 32.167; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -523,4 +523,29 @@ O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por n�
   pouco melhor, com uma partida por braço: não basta para manter 1.100 linhas. **BAL `retirado`; o código saiu de novo.**
 - O tipo de build das duas não foi conferido (vieram só as capturas); as duas são do mesmo executável, o que basta para o par.
 - Fica do BAL o que ele mediu: a espera da Frente pelo R no dreno não é custo do Combo.
+
+### 32.167 A divisão entre Trás e Render volta à mesa; QR-1 entregue (planejador, 2026-11-24; ETLs em `docs/logs/2026-11-23-cv-40bfb48/`; QR-1 `eaf8fa02`..`a5afd98a`, merge `30a517d3`)
+
+**Retirada de 32.160, parte 1** ("a divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato
+de contabilidade"). Era leitura de código, sem medida por thread. Medido agora, ms por quadro: Fritchii v6.2 na CPU,
+frente 15,5, trás 15,3, render 16,0, e dormindo 1,0, 2,2 e 1,5; nós com `combo-sl`, na CPU 21,3, 28,2 e 19,9, com a trás
+em 24 a 25 de trabalho e a render em ~10 (overlay). **São duas coisas ao mesmo tempo, espera e divisão; o BAL só mexeu
+na espera e empatou (32.166).** O alvo de 32.159 (trás ~17, render ~16) volta a valer.
+
+**Espera: QR-1, `qmd_read` (`entregue`, desligado, sem build do Windows).** Pilha medida do sono da trás (~7 por quadro,
+~5 ms): `KeplerCompute::ProcessNativeMethod` no `0x107` grava o QMD inline com `AccelerateInlineToMemory` e o relê pelo
+caminho coerente, que baixa da GPU com `Scheduler::Finish`. Modos: `flush` (padrão), `inline` (essa releitura vem dos
+registradores; exato por construção), `direct` (mais as outras leituras sem flush; relaxado), `verify` (compara por
+escopo). Linha `QMD reads (qmd_read, QR-1)`. Perfis `qmdi`, `qmd`, `qmdv`.
+
+**Divisão: comparar por função, com nomes.** As amostras do `fritchii.exe` saem como endereço na nuvem; a conversão roda
+no Windows com os PDBs (`tools/diagsession-json` aceita o `.etl` do kernel: testado aqui sem símbolos, 17.239 amostras
+em 2,1 s). **Marca de decisão, antes de medir:** a lista tem de explicar pelo menos ~6 ms da diferença da trás; se as
+primeiras linhas não chegarem a isso, a diferença é de configuração (o modo LEAN e a busca de pipeline na trás, lá) e
+testa-se a configuração direto, sem mais desenho.
+
+**Primeiro candidato, sem código:** `macro_on_back=on` (padrão) roda as macros 3D na trás e ainda bloqueia o tipo draw
+do SL-5 (`Maxwell3D::FrontTakeListDraw`, saída `MacroOnBack`). Teste: `combo-sl` contra `combo-sl mob0`, lido no overlay
+por thread. Ressalva: a Frente passa a carregar esse trabalho e pode virar ela o limite; `macro_on_back=on` valeu −3,2 ms
+quando entrou, sem a render ligada.
 
