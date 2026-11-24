@@ -557,10 +557,25 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
      "off owed before main"},
     {"verify", "experimental", "diagnostic: computes as off and compares what on would keep or skip"},
 }};
+// qmd_read (experiment QR-1, video_core/qmd_read.h): how the compute engine reads a QMD it is about to run (the 256-byte
+// descriptor NativeQmdScheduler::Signal fetches). "flush" (the default) reads it through MemoryManager::ReadBlock, which
+// first flushes the GPU-modified regions under it to guest memory (a download, so a wait for the GPU), as before.
+// "direct" (experiment; RELAXED, declared) reads the guest memory as it is now (MemoryManager::ReadBlockUnsafe): no
+// download and no wait, but if the GPU wrote fields of the QMD that were not downloaded yet, the descriptor is stale.
+// "verify" reads both, compares them, counts the differences and uses the flushing one (as flush). Read when a compute
+// engine is made. No alias. Destination: promotion or retirement after the measure (docs/env-switches.md).
+inline constexpr std::array<Machine::Mode, 3> kQmdReadModes{{
+    {"flush", "compat", ""},
+    {"direct", "experimental",
+     "experiment QR-1, relaxed: a QMD is read from guest memory without the flush of the GPU-modified region (no wait for "
+     "the GPU); a field the GPU wrote and that was not downloaded yet reads stale; off by default"},
+    {"verify", "experimental",
+     "experiment QR-1: reads direct and flushing, counts and logs the differences, uses the flushing read (as flush)"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 42> kEntries{{
+inline constexpr std::array<Machine::Entry, 43> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -617,6 +632,7 @@ inline constexpr std::array<Machine::Entry, 42> kEntries{{
     {"release_landing", kReleaseLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -634,6 +650,9 @@ enum class GeometryBindMemo : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of macro_memory_reads, in the order of its modes (docs/draw-path-plan.md 14).
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
+
+/// Projection of qmd_read, in the order of its modes (video_core/qmd_read.h Mode takes the same values).
+enum class QmdRead : std::uint8_t { Flush = 0, Direct = 1, Verify = 2 };
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -741,6 +760,8 @@ struct Snapshot {
     bool front_release_notes_all;
     /// gpu_written_lists (docs/critical-path-study.md 8.6, SL-5): true for "indirect" only.
     bool gpu_written_lists_indirect;
+    /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 direct, 2 verify.
+    QmdRead qmd_read;
 };
 
 template <class Reader>
@@ -839,6 +860,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool release_landing_fenced = resolution.selected[39].mode == 1;
     const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
+    const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -847,7 +869,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect};
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
