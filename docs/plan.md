@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina** (Base `pin` 36 a 38 ms; Combo 37,6 ms; Clang igual) | Duas causas ao mesmo tempo (32.167): **espera** (a trás dorme ~5 ms por quadro relendo o QMD inline pela GPU: QR-1 `qmd_read` `entregue`, desligado) e **divisão** (trás 24 a 25 ms contra 15,3 do Fritchii v6.2; render ~10 contra 16,0). Próximo: a rodada de 32.167 e a conversão das capturas com símbolos, para a comparação por função; marca de decisão em 32.167 | usuário / planejador | `draw-path-plan.md` 32.162 a 32.167 |
+| 2 | **Desempenho do Ocarina** (Base `pin` 36 a 38 ms; Combo 37,6 ms; Clang igual) | Duas causas ao mesmo tempo (32.167): **espera** (`Finish` a 290/s, ~7 ms por quadro: a releitura do QMD baixa os vizinhos de página; QR-1 `inline` empatou, `verify` zerado, falta o `direct`, 32.169) e **divisão** (trás 24 a 25 ms contra ~14,4 de trabalho no Fritchii v6.2, 32.168; `macro_on_back=off` medido e descartado). Próximo: a rodada de 32.169 e o nosso perfil por função de `aece14ca` | usuário / planejador | `draw-path-plan.md` 32.167 a 32.169 |
 | 3 | **Memória de vídeo andando no Ocarina (VM-1)** | **Resolvido no `dev`, medido num par** (7.10.47): com `collector_reach=skip-free` o cache fica em 5,1 a 6,1 GB andando; em `legacy` vai a 10,5 GB. VM-1-D2 `entregue` (7.10.48). Falta antes do `main`: uma partida por modo, para o custo da passada e a imagem igual | usuário | `gpu-contract-inventory.md` 7.10.47 e 7.10.48 |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -32,7 +32,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | --- | --- | --- |
 | Codador | Nada em aberto | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | A rodada de 32.167 (`combo-sl`, `qmdi`, `mob0`, `qmdv`) e a conversão das duas capturas do kernel com os PDBs. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md` |
+| Usuário (Windows) | A rodada de 32.169 (`combo-sl`, `qmd`, e os dois com `medio`) e o perfil por função de `aece14ca` (mensagem do conversor ou o ETL com o PDB), tudo antes de outro `all`. Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 

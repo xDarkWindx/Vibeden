@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156, 32.164, 32.166); BAL e P-4 `retirado`. **Aberto de novo: a divisão Trás/Render** (32.167), com comparação por função contra o Fritchii v6.2 e o teste `macro_on_back=off`. QR-1 (`qmd_read`) `entregue`, desligado | 32.156 a 32.167; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156; BAL e P-4 `retirado`, no registro). **Aberta: a divisão Trás/Render** (32.167, 32.168). Rodada de 32.169: `qmd_read=inline` empatou, `verify` zerado, `macro_on_back=off` piorou e está descartado. **Próximo: `qmd_read=direct` com contagem de `Finish`, e o nosso perfil por função de `aece14ca`** | 32.156 a 32.169; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -331,101 +331,6 @@ Base `pin`, stats `medium`, parado, uma partida por coluna; por quadro (mediana 
 - **Antes de desenhar:** um perfil de CPU do Combo no build atual diria quanto a camada 2 já tirou; sem ele os números
   acima são de antes dela. Não pedido ao usuário agora.
 
-### 32.160 Desenho BAL: o que falta para o Combo render (planejador, 2026-11-23; rascunho; sobre `275aac08`)
-
-Pedido do usuário: desenhar o equilíbrio E ~17 ms e R ~16 ms. Dois mapas de código por subagentes (o nosso e o do
-`xFritchx` `c36d853`), com as linhas-chave conferidas pelo planejador. **O alvo de 32.159 muda com o que os mapas mostram.**
-
-#### 1. O que os mapas mostram (verificado)
-
-- **A divisão do draw já é a mesma da referência.** Lá o E faz `FlushCaching`, a busca do pipeline (padrão
-  `FRITCHII_ONEF_E_PIPELINE=1`), os valores de handle e a metade de buffers; o R faz texturas, descritores, estado
-  dinâmico e gravação (`one_follower.h:8-14`; `vk_one_follower_draw.cpp`, `FillAndPush`). Aqui é igual (`TryPostDraw`,
-  `PlayDraw`).
-- **Parte do "16,7 e 16,6" é contabilidade.** Lá o que não se posta é **emprestado**: o E dorme e o R executa a
-  chamada. No modo rápido deles (`FRITCHII_ONEF_LEAN`) o dispatch de compute e o upload inline seguem emprestados
-  (`OP_DISPATCH` e `COPY_E` são padrão 0). Aqui a mesma operação espera o R e roda no E (`CatchUpRender`). O tempo de
-  parede é o mesmo; só muda em qual thread a CPU aparece. **Postar o compute (C2-5) não é o que a referência usa para
-  chegar a 55 FPS.** Retirado de 32.159: "mudar de lado ~5 ms".
-- **O E quase não espera o R:** 44 ms/s no total, 1,85 ms por quadro (`095246`, `E waited for R by site`: query 0,8;
-  leitura de memória 0,55; corpo emprestado 0,25; o resto 0,25). Não é aí que o Combo perde.
-- **A Frente espera o R em todo dreno, sem condição:** `GpuSplit::Drain`, `WaitUntil` e `WaitListCutSlow` chamam
-  `RenderThread::WaitForRenderAtDrain` (`gpu_split.cpp:358`, `:385`, `:441`). Na referência, com `WAITS_E=1` (do modo
-  rápido), os drenos que leem coisa do E (palavra de semáforo, listas, QMD, DMA de macro) esperam só a posição do E,
-  mais o R até o último report que escreve na memória do jogo (`gpu_split.cpp:696-742`, `GuestWriteOpMark`).
-- **Onde o Combo perdia antes das políticas SL (kernel, 8.1 do estudo):** o E dormia 11,55 ms por quadro esperando a
-  Frente, presa em fence (5,6) e no driver (3,9; a cópia de lista, que no Combo passa por E, R e worker).
-
-#### 2. Itens, cada um atrás de política desligada
-
-| Item | O quê | Base | Teto |
-| --- | --- | --- | --- |
-| BAL-M | Uma partida do Combo com as cinco políticas e stats, e um perfil de CPU. Mais um contador: tempo da Frente esperando o R depois de o E já ter drenado, por sítio | não existe medida do Combo com as políticas SL | decide a ordem do resto |
-| BAL-1 | Dreno da Frente sem esperar o R: `Drain`, `WaitUntil` e `WaitListCutSlow` esperam só o E; a entrada do rasterizador que precisar do R o alcança na hora (`CatchUpRender` na Frente já faz isso), e a marca do último report postado cobre a leitura de palavra. Rota `e` dos sítios de dreno na tabela do BAL-0 | referência, `WAITS_E=1`; a espera incondicional daqui | não medido; 32.136 estimava 2,8 a 3,3 ms |
-| BAL-2 | Draw levado pelo slot (`DrawCarried`, SL-5) postado ao R em vez de emprestado | hoje todo draw levado estaciona o E com `render_thread=on` (32.158) | não medido |
-| BAL-3 | As listas no Combo: conferir no log da BAL-M se `indirect` zerou a espera da cópia | 3,9 ms por quadro no kernel antes do SL-5 | até 3,9 ms |
-
-- **Não entram:** postar o dispatch (C2-5) e o upload inline, pelo que está em 1; mover a metade de buffers para o R.
-- **Risco do BAL-1:** depois de um dreno a Frente usa o rasterizador supondo o R em dia (`EnterFrontDrain`,
-  `CheckThirdThread`). Em `lazy` esse estado só vale depois de a Frente alcançar o R de fato; cada entrada que hoje
-  confia no dreno precisa do alcance explícito. Contador de dono (`owner_third`) tem de ficar em zero.
-- **Derruba:** imagem diferente de `render_thread=off`; `owner checks` diferente de zero; Combo com tudo ligado acima da
-  Base com tudo ligado depois de BAL-1 e BAL-2.
-
-#### 3. Caminho mínimo em série e peças móveis (usuário, 2026-11-23: "um desenho que fique fácil de movimentar as partes")
-
-- **O caminho mínimo é de mão única:** jogo → Frente (decodifica) → E (registradores, memória do jogo, buffers) → R
-  (texturas, descritores, gravação) → worker (submit) → GPU → thread de fences → memória do jogo. Em mão única o quadro
-  tende ao estágio mais longo.
-- **A única volta que o jogo exige** é a última: o valor que só existe depois de a GPU terminar (report marcado como
-  fence, download) pousa na memória e o jogo, ou o canal suspenso nele, segue. Isso custa a latência do tubo algumas
-  vezes por quadro e não se tira.
-- **Toda outra volta é serialização nossa**, e é a lista do que falta tirar: Frente esperando o E (dreno de acquire,
-  lista, leitura de macro), Frente esperando o R (todo dreno, hoje), E esperando o R (`CatchUpRender`, 1,85 ms), E ou
-  Frente esperando a GPU (`Finish`, fence forçado, cópia de lista).
-- **BAL-0, tabela de rotas** (a peça que torna as outras móveis). Um lugar só (`video_core/render_route.h`) declara,
-  por tipo de operação fora de draw e por sítio de dreno da Frente: o que lê e escreve (do E: cache de buffers, memória
-  do jogo, motores; do R: caches de textura e de query, scheduler, fences) e a **rota**: `e` (roda no E depois de
-  alcançar o R, o de hoje), `lend` (o R roda, o E dorme), `post` (o R roda, o E segue); para dreno: `e+r` (hoje) ou `e`.
-  A política `render_route=<operação>:<rota>,...` escolhe; rota não implementada para uma operação é recusada com erro
-  na linha `[Policy]`. Uma linha de stats por operação e por sítio: quantas, e o tempo esperado. Mover uma peça passa a
-  ser trocar uma palavra e medir; BAL-1 e BAL-2 viram entradas da tabela, e a BAL-M sai da mesma linha.
-
-#### 4. O que não sei
-
-Sem a BAL-M não sei onde estão hoje os ~37 ms do Combo com as políticas ligadas. A leitura de que são as listas e a
-espera da Frente pelo R é hipótese, apoiada no kernel de antes das políticas e no que aconteceu na Base (32.157).
-
-### 32.161 BAL-0, BAL-1 e BAL-2 entregues por subagente e juntos no `dev` (planejador, 2026-11-23; `641f7213`, `eeb30718`, `0cb18723`, merge `d05ef686`; relato, não medido em jogo)
-
-Experimentos de 4.1: desligados por padrão, sem revisão prévia. Estado: `entregue`, sem build do Windows e sem partida.
-
-- **Desvio do desenho (aceito):** o registro de políticas só tem modos fixos, então é uma política por linha móvel,
-  `route_<linha>`, e não `render_route=...`; a rota `e+r` é o modo `e-r`. São 12: onze drenos (`e-r`/`e`) e
-  `route_carried_draw` (`lend`/`post`). A tabela é `kTable` de `video_core/render_route.h`; mover uma parte é trocar
-  a rota da linha. Só agem com `render_thread=on`; o log diz `[RenderRoute] routes: ...`, ou avisa que estão inativas.
-- **Drenos que ficam em `e-r`** (a tabela nem lista `e`): `bind` (escreve estado que o R lê), `front_3d` (não
-  auditado), `front_compute` (uma vez por estado), `other`, `back_macro_verify`. As operações do E (`op_*`) estão na
-  tabela só com a rota de hoje: `lend` e `post` listados e recusados.
-- **BAL-1:** com a rota `e`, `GpuSplit::Drain`, `WaitUntil` e `WaitListCutSlow` não esperam o R; a Frente entra num
-  intervalo "E drenado" (`RenderThread::EnterFrontEDrain`) e a primeira entrada do rasterizador que toca estado do R
-  o alcança em `RasterizerVulkan::CatchUpRender` e promove o intervalo. Só `MustFlushRegion` com a parte do cache de
-  buffers deixou de alcançar. Relato do codador: fences, listas, slots e leituras de macro continuam alcançando, então o
-  ganho de `list_cut` e `gpu_written_list` deve ser pequeno; a marca `GuestWriteOpMark` da referência não foi portada,
-  porque report postado só escreve na memória do jogo por uma entrada de fence, que alcança o R.
-- **BAL-2:** `RasterizerVulkan::DrawCarried` posta pelo `TryPostDraw` com o slot; o R grava `vkCmdDrawIndirect`. O
-  que o `TryPostDraw` recusa é emprestado como antes. A cópia para o slot ficou no E.
-- **Conferido por mim no diff:** com tudo desligado, os três sítios de dreno chamam `WaitForRenderAtDrain` e
-  `EnterFrontDrain` como antes, `CatchUpRender` e `MustFlushRegion` não mudam de caminho, e `DrawCarried` empresta.
-- **Linha nova** `Routes (BAL)`, depois de `Render thread`: drenos por sítio com a rota e a espera pelo R, a espera
-  adiada ("later"), as esperas do E pelo R por operação, e postados e emprestados do draw levado.
-- **Resíduos declarados (hipótese, sem caso):** com `release_landing=fenced`, um acquire de rota `e` pode ler a
-  palavra velha uma vez e consultar de novo; sem streamer de samples, a escrita imediata no R não está coberta.
-- **Falta:** postar a cópia do slot ao R (hoje o E espera o R em cada entrada levada) e a BAL-M. Perfis prontos em
-  `tools/windows/vibeden.profiles.psd1`: `combo-sl` (controle) e `combo-bal`.
-- **O que derrubaria:** `Routes (BAL)` com a espera "later" igual à que saiu do dreno (a espera só mudou de lugar
-  pela terceira vez), ou quadro igual entre `combo-sl` e `combo-bal`.
-
 ### 32.162 Onde está o trabalho do E na Base, pelo perfil sem stats, e o lote de cortes (planejador, 2026-11-23; perfil `095547`, `99a68c06`; levantamento por subagente, tabelas conferidas contra `critical-path-study.md` 8.2)
 
 Medido numa partida, amostragem de 1 ms, 12.211 amostras da `GPUBack` em 16,3 s; ruído ~±0,1 ms por balde. O JSON poda
@@ -450,79 +355,6 @@ a árvore em 0,5% da thread: metade do tempo próprio está em folhas podadas e 
   cortar também entradas enviadas pela Frente.
 - **O que derrubaria:** o quadro não acompanhar o corte (o E já espera a Frente ~9 a 12 ms por quadro, giro incluído:
   cortar trabalho do E pode só virar mais espera).
-
-### 32.163 P-4, escritas de macro em bloco, entregue por subagente e junto no `dev` (planejador, 2026-11-23; `33354e4f`, `bf005548`, `c3dcf6a0`, merge `082b3e83`; relato, não medido em jogo)
-
-Experimento de 4.1: política `macro_write_batch=off|on|verify`, **`off` por padrão**. Estado: `entregue`, sem build do
-Windows e sem partida. Pré-desenho: `ocarina-walk-design.md` 5.
-
-- **Forma:** só entra a escrita de macro 3D que a Frente já marca quieta (`ring_shortcuts=on`, método fora da máscara de
-  execução). Sozinha, sai como a entrada de hoje; se a seguinte chega com ela ainda aberta e não publicada, a entrada
-  vira no lugar um `Kind::MacroBlock` e as próximas entram no fim (`MacroWriteBatch::Append`, `video_core/macro_write_batch.h`).
-  Fecha em qualquer outra entrada, na publicação, em 256 pares, no fim do anel ou na falta de espaço.
-- **Na trás:** `GpuSplit::ExecuteMacroBlock` consome o sink uma vez e `Maxwell3D::ApplyQuietMacroWriteBlock` aplica par a
-  par, em ordem, refazendo a checagem de rota; o par recusado vai por `CallMethod` e é contado. O `view_epoch` sobe por par.
-- **A referência faz parecido** (`PairWrite` e `pairs_header` no `xFritchx`, relato do codador): lá o bloco adia a
-  publicação; aqui não, para não mexer em `front_publish`, então a publicação a cada 8 palavras corta blocos.
-- **Conferido por mim no diff:** com `off`, `Maxwell3D::FrontWrite` chama `GpuSplit::MacroWrite` como antes, atrás de um
-  teste de `bool`; o `case` novo de `GpuSplit::Execute` não é atingido.
-- **`verify`:** aplica cada par como entrada própria e confere rota, registrador, sombra e flags de sujo; conta e loga as
-  16 primeiras diferenças. Não serve para medir.
-- **Linha nova** `Macro write batch (P-4)`: blocos/s, escritas por bloco, quietas sozinhas, pares que a trás recusou.
-- **Estimativa do codador (hipótese):** ~26 mil escritas por quadro em ~9 mil blocos (base: partida `084040`, 2,16
-  escritas por corrida), ~17 mil despachos a menos; ganho no E de **0,2 a 0,7 ms**, abaixo do 1,0 a 1,5 de 32.162, porque o
-  trabalho de `ApplyQuietMacroWrite` continua e só o despacho por entrada sai.
-- **O que derrubaria:** `escritas por bloco` perto de 2 com o quadro igual; ou diferença no `verify`.
-
-### 32.164 Leitura da rodada BAL e P-4: sem ganho, os dois caem (planejador, 2026-11-23; `95637bee`, `docs/logs/2026-11-23-bal-95637be/`; uma partida por braço)
-
-O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por nível). Imagem certa nas três partidas.
-
-| Braço (Combo com as políticas SL, sem stats, overlay) | Quadro | Frente | Trás | Render |
-| --- | --- | --- | --- | --- |
-| `combo-sl`, build `64b0137f` (controle; outro build, mesmo dia) | 38,9 ms | 15,2 (+7,9 de giro) | 24,3 (+3,5) | 10,2 (+10,7) |
-| `combo-bal`, `184217` | 42,2 ms | 17,9 (+8,6) | 28,4 (+3,9) | 11,4 (+12,4) |
-| `combo-bal p4`, `184411` | 43,9 ms | 19,4 (+9,3) | 30,1 (+4,4) | 13,1 (+12,5) |
-
-- **BAL-1 fez o que devia e o quadro piorou ~3 ms** (ruído de uma partida ~1,5). Em `184549`, a linha `Routes (BAL)`
-  mostra os drenos de rota `e` com espera pelo R de 0,0 ms/s e a espera adiada em 0,2 ms/s: a espera da Frente pelo R no
-  dreno não era o custo. **Retirada** da premissa de 32.160 ("a Frente espera o R em todo dreno" como perda do Combo).
-- **BAL-2 não agiu:** `carried_draw post: posted 0/s, lent 0/s`. Na sacada não há draw levado pelo slot; o tipo draw do
-  SL-5 (32.158) também não tem o que fazer nessa cena.
-- **P-4 funciona e não rende:** 338 mil blocos/s, 2,74 escritas por bloco, 928 mil escritas em bloco/s, 0 recusadas pela
-  trás; o quadro e o trabalho da trás não baixaram (30,1 contra 28,4 ms, na mesma proporção do quadro).
-- **O que a rodada mostra de novo (medido, `184549`, com stats médio):** a trás trabalha 73% da janela e gira mais 10%;
-  a Frente espera a trás em 761 a 775 drenos/s, 290 ms/s; o E alcança o R 2.727 vezes/s, com `op_memory_flush` 65 a 68
-  ms/s e `op_query` 31 a 32 ms/s. **No Combo o trabalho da trás (24 a 28 ms sem stats) é o mesmo da Base (23,8 ms,
-  32.162): a thread de render não tirou trabalho da trás, só acrescentou o dela.**
-- **Decisão (`AGENTS.md` 4.1):** BAL-0, BAL-1, BAL-2 e P-4 `retirado`; o código saiu (`7237cf5f`, `e07dd911`, merge `74a91e9d`). Ficam o
-  overlay por thread e as estatísticas por nível, que funcionaram.
-- **O que derrubaria esta leitura:** o controle `combo-sl` repetido no build `95637bee` dar ~42 ms (a diferença seria
-  do build ou do dia, não do BAL).
-
-### 32.165 Retirada da leitura de 32.164 sobre o BAL: o controle e os braços eram de tipos de build diferentes (planejador, 2026-11-23)
-
-- **Verificado nos `.info`:** o controle `combo-sl` (`64b0137f`) é `BuildType: Release`; as três partidas de `95637bee`
-  são `BuildType: RelWithDebInfo` (a configuração local do usuário mudou entre os dois builds). O projeto só põe as
-  opções de otimização do MSVC no `Release`; `RelWithDebInfo` fica com `/Ob1` e é mais lento (`vibeden.ps1` avisa no
-  configure). Eu não conferi o `.info` antes de comparar (`AGENTS.md` 7: os dois braços na mesma configuração).
-- **Cai:** "o BAL piorou o quadro ~3 ms" e "no Combo a trás trabalha 24 a 28 ms" (o 28 é do build lento; o 24,3 do
-  `Release` fica). **O código do BAL voltou ao `dev`** (reversão da retirada `e07dd911`).
-- **Fica:** o P-4 sem ganho (42,2 contra 43,9 ms, os dois no mesmo build, uma partida cada) e fora do `dev`; a BAL-2
-  sem ação na sacada (0 draws levados por segundo); a espera pelo R no dreno em 0,0 ms/s com a rota `e`.
-- **Falta, para decidir o BAL:** `combo-sl` e `combo-bal` no mesmo build `Release` (`windows-pending.md`).
-
-### 32.166 O par do BAL no mesmo build: empate, o BAL cai (planejador, 2026-11-23; `eda23223`; duas capturas do overlay, sem `.info`)
-
-| Braço (mesmo build, sem stats) | Quadro (média) | Frente | Trás | Render | >40 ms | 1% low |
-| --- | --- | --- | --- | --- | --- | --- |
-| `combo-sl` | 37,6 ms | 15,3 (+8,0 de giro) | 25,1 (+3,8) | 10,9 (+10,6) | 472/min | 21,2 FPS |
-| `combo-bal` | 37,7 ms | 14,7 (+7,7) | 23,5 (+3,4) | 9,6 (+10,2) | 293/min | 22,1 FPS |
-
-- **Sem ganho de quadro** (0,1 ms, dentro do ruído). O trabalho por thread cai ~1 ms em cada uma e a cauda parece um
-  pouco melhor, com uma partida por braço: não basta para manter 1.100 linhas. **BAL `retirado`; o código saiu de novo.**
-- O tipo de build das duas não foi conferido (vieram só as capturas); as duas são do mesmo executável, o que basta para o par.
-- Fica do BAL o que ele mediu: a espera da Frente pelo R no dreno não é custo do Combo.
 
 ### 32.167 A divisão entre Trás e Render volta à mesa; QR-1 entregue (planejador, 2026-11-24; ETLs em `docs/logs/2026-11-23-cv-40bfb48/`; QR-1 `eaf8fa02`..`a5afd98a`, merge `30a517d3`)
 
@@ -570,3 +402,37 @@ Amostragem de 1 ms; ~1.850 amostras por thread, então ±0,1 ms por linha. Tempo
   Não se copia (`AGENTS.md` 4); o que vale é a forma geral, as macros na Frente.
 - **Reforça o teste `mob0`** (`macro_on_back=off`) de 32.167.
 
+
+### 32.169 Leitura da rodada de 32.167: `inline` empata, `mob0` piora, e a releitura do QMD baixa a página, não o QMD (planejador, 2026-11-24; `aece14ca`, `Release` em todos os `.info`; `docs/logs/2026-11-24-qr1-aece14c/`; uma partida por braço, Ocarina na sacada)
+
+Overlay por thread, ms por quadro, trabalho (+giro):
+
+| Braço | Quadro | Frente | Trás | Render |
+| --- | --- | --- | --- | --- |
+| `combo-sl`, controle de ontem (`eda23223`, 32.166) | 37,6 | 15,3 (+8,0) | 25,1 (+3,8) | 10,9 (+10,6) |
+| `combo-sl` de hoje (`070857`), **sob captura do Concurrency Visualizer** | 37,0 a 41,7 | 13,4 a 16,2 | 23,4 a 26,1 | 9,6 a 10,7 |
+| `combo-sl qmdi` (`070033`) | 37,2 | 14,5 (+7,5) | 24,4 (+4,2) | 10,0 (+10,2) |
+| `combo-sl mob0` (`070255`; `065725` igual) | 47,6 a 55,5 | 15,3 (+10,8) | 24,1 (+5,4) | 10,5 (+15,0) |
+| `medio combo-sl qmdv` (`070456`) | 38,9 | 13,9 (+7,8) | 24,5 (+3,8) | 10,9 (+10,0) |
+
+- **`qmd_read=inline`: não foi demonstrado ganho** (37,2 contra 37,6 de ontem; o controle de hoje rodou sob captura e não
+  serve de par). A trás fica fora da CPU o mesmo tanto (~8,6 ms por quadro nos dois).
+- **`verify`: zero diferenças nos dois escopos**, 21 janelas, ~7.300 leituras/s no inline e ~1.180/s no outro. E **a
+  região lida nunca está marcada como escrita pela GPU (0/s nos dois)**, com `Finish` a 290/s e 185 ms/s (~7 ms por
+  quadro) na mesma partida.
+- **Por quê (verificado no código):** `MemoryManager::ReadBlock` chama `FlushRegion`, e o download do cache de buffers
+  anda por página de 4 KiB (`MemoryTracker::ForEachDownloadRangeAndClear`, `word_manager.h`); `DownloadBufferMemory`
+  baixa todo intervalo escrito pela GPU nessas páginas. O contador pergunta pelos 256 bytes exatos
+  (`IsRegionGpuModified`). **A releitura paga o download dos vizinhos de página, nunca do QMD.**
+- **Hipótese para o empate do `inline`:** a página segue suja e a leitura seguinte do outro escopo (ainda com flush)
+  paga o mesmo `Finish`. Sem contagem de `Finish` no braço `qmdi` (rodou sem stats), é hipótese. **Decide o `direct`**
+  (`qmd`), liberado pelo `verify` zerado: com ele, `Finish` tem de cair; se ficar em ~290/s, vem de outro leitor e o
+  QR-1 sai. Se render, a forma a promover é exata e geral: não baixar quando os bytes pedidos não estão no conjunto
+  escrito pela GPU.
+- **`macro_on_back=off` no Combo: +10 a +18 ms, descartado.** O trabalho da trás não cai (24,1 contra 24,4) e o da Frente
+  sobe 0,8: executar as macros custa menos de 1 ms; os "registradores e macros 4,4" de 32.168 são aplicar as escritas,
+  que ficam na trás de qualquer forma. O que sobe é giro (frente +3,3, render +4,8). Macros na Frente, na forma de hoje,
+  não é a divisão que falta.
+- **Captura nova para o perfil por função:** `vibeden_2026-11-24_070836` (kernel 99 MB), de `combo-sl` neste build. O
+  usuário não conseguiu converter no Windows (sem a mensagem de erro); o PDB de `aece14ca` vale enquanto não houver
+  outro `all`.

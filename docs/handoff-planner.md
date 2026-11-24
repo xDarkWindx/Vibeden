@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-24 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
@@ -10,17 +10,17 @@ Atualizado: 2026-11-23 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Duas causas (32.167):** espera (QR-1 `qmd_read` no `dev`, desligado) e divisão Trás/Render (a retirada de 32.160
-  caiu). Clang não é a diferença (37,2 ms). **Próxima ação:** ler a rodada de 32.167 e, com os JSONs com símbolos,
-  comparar por função a trás do Fritchii v6.2 com a nossa; marca de decisão: explicar ≥ ~6 ms, senão testar a configuração.
+- **Duas causas (32.167):** espera e divisão Trás/Render. **Rodada de 32.169 (`aece14ca`):** `qmd_read=inline` empatou;
+  `verify` zerado; a releitura do QMD baixa os vizinhos de página (`Finish` 290/s); `macro_on_back=off` piorou, descartado.
+  **Próxima ação:** ler a rodada de 32.169 (`qmd` decide o QR-1 pela queda do `Finish`) e, com o perfil por função de
+  `aece14ca`, fechar a tabela contra o Fritchii v6.2 (32.168) e desenhar o que sai da trás. Clang não é a diferença.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.160 e 32.161.
-- `docs/logs/2026-11-22-etapa0-99a68c0/` (tetos) e `docs/logs/2026-11-22-blocos1-4-99a68c0/` (controles e perfis).
+- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.167 a 32.169; `docs/logs/2026-11-24-qr1-aece14c/`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: SL-0 (PGO); custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
