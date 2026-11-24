@@ -31,14 +31,12 @@
         pin      = @{ EDEN_POLICY = 'gpu_thread_placement=pin' }
         combo    = @{ EDEN_POLICY = 'render_thread=on,macro_query_reads=stale' }
         sl       = @{ EDEN_POLICY = 'front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all' }
+        # sl134: the SL experiments without the fenced landing (SL-2), for the round of 32.170.
+        sl134    = @{ EDEN_POLICY = 'front_wake=event,acquire_equal=latched,front_release_notes=all' }
         ind      = @{ EDEN_POLICY = 'gpu_written_lists=indirect' }
-        # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU. qmdi: exact, only the QMD an inline launch
-        # just wrote; qmd: relaxed, every QMD; qmdv: both compared with today's read, counted and logged (compose: "pin combo sl qmdv").
+        # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU, exact: only the QMD an inline launch
+        # just wrote (compose: "pin combo ind qmdi"). The relaxed and the comparing modes were measured (draw-path-plan 32.170).
         qmdi     = @{ EDEN_POLICY = 'qmd_read=inline' }
-        qmd      = @{ EDEN_POLICY = 'qmd_read=direct' }
-        qmdv     = @{ EDEN_POLICY = 'qmd_read=verify' }
-        # The 3D macros back on the front (the default runs them on the back): the arm of the division test of 32.167.
-        mob0     = @{ EDEN_POLICY = 'macro_on_back=off' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
