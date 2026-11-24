@@ -66,6 +66,8 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 - When the emulator closes, copies `user\log\eden_log.txt` to `logs\<date>_<tree>_<profile>_<commit>.txt`, with a
   `.info` file listing the tree, the commit, the variables and the `[Policy]` lines of the log, and the frame CSVs of
   the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
+- `-Game <path>` boots that game at once (the emulator's `-g`) instead of opening the game list: a run an agent drives
+  through the debug server (`docs/debug-server.md`; add `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` to the profile).
 - The diagnostic has one session per game session (validated 2026-11-07): loading another game in the same process
   starts clean. The variables are still read once per process, so a different profile needs a new run.
 - In the menu, the profile prompt takes anything `-Profile` takes (below), plus `r<n>` for a recent custom run. `c`

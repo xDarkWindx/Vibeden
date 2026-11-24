@@ -51,6 +51,8 @@
     .\vibeden.ps1 run -Pgo Generate -Profile base
     .\vibeden.ps1 build -Pgo Use; .\vibeden.ps1 deploy -Pgo Use
 
+    -Game <path>: run opens that game at once (the emulator's -g), for a run an agent drives through the debug server
+    (docs/debug-server.md); without it the game list opens, as before.
     -Clang: the main tree built with clang-cl instead of cl (README, "Clang build"); own build folder (<BuildDir>-clang)
     and executable (<ExeBase>-clang.exe).
     -Pgo Generate / Use: MSVC profile-guided optimization of the main tree (README, "PGO build"). Own build folders
@@ -75,7 +77,8 @@ param(
     [ValidateSet('Off', 'Generate', 'Use')]
     [string]$Pgo = 'Off',
     [switch]$Clang,
-    [switch]$KeepGoing
+    [switch]$KeepGoing,
+    [string]$Game = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -727,11 +730,17 @@ function Invoke-Run($cfg, $tree, $spec) {
         }
     }
     foreach ($n in $notes) { Write-Host "  WARNING: $n" -ForegroundColor Yellow }
+    # -Game boots that game directly (the emulator's -g); quoted, since game paths have spaces.
+    $launch = @{ FilePath = $exe; WorkingDirectory = $install }
+    if ($Game) {
+        if (-not (Test-Path -LiteralPath $Game)) { throw "-Game: $Game not found." }
+        $launch.ArgumentList = @('-g', "`"$Game`"")
+    }
     try {
         if ($NoWait) {
-            Start-Process -FilePath $exe -WorkingDirectory $install | Out-Null
+            Start-Process @launch | Out-Null
         } else {
-            Start-Process -FilePath $exe -WorkingDirectory $install -Wait | Out-Null
+            Start-Process @launch -Wait | Out-Null
         }
     } finally {
         foreach ($k in $vars.Keys) { Remove-Item "Env:$k" -ErrorAction SilentlyContinue }
