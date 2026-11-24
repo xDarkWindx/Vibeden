@@ -30,6 +30,7 @@ o seu índice em `docs/README.md`.
 | Escolha de comportamento com valor padrão, log e A/B | políticas L4 (`EDEN_POLICY`) | `src/core/policy_registry.h`; `docs/l4-policy-design.md` |
 | Anel entre a frente e a trás da GPU | `GpuSplit` (`Reserve`, `Commit`, `Drain`, `WaitForBack`) | `src/video_core/gpu_split.h`, `.cpp` |
 | Números de uma rodada do Windows | `perf_report.py` | `tools/perf-report/` |
+| Dirigir o jogo em execução (entrada por quadro), print do quadro, tempos de quadro e log ao vivo, sem o usuário | servidor de depuração (`EDEN_NX2_DEBUG_SERVER`, porte do Lichii) e o adaptador `debug_mcp.py` (`--call` ou MCP); injetor `EmulatedController::SetInputInjector`; quadros em `Core::g_nx2_present_count`; anel do log `Common::Log::ReadRing` | `src/core/debugger/nx2_debug_tools.h`; `tools/debug-server/`; `docs/debug-server.md` |
 | Índice e regras dos logs guardados | `logs_index.py --check` | `tools/logs-index/` |
 | Perfil de CPU do Visual Studio em JSON | `diagsession_json.py` | `tools/diagsession-json/` |
 | Quem espera quem numa captura ETL do kernel | `etl_ledger.py` | `tools/etl-ledger/` |

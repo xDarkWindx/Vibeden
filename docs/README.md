@@ -61,6 +61,7 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 | Desempenho | `unified-memory-plan.md` | memória unificada (UM): ligar a memória do jogo direto como buffer, sem cópia nem rastreio de página |
 | Arquitetura | `architecture-plan.md` | contratos (2.2), camadas L0 a L6 (3), proteção antecipada e blocos de refatoração R1 a R7 (12) |
 | Medição e diagnóstico | `measurement.md` | roteiro de medida em casa, métricas, ferramentas e a interferência de cada uma |
+| Medição e diagnóstico | `debug-server.md` | servidor de depuração: o agente dirige o jogo (entrada por quadro), tira print, lê tempos de quadro e log ao vivo; o porte do Lichii (DS-1) |
 | Medição e diagnóstico | `env-switches.md` | todas as variáveis `EDEN_*`, políticas `EDEN_POLICY` (L4) e a linha `[Policy]` |
 | Medição e diagnóstico | `settings-audit.md` | auditoria das opções do menu, testes sem build e configuração de referência das rodadas |
 | Interface | `plano-ui-temas.md` | proposta de redesenho do frontend Qt e dos temas da biblioteca (outra sessão, 2026-11-18); em revisão |
