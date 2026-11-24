@@ -1583,6 +1583,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const GeometryBindingMemo::Totals memo = GeometryBindingMemo::Take(shared.geometry_bind_memo);
         STATS_LINE(Perf, Basic, memo.verify_mismatches != 0, "{}", GeometryBindingMemo::Format(memo, seconds, memo_mode));
     }
+    // Experiment QR-1 (policy qmd_read): the QMD reads, while the policy is not "flush"; a verify mismatch raises the line
+    // at every level. The counters are bumped only with the policy off "flush" (video_core/qmd_read.h), not by Enabled().
+    if (const auto qmd_mode = static_cast<QmdRead::Mode>(Core::Policy::Session().qmd_read);
+        qmd_mode != QmdRead::Mode::Flush) {
+        const QmdRead::Totals qmd = QmdRead::Take(shared.qmd_read);
+        STATS_LINE(Perf, Basic, qmd.Mismatched(), "{}", QmdRead::Format(qmd, seconds, qmd_mode));
+    }
     // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
     STATS_LINE(Held, Full, false, "{}",
                RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),
