@@ -23,8 +23,8 @@ Atualizado: 2026-11-24 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.167 a 32.171; `docs/logs/2026-11-24-qr1-aece14c/`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: SL-0 (PGO); custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
-`capture_compat=on`.
+`windows-pending.md`: custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
+`capture_compat=on`; por último, SL-0 (PGO; `plan.md` 4).
 
 ## 4. Passagens em aberto
 - Para codador: nada (`inbox/coder.md`).

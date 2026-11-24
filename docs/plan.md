@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-11-23 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
+Atualizado: 2026-11-24 · `dev` no commit deste arquivo · `main` em `85beb24` (marco de 2026-11-14).
 
 ## 1. Ordem agora
 
@@ -23,7 +23,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **PGO (SL-0, `windows-pending.md`):** o único item parado que age no trabalho de CPU da trás.
+- **Teste da espera (32.170, `windows-pending.md`):** sem ele nenhum corte de trabalho da trás vira quadro.
 - **VM-1 (`gpu-contract-inventory.md` 7.10.47 e 7.10.48):** resolvido no `dev`; antes do `main` falta a partida por modo.
 
 ## 3. Esperando
@@ -47,6 +47,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2; `history/agents-record.md` 5 |
 | **Custo do diagnóstico por camada** (usuário, 2026-11-23): o overlay praticamente sem impacto no FPS; `EDEN_BACK_THREAD_STATS=1` com o mínimo de custo e ainda útil; `medio`, custo médio; `full`, todo o diagnóstico sem se preocupar com desempenho. Hoje os níveis só escolhem o que se imprime: 276 sondas atrás de `BackStats::Enabled()` rodam em qualquer nível, contra 35 atrás de `BackStats::Probes`. `entregue` no `dev` (3.39), sem build do Windows | `back-thread-split-plan.md` 3.38, 3.39 |
 | **Meta de desempenho no Ocarina (sacada): ~60 FPS (~16,7 ms)** — 20% acima do Fritchii `v6.0` (`c36d853`, 50 FPS), **sem caminho por jogo**; reescrita do draw em paralelo passa à frente de cortes pequenos (<3 ms/quadro não se inicia) | `draw-path-plan.md` 16; `performance-roadmap.md` 1 |
+| Clang medido sem ganho, **descartado**; **PGO (SL-0) fica por último**, depois de todos os itens de desempenho, e não se propõe antes disso (usuário, 2026-11-24) | `windows-pending.md` (última linha); `critical-path-study.md` 8.6 |
 | Orçamento cumulativo contra âncora fixa (`AGENTS.md` 4); FE mira 30 FPS no console; medir em `Release`; custo no Bananza pede resolução de 5% em draws/s; conferir commit no título da janela | `perf-ledger.md` 2, 7; `src/CMakeLists.txt` |
 | Grão segurado 4 B (`grain-4`), D1/T4.0/T4.1 ligados; janela de storage nativo 8 MiB (`MARK`/`SYNC`) | `t4-coherence-fix-plan.md` 4.1, 9; `gpu-contract-inventory.md` 7.9.22 |
 | `gpu_written_lists=cut` padrão (sem ele Bananza e Ocarina perdem imagem); escrita além da marca do binding não entra na lista (`EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0` para exato) | `gpu-produced-data-plan.md` 15.25, 15.58 |
