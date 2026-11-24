@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156; BAL e P-4 `retirado`, no registro). **Aberta: a divisão Trás/Render** (32.167, 32.168). Rodada de 32.169: `qmd_read=inline` empatou, `verify` zerado, `macro_on_back=off` piorou e está descartado. **Próximo: `qmd_read=direct` com contagem de `Finish`, e o nosso perfil por função de `aece14ca`** | 32.156 a 32.169; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156; BAL e P-4 `retirado`, no registro). `macro_on_back=off` descartado (32.169). QR-1 `inline` zera o `Finish` da trás (~290/s a ~1/s), sem ganho de quadro: a espera foi para a Frente em canal suspenso, atrás do pouso `fenced` do SL-2 (32.170). Perfil por função fechado (32.171): trás 22,2 contra 13,7 ms de trabalho. **Próximo: a rodada de 32.170 (`at-once` com `qmdi`)** | 32.156 a 32.171; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -436,3 +436,58 @@ Overlay por thread, ms por quadro, trabalho (+giro):
 - **Captura nova para o perfil por função:** `vibeden_2026-11-24_070836` (kernel 99 MB), de `combo-sl` neste build. O
   usuário não conseguiu converter no Windows (sem a mensagem de erro); o PDB de `aece14ca` vale enquanto não houver
   outro `all`.
+
+### 32.170 Leitura da rodada de 32.169: `inline` zera o `Finish` sozinho e o quadro não muda; a espera foi para a Frente (planejador, 2026-11-24; `aece14ca`, `Release` nos quatro `.info`; `docs/logs/2026-11-24-qr1-aece14c/`; uma partida por braço)
+
+| Braço | Quadro (overlay) | `Finish` da trás | Trás ociosa | Frente dormindo em canal suspenso | Submits |
+| --- | --- | --- | --- | --- | --- |
+| `combo-sl` (`073052`) | 38,0 ms médio (janelas de 33,3 a 38,5) | sem stats | | | |
+| `combo-sl qmd` (`073237`) | 36,5 ms médio (35,7 a 40,0) | sem stats | | | |
+| `medio combo-sl qmdv` (`070456`, 32.169) | 38,9 | 285/s, 194 ms/s | 10,4% | 56 ms/s | 1.727/s |
+| `medio combo-sl qmdi` (`073405`) | 34,5 a 35,7 | 0,5 a 2/s | 26,3% | 207 ms/s | 1.326/s |
+| `medio combo-sl qmd` (`073538`) | 37,0 a 38,5 | 0,5 a 3/s | 27,4% | 223 ms/s | 1.249/s |
+
+- **Retirada da hipótese de 32.169** ("com `inline`, a leitura do outro escopo paga o mesmo `Finish`"): o `inline` sozinho leva
+  o `Finish` de ~290/s a ~1/s. O `direct` não acrescenta nada medido; o modo relaxado não é preciso.
+- **Não foi demonstrado ganho de quadro** (36,5 contra 38,0 ms, com janelas que variam 5 ms dentro de uma partida). **A
+  espera mudou de lugar pela terceira vez** (32.157): a trás deixou de dormir no `Finish` e passou a ficar ociosa; a Frente
+  passou a dormir ~8 ms por quadro em canal suspenso, à espera do release que o SL-2 pousa atrás de um fence
+  (`Release landing (SL-2)`: 1.748 releases/s atrás de fence próprio, **1,33 ms em média do release ao pouso**; 587
+  acquires nativos suspensos por segundo). Antes, o `Finish` da trás adiantava esses pousos de carona.
+- **Ninguém está saturado:** Frente 54% ocupada, 24% esperando dreno, 22% dormindo em canal suspenso; trás 73% ocupada.
+  O quadro é a cadeia Frente → trás → GPU → Frente, ~22 voltas por quadro.
+- **Próximo teste, sem código (hipótese):** com o `Finish` fora, o pouso `at-once` (padrão; o release pousa quando a trás
+  o roda) deixa de ter espera de GPU no caminho. Braços: `pin combo ind qmdi` e `pin combo ind sl134 qmdi` (SL-1, 3 e 4
+  sem o SL-2) contra `combo-sl qmdi`. Derruba: quadro igual com a Frente esperando dreno no lugar do canal suspenso.
+- **QR-1 fica no `dev`, desligado, até esse teste**: sozinho não rende, mas é a condição dele. Os perfis `qmd`, `qmdv` e
+  `mob0` saíram do script.
+
+### 32.171 A nossa trás por função em `aece14ca`, contra o Fritchii v6.2 (planejador, 2026-11-24; captura do usuário de `combo-sl`, 2,05 s, ~52 quadros, 14.206 amostras, PDB casado; `perfil-cpu-20261124-070857_Main_combo-sl_aece14c.json.gz` na pasta da rodada)
+
+ms por quadro, inclusivo; o nosso lado tem ±5% (o número de quadros da janela vem do overlay) e rodou sob a captura.
+
+| | Fritchii v6.2 (32.168) | Nós |
+| --- | --- | --- |
+| **Trás na CPU** | 15,4 | 28,2 |
+| giro (laço e espera da render) | ~1,7 | 5,2 (`BackLoopImpl` 3,3; `RenderThread::Channel` 2,0) |
+| **Draw** | 7,9 | 10,3 |
+| · metade de buffers (`MemStage::FillDrawHere` lá; `ConfigureSplitImpl` aqui) | 5,3 | 5,3 |
+| · handles e pacote para a render | ~1 | 3,4 (`CaptureHandles` 1,35; `RenderViewState::Fill` 1,32; `TryPostDraw` próprio 0,72) |
+| · busca do pipeline | 0,6 | 0,6 |
+| **Compute** | 1,9 | 4,7 (dispatch 1,75 contra 1,04 lá; upload inline 1,56; report com fence 0,74) |
+| **3D fora do draw** | 2,3 | 4,1 (query 1,16 contra 0,46; uniformes 1,18; `CatchUpRender` em reset e idle 0,45) |
+| **Render: tocar os draws** | 4,7 | 8,9 (`ConfigureImpl` 7,05 contra 2,8 lá) |
+| giro da render | ~7,6 | 9,75 |
+| **Frente na CPU** | 15,1 | 21,4 (`WaitForBack` 7,0 de giro) |
+
+- **A marca de decisão de 32.167 passa com o build de hoje:** trabalho da trás ~22,2 contra ~13,7 ms (CPU menos o giro e, aqui, ~0,8 de
+  custo da própria captura; 8,5 de diferença);
+  draw 2,4, compute 2,8 e 3D fora do draw 1,8 explicam 7,0.
+- **A forma da divisão do draw é a mesma** (buffers na trás, pipeline e imagens na render): a parte de 32.160 retirada em
+  32.167 estava certa na forma e errada no custo. A diferença do draw na trás é o que se paga para **entregar** o draw à
+  render (handles e pacote, 3,4 contra ~1), não uma etapa que falte mover.
+- **A render também custa o dobro por draw** (8,9 contra 4,7), mas gira 9,75 ms: não limita hoje.
+- **`CatchUpRender` soma 1,9 ms por quadro na trás** (giro esperando a render em leitura de macro, reset de contador,
+  upload inline, idle), fora do draw.
+- **Ordem:** primeiro a espera (32.170: sem ela nenhum corte de trabalho virou quadro, como o P-4); depois, por tamanho,
+  compute (2,8), entrega do draw (2,4), 3D fora do draw (1,8). Desenho de cada um só depois do teste de 32.170.
