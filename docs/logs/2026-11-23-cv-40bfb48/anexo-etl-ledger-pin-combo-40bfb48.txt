@@ -1,0 +1,43 @@
+capture 3370.7 ms, process vibeden.exe (32400); times in ms per frame
+GPU               on the CPU  20.07 (50.6%), waiting  19.16 in   42.0 waits
+GPUBack           on the CPU  28.27 (71.3%), waiting  11.21 in   44.5 waits
+GPURender         on the CPU  22.16 (55.9%), waiting  16.79 in   10.5 waits
+GPUFencingThread  on the CPU   1.22 ( 3.1%), waiting  38.30 in   16.6 waits
+VulkanWorker      on the CPU  13.86 (35.0%), waiting  25.17 in   76.1 waits
+VulkanPresent     on the CPU   0.56 ( 1.4%), waiting  38.05 in    2.4 waits
+CPUCore_0         on the CPU  34.75 (87.6%), waiting   4.10 in   92.1 waits
+-- GPU: waits by who woke it (count, total, ms each)
+   GPUBack               28.1    9.80   0.349
+   GPUFencingThread       4.1    4.15   1.014
+   idle                   3.7    3.26   0.892
+   other                  0.3    0.51   1.661
+   CPUCore_0              1.2    0.46   0.397
+   CPUCore_3              0.5    0.29   0.576
+-- GPUBack: waits by who woke it (count, total, ms each)
+   GPU                   11.6    9.20   0.795
+   GPURender              2.8    0.58   0.208
+   idle                   1.0    0.58   0.549
+   CPUCore_1              4.1    0.21   0.052
+   GPUFencingThread       1.8    0.15   0.088
+   preempted              7.5    0.10   0.014
+-- GPURender: waits by who woke it (count, total, ms each)
+   GPUBack                8.8   16.43   1.870
+   idle                   0.6    0.20   0.317
+   CPUCore_0              0.2    0.03   0.169
+   other                  0.1    0.03   0.193
+   CPUCore_5              0.1    0.02   0.184
+   CPUCore_4              0.1    0.02   0.160
+== while GPUBack waited (by who woke it), GPU was:
+   woken by GPU                  9.20: waiting for GPUFencingThread 3.93, waiting for idle 2.90, on the CPU 0.85, waiting for other 0.48
+   woken by GPURender            0.58: on the CPU 0.33, waiting for GPUBack 0.25
+   woken by idle                 0.58: on the CPU 0.46, waiting for GPUBack 0.11
+   woken by CPUCore_1            0.21: on the CPU 0.12, waiting for GPUBack 0.09
+   woken by GPUFencingThread     0.15: on the CPU 0.10, waiting for GPUBack 0.06
+== while GPU waited (by who woke it), GPUBack was:
+   woken by GPUBack              9.80: on the CPU 9.07, waiting for GPURender 0.25, waiting for idle 0.11, waiting for CPUCore_1 0.09
+   woken by GPUFencingThread     4.15: waiting for GPU 3.93, on the CPU 0.22
+   woken by idle                 3.26: waiting for GPU 2.90, on the CPU 0.36
+   woken by other                0.51: waiting for GPU 0.48
+   woken by CPUCore_0            0.46: waiting for GPU 0.36, on the CPU 0.10
+   woken by CPUCore_3            0.29: waiting for GPU 0.24
+   woken by CPUCore_4            0.16: waiting for GPU 0.08, on the CPU 0.08
