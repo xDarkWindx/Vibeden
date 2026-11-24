@@ -427,6 +427,7 @@ private:
         bool Record(T& command) {
             using FuncType = TypedCommand<T>;
             static_assert(sizeof(FuncType) < sizeof(data), "Lambda is too large");
+            static_assert(alignof(FuncType) <= DataAlignment, "Lambda is more aligned than the chunk's storage");
 
             if (command_offset == 0 && VideoCommon::BackStats::Enabled()) {
                 first_frame = VideoCommon::BackStats::shared.frame.load(std::memory_order_relaxed);
@@ -471,7 +472,12 @@ private:
         size_t command_offset = 0;
         u64 first_frame = 0;
         bool submit = false;
-        alignas(std::max_align_t) std::array<u8, 0x8000> data{};
+        /// The storage's own alignment bounds what a recorded command may ask for: Record aligns the offset, which
+        /// only aligns the address when `data` itself is at least as aligned. std::max_align_t is 8 on Windows, and a
+        /// command that captures a 16-byte aligned value was then built misaligned: cl moves it unaligned, clang-cl
+        /// uses an aligned move and faults (the first clang-cl build, right after the opening video).
+        static constexpr size_t DataAlignment = 64;
+        alignas(DataAlignment) std::array<u8, 0x8000> data{};
     };
 
     struct State {
