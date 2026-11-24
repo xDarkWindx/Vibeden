@@ -296,7 +296,8 @@ void DynamicTableEntries(const IR::Inst& load, u32& dropped, DynamicLeaf& declar
         const u32 index{holder->Arg(0).U32()};
         const auto add = [&](const StorageBufferAddr& slot) {
             const StorageBufferAddr entry{.index = slot.index, .offset = slot.offset, .indirect = indirect};
-            if (std::ranges::find(entries, entry) == entries.end()) {
+            if (std::ranges::none_of(entries, // a predicate: see CollectPointerSlots
+                                     [&](const StorageBufferAddr& other) { return other == entry; })) {
                 entries.push_back(entry);
             }
         };
@@ -376,7 +377,9 @@ void ResolvePhiBases(StorageInfo& info) {
                     .index = phi_base.index, .offset = static_cast<u32>(offset), .indirect = phi_base.indirect};
                 auto& candidates{phi_base.indirect == ~0U ? declared.array_slots : declared.table_entries};
                 const auto& known{phi_base.indirect == ~0U ? declared_slots : declared_entries};
-                if (known.contains(candidate) && std::ranges::find(candidates, candidate) == candidates.end()) {
+                if (known.contains(candidate) && // a predicate: see CollectPointerSlots
+                    std::ranges::none_of(candidates,
+                                         [&](const StorageBufferAddr& other) { return other == candidate; })) {
                     candidates.push_back(candidate);
                 }
             }

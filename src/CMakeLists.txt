@@ -173,6 +173,10 @@ else()
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=shadow>
             $<$<COMPILE_LANGUAGE:C,CXX>:-Werror=unused>)
     elseif (CXX_CLANG_CL)
+        # The same Windows definitions the cl build gets above: without NOMINMAX windows.h turns std::min and
+        # std::numeric_limits<>::max() into its macros, and UNICODE keeps the two builds on the same Win32 entry points.
+        add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS
+                                NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
         # clang-cl reads -Wall as cl's /Wall, which is clang's -Weverything (hundreds of warnings per file, most of them
         # from third-party headers); /W4 is its spelling of -Wall -Wextra.
         add_compile_options(
