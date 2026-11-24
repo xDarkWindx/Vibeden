@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 28124 KiB em 29 pastas, 96 partidas.
+- Total guardado: 28921 KiB em 29 pastas, 96 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -135,7 +135,9 @@ está na linha da pasta no `README.md`.
 | --- | --- | --- | --- | --- | --- |
 | `2026-11-23-cv-40bfb48` | `anexo-etl-ledger-pin-combo-40bfb48.txt` | txt | `findings.md` ("De que é feita a espera da trás no Combo") | `6a8f79be` | 2 |
 | `2026-11-23-cv-40bfb48` | `anexo-etl-ledger-fritchii-v62.txt` | txt | `findings.md` ("De que é feita a espera da trás no Combo") | `f6fd81a0` | 2 |
+| `2026-11-23-cv-40bfb48` | `anexo-etl-ledger-combo-sl-40bfb48.txt` | txt | `findings.md` ("De que é feita a espera da trás no Combo") | `cfc43b21` | 2 |
 | `2026-11-23-cv-40bfb48` | `anexo-cvtrace-pin-combo-40bfb48.jpg` | jpg | `findings.md` ("De que é feita a espera da trás no Combo") | `4dcf0507` | 762 |
+| `2026-11-23-cv-40bfb48` | `anexo-cvtrace-combo-sl-40bfb48.jpg` | jpg | `findings.md` ("De que é feita a espera da trás no Combo") | `9687fdd5` | 794 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-sl-eda2322-37ms.webp` | webp | `draw-path-plan.md` 32.164 | `47cbb67a` | 466 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-sl-64b0137-38ms.webp` | webp | `draw-path-plan.md` 32.164 | `7408aea2` | 408 |
 | `2026-11-23-bal-95637be` | `anexo-overlay-combo-bal-p4-95637be-44ms.webp` | webp | `draw-path-plan.md` 32.164 | `06a2f2c5` | 372 |
