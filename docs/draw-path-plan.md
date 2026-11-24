@@ -549,3 +549,24 @@ do SL-5 (`Maxwell3D::FrontTakeListDraw`, saída `MacroOnBack`). Teste: `combo-sl
 por thread. Ressalva: a Frente passa a carregar esse trabalho e pode virar ela o limite; `macro_on_back=on` valeu −3,2 ms
 quando entrou, sem a render ligada.
 
+### 32.168 A trás do Fritchii v6.2 por função (planejador, 2026-11-24; ETL do usuário, 2,1 s, 120 quadros; símbolos do PDB público da v6.2, 4.819 amostras resolvidas e 4 não; `docs/logs/2026-11-23-cv-40bfb48/anexo-perfil-por-funcao-fritchii-v62.txt`)
+
+Amostragem de 1 ms; ~1.850 amostras por thread, então ±0,1 ms por linha. Tempo inclusivo, ms por quadro de 17,5 ms.
+
+| Thread dele | Na CPU | O que faz |
+| --- | --- | --- |
+| Trás | 15,4 | `GpuSplit::Execute` 14,0: `Maxwell3D::CallMethod` 9,2, do qual `RasterizerVulkan::Draw` 7,9 (`OneFollowerDraw::FillRing` 6,6, `MemStage::FillDrawHere` 5,3); compute 1,9 (`NativeQmdScheduler::Signal` 1,8); `ApplyPairs` 0,5 e `CallConstBufferWords` 0,5; giro do laço ~1,0 |
+| Render | 16,0 | `RenderMain` 15,1, mas `PlayDraw` só 4,7 (`PrepareDraw` 4,4), clears e queries ~2: **o resto, ~7 a 8 ms, é giro** |
+| Frente | 15,1 | `DmaPusher::Step` 12,2: `FrontCallMultiMethod` 6,0, **macros na Frente** (`FrontRunMacroFeatures` 3,1), `FrontDmaRead` 3,0, `GpuSplit::WaitFor` 2,5 |
+
+- **A render deles não trabalha mais que a nossa** (~7 a 8 ms contra ~10): "render 15,8" no overlay deles é CPU com giro.
+  **A diferença é a trás: ~14,4 ms de trabalho lá contra 24 a 25 aqui.**
+- **Contra os nossos baldes do Combo (32.162, perfil `100521`, build antigo, de antes da camada 2):** draw 10,1 aqui contra
+  7,9 lá; registradores e macros 4,4 contra ~2 (lá as macros 3D rodam na Frente); compute 3,7 contra 1,9; mais `Park` 1,3
+  e query, sync e alocação (~4) aqui. Os três primeiros somam ~6,4 ms: **passa a marca de decisão de 32.167**, com a
+  ressalva de que o nosso lado é de um build antigo. Falta o nosso ETL de hoje com símbolos para fechar a tabela.
+- **Não é uma função só:** a diferença está espalhada por draw, registradores e compute, como em 32.162.
+- **Há código por título lá:** `OotMacros::Detail::E02` e `OotFrontContext` na Frente (macros do Ocarina compiladas à mão).
+  Não se copia (`AGENTS.md` 4); o que vale é a forma geral, as macros na Frente.
+- **Reforça o teste `mob0`** (`macro_on_back=off`) de 32.167.
+
