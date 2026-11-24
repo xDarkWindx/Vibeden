@@ -342,6 +342,7 @@ const std::array<ExpectedLine, 64> LINES{{
     {"Draw shortcuts (draw-path-plan 18.2):", Level::Full, Group::Descriptors},
     {"Quiet invalidations (ID-0):", Level::Full, Group::Held},
     // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
+    // "QMD reads (qmd_read, QR-1": printed only with qmd_read other than flush (basic, perf); asserted in the policy-lines case.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
@@ -2148,11 +2149,12 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         NewGame("1");
         const std::vector<std::string> lines = Window();
         CHECK_FALSE(Has(lines, "Draw sides parallel")); // draw_sides=split by default
+        CHECK_FALSE(Has(lines, "QMD reads (qmd_read")); // qmd_read=flush by default
         CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=cut by default
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
         const std::filesystem::path log =
             std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
-        const int status = std::system(fmt::format("BSH_POLICY_CHILD=1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off "
+        const int status = std::system(fmt::format("BSH_POLICY_CHILD=1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off,qmd_read=verify "
                                                    "'{}' '[policy-lines]' > '{}' 2>&1",
                                                    exe.string(), log.string())
                                            .c_str());
@@ -2171,6 +2173,23 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
     const std::vector<std::string> lines = Window();
     CHECK(Has(lines, "Draw sides parallel (PD-1b, draw-path-plan 26)"));
     CHECK_FALSE(Has(lines, "GPU-written command lists (15.13):"));
+    // QR-1: the QMD reads line, with qmd_read=verify, says both scopes and raises on a difference of either.
+    REQUIRE(Core::Policy::Session().qmd_read == Core::Policy::QmdRead::Verify);
+    NewGame("1");
+    auto& inline_scope = shared.qmd_read[QmdRead::Scope::Inline];
+    auto& other_scope = shared.qmd_read[QmdRead::Scope::Other];
+    inline_scope.reads.store(30);
+    other_scope.reads.store(10);
+    other_scope.mismatched_reads.store(10);
+    other_scope.mismatched_total.store(10);
+    const std::vector<std::string> qmd_lines = Window();
+    const std::string qmd_line = Find(qmd_lines, "QMD reads (qmd_read, QR-1): qmd_read=verify; reads inline 3/s, other 1/s");
+    INFO(qmd_line);
+    CHECK_FALSE(qmd_line.empty());
+    CHECK(Contains(qmd_line, "other: region marked GPU-modified 0/s, verify mismatches (must be 0) 1/s, 10 in the window, 10 in total"));
+    CHECK(inline_scope.reads.load() == 0); // taken with the line
+    CHECK(other_scope.mismatched_total.load() == 10); // the total is kept
+    other_scope.mismatched_total.store(0);
 }
 
 TEST_CASE("BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines", "[back-stats][span-gate]") {

@@ -32,6 +32,11 @@
         combo    = @{ EDEN_POLICY = 'render_thread=on,macro_query_reads=stale' }
         sl       = @{ EDEN_POLICY = 'front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all' }
         ind      = @{ EDEN_POLICY = 'gpu_written_lists=indirect' }
+        # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU. qmdi: exact, only the QMD an inline launch
+        # just wrote; qmd: relaxed, every QMD; qmdv: both compared with today's read, counted and logged (compose: "pin combo sl qmdv").
+        qmdi     = @{ EDEN_POLICY = 'qmd_read=inline' }
+        qmd      = @{ EDEN_POLICY = 'qmd_read=direct' }
+        qmdv     = @{ EDEN_POLICY = 'qmd_read=verify' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

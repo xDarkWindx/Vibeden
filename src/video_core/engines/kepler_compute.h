@@ -323,6 +323,10 @@ private:
     /// ProcessNativeMethod at 0x107), and the ones in force while that QMD's releases run. Back thread only.
     InlineQmdTargets next_inline_qmd_targets{};
     InlineQmdTargets inline_release_targets{};
+    /// QR-1 (qmd_read=inline|direct|verify): the GPU address of the QMD the 0x107 launch running now has just written
+    /// from native_registers + 0xc8, set only for the length of that launch (a scope guard clears it, early returns
+    /// included). A QMD read at this address in that launch is the "inline" scope of video_core/qmd_read.h. Back thread only.
+    std::optional<u64> inline_qmd_address{};
     /// SL-4 (front_release_notes=all): what the front predicted for the next QMD signal the back runs (a PCAS method, or
     /// the launch of an inline QMD): the first releases in order, each bound to the device word the front noted
     /// (C3-B2), and how many releases in all. Set by a deferred call right before the signal's entry, taken by

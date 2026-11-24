@@ -47,6 +47,7 @@
 #include "video_core/held_shape.h"
 #include "video_core/macro_on_back.h"
 #include "video_core/macro_read_md.h"
+#include "video_core/qmd_read.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/shader_build_stats.h"
@@ -591,6 +592,8 @@ struct Shared {
     UniformStreamReuse::KeepCounters uniform_stream_keep;
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): the geometry bindings kept and syncs skipped.
     GeometryBindingMemo::Counters geometry_bind_memo;
+    /// Experiment QR-1 (policy qmd_read): the QMD reads of the compute engine, counted only with the policy off "flush".
+    QmdRead::Counters qmd_read;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.

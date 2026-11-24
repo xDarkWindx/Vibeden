@@ -303,6 +303,8 @@ MUTATIONS = [
     ('parallel-line-always', 'Core::Policy::Session().draw_sides_parallel) {', 'true) {', [PER_LEVEL, POLICY]),
     # 3.38: the GPU-written list line prints whatever the policy.
     ('gpu-lists-line-always', 'if (!emit || Core::Policy::Session().gpu_written_lists_cut) {', 'if (true) {', [POLICY]),
+    # QR-1: the QMD reads line prints with the policy at flush too.
+    ('qmd-line-always', 'qmd_mode != QmdRead::Mode::Flush) {', 'true) {', [POLICY]),
     # 3.38: the short form of an alarm prints without the alarm.
     ('alarm-only-ignores-alarm', '        if (emit && (alarm)) {', '        if (emit) {', [ALARMS]),
     # 3.38: the draw ends line keeps its full form below its level (zeros for what was not counted).
