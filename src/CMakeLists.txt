@@ -177,6 +177,9 @@ else()
         # std::numeric_limits<>::max() into its macros, and UNICODE keeps the two builds on the same Win32 entry points.
         add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_DEPRECATE _SCL_SECURE_NO_WARNINGS
                                 NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+        # The cl build's linker flags too: without /DEBUG the Release link writes no PDB, and a crash of this build
+        # cannot be named (the first one could not).
+        set(CMAKE_EXE_LINKER_FLAGS_RELEASE "/DEBUG /MANIFEST:NO /INCREMENTAL:NO /OPT:REF,ICF" CACHE STRING "" FORCE)
         # clang-cl reads -Wall as cl's /Wall, which is clang's -Weverything (hundreds of warnings per file, most of them
         # from third-party headers); /W4 is its spelling of -Wall -Wextra.
         add_compile_options(
