@@ -2812,20 +2812,24 @@ TEST_CASE("policy front_release_notes: inline by default, all selectable, said i
     CHECK(P::kEntries[41].alias.empty());
 }
 
-TEST_CASE("policy qmd_read: flush by default, direct and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().qmd_read == P::QmdRead::Flush);
     CHECK(Resolve().resolution.selected[42].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}).qmd_read == P::QmdRead::Inline);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).qmd_read == P::QmdRead::Direct);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=verify"}}).qmd_read == P::QmdRead::Verify);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=flush"}}).qmd_read == P::QmdRead::Flush);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}), {}, settings)[0].text.ends_with(
+        ", qmd_read=inline (origin: EDEN_POLICY; experimental: experiment QR-1, exact: the QMD an inline launch has just "
+        "written is served from the engine's registers, other QMDs flush as before; off by default; boundary: process)"));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}), {}, settings)[0].text.ends_with(
-        ", qmd_read=direct (origin: EDEN_POLICY; experimental: experiment QR-1, relaxed: a QMD is read from guest memory "
-        "without the flush of the GPU-modified region (no wait for the GPU); a field the GPU wrote and that was not "
-        "downloaded yet reads stale; off by default; boundary: process)"));
+        ", qmd_read=direct (origin: EDEN_POLICY; experimental: experiment QR-1, relaxed: as inline, and the other QMDs are "
+        "read from guest memory without the flush of the GPU-modified region (no wait for the GPU); a field the GPU wrote "
+        "and that was not downloaded yet reads stale; off by default; boundary: process)"));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=verify"}}), {}, settings)[0].text.ends_with(
-        ", qmd_read=verify (origin: EDEN_POLICY; experimental: experiment QR-1: reads direct and flushing, counts and "
-        "logs the differences, uses the flushing read (as flush); boundary: process)"));
+        ", qmd_read=verify (origin: EDEN_POLICY; experimental: experiment QR-1: reads the way of direct and of flush, "
+        "counts and logs the differences per scope, uses the flushing read (as flush); boundary: process)"));
     // The other policies do not move it, and it moves no other.
     CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).qmd_read == P::QmdRead::Flush);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).front_release_notes_all);
@@ -2837,10 +2841,11 @@ TEST_CASE("policy qmd_read: flush by default, direct and verify selectable, said
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[42].name == "qmd_read");
-    CHECK(P::kEntries[42].modes.size() == 3);
+    CHECK(P::kEntries[42].modes.size() == 4);
     CHECK(P::kEntries[42].modes[0].name == "flush");
-    CHECK(P::kEntries[42].modes[1].name == "direct");
-    CHECK(P::kEntries[42].modes[2].name == "verify");
+    CHECK(P::kEntries[42].modes[1].name == "inline");
+    CHECK(P::kEntries[42].modes[2].name == "direct");
+    CHECK(P::kEntries[42].modes[3].name == "verify");
     CHECK(P::kEntries[42].default_mode == 0);
     CHECK(P::kEntries[42].alias.empty());
     CHECK(P::kEntries[42].parse_alias == nullptr);

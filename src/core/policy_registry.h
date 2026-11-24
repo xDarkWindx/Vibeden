@@ -560,17 +560,25 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
 // qmd_read (experiment QR-1, video_core/qmd_read.h): how the compute engine reads a QMD it is about to run (the 256-byte
 // descriptor NativeQmdScheduler::Signal fetches). "flush" (the default) reads it through MemoryManager::ReadBlock, which
 // first flushes the GPU-modified regions under it to guest memory (a download, so a wait for the GPU), as before.
-// "direct" (experiment; RELAXED, declared) reads the guest memory as it is now (MemoryManager::ReadBlockUnsafe): no
-// download and no wait, but if the GPU wrote fields of the QMD that were not downloaded yet, the descriptor is stale.
-// "verify" reads both, compares them, counts the differences and uses the flushing one (as flush). Read when a compute
-// engine is made. No alias. Destination: promotion or retirement after the measure (docs/env-switches.md).
-inline constexpr std::array<Machine::Mode, 3> kQmdReadModes{{
+// "inline" (experiment; EXACT) serves from the engine's registers the read of the QMD the inline launch (method 0x107)
+// has just written, at the same address and inside that launch: nothing runs on the back between the write and the read,
+// and what the GPU had pending on those bytes was written before the inline copy; every other read flushes. "direct"
+// (experiment; RELAXED, declared) is "inline" and reads the other QMDs from guest memory as it is
+// (MemoryManager::ReadBlockUnsafe): a field the GPU wrote that was not downloaded yet reads stale. "verify" reads the way
+// of "direct" and the way of "flush", compares per scope (inline, other), counts and logs, and uses the flushing read.
+// Read when a compute engine is made. No alias. Destination: promotion or retirement after the measure.
+inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
     {"flush", "compat", ""},
+    {"inline", "experimental",
+     "experiment QR-1, exact: the QMD an inline launch has just written is served from the engine's registers, other "
+     "QMDs flush as before; off by default"},
     {"direct", "experimental",
-     "experiment QR-1, relaxed: a QMD is read from guest memory without the flush of the GPU-modified region (no wait for "
-     "the GPU); a field the GPU wrote and that was not downloaded yet reads stale; off by default"},
+     "experiment QR-1, relaxed: as inline, and the other QMDs are read from guest memory without the flush of the "
+     "GPU-modified region (no wait for the GPU); a field the GPU wrote and that was not downloaded yet reads stale; off "
+     "by default"},
     {"verify", "experimental",
-     "experiment QR-1: reads direct and flushing, counts and logs the differences, uses the flushing read (as flush)"},
+     "experiment QR-1: reads the way of direct and of flush, counts and logs the differences per scope, uses the flushing "
+     "read (as flush)"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
@@ -652,7 +660,7 @@ enum class GeometryBindMemo : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2 };
 
 /// Projection of qmd_read, in the order of its modes (video_core/qmd_read.h Mode takes the same values).
-enum class QmdRead : std::uint8_t { Flush = 0, Direct = 1, Verify = 2 };
+enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -760,7 +768,7 @@ struct Snapshot {
     bool front_release_notes_all;
     /// gpu_written_lists (docs/critical-path-study.md 8.6, SL-5): true for "indirect" only.
     bool gpu_written_lists_indirect;
-    /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 direct, 2 verify.
+    /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 inline, 2 direct, 3 verify.
     QmdRead qmd_read;
 };
 
