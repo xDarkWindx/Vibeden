@@ -12,7 +12,7 @@ Segue `AGENTS.md` 1: abrir e chegar ao jogo, depois imagem e som, depois velocid
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **Divergência `gpu_list_reads=verify` (`094916`, `>= 1.024` entradas em `86,4–97,9 s`) — Etapa 1** | Acionou "Pare se" (`32.115`); reproduzir transição em `824fb44e` vs `99a68c06` (`verify`) e isolar `4850e0a7` (`LW-2b`) vs snapshot reaproveitado; controle seguro: `gpu_written_lists=cut,gpu_list_reads=entry` | usuário (Windows) / planejador | `draw-path-plan.md` 32.115; `logs/2026-11-22-blocos1-4-99a68c0/` |
-| 2 | **Desempenho do Ocarina** (Base `pin` 36 a 38 ms; Combo 37 a 38 ms; Clang igual) | **Espera:** QR-1 `inline` tira o `Finish` da trás (~290/s a ~1/s) e o quadro não muda; a Frente passa a dormir ~8 ms por quadro atrás do pouso `fenced` do SL-2 (32.170). Próximo: `at-once` com `qmdi`, sem código. **Trabalho:** trás 22,2 contra 13,7 ms do Fritchii v6.2, por função (32.171): compute, entrega do draw à render, 3D fora do draw; desenho depois do teste da espera. `macro_on_back=off` descartado | usuário / planejador | `draw-path-plan.md` 32.167 a 32.171 |
+| 2 | **Desempenho do Ocarina** (Base `pin` 36 a 38 ms; Combo 37 a 38 ms; Clang igual) | **Espera:** QR-1 `inline` tira o `Finish` da trás (~290/s a ~1/s) e o quadro não muda; a Frente passa a dormir ~8 ms por quadro atrás do pouso `fenced` do SL-2 (32.170). Par rodado pelo agente (32.172): sem o SL-2 o quadro cai ~1 ms e surge um engasgo de ~150 ms por minuto; falta o `medio` para ver onde a espera foi. **Trabalho:** trás 22,2 contra 13,7 ms do Fritchii v6.2, por função (32.171): compute, entrega do draw à render, 3D fora do draw; desenho depois do teste da espera. `macro_on_back=off` descartado | usuário / planejador | `draw-path-plan.md` 32.167 a 32.172 |
 | 3 | **Memória de vídeo andando no Ocarina (VM-1)** | **Resolvido no `dev`, medido num par** (7.10.47): com `collector_reach=skip-free` o cache fica em 5,1 a 6,1 GB andando; em `legacy` vai a 10,5 GB. VM-1-D2 `entregue` (7.10.48). Falta antes do `main`: uma partida por modo, para o custo da passada e a imagem igual | usuário | `gpu-contract-inventory.md` 7.10.47 e 7.10.48 |
 | 4 | **Revisão em lote para o `main`** | Aprovados até `648b357` (`32.47`, `32.52`, `32.58`, `32.59`), diffs de 2026-11-21 (`AUD-B1`, `AUD-D1`..`D7`, `L4-0`, `L4-1`) e **Blocos Críticos 1–4** (`32.87`, `32.102`, `32.104`, `32.113`, `32.114`) | planejador | `draw-path-plan.md` 32.58–32.115 |
 | 5 | **Imagem do Ocarina (sombra/cena piscando) e jogos secundários** | Política `capture_compat=on` entregue e **aprovada** (`05a568ab`, `measurement.md` 5.1); pronta para captura multi-frame no Windows (Launch em `vibeden-cli.exe` no Nsight Graphics); S17/S18/S19 e `hwopus` 100 aguardam validação Windows | usuário (Windows) | `measurement.md` 5–5.1; `windows-pending.md`; `native-shader-gaps.md` S16.43 |
@@ -32,7 +32,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | --- | --- | --- |
 | Codador | Nada em aberto | `inbox/coder.md` |
 | Revisor | Nada: experimento chega ao revisor na promoção (`AGENTS.md` 4.1) | `inbox/reviewer.md` |
-| Usuário (Windows) | A rodada de 32.170 (cinco partidas, só `git pull`). Segue aberta a **Etapa 1 do `32.115`** | `windows-pending.md` |
+| Usuário (Windows) | A **Etapa 1 do `32.115`**. Rodadas de medida no Ocarina o agente roda sozinho numa sessão no Windows (`debug-server.md`) | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 

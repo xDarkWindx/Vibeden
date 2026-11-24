@@ -43,7 +43,7 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
   título carregado pela pasta não traz metadados (o ID continua certo). A outra é a que o usuário joga normalmente,
   com outro save: partida dela não serve de medida da praça. O Pokopia também é carregado pela pasta.
 - Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s **parado na
-  sacada** (usuário, 2026-11-14; o ponto "andando pela cena 3D", de `docs/gpu-contract-inventory.md` 7.5.26, foi
+  sacada**, com a câmera erguida até o ponto de FPS mais baixo, sem andar (pelo servidor de depuração: direcional direito para cima 8 e depois 3 quadros a partir da vista do load; `draw-path-plan.md` 32.172; deixar a câmera na vista do load dá ~3 FPS a mais) (usuário, 2026-11-14; o ponto "andando pela cena 3D", de `docs/gpu-contract-inventory.md` 7.5.26, foi
   aposentado: linha antiga de `windows-pending.md` que diz "andando" vale como "na sacada"); fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
 - **Alinhamento (desde 2026-11-17):** a janela são os **5 últimos relatórios da cena** (o trecho acima de 40 mil draws/s),

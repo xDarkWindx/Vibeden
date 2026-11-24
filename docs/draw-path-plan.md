@@ -491,3 +491,23 @@ ms por quadro, inclusivo; o nosso lado tem ±5% (o número de quadros da janela 
   upload inline, idle), fora do draw.
 - **Ordem:** primeiro a espera (32.170: sem ela nenhum corte de trabalho virou quadro, como o P-4); depois, por tamanho,
   compute (2,8), entrega do draw (2,4), 3D fora do draw (1,8). Desenho de cada um só depois do teste de 32.170.
+
+### 32.172 O par de 32.170 (ajuste 1 da outra sessão): sem o pouso `fenced` do SL-2 o quadro cai ~1 ms (2026-11-24; `52a8d3af`, `Release`; `docs/logs/2026-11-24-par-sl134-52a8d3a/`; duas partidas por braço, alternadas, dirigidas pelo agente pelo servidor de depuração, `debug-server.md`)
+
+Ocarina na sacada, câmera erguida até o ponto de FPS mais baixo (direcional direito para cima 8 e 3 quadros a partir da
+vista do load; mesma vista dos prints arquivados de `824fb44`), sem stats. Medida: `frame_times` de 60 s (intervalo
+entre presents do vi2), 5 s depois de parar a câmera. **Não se compara em absoluto** com o overlay das rodadas
+anteriores (outra grandeza e outra vista; 32.170 deu 38,0 ms no overlay para `combo-sl`).
+
+| Braço | Partidas (ordem) | Média | p50 | p99 | Máximo |
+| --- | --- | --- | --- | --- | --- |
+| `combo-sl qmdi` | 1 e 3 | 42,6 e 43,2 ms | 42,4 e 43,0 | 49,0 e 49,0 | 56 e 64 |
+| `pin combo ind sl134 qmdi` | 2 e 4 | 42,1 e 41,8 ms | 41,9 e 41,5 | 48,8 e 48,9 | **154 e 165** |
+
+- **Medido:** sem o SL-2 o quadro fica ~1,0 ms menor (42,9 contra 41,9 ms de média dos braços; 2,3%), nos dois pares
+  (0,55 e 1,39 ms). O ruído dentro do braço é de 0,3 a 0,6 ms: a diferença é real, mas pequena.
+- **Novo sem o SL-2:** um engasgo de ~150 ms por minuto, nas duas partidas; com o SL-2 o máximo fica em 64 ms. Hipótese
+  sem evidência sobre a causa.
+- **Não se sabe para onde foi a espera:** os braços `medio` de 32.170 (`Finish`, canal suspenso, drenos) não rodaram. O
+  critério de derrubada de 32.170 (quadro igual, com a Frente esperando dreno) não foi testado; o quadro não ficou igual.
+- **O que derrubaria:** um terceiro par na mesma sessão invertendo a ordem e sem a diferença.

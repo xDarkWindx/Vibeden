@@ -359,6 +359,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 
 | Pergunta | Resposta | Grau | Onde |
 | --- | --- | --- | --- |
+| Quanto o SL-2 (pouso `fenced`) custa no Combo com `qmdi`? | ~1,0 ms por quadro (42,9 contra 41,9 ms, 2×2 alternado, ruído 0,3 a 0,6 ms); sem ele surge um engasgo de ~150 ms por minuto. Espera não medida. | medido, `frame_times` | `draw-path-plan.md` 32.172 |
 | Algum fork deixa o agente dirigir o jogo e ver a tela? | Sim: Lichii (`aa891540`) e Fritchii (`dbd3d09`) têm servidor de depuração com MCP (entrada por quadro, print, log, memória); o do Lichii, mais novo, foi portado (DS-1). O `EDEN_NX2_KEY_SCRIPT` do `mkw_race_bench.sh` do Fritchii não existe no código dele. | verificado nos dois repositórios | `debug-server.md` 2 |
 | A saída F16 do S19 respeita a reserva uniforme? | Sim desde `f5559c0f`: guarda e declaração contam Rd+1 para RGB/RGBA com segundo destino RZ; S19-B1 fechado, fronteira coberta por 16 combinações. | verificado no diff e teste | `native-shader-gaps.md` S19.3 |
 | Que formas nativas o StarFox e o PRAGMATA pedem depois do `hwopus` 100? | 62 recusas em 15 famílias (TXD com handle uniforme, TEX.B 3D/array/LZ/F16, PLOP3 duplo, SULD/SURED/SUATOM 3D e array, TLD/TEX com LL, TLD4 com offset, BMSK, F2I/I2F). O REDUX com guarda passou a baixar em `7861a8d2`; resta cbuf por UR, que aguarda desenho. O `0xf69`/`0xf6c` não reservavam o banco uniforme. | medido | `native-shader-gaps.md` S19, S19.3 |
