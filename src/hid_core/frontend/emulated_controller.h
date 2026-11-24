@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <vector>
 #include <atomic>
@@ -80,6 +81,20 @@ struct AnalogSticks {
     AnalogStickState left{};
     AnalogStickState right{};
 };
+
+/// Full deflection of an analog stick axis (the debug server's input scales [-1, 1] by it).
+constexpr s32 HID_JOYSTICK_MAX = 0x7fff;
+
+/// Input from the debug server (docs/debug-server.md, "Input"). Buttons are ORed into the real
+/// ones; a stick that is set replaces the real stick and its direction buttons.
+struct InjectedInput {
+    NpadButton buttons{};
+    std::optional<AnalogStickState> left;
+    std::optional<AnalogStickState> right;
+};
+
+/// Asked on every read of the npad buttons and sticks while installed: the input to apply now.
+using InputInjector = std::function<std::optional<InjectedInput>()>;
 
 struct ControllerColors {
     NpadControllerColor fullkey{};
@@ -342,6 +357,9 @@ public:
 
     /// Returns the latest status of trigger input from the mouse
     NpadGcTriggerState GetTriggers() const;
+
+    /// Installs the debug server's injector, or removes it when empty. Never changes mappings.
+    void SetInputInjector(InputInjector injector);
 
     /// Returns the latest status of motion input from the mouse
     MotionState GetMotions() const;
@@ -636,6 +654,13 @@ private:
     mutable std::mutex callback_mutex;
     ::Common::unordered_map<int, ControllerUpdateCallback> callback_list;
     int last_callback_key = 0;
+
+    /// The injector's input now, or nothing when none is installed (one acquire load then).
+    std::optional<InjectedInput> Injected() const;
+
+    mutable std::mutex injector_mutex;
+    InputInjector injector;
+    std::atomic<bool> has_injector{};
 
     // Stores the current status of all controller input
     ControllerStatus controller;

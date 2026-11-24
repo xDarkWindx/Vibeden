@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <unordered_map>
 #include <utility>
@@ -23,6 +24,7 @@
 #include "core/core_timing.h"
 #include "core/cpu_manager.h"
 #include "core/debugger/debugger.h"
+#include "core/debugger/nx2_debug_tools.h"
 #include "core/device_memory.h"
 #include "core/file_sys/fs_filesystem.h"
 #include "core/file_sys/patch_manager.h"
@@ -74,6 +76,31 @@
 #include "video_core/video_core.h"
 
 namespace Core {
+
+// Ported from zortos293/lichii nx2 aa891540 (src/core/core.cpp). Always on: one relaxed add and
+// one relaxed store per guest present (hardware_composer.cpp, graphics_supervisor.cpp).
+std::atomic<u64> g_nx2_present_count{};
+static_assert(std::atomic<u64>::is_always_lock_free);
+std::array<std::atomic<u64>, 4096> g_nx2_present_times_ns{};
+static std::atomic<bool> g_vi2_presents_seen{};
+
+void ResetGuestPresentSource() {
+    g_vi2_presents_seen.store(false, std::memory_order_relaxed);
+}
+
+void RecordGuestPresent(GuestPresentSource source) {
+    if (source == GuestPresentSource::Vi2) {
+        g_vi2_presents_seen.store(true, std::memory_order_relaxed);
+    } else if (g_vi2_presents_seen.load(std::memory_order_relaxed)) {
+        return;
+    }
+    const u64 present = g_nx2_present_count.fetch_add(1, std::memory_order_relaxed) + 1;
+    const u64 present_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now().time_since_epoch())
+                               .count();
+    g_nx2_present_times_ns[present % g_nx2_present_times_ns.size()].store(
+        present_ns, std::memory_order_relaxed);
+}
 
 FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
                                          const std::string& path) {
@@ -448,10 +475,15 @@ struct System::Impl {
             game_info.version = title_version;
             room_member->SendGameInfo(game_info);
         }
+        // Started once the game has loaded and stopped first at shutdown, so the tools never see
+        // a half-built or half-destroyed system (docs/debug-server.md).
+        ResetGuestPresentSource();
+        debug_service = Nx2Debug::MaybeStartService(system, name, params.program_id);
         return SystemResultStatus::Success;
     }
 
     void ShutdownMainProcess() {
+        debug_service.reset();
         SetShuttingDown(true);
         Common::ADPF::Shutdown();
 
@@ -590,6 +622,8 @@ struct System::Impl {
     bool extended_memory_layout : 1 = false;
     bool exit_locked : 1 = false;
     bool exit_requested : 1 = false;
+    /// Declared last among the members so it is destroyed first.
+    std::unique_ptr<Nx2Debug::Service> debug_service;
 
     void EnsureGeneralChannelInitialized(System& system) {
         if (!general_channel_event) {

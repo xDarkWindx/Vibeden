@@ -37,6 +37,7 @@ add_executable(tests
     core/batch_decoder.cpp
     core/native_video_codec_name.cpp
     core/nx2_sysmix_ring.cpp
+    core/nx2_debug_server.cpp
     core/vfs_file_limit.cpp
     core/address_arbiter_kernel.cpp
     core/address_arbiter_contract.cpp

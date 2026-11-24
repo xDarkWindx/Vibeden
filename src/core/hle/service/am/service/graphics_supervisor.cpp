@@ -1010,6 +1010,10 @@ private:
             if (token && state != m_client_states.end()) {
                 result = QueueNativeImage(*state, packet);
                 available = ReportedAvailability(*state);
+                if (result.IsSuccess()) {
+                    // The game's own frame cadence, for the debug server (core/core.h).
+                    Core::RecordGuestPresent(Core::GuestPresentSource::Vi2);
+                }
             }
         }
         LOG_DEBUG(Service_AM, "VI2 present token={:#x}, image={}, slot={}, mask={:#x}, result={:#x}", token, packet[5], packet[4], available, result.raw);
