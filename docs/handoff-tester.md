@@ -3,14 +3,9 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: upload inline em sequências (`draw-path-plan.md` 32.199; linha em `windows-pending.md`)
-- `git fetch origin dev`, `git merge --ff-only`, build `all`; `BuildType` `Release` no `.info`.
-- **Ocarina embaixo da sacada, quatro `medio` alternadas, pela rota:** `pin combo ind sl134 qmdi idle nrte`,
-  `... nrte iur`, `... nrte`, `... nrte iur`.
-- Ler e relatar: quadro, `1% low`, `>40 ms/min`; `Back thread` (ocupação e `inline upload` %); a linha `Inline upload
-  runs` (palavras por sequência; os dois contadores que devem ser 0, e qualquer `[InlineUploadRuns]` com `LOG_ERROR`);
-  imagem e brilho a olho. Se der, uma captura de CPU de cada braço (`AccelerateInlineToMemory` na `GPUBack`).
-- Por partida: `run -DebugServer`, a rota, `quit`, `CloseMainWindow()`; travamento ao fechar: diga o braço.
+## 1. Agora: nada pendente
+- O controle de toda rodada passa a ser o perfil `base-nova` (onze políticas, `draw-path-plan.md` 32.201). A próxima
+  rodada vem com o próximo corte da trás; o planejador atualiza esta seção.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

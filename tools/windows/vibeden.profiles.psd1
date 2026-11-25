@@ -61,5 +61,7 @@
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
+        # The new base of draw-path-plan 32.201 (promotion pending review): every measured gain on, under one name.
+        'base-nova' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,gpu_written_lists=indirect,front_wake=event,acquire_equal=latched,front_release_notes=all,qmd_read=inline,native_acquire_fences=idle,native_read_back=trap-early,inline_upload_runs=run' }
     }
 }

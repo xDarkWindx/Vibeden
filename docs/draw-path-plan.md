@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Base nova `pin combo ind sl134 qmdi idle nrte` medida nos quatro jogos (32.198); falta desenho curto e revisão para virar padrão. **`inline_upload_runs=run` (32.199) `entregue`, desligado, falta Windows**: junta as palavras de upload inline seguidas num upload só (estimativa do codador: −1,5 a −2,5 ms da trás, hipótese) | 32.190 a 32.199; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Base nova com `inline_upload_runs=run`: 34,1 ms no Ocarina (32.201); promoção desenhada (onze políticas, `idle` só com armadilhas ativas no canal), **aguarda revisão do diff e a regra do `idle` em código**. Próximo corte da trás: alcances da render por query (1.535/s) e flush de memória (607/s) | 32.190 a 32.201; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -569,3 +569,31 @@ média das 7 ou 8 da janela. Imagem e brilho a olho no print da cena: iguais nos
   `nrte`; 82 e 87/s, de 1,6 e 1,9 ms, no `iur`.
 - **Ressalvas:** draws por quadro diferem (24, 20, 27, 25). Captura de CPU não feita nesta rodada (o handoff pedia
   "se der"); o quadro e o `inline upload` da trás já separam os braços.
+
+### 32.201 Leitura de 32.200 e o desenho curto da promoção da base nova (planejador, 2026-11-25; logs `699e1a2`, guardados em `docs/logs/2026-11-25-iur-a437a98/`)
+
+- **`inline_upload_runs=run`: −2,2 ms, medido.** Dois pares alternados: 36,3 contra 34,1 ms, ruído 0,3 e 0,2 ms; o upload
+  inline cai de 9,8% para 3,5% da trás; sequências de ~40 palavras; os dois contadores de erro em 0; imagem igual.
+- **O que sobra de alcance da render pela trás** (`E caught R up by entry`, igual nos dois braços, ~3.400/s): query 1.535/s
+  (9,7 ms/s parada), espera de ocioso 834/s, flush de memória 607/s (4,1 ms/s), cópia 132/s, draw emprestado 123/s.
+- **Base nova para promoção, onze políticas** (as dez de 32.198 e `inline_upload_runs=run`). Por política, o que é e o
+  que a derrubaria:
+
+| Política | Natureza | Medida que a sustenta | Derruba |
+| --- | --- | --- | --- |
+| `gpu_thread_placement=pin` | afinidade, só Windows | Base `pin` (34) | quadro pior em CPU com menos núcleos físicos |
+| `render_thread=on` | mitigação declarada (PD-2) | Combo (29 a 32) | imagem errada ou dono violado (`owner checks` ≠ 0) |
+| `macro_query_reads=stale` | **relaxado declarado** | PD2-E5-M1 (32.20) | macro que lê contador e decide imagem |
+| `gpu_written_lists=indirect` | exato por construção (SL-5) | 32.158 | `verify` com diferença |
+| `front_wake=event`, `acquire_equal=latched`, `front_release_notes=all` | SL-1, 3, 4; leitura sem trava declarada no 3 | 32.156, 32.173 | travamento de canal (alarme de 1 s) |
+| `qmd_read=inline` | exato por construção | 32.169 (`verify` 0) | `verify` com diferença no escopo inline |
+| `native_acquire_fences=idle` | **só com as armadilhas ativas no canal** | 32.194, 32.197 | imagem errada em título sem armadilhas |
+| `native_read_back=trap-early` | resíduo declarado (escrita da CPU segurada sobrescrita no pouso) | 32.189, 32.194, 32.197 | `trap-early-check` com diferença; brilho errado |
+| `inline_upload_runs=run` | exato (mesmos bytes, mesma ordem) | 32.200 | os dois contadores ≠ 0 |
+
+- **Regra que a promoção acrescenta:** `idle` vira efetivo só num canal em que `native_read_back` arma (canal nativo);
+  fora dele vale `quiet`, com o log dizendo qual valeu. Sem isso, um título de Switch 1 perderia o dado que a espera
+  entregava (V1.5). Precisa de código (pedido ao codador) e de um jogo de Switch 1 medido antes do `main`.
+- **Revisão do diff:** das armadilhas de leitura (32.182, 32.186, 32.188), do `inline_upload_runs` (32.199) e das SL-1,
+  3, 4 e 5, que nunca passaram pelo revisor (`inbox/reviewer.md`, depois do DS-1).
+- **Até a revisão:** a base fica como perfil (`play` não muda); o testador mede sempre com ela como controle.
