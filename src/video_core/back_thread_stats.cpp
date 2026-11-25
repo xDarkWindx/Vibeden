@@ -1358,6 +1358,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 op_ticks = Take(shared.read_back_op_ticks);
         const u64 host_ticks = Take(shared.read_back_host_ticks);
         const u64 wake_ticks = Take(shared.read_back_wake_ticks);
+        const u64 flushes = Take(shared.read_back_flushes);
+        const u64 finishes = Take(shared.read_back_finishes);
+        const u64 buffer_groups = Take(shared.read_back_buffer_groups);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             read_back != Core::Policy::NativeReadBack::Fence) {
             const auto per_read = [&](u64 ticks) {
@@ -1365,9 +1368,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
             };
             STATS_LINE(Storage, Medium, false,
                        "Read back wait (native_read_back={}): per read that flushed, queue to the sync operation {:.0f} "
-                       "us, operation without the host GPU {:.0f} us, host GPU {:.0f} us, wake {:.0f} us",
+                       "us, operation without the host GPU {:.0f} us, host GPU {:.0f} us, wake {:.0f} us; read downloads "
+                       "{:.0f}/s with {:.2f} Finish and {:.2f} buffer copies each",
                        Core::Policy::NativeReadBackName(read_back), per_read(queue_ticks), per_read(op_ticks),
-                       per_read(host_ticks), per_read(wake_ticks));
+                       per_read(host_ticks), per_read(wake_ticks), per_s(flushes),
+                       flushes != 0 ? static_cast<double>(finishes) / static_cast<double>(flushes) : 0.0,
+                       flushes != 0 ? static_cast<double>(buffer_groups) / static_cast<double>(flushes) : 0.0);
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.

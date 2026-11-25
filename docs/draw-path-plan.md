@@ -458,3 +458,12 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   GPU do host, a espera da GPU do host (o `Finish` das baixas de buffer da leitura) e o acordar da thread do jogo. Vale
   também para `trap`. Interferência: quatro carimbos por leitura, só com a linha; a espera do catch-up da render
   continua na linha `Render thread` (sítio `MemoryFlush`), dentro da "operação".
+- **(a) Uma baixa por leitura (feito; muda `trap`, mesmos bytes):** com mapas de memória (Vulkan),
+  `BufferCache::DownloadMemoryForRead` junta as cópias da faixa da leitura e das páginas lidas antes
+  (`CollectReadCopies`, a mesma coleta e limpeza de `DownloadBufferMemory` por faixa e buffer, a da leitura primeiro) e
+  as grava numa staging só, com um `Finish` (`LandReadCopies`), como a cópia única da referência. Antes: um `Finish`
+  por buffer com dado em cada faixa (1.498 `Finish`/s na trás para 57 a 141 leituras/s, 32.183). Sem mapas (OpenGL),
+  como antes. A linha `Read back wait` diz baixas por leitura/s, `Finish` e cópias de buffer (o `Finish` de antes) por
+  baixa. Visto de passagem, não mudado: a coleta de `DownloadBufferMemory` anda a faixa inteira com a base de cada
+  buffer; uma faixa que cruza dois buffers sairia com deslocamento errado no primeiro (herdado do yuzu; hipótese de que
+  não ocorre, as faixas são páginas de buffers alinhados em 64 KiB).

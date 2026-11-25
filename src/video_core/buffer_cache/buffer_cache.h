@@ -357,6 +357,38 @@ template <class P>
 u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
     const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                       VideoCommon::BackStatsSelection::Level::Medium);
+    if constexpr (USE_MEMORY_MAPS) {
+        // docs/draw-path-plan.md 32.184 (a): one submission and one wait for the read and the pages read before, where
+        // DownloadMemory per range waited once per buffer (10 to 26 Finish per read, 32.183). The same bytes as that:
+        // each range and buffer is collected (and cleared) as DownloadBufferMemory does, the own range first.
+        ReadCopies copies;
+        const u64 own = CollectReadCopies(device_addr, size, copies);
+        u64 before = 0;
+        if (download_cpu_read_ranges) {
+            download_cpu_read_ranges = false;
+            // Collected first: collecting takes the ranges out of gpu_modified_ranges while they are walked otherwise.
+            boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
+            cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
+                gpu_modified_ranges.ForEachInRange(lower, upper - lower,
+                                                   [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
+            });
+            for (const auto& [start, length] : ranges) {
+                before += CollectReadCopies(start, length, copies);
+            }
+        }
+        const u64 groups = LandReadCopies(copies);
+        if (stats) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_flushes, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_buffer_groups, groups);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_finishes, groups != 0 ? 1 : 0);
+            if (own + before != 0) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_downloads, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_bytes, own);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_batch_bytes, before);
+            }
+        }
+        return own + before;
+    }
     const u64 own = DownloadMemory(device_addr, size);
     u64 before = 0;
     if (download_cpu_read_ranges) {
@@ -377,6 +409,76 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_batch_bytes, before);
     }
     return own + before;
+}
+
+template <class P>
+u64 BufferCache<P>::CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& out) {
+    // The collection of DownloadBufferMemory(buffer, device_addr, size) for each buffer DownloadMemory visits, line for
+    // line (the same tracker walk over the whole range with each buffer's base), without its copy and wait.
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcDownloadMemory);
+    u64 copied_bytes = 0;
+    ForEachBufferInRange(device_addr, size, [&](BufferId buffer_id, Buffer& buffer) {
+        memory_tracker.ForEachDownloadRangeAndClear(device_addr, size, [&](u64 device_addr_out, u64 range_size) {
+            const DAddr buffer_addr = buffer.CpuAddr();
+            const auto add_download = [&](DAddr start, DAddr end) {
+                const u64 new_size = end - start;
+                out.copies.push_back(ReadCopy{
+                    .buffer_id = buffer_id,
+                    .copy = BufferCopy{.src_offset = start - buffer_addr, .dst_offset = out.total_size_bytes,
+                                       .size = new_size},
+                });
+                // Align up to avoid cache conflicts, as DownloadBufferMemory
+                out.total_size_bytes += Common::AlignUp(new_size, 64);
+                copied_bytes += new_size;
+            };
+            gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, add_download);
+            ClearDownload(device_addr_out, range_size);
+            gpu_modified_ranges.Subtract(device_addr_out, range_size);
+        });
+    });
+    return copied_bytes;
+}
+
+template <class P>
+u64 BufferCache<P>::LandReadCopies(ReadCopies& copies) {
+    if (copies.copies.empty()) {
+        return 0;
+    }
+    auto download_staging = runtime.DownloadStagingBuffer(copies.total_size_bytes);
+    // One CopyBuffer per run of copies from one buffer (the collection visits a buffer's copies in a row).
+    u64 groups = 0;
+    for (size_t first = 0; first < copies.copies.size();) {
+        size_t end = first;
+        const BufferId buffer_id = copies.copies[first].buffer_id;
+        boost::container::small_vector<BufferCopy, 4> run;
+        Buffer& buffer = slot_buffers[buffer_id];
+        while (end < copies.copies.size() && copies.copies[end].buffer_id == buffer_id) {
+            BufferCopy copy = copies.copies[end].copy;
+            copy.dst_offset += download_staging.offset;
+            buffer.MarkUsage(copy.src_offset, copy.size);
+            run.push_back(copy);
+            ++end;
+        }
+        runtime.CopyBuffer(download_staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+        ++groups;
+        first = end;
+    }
+    const u8* const mapped_memory = VideoCommon::ReadDownload(runtime, download_staging, [&] {
+        // docs/draw-path-plan.md 32.184: inside a guest read's operation (statistics only), the host GPU wait.
+        if (u64* const host_ticks = VideoCommon::BackStats::read_host_ticks; host_ticks != nullptr) [[unlikely]] {
+            const u64 start = VideoCommon::BackStats::Stamp();
+            runtime.Finish();
+            *host_ticks += VideoCommon::BackStats::Stamp() - start;
+        } else {
+            runtime.Finish();
+        }
+    }).data();
+    for (const ReadCopy& entry : copies.copies) {
+        const DAddr copy_device_addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
+        device_memory.WriteBlockUnsafe(copy_device_addr, mapped_memory + entry.copy.dst_offset, entry.copy.size);
+        NoteGuestWrite(copy_device_addr, entry.copy.size);
+    }
+    return groups;
 }
 
 template <class P>

@@ -879,6 +879,21 @@ private:
     VideoCommon::ReadTraps::Tracker read_trapped_ranges;
     /// A trapped read flushed since the last DownloadMemoryForRead: that one also takes the pages read before.
     bool download_cpu_read_ranges{};
+    /// docs/draw-path-plan.md 32.184 (a): the copies of one read's download, every range and buffer together, with the
+    /// staging offsets they take (from 0).
+    struct ReadCopy {
+        BufferId buffer_id;
+        BufferCopy copy;
+    };
+    struct ReadCopies {
+        boost::container::small_vector<ReadCopy, 16> copies;
+        u64 total_size_bytes{};
+    };
+    /// Collects (and clears from the tracking) what DownloadMemory(device_addr, size) would download. Returns its bytes.
+    u64 CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& out);
+    /// Copies them into one staging buffer, waits once (Finish) and writes them to guest memory. Returns the CopyBuffer
+    /// calls (one per run of a buffer's copies), the Finish count DownloadMemory per range had at most.
+    u64 LandReadCopies(ReadCopies& copies);
     /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.
     void ArmReadTraps(DAddr addr, u64 size) {
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,

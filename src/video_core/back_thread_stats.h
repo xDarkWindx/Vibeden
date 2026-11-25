@@ -511,6 +511,10 @@ struct Shared {
     /// start of the sync operation on the serving thread (its queue), the operation without the host GPU waits, those
     /// waits, and from the end of the operation to the reader's wake.
     std::atomic<u64> read_back_queue_ticks{}, read_back_op_ticks{}, read_back_host_ticks{}, read_back_wake_ticks{};
+    /// docs/draw-path-plan.md 32.184 (a): by the back, the read downloads (BufferCache::DownloadMemoryForRead with memory
+    /// maps), their Finish calls (one at most each) and their CopyBuffer runs (one per buffer run: the Finish count of the
+    /// download per range and buffer before).
+    std::atomic<u64> read_back_flushes{}, read_back_finishes{}, read_back_buffer_groups{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},
