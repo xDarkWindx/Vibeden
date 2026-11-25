@@ -3,14 +3,8 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o par do Bananza (`draw-path-plan.md` 32.196; linha em `windows-pending.md`)
-- `git fetch origin dev`, `git merge --ff-only`, build `all` se o `dev` mudou o código; `BuildType` `Release` no `.info`.
-- **Bananza na caverna, quatro partidas `medio`, alternadas, todas pela rota** (`tools/debug-server/routes/`):
-  `combo-sl qmdi`, `pin combo ind sl134 qmdi idle nrte`, `combo-sl qmdi`, `pin combo ind sl134 qmdi idle nrte`.
-  Nada dirigido à mão dentro da janela (em 32.194 o controle foi à mão, com um arquivo escrito no começo dela).
-- Por partida: `.\vibeden.ps1 run -Profile "<perfil>" -Game "<caminho>" -DebugServer` em segundo plano; a rota; `quit`;
-  `CloseMainWindow()`. Se o processo travar ao fechar (como numa partida de `b926b3c6`), diga em qual braço.
-- **Imagem:** a olho no `screenshot` da cena; diferença vira print no relato.
+## 1. Agora: nada pendente
+- A próxima rodada vem com o upload inline fora da trás (`draw-path-plan.md` 32.198); o planejador atualiza esta seção.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

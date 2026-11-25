@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Base nova `pin combo ind sl134 qmdi idle nrte`: Ocarina −7,4 ms (dois pares), FE −5,0, Pokopia igual, **Bananza +1,5 ms numa partida (falta o par)** (32.196). `draw_handoff=lean` sem ganho demonstrado; `verify` com diferenças simétricas na captura (hipótese: leitura dupla). Próximo corte: o upload inline (~3 ms da trás) | 32.190 a 32.196; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Base nova `pin combo ind sl134 qmdi idle nrte` medida nos quatro jogos: Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual, imagem igual (32.198). **Falta para virar padrão:** desenho curto por política e revisão do diff. Próximo corte: o upload inline (~3 ms da trás) | 32.190 a 32.198; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -540,3 +540,18 @@ menos 6); linhas, média das 7 da janela. Imagem a olho no print da cena: igual 
   antes, perdidas 0,43/s.
 - **Ressalvas:** o `Finish` da trás fica perto de 470/s nos dois braços (não é da leitura de volta: as leituras que
   esperam são menos de 1/s). Em 32.194 o controle foi dirigido à mão e deu 34,1 ms; aqui, pela rota, 38,9 nas duas.
+
+### 32.198 Leitura de 32.197 e o que falta para a base nova virar padrão (planejador, 2026-11-25; logs `5bf5c44`, guardados em `docs/logs/2026-11-25-bananza-b926b3c/`)
+
+- **Bananza, dois pares pela rota:** controle 38,9 e 38,9 ms, `nrte` 34,1 e 37,6 (média 35,9): **−3,0 ms, sem regressão**;
+  imagem igual, as quatro fecharam sem travar. O +1,5 ms de 32.194 vinha do controle dirigido à mão (34,1 ali, 38,9 aqui).
+- **A medida da promoção está completa:** Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual (preso a 60 FPS),
+  imagem igual nos quatro.
+- **O que falta (`AGENTS.md` 4.1, promoção):** a base é a soma de dez políticas fora do padrão (`gpu_thread_placement=pin`,
+  `render_thread=on`, `macro_query_reads=stale`, `gpu_written_lists=indirect`, `front_wake=event`, `acquire_equal=latched`,
+  `front_release_notes=all`, `qmd_read=inline`, `native_acquire_fences=idle`, `native_read_back=trap-early`). Desenho curto
+  por política (o que fica, o que é relaxado e declarado, o que a derruba), revisão do diff das que nunca passaram pelo
+  revisor, e a regra de que `idle` só vale com as armadilhas de leitura ativas no canal (sem elas, título de Switch 1
+  perderia o dado que a espera entregava, como em V1.5). Nenhum jogo de Switch 1 foi medido.
+- **Meta de jogabilidade:** 34,1 ms dá 29,3 FPS de média e `1% low` ~23: perto do ideal de 30, sem cumprir; o
+  trabalho da trás continua o limite.

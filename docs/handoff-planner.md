@@ -10,11 +10,11 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Base nova (32.196):** `pin combo ind sl134 qmdi idle nrte`: Ocarina −7,4 ms (dois pares), FE −5,0, Pokopia igual;
-  **Bananza +1,5 ms numa partida, falta o par** (`windows-pending`). Captura de CPU: o upload inline é ~3 ms da trás e
-  não existe na do Fritchii: **próximo pedido ao codador**. `draw_handoff=lean` sem ganho demonstrado; `verify` acusa
-  diferenças simétricas na captura (hipótese: leitura dupla). Rodadas: o testador (`handoff-tester.md`), logs pelo
-  branch `logs`. **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
+- **Base nova medida nos quatro jogos (32.198):** Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual. **Falta:** o
+  desenho curto da promoção das dez políticas (meu) e o pedido de revisão (o revisor ainda tem o DS-1 na caixa). **Em
+  curso:** o upload inline fora da trás (codador). `draw_handoff=lean` sem ganho demonstrado; controle `walk` contra
+  `walk` do `verify` pendente. Rodadas: o testador (`handoff-tester.md`), logs pelo branch `logs`.
+  **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
 
