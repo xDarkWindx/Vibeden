@@ -7,6 +7,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | Item | Estado | Onde |
 | --- | --- | --- |
 | DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
+| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `aberto` | seção 3 |
 
 ## 1. Como usar
 
@@ -80,3 +81,23 @@ renderer copiar o próximo quadro, como a tecla de print; `input` toma uma trava
   32,8, p99 37,7, máximo 38,4 (perfil `play`; verificação da ferramenta, não medida). Uma rota de quadros fixos
   sozinha não basta: o carregamento também apresenta quadros e o título aceita o A em momentos diferentes; quem
   dirige confere pelo `screenshot` entre os passos.
+
+## 3. DS-2: o que faltou numa rodada dirigida sem o usuário (agente no PC, 2026-11-25)
+
+Rodada de `draw-path-plan.md` 32.186 em `cbbd8617`, quatro partidas do Ocarina com o usuário fora de casa. O que precisou
+de remendo do lado do agente, proposto ao planejador (nenhum código mudou):
+
+1. **Overlay de desempenho:** a cauda (`>40 ms`, `1% low`) conta desde que ele aparece (`PerformanceOverlay::showEvent`
+   limpa as amostras), então o roteiro o esconde antes do Load e o mostra 5 s depois da cena. Ctrl+V por `SendKeys`
+   funcionou uma vez e depois deixou de chegar à janela; só o clique no menu View resolveu (verificado). Proposta: ferramenta
+   `overlay` (mostrar, esconder, zerar).
+2. **Fechar:** `CloseMainWindow` abre o diálogo de confirmação; foi confirmado por `SendKeys`. Proposta: ferramenta
+   `quit`, que fecha pelo caminho do menu (o `run` salva o log e o relatório).
+3. **Espera da cena:** a tela de carga do Ocarina roda a 60 FPS, e um limiar simples de FPS a confunde com a cena
+   (verificado). Proposta: espera no `debug_mcp.py` por FPS estável numa faixa durante N s.
+4. **Print com os overlays:** o `screenshot` só pega o quadro do jogo; a janela inteira saiu por captura da tela
+   (`CopyFromScreen`, a janela precisa estar visível). Proposta: opção de print da janela.
+5. **Nome do log:** acrescentar `EDEN_NX2_DEBUG_SERVER` ao perfil faz o log sair como `custom`. Proposta:
+   `vibeden.ps1 run -DebugServer`.
+6. **Roteiro por jogo de referência:** Ocarina embaixo da sacada é A na cutscene (~28 s depois do boot), Continue, o save
+   do topo e Load, sem mexer a câmera. Proposta: o roteiro como dado, em `tools/debug-server`.

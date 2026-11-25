@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Causa do brilho confirmada: a leitura do jogo em buffer não baixava (32.183). `native_read_back` com `trap` (agora uma baixa e um `Finish` por leitura), `trap-own` (só a faixa lida) e `trap-async` (o jogo espera o próprio download), **`entregue`, desligados, falta Windows** (32.186). Descartados a apagar: `deliver`, `report_fences`, `list_draw_on_back`, BAL | 32.182 a 32.186; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Causa do brilho confirmada: a leitura do jogo em buffer não baixava (32.183). `native_read_back` com `trap` (agora uma baixa e um `Finish` por leitura), `trap-own` (só a faixa lida) e `trap-async` (o jogo espera o próprio download), **`entregue`, desligados; Windows medido em `cbbd8617`: `nrta` 35,6 ms com o brilho certo (teto 32,3), `nrt` 41,6, `nrto` 52,8; falta a leitura do planejador** (32.186). Descartados a apagar: `deliver`, `report_fences`, `list_draw_on_back`, BAL | 32.182 a 32.186; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -465,9 +465,27 @@ Lacunas locais decididas: acima (resíduo das escritas da CPU coletadas, inline 
 Parei por: fim da entrega.
 ```
 
-- **Rodada do Windows (uma `medio` por braço):** `pin combo ind sl134 qmdi idle nrt` (agora com (a)), `... idle nrto` e
-  `... idle nrta`, contra o teto `... idle`. Decidem: o quadro; na linha `Read back wait`, `queue` contra `host GPU`,
-  `Finish` por baixa e leituras servidas em voo; na linha `Read back`, `outside the address space` em 0 (condição de
-  `nrto`) e downloads nos fences em 0. Captura só se o brilho quebrar.
+- **Rodada do Windows (`cbbd8617`, `Release`, 2026-11-25; agente no PC do usuário, entrada pelo servidor de
+  depuração; medido, uma `medio` por braço).** Embaixo da sacada, janela de 30 s depois de assentar
+  (`perf_report --from/--to`); logs `20261125-095456` (teto), `-095746` (`nrt`), `-100241` (`nrto`) e `-100511`
+  (`nrta`), todos `_Main_custom_cbbd861`. Médias dos 5 últimos relatórios da cena.
+
+  | Braço | Quadro | `1% low` | >40 ms/min | Brilho | Espera por leitura: fila / op. / GPU do host / acordar (µs) | Baixas/s, `Finish` e cópias por baixa | `Finish`/s da trás |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | teto `idle` | 32,3 ms (31,0 FPS) | 24,0 | 16 | véu branco (o errado de 32.183) | n/a | n/a | 12 |
+  | `nrt` | 41,6 ms (24,0) | 18,9 | 1.028 | certo | 3.193–3.539 / 40 / 1.470–1.588 / 8 | 144–161; 0,41 `Finish`; ~3,1 cópias | 67 |
+  | `nrto` | 52,8 ms (18,9) | 16,0 | 1.137 | certo | 479–508 / 21 / 302–308 / 8 | 1.201–1.260; 1,00; 1,00 | 1.201 |
+  | `nrta` | 35,6 ms (28,1) | 22,6 | 78 | certo | 1.197–1.502 / 40 / 3.861–4.280 / 7 | 126–132; 0,00; ~5,1; em voo 126–132/s, pousados ~39 MiB/s, substituídos ≤0,03 MiB/s | 0,5 |
+
+  - Linha `Read back`: `outside the address space` 0/s em todos os relatórios dos três braços (30, 64 e 26
+    relatórios); downloads nos fences 0/s; leituras que baixaram: `nrt` 144–161/s (~5 ms cada), `nrto` 1.201–1.260/s
+    (~830 µs), `nrta` 126–132/s (~5,4 ms, agora na thread do jogo).
+  - **Leitura (hipótese, para o planejador):** no `nrt` a espera é sobretudo fila da trás (~3,3 ms de ~5). O `nrto`
+    baixa só a área lida e multiplica as leituras por ~8 (as páginas lidas antes deixam de vir no lote), e cada uma paga
+    um `Finish`: pior quadro dos três. O `nrta` tira o `Finish` da trás (0,5/s) e chega a 35,6 ms, 3,3 ms acima do teto,
+    com o brilho certo.
+  - Ressalvas: `draws per frame` do `perf_report` difere (19, 23, 22, 19); o teto, sem o brilho certo, não é a mesma
+    imagem. O servidor de depuração esteve ligado nas quatro (só `status` e `frame_times` durante a janela); o overlay
+    de desempenho foi aberto 5 s depois da cena no `nrto` e no `nrta`. Uma partida por braço.
 - **Visto de passagem, não mudado:** `RangeSet::operator=(RangeSet&&)` em `common/range_sets.inc` não tem `return
   *this` (comportamento indefinido se for instanciado); a fila de `read_downloads.h` evita a atribuição por movimento.
