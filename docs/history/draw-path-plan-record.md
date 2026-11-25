@@ -9056,3 +9056,120 @@ O build compilou de primeira (BAL, P-4, overlay por thread, estatísticas por n�
 - O tipo de build das duas não foi conferido (vieram só as capturas); as duas são do mesmo executável, o que basta para o par.
 - Fica do BAL o que ele mediu: a espera da Frente pelo R no dreno não é custo do Combo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.156 Leitura da segunda rodada SL: a escada roda, o ganho médio não passa do ruído (planejador, 2026-11-23; `42c12d4f`)
+
+Ocarina, sacada, Base `pin`, sem stats, overlay (média, `1% low`, quadros acima de 40 ms por minuto), uma partida por
+degrau, capturas do usuário com a janela ainda assentando. Ruído do controle no mesmo dia: 36,2 e 37,7 ms.
+
+| Degrau (cada um soma ao anterior) | Quadro | `1% low` | >40 ms/min |
+| --- | ---: | ---: | ---: |
+| controle | 37,7 ms | 22,8 | 177,7 |
+| `front_wake=event,release_landing=fenced` | 35,3 ms | 25,0 | 3,7 |
+| `acquire_equal=latched` | 36,0 ms | 25,7 | 0,0 |
+| `front_release_notes=all` | 34,7 ms | 25,7 | 1,7 |
+| `gpu_written_lists=indirect` | 36,0 ms | 24,4 | 21,6 |
+
+- **Os travamentos acabaram** (32.155): os cinco degraus abrem, rodam 60 s e a imagem parada está certa nas capturas.
+- **Média: previsto 32 a 33 ms no segundo degrau, medido 35,3 ms** (−2,4 ms contra o controle da rodada, −0,9 ms contra
+  o da manhã). Abaixo do critério de 2,5 ms de `critical-path-study.md` 8.7 e dentro do ruído. A escada inteira fica
+  entre 34,7 e 36,0 ms. **O ganho previsto pelo estudo não foi demonstrado.**
+- **Cauda:** os degraus 2 a 4 ficam com `1% low` de 25 a 25,7 FPS e 0 a 3,7 quadros acima de 40 ms por minuto, que é a
+  meta do `AGENTS.md` 1 para o trecho parado; mas o controle variou de 8,0 a 177,7 por minuto no mesmo dia, então também
+  não está demonstrado.
+- **Combo (mesma rodada, uma partida cada):** controle 37,4 ms (`1% low` 22,9; 116/min acima de 40 ms); com as cinco
+  políticas 37,2 ms (22,3; 110/min). **Sem ganho nenhum.**
+- **Conclusão:** o plano SL não rendeu quadro na Base nem no Combo. A conta do estudo (tempo morto medido) está de pé
+  como medida, mas tirar a espera forçada não devolveu o tempo: a previsão de `critical-path-study.md` 8.6 caiu.
+- **Falta para ler o porquê:** uma partida com stats em `event,fenced` (a espera forçada foi a zero? a fome do E caiu?) e
+  o par do Combo. Sem isso não se sabe se a espera só mudou de lugar (o jogo esperando o pouso atrás do fence).
+
+### 32.157 Por que a escada SL não rendeu: a espera mudou de lugar duas vezes e a Base é limitada pelo E (planejador, 2026-11-23; `42c12d4f`; `082940`, `084511`)
+
+Base `pin`, stats `medium`, parado, uma partida por coluna; por quadro (mediana das 6 últimas janelas).
+
+| | controle `095412` | `event,fenced` `082940` | mais `latched` e notas `084511` |
+| --- | ---: | ---: | ---: |
+| Quadro | 37,3 ms | 36,5 ms | 35,9 ms |
+| E ocupado | 29,1 | 28,4 | 29,8 |
+| E parado (dormindo + giro) | 8,2 (5,8 + 2,4) | 8,0 (4,8 + 3,3) | 6,1 (2,7 + 3,4) |
+| F na espera forçada de fence | 5,0 | 0,3 | 0,3 |
+| Drenos de acquire (quantos; F parada) | 107; 15,9 ms | 104; 15,7 ms | 28; 7,0 ms |
+| Suspensões | 7,1 | 29,3 | 20,4 |
+| Corte e leitura de lista (quantos; F parada) | 23; 1,5 ms | 38; 1,7 ms | 71; 10,5 ms |
+| F no caminho de listas | 2,8 ms | 1,2 ms | 6,4 ms |
+
+- **O SL-2 fez o que devia e a espera mudou de lugar:** a espera forçada foi a zero (767 puladas por segundo), mas cada
+  release atrás do fence leva 562 µs para pousar (1.788 por segundo) e os canais passam a suspender quatro vezes mais.
+- **SL-3 e SL-4 também fizeram o que deviam:** os drenos de acquire caem de 104 para 28 por quadro (413 acquires de
+  igualdade por segundo respondidos sem dreno; 970 atendidos por release na fila; 7.088 sinais de QMD valorados por
+  segundo, `mispredicted` 0 na janela). **E a espera mudou de lugar de novo:** com a F correndo solta, ela bate nas listas
+  escritas pela GPU, 71 vezes por quadro e 10,5 ms parada, contra 23 e 1,5 ms.
+- **A Base é limitada pelo E:** o quadro é E ocupado mais E parado. Com tudo ligado sobram 6,1 ms de E parado; mesmo
+  zerando, o quadro com stats fica em ~30 ms. O ganho que restava nas esperas era de no máximo 8 ms, e 2 vieram.
+- **O que os números apontam:** (1) as listas são a espera que sobrou na F (o tipo draw do SL-5 não foi feito e o modo
+  `indirect` de hoje não mexe nisso); (2) depois, só o trabalho do E (23,3 ms na CPU mais ~4 ms bloqueado dentro do
+  trabalho) separa a Base da referência sem render thread (23,0 ms num quadro de 24,4).
+- **Sobre "sem thread, 20 contra 41":** os 20 FPS daqui são com o split inteiro desligado (`EDEN_GPU_SPLIT=0`, uma thread
+  só); os 41 do Fritchii são com Frente e Trás separadas e só o render thread desligado. O par comparável é 28 contra 41.
+
+### 32.158 SL-5, tipo draw, entregue por subagente e junto no `dev` (planejador, 2026-11-23; `9beddfdb` a `655fe485`; relato, não medido em jogo)
+
+- **Levado sem leitura de volta em `gpu_written_lists=indirect`:** a chamada de macro 3D de duas palavras (0xe62) que só
+  move as duas para a contagem e o primeiro vértice. A Frente põe marcadores (`Maxwell3D::FrontTakeListDraw`,
+  `DmaPusher::CarryDrawEntry`); a trás copia as palavras para o slot, monta o comando de draw (contagem, 1, primeiro, 0)
+  e desenha com `vkCmdDrawIndirect` (`RasterizerVulkan::DrawCarried`). Sem dreno de corte, espera da cópia nem `Finish`.
+- **Cai no caminho antigo, contado por motivo:** instanciado ou instância base diferente de zero, quads, transform
+  feedback, pipeline de mesh, leitura do parâmetro por outra macro, `macro_on_back`. Com `render_thread=on` o draw é
+  emprestado, não postado. Um corte de render pass por draw levado.
+- **Risco declarado pelo codador:** com marcadores, a checagem de pipeline assíncrono vê uma contagem enorme e pode pular
+  um draw durante a compilação de shader (hipótese).
+- **Conferido pelo planejador na junção:** `msvc-check` contra `60b347c1`, 17 arquivos, 0 achados; `frame-stats-harness`
+  `o2` 508 casos; `back-stats-harness`. Relato: `gpu-written-lists-harness` 98 casos, 21 mutantes mortos;
+  `command-list-harness`; `policy-harness`. Sem teste do caminho Vulkan nem partida.
+- **Para medir, numa rodada só, quando o usuário quiser:** Base com as cinco políticas contra o controle; olhar grama e
+  vegetação (foi onde o draw indireto antigo do Fritchii falhou).
+
+### 32.159 Alvo do Combo: E em ~17 ms e R em ~16 ms; o que ainda está do lado do E (planejador, 2026-11-23; perfil `100521`, de antes da camada 2)
+
+- **Alvo (usuário, 2026-11-23):** a divisão do Fritchii, E 16,7 e R 16,6 ms. A soma daqui já é a mesma (E ~22 + R ~11 =
+  33 ms): trata-se de mudar de lado ~5 ms por quadro, não de acelerar o código.
+- **Onde estão os ~22 ms do E no Combo (medido, por quadro; a camada 2 já mexeu em parte):** `TryPostDraw` 10,9 ms (a
+  metade de buffers de `ConfigureSplitImpl` ~5,8; captura de handles ~1,5; `RenderViewState::Fill` e `Pack` ~1,8; o
+  resto, pipeline e registradores); compute 4,0 ms (`DispatchCompute` 1,7 e upload inline 1,7); resto do `Maxwell3D`
+  ~4,8 ms. Fora do trabalho: giro do laço 3,6 ms e `Park` esperando o R 1,5 ms.
+- **O que pode mudar de lado (hipótese):** o dispatch de compute e o upload inline postados ao R (o C2-5 de 32.136, que o
+  codador recusou sem desenho: pede o retrato do estado do compute e a ordem do cache de buffers entre E e R), ~3,4 ms;
+  o resíduo de captura e de empacotamento, 1,5 a 3 ms. A metade de buffers do draw fica no E, como na referência.
+- **Condições para virar quadro:** a F cabe em ~17 ms sem esperas (as políticas SL servem aqui) e E e R deixam de se
+  esperar (`Park`, `CatchUpRender` em upload, compute e leitura de lista).
+- **Antes de desenhar:** um perfil de CPU do Combo no build atual diria quanto a camada 2 já tirou; sem ele os números
+  acima são de antes dela. Não pedido ao usuário agora.
+
+### 32.162 Onde está o trabalho do E na Base, pelo perfil sem stats, e o lote de cortes (planejador, 2026-11-23; perfil `095547`, `99a68c06`; levantamento por subagente, tabelas conferidas contra `critical-path-study.md` 8.2)
+
+Medido numa partida, amostragem de 1 ms, 12.211 amostras da `GPUBack` em 16,3 s; ruído ~±0,1 ms por balde. O JSON poda
+a árvore em 0,5% da thread: metade do tempo próprio está em folhas podadas e entra no balde do pai.
+
+- **E na Base: 27,1 ms de CPU por quadro, dos quais 3,2 são giro do laço** (`GpuSplit::BackLoopImpl` em `Pause`: espera,
+  não trabalho). Trabalho de verdade ~23,8 ms: preparar draw 12,6 (buffers 3,3; texturas e views 3,1; uniformes 1,6;
+  pipeline 0,8; descritores 0,8; clear 0,7; resto 2,2), registradores e macros 3,6, compute 3,2, query e sync 2,2,
+  alocação e cópia 1,6, gravação Vulkan 0,2. Nenhuma função passa de 1,0 ms de tempo próprio.
+- **Combo:** E com registradores 4,4, draw 10,1 (3,4 são captura e empacotamento para o R), compute 3,7, giro 3,7,
+  `Park` 1,3. **R: 10,3 ms de giro em ~21 de CPU**, draw 7,9.
+- **Candidatos parados, conferidos no código** (teto no E; "realista" é hipótese): **P-4, escritas de macro em bloco**
+  (`GpuSplit::MacroWrite` ainda manda uma entrada por escrita): teto 2,9, realista 1,0 a 1,5. E7 (LRU de imagem) 0,3 a
+  0,5. DT 0,2 a 0,4. CQ3 0,1 a 0,2. FA 0,1 a 0,3: **retirada** da premissa de ~2% de 2026-11-15 (nenhum nó de alocação
+  passa de 0,5% no E). CQ1, E1 a E6: feitos ou invisíveis.
+- **Fora da lista:** contadores de query por draw (`ProcessQueryGet` 1,0, `StartCounter` 0,4 chamado em todo draw,
+  `SyncWrites` 0,3 com dois `std::vector` por pacote): realista 0,4 a 0,8. `RasterizerVulkan::FlushRegion` em toda
+  leitura de memória de macro (duas travas): 0,2 a 0,3. `GpuToCpuAddress` 0,6 e `TouchBuffer` 0,4, pulverizados: 0,3 a
+  0,5. Imagem criada por quadro no `Clear`: 0,2 a 0,4 (causa em hipótese). Cópia de UBO por draw 1,8: o `keep` já não rendeu.
+- **Leitura.** A soma central é ~2 ms por quadro e a otimista ~3,5: nenhum item passa sozinho do ruído de uma partida
+  (1,5 ms). Entram como lote, medido pelo perfil e por uma partida do conjunto; o P-4 primeiro, por ser o maior e por
+  cortar também entradas enviadas pela Frente.
+- **O que derrubaria:** o quadro não acompanhar o corte (o E já espera a Frente ~9 a 12 ms por quadro, giro incluído:
+  cortar trabalho do E pode só virar mais espera).
+

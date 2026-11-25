@@ -37,6 +37,10 @@
         # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU, exact: only the QMD an inline launch
         # just wrote (compose: "pin combo ind qmdi"). The relaxed and the comparing modes were measured (draw-path-plan 32.170).
         qmdi     = @{ EDEN_POLICY = 'qmd_read=inline' }
+        # Step 1 of draw-path-plan 32.174 (32.175, experiment): the releases SL-2 fences share one fence (rfb), and the
+        # fence-marked reports go to the render thread too (rfp). Acts only with combo-sl: "combo-sl qmdi rfp".
+        rfb      = @{ EDEN_POLICY = 'report_fences=batched' }
+        rfp      = @{ EDEN_POLICY = 'report_fences=posted' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

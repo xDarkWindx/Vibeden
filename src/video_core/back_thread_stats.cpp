@@ -1266,6 +1266,33 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
                    per_s(Take(shared.report_dropped_suppressed)));
     }
+    // docs/draw-path-plan.md 32.175 (report_fences=batched|posted, experiment): printed only with the policy off its
+    // default; taken every window.
+    {
+        const u64 batched = Take(shared.fence_batched_ops);
+        const u64 batch_fences = Take(shared.fence_batch_fences);
+        const u64 on_back = Take(shared.fence_batched_on_back);
+        const u64 posted = Take(shared.fence_reports_posted);
+        const u64 empty = Take(shared.fence_batch_flush_empty);
+        const auto flushes = [&](RenderThread::CarriedFlush reason) {
+            return per_s(Take(shared.fence_batch_flushes[static_cast<std::size_t>(reason)]));
+        };
+        const double flush_idle = flushes(RenderThread::CarriedFlush::Idle);
+        const double flush_drain = flushes(RenderThread::CarriedFlush::Drain);
+        const double flush_cap = flushes(RenderThread::CarriedFlush::Full);
+        if (const auto fences_mode = Core::Policy::Session().report_fences;
+            fences_mode != Core::Policy::ReportFences::Own) {
+            STATS_LINE(Split, Medium, false,
+                       "Release fences (report_fences={}): releases batched {:.0f}/s behind {:.0f} fences/s ({:.1f} per "
+                       "fence), batched by the back itself {:.0f}/s, fence-marked reports posted to the render thread "
+                       "{:.0f}/s; the back's flushes: ring dry {:.0f}/s, front drain {:.0f}/s, cap {:.0f}/s, already "
+                       "covered {:.0f}/s",
+                       fences_mode == Core::Policy::ReportFences::Posted ? "posted" : "batched", per_s(batched),
+                       per_s(batch_fences),
+                       batch_fences != 0 ? static_cast<double>(batched) / static_cast<double>(batch_fences) : 0.0,
+                       per_s(on_back), per_s(posted), flush_idle, flush_drain, flush_cap, per_s(empty));
+        }
+    }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
     STATS_LINE(Split, Medium, false,
                "Acquire equal (SL-3, acquire_equal={}): polls resumed by the latch {:.0f}/s, polls that waited {:.0f}/s, "

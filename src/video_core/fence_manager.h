@@ -139,6 +139,33 @@ public:
         }
     }
 
+    /// docs/draw-path-plan.md 32.175 (report_fences=batched|posted, experiment): the operation of a release that must land
+    /// behind a fence (SL-2's SignalFenceBehind) joins the uncommitted operations without a fence of its own; the next fence
+    /// of any kind takes it, after the downloads committed at that fence, in the order the operations were appended. The
+    /// owner makes that fence soon (FlushBatched when its thread runs dry, or after a cap); WaitPendingFences makes it
+    /// too, so a caller that waits for fence work never waits on a batched operation no fence covers. Same producer
+    /// discipline as SyncOperation: no lock, one thread at a time.
+    void SignalFenceBatched(std::function<void()>&& func) {
+        uncommitted_operations.emplace_back(std::move(func));
+        batched_pending = true;
+        ++batched_count;
+    }
+
+    /// Whether a batched operation waits for a fence (the producer's view).
+    [[nodiscard]] bool BatchedPending() const noexcept {
+        return batched_pending;
+    }
+
+    /// Creates the one fence that covers the batched operations, if any; returns how many it covers.
+    u32 FlushBatched() {
+        if (!batched_pending) {
+            return 0;
+        }
+        const u32 covered = batched_count;
+        SignalFence([] {});
+        return covered;
+    }
+
     void SignalFence(std::function<void()>&& func, bool force_delay = false) {
         if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)) {
             BackStats::Add(BackStats::shared.fences_signaled, 1);
@@ -146,6 +173,15 @@ public:
         // This fence is created after every coalesced signal, so it covers them.
         coalesced_pending = false;
         coalesced_count = 0;
+        if (batched_pending) [[unlikely]] {
+            // 32.175: and the batched operations appended before it (they ride in the list this fence takes below).
+            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+                BackStats::Add(BackStats::shared.fence_batch_fences, 1);
+                BackStats::Add(BackStats::shared.fence_batched_ops, batched_count);
+            }
+            batched_pending = false;
+            batched_count = 0;
+        }
         last_coalesced_fence = std::chrono::steady_clock::now();
         const bool delay_fence = force_delay || (Settings::IsGPUFenceBehaviorDefault() ? Settings::IsGPULevelHigh() : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate());
         const bool should_flush = ShouldFlush();
@@ -198,6 +234,10 @@ public:
     }
 
     void WaitPendingFences([[maybe_unused]] bool force) {
+        if (batched_pending) [[unlikely]] {
+            // 32.175: whoever releases or waits for fence work gets the batched operations a fence, whatever `force`.
+            SignalFence([] {});
+        }
         if (coalesced_pending) {
             // Every list end would otherwise cost a fence and a submit; sync points and the
             // regular fences cover whatever is still pending when they arrive.
@@ -417,6 +457,9 @@ private:
 
     bool coalesced_pending{};
     u32 coalesced_count{};
+    /// 32.175 (SignalFenceBatched): batched operations in `uncommitted_operations` that no fence covers yet, and how many.
+    bool batched_pending{};
+    u32 batched_count{};
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};

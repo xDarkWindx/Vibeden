@@ -10,17 +10,17 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Ordem aprovada (32.174, usuário, 2026-11-25):** a espera só mudou de lugar em quatro rodadas (32.173); agora se tira
-  trabalho da trás em três passos (queries e fences; escritas; preparo do draw) e a espera fica por último. Base fixa
-  `combo-sl` com `qmd_read=inline`. **Próxima ação:** receber o pedido do passo 1 (vem pelo usuário), fechar o experimento
-  e passar ao codador; medir com duas partidas por braço e um perfil por função (32.171 é a referência dos baldes).
+- **Ordem (32.174, corrigida em 32.176):** o teto sem espera de GPU no acquire deu 30 a 33 ms com a trás a ~90%: essa
+  espera (5 a 7 ms) vem antes dos passos de trabalho. `report_fences` (`rfb`, `rfp`; 32.175) está no `dev`, desligado, sem
+  Windows. **Próxima ação:** ler a rodada `rfb`/`rfp` contra a base `combo-sl qmdi` e o teto; depois os passos de
+  trabalho da trás (32.171 é a referência dos baldes), um por build, com perfil por função.
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.171 a 32.174; `debug-server.md`; `docs/logs/2026-11-24-qr1-aece14c/`.
+- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.171 a 32.176; `debug-server.md`; `docs/logs/2026-11-24-qr1-aece14c/`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight

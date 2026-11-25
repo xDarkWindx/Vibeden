@@ -1014,13 +1014,18 @@ struct CarriedQueryArgs {
     std::uint32_t flags{};
     std::uint32_t payload{};
     std::uint32_t subreport{};
+    /// 32.175 (report_fences=posted): the back's publication scope at acceptance (AcquireAnswer::Publishing: position and
+    /// producer), restored around the report where it runs, so its landing publishes as the back's would. Unset: untouched.
+    std::uint64_t publish_position{};
+    std::uint8_t publish_producer{};
+    bool publish_active{};
 };
 struct CarriedOp {
     CarriedKind kind{CarriedKind::ResetCounter};
     CarriedQueryArgs query{};
 };
 
-/// The carried operations of one packet, or of E's pending list (BC1-D5: 8 of 32 bytes, 256 B plus the count). E's only
+/// The carried operations of one packet, or of E's pending list (BC1-D5; 8 of 48 bytes since 32.175). E's only
 /// before it is moved into a slot; R's afterwards (the packet's release order makes the move visible).
 template <std::size_t Capacity = 8>
 class CarriedQueue {
@@ -1136,7 +1141,14 @@ void CatchUpSteps(bool r_was_caught_up, bool carried_pending, Wait&& wait, Drain
 /// buffer cache lock and publishes no word for the split's front (the Payload streamer publishes acquire answers from E's
 /// producer scope, a single-writer table; the transform feedback streamers reach the buffer cache). A fence report only
 /// when fences are not delayed: a delayed one signals a real fence, whose commit takes the buffer cache's mutex.
-[[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed) {
+/// docs/draw-path-plan.md 32.175 (report_fences=posted): `fence_batched` is a fence-marked samples or payload report whose
+/// fence R does not make (SL-2's operation joins the fence manager's batch on R; E makes the fence), so it posts whatever the
+/// delayed fences: R never commits the buffer cache's flushes for it.
+[[nodiscard]] constexpr bool PostsQuery(bool samples_counter, bool is_fence, bool fences_delayed,
+                                        bool fence_batched = false) {
+    if (is_fence && fence_batched) {
+        return true;
+    }
     return samples_counter && !(is_fence && fences_delayed);
 }
 

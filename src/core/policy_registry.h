@@ -580,10 +580,28 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
      "experiment QR-1: reads the way of direct and of flush, counts and logs the differences per scope, uses the flushing "
      "read (as flush)"},
 }};
+// report_fences (experiment, docs/draw-path-plan.md 32.175; step 1 of 32.174): the fences of the releases SL-2 lands
+// behind a fence (release_landing=fenced, SignalFenceBehind). "own" (the default) as before: each one gets a fence of its
+// own where it runs. "batched" (experiment): it joins the uncommitted operations of the fence manager without a fence; the
+// back makes the one fence that covers the batch when its ring runs dry, when the front drains it, after 32 releases, or
+// any earlier fence covers it (FenceManager::SignalFenceBatched); fences are still made only by the back with the render
+// thread caught up. "posted" (experiment): batched, and a fence-marked payload or samples report is carried to the render
+// thread (with its publication scope) instead of the back catching it up to run it; the render thread only appends it to
+// the batch. Acts only with release_landing=fenced and render_thread=on (inactive, said in the log, otherwise). Read once
+// by the rasterizer. No alias. Destination: promotion or retirement after the measure.
+inline constexpr std::array<Machine::Mode, 3> kReportFencesModes{{
+    {"own", "compat", ""},
+    {"batched", "experimental",
+     "experiment: releases SL-2 lands behind a fence share one fence, made by the back when it runs dry, when the front "
+     "drains it or after 32; off by default"},
+    {"posted", "experimental",
+     "experiment: batched, and fence-marked payload and samples reports are carried to the render thread instead of "
+     "catching it up; off by default"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 43> kEntries{{
+inline constexpr std::array<Machine::Entry, 44> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -641,6 +659,7 @@ inline constexpr std::array<Machine::Entry, 43> kEntries{{
     {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"report_fences", kReportFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -661,6 +680,9 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 
 /// Projection of qmd_read, in the order of its modes (video_core/qmd_read.h Mode takes the same values).
 enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
+
+/// Projection of report_fences, in the order of its modes (docs/draw-path-plan.md 32.175).
+enum class ReportFences : std::uint8_t { Own = 0, Batched = 1, Posted = 2 };
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -770,6 +792,8 @@ struct Snapshot {
     bool gpu_written_lists_indirect;
     /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 inline, 2 direct, 3 verify.
     QmdRead qmd_read;
+    /// report_fences (docs/draw-path-plan.md 32.175): the mode index, 0 own, 1 batched, 2 posted.
+    ReportFences report_fences;
 };
 
 template <class Reader>
@@ -869,6 +893,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
+    const auto report_fences = static_cast<ReportFences>(resolution.selected[43].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -877,7 +902,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, qmd_read};
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read, report_fences};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
