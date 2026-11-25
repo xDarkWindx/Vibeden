@@ -535,8 +535,11 @@ Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Fr
 - **O critério de derrubada de 32.170 bateu em parte:** a espera da Frente mudou de lugar pela quarta vez (agora o
   acquire nativo), e o quadro quase não mudou. A soma das esperas medidas caiu, mas a cadeia segue com a Frente
   esperando a GPU em 360 ms/s de drenos: o que limita é a ida e volta Frente → trás → GPU, não um ponto só.
-- **Ainda sem causa:** o engasgo de ~150 a 180 ms por minuto sem o SL-2 (também aqui, 168 ms no relatório 16); nenhuma
-  linha do log no trecho o explica.
+- **O engasgo sem o SL-2 é a Frente sem comando do jogo (planejador, 2026-11-25; `205534`, uma partida):** na janela
+  seguinte à do quadro de 168,7 ms, `front waiting for guest submissions` marca 33,4 ms/s, ~134 ms em 4 s, o excesso do
+  quadro; nas vizinhas, 0,5 a 3,4 ms/s, e com o SL-2 é 0 em todas. Frente, trás e GPU ficaram ociosas: quem parou foi
+  o jogo. **Hipótese:** ele esperava algo que o emulador lhe deve (syncpoint ou evento de fence) e que só chegou por
+  tempo esgotado. Sem compilação de shader nem `Finish` relevante no trecho.
 
 ### 32.174 Ordem aprovada: tirar trabalho da trás em três passos, a espera por último (usuário, 2026-11-25; proposta trazida pelo usuário, parecer do planejador; substitui a ordem de 32.171)
 
