@@ -69,20 +69,8 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-fifth to the fifty-sixth, at their defaults
-// (today's routes) end every line.
-const std::string routes_default = [] {
-    std::string text;
-    for (const char* name : {"drain_native_acquire", "drain_semaphore_acquire", "drain_acquire", "drain_macro_memory",
-                             "drain_signal_sync", "drain_list_cut", "drain_gpu_written_list", "drain_back_macro_read",
-                             "drain_back_macro_replay", "drain_back_macro_code", "drain_back_macro_escape"}) {
-        text += std::string{", route_"} + name + "=e-r (origin: default; compat; boundary: process)";
-    }
-    return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
-}();
-// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before them.
-const std::string native_read_back_default =
-    ", native_read_back=fence (origin: default; compat; boundary: process)" + routes_default;
+// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) is the last.
+const std::string native_read_back_default = ", native_read_back=fence (origin: default; compat; boundary: process)";
 // The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
 const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + native_read_back_default;
 // The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
@@ -1422,7 +1410,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 56);
+    CHECK(P::kEntries.size() == 44);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2876,13 +2864,11 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}).native_read_back == P::NativeReadBack::Fence);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap (origin: EDEN_POLICY; experimental: experiment: native channels copy GPU-written buffer "
-        "data back when the guest reads an armed page, not at fences; off by default; boundary: process)" +
-        routes_default));
+        "data back when the guest reads an armed page, not at fences; off by default; boundary: process)"));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,render_thread=on"}}).native_read_back ==
           P::NativeReadBack::Fence);
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).routes == VideoCommon::RenderRoute::Selection{});
     for (const char* raw : {"native_read_back=Trap", "native_read_back=", "native_read_back=1",
                             "native_read_back=trap,native_read_back=fence"}) {
         INFO(raw);
@@ -2902,7 +2888,6 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(P::kEntries[43].default_mode == 0);
     CHECK(P::kEntries[43].alias.empty());
     CHECK(P::kEntries[43].parse_alias == nullptr);
-    CHECK(P::kFirstRoutePolicy == 44);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[43].modes[0].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[43].modes[1].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[43].modes[2].name);
@@ -2917,8 +2902,7 @@ TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said i
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-own"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-own"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-own (origin: EDEN_POLICY; experimental: experiment: as trap, a read downloads only its "
-        "own area, not the pages read before; off by default; boundary: process)" +
-        routes_default));
+        "own area, not the pages read before; off by default; boundary: process)"));
     CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBack::Fence));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::Trap));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapOwn));
@@ -2931,8 +2915,7 @@ TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-async (origin: EDEN_POLICY; experimental: experiment: as trap, the reading guest thread "
-        "waits for the download and writes it, not the GPU thread; off by default; boundary: process)" +
-        routes_default));
+        "waits for the download and writes it, not the GPU thread; off by default; boundary: process)"));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapAsync));
     CHECK(P::NativeReadBackAsync(P::NativeReadBack::TrapAsync));
     CHECK_FALSE(P::NativeReadBackEarly(P::NativeReadBack::TrapAsync));
@@ -2947,12 +2930,10 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
           P::NativeReadBack::TrapEarlyCheck);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-early (origin: EDEN_POLICY; experimental: experiment: as trap-async, the GPU writes over "
-        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)" +
-        routes_default));
+        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)"));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-early-check (origin: EDEN_POLICY; experimental: experiment: as trap-early, each read an "
-        "early copy serves is compared with a synchronous download; off by default; boundary: process)" +
-        routes_default));
+        "early copy serves is compared with a synchronous download; off by default; boundary: process)"));
     for (const auto mode : {P::NativeReadBack::TrapEarly, P::NativeReadBack::TrapEarlyCheck}) {
         CHECK(P::NativeReadBackTraps(mode));
         CHECK(P::NativeReadBackAsync(mode));
