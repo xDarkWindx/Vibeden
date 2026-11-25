@@ -148,6 +148,10 @@ public:
     /// reading guest thread included.
     void WaitForHostRead(u64 tick);
 
+    /// docs/draw-path-plan.md 32.188 (trap-early): the newest tick the device reached, asked of it now (the master
+    /// semaphore's counter, never the render thread's cap: a read download's staging is the entry's alone). Any thread.
+    [[nodiscard]] u64 HostReadDoneTick();
+
     u64 GetDeviceLocalMemory() const;
 
     u64 GetDeviceMemoryUsage() const;

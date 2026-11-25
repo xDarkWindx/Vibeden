@@ -382,6 +382,22 @@ public:
         });
     }
 
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early; after BufferCache::RecordEarlyDownloads of xLichx
+    /// 1d471c6): copies the GPU writes over the pages read before (cpu_read_ranges) noted since the last call into one
+    /// deferred staging, as a read download in flight that no reader waits for yet, without submitting. By E with R caught
+    /// up (after a dispatch, at TickFrame), under the cache's lock: the work that wrote the bytes is recorded before the
+    /// copies. Returns true when it recorded copies: the caller flushes once the locks are released (PD2-E4-B2).
+    [[nodiscard]] bool RecordEarlyDownloads();
+
+    /// Lands every read download the device already ran, oldest first (any thread, under the cache's lock).
+    void LandDoneReadDownloads() {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            if (!read_downloads.Empty()) {
+                (void)LandReadDownloads(runtime.HostReadDoneTick());
+            }
+        }
+    }
+
     /// docs/draw-path-plan.md 32.186: a guest read outside a native channel hands the core `area` too: its traps are
     /// forgotten as ReadTrapFlushArea forgets them, so every area a core keeps had its traps forgotten when it was made.
     /// Under the cache's lock.
@@ -888,7 +904,17 @@ private:
             // bytes as of its read), and they stay GPU-modified for a later read.
             read_downloads.GpuRewrote(addr, size);
         }
+        if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.188: landed early bytes the GPU writes again no longer stand for the GPU's.
+            early_landed.Subtract(addr, size);
+        }
         if (read_traps_policy && ReadTrapsActive()) [[unlikely]] {
+            if (read_back_early) {
+                // docs/draw-path-plan.md 32.188 (trap-early): the parts over pages the guest read before are copied back
+                // at the next RecordEarlyDownloads (after the dispatch, or at the frame's end).
+                cpu_read_ranges.ForEachInRange(
+                    addr, size, [this](DAddr start, DAddr end) { early_pending.Add(start, end - start); });
+            }
             // docs/draw-path-plan.md 32.182 (native_read_back=trap): no copy at the next fence; the guest's next read of
             // these pages takes a trap and flushes them (GetFlushArea, ReadTrapFlushArea).
             ArmReadTraps(addr, size);
@@ -938,17 +964,37 @@ private:
     /// docs/draw-path-plan.md 32.186 step 2 (native_read_back=trap-async, read once; with memory maps outside OpenGL):
     /// the read's download is submitted without waiting and landed by the reading guest thread.
     const bool read_back_async{!IS_OPENGL && USE_MEMORY_MAPS &&
-                               Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::TrapAsync};
+                               Core::Policy::NativeReadBackAsync(Core::Policy::Session().native_read_back)};
     /// The read downloads in flight (under the cache's mutex), and the tick of the last one recorded, for the operation
     /// that recorded it (TakeReadDownloadTick).
     VideoCommon::ReadDownloads::Queue<Async_Buffer> read_downloads;
     u64 last_read_download_tick{};
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early or trap-early-check, read once; only with read_back_async):
+    /// GPU writes over the pages read before are copied back early (RecordEarlyDownloads).
+    const bool read_back_early{read_back_async &&
+                               Core::Policy::NativeReadBackEarly(Core::Policy::Session().native_read_back)};
+    /// trap-early-check: every read an early copy served is compared with a synchronous download (CheckEarlyLanded).
+    const bool read_back_check{read_back_early && Core::Policy::Session().native_read_back ==
+                                                      Core::Policy::NativeReadBack::TrapEarlyCheck};
+    /// The GPU-written bytes over pages read before, noted since the last RecordEarlyDownloads (under the cache's mutex).
+    Common::RangeSet<DAddr> early_pending;
+    /// The bytes early entries landed that no GPU write, CPU write or read took since: what a read finds served by them
+    /// (counted; compared by trap-early-check). Bounded by cpu_read_ranges.
+    Common::RangeSet<DAddr> early_landed;
+    /// The bound of the early copies' staging (read_downloads.h).
+    VideoCommon::ReadDownloads::EarlyBudget early_budget;
+    /// The staging bytes of the read downloads in flight (for the high-water mark).
+    u64 read_download_staging_bytes{};
+    /// trap-early-check, by the sync operation: waits for the read downloads over the range, lands them and compares the
+    /// early bytes landed there with a synchronous download of the same bytes; a difference is counted and logged.
+    void CheckEarlyLanded(DAddr device_addr, u64 size);
     /// Collects what DownloadMemory(device_addr, size) would download, without clearing the tracking: the bytes stay
     /// GPU-modified until they land (as the fence copies). Older fence copies there no longer land.
     u64 CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopies& out);
     /// Copies them into a deferred staging buffer, submits without waiting and queues the entry. Returns its tick (0:
-    /// nothing to copy); `groups`: the CopyBuffer calls.
-    u64 RecordReadDownload(ReadCopies& copies, u64& groups);
+    /// nothing to copy); `groups`: the CopyBuffer calls. `early` (32.188): an early entry, recorded without submitting
+    /// (its tick is the open one; the caller flushes).
+    u64 RecordReadDownload(ReadCopies& copies, u64& groups, bool early = false);
     /// Writes an entry whose tick the device reached to guest memory and hands its staging to the death ring.
     void LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry);
     /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.

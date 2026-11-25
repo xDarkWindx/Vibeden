@@ -454,6 +454,17 @@ MUTATIONS = [
     ("rtc-disarm-keeps-protection", RTC, r'unprotect\(\*it\);', '(void)unprotect;'),
     ("rtc-disarm-stale-count", RTC, r'\+\+disarmed;\n        \}\n        count\.store\(pages\.size\(\), std::memory_order_relaxed\);', '++disarmed;\n        }'),
     ("rtc-reprotect-nothing", RTC, r'protect\(\*it\);\n            \+\+protected_pages;', '(void)protect;\n            ++protected_pages;'),
+    # 32.188: the early downloads (trap-early, trap-early-check): the helpers, the fresh bytes, the newest entry, the bound.
+    ("nrb-early-not-async", REGISTRY, r'mode == NativeReadBack::TrapAsync \|\| mode == NativeReadBack::TrapEarly \|\|', 'mode == NativeReadBack::TrapAsync ||'),
+    ("nrb-check-not-early", REGISTRY, r'return mode == NativeReadBack::TrapEarly \|\| mode == NativeReadBack::TrapEarlyCheck;', 'return mode == NativeReadBack::TrapEarly;'),
+    ("nrb-early-named-async", REGISTRY, r'NativeReadBack::TrapEarly      \? "trap-early"', 'NativeReadBack::TrapEarly      ? "trap-async"'),
+    ("rdl-fresh-is-landing", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.land.ForEachInRange(addr, size, fresh);'),
+    ("rdl-fresh-whole-entry", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.clean.ForEachInRange(addr, size + 0x40, fresh);'),
+    ("rdl-newest-is-oldest", RDL, r'if \(entry\.land\.Intersects\(addr, size\)\) \{\n                newest = Newest\{entry\.tick, entry\.early\};', 'if (entry.land.Intersects(addr, size) && newest.tick == 0) {\n                newest = Newest{entry.tick, entry.early};'),
+    ("rdl-newest-by-clean", RDL, r'if \(entry\.land\.Intersects\(addr, size\)\) \{', 'if (entry.clean.Intersects(addr, size)) {'),
+    ("rdl-budget-no-entry-bound", RDL, r'entries_in_flight < kMaxEntries && ', 'entries_in_flight <= kMaxEntries && '),
+    ("rdl-budget-ignores-frame", RDL, r'bytes <= kBytesPerFrame - frame_bytes', 'bytes <= kBytesPerFrame'),
+    ("rdl-budget-not-reset", RDL, r'void NewFrame\(\) \{\n        frame_bytes = 0;', 'void NewFrame() {\n        frame_bytes = frame_bytes;'),
 
     ("merge-wrapper-old-getenv", "video_core/held_write_merge.h", r'return Core::Policy::Session\(\).held_write_merge;', 'static const bool old = std::getenv("EDEN_HELD_WRITE_MERGE") == nullptr || std::getenv("EDEN_HELD_WRITE_MERGE")[0] != \'0\'; return old;'),
 

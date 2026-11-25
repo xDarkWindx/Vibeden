@@ -957,6 +957,12 @@ void BufferCacheRuntime::WaitForHostRead(u64 tick) {
     scheduler.GetMasterSemaphore().Wait(tick);
 }
 
+u64 BufferCacheRuntime::HostReadDoneTick() {
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    semaphore.Refresh();
+    return semaphore.KnownGpuTick();
+}
+
 bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
                                           std::span<const VideoCommon::BufferCopy> copies) {
     return VideoCommon::UploadFlow::CanReorderUpload(Settings::values.disable_buffer_reorder.GetValue(), buffer,

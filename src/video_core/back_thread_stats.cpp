@@ -1380,6 +1380,39 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        flushes != 0 ? static_cast<double>(buffer_groups) / static_cast<double>(flushes) : 0.0,
                        per_s(async_reads), mib(landed_bytes), mib(replaced_bytes));
         }
+        // docs/draw-path-plan.md 32.188 (trap-early): what the early copies did, and the staging they held.
+        const u64 early_entries = Take(shared.read_early_entries);
+        const u64 early_bytes = Take(shared.read_early_bytes);
+        const u64 early_dropped = Take(shared.read_early_dropped);
+        const u64 early_dropped_bytes = Take(shared.read_early_dropped_bytes);
+        const u64 landed_now = Take(shared.read_early_served_landed_now);
+        const u64 landed_before = Take(shared.read_early_served_landed_before);
+        const u64 in_flight = Take(shared.read_early_served_in_flight);
+        const u64 read_entry = Take(shared.read_early_served_read_entry);
+        const u64 missed = Take(shared.read_early_missed);
+        const u64 late_submits = Take(shared.read_early_late_submits);
+        const u64 early_landed_bytes = Take(shared.read_early_landed_bytes);
+        const u64 staging_max = Take(shared.read_back_staging_max);
+        const u64 entries_max = Take(shared.read_back_entries_max);
+        const u64 checked = Take(shared.read_early_checked);
+        const u64 checked_bytes = Take(shared.read_early_checked_bytes);
+        const u64 differ_bytes = Take(shared.read_early_check_differ_bytes);
+        const u64 differ_reads = Take(shared.read_early_check_differ_reads);
+        if (const auto read_back = Core::Policy::Session().native_read_back;
+            Core::Policy::NativeReadBackEarly(read_back)) {
+            STATS_LINE(Storage, Medium, false,
+                       "Read back early (native_read_back={}): early copies {:.0f}/s, {:.2f} MiB/s, dropped by the bound "
+                       "{:.0f}/s ({:.2f} MiB/s), landed {:.2f} MiB/s; reads served by bytes landed at the read {:.0f}/s, "
+                       "landed before {:.0f}/s, an early copy in flight {:.0f}/s, an earlier read's download in flight "
+                       "{:.0f}/s, missed (a copy of their own) {:.0f}/s, early ticks submitted by a read {:.0f}/s; staging "
+                       "in flight high-water {:.2f} MiB in {} entries; checked reads {:.0f}/s ({:.2f} MiB/s), differing "
+                       "{} reads, {} bytes",
+                       Core::Policy::NativeReadBackName(read_back), per_s(early_entries), mib(early_bytes),
+                       per_s(early_dropped), mib(early_dropped_bytes), mib(early_landed_bytes), per_s(landed_now),
+                       per_s(landed_before), per_s(in_flight), per_s(read_entry), per_s(missed), per_s(late_submits),
+                       static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
+                       mib(checked_bytes), differ_reads, differ_bytes);
+        }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
     STATS_LINE(Split, Medium, false,

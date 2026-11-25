@@ -287,6 +287,14 @@ struct HookCache {
         }
     } tmp_buffer;
     int cpu_read_ranges{};
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early): off here, as the policy's default.
+    bool read_back_early = false;
+    struct EarlyLanded {
+        [[nodiscard]] bool Empty() const {
+            return true;
+        }
+        void Subtract(u64, u64) {}
+    } early_landed;
 
     bool AsyncBufferDownloads() const {
         return true;

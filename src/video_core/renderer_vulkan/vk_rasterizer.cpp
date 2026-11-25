@@ -3476,6 +3476,11 @@ void RasterizerVulkan::DispatchCompute() {
         // still stands for its producer's mutation count, so a write in between makes it stale).
         if (std::uncaught_exceptions() == 0) {
             flush_list_copies = buffer_cache.RecordListedPageCopies();
+            // docs/draw-path-plan.md 32.188 (native_read_back=trap-early): the copies of what the dispatch wrote over the
+            // pages read before, right behind it (R caught up at the entry: nothing posted to it is left unrecorded).
+            if (dispatched && buffer_cache.RecordEarlyDownloads()) {
+                flush_list_copies = true;
+            }
         }
     };
     if (!pipeline->Configure(*kepler_compute, *gpu_memory, scheduler, buffer_cache,
@@ -4843,10 +4848,18 @@ void RasterizerVulkan::TickFrame() {
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.TickFrame();
     }
+    bool flush_early = false;
     {
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        // docs/draw-path-plan.md 32.188 (native_read_back=trap-early): the copies of what the frame's draws wrote over the
+        // pages read before (R caught up above: every draw posted is recorded before them).
+        flush_early = buffer_cache.RecordEarlyDownloads();
         buffer_cache.TickFrame();
+    }
+    // Outside the cache's lock (PD2-E4-B2): the early copies go to the device now, not behind the next frame's work.
+    if (flush_early) {
+        scheduler.Flush();
     }
 }
 

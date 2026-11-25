@@ -641,9 +641,9 @@ struct GPU::Impl {
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap); the policy is frozen per process.
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
-    /// docs/draw-path-plan.md 32.186 step 2: native_read_back=trap-async (the read's download may be left in flight).
-    const bool read_back_async_policy{Core::Policy::Session().native_read_back ==
-                                      Core::Policy::NativeReadBack::TrapAsync};
+    /// docs/draw-path-plan.md 32.186 step 2: native_read_back=trap-async and the early modes of 32.188 (the read's
+    /// download may be left in flight).
+    const bool read_back_async_policy{Core::Policy::NativeReadBackAsync(Core::Policy::Session().native_read_back)};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;
     /// PD2-E4-B2: the one thread that serves the sync requests at a time.
