@@ -8,6 +8,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **Nos quatro jogos, pela rota, `medio`:** `medio` (o `play`) e `medio base-nova`: mesmo quadro e imagem, e no `play` o
   painel de políticas vazio e `health policies not at their default origin: none` no `.info`.
 - **No Ocarina:** um par `medio antigo` e `medio` (o ganho da base nova contra o padrão de antes, na mesma sessão).
+- **D1 (32.218):** no Ocarina, o fim da linha `Read back wait` (`landings over held CPU writes N (B bytes)`) e qualquer
+  `[ReadBack] ... over CPU writes still held`: diferente de 0 vira defeito.
 - Travamento ao fechar, crash ao parar (dump novo em `crashdumps\`) ou travamento na abertura: diga o braço e guarde.
 
 ## 2. O que mandar de volta
