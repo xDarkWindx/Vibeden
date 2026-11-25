@@ -3012,6 +3012,21 @@ TEST_CASE("policy native_read_back: trap-early by default (32.215), fence and tr
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[43].modes[4].name);
 }
 
+TEST_CASE("policy native_read_back: runs as fence outside Vulkan, as selected on it", "[policy-pure]") {
+    // docs/draw-path-plan.md 32.216 (D6): only the Vulkan rasterizer lands what a read trap asks for; elsewhere no trap is
+    // armed, and with fence in effect native_acquire_fences=idle falls back to quiet (32.202).
+    for (const auto mode : {P::NativeReadBack::Fence, P::NativeReadBack::Trap, P::NativeReadBack::TrapAsync,
+                            P::NativeReadBack::TrapEarly, P::NativeReadBack::TrapEarlyCheck}) {
+        INFO(P::NativeReadBackName(mode));
+        CHECK(P::NativeReadBackOnBackend(mode, true) == mode);
+        CHECK(P::NativeReadBackOnBackend(mode, false) == P::NativeReadBack::Fence);
+        CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBackOnBackend(mode, false)));
+    }
+    // The default, as the session resolves it, takes the traps on Vulkan only.
+    CHECK(P::NativeReadBackTraps(P::NativeReadBackOnBackend(Resolve().native_read_back, true)));
+    CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBackOnBackend(Resolve().native_read_back, false)));
+}
+
 TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said in the effective line", "[policy-pure]") {
     // docs/draw-path-plan.md 32.186 step 2.
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}).native_read_back == P::NativeReadBack::TrapAsync);

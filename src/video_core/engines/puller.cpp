@@ -16,6 +16,7 @@
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
+#include "video_core/video_core.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/dma_pusher.h"
 #include "video_core/engines/fermi_2d.h"
@@ -255,10 +256,11 @@ NativeAcquireFences::Mode AcquireFencesMode() {
     return mode;
 }
 
-// docs/draw-path-plan.md 32.202: policy native_read_back, read once by the front: whether native channels arm read traps.
+// docs/draw-path-plan.md 32.202: policy native_read_back as it runs (fence outside Vulkan, 32.216 D6: no traps there, so
+// idle runs as quiet): whether native channels arm read traps. Per call, as the GPU reads it per session: the backend is
+// the session's setting.
 bool ReadBackTraps() {
-    static const bool traps = Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back);
-    return traps;
+    return Core::Policy::NativeReadBackTraps(VideoCore::EffectiveNativeReadBack());
 }
 
 // docs/draw-path-plan.md 32.202: the fence mode in effect at an acquire of this channel. Idle is in effect only where read
@@ -279,7 +281,7 @@ NativeAcquireFences::Effective EffectiveFencesMode(const DmaPusher& dma_pusher) 
                          "[AcquireFences] native_acquire_fences=idle in effect (first on channel {}): a native channel "
                          "and native_read_back={}, whose read traps deliver the GPU writes the forced wait delivered",
                          dma_pusher.channel_state.bind_id,
-                         Core::Policy::NativeReadBackName(Core::Policy::Session().native_read_back));
+                         Core::Policy::NativeReadBackName(VideoCore::EffectiveNativeReadBack()));
                 break;
             case NativeAcquireFences::Fallback::ReadBackFence:
                 LOG_INFO(HW_GPU,

@@ -744,6 +744,12 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, T
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
     return mode != NativeReadBack::Fence;
 }
+/// docs/draw-path-plan.md 32.216 (D6): the mode in effect on the session's backend. Only the Vulkan rasterizer lands
+/// what a read trap asks for; elsewhere the selection runs as fence (no traps armed), so native_acquire_fences=idle falls
+/// back to quiet by its own rule (32.202). VideoCore::EffectiveNativeReadBack applies it and says it once.
+[[nodiscard]] constexpr NativeReadBack NativeReadBackOnBackend(NativeReadBack selected, bool vulkan) {
+    return vulkan ? selected : NativeReadBack::Fence;
+}
 
 /// Projection of inline_upload_runs, in the order of its modes (docs/draw-path-plan.md 32.199;
 /// video_core/inline_upload_runs.h Mode takes the same values).

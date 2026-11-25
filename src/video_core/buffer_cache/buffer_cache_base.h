@@ -930,8 +930,9 @@ private:
     }
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;
 
-    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process).
-    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process). Not on OpenGL
+    /// (32.216, D6): its rasterizer does not land what a trap asks for (VideoCore::EffectiveNativeReadBack says it).
+    const bool read_traps_policy{!IS_OPENGL && Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
     /// The pages armed and not read since (VideoCommon::ReadTraps::Tracker).
     VideoCommon::ReadTraps::Tracker read_trapped_ranges;
     /// A trapped read flushed since the last DownloadMemoryForRead: that one also takes the pages read before.
