@@ -181,108 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.187 Leitura da rodada de 32.186: `trap-async` é o primeiro braço com o brilho certo abaixo do controle (planejador, 2026-11-25; números do registro do agente que rodou pelo servidor de depuração, em 32.186; uma `medio` por braço, sem controle na mesma sessão)
-
-- **`nrta` 35,6 ms com o brilho certo:** 3,3 ms acima do teto `idle` (32,3, imagem errada) e ~4,4 ms abaixo do controle
-  `combo-sl qmdi` de 32.183 (40,0, outra sessão: comparação de grau baixo). `Finish` da trás 0,5/s.
-- **O que sobra no `nrta` é a GPU, não a fila:** por leitura, fila 1,2 a 1,5 ms e GPU do host 3,9 a 4,3 ms, 126 a 132
-  leituras/s na thread do jogo. A cópia entra na fila da GPU atrás do trabalho do quadro e espera ele terminar.
-- **`nrt` (41,6) é fila da trás** (3,2 a 3,5 de ~5 ms); **`nrto` (52,8) cai:** sem o lote, as leituras sobem ~8 vezes,
-  cada uma com um `Finish`. `nrto` descartado; a condição dele (`outside the address space` 0/s) se cumpriu.
-- **Próximo:** baixas adiantadas, como a referência (`xLichx` `1d471c6`, `BufferCache::RecordEarlyDownloads`): gravar a
-  cópia das páginas armadas logo depois do trabalho que as escreve, para que a leitura do jogo ache o download pronto em
-  vez de entrar atrás do quadro. Alvo, hipótese: o `nrta` chegar ao teto (~32 ms). Depois, apagar os descartados
-  (`deliver`, `report_fences`, `list_draw_on_back`, BAL e o modo `trap-own`).
-- **A próxima rodada inclui o controle `combo-sl qmdi`**, para o ganho ter par na mesma sessão.
-
-### 32.188 Baixas adiantadas da leitura de volta (`native_read_back=trap-early`): a cópia sai logo depois da escrita (codador, 2026-11-25; sobre `0495fc35`)
-
-Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão**; `fence`, `trap`, `trap-own` e `trap-async` sem
-mudança de comportamento. Pedido: 32.187 (a cópia da leitura do `nrta` entra atrás do quadro e espera 3,9 a 4,3 ms).
-
-- **O que a referência faz (`xLichx` `1d471c6`):** `BufferCache::RecordEarlyDownloads` grava, depois de cada dispatch e
-  no `TickFrame`, cópias das páginas que aprendeu serem lidas depois de escritas (`read_back_pages`, duas leituras
-  seguidas, até 512 páginas), como `ReadDownload` sem leitor (`QueueForHostRead`), com teto de 8 MiB por quadro e 512
-  em voo; `NoteWorkRecorded` pousa as prontas; a leitura do jogo coberta por baixas em voo pula a operação de
-  sincronia (`in_flight`, só `FinishRead`), e `DownloadLanding`/`PendingCpuWriteRanges` seguram as escritas da CPU até
-  o pouso; `EDEN_NX2_READ_CHECK` refaz 1 em n baixas de forma síncrona e compara.
-- **O que entrou aqui (`trap-early`):** como `trap-async`, e:
-  - **Escrita da GPU (`QueueDownload`, sob a trava do cache):** a parte sobre `cpu_read_ranges` vai a `early_pending`
-    (as páginas que o jogo leu, como o pedido; não a heurística de páginas aprendidas da referência).
-  - **Trás, com a render alcançada:** `BufferCache::RecordEarlyDownloads` coleta `early_pending` como a leitura
-    (`CollectReadCopiesKept`, sem os bytes que uma baixa em voo ainda traz fresca, `ReadDownloads::Queue::ForEachFresh`)
-    e grava uma entrada `early` na fila de `trap-async` (`RecordReadDownload`, staging adiada, tick aberto, sem `Flush`).
-    Dois ganchos, em `vk_rasterizer.cpp`: o `SCOPE_EXIT` de `RasterizerVulkan::DispatchCompute` (depois de
-    `FlushStorageWrites` e das cópias de lista, sob as duas travas) e `RasterizerVulkan::TickFrame` (antes do
-    `BufferCache::TickFrame`); cada um dá `scheduler.Flush()` depois de soltar as travas (PD2-E4-B2), para a cópia não
-    esperar o trabalho do quadro seguinte.
-  - **Render thread:** nada novo e **nenhum catch-up a mais**: os dois ganchos já começam com `CatchUpRender`
-    (`DispatchCompute`, `Submit` no `TickFrame`) e a trás não posta nada entre ele e a gravação; toda escrita anotada
-    já está gravada antes da cópia. Custo por quadro: um `Flush` a mais no `TickFrame` e um por dispatch que gravou
-    cópia adiantada (contados na linha como entradas/s).
-  - **Pouso:** quem acha a baixa pronta (`BufferCacheRuntime::HostReadDoneTick`, o contador do semáforo, sem o teto
-    da render) pousa tudo até ali, da mais velha à mais nova (`LandDoneReadDownloads`): a trás no `TickFrame`, a thread
-    do jogo na leitura armada (`ReadTrapFlushArea`, antes de decidir a área) e a operação de sincronia de uma leitura
-    (`DownloadMemoryForRead`). Os bytes pousados saem de `gpu_modified_ranges` e entram em `early_landed`.
-  - **Leitura do jogo:** (a) os bytes já pousados: a área sai preemptiva e **não há operação de sincronia** (contada
-    como pousada na leitura ou antes); (b) em voo: a operação de sincronia segue (as escritas da CPU seguradas são
-    aplicadas antes, como em `trap-async`), não copia o que a entrada traz fresco e devolve o tick dela; a thread do
-    jogo espera só esse tick (submetido; se não estivesse, a operação submete e conta); (c) o resto copia como
-    `trap-async` (contado como perdida).
-- **Cópia adiantada velha:** escrita da GPU depois da cópia (`QueueDownload` → `ReadDownloads::Queue::GpuRewrote`): a
-  entrada ainda pousa o valor da hora da cópia, mas os bytes ficam modificados pela GPU e armados; a leitura seguinte
-  arma, acha-os modificados e baixa de novo (não são "frescos"). `early_landed` também os perde.
-- **Escritas da CPU entre a cópia e o pouso:** aplicadas (`WriteMemory`, `ClearDownload`): `ReadDownloads::Queue::Replaced`
-  tira os bytes do pouso, como em `trap-async`. **Resíduo declarado, maior que o de `trap-async`:** escrita da CPU
-  segurada e ainda não aplicada quando a entrada pousa é sobrescrita pela cópia (o pouso fora da operação de
-  sincronia não aplica as seguradas antes); a janela vai da cópia (fim do dispatch ou do quadro) ao pouso, a mesma
-  classe da cópia dos fences do padrão (`PopAsyncBuffers`). A referência fecha isso com `DownloadLanding`; não
-  portado (caminho de escrita dos núcleos). Por isso o caso (b) não pula a operação de sincronia como a referência.
-- **Staging:** `ReadDownloads::EarlyBudget`: até **8 MiB por quadro** de cópias adiantadas e **64 entradas em voo**
-  (adiantadas ou de leitura); além disso o lote cai inteiro (contado em MiB/s), os bytes seguem modificados e armados
-  e a leitura baixa como `trap-async`. As entradas pousam no máximo no `TickFrame` seguinte ao fim da GPU; a staging vai
-  ao anel de morte. Marca d'água por janela na linha.
-- **`trap-early-check`:** como `trap-early`; a leitura que acha bytes pousados por cópia adiantada não sai preemptiva e
-  a operação de sincronia (`CheckEarlyLanded`) espera as entradas sobre a área, pousa, copia os mesmos bytes do buffer
-  agora com `Finish` e compara com a memória do jogo; diferença vira contador na linha e `LOG_ERROR` `[ReadBack]`
-  (16 linhas, depois potências de dois). Lento: só para conferir. Falso positivo possível (hipótese): escrita da GPU que
-  não passa por `QueueDownload` nem `ClearDownload` (resultado de query escrito no buffer).
-- **Contadores:** linha `Read back early (native_read_back=...)` (`storage`, `medium`, só nos dois modos): cópias
-  adiantadas/s e MiB/s, caídas pelo teto, MiB/s pousados; leituras servidas por bytes pousados na leitura, antes, por
-  cópia adiantada em voo, por baixa de outra leitura em voo, perdidas, ticks submetidos pela leitura; staging em voo
-  (marca d'água, MiB e entradas); conferidas/s, MiB/s e diferenças. A espera da thread do jogo segue na linha
-  `Read back wait` (só as leituras que passam pela operação; as do caso (a) não entram nela).
-- **Diferenças da referência e por quê:** páginas por `cpu_read_ranges` (pedido; sem heurística nova); sem pular a
-  operação no caso (b) (sem `DownloadLanding`); pouso só no `TickFrame`, na leitura e na operação, não a cada 32 draws
-  (menos consultas ao semáforo; a cópia de um draw só sai no fim do quadro); teto de entradas 64, não 512 (a fila é
-  varrida por leitura); a conferência compara os bytes pousados com uma baixa síncrona na leitura que eles servem (a
-  referência sorteia 1 em n baixas e compara cópia com cópia).
-
-```text
-Item: 32.188 (baixas adiantadas). Commits: `0495fc35..HEAD`. Estado: entregue, `trap-early` e `trap-early-check` desligados.
-Harnesses: policy-harness: 146 casos / 3.514 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
-  isolados; gpu-written-lists-harness: 101 casos e 22 de ganchos (`WriteMemory`, `CachedWriteMemory` extraídos),
-  seis rodadas cada; back-stats-harness: 47 casos / 1.280 asserções, três builds e ordens.
-Mutações: 10 de 10 derrubadas (3 `nrb-*`, 7 `rdl-*` novas); 2 reescritas por não compilarem sob `-Werror`;
-  controles do executor 10 de 10.
-msvc-check: 12 arquivos, 12 conferidos, 0 achados; um `static_assert` plantado em `CheckEarlyLanded` foi pego pela
-  instância de `vk_rasterizer.cpp`.
-Não compilou na nuvem: `buffer_cache.h` (templates), `vk_rasterizer.cpp`, `vk_buffer_cache.cpp`, `gpu.cpp`,
-  `back_thread_stats.cpp` (só o msvc-check e os harnesses que os incluem ou extraem). De passagem: o substituto de
-  `BackStats` do gpu-written-lists-harness não tinha `read_host_ticks` (32.186) e o harness falhava; corrigido à parte.
-Só o Windows confirma: o quadro e o brilho; leituras servidas por pousadas contra perdidas; a espera por leitura.
-Custo esperado: desligado, um teste de `bool` em `QueueDownload`, `WriteMemory`, `CachedWriteMemory`, `ClearDownload`,
-  `TickFrame`, `ReadTrapFlushArea` e no fim de cada dispatch. Ligado: um `Flush` por quadro e por dispatch com cópia.
-Lacunas locais decididas: acima (páginas por `cpu_read_ranges`, caso (b) pela operação, teto 8 MiB e 64 entradas).
-Parei por: fim da entrega.
-```
-
-- **Rodada do Windows (uma `medio` por braço, mesma sessão):** `combo-sl qmdi` (controle), `pin combo ind sl134 qmdi
-  idle nrta` e `pin combo ind sl134 qmdi idle nrte`. Decidem: o quadro e o brilho; na linha `Read back early`, leituras
-  servidas por bytes pousados (na leitura ou antes) contra em voo e perdidas, MiB/s copiados e caídos pelo teto; na
-  `Read back wait`, leituras que passam pela operação por segundo e a GPU do host por leitura. Se o brilho quebrar,
-  uma partida `nrtec` e a linha das diferenças.
-
 ### 32.189 Rodada do Windows de 32.188: `nrte` 35,0 ms com o brilho certo, `nrta` 37,9, controle 42,2 (testador, 2026-11-25; build `c67ddfb8`, `Release`; logs `933516a`)
 
 Uma `medio` por braço, na mesma sessão, Ocarina embaixo da sacada, pelo DS-2 (`run -DebugServer`, `run_route.py`
@@ -555,3 +453,93 @@ menos 6); linhas, média das 7 da janela. Imagem a olho no print da cena: igual 
   perderia o dado que a espera entregava, como em V1.5). Nenhum jogo de Switch 1 foi medido.
 - **Meta de jogabilidade:** 34,1 ms dá 29,3 FPS de média e `1% low` ~23: perto do ideal de 30, sem cumprir; o
   trabalho da trás continua o limite.
+
+### 32.199 Relato: as palavras de upload das macros de compute gravadas em sequência (`inline_upload_runs=run`) (codador, 2026-11-25; `9ac7a541..af0e4e72`)
+
+Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`word`); pedido de 32.196 e 32.198. Política, modos e
+linha: `env-switches.md`; perfil `iur`.
+
+```text
+Item: upload inline fora da trás (32.196, 32.198). Commits: `9ac7a541..af0e4e72` (3 commits) e o deste relato.
+Harnesses: policy-harness: 132 casos / 2.639 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
+  isolados; frame-stats-harness: 536 casos / 1.356.843 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos / 1.273 asserções;
+  command-list-harness: 16 casos / 161 asserções e 2 casos / 24 asserções (`[fences-idle]`), três ordens.
+Mutações: 33 de 33 derrubadas por asserção (`inline-upload-runs-mutants.py`, `inline_upload_runs.h`); controle 0 de 6 casos.
+msvc-check: `96a71004`, 9 arquivos: 9 conferidos, 0 parciais, 0 achados.
+Não compilou na nuvem: `gpu_split.cpp` só nos fakes do command-list-harness; `engine_upload.cpp`, `kepler_compute.h`,
+  `vk_rasterizer.cpp`, `back_thread_stats.cpp` só a sintaxe do msvc-check (o back-stats-harness compila o último).
+Só o Windows confirma: o mecanismo inteiro, o tamanho das sequências no Ocarina, a imagem e o ganho na trás.
+Custo esperado: desligado, um teste de bool por entrada do anel (o `next` nulo) e um por escrita de macro; ligado, abaixo.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **De onde vem o custo (captura de 32.196, `GPUBack`):** os 9,86% de `AccelerateInlineToMemory` vêm todos de
+  `Upload::State::ProcessData` chamado por `KeplerCompute::CallMethod` dentro de `GpuSplit::Execute` (entradas de um
+  método só). No XP-3 do mesmo log são ~284 mil uploads/s (225 mil sem alcance da render, 59,5 mil com) para ~9,2 mil
+  QMDs/s: **~30 uploads por dispatch**. Com a trás dividida, a frente roda a macro e manda cada palavra que ela escreve
+  na porta `data_upload` como uma entrada (`GpuSplit::MacroWrite`); a trás a chama como final e o upload que grava à
+  medida (`Upload::State::DefersPartialFlush`) grava 4 bytes por chamada.
+- **O que a referência faz (Fritchii `c36d853`, a cópia local está em `fritchii-v6`, não em `origin/main`):** junta as
+  palavras na frente (`MacroWords`, `EXP124=1` por padrão; "Market 56,2 → 58,4 fps, a zona de métodos da trás −11
+  ms/s"): uma entrada leva as palavras de uma macro, `KeplerCompute::CallMacroWords` chama só a última como final e
+  `AccelerateInlineWords` grava um pedaço por página de 4 KiB **só quando a página nunca foi escrita pela GPU**
+  (`InlineSkipsCaches`, sem a trava do buffer cache); no resto, palavra a palavra como antes. Com `FRITCHII_ONEF_COPY_E`
+  (padrão) o upload roda no E sem alcançar a render; a parte da render (texturas, shaders) vai emprestada só onde o
+  filtro acusa.
+- **O que fiz, e por que diferente:** a junção fica **na trás**, sem formato novo de entrada nem mudança na frente: em
+  `GpuSplit::Execute`, uma escrita de macro cuja entrada seguinte, já publicada, é escrita de macro do mesmo método do
+  mesmo motor (`InlineUploadRuns::NextContinues`) pergunta ao motor (`EngineInterface::HoldMacroWord`); o
+  `KeplerCompute` responde pelo upload (`Upload::State::TryHoldWord`, `InlineUploadRuns::MayHold`) e a palavra é chamada
+  como não final (`ProcessData(word, false)` só enche o buffer). A última da sequência grava tudo num
+  `AccelerateInlineToMemory`. Vale para **qualquer página**, inclusive as escritas pela GPU (as 59,5 mil/s com alcance e
+  upload no lugar, onde está o custo), porque a sequência não sai da página do seu primeiro byte: os caches classificam
+  por página, e a página dá a mesma resposta a todas as palavras. Juntar na frente mexeria no `FrontNoteEntry` (as
+  posições de `PlaceUpload` com `front_release_notes=all`) e no `SendOwed` do SL-5; na trás, as entradas continuam uma
+  a uma (posição, `ConsumeSink`, `MacroWriteScope`, `back_entry_position`).
+- **O que a trás deixa de fazer por palavra retida:** um `AccelerateInlineToMemory` inteiro: `CatchUpRender` (o
+  `SyncViewEngine` com `Fill`/`WalkStages`), a trava do buffer cache e `InlineMemory` (`UploadFlow::RunInlineMemory`:
+  staging, `ClearDownload`, `SubtractGpuModified`, `FindBuffer`, `Synchronize`, a cópia gravada;
+  `ReadDownloads::Queue::Replaced`), a classificação das páginas quietas (`ClassifyWrite`, `AnyQueryIn` com a trava
+  disputada do query cache, `WriteMemoryWouldMark`, `AnyEntryOnPages`), `query_cache.InvalidateRegion`, a trava do
+  texture cache e `WriteMemory`, `pipeline_cache.InvalidateRegion`; no caminho quieto, `AllQuiet` e a nota UM-1. Fica
+  por sequência um de cada, sobre a faixa toda; o `memcpy` da palavra fica.
+- **Estimativa, hipótese por leitura:** o custo é quase todo por chamada (dos 9,9%, próprio 0,9 inclui a cópia). Se as
+  ~30 palavras por dispatch vierem seguidas no anel e na mesma página, as chamadas caem ~95% e a trás perde **~2 a 2,5
+  ms dos ~3**; com sequências de 4 palavras, ~1,5 ms; nada, se as palavras vierem intercaladas com outros métodos (a
+  linha diz: palavras retidas por sequência e as não retidas por página ou fim).
+- **Ordem garantida:** só se juntam entradas consecutivas da porta; qualquer outra entrada (o lançamento 0xb0/0x107 que
+  lê os bytes, um `Call` como o `SendOwed`/`LandListWord`, um `MacroEnd`, outro motor, um `Wrap`) roda depois do flush
+  da sequência, como rodava depois de cada palavra: a escrita na memória do jogo e no buffer acontece na trás, em
+  `Upload::State::FlushPartial`, antes de `GpuSplit::Execute` passar à entrada seguinte. A palavra só é retida se a
+  seguinte já está publicada (`read_position + 1 != available` em `GpuSplit::BackLoopImpl`), e a posição lida não volta
+  à frente entre uma palavra retida e a que a grava (`upload_word_held` suspende o `StoreConsumed` de 4096 em 4096; o
+  do fim do lote só acontece depois da última entrada publicada, que nunca fica retida). A frente, as leituras do jogo
+  e as armadilhas de `native_read_back` só veem a memória depois de posições ou semáforos posteriores à sequência.
+- **Mesmos bytes (sem `verify`):** o buffer do upload é o mesmo e cada byte vai ao mesmo endereço. O que muda é como os
+  caches são avisados: uma vez sobre a faixa. Diferenças possíveis, declaradas: numa página escrita pela GPU, as
+  palavras depois de a página deixar de ser `GpuModified` iam por `WriteMemory` (sincronizadas na próxima vinculação) e
+  agora vão no lugar com as outras (o buffer fica com os mesmos bytes, mais cedo); se a faixa juntada cobre o fim de um
+  buffer registrado, `FindBuffer` pode criar ou juntar um buffer que as palavras sozinhas não pediriam.
+- **Contadores** (linha `Inline upload runs (inline_upload_runs=run)`, `split`, `medium`, só fora de `word`): uploads
+  inline/s e bytes/s (todos os de `AccelerateInlineToMemory`), palavras retidas/s (uploads não feitos), sequências/s e
+  palavras por sequência, palavras continuadas não retidas por página ou fim de upload/s; e os que devem ser 0, contados
+  em qualquer nível com a política ligada, com `LOG_ERROR` `[InlineUploadRuns]` nas 16 primeiras e alarme da linha:
+  sequência gravada sobre duas páginas, palavras retidas que um upload novo achou sem gravar. Alcances evitados por
+  motivo: cada palavra retida é uma chamada a menos, quieta ou com alcance; o XP-3 (`inline uploads without a
+  catch-up`, `caught up`) mostra as duas contagens por chamada nos dois braços. Sem sítio novo de
+  `BackStats::Enabled()`: `stats_sites.py` sem linha nova.
+- **Lacunas decididas (desenho da promoção):** thread: tudo na trás (`Execute`, `Upload::State`); os contadores são
+  atômicos relaxados lidos pelo relatório. Dono: `Upload::State::held_words` do motor de compute. Lifetime: a palavra
+  retida vive de uma entrada à seguinte, já publicada e rodada em seguida. Fora do escopo: o `inline_data` do 3D
+  (`HoldMacroWord` responde `NotPort`), o caminho de uma thread só (o `emit` de `ProcessNativeMethod` segue palavra a
+  palavra) e o corte (a) do pedido, o alcance sem o `SyncViewEngine` (1,2% da trás por chamada), que fica como próximo
+  se as sequências forem curtas.
+- **O que derrubaria a regra:** uma entrada entre duas palavras que leia a memória ou o buffer do upload sem passar pelo
+  flush (não existe hoje: toda entrada que não é a porta encerra a sequência), ou uma escrita na porta cuja página o
+  cache classifique por algo além da página (o `IsRegionRegistered` por faixa, acima).
+
+**Rodada do Windows:** uma `medio` por braço, mesma sessão: `pin combo ind sl134 qmdi idle nrte` (controle) e
+`pin combo ind sl134 qmdi idle nrte iur`; duas por braço se o ganho ficar abaixo de ~2 ms. Ler: quadro, `Back thread`
+(ocupada, `inline upload`), a linha `Inline upload runs` (palavras por sequência, os dois que devem ser 0), o XP-3 nos dois
+braços, o brilho e a imagem; se houver captura de CPU, `AccelerateInlineToMemory` na `GPUBack`.
