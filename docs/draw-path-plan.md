@@ -489,3 +489,42 @@ mesmos modos em `play` e `base-nova`, nenhuma aparece no painel por `NonDefault`
 Leitura do caminho de `NonDefault` ao overlay, da origem de política no `perf_report` e dos avisos
 de pin fora do Windows e de render no OpenGL. **Não rodou:** partidas, overlay ao vivo ou
 fallbacks em máquina real. A rodada final ainda mede equivalência em quadro e imagem.
+
+### 32.218 Relato: `draw_handoff` retirado, D1, D6, D7 e D8 de 32.216 (codador, 2026-11-25; `f15e85cf..d78f5f8b`)
+
+```text
+Item: fecho da base nova (32.214, 32.216). Commits: `f15e85cf..d78f5f8b` (8 commits) e o deste relato.
+Harnesses: policy-harness: 134 casos / 2.761 asserções, -O2 e ASan+UBSan, mais os isolados; frame-stats-harness: 538 casos
+  / 1.354.835 asserções, -O2, TSan, ASan; back-stats-harness: 48 casos / 1.289 asserções, -O2 e ASan+UBSan, três ordens;
+  list-diag-harness: 136 casos (3 [!shouldfail]), -O2, TSan, ASan+UBSan, dois grãos, três ordens; command-list-harness:
+  31 + 16 casos e os ocultos 3 + 1, -O2, TSan, ASan+UBSan, três ordens.
+Mutações: 8 de 8 derrubadas por asserção no policy-harness (iur-default-word, iur-note-missing, a projeção nova do iur,
+  nrb-projection, os dois de D7, nrb-backend-ignored e -inverted; controles 11 de 11); 2 de 2 no command-list-harness
+  (acquire-effective-*); 4 de 4 manuais do ForEachHeld (sem a fila, sem a transformação corrente, grão trocado, offset
+  perdido), desfeitas.
+msvc-check: base `b4ae8255`: 19 arquivos verificados, 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.*`, `maxwell_3d.*`, `memory.cpp`, `gpu.cpp`,
+  `video_core.cpp`, `buffer_cache*.h` (o pouso); só o msvc-check.
+Só o Windows confirma: o `walk` igual ao de antes; o contador de D1 no Ocarina; a linha [ReadBack] de D6 no OpenGL.
+Custo esperado: nenhum caminho por draw novo (o walk volta ao corpo de antes de 32.193); D1 só com `medio`: por pouso,
+  o mutex do registro e quatro guardas do gerenciador sujo sem disputa; D6: uma leitura da configuração por acquire.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **`draw_handoff`:** o `walk` voltou byte a byte ao de `e5e1edb5~1` (`FillStages`, `CaptureHandles`, `ProcessCBBind`,
+  `HandleCapture` sem `SameAs`); o registro tem 45 entradas, `inline_upload_runs` é a 45ª; um `EDEN_POLICY` que nomeia
+  `draw_handoff` agora é política desconhecida (erro, nada aplicado), com caso próprio.
+- **D8, desvio do pedido:** em vez de `sys_core` com `sys_core_guard`, a thread de serviço não guarda área e usa um
+  scratch próprio por thread. Motivo: a guarda ficaria presa durante `OnCPURead`, que pode esperar a leitura de volta, e
+  o núcleo 3 escrevendo atrás dela (por exemplo o semáforo que libera a GPU) fecharia um ciclo. Custo: a thread de serviço
+  pergunta ao rasterizador a cada leitura de página em cache.
+- **D6:** `VideoCore::EffectiveNativeReadBack` (pura em `NativeReadBackOnBackend`) vale para o GPU e para a regra do `idle`
+  na frente (agora por chamada, não estática: o backend é da sessão); o cache de buffers do OpenGL não arma
+  (`IS_OPENGL`). `memory.cpp` segue no modo selecionado (só autoriza armar). As linhas `Read back` das estatísticas
+  seguem saindo pelo modo selecionado no OpenGL (com zeros); o `back-stats-harness` não liga `video_core.cpp`.
+- **D1:** conta em todo pouso de `LandReadDownload` (leitor, `TickFrame` e operação de sincronia), não só fora da
+  operação: o risco é o mesmo. É um piso: o que um `Gather` já tirou e `OnCachedWrites` ainda não aplicou não aparece.
+  O log (4 primeiras, depois potências de dois) só sai com `medio`.
+- **D7:** além do conserto, `nrb-backend-ignored` (novo) não compilava sob `-Werror` e ganhou commit próprio; o
+  `command-list-harness` deixou de compilar entre `b6014a4f` e `d78f5f8b` (falta da função na fixture).
