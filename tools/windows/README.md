@@ -43,8 +43,8 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
   match the executable. Only for the main tree.
 - Copies the executable as `vibeden.exe` (and `vibeden-cli.exe`); the second tree as `vibeden-pai.exe`.
 - Keeps the PDBs with their original names in `symbols\<tree>\` (a renamed PDB no longer matches its executable).
-  A copy also goes to `symbols\<tree>\by-commit\<first 10 of the commit>\` (`-dirty` with local changes), so a
-  crash dump of an older build can still be read with its own PDB.
+  Only the last build's PDB is kept (PDBs are large); to read a dump of an older build, build that commit in the
+  second tree (`Pai`) and use its PDB.
   The main tree also gets them next to the executable, replaced on every deploy, because that is where a profiler or
   debugger looks first and a stale PDB there hides the current one.
 - Writes `BUILD-INFO-<name>.txt` with the commit, the branch and the dates.
