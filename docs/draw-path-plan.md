@@ -551,3 +551,25 @@ Frente parada ~244 ms/s atrás do fence do SL-2 ou da espera forçada, que escon
   forma atual, clang-cl.
 - **Valem de 32.174:** uma partida não separa menos de ~3 ms, então duas por braço, alternadas, sem stats; vigiar o giro
   da render; da referência, a forma; PGO por último.
+
+### 32.179 Passo 2 de 32.178: escopo do lote (BAL de volta e SL-5 de draw com `macro_on_back=on`) (planejador, 2026-11-25; leitura de código e uma tentativa de revert, sem medida)
+
+- **BAL de volta:** o revert de `e7d2a88e` sobre o `dev` de hoje dá conflito em quatro arquivos e aplica limpo nos outros
+  dezoito (verificado, tentativa desfeita): `src/core/policy_registry.h` e `src/tests/common/policy.cpp` (entraram
+  `qmd_read` e `report_fences` depois; os índices de `resolution.selected` mudam), `docs/env-switches.md` e
+  `tools/windows/README.md`. Faz-se depois de o `deliver` (32.177) entrar, que mexe no mesmo registro. As políticas
+  `route_*` voltam desligadas, como eram.
+- **SL-5 de draw:** `Maxwell3D::FrontTakeListDraw` devolve `LI::FallBack::MacroOnBack` sempre que `macro_on_back` não é
+  `off`, porque uma chamada rodada na trás pode ser dona dos registradores que a chamada carregada escreve. Por isso o
+  contador `carried ... draw` fica em 0/s e os ~1.000 draws por segundo de lista escrita pela GPU caem no corte.
+  Duas formas, a escolher pelo codador com o custo de cada uma dito no relato:
+  (a) recusar só quando `MacroOnBack::Ownership` diz que a trás ainda é dona de `vertex_buffer.first`, `count` ou de um
+  registrador que a macro da chamada lê ou escreve (`RegisterUntil` diferente de zero), e rodar essa chamada na Frente
+  como já se faz com `off`; (b) levar o slot até a chamada rodada na trás. A (a) é a menor.
+- **Risco medido a evitar:** com `macro_on_back=off` o tipo draw ativou e o quadro piorou 10 a 18 ms (32.169), com giro de
+  render e Frente; hipótese: cada draw carregado alcança a render (`CatchUpRender`) e corta o render pass. O lote só
+  rende com o draw carregado **posto** na render (`route_carried_draw=post` do BAL-2). As duas partes entram juntas.
+- **Política:** modo novo de `gpu_written_lists` ou política própria, desligada; contador de recusas por dono na linha
+  `Indirect lists (SL-5)`; `verify` do `macro_on_back` continua valendo.
+- **Critério (32.178):** `carried ... draw` acima de zero com `macro_on_back=on`; dreno `list cut` da Frente caindo de
+  ~1.000/s; trabalho da trás −1,5 ms ou mais com o BAL; imagem igual.
