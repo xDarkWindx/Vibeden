@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada: aprovado com [D] (32.216).** Falta a rodada final do testador e os [D] D1, D6, D7, D8 com a retirada de `draw_handoff` (codador). Antes do `main`: um jogo de Switch 1 e os fechamentos (D2) | 32.209 a 32.216; `critical-path-study.md` 9 |
+| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada: aprovado com [D] (32.216 e 32.217).** Falta a rodada final do testador e os [D] D1, D6, D7, D8 com a retirada de `draw_handoff` (codador). Antes do `main`: um jogo de Switch 1 e os fechamentos (D2) | 32.209 a 32.217; `critical-path-study.md` 9 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -468,3 +468,24 @@ Leitura de código das armadilhas e da leitura de volta, da regra do `idle`, do 
 | D6 | No OpenGL as armadilhas armam mas a leitura não as consome, e `idle` passa a valer sem a espera | `native_read_back` efetivo `fence` fora do Vulkan, com aviso (codador, agora) |
 | D7 | Mutantes `rdl-land-ignores-clean` (regex casa duas vezes) e `nrb-async-named-fence` não aplicam | consertar e rodar (codador, agora) |
 | D8 | **Preexistente, do upstream:** `HandleRasterizerDownload` indexa arrays por núcleo sem limitar o índice; thread de serviço (≥ 4) escreve fora do array | limitar como na escrita (codador, agora) |
+
+### 32.217 Complemento ao parecer da promoção da base nova (`5d901d0d`) (revisor, 2026-11-25)
+
+**Veredito:** aprovado com [D]. [B] abertos: nenhum. As observações de 32.216 continuam aplicáveis.
+
+- **[D] D9 — O pin do Windows reserva o núcleo de R mesmo quando o OpenGL desliga R.** `SessionPlan`
+  toma a decisão pelo `render_thread` selecionado (`gpu_thread_placement.cpp:61–75`). O OpenGL
+  avisa e executa sem a thread (`gl_rasterizer.cpp:134–138`). Então `MakePlan` pode excluir o núcleo
+  da máscara aplicada ao convidado (`gpu_thread_placement.h:58–93`, `cpu_manager.cpp:183–190`).
+  Com seis núcleos iguais de um processador lógico cada, a sonda deu máscara do convidado `0x31`
+  com a reserva de R e `0x39` sem ela. Com quatro, a reserva faz o pin inteiro cair no aviso de
+  topologia, embora o plano com dois núcleos reservados caiba. A promoção expõe esse caso em
+  `play`; ainda não há queda de quadro medida no OpenGL. O plano de afinidade deve consultar o modo
+  efetivo antes de reservar R e dizer no log quais papéis ficaram sem afinidade.
+
+**Rodou:** sonda C++ com as strings extraídas do arquivo de perfis. As 46 políticas selecionam os
+mesmos modos em `play` e `base-nova`, nenhuma aparece no painel por `NonDefault`, e as 46 em
+`antigo` batem com o registro anterior. A sonda também conferiu os dois exemplos de afinidade.
+Leitura do caminho de `NonDefault` ao overlay, da origem de política no `perf_report` e dos avisos
+de pin fora do Windows e de render no OpenGL. **Não rodou:** partidas, overlay ao vivo ou
+fallbacks em máquina real. A rodada final ainda mede equivalência em quadro e imagem.

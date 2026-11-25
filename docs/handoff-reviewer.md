@@ -1,8 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-22. VM-1 revisto em 7.10.45 e NAF-M em 32.135.
+Atualizado em 2026-11-25. Promoção da base nova aprovada em 32.216, com complemento em 32.217.
 
 ## 1. Agora
+
+- Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
+- DS-1 segue aberto na caixa do revisor.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
   VM-0-B2 fechado. A rodada aponta crescimento de `BadOverlap`.
