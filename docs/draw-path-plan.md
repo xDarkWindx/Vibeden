@@ -522,6 +522,10 @@ Parei por: fim da entrega.
 - **Terceira captura, sem stats: 30,1 ms** (trás 24,5 +3,0). A sem stats de 32,9 ms era variação entre partidas (~3 ms),
   não efeito das stats. Retiradas: "a outra ainda assentava" (usuário: nada muda depois dos 5 s iniciais) e a hipótese
   de que as sondas encurtam a espera. **Fica: uma partida por braço não separa menos de ~3 ms.**
+- **Logs do teto (`220700` `medio`, `221600` sem stats; `Pai`, `52a8d3af`, `Release`):** trás ocupada 91,4%, dormindo
+  38 ms/s (era ~255); espera forçada de fence ~1/s (era 111/s); sono em canal suspenso 18 ms/s. A Frente agora espera a
+  trás: 317 ms/s em drenos (acquire de semáforo 219, corte de lista 173). **A trás passou a ser o limite.** O upload
+  inline pesa 8,1% da trás (~2,4 ms por quadro).
 - **É teto, não candidato:** `idle` quebra o brilho do Ocarina (`env-switches.md`); as capturas saem lavadas.
 - **A previsão de −8 a −10 ms não se confirmou; a de saturar a trás, sim** (87 a 91% na CPU contra ~71%).
 - **O que muda em 32.174:** a espera de GPU no acquire vale 5 a 7 ms e vem **antes** dos passos de trabalho; com ela fora,
