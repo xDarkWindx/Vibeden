@@ -883,11 +883,24 @@ struct Memory::Impl {
         }
         const size_t core = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(core);
+        if (core >= rasterizer_read_areas.size()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.216 (D8): a thread that is not a guest core (a service thread, id at or above
+            // NUM_CPU_CORES) indexed the per-core arrays past their end. It keeps no area and asks every time, with its
+            // own scratch, so no lock is held across OnCPURead (which may wait for a read back) and core 3 is untouched.
+            if (read_traps_policy) [[unlikely]] {
+                DisarmReadTraps(v_address & 0xffffffffffffULL, size);
+            }
+            static thread_local Common::ScratchBuffer<u32> service_scratch;
+            gpu_device_memory->ApplyOpOnPointer(p, service_scratch, [&](DAddr address) {
+                (void)system.GPU().OnCPURead(address, size);
+            });
+            return;
+        }
         auto& current_area = rasterizer_read_areas[core];
         if (read_traps_policy) [[unlikely]] {
             // docs/draw-path-plan.md 32.182: an arm since this core made its area may lie inside it.
             const u64 generation = read_trap_generation.load(std::memory_order_acquire);
-            if (core < read_area_generations.size() && read_area_generations[core] != generation) {
+            if (read_area_generations[core] != generation) {
                 if (current_area.end_address != current_area.start_address &&
                     VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                    VideoCommon::BackStatsSelection::Level::Medium)) {
