@@ -1398,6 +1398,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         STATS_LINE(Split, Medium, totals.verify_mismatches != 0, "{}",
                    VideoCommon::DrawHandoff::Line(handoff, totals, seconds));
     }
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs): only with the policy off word; its alarm is a run over two pages
+    // or held words a new upload dropped (must be 0).
+    if (const auto runs_mode = static_cast<InlineUploadRuns::Mode>(Core::Policy::Session().inline_upload_runs);
+        runs_mode != InlineUploadRuns::Mode::Word) {
+        const InlineUploadRuns::Totals runs = InlineUploadRuns::Take(shared.inline_upload_runs);
+        STATS_LINE(Split, Medium, runs.Alarm(), "{}", InlineUploadRuns::Format(runs, seconds, runs_mode));
+    }
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

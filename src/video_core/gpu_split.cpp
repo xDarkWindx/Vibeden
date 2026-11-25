@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <thread>
+#include <utility>
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -551,7 +552,27 @@ void GpuSplit::DeferFunction(std::function<void()>&& func) {
     });
 }
 
-size_t GpuSplit::Execute(const u64* entry) {
+bool GpuSplit::HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method, u64 next_head) {
+    namespace IR = VideoCommon::InlineUploadRuns;
+    const IR::NextEntry next{.published = true,
+                             .method = (next_head & 0xf) == static_cast<u64>(Kind::Method),
+                             .direct = (next_head & Direct) != 0,
+                             .quiet = (next_head & Quiet) != 0,
+                             .index = static_cast<u32>((next_head >> 8) & 0xffff)};
+    if (!IR::NextContinues(method, next)) {
+        return false;
+    }
+    const IR::Hold hold = engine->HoldMacroWord(method);
+    if (hold != IR::Hold::NotPort &&
+        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+        BackStats::Add(hold == IR::Hold::Hold ? BackStats::shared.inline_upload_runs.held
+                                              : BackStats::shared.inline_upload_runs.page_or_end,
+                       1);
+    }
+    return hold == IR::Hold::Hold;
+}
+
+size_t GpuSplit::Execute(const u64* entry, const u64* next) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
@@ -580,6 +601,11 @@ size_t GpuSplit::Execute(const u64* entry) {
             }
             if (quiet) {
                 static_cast<Tegra::Engines::Maxwell3D*>(engine)->ApplyQuietMacroWrite(method, argument);
+            } else if (next != nullptr && HoldMacroWord(engine, method, *next)) [[unlikely]] {
+                // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): the next entry, run right after this one, writes
+                // the port again and flushes this word with it.
+                upload_word_held = true;
+                engine->CallMethod(*system, method, argument, false);
             } else {
                 engine->CallMethod(*system, method, argument, true);
             }
@@ -658,6 +684,14 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                                                VideoCommon::BackStatsSelection::Level::Full);
     // V10.3 item 6: BackStats::TriggeredWork after the last entry, to tell what each entry set off.
     u64 triggered_last = ring_probes ? BackStats::TriggeredWork() : 0;
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): Execute sees the next published word, so a macro's upload
+    // word that the next entry continues is held. Read once: the policy is fixed for the process.
+    const bool upload_runs = Core::Policy::Session().inline_upload_runs == Core::Policy::InlineUploadRuns::Run;
+    if (upload_runs) {
+        LOG_INFO(HW_GPU, "[InlineUploadRuns] inline_upload_runs=run: a compute macro's upload words that follow each other "
+                         "in the ring are written as one inline upload per 4 KiB page (experiment, docs/draw-path-plan.md "
+                         "32.199)");
+    }
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {
@@ -723,7 +757,11 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             if (publishing) {
                 Tegra::Engines::AcquireAnswer::back_entry_position = read_position;
             }
-            const size_t size = Execute(&ring[index]);
+            // inline_upload_runs=run: the next entry's first word, when published (a one-word entry's next one).
+            const u64* const next =
+                upload_runs && read_position + 1 != available ? &ring[(read_position + 1) & RingMask] : nullptr;
+            const size_t size = Execute(&ring[index], next);
+            const bool word_held = upload_runs && std::exchange(upload_word_held, false);
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();
                 BackStats::draw_thread.ring_ticks[kind] += now - entry_start;
@@ -750,7 +788,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             }
             read_position += size != 0 ? size : RingWords - index;
             // Hand ring space back now and then while working through a long batch.
-            if (read_position - last_store >= 4096 && read_position != available) {
+            // Not between a held upload word and the entry that writes it (inline_upload_runs=run): the front reads the
+            // position as "the back ran these entries", the word's write included.
+            if (read_position - last_store >= 4096 && read_position != available && !word_held) {
                 StoreConsumed(read_position);
                 last_store = read_position;
             }

@@ -4803,6 +4803,13 @@ bool EDEN_INLINE_DEFER_ON() {
 
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): the inline uploads made and their bytes, for its line.
+    static const bool upload_runs = Core::Policy::Session().inline_upload_runs == Core::Policy::InlineUploadRuns::Run;
+    if (upload_runs && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                      VideoCommon::BackStatsSelection::Level::Medium)) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.uploads, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.bytes, copy_size);
+    }
     // XP-3 C2-4 (docs/draw-path-plan.md 32.136, 32.140; render_thread=on): an inline upload to pages no cache holds
     // anything on (every page quiet, no shader removal pending, the statistics' comparison off) is written by E without
     // catching the render thread up: R's earlier packets reach those pages through no cache. Anything else catches up first,

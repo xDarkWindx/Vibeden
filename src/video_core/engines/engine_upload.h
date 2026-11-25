@@ -9,6 +9,7 @@
 #include "common/bit_field.h"
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
+#include "video_core/inline_upload_runs.h"
 
 namespace Tegra {
 class MemoryManager;
@@ -74,6 +75,9 @@ public:
         return native_partial && is_linear && regs.line_count == 1;
     }
     void FlushPartial();
+    /// inline_upload_runs=run (docs/draw-path-plan.md 32.199): the data word about to be taken, which the next ring entry
+    /// continues, stays in the buffer when InlineUploadRuns::MayHold says so (counted until the flush that writes it).
+    [[nodiscard]] VideoCommon::InlineUploadRuns::Hold TryHoldWord();
 
     /// docs/critical-path-study.md 8.6, SL-5: where the last data word went, once flushed, when it went whole to one
     /// place: a linear upload of one line that flushes as it goes (DefersPartialFlush), the word inside the upload.
@@ -106,6 +110,8 @@ private:
 
     bool native_partial{};
     u32 flushed_offset{};
+    /// inline_upload_runs=run: the words held since the last flush (TryHoldWord); 0 with the policy off.
+    u32 held_words{};
     u32 write_offset = 0;
     u32 copy_size = 0;
     Common::ScratchBuffer<u8> inner_buffer;
