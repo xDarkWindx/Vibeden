@@ -757,6 +757,12 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (force_at_acquire && ReleaseLandingFenced() && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                         BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
                     }
+                    // 32.177: the deliver modes' decisions, counted where the wait runs or is skipped (one that
+                    // release_landing=fenced avoids is counted above, not here).
+                    if (probe && NativeAcquireFences::Delivers(fences_mode) &&
+                        (!force_at_acquire || !ReleaseLandingFenced())) {
+                        BackStats::NoteDeliverDecision(force_at_acquire, fence_work);
+                    }
                     if (force_at_acquire && !ReleaseLandingFenced()) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
                                                      BackStats::shared.acquire_fence_ticks,
