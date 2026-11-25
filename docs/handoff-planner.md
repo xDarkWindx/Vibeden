@@ -11,7 +11,7 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
 - **Base nova (`base-nova`, 32.201 a 32.208):** 34,1 ms no Ocarina; regra do `idle` e `trap-early-check` conferem.
-  **Antes da promoção:** 30 fechamentos limpos com a correção do travamento (32.210) e a revisão do diff
+  **Antes da promoção:** 30 fechamentos limpos (32.210), o crash ao parar e o travamento na abertura (codador, 32.212), e a revisão do diff
   (revisor, depois do DS-1). Em rodada: `grouped_storage`, `uniform_page_memo`, `verify-self` (32.207). Rodadas: o
   testador (`handoff-tester.md`), logs pelo branch `logs`, sempre com `base-nova` de controle.
   **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**

@@ -3,16 +3,13 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: lado de buffers do draw (`draw-path-plan.md` 32.207; linha em `windows-pending.md`)
-- `git fetch origin dev`, `git merge --ff-only`, build `all`; `BuildType` `Release` no `.info`.
-- **Ocarina embaixo da sacada, pela rota, alternadas:** `medio base-nova`, `medio base-nova gsn`, `medio base-nova upm`,
-  e de novo as três; depois uma de cada conferência: `medio base-nova gsv`, `medio base-nova upmv`, `medio base-nova dhs`.
-- Relatar: quadro, `1% low`, `>40 ms/min`; as linhas `Grouped storage` e `Uniform page memo` (pulados ou guardados,
-  motivos, diferenças 0 nos `verify`); em `Native storage bindings`, `storage resolution hits` no `gsn`; no `dhs`, a linha
-  `Draw hand-off` (diferenças e as da captura), para comparar com as 31 do `dhv` de 32.195; imagem a olho.
-- **Travamento ao fechar (32.210, corrigido no `dev`):** conte os fechamentos limpos com `base-nova` (meta: 30, metade
-  pelo `quit` e metade pelo menu) e confira em cada log o `[Health]` depois do `quit`; num travamento, guarde log e dump
-  e copie as linhas `[SyncOps]`/`[ReadBack] ... has waited`. Dump de build antigo: compilar o commit no `Pai` para ter o PDB.
+## 1. Agora: `draw_handoff=lean` e os fechamentos (`draw-path-plan.md` 32.212; linha em `windows-pending.md`)
+- `git fetch origin dev`, `git merge --ff-only`, build `all` (traz a correção do travamento, 32.210); `Release` no `.info`.
+- **Ocarina embaixo da sacada, pela rota, alternadas:** `medio base-nova`, `medio base-nova dhl`, `medio base-nova`,
+  `medio base-nova dhl`. Relatar quadro, `1% low`, `>40 ms/min`, imagem.
+- **Fechamentos:** conte os limpos com `base-nova` (meta 30, metade pelo `quit`, metade pelo menu; partidas extras só de
+  abrir e fechar valem); em cada log, `[Health]` depois do `quit`. Travamento: log e dump, e as linhas `[SyncOps]` ou
+  `[ReadBack] ... has waited`. Crash ao parar ou travamento na abertura: anote o build e guarde o dump (32.212).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

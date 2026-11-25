@@ -10436,3 +10436,79 @@ Parei por: fim da entrega.
 (ocupada, `inline upload`), a linha `Inline upload runs` (palavras por sequência, os dois que devem ser 0), o XP-3 nos dois
 braços, o brilho e a imagem; se houver captura de CPU, `AccelerateInlineToMemory` na `GPUBack`.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.200 Rodada do Windows de 32.199: `iur` 34,1 ms contra `nrte` 36,3, upload inline da trás de 9,8% para 3,5% (testador, 2026-11-25; build `a437a985`, `Release`; logs `699e1a2`)
+
+Ocarina embaixo da sacada, quatro `medio` alternadas na mesma sessão, todas pela rota (`7fa73bf5`), nenhum comando
+dentro da janela. Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6); linhas,
+média das 7 ou 8 da janela. Imagem e brilho a olho no print da cena: iguais nos quatro. As quatro fecharam sem travar.
+
+| Partida (`pin combo ind sl134 qmdi idle nrte` +) | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Trás ocupada | `inline upload` da trás |
+| --- | --- | --- | --- | --- | --- | --- |
+| nada (1) | 36,1 ms | 22,0 | 46 | 24 | 92,2% | 9,89% |
+| `iur` (1) | 34,0 ms | 24,1 | 14 | 20 | 91,1% | 3,43% |
+| nada (2) | 36,4 ms | 22,7 | 50 | 27 | 92,2% | 9,77% |
+| `iur` (2) | 34,2 ms | 22,4 | 26 | 25 | 90,9% | 3,59% |
+
+- **Médias:** `nrte` 36,3 ms (ruído entre as duas, 0,3 ms), `iur` 34,1 ms (0,2 ms): 2,2 ms a menos, acima do ruído
+  das duas partidas de cada braço.
+- **`Inline upload runs` (`iur`):** uploads inline 13,2 e 13,0 mil/s (2,3 MB/s); palavras de macro seguradas 287 e 284
+  mil/s; sequências 7.240 e 7.190/s, de 40,6 e 40,5 palavras; não seguradas no fim de página ou de upload 176/s.
+  `runs over two pages` 0 e `held words dropped` 0 (na janela e no total), nas duas. Nenhum `[InlineUploadRuns]` com
+  `LOG_ERROR`: a única linha com a etiqueta é o anúncio do modo, em `Info`.
+- **`Threads:`** trás 79,9 e 79,4% (+9,2 e 9,4 de giro) no `nrte`, 78,6 e 77,6% (+9,3 e 9,9) no `iur`; frente 42,3 e
+  42,2% contra 45,9 e 45,5%; jogo 86,6 e 87,7% contra 88,6 e 88,2%.
+- **Leitura de volta:** `outside the address space` 0/s nas quatro; leituras que esperaram 97 e 71/s, de 3,3 e 3,2 ms, no
+  `nrte`; 82 e 87/s, de 1,6 e 1,9 ms, no `iur`.
+- **Ressalvas:** draws por quadro diferem (24, 20, 27, 25). Captura de CPU não feita nesta rodada (o handoff pedia
+  "se der"); o quadro e o `inline upload` da trás já separam os braços.
+
+### 32.202 Relato: `native_acquire_fences=idle` só onde as armadilhas de leitura armam (codador, 2026-11-25; `107b6eed..d6e1e3a5`)
+
+Regra da promoção de 32.201 (classe contrato). Política e linha: `env-switches.md`.
+
+```text
+Item: idle só com armadilhas (32.201). Commits: `107b6eed..d6e1e3a5` (2 commits) e o deste relato.
+Harnesses: policy-harness: 133 casos / 2.665 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados; back-stats-harness:
+  48 casos / 1.279 asserções; command-list-harness: 31 e 16 casos, `[fences-idle]` 3 casos / 37 asserções (idle e `trap`),
+  `[fences-idle-fence]` 1 caso / 12 asserções (idle e `fence`), -O2, TSan, ASan, três ordens.
+Mutações: 14 de 14 derrubadas por asserção (6 `naf-*` do header, 6 do puller no command-list-harness, 2 `naq-*` da linha).
+msvc-check: base `02625623`, 7 arquivos: 7 conferidos, 0 achados.
+Não compilou na nuvem: `puller.cpp` fora das funções que o command-list-harness extrai (o local da aquisição só pelo msvc-check).
+Só o Windows confirma: imagem e quadro do Ocarina com `base-nova` (idle efetivo) e com `base-nova` + `native_read_back=fence`.
+Custo esperado: por aquisição não atendida e por checagem da suspensa, duas leituras de política congelada e uma de
+  `MemoryManager::UsesNativeTiling`; com `idle`, mais uma leitura atômica do aviso. Nenhum caminho por draw.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Onde se decide:** `NativeAcquireFences::EffectiveMode` (puro, `Fallback` diz o motivo); o puller o chama em
+  `EffectiveFencesMode`, na aquisição (`ProcessSemaphoreTriggerMethod`) e na checagem da suspensa (`LookAtNativeAcquire`).
+- **Canal nativo:** `dma_pusher.memory_manager.UsesNativeTiling()`, o mesmo fato que `BufferCache::AsyncBufferDownloads`
+  nega (o cache olha o gerenciador do canal ligado). Modo de leitura: `NativeReadBackTraps`, lido uma vez (`ReadBackTraps`).
+- **Log:** `[AcquireFences]`, uma vez por desfecho (efetivo, `quiet` por `fence`, `quiet` por canal não nativo). A nota
+  de `idle` na linha da política passou a dizer a regra. Contador: "unmet acquires with idle in effect as quiet" na
+  linha `Split drains by caller` (`medium`), contado só na aquisição.
+- **Precedência:** com `fence` e canal não nativo, o motivo dito é `fence` (vale para o processo).
+
+### 32.203 Rodada do Windows de 32.202: a regra do `idle` confere nos dois braços, e o `fence` sai com o brilho certo (testador, 2026-11-25; build `62a6eea4`, `Release`; logs `b184932`)
+
+Ocarina embaixo da sacada, duas `medio` na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da janela.
+Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6). Brilho a olho no print da cena.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `idle in effect as quiet` | Brilho |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| (1) `medio base-nova` | `164938` (`medio+base-nova`) | 34,7 ms | 22,9 | 50 | 21 | 0/s | certo |
+| (2) `base-nova` com `native_read_back=fence` | `165123` (`custom`) | 41,3 ms | 20,6 | 1072 | 20 | 176/s | certo |
+
+- **(1):** `[AcquireFences] native_acquire_fences=idle in effect (first on channel 2): a native channel and
+  native_read_back=trap-early, ...` aos 12,5 s do log.
+- **(2):** `[AcquireFences] native_acquire_fences=idle in effect as quiet on every channel: native_read_back=fence arms
+  no read traps, ...` aos 12,4 s. Sem a névoa lavada de 32.183 no print da cena.
+- **Como o (2) foi digitado:** `medio base-nova EDEN_POLICY=native_read_back=fence` é recusado pelo `vibeden.ps1`
+  (`Merge-ProfileVars`: a mesma chave com dois valores, `trap-early` e `fence`). Rodou com `medio EDEN_POLICY=` mais a
+  política inteira do `base-nova`, trocando só `native_read_back=trap-early` por `fence` (conferido no `.info`).
+- **Ressalvas:** uma partida por braço; o (2) não é braço de velocidade (o controle de quadro é o `base-nova`).
+
