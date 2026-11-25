@@ -111,6 +111,25 @@ void MasterSemaphore::Wait(u64 tick) {
     Refresh();
 }
 
+bool MasterSemaphore::WaitFor(u64 tick, u64 timeout_ns) {
+    if (!semaphore) {
+        Wait(tick);
+        return true;
+    }
+    if (IsFree(tick)) {
+        return true;
+    }
+    Refresh();
+    if (IsFree(tick)) {
+        return true;
+    }
+    if (!semaphore.Wait(tick, timeout_ns)) {
+        return false;
+    }
+    Refresh();
+    return true;
+}
+
 VkResult MasterSemaphore::SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
                                       VkSemaphore signal_semaphore, VkSemaphore wait_semaphore,
                                       u64 host_tick) {

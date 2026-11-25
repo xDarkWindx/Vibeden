@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/log_budget.h"
+#include "common/thread.h"
 #include "core/policy_registry.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/buffer_cache/buffer_cache_base.h"
@@ -954,7 +955,17 @@ void BufferCacheRuntime::WaitForHostRead(u64 tick) {
     // The tick went to the scheduler's worker (SubmitForHostRead) before the reader got it, ordered by the sync
     // operation's fence; the worker's queue submission may come later, which a host wait on the timeline allows.
     const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache}; // GW
-    scheduler.GetMasterSemaphore().Wait(tick);
+    MasterSemaphore& semaphore = scheduler.GetMasterSemaphore();
+    // docs/draw-path-plan.md 32.210: a read-back wait that passes 2 s says who waits on which tick, once per wait (the
+    // diagnostic of a hang on close the dropped sync operations do not cover). Not on the fence path (no timed wait).
+    constexpr u64 SlowWaitNs = 2'000'000'000;
+    if (!semaphore.WaitFor(tick, SlowWaitNs)) [[unlikely]] {
+        LOG_WARNING(Render_Vulkan,
+                    "[ReadBack] thread '{}' has waited 2 s for the host GPU to reach read-back tick {} (logical tick {}, "
+                    "known done {}); it waits on",
+                    Common::GetCurrentThreadName(), tick, semaphore.CurrentTick(), semaphore.KnownGpuTick());
+        semaphore.Wait(tick);
+    }
 }
 
 u64 BufferCacheRuntime::HostReadDoneTick() {
