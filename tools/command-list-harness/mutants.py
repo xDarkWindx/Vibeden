@@ -109,9 +109,10 @@ def exercise(binary,directory,protocol):
     killed=[]
     for i,name in enumerate(cases):
         env=dict(os.environ)
-        # The fence cases of mode idle need that policy in their process (read once; the default is quiet, 30.7): hidden
-        # from the plain runs and given it here, as run.sh does (with read traps, 32.202, unless the case says without).
-        if 'idle without read traps' in name: env['EDEN_POLICY']='native_acquire_fences=idle'
+        # The fence cases of mode idle are hidden from the plain runs and get their policies named here, as run.sh does
+        # (read once; with read traps, 32.202, unless the case says without; idle and trap-early are the defaults since
+        # draw-path-plan.md 32.215, so "without" names native_read_back=fence).
+        if 'idle without read traps' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=fence'
         elif 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=trap'
         outcome=run_case(binary,case_spec(name),env,directory/f'{i}.xml',protocol)
         if outcome=='kill': killed.append(name)

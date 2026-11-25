@@ -10512,3 +10512,57 @@ Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit
   política inteira do `base-nova`, trocando só `native_read_back=trap-early` por `fence` (conferido no `.info`).
 - **Ressalvas:** uma partida por braço; o (2) não é braço de velocidade (o controle de quadro é o `base-nova`).
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.204 Relato: a trás segue sem alcançar a render em liberações de payload e flushes limpos (`render_catch_ups=cut`) (codador, 2026-11-25; `58d9523b..f439e156`)
+
+Experimento do pedido de 32.201 (`E caught R up by entry`: query 1.535/s, flush de memória 607/s). Política e linha:
+`env-switches.md`.
+
+```text
+Item: alcances em query e flush (32.201). Commits: `58d9523b..f439e156` (3 commits) e o deste relato.
+Harnesses: policy-harness: 134 casos / 2.700 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
+  frame-stats-harness: 545 casos / 1.356.939 asserções, -O2, TSan, ASan+UBSan ([render-catch-ups]: 9 casos / 96 asserções);
+  back-stats-harness: 48 casos / 1.279 asserções.
+Mutações: 44 de 44 derrubadas por asserção (render-catch-ups-mutants.py); controle 0 de 9.
+msvc-check: base `62a6eea4`: 0 achados nos arquivos do emulador.
+Não compilou na nuvem: os corpos novos de `vk_rasterizer.cpp` e `QueryCacheBase::WordHeldByOtherCounter` (só o msvc-check).
+Só o Windows confirma: quadro e imagem do Ocarina com `base-nova rcc`; `rccv` com diferenças 0.
+Custo esperado: desligado, uma comparação de modo em Query, QueryAtDevice e FlushRegion e uma leitura de flag em
+  SignalFenceCoalesced; ligado, por liberação e por flush, quatro bits de página, o mapa de reports sob a trava do query cache.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Por que a trás alcançava:** em `Query`/`QueryAtDevice` (contador que a render não posta) a trás roda o report e o query
+  cache e o agendador são da render enquanto ela toca; em `FlushRegion`, o download grava no agendador e lê o que a render
+  ainda grava. Leitura do código: a liberação de payload com cerca não atrasada (`FenceManager::SignalFenceCoalesced` roda a
+  operação na hora) ou sem cerca (publicação adiantada) só escreve uma constante e toca o streamer de payload, que é da trás;
+  o flush de páginas sem nada da GPU não grava nada.
+- **Condições (`render_catch_ups.h`, `DecideRelease`, `DecideFlush`; motivos na linha):** liberação: payload, endereço,
+  `release_landing=at-once`, cerca não atrasada (ou ordem de query não exata sem cerca), sem marca de report postado ou
+  carregado nos 4 ou 16 bytes, sem report de outro contador registrado na palavra (`QueryCacheBase::WordHeldByOtherCounter`:
+  o `ObtainQuery` da publicação adiantada leria um streamer que a render cresce). Flush: `gpu_written_lists` ligado,
+  `macro_query_reads=stale` (marca os render targets), marcação certa, nenhuma marca de report, imagem ou render target, sem
+  bit de página escrita pela GPU, sem report registrado (`AnyQueryIn`). O `SignalFenceCoalesced` interno pula o alcance só
+  dentro do escopo do corte e só se a cerca continua não atrasada.
+- **Fora, com o motivo:** espera de ocioso (834/s): a recusa `other sync` vem do `GuestStreamer`, que põe toda liberação de
+  payload em `pending_sync`, e o `SyncWrites` grava cópias no agendador; postá-la à render pede outro desenho. Reset e report
+  de amostras recusados pelo orçamento (o `ResetCounter` era 1,0% da trás na captura de `b926b3c`) ficam como `not payload`;
+  `GetFlushArea`, `MustFlushRegion`, `FlushRegionForRead` e as leituras de lista ficam como estavam.
+- **Estimativa por leitura (hipótese):** na captura de `b926b3c`, alcance pela liberação do puller 1,6% da trás, pelo
+  `ProcessQueryGet` 0,8% (parte é amostra recusada) e pelo flush das leituras de macro 1,9%; o corte pega a liberação toda e
+  o flush cujas páginas estão limpas. Da espera, até ~5 ms/s em query e ~3 ms/s em flush, se a render não for alcançada logo
+  depois por outro sítio; o `SyncViewEngine` (~1%) some com cada alcance cortado. Os motivos da linha dizem a parte real.
+- **Riscos:** imagem: o jogo vê a liberação antes de a render gravar os draws anteriores; a CPU do jogo que reescreve uma
+  textura que um desses draws envia entra com os bytes novos (declarado; o `verify` não vê). Ordem: menos alcances deixam o
+  orçamento de amostras sem nova leitura por mais tempo; recusas de amostras podem subir (`not payload` e
+  `run on E for samples room`). Valores: a liberação escreve a mesma constante; o flush cortado não teria download.
+- **Lacuna decidida:** o `FlushRegion` cortado não roda o `TakeNativeFailures` nem avança o teto de ticks; o próximo alcance
+  faz os dois.
+- **Rodada do Windows:** Ocarina, duas `medio` por braço alternadas, `base-nova` contra `base-nova rcc`, mais uma
+  `base-nova rccv`. Ver: quadro e `1% low`; `E caught R up by entry` e `E park sleep` (query e memory flush); linha
+  `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; `[RenderCatchUps]` com `LOG_ERROR` (0) e a
+  linha do `rccv` com diferenças 0; imagem a olho no print.
+

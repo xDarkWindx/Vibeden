@@ -3,14 +3,12 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: `draw_handoff=lean` e os fechamentos (`draw-path-plan.md` 32.212; linha em `windows-pending.md`)
-- `git fetch origin dev`, `git merge --ff-only`, build `all` (traz a correção do travamento, 32.210); `Release` no `.info`.
-- **Ocarina embaixo da sacada, pela rota, alternadas:** `medio base-nova`, `medio base-nova dhl`, `medio base-nova`,
-  `medio base-nova dhl`. Relatar quadro, `1% low`, `>40 ms/min`, imagem.
-- **Fechamentos:** conte os limpos com `base-nova` (meta 30, metade pelo `quit`, metade pelo menu; partidas extras só de
-  abrir e fechar valem); em cada log, `[Health]` depois do `quit`. Travamento: log e dump, e as linhas `[SyncOps]` ou
-  `[ReadBack] ... has waited`. Crash ao parar e travamento na abertura **corrigidos** (32.213): conte também as paradas sem
-  dump novo em `crashdumps\` (meta: 20, com e sem `render_thread=on`); se voltar, guarde o dump.
+## 1. Agora: rodada final da base nova (`draw-path-plan.md` 32.215; linha em `windows-pending.md`)
+- `git fetch origin dev`, `git merge --ff-only`, build `all` (a base nova é o padrão; traz as correções de 32.213).
+- **Nos quatro jogos, pela rota, `medio`:** `medio` (o `play`) e `medio base-nova`: mesmo quadro e imagem, e no `play` o
+  painel de políticas vazio e `health policies not at their default origin: none` no `.info`.
+- **No Ocarina:** um par `medio antigo` e `medio` (o ganho da base nova contra o padrão de antes, na mesma sessão).
+- Travamento ao fechar, crash ao parar (dump novo em `crashdumps\`) ou travamento na abertura: diga o braço e guarde.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

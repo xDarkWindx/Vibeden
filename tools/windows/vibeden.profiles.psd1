@@ -10,7 +10,8 @@
 # EDEN_POLICY and the statistics variable are lists and are joined. The variables and their values: docs/env-switches.md.
 @{
     Profiles = @{
-        # No variable at all: the run the player gets. First in the list, and what runs when nothing is typed.
+        # No variable at all: the run the player gets. First in the list, and what runs when nothing is typed. Since
+        # draw-path-plan 32.215 it is the new base (the eleven policies of base-nova are the defaults).
         play     = @{ }
         # The statistics at the basic level: the performance lines only (docs/back-thread-split-plan.md 3.29).
         base     = @{ EDEN_BACK_THREAD_STATS = '1' }
@@ -28,6 +29,9 @@
 
         # The open performance rounds (docs/draw-path-plan.md 32.153 to 32.158), without statistics. Pieces, to compose:
         # "pin" is the Base, "pin combo" the Combo, "pin sl", "pin combo sl ind"; with statistics, "medio combo-sl".
+        # Since draw-path-plan 32.215 pin, combo, sl134, ind, qmdi, nrte, idle and iur (and the parts of combo-sl but sl's
+        # release_landing=fenced) only name values that are defaults: they stay to write the arms of before, and on their
+        # own they run as play. An old arm without them is typed against antigo's values (EDEN_POLICY=...).
         pin      = @{ EDEN_POLICY = 'gpu_thread_placement=pin' }
         combo    = @{ EDEN_POLICY = 'render_thread=on,macro_query_reads=stale' }
         sl       = @{ EDEN_POLICY = 'front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all' }
@@ -64,7 +68,12 @@
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
-        # The new base of draw-path-plan 32.201 (promotion pending review): every measured gain on, under one name.
+        # The new base of draw-path-plan 32.201, the defaults since 32.215: every measured gain on, under one name. It
+        # names the defaults, so it runs as play; it stays as the explicit arm (and composes with dhs, medio, ...).
         'base-nova' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,gpu_written_lists=indirect,front_wake=event,acquire_equal=latched,front_release_notes=all,qmd_read=inline,native_acquire_fences=idle,native_read_back=trap-early,inline_upload_runs=run' }
+        # The old base (draw-path-plan 32.215): the eleven policies of base-nova back at their defaults of before, the
+        # control of an A/B against play. It conflicts with any piece above that sets one of them (the run stops and says
+        # which key); compose it only with what it leaves alone (medio, eosnow, ...).
+        antigo   = @{ EDEN_POLICY = 'gpu_thread_placement=off,render_thread=off,macro_query_reads=exact,gpu_written_lists=cut,front_wake=sleep,acquire_equal=drain,front_release_notes=inline,qmd_read=flush,native_acquire_fences=quiet,native_read_back=fence,inline_upload_runs=word' }
     }
 }

@@ -155,7 +155,7 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
         mode != VideoCommon::QmdRead::Mode::Flush && !qmd_read_said.exchange(true)) {
         LOG_INFO(HW_GPU,
                  "[QmdRead] qmd_read={}: the QMD an inline launch (0x107) has just written is served from the engine's "
-                 "registers (exact: nothing runs on the back between the write and the read){} (experiment QR-1)",
+                 "registers (exact: nothing runs on the back between the write and the read){} (QR-1)",
                  VideoCommon::QmdRead::ModeName(mode),
                  mode == VideoCommon::QmdRead::Mode::Inline
                      ? "; every other QMD read flushes as before"
@@ -322,7 +322,7 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 if (!memory_manager.IsFullyMappedRange(address, sizeof(descriptor))) return false;
                 // QMD fields can be patched by earlier GPU writes. Fetch the
                 // descriptor through the cache-coherent path before scheduling.
-                // QR-1 (qmd_read=inline|direct|verify, off by default; see video_core/qmd_read.h): the read of the QMD
+                // QR-1 (qmd_read=inline|direct|verify, inline by default; see video_core/qmd_read.h): the read of the QMD
                 // the 0x107 launch running now has just written may be served from the registers that wrote it (exact:
                 // nothing runs on the back in between), and the other reads may skip the flush (direct, relaxed).
                 namespace QR = VideoCommon::QmdRead;

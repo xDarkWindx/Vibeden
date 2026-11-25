@@ -42,6 +42,9 @@ struct CommandListDiagnosticHarness {
     static void Suspend(DmaPusher& p,u64 address,u32 value) {
         p.puller.native_acquire = NativeSemaphoreWait{address,value,1};
         p.puller.acquire_fences.Begin();
+        // As Puller::BeginSuspension: a new suspension drops the met answer of the last one (ResumeMemo). It is held only
+        // with acquire_equal=latched or release_landing=fenced; latched is the default since draw-path-plan.md 32.215.
+        p.puller.resume_memo.Clear();
     }
     static u32 Payload(DmaPusher& p) { return p.puller.regs.semaphore_sequence; }
     static size_t Parse(DmaPusher& p,std::span<const CommandHeader> w,size_t offset=0) { return p.ProcessCommands(w,offset); }
@@ -366,7 +369,8 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
 // The [.fences-idle] cases run with native_acquire_fences=idle and native_read_back=trap (idle in effect on a native
-// channel, 32.202); the [.fences-idle-fence] case with idle alone (read_back at its default, fence).
+// channel, 32.202); the [.fences-idle-fence] case with idle and native_read_back=fence (named: trap-early is the default
+// since draw-path-plan.md 32.215).
 TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
     REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));

@@ -30,12 +30,13 @@ and rejection of a later Ready retry. A terminal-transition mutant removes only 
 The full engine/backend/MSVC build and game observations still belong to Windows. Since the required
 macro bodies now fit this harness, no B1 case is deferred to tests.exe as a substitute for cloud coverage.
 
-V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`; the default has been `quiet` since `docs/draw-path-plan.md` 30.7): the fake rasterizer has `ReleaseFences(bool)` and
+V1.2 of `docs/speed-round.md` (policy `native_acquire_fences`; the default was `quiet` from `docs/draw-path-plan.md` 30.7 and is `idle` since 32.215): the fake rasterizer has `ReleaseFences(bool)` and
 `PendingFenceWork` (named `FenceWorkForStats` until V9.1), and two `[cmd-integration]` cases call the real `DmaPusher::CanResumeNativeAcquire(idle)` without
 the split, with a backend that counts forced and plain releases: busy checks do nothing, the first idle check of a
 suspension forces, later ones release, a new suspension forces again, and the word is read again after either. They
-need `EDEN_POLICY=native_acquire_fences=idle` in their process (read once): they carry the hidden tag `[.fences-idle]`, so the plain runs skip
-them, and `run.sh` and `mutants.py` run them alone with that variable. Five source mutants cover the wiring.
+need `EDEN_POLICY=native_acquire_fences=idle` and a named `native_read_back` in their process (read once): they carry the hidden tags
+`[.fences-idle]` and `[.fences-idle-fence]`, so the plain runs skip them, and `run.sh` and `mutants.py` run them alone with
+`native_read_back=trap` and `=fence`. Five source mutants cover the wiring.
 The acquire site (`ProcessSemaphoreTriggerMethod`) stays a throwing stub here; its decision is the pure
 `AtAcquire` of `policy-harness`.
 Known at 2026-11-14 (`16c577a3`): the integration binary does not build since C-2 (`84c9e69c`): the fake `Maxwell3D`

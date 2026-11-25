@@ -41,13 +41,14 @@ for build in o2 tsan asan; do
         "$binary" --order rand --rng-seed 11
         "$binary" --order rand --rng-seed 12
     done
-    # The cases of native_acquire_fences=idle need that policy in the process (it is read once, and the default has been
-    # quiet since draw-path-plan.md 30.7): hidden from the runs above, run alone here with it; with native_read_back=trap
-    # (idle in effect on native channels, 32.202) and with read back at fence (idle in effect as quiet).
+    # The cases of native_acquire_fences=idle are hidden from the runs above and run alone here with their policies named
+    # (read once; idle and native_read_back=trap-early are the defaults since draw-path-plan.md 32.215, but the cases do
+    # not lean on them): with native_read_back=trap (idle in effect on native channels, 32.202) and with read back at
+    # fence (idle in effect as quiet).
     for order in "--order lex" "--order rand --rng-seed 11" "--order rand --rng-seed 12"; do
         # shellcheck disable=SC2086
         EDEN_POLICY=native_acquire_fences=idle,native_read_back=trap "$out/integration-$build" "[fences-idle]" $order
         # shellcheck disable=SC2086
-        EDEN_POLICY=native_acquire_fences=idle "$out/integration-$build" "[fences-idle-fence]" $order
+        EDEN_POLICY=native_acquire_fences=idle,native_read_back=fence "$out/integration-$build" "[fences-idle-fence]" $order
     done
 done

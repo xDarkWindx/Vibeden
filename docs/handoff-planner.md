@@ -10,10 +10,9 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Terminar a base nova (usuário, 2026-11-25), nesta ordem:** defeitos de vida da sessão e retirada de `gsn`/`upm`
-  (feito, 32.213); a base nova como padrão no `dev` (codador, em curso); revisão do diff (revisor; pode ser subagente com
-  `docs/roles/reviewer.md`); rodada final (`dhl` dois pares, 30 fechamentos, `play` igual a `base-nova`). **Depois:** o
-  estudo 3 (`critical-path-study.md` 9), sem pedido de corte isolado antes dele. Rodadas: o testador, `medio` sempre.
+- **Base nova é o padrão no `dev` (32.215).** Falta: a revisão do diff (subagente revisor), a rodada final do testador
+  (`handoff-tester.md`) e retirar `draw_handoff` (sem ganho, 32.214). Antes do `main`, pelo 32.201, um jogo de Switch 1.
+  **Depois:** o estudo 3 (`critical-path-study.md` 9, hipóteses H1 a H5), começando por H5. Rodadas: `medio` sempre.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
 

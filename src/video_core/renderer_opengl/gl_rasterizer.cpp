@@ -136,6 +136,12 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
         LOG_WARNING(Render_OpenGL, "[RenderThread] render_thread is not off, but only the Vulkan backend reads it: OpenGL "
                                    "runs every draw on the thread that prepares it");
     }
+    // docs/critical-path-study.md 8.6 (SL-5): OpenGL keeps no list slots (ListSlots is null), so every entry indirect would
+    // carry falls back to cut, counted as no slot only with the statistics on; said once here.
+    if (Core::Policy::Session().gpu_written_lists_indirect) {
+        LOG_WARNING(Render_OpenGL, "[GpuWrittenLists] gpu_written_lists=indirect, but only the Vulkan backend carries "
+                                   "entries: on OpenGL every GPU-written entry is read back as with cut");
+    }
 }
 
 RasterizerOpenGL::~RasterizerOpenGL() = default;

@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | `base-nova` 32 a 34 ms. Travamento ao fechar, crash ao parar e travamento na abertura corrigidos (32.210, 32.213), falta Windows. `gsn`, `upm` e `rcc` retirados. **Terminar a base nova:** virar padrão (codador), revisão, rodada final | 32.205 a 32.213; `critical-path-study.md` 9 |
+| SP | pipeline sem parada global e Trás mais leve | `base-nova` 32 a 34 ms. Travamento ao fechar, crash ao parar e travamento na abertura corrigidos (32.210, 32.213), falta Windows. `gsn`, `upm` e `rcc` retirados. **Base nova padrão no `dev`:** `entregue` (32.215); faltam revisão e rodada final | 32.205 a 32.215; `critical-path-study.md` 9 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -208,57 +208,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Revisão do diff:** das armadilhas de leitura (32.182, 32.186, 32.188), do `inline_upload_runs` (32.199) e das SL-1,
   3, 4 e 5, que nunca passaram pelo revisor (`inbox/reviewer.md`, depois do DS-1).
 - **Até a revisão:** a base fica como perfil (`play` não muda); o testador mede sempre com ela como controle.
-
-### 32.204 Relato: a trás segue sem alcançar a render em liberações de payload e flushes limpos (`render_catch_ups=cut`) (codador, 2026-11-25; `58d9523b..f439e156`)
-
-Experimento do pedido de 32.201 (`E caught R up by entry`: query 1.535/s, flush de memória 607/s). Política e linha:
-`env-switches.md`.
-
-```text
-Item: alcances em query e flush (32.201). Commits: `58d9523b..f439e156` (3 commits) e o deste relato.
-Harnesses: policy-harness: 134 casos / 2.700 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
-  frame-stats-harness: 545 casos / 1.356.939 asserções, -O2, TSan, ASan+UBSan ([render-catch-ups]: 9 casos / 96 asserções);
-  back-stats-harness: 48 casos / 1.279 asserções.
-Mutações: 44 de 44 derrubadas por asserção (render-catch-ups-mutants.py); controle 0 de 9.
-msvc-check: base `62a6eea4`: 0 achados nos arquivos do emulador.
-Não compilou na nuvem: os corpos novos de `vk_rasterizer.cpp` e `QueryCacheBase::WordHeldByOtherCounter` (só o msvc-check).
-Só o Windows confirma: quadro e imagem do Ocarina com `base-nova rcc`; `rccv` com diferenças 0.
-Custo esperado: desligado, uma comparação de modo em Query, QueryAtDevice e FlushRegion e uma leitura de flag em
-  SignalFenceCoalesced; ligado, por liberação e por flush, quatro bits de página, o mapa de reports sob a trava do query cache.
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **Por que a trás alcançava:** em `Query`/`QueryAtDevice` (contador que a render não posta) a trás roda o report e o query
-  cache e o agendador são da render enquanto ela toca; em `FlushRegion`, o download grava no agendador e lê o que a render
-  ainda grava. Leitura do código: a liberação de payload com cerca não atrasada (`FenceManager::SignalFenceCoalesced` roda a
-  operação na hora) ou sem cerca (publicação adiantada) só escreve uma constante e toca o streamer de payload, que é da trás;
-  o flush de páginas sem nada da GPU não grava nada.
-- **Condições (`render_catch_ups.h`, `DecideRelease`, `DecideFlush`; motivos na linha):** liberação: payload, endereço,
-  `release_landing=at-once`, cerca não atrasada (ou ordem de query não exata sem cerca), sem marca de report postado ou
-  carregado nos 4 ou 16 bytes, sem report de outro contador registrado na palavra (`QueryCacheBase::WordHeldByOtherCounter`:
-  o `ObtainQuery` da publicação adiantada leria um streamer que a render cresce). Flush: `gpu_written_lists` ligado,
-  `macro_query_reads=stale` (marca os render targets), marcação certa, nenhuma marca de report, imagem ou render target, sem
-  bit de página escrita pela GPU, sem report registrado (`AnyQueryIn`). O `SignalFenceCoalesced` interno pula o alcance só
-  dentro do escopo do corte e só se a cerca continua não atrasada.
-- **Fora, com o motivo:** espera de ocioso (834/s): a recusa `other sync` vem do `GuestStreamer`, que põe toda liberação de
-  payload em `pending_sync`, e o `SyncWrites` grava cópias no agendador; postá-la à render pede outro desenho. Reset e report
-  de amostras recusados pelo orçamento (o `ResetCounter` era 1,0% da trás na captura de `b926b3c`) ficam como `not payload`;
-  `GetFlushArea`, `MustFlushRegion`, `FlushRegionForRead` e as leituras de lista ficam como estavam.
-- **Estimativa por leitura (hipótese):** na captura de `b926b3c`, alcance pela liberação do puller 1,6% da trás, pelo
-  `ProcessQueryGet` 0,8% (parte é amostra recusada) e pelo flush das leituras de macro 1,9%; o corte pega a liberação toda e
-  o flush cujas páginas estão limpas. Da espera, até ~5 ms/s em query e ~3 ms/s em flush, se a render não for alcançada logo
-  depois por outro sítio; o `SyncViewEngine` (~1%) some com cada alcance cortado. Os motivos da linha dizem a parte real.
-- **Riscos:** imagem: o jogo vê a liberação antes de a render gravar os draws anteriores; a CPU do jogo que reescreve uma
-  textura que um desses draws envia entra com os bytes novos (declarado; o `verify` não vê). Ordem: menos alcances deixam o
-  orçamento de amostras sem nova leitura por mais tempo; recusas de amostras podem subir (`not payload` e
-  `run on E for samples room`). Valores: a liberação escreve a mesma constante; o flush cortado não teria download.
-- **Lacuna decidida:** o `FlushRegion` cortado não roda o `TakeNativeFailures` nem avança o teto de ticks; o próximo alcance
-  faz os dois.
-- **Rodada do Windows:** Ocarina, duas `medio` por braço alternadas, `base-nova` contra `base-nova rcc`, mais uma
-  `base-nova rccv`. Ver: quadro e `1% low`; `E caught R up by entry` e `E park sleep` (query e memory flush); linha
-  `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; `[RenderCatchUps]` com `LOG_ERROR` (0) e a
-  linha do `rccv` com diferenças 0; imagem a olho no print.
 
 ### 32.205 Parecer sobre a revisão de rota da Carbon: o próximo bloco é o lado de buffers do draw (planejador, 2026-11-25; captura `anexo-perfil-cpu-nrte-b926b3c.json.gz`, log `160243`)
 
@@ -616,3 +565,53 @@ print da cena: igual nas quatro.
   e a confirmação ficou aberta, fechado depois pelo `quit` (conta como `quit`). **A contagem de 30 (metade pelo menu)
   foi suspensa pelo usuário** ("se travar de novo a gente vê"): o agente não alcança o `Yes` da confirmação do `Stop`
   (a automação de interface acha o item `Stop` do menu, mas não os botões do diálogo, e as teclas não chegam nele).
+
+### 32.215 Relato: a base nova vira o padrão no `dev` (codador, 2026-11-25; `2f58f265..233d9af0`)
+
+```text
+Item: base nova como padrão (32.201, 32.213). Commits: `2f58f265..233d9af0` (1 commit) e o deste relato.
+Harnesses: policy-harness: 133 casos / 2.717 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
+  command-list-harness: 31 + 16 casos, e os ocultos 3 + 1 com as políticas nomeadas, -O2, TSan, ASan+UBSan, três ordens;
+  back-stats-harness: 48 casos / 1.289 asserções, -O2 e ASan+UBSan, três ordens.
+Mutações: 45 de 45 derrubadas por asserção (policy-harness/mutants.py: os das onze entradas, o `rln-default-fenced` e a
+  projeção que elas movem; controle 0 de 135); 5 de 5 (back-stats-harness/mutants.py, as linhas de política; controle 0 de 48).
+msvc-check: base `2f58f265`: 11 arquivos verificados, 0 achados.
+Não compilou na nuvem: `gl_rasterizer.cpp` (a linha nova) e `kepler_compute.cpp` (texto de log); só o msvc-check.
+Só o Windows confirma: `play` igual a `base-nova` em quadro e imagem; `antigo` igual ao controle antigo.
+Custo esperado: nenhum caminho novo; o padrão passa a ser o braço medido em 32.194 a 32.203.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Padrões** (só o índice padrão de cada entrada; nenhum modo mudou): `gpu_thread_placement` off → `pin`; `render_thread`
+  off → `on`; `macro_query_reads` exact → `stale`; `gpu_written_lists` cut → `indirect`; `front_wake` sleep → `event`;
+  `acquire_equal` drain → `latched`; `front_release_notes` inline → `all`; `qmd_read` flush → `inline`;
+  `native_acquire_fences` quiet → `idle`; `native_read_back` fence → `trap-early`; `inline_upload_runs` word → `run`. As
+  notas dos modos dizem "default since draw-path-plan.md 32.215" (as dos padrões antigos, "the default until").
+- **O que roda com `play`:** `[Policy] effective` com as onze em `origin: default`; o painel de políticas vazio
+  ("policies: default"); `health policies not at their default origin: none` (o perf-report lê a origem, nada a mudar).
+  Linhas que passam a sair: `[RenderThread] render_thread=on ... draw_sides=split and buffer_commands=staged`,
+  `[BufferCommands] buffer_commands=staged`, `[RenderThread] macro_query_reads=stale`, `[QmdRead] qmd_read=inline`, o
+  `[AcquireFences]` de cada desfecho de `idle`; com estatísticas `medio`, `QMD reads`, `Read back` (três) e `Inline
+  upload runs`.
+- **Coerência de quem desliga uma:** `render_thread=off` deixa `stale` selecionada e inativa (o rasterizador avisa) e
+  devolve `draw_sides=legacy` e `buffer_commands=direct` ao que se escolher; com `on`, `legacy` roda como `split` e `direct`
+  como `staged` (dito na linha do `on`). `native_read_back=fence` deixa `idle` valendo como `quiet` (32.202, dito pelo
+  puller). `gpu_written_lists=cut` ou `off` tiram só o SL-5; `acquire_equal=drain` desliga o memo de resposta (o
+  `release_landing` segue `at-once`). `capture_compat=on` segue forçando `render_thread=off` e `pin` desligado.
+- **Fora do Windows e do Vulkan:** `pin` avisa uma vez e não fixa nada (`gpu_thread_placement.cpp`); `render_thread` no
+  OpenGL avisa e roda como `off`; nova linha `[GpuWrittenLists]` no OpenGL: sem slots, toda entrada cai no `cut`.
+  `native_read_back` no OpenGL não foi conferido (hipótese: as armadilhas armam e a leitura cai no `FlushRegion`
+  comum); nenhum jogo de referência roda nele.
+- **Lacunas decididas:** o `Suspend` do `command-list-harness` passou a limpar o `ResumeMemo`, como `BeginSuspension`
+  (com `latched` padrão, um caso de `idle` falhava em três asserções sem isso); o caso `[fences-idle-fence]` nomeia
+  `native_read_back=fence`. A tabela de níveis do `back-stats-harness` ganhou as cinco linhas que agora saem por padrão,
+  e o caso de políticas um segundo filho com os padrões antigos.
+- **Mutantes que não aplicavam já na base `c9737fa0`:** `acquire-fences-idle-classified-compat` e os três
+  `rth-projection-*` (consertados aqui); seguem quebrados, fora deste item, `gcr-inline-classified-compat`,
+  `dsi-parallel-*` (três), `rdl-land-ignores-clean` e `nrb-async-named-fence`: a bateria inteira do script não roda.
+- **Perfis:** `base-nova` fica como nome explícito (roda igual a `play`); `antigo` põe as onze nos padrões antigos e
+  conflita com as peças que tocam uma delas (o `vibeden.ps1` para e diz a chave).
+- **Rodada final do testador:** Ocarina, FE, Bananza e Pokopia, `play` contra `base-nova` (mesmo quadro, mesma imagem,
+  as duas linhas `[Policy] effective` iguais salvo a origem) e `antigo` contra o controle antigo (o `play` de antes de
+  `233d9af0`); conferir no log as linhas acima e o painel vazio no `play`.

@@ -102,6 +102,13 @@ open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without th
 without statistics (`medio combo-sl` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 
+Since `docs/draw-path-plan.md` 32.215 the new base is the default: `play` runs the eleven policies of `base-nova`, which
+stays as the explicit name of that arm. The pieces that only name one of those defaults (`pin`, `combo`, `sl134`, `ind`,
+`qmdi`, `nrte`, `idle`, `iur`, and the parts of `combo-sl` but `release_landing=fenced`) stay for writing the arms of
+before, and alone they run as `play`. `antigo` sets the eleven back to their old defaults: it is the control of an A/B
+against `play` (`antigo` against `play`, or `medio antigo` against `medio`). It conflicts with a piece that sets one of
+the eleven (the run stops and names the key), so compose it only with what it leaves alone (`medio`, `eosnow`).
+
 **Without editing the file.** `-Profile` (and the menu prompt) also takes:
 
 | Spec | Runs with |
