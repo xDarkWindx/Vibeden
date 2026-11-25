@@ -57,6 +57,7 @@ Path(sys.argv[1]).write_text('''#include <array>
 #include "video_core/accuracy_parts.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/engines/acquire_answer.h"
+#include "video_core/video_core.h"
 namespace Tegra::Engines {
 '''+anonymous_namespace()+'\n'+'\n'.join(functions)+'\n}\n')
 # The full real front consumers and runners, including all non-macro branches. Only their

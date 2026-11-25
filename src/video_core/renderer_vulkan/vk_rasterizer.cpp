@@ -256,10 +256,19 @@ struct RasterizerVulkan::RenderViewState {
     /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
     std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> sent_stages{};
     const Tegra::Engines::Maxwell3D* sent_engine{};
-    using StageArray = std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage>;
-    static_assert(VideoCommon::DrawHandoff::kWalkBindings == Maxwell::MaxShaderStage * Maxwell::MaxConstBuffers);
-    /// The walk: every binding against the last packet's (draw_handoff=walk, and lean's fallback).
-    u32 WalkStages(ViewUpdate& update, const StageArray& stages) {
+    void FillStages(ViewUpdate& update, const Tegra::Engines::Maxwell3D& bound) {
+        const auto& stages = bound.state.shader_stages;
+        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
+            update.stages_full = true;
+            update.stages = stages;
+            sent_stages = stages;
+            sent_engine = engine;
+            if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
+            }
+            return;
+        }
+        update.stages_full = false;
         u32 count = 0;
         for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
             for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
@@ -271,27 +280,6 @@ struct RasterizerVulkan::RenderViewState {
                 }
             }
         }
-        return count;
-    }
-    void FillStages(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
-        const auto& stages = bound.state.shader_stages;
-        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
-            update.stages_full = true;
-            update.stages = stages;
-            sent_stages = stages;
-            sent_engine = engine;
-            if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
-            }
-            if (VideoCommon::DrawHandoff::UsesNotes(handoff)) [[unlikely]] {
-                StartNotes(bound, VideoCommon::DrawHandoff::Fallback::StagesWhole);
-            }
-            return;
-        }
-        update.stages_full = false;
-        const u32 count = handoff == VideoCommon::DrawHandoff::Mode::Walk         ? WalkStages(update, stages)
-                          : handoff == VideoCommon::DrawHandoff::Mode::VerifySelf ? SelfStages(update, stages)
-                                                                                  : HandoffStages(update, bound);
         update.cbuf_change_count = count;
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
@@ -300,145 +288,6 @@ struct RasterizerVulkan::RenderViewState {
     }
     /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
     bool render_thread_on_policy{Core::Policy::Session().render_thread == Core::Policy::RenderThread::On};
-
-    /// docs/draw-path-plan.md 32.193 (draw_handoff): the mode, the bound engine `sent_stages` mirrors since its notes were
-    /// started (lean compares only its notes while it stays the same), and verify's scratch.
-    VideoCommon::DrawHandoff::Mode handoff{static_cast<VideoCommon::DrawHandoff::Mode>(Core::Policy::Session().draw_handoff)};
-    const Tegra::Engines::Maxwell3D* sent_bound{};
-    StageArray verify_sent{};
-    std::array<ViewUpdate::CbufChange, ViewUpdate::kCbufBindings> verify_changes{};
-    VideoCommon::RenderView::HandleCapture verify_capture;
-    static bool HandoffProbes() {
-        return VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                              VideoCommon::BackStatsSelection::Level::Medium);
-    }
-    /// lean and verify, E, for a posted draw: the handle capture of `pipeline` into `out`. Lean walks only the stages
-    /// with descriptors; verify captures the lean way into its scratch first, then the walk's into `out` (posted), and
-    /// compares the two. A guest CPU write to a constant buffer between the two reads shows as a difference too (declared:
-    /// verify reads the memory twice).
-    VideoCommon::RenderView::LendReason Capture(const GraphicsPipeline& pipeline, const Tegra::Engines::Maxwell3D& bound,
-                                                Tegra::MemoryManager& memory, VideoCommon::RenderView::HandleCapture& out) {
-        namespace H = VideoCommon::DrawHandoff;
-        if (HandoffProbes()) {
-            H::counters.capture_stages_skipped.fetch_add(
-                static_cast<u64>(Maxwell::MaxShaderStage) - static_cast<u64>(std::popcount(static_cast<unsigned>(pipeline.CaptureStages()))),
-                std::memory_order_relaxed);
-        }
-        if (handoff == H::Mode::Lean) {
-            return pipeline.CaptureHandles(bound, memory, out, true);
-        }
-        // verify-self (32.207): the first side is the walk too, so only the double read can make them differ.
-        const bool self = handoff == H::Mode::VerifySelf;
-        const auto lean = pipeline.CaptureHandles(bound, memory, verify_capture, !self);
-        const auto walk = pipeline.CaptureHandles(bound, memory, out, false);
-        H::counters.verify_compared.fetch_add(1, std::memory_order_relaxed);
-        if (lean != walk || !out.SameAs(verify_capture)) [[unlikely]] {
-            H::counters.verify_capture_mismatches.fetch_add(1, std::memory_order_relaxed);
-            if (H::CountMismatch(H::counters)) {
-                LOG_ERROR(Render_Vulkan,
-                          "[DrawHandoff] {}: the {} handle capture differs from the walk's: answers {} and {}, words "
-                          "{} and {}, blocks {} and {}, records {} and {} (the walk's capture is posted)",
-                          H::ModeName(handoff), self ? "first walk's" : "lean", static_cast<int>(lean),
-                          static_cast<int>(walk), verify_capture.Size(), out.Size(), verify_capture.Blocks(),
-                          out.Blocks(), verify_capture.Records(), out.Records());
-            }
-        }
-        return walk;
-    }
-    /// verify-self (32.207): the walk into the packet, and the walk again on a copy of what was sent before it, compared
-    /// as verify compares lean's (the bindings are engine state, not guest memory: this side must always agree).
-    u32 SelfStages(ViewUpdate& update, const StageArray& stages) {
-        namespace H = VideoCommon::DrawHandoff;
-        verify_sent = sent_stages;
-        u32 copy_count = 0;
-        for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
-            for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
-                const auto& now = stages[stage].const_buffers[index];
-                auto& sent = verify_sent[stage].const_buffers[index];
-                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
-                    verify_changes[copy_count++] = {stage, index, now};
-                    sent = now;
-                }
-            }
-        }
-        const u32 count = WalkStages(update, stages);
-        H::counters.verify_compared.fetch_add(1, std::memory_order_relaxed);
-        if (!H::SameChanges(update.cbuf_changes.data(), count, verify_changes.data(), copy_count) ||
-            !H::SameBindings(verify_sent, sent_stages)) [[unlikely]] {
-            if (H::CountMismatch(H::counters)) {
-                LOG_ERROR(Render_Vulkan,
-                          "[DrawHandoff] verify-self: the two walks of the constant buffer bindings differ: {} changes "
-                          "against {} (the second walk's packet is posted)",
-                          copy_count, count);
-            }
-        }
-        return count;
-    }
-    /// After a packet that sent every binding (`reason`), or before lean's first: `sent_stages` mirrors `bound`, whose
-    /// binds are noted from here on.
-    void StartNotes(Tegra::Engines::Maxwell3D& bound, VideoCommon::DrawHandoff::Fallback reason) {
-        bound.cbuf_bind_notes.Clear();
-        bound.note_cbuf_binds = true;
-        sent_bound = &bound;
-        if (HandoffProbes()) {
-            VideoCommon::DrawHandoff::counters.fallbacks[static_cast<std::size_t>(reason)].fetch_add(
-                1, std::memory_order_relaxed);
-        }
-    }
-    /// lean and verify: the changed bindings. Lean compares only the noted ones while `bound` is the engine the notes
-    /// started on; otherwise (and always for the packet verify posts) the walk.
-    u32 HandoffStages(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
-        namespace H = VideoCommon::DrawHandoff;
-        const auto& stages = bound.state.shader_stages;
-        auto& notes = bound.cbuf_bind_notes;
-        bool noted = true;
-        H::Fallback reason{};
-        if (sent_bound != &bound) {
-            noted = false;
-            reason = H::Fallback::BoundChanged;
-        } else if (!bound.note_cbuf_binds) {
-            noted = false;
-            reason = H::Fallback::NotNoted;
-        } else if (notes.Outside()) {
-            noted = false;
-            reason = H::Fallback::BindOutside;
-        }
-        if (!noted) {
-            const u32 count = WalkStages(update, stages);
-            StartNotes(bound, reason);
-            return count;
-        }
-        if (HandoffProbes()) {
-            H::counters.bindings_looked.fetch_add(notes.Count(), std::memory_order_relaxed);
-        }
-        if (handoff == H::Mode::Lean) {
-            u32 emitted = 0;
-            const u32 count = H::NotedChanges(stages, sent_stages, notes, [&](u8 stage, u8 index, const auto& info) {
-                update.cbuf_changes[emitted++] = {stage, index, info};
-            });
-            notes.Clear();
-            return count;
-        }
-        // verify: the lean way on a copy of what was sent, the walk into the packet.
-        verify_sent = sent_stages;
-        u32 lean_count = 0;
-        (void)H::NotedChanges(stages, verify_sent, notes, [&](u8 stage, u8 index, const auto& info) {
-            verify_changes[lean_count++] = {stage, index, info};
-        });
-        notes.Clear();
-        const u32 count = WalkStages(update, stages);
-        H::counters.verify_compared.fetch_add(1, std::memory_order_relaxed);
-        if (!H::SameChanges(update.cbuf_changes.data(), count, verify_changes.data(), lean_count) ||
-            !H::SameBindings(verify_sent, sent_stages)) [[unlikely]] {
-            if (H::CountMismatch(H::counters)) {
-                LOG_ERROR(Render_Vulkan,
-                          "[DrawHandoff] verify: the lean constant buffer bindings differ from the walk's: {} changes "
-                          "against {} (the walk's packet is posted)",
-                          lean_count, count);
-            }
-        }
-        return count;
-    }
 
     /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
     /// leave the bound engine, the shared ones stay for E's own reader).
@@ -457,21 +306,6 @@ struct RasterizerVulkan::RenderViewState {
         update.engine_state = bound.engine_state;
         update.execute_on = bound.ShouldExecute();
         update.host_conditional = bound.HostConditionalRendering();
-        if (handoff != VideoCommon::DrawHandoff::Mode::Walk && HandoffProbes()) [[unlikely]] {
-            CountViewBytes(update);
-        }
-    }
-    /// docs/draw-path-plan.md 32.193: the bytes of view state the update carries for R (the words or pairs, the moved
-    /// flags, the bindings whole or changed, the draw state with its inline indices, the hint and the two condition bits).
-    static void CountViewBytes(const ViewUpdate& update) {
-        std::size_t bytes = update.delta.seed ? sizeof(update.words) : update.delta.count * sizeof(update.delta.pairs[0]);
-        bytes += sizeof(update.moved);
-        bytes += update.stages_full ? sizeof(update.stages) : update.cbuf_change_count * sizeof(update.cbuf_changes[0]);
-        bytes += sizeof(update.draw_state) + update.draw_state.inline_index_draw_indexes.size();
-        bytes += sizeof(update.engine_state) + sizeof(update.execute_on) + sizeof(update.host_conditional);
-        auto& c = VideoCommon::DrawHandoff::counters;
-        c.updates.fetch_add(1, std::memory_order_relaxed);
-        c.view_bytes.fetch_add(bytes, std::memory_order_relaxed);
     }
 };
 using VideoCommon::ImageViewType;
@@ -2045,10 +1879,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
-        // docs/draw-path-plan.md 32.193: draw_handoff other than walk captures through the render view (lean or verify).
-        const RV::LendReason capture = v.handoff == VideoCommon::DrawHandoff::Mode::Walk
-                                           ? pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture)
-                                           : v.Capture(*pipeline, *maxwell3d, *gpu_memory, slot.capture);
+        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
@@ -2182,9 +2013,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     RV::CheckCounters::Add(RV::checks.posted, 1);
-    if (v.handoff != VideoCommon::DrawHandoff::Mode::Walk && RenderViewState::HandoffProbes()) [[unlikely]] {
-        VideoCommon::DrawHandoff::counters.draws.fetch_add(1, std::memory_order_relaxed); // 32.193
-    }
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
     bool scatter = false;

@@ -151,16 +151,9 @@ public:
     /// Posted when everything was captured; HandleTableGpuModified when a table or record reads bytes the GPU wrote (R
     /// must not download them: the draw is lent); HandleTables when a path cannot be captured (an array past 32-bit
     /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
-    /// `lean` (docs/draw-path-plan.md 32.193, draw_handoff=lean): only the stages of CaptureStages() are looked at; the
-    /// capture is the same.
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool lean = false) const;
-    /// docs/draw-path-plan.md 32.193: bit `stage` set when that stage has texture or image descriptors.
-    [[nodiscard]] u8 CaptureStages() const noexcept {
-        return capture_stages;
-    }
+                                                                     VideoCommon::RenderView::HandleCapture& capture) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
@@ -270,7 +263,6 @@ private:
     std::shared_ptr<const GraphicsShaderModules> spv_modules;
 
     std::array<Shader::Info, NUM_STAGES> stage_infos;
-    u8 capture_stages{}; ///< docs/draw-path-plan.md 32.193: CaptureStages()
 
     /// Handles of the buffer-backed (and constant buffer array) texture arrays as read at their last draws (see ConfigureImpl),
     /// four tables per descriptor (TC-M1, docs/draw-path-plan.md 32.96). Pure function of the inputs kept with each, so a draw

@@ -208,6 +208,27 @@ public:
         GatherT<false>(callback, nullptr, nullptr);
     }
 
+    /// docs/draw-path-plan.md 32.216 (D1), for the statistics: `visit(address, size)` for each run of grains held and not
+    /// gathered yet (the current transformation and the ones queued behind it), the ranges the next Gather would deliver
+    /// so far. Under the guard, as the writers swap and Gather takes them. What a Gather already took and the caches have
+    /// not applied yet is not seen (its `front_buffer` is read outside the guard): a count built on this is a floor.
+    template <class Visit>
+    void ForEachHeld(Visit&& visit) const {
+        std::scoped_lock lk(guard);
+        const TransformAddress t = current.load(std::memory_order_acquire);
+        if (fine_grain) {
+            for (const TransformAddress& queued : back_buffer) {
+                VisitRuns<kAlignBits4>(queued, visit);
+            }
+            VisitRuns<kAlignBits4>(t, visit);
+        } else {
+            for (const TransformAddress& queued : back_buffer) {
+                VisitRuns<kAlignBits64>(queued, visit);
+            }
+            VisitRuns<kAlignBits64>(t, visit);
+        }
+    }
+
     /// `Diag = false` is the Gather of before the diagnostic (`lots` and `lot_out` unused).
     /// `Diag = true` adds the lot bookkeeping of docs/list-diag-design.md, 3.3: `lot_started`
     /// before the guard, `lot_done` after the swap and still under it, `gather_active` around the
@@ -313,6 +334,23 @@ private:
         }
     }
 
+    /// The runs of one transformation, as Deliver gives them (ForEachHeld; Deliver keeps its own loop).
+    template <size_t AlignBits, class Visit>
+    static void VisitRuns(const TransformAddress& transform, Visit& visit) {
+        constexpr size_t page_bits = AlignBits + 5;
+        size_t offset = 0;
+        u64 mask = transform.mask;
+        while (mask != 0) {
+            const size_t empty_bits = std::countr_zero(mask);
+            offset += empty_bits << AlignBits;
+            mask = mask >> empty_bits;
+            const size_t continuous_bits = std::countr_one(mask);
+            visit((static_cast<PAddr>(transform.address) << page_bits) + offset, continuous_bits << AlignBits);
+            mask = continuous_bits < mask_width ? (mask >> continuous_bits) : 0;
+            offset += continuous_bits << AlignBits;
+        }
+    }
+
     constexpr static TransformAddress default_transform = {.address = ~0U, .mask = 0U};
 
     /// A transformation holds writes iff its mask is not zero; the empty one is `default_transform` (what
@@ -353,7 +391,7 @@ private:
     /// The grain, fixed at construction (next to `current`: the same cache line).
     const bool fine_grain; ///< true: 4 B grain (transformation 128 B); false: 64 B (2 KiB)
     const bool count_guard; ///< the statistics are on: count the guard takes
-    std::mutex guard;
+    mutable std::mutex guard; ///< mutable: ForEachHeld reads under it
     std::atomic<u64> gather_epoch{};
     std::atomic<u64> guard_takes{}; ///< cumulative; written only inside `guard`
     std::vector<TransformAddress> back_buffer;

@@ -408,12 +408,6 @@ GraphicsPipeline::GraphicsPipeline(
         is_mesh_pipeline |= info.is_task || info.is_mesh;
         has_task_program |= info.is_task;
     }
-    for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-        // docs/draw-path-plan.md 32.193: the stages CaptureHandles reads anything for (draw_handoff=lean walks only these).
-        if (!stage_infos[stage].texture_descriptors.empty() || !stage_infos[stage].image_descriptors.empty()) {
-            capture_stages |= static_cast<u8>(1U << stage);
-        }
-    }
     if (is_mesh_pipeline) {
         push_constant_stages |= VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT;
     }
@@ -543,8 +537,7 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool lean) const {
+                                                                     VideoCommon::RenderView::HandleCapture& capture) const {
     namespace RV = VideoCommon::RenderView;
     capture.Clear();
     const auto& regs{engine.regs};
@@ -578,9 +571,6 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     // PD2-E4e-B1: the proof that a range is clean and its copy go through one translation (render_view.h).
     const auto map_generation = [&] { return memory.CommandMapGeneration(); };
     for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-        if (lean && ((capture_stages >> stage) & 1U) == 0) {
-            continue; // docs/draw-path-plan.md 32.193: no texture or image descriptor, nothing the loops below would read
-        }
         const Shader::Info& info{stage_infos[stage]};
         const auto& cbufs{engine.state.shader_stages[stage].const_buffers};
         // The address read_handle computes for element `index` of a descriptor (a word past the bound buffer reads as 0

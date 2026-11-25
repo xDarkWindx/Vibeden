@@ -369,6 +369,45 @@ TEST_CASE("list diag: Collect and Gather, Diag=false and Diag=true, equal the ma
     CHECK(lots.gather_overlapped.load() == 0);
 }
 
+TEST_CASE("list diag: ForEachHeld sees what the next Gather delivers, and nothing after it", "[list-diag]") {
+    // docs/draw-path-plan.md 32.216 (D1): the read back's landing counts its bytes over these. Bytes, not runs: a run that
+    // crosses a transformation is two runs in both. Both grains, writes that cross a transformation included.
+    using Bytes = std::set<u64>;
+    const auto add = [](Bytes& bytes, u64 address, u64 size) {
+        for (u64 b = address; b < address + size; ++b) {
+            bytes.insert(b);
+        }
+    };
+    for (const auto grain : {k4, k64}) {
+        INFO((grain == k4 ? "grain 4 B" : "grain 64 B"));
+        Manager manager{grain};
+        std::mt19937 rng{77};
+        int compared = 0;
+        int non_empty = 0;
+        for (int step = 0; step < 6000; ++step) {
+            if (rng() % 9 == 0) {
+                Bytes held;
+                manager.ForEachHeld([&](PAddr x, size_t y) { add(held, x, y); });
+                Bytes gathered;
+                std::function<void(PAddr, size_t)> take = [&](PAddr x, size_t y) { add(gathered, x, y); };
+                manager.Gather(take);
+                CHECK(held == gathered);
+                Bytes after;
+                manager.ForEachHeld([&](PAddr x, size_t y) { add(after, x, y); });
+                CHECK(after.empty());
+                ++compared;
+                non_empty += held.empty() ? 0 : 1;
+            } else {
+                const u64 addr = 0x10000 + rng() % (3 * 4096);
+                const u64 size = 1 + rng() % 300;
+                manager.Collect(addr, size);
+            }
+        }
+        CHECK(compared > 100);
+        CHECK(non_empty > 100);
+    }
+}
+
 TEST_CASE("list diag: the lot state lives outside the manager, one cache line per core", "[list-diag]") {
     STATIC_REQUIRE(sizeof(Core::GatherLotState) == 64);
     STATIC_REQUIRE(alignof(Core::GatherLotState) == 64);

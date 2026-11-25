@@ -622,26 +622,6 @@ inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
      "experiment: as trap-early, each read an early copy serves is compared with a synchronous download; off by "
      "default"},
 }};
-// draw_handoff (experiment, docs/draw-path-plan.md 32.193): how the back thread hands a posted draw to the render thread
-// (render_thread=on). "walk" (the default) as before: the packet's constant buffer bindings are found by comparing all
-// 160 of them with the last packet's, and the handle capture walks the five stages. "lean" (experiment): the engine notes
-// the bindings ProcessCBBind writes and only those are compared, and the capture skips the stages without texture or
-// image descriptors; the packet R plays is the same. "verify": builds both ways, counts and logs the differences, posts
-// the walk's packet. "verify-self" (docs/draw-path-plan.md 32.207, a control for verify): as verify with the walk on both
-// sides, so a difference comes from verify's double read of the guest memory, not from lean. Read once per process. No
-// alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 4> kDrawHandoffModes{{
-    {"walk", "compat", ""},
-    {"lean", "experimental",
-     "experiment: the posted draw's packet compares only the constant buffer bindings bound since the last one and "
-     "captures handles only of the stages with descriptors; off by default"},
-    {"verify", "experimental",
-     "experiment: builds the packet as walk and as lean, counts and logs the differences, posts the walk's; off by "
-     "default"},
-    {"verify-self", "experimental",
-     "experiment: a control for verify, builds the packet as walk twice, counts and logs the differences, posts the "
-     "first; off by default"},
-}};
 // inline_upload_runs (experiment, docs/draw-path-plan.md 32.199): how the back thread writes the data words a compute
 // macro sends to the upload port one by one (with the GPU thread split; native channels, a linear upload of one line).
 // "word" (the default until docs/draw-path-plan.md 32.215) as before: each word is its own inline upload
@@ -655,10 +635,12 @@ inline constexpr std::array<Machine::Mode, 2> kInlineUploadRunsModes{{
      "default since draw-path-plan.md 32.215: a compute macro's upload words that follow each other in the ring are "
      "written as one inline upload per 4 KiB page"},
 }};
+// draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
+// that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 46> kEntries{{
+inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -717,7 +699,6 @@ inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"front_release_notes", kFrontReleaseNotesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"qmd_read", kQmdReadModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"draw_handoff", kDrawHandoffModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"inline_upload_runs", kInlineUploadRunsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
@@ -763,10 +744,12 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, T
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
     return mode != NativeReadBack::Fence;
 }
-
-/// Projection of draw_handoff, in the order of its modes (docs/draw-path-plan.md 32.193; video_core/draw_handoff.h Mode
-/// takes the same values).
-enum class DrawHandoff : std::uint8_t { Walk = 0, Lean = 1, Verify = 2, VerifySelf = 3 };
+/// docs/draw-path-plan.md 32.216 (D6): the mode in effect on the session's backend. Only the Vulkan rasterizer lands
+/// what a read trap asks for; elsewhere the selection runs as fence (no traps armed), so native_acquire_fences=idle falls
+/// back to quiet by its own rule (32.202). VideoCore::EffectiveNativeReadBack applies it and says it once.
+[[nodiscard]] constexpr NativeReadBack NativeReadBackOnBackend(NativeReadBack selected, bool vulkan) {
+    return vulkan ? selected : NativeReadBack::Fence;
+}
 
 /// Projection of inline_upload_runs, in the order of its modes (docs/draw-path-plan.md 32.199;
 /// video_core/inline_upload_runs.h Mode takes the same values).
@@ -882,8 +865,6 @@ struct Snapshot {
     QmdRead qmd_read;
     /// native_read_back (docs/draw-path-plan.md 32.182, 32.186, 32.188): the mode (NativeReadBack).
     NativeReadBack native_read_back;
-    /// draw_handoff (docs/draw-path-plan.md 32.193): the mode (DrawHandoff).
-    DrawHandoff draw_handoff;
     /// inline_upload_runs (docs/draw-path-plan.md 32.199): the mode (InlineUploadRuns).
     InlineUploadRuns inline_upload_runs;
 };
@@ -986,8 +967,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
     const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
-    const auto draw_handoff = static_cast<DrawHandoff>(resolution.selected[44].mode);
-    const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[45].mode);
+    const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[44].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -996,7 +976,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back, draw_handoff,
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back,
             inline_upload_runs};
 }
 

@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2014 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <atomic>
 #include <memory>
 
 #include "common/logging.h"
@@ -54,6 +55,23 @@ std::unique_ptr<VideoCore::RendererBase> CreateRenderer(Core::System& system, Co
 } // Anonymous namespace
 
 namespace VideoCore {
+
+Core::Policy::NativeReadBack EffectiveNativeReadBack() {
+    const Core::Policy::NativeReadBack selected = Core::Policy::Session().native_read_back;
+    const bool vulkan = Settings::values.renderer_backend.GetValue() == Settings::RendererBackend::Vulkan;
+    const Core::Policy::NativeReadBack effective = Core::Policy::NativeReadBackOnBackend(selected, vulkan);
+    if (effective != selected) [[unlikely]] {
+        // Said once per process, as the render_thread line of the OpenGL rasterizer.
+        static std::atomic<bool> said{};
+        if (!said.load(std::memory_order_relaxed) && !said.exchange(true, std::memory_order_relaxed)) {
+            LOG_WARNING(HW_GPU,
+                        "[ReadBack] native_read_back={}, but only the Vulkan backend lands what a read trap asks for: "
+                        "runs as fence on this backend (no read traps; native_acquire_fences=idle runs as quiet)",
+                        Core::Policy::NativeReadBackName(selected));
+        }
+    }
+    return effective;
+}
 
 /// @brief Creates an emulated GPU instance using the given system context.
 void CreateGPU(std::optional<Tegra::GPU>& gpu, Core::Frontend::EmuWindow& emu_window, Core::System& system) {

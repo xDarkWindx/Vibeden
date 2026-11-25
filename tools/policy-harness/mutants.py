@@ -433,12 +433,17 @@ MUTATIONS = [
     ("qmd-inline-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, QR-1, exact: the QMD an inline launch has just written is served from "\n     "the engine\'s registers, other QMDs flush as before"', '""'),
     ("iur-default-word", REGISTRY, r'kInlineUploadRunsModes, 1,', 'kInlineUploadRunsModes, 0,'),
     ("iur-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: a compute macro\'s upload words that follow each other in the ring are "\n     "written as one inline upload per 4 KiB page"', '""'),
+    # draw_handoff's retirement (docs/draw-path-plan.md 32.214) moved inline_upload_runs to the forty-fifth entry.
+    ("iur-projection-reads-neighbour", REGISTRY, r'static_cast<InlineUploadRuns>\(resolution\.selected\[44\]\.mode\)', 'static_cast<InlineUploadRuns>(resolution.selected[43].mode)'),
     # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 1,'),
     ("nrb-default-fence", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 0,'),
     ("nrb-early-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: as trap-async, the GPU writes over pages read before are copied back "\n     "after their dispatch and at frame end \(native channels only\)"', '""'),
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[43\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[42].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
+    # 32.216 (D6): fence outside Vulkan, the selection on it.
+    ("nrb-backend-ignored", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return (vulkan || true) ? selected : NativeReadBack::Fence;'),
+    ("nrb-backend-inverted", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return !vulkan ? selected : NativeReadBack::Fence;'),
     # Every mode but fence takes the traps (32.182 and 32.186).
     ("nrb-traps-only-trap", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
     # 32.186 step 2: the read downloads in flight of trap-async.
@@ -448,9 +453,11 @@ MUTATIONS = [
     ("rdl-replaced-stays-clean", RDL, r'entry\.land\.Subtract\(addr, size\);\n            entry\.clean\.Subtract\(addr, size\);', 'entry.land.Subtract(addr, size);'),
     ("rdl-pop-past-tick", RDL, r'entries\.front\(\)\.tick <= tick', 'entries.front().tick <= tick + 1'),
     ("rdl-land-wrong-offset", RDL, r'copy\.offset \+ \(lower - copy\.addr\)', 'copy.offset'),
-    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach', 'entry.land.ForEach'),
+    # Anchored on the lambda: entry.clean.ForEachInRange (CleanIn) shares the prefix.
+    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[', 'entry.land.ForEach(['),
     # 32.186 step 2: trap-async has its name and its class.
-    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync \? "trap-async"', 'NativeReadBack::TrapAsync ? "fence"'),
+    # The names are aligned by clang-format: the spaces before the '?' vary.
+    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync( +)\? "trap-async"', 'NativeReadBack::TrapAsync      ? "fence"'),
     ("nrb-async-classified-compat", REGISTRY, r'\{"trap-async", "experimental",', '{"trap-async", "compat",'),
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
     ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),

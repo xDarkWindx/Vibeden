@@ -24,7 +24,6 @@
 #include "core/policy_registry.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/draw_end_outcomes.h"
-#include "video_core/draw_handoff.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_written_list_indirect.h"
@@ -3176,11 +3175,6 @@ public:
     };
 
     State state{};
-    /// docs/draw-path-plan.md 32.193 (draw_handoff=lean or verify): the bindings ProcessCBBind wrote since the render view
-    /// last took them, noted only once the render view set `note_cbuf_binds` (never with the policy at walk). ProcessCBBind
-    /// is the only writer of `state` and runs on the engine's executor (E), the thread that takes the notes.
-    VideoCommon::DrawHandoff::BindNotes<Regs::MaxShaderStage, Regs::MaxConstBuffers> cbuf_bind_notes;
-    bool note_cbuf_binds{};
     NativeRootTables native_root_tables;
 
     /// Reads a register value located at the input method address

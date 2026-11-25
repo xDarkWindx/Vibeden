@@ -335,7 +335,6 @@ const std::array<ExpectedLine, 69> LINES{{
     {"Acquire equal (SL-3,", Level::Medium, Group::Split},
     {"Front release notes (SL-4,", Level::Medium, Group::Split},
     {"Render thread packets (XP-3,", Level::Medium, Group::Split},
-    // "Draw hand-off (draw_handoff=": printed only with draw_handoff other than walk, the default.
     // Printed with inline_upload_runs=run, the default since docs/draw-path-plan.md 32.215.
     {"Inline upload runs (inline_upload_runs=", Level::Medium, Group::Split},
     {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
