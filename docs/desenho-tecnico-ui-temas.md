@@ -226,6 +226,14 @@ Parei por: fim da entrega.
 **Não rodou:** harnesses, auto-teste do lint, mutações e `msvc-check` já registrados em 3.23.
 O build MSVC completo segue pendente no Windows.
 
+### Entrega 3.25 Fechamento do parecer 3.24 (planejador, 2026-11-25)
+
+Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceitos (sem [D]); `b52bf89` (`QT_NO_CAST_*`) e `12e5f52` (`3.14-D2`) ficam como estão. Delta em um commit no `qt_lint.py`:
+
+1. **`3.22-B1` (`find_unused_internal`):** cobrir `static` em escopo de namespace nomeado (não só profundidade 0, pegando `AsBackgroundLayer` em `style_apply.cpp:335` quando sem chamada) e não contar acesso de membro (`.nome`, `->nome`) nem qualificação de outro tipo (`Outro::nome`) como uso de função livre interna; auto-teste recusando os dois escapes e aceitando os controles com chamada.
+2. **`3.22-B2` (`strip_comments_and_strings`):** não abrir literal de caractere em separador de dígitos C++ (`1'000`) e tratar literais crus (`R"delim(...)delim"`), preservando contagem de linhas; auto-teste recusando `typeid` após `1'000` na linha certa e aceitando `R"cpp("typeid(x)")cpp"`.
+3. **`3.22-B3` (`touched_files`):** incluir `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp` na lista fixa e somar os `.cpp` de `src/yuzu/` e `src/qt_common/` modificados no working tree / último commit quando `git` estiver disponível; provar com mutação numa dessas unidades antes omitidas que o lint sai com erro.
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
