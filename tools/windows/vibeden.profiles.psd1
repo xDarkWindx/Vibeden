@@ -49,6 +49,11 @@
         # nrte". nrtec: the same, each read an early copy served compared with a synchronous download (slow; a check).
         nrte     = @{ EDEN_POLICY = 'native_read_back=trap-early' }
         nrtec    = @{ EDEN_POLICY = 'native_read_back=trap-early-check' }
+        # draw-path-plan 32.193 (experiment): the back hands a posted draw to the render thread comparing only the constant
+        # buffer bindings bound since the last packet and capturing handles only of the stages with descriptors. The arm:
+        # "pin combo ind sl134 qmdi idle nrte dhl". dhv: both ways built and compared, the walk's posted (a check, slower).
+        dhl      = @{ EDEN_POLICY = 'draw_handoff=lean' }
+        dhv      = @{ EDEN_POLICY = 'draw_handoff=verify' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

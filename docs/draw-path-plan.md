@@ -504,3 +504,69 @@ uma partida por braço (ruído entre partidas não medido).
   Com `nrte` elas são 215 ms/s contra 88 no controle, mas o teto `idle` sem armadilhas já dava 267 (32.185): o aumento
   acompanha o ritmo do `idle`, não as armadilhas.
 - **Um implementador por vez nestes arquivos:** a Neon pode revisar o desenho e o diff; o código sai pelo codador.
+
+### 32.193 Relato: a entrega do draw à render sem a varredura dos bindings (`draw_handoff=lean`) (codador, 2026-11-25; `1b1a8a81..41016782`)
+
+Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`walk`); pedido de 32.192. Política, modos e linha:
+`env-switches.md`; perfis `dhl` e `dhv`.
+
+```text
+Item: 32.192, primeiro experimento. Commits: `1b1a8a81..41016782` (5 commits) e o deste relato. Relato: `draw-path-plan.md` 32.193.
+Harnesses: policy-harness: 131 casos / 2.608 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
+  isolados; frame-stats-harness: 530 casos / 1.349.511 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos /
+  1.273 asserções; pipeline-key-harness: 2 casos / 3.753 asserções; cq-harness: 7 casos / 48.055 e 3 casos / 54 asserções.
+Mutações: 32 de 32 derrubadas por asserção (`draw-handoff-mutants.py`: 24 em `draw_handoff.h`, 8 em `HandleCapture::SameAs`);
+  controle 0 de 9 casos `[draw-handoff]`.
+msvc-check: `1b1a8a81`, 11 arquivos: 11 conferidos, 0 parciais, 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`/`.h`, `maxwell_3d.cpp`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o mecanismo inteiro, `verify` com 0 diferenças no Ocarina, a imagem e o ganho na trás.
+Custo esperado: desligado, um teste de bool por pacote e por draw postado e um por `ProcessCBBind`; ligado, ver abaixo.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **O que a trás deixa de fazer por pacote (`lean`):** `RenderViewState::FillStages` não compara mais os **160**
+  bindings (5 estágios × 32 bancos, não 90 como dizia 32.192) com os do último pacote; compara só os que
+  `Maxwell3D::ProcessCBBind` escreveu desde o último (`Maxwell3D::cbuf_bind_notes`, `DrawHandoff::NotedChanges`), na
+  mesma ordem, com o mesmo resultado. No XP-3 de 32.190 mudam ~2,5 bindings por pacote. E por draw postado,
+  `GraphicsPipeline::CaptureHandles` pula os estágios sem descritor de textura ou imagem (`CaptureStages`, calculado no
+  construtor), sem tocar o `Shader::Info` deles.
+- **Fica igual (não é deste corte):** `Pack` (0,30 ms), o resto de `Fill` (`draw_state`, `engine_state`, flags), o
+  próprio `TryPostDraw` (0,72) e a busca do pipeline (0,6, já com atalho em `PipelineCache::CurrentGraphicsPipeline`).
+- **Estimativa, hipótese por leitura (perfil de 32.171, ~85 mil pacotes/s):** a varredura toca ~5 KiB por pacote; tirá-la
+  deve render **0,4 a 0,8 ms por quadro** dos 1,32 de `Fill`; o pulo de estágios, **0,05 a 0,15** dos 1,35 de
+  `CaptureHandles`. Total **~0,5 a 0,9 ms dos 3,4**, abaixo do alvo de −2 ms de 32.192. O resto dos 3,4 parece ser
+  outra coisa (hipótese, a confirmar com a captura nova do `nrte`): o pacote mora num anel de 64 `PostedSlot` de
+  >17 KiB cada (o `ViewUpdate` leva `words` de 14 KiB e `stages`), o anel anda cheio (marca d'água 63 de 64) e os campos
+  escritos em todo pacote ficam espalhados por ele: cada pacote escreve linhas frias que a render leu da última vez.
+  O pacote compacto da referência (spans de tamanho variável num anel de bytes, `one_follower.h`) é o próximo corte se a
+  captura mostrar `Fill` e o próprio `TryPostDraw` em falta de cache.
+- **`verify`:** os bindings são montados do jeito `lean` sobre uma cópia do que foi enviado e do jeito `walk` no pacote;
+  compara a lista (contagem, ordem, estágio, banco e binding) e o estado enviado depois dos dois
+  (`DrawHandoff::SameChanges`, `SameBindings`). A captura é feita do jeito `lean` num rascunho e do jeito `walk` no
+  pacote; compara a resposta e o conteúdo (`HandleCapture::SameAs`: selo, palavras na ordem, blocos com bytes, registros).
+  O pacote postado é sempre o de `walk`. Diferença: contador, alarme da linha e `LOG_ERROR` `[DrawHandoff]` (16 primeiras).
+  **Interferência declarada:** a captura lê a memória duas vezes; escrita do jogo num constant buffer entre as leituras
+  aparece como diferença.
+- **Contadores** (linha `Draw hand-off (draw_handoff=...)`, `split`, `medium`, só fora de `walk`; os de `verify` contam
+  em qualquer nível): draws postados pelo caminho novo/s, atualizações de view/s, bindings comparados por atualização (a
+  varredura compara 160), bytes de estado de view carregados por atualização (pares ou palavras, flags movidos, bindings
+  inteiros ou mudados, `draw_state` com os índices inline, hint e condição), estágios pulados por draw, quedas para a
+  varredura por motivo (`stages whole`, `bound engine changed`, `not noted yet`, `bind outside the table`), pacotes
+  comparados/s e diferenças (deve ser 0). Sem sítio novo de `BackStats::Enabled()`: `stats_sites.py` sem linha nova.
+- **Lacunas decididas (desenho da promoção):** dono das notas: o motor ligado; escreve `ProcessCBBind` e lê e limpa
+  `RenderViewState::Fill`, os dois na trás (o executor do motor; a varredura já lia `bound.state` ali sem trava).
+  Verificado: `ProcessCBBind` é o único escritor de `Maxwell3D::state` (`maxwell_3d.cpp`, `ProcessCBBind`; o HLE de
+  `macro.cpp` passa por ele). As notas só começam depois do primeiro pacote `lean` de cada motor (`note_cbuf_binds`);
+  até lá, outro motor ligado, semente ou bind fora da tabela, o pacote vai pela varredura e a queda é contada.
+  Lifetime: as notas vivem no motor; o motor de view não anota (nunca executa métodos).
+- **O que derrubaria a regra:** um escritor de `state.shader_stages` fora de `ProcessCBBind` (o `verify` acusa) ou a
+  execução de `ProcessCBBind` fora da trás com a render ligada.
+- **Surpresa:** `render-view-mutants.py` já tem, na base `1b1a8a81`, 10 padrões que não acham o texto do
+  `render_view.h` (`block-bytes-kept`, `compare-block-prefix`, `sites-line-wrong-name` e outros): a bateria inteira
+  para no primeiro. Não mexi (fora do pedido); o `SameAs` não acrescenta nenhum.
+
+**Rodada do Windows:** uma `medio` por braço, mesma sessão: `pin combo ind sl134 qmdi idle nrte` (controle) e
+`pin combo ind sl134 qmdi idle nrte dhl`; mais uma `pin combo ind sl134 qmdi idle nrte dhv` (diferenças 0; o tempo dela não
+conta). Ler: quadro, `Back thread` (trabalho e giro), a linha `Draw hand-off` (quedas, bindings por atualização), o brilho
+e a imagem; e, se houver captura de CPU, `Fill`, `CaptureHandles` e o próprio `TryPostDraw` nos dois braços.
