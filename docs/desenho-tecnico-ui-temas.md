@@ -195,6 +195,8 @@ Parei por: fim da entrega.
 
 - `schema_check.py` pulou a validação do esquema no `theme-manifest-harness` porque `python3` do ambiente (`/opt/pyenv/shims/python3`) não tem `jsonschema`.
 
+**Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 3 commits separados como pedido (`b52bf89..12e5f52`), `qt_lint.py` rodado aqui (262 RTTI / 22 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; nenhum arquivo de `src/` precisou de ajuste para `QT_NO_CAST_*` (relato). Discordo de: nada que bloqueie. Nota ao revisor: `qt_lint.py` checa C5245 por regex sobre texto sem comentários/strings nos 4 caminhos fixos do tema/game_list/`main_window.cpp` — conferir se o escopo e o parser não têm ponto cego relevante para o objetivo de lint barato.
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
