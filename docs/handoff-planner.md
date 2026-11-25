@@ -10,9 +10,11 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Espera no acquire e Plano dos 4 Gargalos (`plan.md` 2, `32.181`–`32.184`):** `native_read_back=trap` + `idle` acerta o
-  brilho (`083231`), mas custou `47,6 ms` pelos **4 furos auditados em `plan.md` 2B / `32.184`** (25× `Finish` em `cpu_read_ranges` = `333,5 ms/s`, 6 cores no `ExclusiveServer` + `TickWork` ausente em compute/inline + `CatchUpRender` incondicional, `use_reactive_flushing` travando `SelectiveReadTraps` = `267,6 ms/s` de lock, e risco de corrupção sem `DownloadLanding`). **Próxima ação:** Gargalo 1 completo (`RecordReadDownload`+`FinishRead` fechando os 4 furos + limpeza de `dlv`/`rfb`/`ldo`), depois Gargalos 2 (Mesh Indirect em `SL-5`), 3 e 4 (`plan.md` 2C). **`medio` sempre; cena embaixo da sacada.**
-- **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
+- **Espera no acquire (32.181 a 32.187):** `native_read_back=trap-async` com `idle` dá 35,6 ms com o brilho certo (teto
+  32,3 errado). Sobra a GPU antes da cópia (~4 ms por leitura). **Próxima ação:** baixas adiantadas (codador), depois
+  apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL e `trap-own`; a rodada seguinte leva o controle junto.
+  Plano dos gargalos seguintes: `plan.md` 2 e 32.184 (Carbon), com o parecer de 32.185. Rodadas: o agente roda pelo
+  servidor de depuração (`debug-server.md`); **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
 

@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Causa do brilho confirmada: a leitura do jogo em buffer não baixava (32.183). `native_read_back` com `trap` (agora uma baixa e um `Finish` por leitura), `trap-own` (só a faixa lida) e `trap-async` (o jogo espera o próprio download), **`entregue`, desligados; Windows medido em `cbbd8617`: `nrta` 35,6 ms com o brilho certo (teto 32,3), `nrt` 41,6, `nrto` 52,8; falta a leitura do planejador** (32.186). Descartados a apagar: `deliver`, `report_fences`, `list_draw_on_back`, BAL | 32.182 a 32.186; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | **`native_read_back=trap-async` com `idle`: 35,6 ms com o brilho certo** (teto 32,3 com o errado; 32.187). O que sobra é a GPU terminar o quadro antes da cópia (~4 ms por leitura). **Próximo: baixas adiantadas** como a referência; depois apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL e `trap-own` | 32.182 a 32.187; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -489,3 +489,17 @@ Parei por: fim da entrega.
     de desempenho foi aberto 5 s depois da cena no `nrto` e no `nrta`. Uma partida por braço.
 - **Visto de passagem, não mudado:** `RangeSet::operator=(RangeSet&&)` em `common/range_sets.inc` não tem `return
   *this` (comportamento indefinido se for instanciado); a fila de `read_downloads.h` evita a atribuição por movimento.
+
+### 32.187 Leitura da rodada de 32.186: `trap-async` é o primeiro braço com o brilho certo abaixo do controle (planejador, 2026-11-25; números do registro do agente que rodou pelo servidor de depuração, em 32.186; uma `medio` por braço, sem controle na mesma sessão)
+
+- **`nrta` 35,6 ms com o brilho certo:** 3,3 ms acima do teto `idle` (32,3, imagem errada) e ~4,4 ms abaixo do controle
+  `combo-sl qmdi` de 32.183 (40,0, outra sessão: comparação de grau baixo). `Finish` da trás 0,5/s.
+- **O que sobra no `nrta` é a GPU, não a fila:** por leitura, fila 1,2 a 1,5 ms e GPU do host 3,9 a 4,3 ms, 126 a 132
+  leituras/s na thread do jogo. A cópia entra na fila da GPU atrás do trabalho do quadro e espera ele terminar.
+- **`nrt` (41,6) é fila da trás** (3,2 a 3,5 de ~5 ms); **`nrto` (52,8) cai:** sem o lote, as leituras sobem ~8 vezes,
+  cada uma com um `Finish`. `nrto` descartado; a condição dele (`outside the address space` 0/s) se cumpriu.
+- **Próximo:** baixas adiantadas, como a referência (`xLichx` `1d471c6`, `BufferCache::RecordEarlyDownloads`): gravar a
+  cópia das páginas armadas logo depois do trabalho que as escreve, para que a leitura do jogo ache o download pronto em
+  vez de entrar atrás do quadro. Alvo, hipótese: o `nrta` chegar ao teto (~32 ms). Depois, apagar os descartados
+  (`deliver`, `report_fences`, `list_draw_on_back`, BAL e o modo `trap-own`).
+- **A próxima rodada inclui o controle `combo-sl qmdi`**, para o ganho ter par na mesma sessão.
