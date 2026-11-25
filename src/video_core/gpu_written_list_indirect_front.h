@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -1035,6 +1036,36 @@ inline constexpr std::uint32_t ShadowRamControl3D = 0x49;
                      static_cast<std::uint8_t>(PlaceholderWord(first->value))};
 }
 
+/// list_draw_on_back (docs/draw-path-plan.md 32.180): whether a 3D draw call whose dry run read `reads` and wrote
+/// `writes` must fall back to the cut because a back-run call (macro_on_back) still owns one of its registers (`owner`:
+/// MacroOnBack::Ownership, RegisterUntil not zero), and which, first match in OwnerRefusal's order. With `writes_too`
+/// (owner) the vertex count, the first vertex and every written register count; without (reads) only the reads: a write
+/// of the front takes the register over (MacroOnBack::PrepareWrite), as for any macro the front runs.
+template <typename Owner>
+[[nodiscard]] std::optional<OwnerRefusal> OwnedByBack(const Owner& owner, bool writes_too,
+                                                      std::span<const std::uint32_t> reads,
+                                                      std::span<const TaggedWrite> writes) {
+    if (!owner.Any()) {
+        return std::nullopt;
+    }
+    if (writes_too && (owner.RegisterUntil(DrawCountRegister) != 0 || owner.RegisterUntil(DrawFirstRegister) != 0)) {
+        return OwnerRefusal::DrawParameter;
+    }
+    for (const std::uint32_t address : reads) {
+        if (owner.RegisterUntil(address) != 0) {
+            return OwnerRefusal::Read;
+        }
+    }
+    if (writes_too) {
+        for (const TaggedWrite& write : writes) {
+            if (owner.RegisterUntil(write.address) != 0) {
+                return OwnerRefusal::Write;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 /// One 3D engine's front while carried draw words are about: the registers that hold placeholders and the call
 /// prepared for an entry. `Context` is the engine's, for one call:
 /// - std::span<const MacroInstruction> code; std::uint32_t start: the call's macro;
@@ -1053,9 +1084,21 @@ public:
     /// draw parameters, both from the slot (`words`: which is which). If so the front holds the slot for the call.
     template <typename Context>
     [[nodiscard]] bool PrepareCall(Context& ctx, std::uint32_t slot, DrawWords& words, ReadBack& refusal) {
+        const auto no_veto = [](std::span<const std::uint32_t>, std::span<const TaggedWrite>) { return false; };
+        return PrepareCall(ctx, slot, words, refusal, no_veto);
+    }
+
+    /// As above; `veto(reads, writes)` sees, before anything is held, the registers the dry run read from `ctx` (in
+    /// order, not those it wrote first) and what it wrote, and returns true to refuse the call (list_draw_on_back,
+    /// docs/draw-path-plan.md 32.180: a register a back-run call still owns). A vetoed call holds and sends nothing;
+    /// `refusal` is left as it was.
+    template <typename Context, typename Veto>
+    [[nodiscard]] bool PrepareCall(Context& ctx, std::uint32_t slot, DrawWords& words, ReadBack& refusal,
+                                   const Veto& veto) {
         Prune(ctx);
         const std::array<std::uint32_t, DrawCallWords> params{Placeholder(slot, 0), Placeholder(slot, 1)};
-        DryRun(ctx, params);
+        registers_read.clear();
+        DryRun(ctx, params, &registers_read);
         if (run.status != TaggedRun::Outcome::Done) {
             refusal = run.status == TaggedRun::Outcome::Escaped ? ReadBack::Escaped : ReadBack::Failed;
             return false;
@@ -1067,6 +1110,9 @@ public:
         const std::optional<DrawWords> prepared = PreparedDrawWords(run, slot);
         if (!prepared) {
             refusal = ReadBack::Sink; // Not both draw parameters from this entry: the back would draw from no command
+            return false;
+        }
+        if (veto(std::span<const std::uint32_t>{registers_read}, std::span<const TaggedWrite>{run.emits})) {
             return false;
         }
         DropPending(ctx);
@@ -1233,7 +1279,7 @@ private:
 
     /// The tagged dry run of the call with `params` all tagged; the registers tagged where a holder holds them.
     template <typename Context>
-    void DryRun(Context& ctx, std::span<const std::uint32_t> params) {
+    void DryRun(Context& ctx, std::span<const std::uint32_t> params, std::vector<std::uint32_t>* reads = nullptr) {
         params_tagged.assign(params.size(), std::uint8_t{1});
         RunTagged(
             ctx.code, ctx.start, params, std::span<const std::uint8_t>{params_tagged},
@@ -1241,6 +1287,9 @@ private:
                 return {word < ctx.data_ram.size() ? ctx.data_ram[word] : 0U, false};
             },
             [&](std::uint32_t address) -> std::pair<std::uint32_t, bool> {
+                if (reads != nullptr) {
+                    reads->push_back(address);
+                }
                 if (address >= ctx.registers.size()) {
                     return {0U, false};
                 }
@@ -1281,6 +1330,7 @@ private:
     std::vector<std::uint32_t> committing;
     std::vector<std::uint32_t> slots_read;
     std::vector<std::uint32_t> words_read;
+    std::vector<std::uint32_t> registers_read; ///< PrepareCall's dry run, for its veto
 };
 
 } // namespace VideoCommon::ListIndirect

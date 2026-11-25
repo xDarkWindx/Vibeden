@@ -21,6 +21,7 @@
 #include "video_core/buffer_commands.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
+#include "video_core/render_route.h"
 #include "video_core/render_view.h"
 #include "video_core/front_wake.h"
 #include "video_core/engines/front_release_notes.h"
@@ -85,6 +86,23 @@ constexpr std::array<const char*, 16> DRAIN_NAMES{
     "back macro verify",
 };
 static_assert(DRAIN_NAMES.size() == std::tuple_size_v<decltype(VideoCommon::BackStats::Shared::drain_sites)>);
+// docs/draw-path-plan.md 32.160 (BAL-0): the route table's operation rows follow RenderView::CatchUpSite, whose counters
+// the Routes line prints with the rows' names.
+constexpr bool RouteOperationsFollowCatchUpSites() {
+    namespace RR = VideoCommon::RenderRoute;
+    using Site = VideoCommon::RenderView::CatchUpSite;
+    const auto row = [](Site site) { return RR::kTable[RR::FirstOperation + static_cast<std::size_t>(site)].entry; };
+    return static_cast<std::size_t>(Site::Count) == RR::OperationCount && row(Site::Clear) == RR::Entry::OpClear &&
+           row(Site::WaitForIdle) == RR::Entry::OpWaitForIdle && row(Site::Query) == RR::Entry::OpQuery &&
+           row(Site::SignalFence) == RR::Entry::OpSignalFence && row(Site::ReleaseFences) == RR::Entry::OpReleaseFences &&
+           row(Site::DispatchCompute) == RR::Entry::OpDispatchCompute && row(Site::BlitCopy) == RR::Entry::OpBlitCopy &&
+           row(Site::MemoryInvalidate) == RR::Entry::OpMemoryInvalidate &&
+           row(Site::MemoryFlush) == RR::Entry::OpMemoryFlush && row(Site::Submit) == RR::Entry::OpSubmit &&
+           row(Site::BindChannel) == RR::Entry::OpBindChannel && row(Site::LendDraw) == RR::Entry::OpLendDraw &&
+           row(Site::DescriptorRoom) == RR::Entry::OpDescriptorRoom &&
+           row(Site::StorageScatter) == RR::Entry::OpStorageScatter && row(Site::Other) == RR::Entry::OpOther;
+}
+static_assert(RouteOperationsFollowCatchUpSites());
 
 } // Anonymous namespace
 
@@ -403,6 +421,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On));
+        // docs/draw-path-plan.md 32.160 (BAL-0): where the front and E wait for R, by row of the route table and with
+        // the row's route, right after the Render thread line; only while posting (render_thread=on), taken every window.
+        const RenderRoute::Counters::Snapshot routes = RenderRoute::counters.Take();
+        if (render.mode == RenderThread::Mode::On) {
+            STATS_LINE(Perf, Basic, false, "{}",
+                       RenderRoute::FormatLine(routes, RenderRoute::active.Get(), view.catch_up_sites,
+                                               view.catch_up_wait_ticks, seconds, ticks_per_us));
+        }
+    } else {
+        (void)RenderRoute::counters.Take();
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
@@ -1455,6 +1483,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         static_assert(std::tuple_size_v<decltype(indirect.read_back)> == ListIndirect::read_back_names.size());
         static_assert(std::tuple_size_v<decltype(indirect.draw_read_back)> ==
                       ListIndirect::draw_read_back_names.size());
+        static_assert(std::tuple_size_v<decltype(indirect.on_back_refused)> ==
+                      ListIndirect::owner_refusal_names.size());
         if (!full_form(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium)) {
             // 3.38: counted only while the line prints (nothing to take otherwise); the texts are not made.
         } else {
@@ -1464,6 +1494,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const auto [read_back, read_back_text] = named(indirect.read_back, ListIndirect::read_back_names);
         const auto [draw_read_back, draw_read_back_text] =
             named(indirect.draw_read_back, ListIndirect::draw_read_back_names);
+        const auto [on_back_refused, on_back_refused_text] =
+            named(indirect.on_back_refused, ListIndirect::owner_refusal_names);
         STATS_LINE(Split, Medium, false,
                    "Indirect lists (SL-5): {}; GPU-written entries of a kind {:.0f}/s ({}); carried {:.0f}/s ({}), "
                    "without the cut wait {:.0f}/s, words placed {:.0f}/s; fell back to cut {:.0f}/s ({}); read back "
@@ -1471,7 +1503,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s, indirect draws {:.0f}/s (lent to "
                    "the render thread {:.0f}/s), draws that read their words back {:.0f}/s ({}), uploaded words "
                    "landed from the slot {:.0f}/s (read back and written instead {:.0f}/s); verify: carried entries "
-                   "compared {:.0f}/s, different from cut {:.0f}/s",
+                   "compared {:.0f}/s, different from cut {:.0f}/s; list_draw_on_back={}: draw calls taken under macro_on_back "
+                   "{:.0f}/s, refused by owner {:.0f}/s ({})",
                    Core::Policy::Session().gpu_written_lists_indirect ? "gpu_written_lists=indirect"
                                                                       : "off (nothing carried)",
                    per_s(candidates), candidates_text, per_s(carried), carried_text,
@@ -1481,7 +1514,9 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(indirect.snapshots_read)), per_s(Take(indirect.indirect_dispatches)),
                    per_s(Take(indirect.indirect_draws)), per_s(Take(indirect.indirect_draws_lent)),
                    per_s(draw_read_back), draw_read_back_text, per_s(Take(indirect.owed_landed)), per_s(Take(indirect.owed_written)),
-                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)));
+                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)),
+                   Core::Policy::ListDrawOnBackName(Core::Policy::Session().list_draw_on_back),
+                   per_s(Take(indirect.on_back_taken)), per_s(on_back_refused), on_back_refused_text);
         }
     }
     {

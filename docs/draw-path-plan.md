@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire: 30,1 ms, trás a 91% (32.176). **Ordem aprovada (32.178):** (1) essa espera, com `deliver` (32.177) e `report_fences` (32.175), no `dev`, desligados, falta Windows; (2) BAL de volta e SL-5 de draw com `macro_on_back=on` (32.179, pedido na caixa do codador); (3) lotes A e B de trabalho da trás | 32.171 a 32.179; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire: 30,1 ms, trás a 91% (32.176). **Ordem aprovada (32.178):** (1) essa espera: `deliver` (32.177) e `report_fences` (32.175); (2) BAL de volta e `list_draw_on_back` (32.180). Tudo no `dev`, desligado, **falta Windows** (uma rodada só). (3) lotes A e B de trabalho da trás: `aberto` | 32.171 a 32.180; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -494,3 +494,40 @@ Frente parada ~244 ms/s atrás do fence do SL-2 ou da espera forçada, que escon
   `Indirect lists (SL-5)`; `verify` do `macro_on_back` continua valendo.
 - **Critério (32.178):** `carried ... draw` acima de zero com `macro_on_back=on`; dreno `list cut` da Frente caindo de
   ~1.000/s; trabalho da trás −1,5 ms ou mais com o BAL; imagem igual.
+
+### 32.180 Relato: passo 2 de 32.178, BAL de volta e o SL-5 de draw com `macro_on_back=on` (`list_draw_on_back`) (codador, 2026-11-25; `82dd4f95..HEAD` do ramo do codador)
+
+```text
+Item: passo 2 de 32.178 (escopo 32.179). Commits: 2 no ramo do codador, sobre `82dd4f95`. Relato: `draw-path-plan.md` 32.180.
+Harnesses: policy-harness: 127 casos / 3.308 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  gpu-written-lists-harness: 101 casos / 63.096.993 asserções e 22 / 583.410 (ganchos), -O2 e ASan+UBSan, ordem declarada e
+  sementes 11 e 12; back-stats-harness: 47 casos / 1.280 asserções, -O2 e ASan+UBSan; frame-stats-harness `o2` (só depois do
+  revert): 524 casos / 1.347.481 asserções.
+Mutações: 11 de 11 derrubadas por asserção (`OwnedByBack` 5, veto e leituras do ensaio 3, projeção da política 3).
+msvc-check: 16 arquivos: 16 conferidos, 0 achados.
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp`, `back_thread_stats.cpp`, `gpu_split.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o draw levado com `macro_on_back=on`, a imagem, as recusas por dono e o ganho.
+Custo esperado: com `refuse` (padrão), uma comparação a mais em `FrontTakeListDraw`; com `owner`/`reads`, por entrada de draw
+  escrita pela GPU, os registradores lidos no ensaio guardados e um `RegisterUntil` por leitura e escrita (só com dono na trás).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **BAL:** revert de `e7d2a88e`; as `route_*` voltam desligadas, depois de `qmd_read`, `report_fences` e da política nova
+  (`kFirstRoutePolicy` 45). Perfis `bal` e `combo-bal` de volta.
+- **Política `list_draw_on_back`** (`refuse` padrão, `owner`, `reads`): forma (a) de 32.179. A (b) não: levar o slot à
+  chamada rodada na trás pediria o ensaio marcado no intérprete da trás. `owner` é a forma pedida (contagem, primeiro vértice,
+  lidos e escritos); `reads` só recusa pelo lido, porque a escrita da Frente já toma o registrador (`MacroOnBack::PrepareWrite`,
+  como em toda macro que ela roda) e as macros de draw indireto da trás escrevem esses dois o tempo todo (hipótese).
+- **Lacuna decidida, posse dos marcadores:** uma chamada da trás posterior ao draw levado pode ser dona de um registrador com
+  marcador. Antes de ler o slot de volta (`FrontConcretizeListDraws`) a Frente toma esses registradores (espera estreita), e ao
+  parar (`LeaveFront`) copia o valor da trás: o marcador sobrescrito sai sem escrever a palavra por cima. A leitura de macro da
+  Frente com dono na trás agora também pergunta pelo marcador. Sem teste na nuvem (`maxwell_3d.cpp`).
+- **Custo do draw levado com `combo-sl qmdi ldo` (leitura de código):** Frente: dois ensaios curtos e quatro `FrontWrite`, sem
+  dreno de corte. Trás: o `SnapshotList` ainda chama `CatchUpRender` (`DispatchCompute`) por draw e grava a cópia fora do render
+  pass; depois só a metade dela do draw (`TryPostDraw`). Render: o render pass recomeça a cada draw levado e grava
+  `vkCmdDrawIndirect`. O `post` tira o empréstimo, não o alcance da cópia: a hipótese de 32.169 fica pela metade.
+- **Rodada do Windows:** `combo-sl qmdi ldo` e `combo-sl qmdi bal ldo` contra `combo-sl qmdi`, duas por braço, alternadas, sem
+  stats, e uma `medio`; `ldr` se `refused by owner` for alto. Olhar `carried ... draw` e `taken` acima de zero, `macro_on_back`
+  em 0 entre os que caem, o dreno `list cut` da Frente, `E caught R up` por `dispatch compute`, `carried_draw post` sem
+  `lent`, o giro da render; a grama e a vegetação.

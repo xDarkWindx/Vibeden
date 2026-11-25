@@ -154,8 +154,8 @@ TEST_CASE("Overlay policies: the list splits one entry per line and the summary 
     REQUIRE(none.non_default == 0);
     REQUIRE(F::PolicySummary(none) == "default");
 
-    const F::PolicyList two = F::SplitPolicies("render_thread=on, front_wake=event");
-    REQUIRE(two.entries == std::vector<std::string>{"render_thread=on", "front_wake=event"});
+    const F::PolicyList two = F::SplitPolicies("render_thread=on, route_drain_bind=e-r");
+    REQUIRE(two.entries == std::vector<std::string>{"render_thread=on", "route_drain_bind=e-r"});
     REQUIRE(two.non_default == 2);
     REQUIRE(F::PolicySummary(two) == "2 non-default");
 

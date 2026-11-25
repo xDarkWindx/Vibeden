@@ -103,6 +103,7 @@ add_library(video_core STATIC
     macro_effects.h
     macro_on_back.h
     buffer_commands.h
+    render_route.h
     render_thread.h
     render_view.h
     render_pages.h
