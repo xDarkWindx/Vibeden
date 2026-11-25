@@ -192,3 +192,5 @@ Parei por: fim da entrega.
   `socket.timeout` (hipótese; uma conexão com `timeout=6` depois recebeu a recusa, `WinError 10061`). Sugestão: tratar
   o timeout como "não escuta" no laço de confirmação do `quit`, ou subir o timeout da sonda. O agente contornou com uma
   checagem própria da porta antes de fechar a janela.
+- **Corrigido (planejador, 2026-11-25):** em `Emulator.listening`, o timeout da sonda conta como "não escuta";
+  teste `test_probe_timeout_counts_as_not_listening`.

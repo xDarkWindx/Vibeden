@@ -250,6 +250,18 @@ class AdapterTest(unittest.TestCase):
         self.assertTrue(reply["result"]["isError"])
         self.assertIn("EDEN_NX2_DEBUG_SERVER", reply["result"]["content"][0]["text"])
 
+    def test_probe_timeout_counts_as_not_listening(self):
+        # Windows: a closed localhost port can time out before the refusal arrives (debug-server.md 4.7).
+        emulator = debug_mcp.Emulator("127.0.0.1:1")
+        original = debug_mcp.socket.create_connection
+        def timed_out(*args, **kwargs):
+            raise debug_mcp.socket.timeout("timed out")
+        debug_mcp.socket.create_connection = timed_out
+        try:
+            self.assertFalse(emulator.listening())
+        finally:
+            debug_mcp.socket.create_connection = original
+
     def test_stdio_framing(self):
         stdin = io.StringIO('{"jsonrpc":"2.0","id":1,"method":"ping"}\n\nnot json\n')
         stdout = io.StringIO()

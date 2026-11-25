@@ -249,6 +249,10 @@ class Emulator:
             socket.create_connection((self.host, self.port), timeout=2).close()
         except ConnectionRefusedError:
             return False
+        except socket.timeout:
+            # On Windows a connection to a closed localhost port retries its SYN and outlasts the 2 s before the
+            # refusal arrives (seen after quit, debug-server.md 4.7); a live server on localhost accepts at once.
+            return False
         except OSError as error:
             raise EmulatorError(f"cannot probe {self.address()}: {error}") from error
         return True

@@ -9699,3 +9699,106 @@ aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
   3. **Etapa 3 — Eliminar a paralisação de `9,26 ms/f` em `WaitSubmittedListCopyTick` e reduzir a espera `F ↔ E`:** atacar a espera síncrona de `MasterSemaphore::Wait` no snapshot de listas (desacoplar da fila do frame inteiro / avaliar indireção estilo `Nx2ListIndirect` ou cópia fora do lock/dreno) e só então medir quanto resta de espera `F ↔ E` nos acquires (mantendo o acquire no dono atual `Puller` + `Scheduler::ResumePending`, **descartando** `AcquireEqual` bloqueante no anel de `E`).
   4. **Etapa 4 — Cortar trabalho comum do draw na Base (`SimpleStorageSpec` `7,80 ms` + `SimpleVertexFragmentSpec` `3,01 ms` + `KeplerCompute` `2,77 ms`):** comparar com `xFritchx` (`ONEF=0/1`) e exigir piso `>= 3 ms/quadro` demonstrados. `PD2-COMPUTE` só abre se captura temporal mostrar `E` atrasando o quadro com `R` folgada no mesmo intervalo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.182 Leitura de volta por armadilha nos títulos nativos (`native_read_back`): o passo 0 e o relato (codador, 2026-11-25; sobre `ba8fa2e7`)
+
+**Passo 0: por que o jogo lê exposição velha com `idle` e `use_reactive_flushing` ligado.**
+
+- **Verificado:** no Vulkan, a leitura do jogo de uma página de buffer em cache nunca baixa o buffer.
+  `RasterizerVulkan::GetFlushArea` só anota a leitura (`BufferCache::NoteCpuRead`) e pergunta ao cache de texturas; para
+  buffer devolve `preemtive = true`, e `GPU::Impl::OnCPURead` volta sem operação de sincronia. `BufferCache::GetFlushArea`
+  só o OpenGL chama. A proteção geral do reactive flushing pega a leitura e não traz nada de buffer.
+- **Verificado:** nos canais nativos (`UsesNativeTiling`, `AsyncBufferDownloads()` falso) o dado de buffer escrito pela GPU
+  só chega à memória do jogo pelo fence: `QueueDownload` (na escrita da GPU) enfileira só o que cai em `cpu_read_ranges`,
+  `CommitAsyncFlushesHigh` copia no próximo `SignalFence` e `PopAsyncBuffers` escreve quando a thread de fences vê o fence
+  do host (`FenceManager::ReleaseThreadFunc`) ou numa espera forçada. A primeira leitura de uma página só a anota: o que a
+  GPU escreveu antes dela não vai.
+- **Verificado:** o núcleo guarda a área devolvida por núcleo (`rasterizer_read_areas`, `HandleRasterizerDownload`); as
+  leituras seguintes na mesma página não perguntam de novo. Hoje é inócuo (nada a trazer); qualquer baixa na leitura
+  precisa derrubar essa área quando a GPU volta a escrever a página.
+- **Verificado no `env-switches.md`; o momento da leitura do jogo é hipótese:** com `release_landing=at-once` (`sl134`) o
+  release pousa quando a trás o roda, sem esperar a GPU do host, e com `idle` o acquire não espera fence. O jogo lê o buffer
+  antes de a thread de fences entregar a cópia (ou antes de a trás gravar o compute que o escreve). Com `force` a espera do
+  acquire fazia o pop entregar antes (V1.5: 6,8 a 21 MB/s de buffer na espera).
+- **Hipótese, improvável:** página sem proteção por não estar em cache. Ela sai do cache numa escrita da CPU que o cache não
+  segura (`WriteMemory`, `MarkRegionAsCpuModified`), mas volta quando a GPU sincroniza o buffer antes de escrevê-lo.
+- **Conclusão:** com `idle` o brilho quebra porque, para buffer, só o fence entrega; o reactive flushing pega a leitura e não
+  faz nada com ela. Mecanismo verificado no código; que a exposição seja um buffer lido assim é hipótese (os MB/s do V1.5
+  apoiam). Derrubaria: o brilho quebrar com a leitura baixando o buffer (32.182 abaixo) e `idle`.
+
+**Relato (codador, 2026-11-25; `ba8fa2e7..HEAD` do ramo do codador; experimento desligado por padrão).**
+
+```text
+Item: 32.182, passo 0 e os passos (1) e (3) do porte; (2) não feito. Commits: `ba8fa2e7..HEAD` (4 commits). Relato: esta seção.
+Harnesses: policy-harness: 135 casos / 3.416 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os
+  processos isolados; back-stats-harness: 47 casos / 1.280 asserções, -O2 e ASan+UBSan, três ordens.
+Mutações: 17 de 17 derrubadas por asserção (`policy-harness/mutants.sh`: 3 `nrb-*` do registro, 7 `rtb-*`, 7 `rtc-*`; controles do executor 10 de 10). Três rodadas: 5 mutantes não compilavam sob `-Werror` e foram reescritos.
+msvc-check: 19 arquivos, 18 conferidos, 0 achados; `device_memory_manager.inc` só pelo includer. Um erro plantado em
+  `DownloadMemoryForRead` foi pego pela instância em `vk_rasterizer.cpp`: os templates novos são vistos.
+Não compilou na nuvem: `core/memory.cpp`, `video_core/gpu.cpp`, `vk_rasterizer.cpp`, `buffer_cache.h` (só o msvc-check).
+Só o Windows confirma: o brilho com `idle nrt`, o quadro, e quantas leituras baixam por segundo e quanto esperam.
+Custo esperado: desligado, um teste de `bool` por leitura de página em cache (`Read<T>`, `HandleRasterizerDownload`), no
+  `RasterizerMarkRegionCached`, no `QueueDownload` e no `GetFlushArea`; nada por draw. Ligado: ver os riscos.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (abaixo).
+```
+
+- **O que a referência faz e o que mudou aqui.** Lá as armadilhas substituem a proteção geral (reactive flushing
+  desligado) e o gate é o título (`g_nx2_ampere`). Aqui o gate é o canal nativo que o cache de buffers já distingue
+  (`AsyncBufferDownloads`), atrás da política; com `use_reactive_flushing` ligado (nossas partidas) a proteção geral é
+  usada como está e a arma só derruba as áreas de leitura dos núcleos (contador de geração); sem ele, o núcleo protege só
+  as páginas armadas (`ReadTraps::SelectiveProtection`). O `forced_flushed` de `image_info.cpp` não muda.
+- **Melhorias sobre a referência:** o desarme vem antes do teste da área (página armada dentro de área guardada não paga
+  o caminho lento a cada leitura); arma sem a política ou fora do espaço de endereços vira erro ou aviso contado; a
+  lógica (rastreador, resposta da leitura, quando proteger) está em dois headers puros testados.
+- **Fora do porte:** `EDEN_NX2_READ_CHECK`, downloads adiantados (`RecordEarlyDownloads`), `DownloadLanding`, reports
+  pendentes (`NoteReportPending`) e palavras de lista devidas (`Nx2Slots`): dependem da leitura assíncrona ou de
+  estruturas que não temos.
+- **(2), leitura assíncrona, não feito; o que falta:** a baixa por leitura segue síncrona (`ReadDownload` com `Finish`,
+  na thread que serve a operação de sincronia, com a trava do cache). Para a thread do jogo esperar só o seu download:
+  `DownloadMemoryForRead` gravar e submeter sem `Finish` e guardar o tick; um `FinishReadDownloads` na thread do jogo
+  esperar o tick e escrever a memória; com `render_thread=on` o tick só existe depois de a render reproduzir a gravação;
+  e as escritas da CPU que chegam entre a submissão e o pouso (o `DownloadLanding` da referência). Pede desenho.
+- **(3) feito:** com `trap`, a escrita da GPU de canal nativo não entra no `uncommitted_gpu_modified_ranges`; nada desses
+  intervalos é copiado nos fences. Efeito esperado de passagem: o `quiet` (padrão) acha o acquire quieto mais vezes.
+- **Lacunas decididas:** o lote das páginas lidas antes chama `DownloadMemory` por intervalo (um `Finish` por buffer com
+  dado; a referência junta numa cópia); `cpu_read_ranges` só cresce (como hoje); área de textura grande esquece as
+  armadilhas inteiras (uma arma a mais depois, nunca uma a menos); com proteção seletiva, leitura pelo caminho lento de
+  página em cache não armada é servida da memória (como a leitura por fastmem dela).
+- **Travas e threads:** a arma roda na trás, sob a trava do cache de buffers (`MarkWrittenBuffer`, `DMACopy`), e chama o
+  núcleo (`read_trap_mutex`, folha). A leitura do jogo desarma (folha), solta, e toma a trava de texturas e depois a de
+  buffers, uma de cada vez (`GetFlushArea`). A baixa corre na operação de sincronia, com as escritas seguradas aplicadas
+  antes (`InvalidateGPUCache`), como já era.
+- **Contadores:** linha `Read back (native_read_back=trap)` (`storage`, `medium`, só com a política): armas e MiB/s, armas
+  do núcleo e áreas derrubadas, páginas protegidas e desarmadas, leituras que baixaram e a espera média e total na
+  thread do jogo, downloads por leitura (próprios e das páginas lidas antes) e nos fences, com MiB/s.
+- **Riscos:** imagem: leitura que corre com a arma lê o dado velho uma vez, como hoje. Travamento: nenhuma trava nova
+  abaixo das existentes. Custo: cada leitura armada espera a trás servir a operação e o host terminar; muitas por
+  quadro podem custar mais que a espera do acquire.
+- **Rodada do Windows (uma `medio` por braço):** `pin combo ind sl134 qmdi idle nrt` contra `pin combo ind sl134 qmdi
+  idle` (teto) e o controle de 32.181. Decidem: o quadro; na linha `Read back`, leituras que baixaram por segundo e a
+  espera total em ms/s, e downloads nos fences perto de zero. O brilho só se vê na tela: captura só se piscar.
+
+### 32.183 `native_read_back=trap` com `idle`: o brilho fica certo, o quadro piora para 47,6 ms pela baixa síncrona (planejador, 2026-11-25; `362b3b03`, `Release` nos quatro `.info`; `docs/logs/2026-11-25-nrt-362b3b0/`; uma `medio` por braço; **cena nova, embaixo da sacada**, `measurement.md`)
+
+| Braço | Quadro | Trás na CPU | Imagem |
+| --- | --- | --- | --- |
+| `medio combo-sl qmdi` (controle) | 40,0 ms | 76% | certa |
+| `medio pin combo ind sl134 qmdi idle` (teto) | 31,3 ms | 88% | lavada (névoa clara) |
+| `medio ... idle nrt` | 47,6 ms | 63% | **certa** |
+| `medio ... nrt`, sem `idle` (`083813`) | 50,0 ms | 60% | certa |
+
+- **A hipótese de 32.182 se confirma:** com as armadilhas a cena volta ao contraste do controle (capturas
+  `anexo-brilho-idle-*.webp`). A exposição vem de um buffer escrito pela GPU que a leitura do jogo não baixava.
+- **O custo é a baixa síncrona:** linha `Read back`: 141 leituras/s que baixaram, **8,0 ms de espera cada**, 1.131 ms/s
+  somados nas threads do jogo; 1.147 armas/s; 25,9 MiB/s baixados junto (páginas lidas antes); 0 nos fences
+  (`PopAsyncBuffers` 0). A trás fica 96% ocupada; o jogo, parado esperando.
+- **Sem `idle`, o `quiet` padrão passa a pular a espera** (previsto em 32.182): forçadas 38/s (eram 117/s) e 116/s puladas;
+  o quadro segue preso pela baixa síncrona (137 leituras/s, 8,6 ms cada).
+- **Não se sabe de que são feitos os 8 ms:** a operação de sincronia esperar a vez na fila da trás (96% ocupada), ou a
+  GPU terminar o trabalho à frente. Isso decide o próximo passo: a leitura assíncrona da referência (32.182, item 2)
+  tira só a segunda parte; a primeira pede que a baixa não passe pela fila da trás.
+- **Próximo:** a leitura assíncrona, com um contador que separe as duas esperas.
+
