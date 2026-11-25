@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | SL, BAL e P-4 medidos sem ganho de quadro (32.156; BAL e P-4 `retirado`, no registro). `macro_on_back=off` descartado (32.169). QR-1 `inline` zera o `Finish` da trás (~290/s a ~1/s), sem ganho de quadro: a espera foi para a Frente em canal suspenso, atrás do pouso `fenced` do SL-2 (32.170). Perfil por função fechado (32.171): trás 22,2 contra 13,7 ms de trabalho. **Próximo: a rodada de 32.170 (`at-once` com `qmdi`)** | 32.156 a 32.171; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | SL, BAL, P-4, QR-1 e o par sem o SL-2 medidos: a espera só mudou de lugar (32.156, 32.170, 32.173). **Ordem aprovada (32.174): tirar trabalho da trás em três passos (queries e fences; escritas; preparo do draw), a espera por último**; base `combo-sl` com `qmd_read=inline`. Passo 1 `aguarda pedido` | 32.156 a 32.174; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -537,3 +537,32 @@ Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Fr
   esperando a GPU em 360 ms/s de drenos: o que limita é a ida e volta Frente → trás → GPU, não um ponto só.
 - **Ainda sem causa:** o engasgo de ~150 a 180 ms por minuto sem o SL-2 (também aqui, 168 ms no relatório 16); nenhuma
   linha do log no trecho o explica.
+
+### 32.174 Ordem aprovada: tirar trabalho da trás em três passos, a espera por último (usuário, 2026-11-25; proposta trazida pelo usuário, parecer do planejador; substitui a ordem de 32.171)
+
+**Por quê:** quatro rodadas atacando a espera (SL, BAL, QR-1, o par sem o SL-2) só a mudaram de lugar (32.157, 32.170,
+32.173). A trás é a thread que limita e o custo de cada drenagem cresce com a fila dela (relato da proposta: 163, 40 e
+11 µs por drenagem conforme a fila encolhe; não conferido aqui). **Meta (hipótese):** quadro de 37 para 20 a 24 ms, com a
+trás de ~24 para 15 a 16 ms de trabalho e de ~8,6 para ~2 ms parada.
+
+| Passo | O quê | Tira da trás (perfil de 32.171) | Passa ao próximo quando |
+| --- | --- | --- | --- |
+| 1 | Queries, reports, resets de contador e criação de fence fora da trás (para a render) ou baratos; inclui agrupar o fence por release do SL-2 (`SignalFenceBehind`) | ~3 ms | trabalho da trás −2,5 ms ou mais; balde de query da trás ≤ 0,5 ms no perfil |
+| 2 | Menos escrita chegando à trás: (a) filtrar na Frente a escrita que repete o valor presente; escrita de uniforme, registrador e macro mais barata; (b) upload inline fora da trás | ~3 ms | trás −2,5 ms ou mais |
+| 3 | Preparo do draw numa passada: vista para a render, captura de handles e busca de pipeline juntos | ~2 ms | trás em 16 a 17 ms de trabalho |
+| 4 | O revezamento Frente e trás: cortes de lista (SL-5 de draw com `macro_on_back=on`) e drenagens de acquire só até a posição do release | trás parada de ~8,6 para ~2 ms | quadro ≤ 24 ms |
+
+- **Base fixa: `combo-sl` com `qmd_read=inline`.** O par de 32.172 mediu a base sem o SL-2: ~1 ms a menos, com um
+  engasgo de ~150 ms por minuto sem causa; não paga a troca. O `inline` é exato e fica.
+- **Medida de cada passo, um passo por build:** duas partidas por braço, alternadas, sem stats (roteiro e vista de
+  32.172, `debug-server.md`); e um perfil por função, convertido antes do `all` seguinte (o PDB tem de ser o do build
+  medido), para conferir que o balde certo encolheu.
+- **Derruba a ordem:** um passo que tira 2,5 ms ou mais do trabalho da trás sem o quadro cair. Então o passo 4 sobe.
+- **Vigiar a render** (ajuste do planejador): ela gira 9,75 ms, mas toca os draws em 8,9 contra 4,7 lá, e os passos 1 e
+  2 jogam trabalho nela. Giro da render abaixo de ~3 ms: o corte seguinte é nela.
+- **O passo 2 mede (a) e (b) separados, (a) primeiro** (ajuste do planejador): o filtro é localizado; o upload inline
+  mexe no dono da escrita e na ordem com o compute que a lê.
+- **Fora até o passo 4:** política nova de sincronização, PGO e compilador, `macro_on_back=off`, `qmd_read=direct`.
+- **Da referência, a forma:** o código por título dela não entra (`AGENTS.md` 4).
+- **Classe:** cada passo entra como experimento atrás de política, desligado (`AGENTS.md` 4.1); promoção com desenho e
+  revisão depois da medida.
