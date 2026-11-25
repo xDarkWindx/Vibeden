@@ -9802,3 +9802,154 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   tira só a segunda parte; a primeira pede que a baixa não passe pela fila da trás.
 - **Próximo:** a leitura assíncrona, com um contador que separe as duas esperas.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.184 Revisão de Carbon: os quatro furos de 32.182–32.183 e o plano completo dos quatro gargalos (Carbon, 2026-11-25; sobre `eac9a26` / `362b3b03`)
+
+O texto integral sem cortes mora em `docs/plan.md` 2 (fonte da ordem); aqui fica o registro técnico permanente da área.
+
+- **Retirada imediata do "não se sabe de que são feitos os 8 ms" de 32.183 (verificado no código + medido em `083231` vs `083517`):**
+  1. **Furo 1 — 25× `Scheduler::Finish` por leitura em `BufferCache::DownloadMemoryForRead` (`src/video_core/buffer_cache/buffer_cache.h:357-379`):** em `083231`, `downloads for reads` foi só **`57/s` com `0,22 MiB/s` próprios**, mas o laço `for (const auto& [start, length] : ranges) before += DownloadMemory(start, length);` sobre `cpu_read_ranges` baixou **`25,66 MiB/s` extras** (116× mais bytes) com 1 `Finish` + 1 `vkQueueSubmit` por intervalo. `Back thread waits: Finish` saltou de `1,5–2,5/s` (`0,5 ms/s` em `083517`) para **`1.458,0/s = 333,5 ms/s`** (`~16,5 ms/quadro` na Trás) e `Vulkan worker submits` de `~1.195/s` para **`3.551/s`**. No `xLichx` (`buffer_cache.h:444-568`), `DownloadRangesMemory` faz 1 único staging/submit; além disso, `cpu_read_ranges` nunca encolhe, e sob read traps armados em toda escrita da GPU pré-baixá-lo é desperdício puro.
+  2. **Furo 2 — Serialização dos 6 cores, inanição de `TickWork` e `CatchUpRender` incondicional:** (a) em `083231` (`Guest callbacks by core`), todos os 6 cores disparam traps (`23+30+29+24+23+15 = 144/s` `GPU-modified`) e enfileiram na fila única `sync_requests` (`ExclusiveServer`, `src/video_core/gpu.cpp:417-435`), somando os ~25 `Finish` dos cores anteriores quando batem juntos; (b) `gpu_thread.TickGPU()` (`gpu.cpp:428` → `gpu_thread.cpp:147-149`) fica retido atrás de `scheduler.Push` e dos `583 drains/s` + `878 cut waits/s` da Frente, enquanto na Trás só `TryPostDraw` (`vk_rasterizer.cpp:2136`) chama `gpu.TickWork()`, deixando `DispatchCompute` (`3.098/s`), `AccelerateInlineToMemory` (`210.190/s`) e `Clear` sem servir leituras até o próximo draw; (c) `FlushRegionForRead` (`vk_rasterizer.cpp:4000`) chama `CatchUpRender(MemoryFlush)` (`493/s = 18,2 ms/s`) mesmo quando não há textura nem query nem escrita gráfica postada na faixa.
+  3. **Furo 3 — `use_reactive_flushing=true` desligou `SelectiveReadTraps` (`src/core/memory.cpp:493, 566-570, 602-619`):** em `083231`, `pages protected 0/s`; todas as páginas em cache perderam `MemoryPermission::Read` (`1.431.439 slow reads/s` no `CPUCore_0`) e `1.138 arms/s` derrubaram `rasterizer_read_areas` dos 6 cores **`949 vezes/s`**, subindo `Cache locks: other waiting` de `106,3 ms/s` para **`267,6 ms/s`** e `OnCPUWrite waiting` de `57,7 ms/s` para **`135,2 ms/s`**. Sob `native_read_back=trap`, páginas em cache não armadas devem manter `MemoryPermission::Read` mesmo com `use_reactive_flushing=true` (preservando `forced_flushed`), como no `xLichx` (`memory.cpp:490, 583-595`).
+  4. **Furo 4 — Corrupção silenciosa CPU×GPU se o Read-back Assíncrono sair sem `DownloadLanding` / `PendingCpuWriteRanges`:** entre `RecordReadDownload` (Trás grava `CopyBuffer` sem `Finish`) e `FinishRead` (`scheduler.Wait(tick)` fora da Trás), outro core do jogo pode escrever na mesma página (escrita segurada em `GPUDirtyMemoryManager`, já na RAM). Sem filtrar `PendingCpuWriteRanges()` e chamar `ClearReplacedDownload` (`xLichx` `buffer_cache.h:517-546`, `vk_rasterizer.cpp:2973-2981`), `FinishRead` sobrescreve dados novos da CPU com bytes velhos da GPU. E sob `render_thread=on`, se um draw postado na `GPURender` escreveu storage/XFB no buffer da faixa, `RecordReadDownload` precisa alcançar `GPURender` antes de gravar `CopyBuffer`.
+- **Roteiro fechado dos 4 gargalos (`plan.md` 2C, `40,0 → ~18,0 ms` embaixo da sacada):**
+  1. **Gargalo 1 (`40,0 → 30,0–31,5 ms`, brilho exato):** read-back assíncrono (`RecordReadDownload` + `FinishRead` fora do `ExclusiveServer`) fechando os 4 furos acima + limpeza de `deliver`, `deliver-queries`, `report_fences` e `list_draw_on_back` sem mesh.
+  2. **Gargalo 2 (`~30,5 → 27,0–28,5 ms`):** suporte a **Mesh Indirect (`vkCmdDrawMeshTasksIndirectEXT`)** em `SL-5` (`DrawCarried`, `vk_rasterizer.cpp:2939-2942`, cobrindo os `787/828 draws/s` = `95%` do Ocarina que derrubaram `ldo` em `071708` com `317,7 ms/s` de readback) + `SnapshotList` postado na `GPURender` sem `CatchUpRender` (`vk_rasterizer.cpp:3826`) + `BAL-1`.
+  3. **Gargalo 3 (`~27,5 → 21,0–22,5 ms`):** passe único do draw na Trás (`32.171`: lookup + handles + delta mínimo de `Fill`) + upload inline (`44.033 catch-ups/s`) e queries/reports (`1.018 catch-ups/s`) postados na `GPURender`.
+  4. **Gargalo 4 (`~21,5 → 17,5–19,0 ms`):** memo de UBO/SSBO em compute (`4,7` vs `1,9 ms`) e 3D (`354` misses vs `55` hits/draw), `P-4` corrigido, `TC-M2` na `GPURender`, e por último `SL-0` (PGO MSVC).
+
+
+### 32.185 Parecer do planejador sobre 32.184: furo 1 confirmado, furo 3 atribuído errado (planejador, 2026-11-25; logs de `docs/logs/2026-11-25-nrt-362b3b0/`)
+
+- **Furo 1 confirmado no log:** `Back thread waits: Finish` 1.498/s, 334 a 339 ms/s em `083231` e `083813` (com armadilhas),
+  contra 1/s no controle `083517` e 30/s no teto `083055`. Já pedido ao codador da leitura assíncrona, antes dela: uma
+  cópia e uma espera por leitura, e um modo que baixa só a faixa da leitura, se toda página do lote tiver armadilha própria.
+- **Furo 3, retirada da atribuição:** as travas `other` ficam em 268 ms/s **também no teto sem armadilhas** (`083055`,
+  267 ms/s), contra 106 no controle: o aumento vem do ritmo do `idle`, não das armadilhas. E as leituras lentas do núcleo
+  0 são de **todos** os braços (controle 6,3 milhões/s, teto 3,1, armadilhas 1,4), quase todas leitura de contador: é o
+  custo do `use_reactive_flushing` ligado, anterior a 32.182. Proteção seletiva com ele ligado pode valer, mas como item
+  próprio, medido contra o controle; não explica os 8 ms.
+- **Furos 2 e 4:** o 4 (escritas da CPU entre a submissão e o pouso, e a ordem com a render) já está no pedido do codador;
+  o 2 (fila única do `ExclusiveServer`, `TickWork` em compute e upload inline, `CatchUpRender` incondicional na leitura) é
+  hipótese plausível sem medida; o contador de fila contra GPU pedido ao codador a decide.
+
+### 32.186 Leitura de volta mais barata: a espera repartida, uma baixa por leitura e os modos novos (codador, 2026-11-25; sobre `9708a2a4`)
+
+- **Contador da espera (feito):** linha `Read back wait (native_read_back=...)` (`storage`, `medium`, com a política fora
+  do padrão), por leitura que baixou: fila até a operação de sincronia começar na thread que a serve, a operação sem a
+  GPU do host, a espera da GPU do host (o `Finish` das baixas de buffer da leitura) e o acordar da thread do jogo. Vale
+  também para `trap`. Interferência: quatro carimbos por leitura, só com a linha; a espera do catch-up da render
+  continua na linha `Render thread` (sítio `MemoryFlush`), dentro da "operação".
+- **(a) Uma baixa por leitura (feito; muda `trap`, mesmos bytes):** com mapas de memória (Vulkan),
+  `BufferCache::DownloadMemoryForRead` junta as cópias da faixa da leitura e das páginas lidas antes
+  (`CollectReadCopies`, a mesma coleta e limpeza de `DownloadBufferMemory` por faixa e buffer, a da leitura primeiro) e
+  as grava numa staging só, com um `Finish` (`LandReadCopies`), como a cópia única da referência. Antes: um `Finish`
+  por buffer com dado em cada faixa (1.498 `Finish`/s na trás para 57 a 141 leituras/s, 32.183). Sem mapas (OpenGL),
+  como antes. A linha `Read back wait` diz baixas por leitura/s, `Finish` e cópias de buffer (o `Finish` de antes) por
+  baixa. Visto de passagem, não mudado: a coleta de `DownloadBufferMemory` anda a faixa inteira com a base de cada
+  buffer; uma faixa que cruza dois buffers sairia com deslocamento errado no primeiro (herdado do yuzu; hipótese de que
+  não ocorre, as faixas são páginas de buffers alinhados em 64 KiB).
+- **Armadilhas esquecidas também fora do canal nativo (feito; muda `trap`):** a leitura com outro canal corrente devolvia
+  a área ao núcleo sem esquecer as armadilhas dela; uma página ainda armada ali não armava de novo na próxima escrita da
+  GPU de canal nativo (parte já armada, nenhuma arma no núcleo, área mantida) e a leitura seguinte dentro da área lia
+  velho, salvo outra arma qualquer derrubar as áreas. Agora `RasterizerVulkan::GetFlushArea` chama
+  `BufferCache::ForgetReadTraps` também nesse ramo: toda área que um núcleo guarda teve as armadilhas esquecidas ao
+  nascer.
+- **(b) `native_read_back=trap-own` (feito; experimento desligado, perfil `nrto`):** como `trap`, mas
+  `BufferCache::ReadTrapFlushArea` não junta a leitura a `cpu_read_ranges`: a baixa é só da área da leitura. Conferido
+  no código se toda página lida antes e escrita depois pela GPU tem a própria armadilha:
+  - **Verificado:** toda escrita da GPU em buffer passa por `QueueDownload` (`MarkWrittenBuffer`, e o espelho do
+    `DMACopy`), que no canal nativo arma (`ArmReadTraps`) as partes ainda não armadas; cada parte nova vai ao núcleo, que
+    soma a geração e derruba as áreas de leitura de todos os núcleos (`Memory::Impl::RasterizerArmReadTraps`,
+    `HandleRasterizerDownload`).
+  - **Verificado:** com `use_reactive_flushing` ligado (a partida medida), a página em cache fica sem leitura
+    (`RasterizerMarkRegionCached`); toda leitura dela vai ao caminho lento e confere a geração antes da área.
+  - **Achado e fechado (commit anterior):** a leitura com canal não nativo corrente entregava a área sem esquecer as
+    armadilhas; depois disso, toda área guardada teve as armadilhas esquecidas ao nascer, e a próxima escrita ali arma e
+    derruba a área. Sem essa correção `trap-own` lia velho nesse caso; o lote de `trap` o cobria só se a página estivesse
+    em `cpu_read_ranges`.
+  - **Resta, contado:** arma fora do espaço de endereços (`outside the address space` na linha `Read back`) não protege
+    nem derruba áreas; com `trap` o lote ainda pegava a página se lida antes. Com `trap-own`, esse contador precisa ficar
+    em 0. A leitura que corre com a arma lê velho uma vez, como em `trap`.
+  - **Lado da textura:** igual nos dois modos (o lote é só de buffer; a área de textura vem de
+    `TextureCache::GetFlushArea` e não passa por armadilhas).
+- **Passo 2, `native_read_back=trap-async` (feito; experimento desligado, perfil `nrta`; só Vulkan com mapas de
+  memória, fora disso como `trap`).** Na leitura:
+  - **Thread da trás (a operação de sincronia de `GPU::Impl::OnCPURead`):** aplica as escritas seguradas
+    (`InvalidateGPUCache`), alcança a render (`CatchUpRender`), baixa texturas e queries como antes (síncrono) e, no
+    cache de buffers, `CollectReadCopiesKept` (a mesma coleta, sem limpar o rastreamento: os bytes ficam modificados
+    pela GPU até pousar, como as cópias de fence) e `RecordReadDownload`: cópias numa staging adiada,
+    `BufferCacheRuntime::SubmitForHostRead` (`Scheduler::Flush`, sem `Finish`) e a entrada na fila
+    (`ReadDownloads::Queue`, `buffer_cache/read_downloads.h`). Devolve o tick (`TakeReadDownloadTick`) e segue.
+  - **Render thread:** nada novo; com `render_thread=on` o catch-up de `FlushRegionForRead` a deixa parada, a trás grava
+    a cópia direto no scheduler e o `Flush` dá um tick real (a referência não tem render thread).
+  - **Thread do jogo (`RasterizerVulkan::FinishRead`):** espera o tick no semáforo mestre sem trava
+    (`WaitForHostRead`; não `Scheduler::Wait`, que pode dar `Flush` e mexer no teto da render), depois, sob
+    `buffer_cache.mutex`, pousa todas as entradas até o tick, da mais velha à mais nova (`LandReadDownloads`): escreve a
+    memória do jogo, tira os bytes de `gpu_modified_ranges` e entrega a staging ao anel de morte (liberada no próximo
+    `TickFrame` da trás). Nenhuma trava nova; ordem: só a do cache de buffers, sem outra por baixo.
+  - **Escritas entre a submissão e o pouso:** escrita da GPU (`QueueDownload`): o pouso mantém os bytes (o valor da hora
+    da leitura, como o síncrono) e eles continuam modificados pela GPU, para a leitura seguinte baixar de novo. Memória
+    do jogo com bytes mais novos (escrita da CPU aplicada por `WriteMemory`/`ClearDownload` ou
+    `InlineMemoryImplementation`, baixa síncrona, descarte): esses bytes **não pousam** (pula a sobreposição).
+  - **Resíduo declarado (relaxado, igual ao `fence` padrão):** escrita da CPU coletada e ainda não aplicada quando o
+    pouso chega é sobrescrita pela cópia velha e depois reaplicada da memória já sobrescrita; é a mesma janela do pouso
+    das cópias de fence (`PopAsyncBuffers`, que o `EDEN_LIST_DIAG` só observa). A referência fecha isso com
+    `DownloadLanding` (a escrita do núcleo espera o pouso) e `PendingCpuWriteRanges`; não portado: toca o caminho de
+    escrita dos núcleos e o gerenciador de sujos. Dados inline de motor da GPU sobre a área contam como substituídos
+    (hipótese: raro).
+  - **Diferenças da referência:** sem `in_flight` (uma segunda leitura da mesma página em voo baixa de novo e pousa
+    depois, na ordem); sem downloads adiantados nem conferência (`EDEN_NX2_READ_CHECK`); o lote das páginas lidas antes
+    entra na mesma entrada, sem repetir bytes (`ReadCopies::taken`). A espera da fila da trás continua: a operação ainda
+    passa pela fila (ver abaixo).
+  - **Fila da trás, leitura do código (hipótese até a rodada):** `TickWork` roda a cada draw, clear e dispatch, então a
+    fila espera no máximo um item de trabalho da trás, salvo quando ela está parada numa espera (acquire, `Finish`,
+    catch-up). Tirar a fila pede servir a leitura sem a operação de sincronia: a gravação da cópia mexe no scheduler e no
+    rastreamento, que são da trás; com `render_thread=on`, também no catch-up da render. Não é pequeno nem seguro: não
+    feito. A linha `Read back wait` diz quanto pesa (`queue`).
+  - **Contadores:** linha `Read back wait`: leituras servidas em voo/s, MiB/s pousados pelo leitor e substituídos antes
+    do pouso; no `host GPU` entra a espera e o pouso na thread do jogo.
+
+```text
+Item: 32.186 (passos 1, 2 e 3 de 32.182 item 2; (a) e (b) do planejador). Commits: `9708a2a4..HEAD` (6 commits). Estado:
+  entregue, `trap-own` e `trap-async` desligados por padrão; (a) e o esquecimento fora do canal nativo mudam `trap`.
+Harnesses: policy-harness: 142 casos / 3.465 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os
+  processos isolados; back-stats-harness: 47 casos / 1.280 asserções, três builds e ordens.
+Mutações: 14 de 14 derrubadas por asserção (7 `rdl-*`, 7 `nrb-*`, 4 delas novas); controles do executor 10 de 10.
+msvc-check: 14 arquivos, 14 conferidos, 0 achados; um `static_assert` plantado em `RecordReadDownload` foi pego pela
+  instância de `vk_rasterizer.cpp`.
+Não compilou na nuvem: `buffer_cache.h` (templates), `gpu.cpp`, `vk_rasterizer.cpp`, `vk_buffer_cache.cpp`,
+  `back_thread_stats.cpp` (só o msvc-check e o back-stats-harness).
+Só o Windows confirma: o quadro e o brilho de cada braço; a repartição da espera; `Finish` por baixa perto de 1.
+Custo esperado: desligado, um teste de `bool` em `QueueDownload`, `ClearDownload` e `InlineMemoryImplementation`.
+Lacunas locais decididas: acima (resíduo das escritas da CPU coletadas, inline de motor, sem `in_flight`).
+Parei por: fim da entrega.
+```
+
+- **Rodada do Windows (`cbbd8617`, `Release`, 2026-11-25; agente no PC do usuário, entrada pelo servidor de
+  depuração; medido, uma `medio` por braço).** Embaixo da sacada, janela de 30 s depois de assentar
+  (`perf_report --from/--to`); logs `20261125-095456` (teto), `-095746` (`nrt`), `-100241` (`nrto`) e `-100511`
+  (`nrta`), todos `_Main_custom_cbbd861`. Médias dos 5 últimos relatórios da cena.
+
+  | Braço | Quadro | `1% low` | >40 ms/min | Brilho | Espera por leitura: fila / op. / GPU do host / acordar (µs) | Baixas/s, `Finish` e cópias por baixa | `Finish`/s da trás |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | teto `idle` | 32,3 ms (31,0 FPS) | 24,0 | 16 | véu branco (o errado de 32.183) | n/a | n/a | 12 |
+  | `nrt` | 41,6 ms (24,0) | 18,9 | 1.028 | certo | 3.193–3.539 / 40 / 1.470–1.588 / 8 | 144–161; 0,41 `Finish`; ~3,1 cópias | 67 |
+  | `nrto` | 52,8 ms (18,9) | 16,0 | 1.137 | certo | 479–508 / 21 / 302–308 / 8 | 1.201–1.260; 1,00; 1,00 | 1.201 |
+  | `nrta` | 35,6 ms (28,1) | 22,6 | 78 | certo | 1.197–1.502 / 40 / 3.861–4.280 / 7 | 126–132; 0,00; ~5,1; em voo 126–132/s, pousados ~39 MiB/s, substituídos ≤0,03 MiB/s | 0,5 |
+
+  - Linha `Read back`: `outside the address space` 0/s em todos os relatórios dos três braços (30, 64 e 26
+    relatórios); downloads nos fences 0/s; leituras que baixaram: `nrt` 144–161/s (~5 ms cada), `nrto` 1.201–1.260/s
+    (~830 µs), `nrta` 126–132/s (~5,4 ms, agora na thread do jogo).
+  - **Leitura (hipótese, para o planejador):** no `nrt` a espera é sobretudo fila da trás (~3,3 ms de ~5). O `nrto`
+    baixa só a área lida e multiplica as leituras por ~8 (as páginas lidas antes deixam de vir no lote), e cada uma paga
+    um `Finish`: pior quadro dos três. O `nrta` tira o `Finish` da trás (0,5/s) e chega a 35,6 ms, 3,3 ms acima do teto,
+    com o brilho certo.
+  - Ressalvas: `draws per frame` do `perf_report` difere (19, 23, 22, 19); o teto, sem o brilho certo, não é a mesma
+    imagem. O servidor de depuração esteve ligado nas quatro (só `status` e `frame_times` durante a janela); o overlay
+    de desempenho foi aberto 5 s depois da cena no `nrto` e no `nrta`. Uma partida por braço.
+- **Visto de passagem, não mudado:** `RangeSet::operator=(RangeSet&&)` em `common/range_sets.inc` não tem `return
+  *this` (comportamento indefinido se for instanciado); a fila de `read_downloads.h` evita a atribuição por movimento.
+

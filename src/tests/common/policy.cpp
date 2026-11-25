@@ -69,8 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) is the last.
-const std::string native_read_back_default = ", native_read_back=fence (origin: default; compat; boundary: process)";
+// The forty-fifth (docs/draw-path-plan.md 32.193, draw_handoff) at its default (walk) is the last.
+const std::string draw_handoff_default = ", draw_handoff=walk (origin: default; compat; boundary: process)";
+// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before it.
+const std::string native_read_back_default =
+    ", native_read_back=fence (origin: default; compat; boundary: process)" + draw_handoff_default;
 // The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
 const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + native_read_back_default;
 // The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
@@ -1410,7 +1413,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 44);
+    CHECK(P::kEntries.size() == 45);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2864,7 +2867,8 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}).native_read_back == P::NativeReadBack::Fence);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap (origin: EDEN_POLICY; experimental: experiment: native channels copy GPU-written buffer "
-        "data back when the guest reads an armed page, not at fences; off by default; boundary: process)"));
+        "data back when the guest reads an armed page, not at fences; off by default; boundary: process)" +
+        draw_handoff_default));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,render_thread=on"}}).native_read_back ==
           P::NativeReadBack::Fence);
@@ -2900,7 +2904,8 @@ TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-async (origin: EDEN_POLICY; experimental: experiment: as trap, the reading guest thread "
-        "waits for the download and writes it, not the GPU thread; off by default; boundary: process)"));
+        "waits for the download and writes it, not the GPU thread; off by default; boundary: process)" +
+        draw_handoff_default));
     CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBack::Fence));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::Trap));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapAsync));
@@ -2917,10 +2922,12 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
           P::NativeReadBack::TrapEarlyCheck);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-early (origin: EDEN_POLICY; experimental: experiment: as trap-async, the GPU writes over "
-        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)"));
+        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)" +
+        draw_handoff_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-early-check (origin: EDEN_POLICY; experimental: experiment: as trap-early, each read an "
-        "early copy serves is compared with a synchronous download; off by default; boundary: process)"));
+        "early copy serves is compared with a synchronous download; off by default; boundary: process)" +
+        draw_handoff_default));
     for (const auto mode : {P::NativeReadBack::TrapEarly, P::NativeReadBack::TrapEarlyCheck}) {
         CHECK(P::NativeReadBackTraps(mode));
         CHECK(P::NativeReadBackAsync(mode));
@@ -2931,4 +2938,42 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
         CHECK_FALSE(P::NativeReadBackEarly(mode));
     }
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-Early"}}).native_read_back == P::NativeReadBack::Fence);
+}
+
+TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 32.193.
+    CHECK(Resolve().draw_handoff == P::DrawHandoff::Walk);
+    CHECK(Resolve().resolution.selected[44].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).draw_handoff == P::DrawHandoff::Lean);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=verify"}}).draw_handoff == P::DrawHandoff::Verify);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=walk"}}).draw_handoff == P::DrawHandoff::Walk);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).resolution.problems.empty());
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}), {}, settings)[0].text.ends_with(
+        ", draw_handoff=lean (origin: EDEN_POLICY; experimental: experiment: the posted draw's packet compares only the "
+        "constant buffer bindings bound since the last one and captures handles only of the stages with descriptors; "
+        "off by default; boundary: process)"));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=verify"}}), {}, settings)[0].text.ends_with(
+        ", draw_handoff=verify (origin: EDEN_POLICY; experimental: experiment: builds the packet as walk and as lean, "
+        "counts and logs the differences, posts the walk's; off by default; boundary: process)"));
+    // The policies of its measuring arm do not move it, and it moves none of them.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early"}}).draw_handoff ==
+          P::DrawHandoff::Walk);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).native_read_back == P::NativeReadBack::Fence);
+    for (const char* raw : {"draw_handoff=Lean", "draw_handoff=", "draw_handoff=1", "draw_handoff=lean,draw_handoff=walk"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.draw_handoff == P::DrawHandoff::Walk);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[44].name == "draw_handoff");
+    CHECK(P::kEntries[44].modes.size() == 3);
+    CHECK(P::kEntries[44].modes[0].name == "walk");
+    CHECK(P::kEntries[44].modes[1].name == "lean");
+    CHECK(P::kEntries[44].modes[2].name == "verify");
+    CHECK(P::kEntries[44].default_mode == 0);
+    CHECK(P::kEntries[44].alias.empty());
+    CHECK(P::kEntries[44].parse_alias == nullptr);
 }

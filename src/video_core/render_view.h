@@ -836,6 +836,33 @@ public:
     [[nodiscard]] std::size_t Size() const {
         return words.size();
     }
+    /// docs/draw-path-plan.md 32.193 (draw_handoff=verify), E: whether two captures hold what R would read the same: the
+    /// sealed state, the words in their order, each block (key, base, bytes past the bound buffer and its bytes, not its
+    /// place in the arena) and each record.
+    [[nodiscard]] bool SameAs(const HandleCapture& other) const {
+        if (sealed != other.sealed || words != other.words || blocks_used != other.blocks_used ||
+            records_used != other.records_used) {
+            return false;
+        }
+        for (std::size_t n = 0; n < blocks_used; ++n) {
+            const BlockCapture& a = blocks[n];
+            const BlockCapture& b = other.blocks[n];
+            if (a.key != b.key || a.base != b.base || a.past_bound_bytes != b.past_bound_bytes || a.size != b.size) {
+                return false;
+            }
+            const auto bytes = BlockBytes(a);
+            const auto other_bytes = other.BlockBytes(b);
+            if (!std::equal(bytes.begin(), bytes.end(), other_bytes.begin(), other_bytes.end())) {
+                return false;
+            }
+        }
+        for (std::size_t n = 0; n < records_used; ++n) {
+            if (records[n].key != other.records[n].key || !records[n].SameResult(other.records[n])) {
+                return false;
+            }
+        }
+        return true;
+    }
 
 private:
     std::vector<std::pair<std::uint64_t, std::uint32_t>> words;

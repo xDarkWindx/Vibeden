@@ -8,6 +8,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
   `all`, `BuildType` `Release` no `.info`. Os perfis `dlv`, `dlvq`, `rfb`, `rfp`, `ldo`, `ldr`, `bal`, `nrto` não existem mais.
 - **Ocarina embaixo da sacada** (`measurement.md`): **duas partidas por braço, alternadas**: `medio combo-sl qmdi`,
   `medio pin combo ind sl134 qmdi idle nrte`, `medio combo-sl qmdi`, `medio pin combo ind sl134 qmdi idle nrte`.
+- **Mais duas no Ocarina, na mesma sessão** (`draw-path-plan.md` 32.193): `medio pin combo ind sl134 qmdi idle nrte dhl` e
+  `medio ... nrte dhv`; no `dhv`, a linha `Draw hand-off` tem de mostrar 0 diferenças.
 - **Outros jogos, uma partida por braço** (mesmos dois perfis, `medio`): FE na praça, Bananza na caverna, Pokopia
   (pontos de medida em `measurement.md`). Roteiro como dado só existe para o Ocarina: nos outros, monte o seu com
   `input_sequence` e `screenshot`, e o que funcionar vai para `tools/debug-server/routes/` num commit próprio.
