@@ -213,6 +213,22 @@ TEST_CASE("Debug server requests map to handlers", "[core][nx2_debug_server]") {
     REQUIRE(bad_params.contains("error"));
 }
 
+TEST_CASE("Debug quit asks the frontend to exit and fails without one", "[core][nx2_debug_server]") {
+    ScopedSystemTestContext context;
+    Core::System system;
+    std::string error;
+    try {
+        static_cast<void>(Core::Nx2Debug::RequestExit(system));
+    } catch (const std::runtime_error& failure) {
+        error = failure.what();
+    }
+    REQUIRE(error == "no frontend registered an exit callback: the emulation was not stopped");
+    int exits = 0;
+    system.RegisterExitCallback([&exits] { ++exits; });
+    REQUIRE(Core::Nx2Debug::RequestExit(system) == json{{"stopping", true}});
+    REQUIRE(exits == 1);
+}
+
 TEST_CASE("Debug server base64 pads like RFC 4648", "[core][nx2_debug_server]") {
     const auto encode = [](std::string_view text) {
         return Core::Nx2Debug::Base64(

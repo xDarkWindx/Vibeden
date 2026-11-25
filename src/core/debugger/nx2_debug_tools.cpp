@@ -559,6 +559,13 @@ json InputSequence(ToolState& state, const json& params, const ClientGone& clien
     return RunInput(state, steps, params, client_gone);
 }
 
+json Quit(ToolState& state, const json&) {
+    if (state.stopping.load(std::memory_order_relaxed)) {
+        throw std::runtime_error{"the game is already shutting down"};
+    }
+    return RequestExit(state.system);
+}
+
 Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
     const auto handler = [&state](json (*tool)(ToolState&, const json&)) -> Handler {
         return [state, tool](const json& params, const ClientGone&) { return tool(*state, params); };
@@ -579,6 +586,7 @@ Handlers MakeHandlers(const std::shared_ptr<ToolState>& state) {
         {"search_memory", handler(SearchMemory)},
         {"input", waiting(Input)},
         {"input_sequence", waiting(InputSequence)},
+        {"quit", handler(Quit)},
     };
 }
 
@@ -780,6 +788,17 @@ std::optional<HID::InjectedInput> InputAt(std::span<const InputStep> steps, u64 
         }
     }
     return std::nullopt;
+}
+
+json RequestExit(System& system) {
+    // The frontend's callback only queues the shutdown (Qt: a queued signal to the main thread),
+    // which then destroys this service: the reply may race it, so the adapter confirms the stop
+    // by the server going away, not by this reply.
+    if (!system.Exit()) {
+        throw std::runtime_error{"no frontend registered an exit callback: the emulation was not stopped"};
+    }
+    LOG_INFO(Debug, "Debug server quit: asked the frontend to stop the emulation");
+    return {{"stopping", true}};
 }
 
 Service::Service(System& system, std::string title, u64 program_id, const Endpoint& endpoint,

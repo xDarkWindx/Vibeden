@@ -7,13 +7,14 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | Item | Estado | Onde |
 | --- | --- | --- |
 | DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
-| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `aguarda pedido` (na caixa do codador, depois da entrega em curso) | seção 3 |
+| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `entregue`; `overlay` e print da janela não feitos (precisam de `src/yuzu/`, 4.5) | seções 3 e 4 |
 
 ## 1. Como usar
 
 1. Rodar o emulador com `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` (só loopback: `127.0.0.1`, `::1` ou `localhost`;
    `0` escolhe uma porta livre). Opcional: `EDEN_NX2_DEBUG_DIR=<pasta>` para os prints salvos; o padrão é
    `<log>/debug-server`. O log diz `Debug server listening on 127.0.0.1:6545` quando o jogo termina de carregar.
+   No PC do usuário: `vibeden.ps1 run -Profile <perfil> -Game <jogo> -DebugServer` (seção 4.3).
 2. Uma chamada pelo shell, com o Python do Windows (no Git Bash, `C:/Python311/python.exe`, não o atalho da loja):
 
    ```
@@ -34,6 +35,8 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | `input`, `input_sequence` | segura botões e analógicos no jogador 1 (ou portátil) por N quadros apresentados, passos seguidos; solta em qualquer saída |
 | `speed_limit` | tira ou devolve o limite de velocidade (para passar logos e menus; devolva antes de medir) |
 | `read_memory`, `search_memory` | lê até 64 KiB da memória virtual do convidado; procura um padrão de bytes no heap ou no espaço todo |
+| `wait_stable` | só no adaptador: espera a mediana do tempo de quadro de janelas seguidas (`window_s`) ficar em `[min_ms, max_ms]` por `hold_s`; erro em `timeout_s` com as últimas medianas (seção 4.2) |
+| `quit` | para a emulação como um jogo que sai (sem o diálogo) e espera o servidor sumir (`timeout_s`, padrão 30); a janela principal fica aberta (seção 4.1) |
 
 A entrada é contada em **quadros apresentados**, não em tempo: um quadro lento estica o passo no relógio, não em
 quadros, e o mesmo roteiro move a câmera igual em cada partida. Os botões injetados somam com os do usuário; um
@@ -107,4 +110,73 @@ nesta ordem: (2) `quit`, (3) espera por FPS estável, (5) `run -DebugServer`, (6
 rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e só se não tocarem a frente de UI
 (`src/yuzu/`, ramo de temas): a cauda da janela medida já sai do CSV (`perf_report --from/--to`) e o brilho se vê no
 `screenshot` do quadro do jogo, sem o overlay.
+
+## 4. DS-2: a entrega (codador, 2026-11-25)
+
+### 4.1 `quit`
+
+- **Caminho:** `System::Exit`, o mesmo de um jogo que sai (`svc_process.cpp`, `window_system.cpp`). No Qt, o callback de
+  `main_window.cpp` (`RegisterExitCallback`) para a thread de emulação e chama `MainWindow::OnExit` → `ShutdownGame`,
+  sem `ConfirmShutdownGame` (verificado). `System::Exit` passou a dizer se havia callback; sem ele, `quit` é erro.
+- **A janela principal fica aberta** (verificado: nenhum caminho do núcleo fecha o `MainWindow` sem tocar `src/yuzu/`).
+  Sem jogo, `ConfirmClose` não pergunta (`emu_thread` nulo), então `CloseMainWindow()` fecha sem diálogo e o `run` salva
+  log e relatório (hipótese até a primeira rodada). Para o `quit` fechar o app sozinho, o frontend precisaria, no
+  callback de saída, de um pedido que vire `close()` do `MainWindow` (por exemplo, um sinal novo do `GRenderWindow`
+  ligado a `MainWindow::close`, só quando o pedido vem do servidor).
+- **Confirmação:** o desligamento destrói o servidor e pode engolir a resposta; o adaptador confirma pelo servidor
+  sumir (sonda de conexão a cada 0,25 s) e falha se nada escutava antes, se o emulador respondeu erro ou se ainda
+  responde ao fim de `timeout_s`.
+
+### 4.2 `wait_stable`
+
+- No adaptador, sobre `frame_times`: janelas seguidas de `window_s` (padrão 1 s); a janela conta se tem 2 intervalos ou
+  mais e a **mediana** fica em `[min_ms, max_ms]`; `hold_s` (padrão 5) delas em fila encerram; qualquer outra zera a
+  fila. `min_ms` é obrigatório: é o piso que a carga a 16,7 ms constante não passa. Erro em `timeout_s` (padrão 120)
+  com as medianas das últimas janelas; argumento desconhecido ou faixa incoerente também é erro.
+- **Ocarina, embaixo da sacada:** `{"min_ms":25,"max_ms":50,"hold_s":5}` (a cena roda a ~33 ms, seção 2; a carga, a
+  16,7). Se um braço levar a cena a 60 FPS, a espera vence por tempo e diz as medianas: é sinal para o `screenshot`,
+  não para baixar o piso. Uma transição escura a 30 FPS também passaria: confira com o `screenshot` depois.
+
+### 4.3 `vibeden.ps1 run -DebugServer`
+
+- Põe `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` numa cópia das variáveis do perfil, sem mudar o rótulo: o log sai com o nome
+  do perfil (`Resolve-ProfileSpec` só chama de `custom` o que foi digitado como `NOME=valor`). A variável vai ao `.info`.
+  Perfil que já a define fica com o valor dele (aviso). Só com `run`. Não executado: a nuvem não tem PowerShell.
+
+### 4.4 Roteiro como dado
+
+- `tools/debug-server/routes/<jogo>-<cena>.json`, tocado por `run_route.py`: `program_id` (o jogo que roda tem de ser
+  esse, conferido no `status` antes do primeiro passo), `title`, `scene` e `steps`. Passo: `call` de uma ferramenta do
+  adaptador com `params` (nomes conferidos contra o esquema dela ao carregar; os valores, pelo emulador ao rodar),
+  `sleep_s`, ou `until_uptime_s` (dorme até o servidor ter rodado tanto, o tempo desde o load; nada se já passou);
+  `note` e `expect` (o que o print deve mostrar) opcionais. Uma linha JSON por passo; os prints vão a `--out-dir`;
+  para no primeiro erro e diz `--from <n>` para retomar; `--check` só lê o arquivo.
+- **Ocarina, embaixo da sacada** (`routes/ocarina-under-balcony.json`): espera até 28 s de servidor, A na cutscene,
+  print, A (Continue), print, A (save do topo), print, A (Load), `wait_stable` 25 a 50 ms por 5 s, print salvo, 60 s
+  parado, `quit`. Sem analógico em passo nenhum. **Os quadros de cada passo não foram provados no PC (hipótese):** a
+  primeira rodada confere cada print contra o `expect` e acerta os números no arquivo.
+
+### 4.5 Não feitos: `overlay` e print da janela
+
+Os dois só existem no Qt (verificado): o `PerformanceOverlay` e o `action_Show_Performance_Overlay` vivem no
+`MainWindow`, e `UISettings::values.show_perf_overlay` só é lido na partida. O que precisariam, em `src/yuzu/`: um pedido
+do núcleo que o `MainWindow` atenda na thread da UI (um callback registrado como o de saída), que marque ou desmarque
+a ação e chame `PerformanceOverlay::clearSamples`; e, para o print, `QScreen::grabWindow` da janela principal (o
+`QWidget::grab` pode não pegar a superfície Vulkan; hipótese), devolvido ao servidor como PNG.
+
+### 4.6 DS-2 Relato: `quit`, `wait_stable`, `run -DebugServer` e o roteiro do Ocarina (codador, 2026-11-25; 5 commits desde `b157a12a`)
+
+```text
+Item: DS-2. Commits: 5 desde `b157a12a`. Relato: `debug-server.md` 4.6.
+Harnesses: test_debug_mcp.py: 26 casos (16 antes), OK; o caso C++ novo de `[nx2_debug_server]` não roda na nuvem.
+Mutações: 15 de 15 derrubadas (quit 3, wait_stable 4, run_route 8), controle OK; o caso C++ não foi mutado.
+msvc-check: 5 arquivos, 5 verificados, 0 achados (com nlohmann-json3-dev e libstb-dev do apt).
+Não compilou na nuvem: core.cpp, nx2_debug_tools.cpp, tests/core/nx2_debug_server.cpp (só a análise do msvc-check).
+Só o Windows confirma: `tests.exe "[nx2_debug_server]"` (16 casos); vibeden.ps1 -DebugServer; o roteiro no jogo.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: `wait_stable` e o roteiro no adaptador, não no C++; `System::Exit` devolve bool.
+Parei por: fim da entrega.
+```
+
+- `quit` não fecha o app: falta o passo do frontend (4.1); o roteiro diz ao agente fechar a janela depois.
 

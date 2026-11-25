@@ -454,8 +454,9 @@ public:
      */
     void RegisterExitCallback(ExitCallback&& callback);
 
-    /// Instructs the frontend to exit the application.
-    void Exit();
+    /// Instructs the frontend to exit the application. Returns false, after logging it, when no
+    /// frontend registered an exit callback (the debug server's quit reports that as an error).
+    bool Exit();
 
     using ApplicationChangedCallback = std::function<void(u64 program_id)>;
     void RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback);
