@@ -41,10 +41,6 @@
         # fence-marked reports go to the render thread too (rfp). Acts only with combo-sl: "combo-sl qmdi rfp".
         rfb      = @{ EDEN_POLICY = 'report_fences=batched' }
         rfp      = @{ EDEN_POLICY = 'report_fences=posted' }
-        # draw-path-plan 32.177 (experiment): the forced GPU wait of an unmet native acquire only for a pending buffer or
-        # image download (dlv), or for a query flush too (dlvq). For the arm without SL-2: "pin combo ind sl134 qmdi dlv".
-        dlv      = @{ EDEN_POLICY = 'native_acquire_fences=deliver' }
-        dlvq     = @{ EDEN_POLICY = 'native_acquire_fences=deliver-queries' }
         # Step 2 of draw-path-plan 32.178 (32.180, experiment): the SL-5 draw kind with macro_on_back on, refused only by a
         # register a back-run call owns (ldo; ldr: only by one the call reads), the carried draw posted to the render
         # thread. Acts only with combo-sl: "combo-sl qmdi ldo"; with BAL: "combo-sl qmdi bal ldo".

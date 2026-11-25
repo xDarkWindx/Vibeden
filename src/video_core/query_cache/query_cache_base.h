@@ -129,10 +129,6 @@ public:
 
     bool ShouldWaitAsyncFlushes();
 
-    /// draw-path-plan.md 32.177: whether the batch of any queued fence flushes queries (ShouldWaitAsyncFlushes asks only
-    /// the oldest).
-    bool HasCommittedAsyncFlushes();
-
     void PopAsyncFlushes();
 
     void NotifySegment(bool resume);

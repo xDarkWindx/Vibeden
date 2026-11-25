@@ -443,11 +443,6 @@ struct Shared {
     /// and the quiet waits native_acquire_fences=quiet skipped at an unmet acquire.
     std::atomic<u64> fence_wait_quiet_ticks{}, fence_wait_pending_ticks{};
     std::atomic<u64> fence_wait_quiet_skipped{};
-    /// draw-path-plan.md 32.177: the decisions of native_acquire_fences=deliver and deliver-queries (FenceWaitStats::Totals,
-    /// field by field).
-    std::atomic<u64> fence_deliver_forced{}, fence_deliver_skipped{}, fence_deliver_skipped_quiet{};
-    std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::DeliverReason::Count)> fence_deliver_forced_reasons{};
-    std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::DeliverReason::Count)> fence_deliver_skipped_reasons{};
     /// Never reset (the D5 waits read them before and after), counted where a fence's downloads are written to guest
     /// memory (PopAsyncFlushes): buffer bytes, exact (the buffer cache's copies and the texture cache's buffer
     /// downloads); the guest size of the images written back, a ceiling (it includes the padding a linear image's pitch
@@ -1221,26 +1216,6 @@ inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes
     }
     if (note.coalesced) {
         Add(shared.fence_wait_coalesced, 1);
-    }
-}
-
-/// 32.177: one decision of native_acquire_fences=deliver or deliver-queries at an unmet acquire. `forced`: the forced
-/// wait ran; otherwise it was skipped. `work`: the fence manager's state it decided with (empty: the backend does not
-/// give it, which always forces; no reason is counted then, the D5 "unknown" counts it).
-inline void NoteDeliverDecision(bool forced, const std::optional<FenceWaitStats::FenceWork>& work) {
-    Add(forced ? shared.fence_deliver_forced : shared.fence_deliver_skipped, 1);
-    if (!work) {
-        return;
-    }
-    if (!forced && FenceWaitStats::IsQuiet(*work)) {
-        Add(shared.fence_deliver_skipped_quiet, 1);
-    }
-    const auto reasons = FenceWaitStats::ReasonsOf(*work);
-    auto& counters = forced ? shared.fence_deliver_forced_reasons : shared.fence_deliver_skipped_reasons;
-    for (size_t reason = 0; reason < reasons.size(); ++reason) {
-        if (reasons[reason]) {
-            Add(counters[reason], 1);
-        }
     }
 }
 

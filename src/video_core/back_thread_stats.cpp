@@ -1630,13 +1630,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         fence_waits.pending_wait_us = static_cast<double>(Take(shared.fence_wait_pending_ticks)) / ticks_per_us;
         fence_waits.quiet_wait_us = static_cast<double>(Take(shared.fence_wait_quiet_ticks)) / ticks_per_us;
         fence_waits.quiet_skipped = Take(shared.fence_wait_quiet_skipped);
-        fence_waits.deliver_forced = Take(shared.fence_deliver_forced);
-        fence_waits.deliver_skipped = Take(shared.fence_deliver_skipped);
-        fence_waits.deliver_skipped_quiet = Take(shared.fence_deliver_skipped_quiet);
-        for (size_t reason = 0; reason < fence_waits.deliver_forced_reasons.size(); ++reason) {
-            fence_waits.deliver_forced_reasons[reason] = Take(shared.fence_deliver_forced_reasons[reason]);
-            fence_waits.deliver_skipped_reasons[reason] = Take(shared.fence_deliver_skipped_reasons[reason]);
-        }
         STATS_LINE(Split, Medium, FenceWaitStats::Alarm(fence_waits), "{}", FenceWaitStats::Report(fence_waits, seconds));
         // B4 step 8 (docs/native-shader-gaps.md S15.44): task and mesh pipelines and draws; zeros on a game without them.
         // 3.38: the refusals (the alarm) are counted at every level; the rest while the line prints.

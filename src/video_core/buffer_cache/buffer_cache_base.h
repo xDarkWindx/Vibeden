@@ -505,12 +505,6 @@ public:
     /// Return true when the caller should wait for async downloads
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
 
-    /// draw-path-plan.md 32.177: whether the batch of any queued fence downloads buffers (ShouldWaitAsyncFlushes asks
-    /// only the oldest). Under `mutex`, as the fence thread pops the batches under it.
-    [[nodiscard]] bool HasCommittedAsyncFlushes() const noexcept {
-        return std::ranges::any_of(async_buffers, [](const auto& batch) { return batch.has_value(); });
-    }
-
     /// Commit asynchronous downloads
     void CommitAsyncFlushes();
     void CommitAsyncFlushesHigh();
