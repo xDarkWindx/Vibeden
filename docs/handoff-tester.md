@@ -10,7 +10,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **No Ocarina:** um par `medio antigo` e `medio` (o ganho da base nova contra o padrão de antes, na mesma sessão).
 - **D1 (32.218):** no Ocarina, o fim da linha `Read back wait` (`landings over held CPU writes N (B bytes)`) e qualquer
   `[ReadBack] ... over CPU writes still held`: diferente de 0 vira defeito.
-- Travamento ao fechar, crash ao parar (dump novo em `crashdumps\`) ou travamento na abertura: diga o braço e guarde.
+- Sem contagem de fechamentos. Travamento ao fechar, crash ao parar ou travamento na abertura: diga o braço e guarde o dump.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada (32.216, 32.217: aprovado com [D]); o fecho entrou (32.218: `draw_handoff` fora, D1 contador, D6 OpenGL como `fence`, D7, D8).** Falta a rodada final do testador. Antes do `main`: um jogo de Switch 1, os fechamentos (D2) e o D9 (pin no OpenGL) | 32.214 a 32.218; `critical-path-study.md` 9 |
+| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada (32.216, 32.217), com o fecho (32.218); Switch 1 abre (32.219); D2 encerrado e D9 legado (OpenGL) pelo usuário.** Falta só a rodada final do testador | 32.214 a 32.219; `critical-path-study.md` 9 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -535,5 +535,7 @@ Parei por: fim da entrega.
   A/B nem medida; o que a promoção pedia (32.201) era o jogo de Switch 1 não quebrar, porque as armadilhas não armam
   fora dos canais nativos e o `idle` cai para `quiet` (32.202).
 - **Ocarina:** chega a ~30 FPS com o brilho certo; o teto `idle` sem armadilhas (brilho errado) ficava em ~32 ms.
-- **Pendências antes do `main`:** a rodada final do testador, os fechamentos (D2) e o D9 (pin no OpenGL).
+- **D2 encerrado** (usuário): a contagem de fechamentos parou porque o testador se perdia no fechamento; um travamento
+  novo vem com dump. **D9 fica como legado** (usuário): ninguém usa OpenGL; não se corrige.
+- **Pendência antes do `main`:** só a rodada final do testador.
 
