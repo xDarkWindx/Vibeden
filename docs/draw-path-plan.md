@@ -471,3 +471,21 @@ das 7 ou 8 linhas da janela. Brilho a olho no `screenshot` do passo 9: certo nos
   `trap-own` (52,8 ms, 32.187).
 - **Ferramenta:** o erro do `quit` no Windows (`debug-server.md` 4.7) era a sonda: a conexão a porta fechada em localhost
   estoura os 2 s antes da recusa. Corrigido: o timeout da sonda conta como "não escuta".
+
+### 32.191 Retirada dos experimentos sem ganho de 32.190 (codador, 2026-11-25; sobre `9e93d5c0`)
+
+O que 32.190 mandou apagar saiu do código, um commit por item; o resto ficou igual. Medidas no Ocarina, Windows,
+uma partida por braço (ruído entre partidas não medido).
+
+| Item | Medida que o derrubou | Commit | O que saiu |
+| --- | --- | --- | --- |
+| `native_acquire_fences=deliver` e `deliver-queries` (32.177) | 40,0 e 38,5 ms (`dlv`), 40,0 (`dlvq`) contra 38,5 do controle; força como o `quiet` (32.181) | `b726d4c0` | os dois modos, a divisão do `FenceWork` por cache (`committed_downloads` e afins, `HasCommittedAsyncFlushes`), as decisões na linha `Acquire fence waits (D5)`, testes, mutantes, perfis `dlv` e `dlvq` |
+| `report_fences=batched` e `posted` (32.175) | 40,0 ms nos dois; 1,5 release por fence (32.181) | `e77a85cb` | a política, `SignalFenceBatched`/`FlushBatched`, o report com fence postado na render e o escopo de publicação dele (`CarriedOp` volta a 32 bytes, teste BC1-D5 a 264), a linha `Release fences`, testes, perfis `rfb` e `rfp` |
+| `list_draw_on_back=owner` e `reads` (32.180) | 47,6 a 50,0 ms; 787 draws/s de mesh leem o slot de volta (32.181) | `655970aa` | a política, `OwnedByBack`, o veto de `PrepareCall`, os contadores na linha `Indirect lists (SL-5)`, testes, perfis `ldo` e `ldr`; sob `macro_on_back` a chamada volta a cair no corte (`FallBack::MacroOnBack`) |
+| BAL: tabela de rotas e as doze políticas `route_*` (32.160, de volta em 32.180) | `... dlv bal` 38,5 ms, igual ao controle (32.181) | `a7e8ae38` | o mesmo que `e7d2a88e` tirou: `render_route.h`, a linha `Routes (BAL)`, testes, sítios de estatística, perfis `bal` e `combo-bal` |
+| `native_read_back=trap-own` (32.186 b) | 52,8 ms, o pior dos três; ~8x mais leituras, cada uma com um `Finish` (32.187) | `2b5a8114` | o modo e o perfil `nrto`; os modos seguintes descem um índice |
+
+- **Ficou de propósito:** `native_acquire_fences` `idle`, `force` e `quiet` (o `quiet` lê `FenceWork` sem os campos
+  apagados); `native_read_back` `fence`, `trap`, `trap-async`, `trap-early`, `trap-early-check`, e a correção de
+  `55408626` (a leitura fora de canal nativo esquece as armadilhas da área), que o `trap` também precisa.
+- **Registro:** `kEntries` cai de 58 para 44 políticas; `native_read_back` é a última (índice 43).
