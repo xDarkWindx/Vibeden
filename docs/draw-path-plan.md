@@ -594,3 +594,25 @@ Parei por: fim da entrega.
   sem crash dariam ~88% de chance de ter visto uma); nenhum dump novo em `crashdumps\`. A abertura: o travamento foi 1 em dezenas
   de partidas; conta-se como corrigido só pela ausência ao longo das rodadas seguintes (cada `vibeden.ps1` abre várias),
   sem rodada própria. Um travamento novo na abertura com a mesma pilha derruba a causa.
+
+### 32.214 Rodada do Windows de 32.212: `dhl` 35,9 ms contra `base-nova` 35,2, dentro do ruído; 5 fechamentos limpos, a contagem de 30 suspensa (testador, 2026-11-25; build `5e4342c5`, com a correção de 32.210 e sem as de 32.213; logs `d0f87cf`, num zip: `2026-11-25/vibeden-logs-20261125-191508.zip`)
+
+Ocarina embaixo da sacada, quatro `medio` alternadas na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da
+janela. Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6). Imagem a olho no
+print da cena: igual nas quatro.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| `base-nova` (1) | `190104` | 35,5 ms | 21,1 | 122 | 25 |
+| `base-nova dhl` (1) | `190252` | 36,2 ms | 22,3 | 128 | 19 |
+| `base-nova` (2) | `190442` | 34,8 ms | 23,7 | 42 | 19 |
+| `base-nova dhl` (2) | `190628` | 35,5 ms | 21,4 | 112 | 18 |
+
+- **Médias:** `base-nova` 35,2 ms (ruído 0,7), `dhl` 35,9 ms (ruído 0,7): o `dhl` não passa do ruído.
+- **O `base-nova` desta sessão (35,2) está 3 ms acima do de 32.211 (32,1), no mesmo dia;** a rota e a janela são as
+  mesmas. Não comparar em absoluto entre as duas sessões.
+- **Fechamentos:** 5 limpos com `base-nova`, todos com o bloco `[Health]` depois do `quit`, sem `[SyncOps]` nem
+  `[ReadBack] ... has waited`: os 4 acima pelo `quit` da rota e um quinto (`191345`) em que o `Stop` do menu foi acionado
+  e a confirmação ficou aberta, fechado depois pelo `quit` (conta como `quit`). **A contagem de 30 (metade pelo menu)
+  foi suspensa pelo usuário** ("se travar de novo a gente vê"): o agente não alcança o `Yes` da confirmação do `Stop`
+  (a automação de interface acha o item `Stop` do menu, mas não os botões do diálogo, e as teclas não chegam nele).

@@ -223,3 +223,7 @@ Parei por: fim da entrega.
 - **Rotas encurtadas** (`7fa73bf5`): 40 s parado em vez de 60 (o relatório lê de 5 a 35 s). No Ocarina, o A da
   cutscene vai aos 22 s e cada menu espera 1,5 s. Aos 14 s a tela ainda está preta e o A se perde (verificado). O
   trecho até a confirmação do Load foi provado aos 22 s; do Load em diante, os passos são os de antes.
+- **Fechar pelo menu sem o usuário (32.214):** a automação de interface do Windows acha e aciona o item `Emulation >
+  Stop`, mas não alcança os botões da confirmação que ele abre, e as teclas enviadas não chegam nela; o `Invoke` fica
+  preso até o diálogo fechar. Uma ferramenta do servidor que siga o mesmo caminho do menu (`OnStopGame` sem
+  `ConfirmShutdownGame`) daria a metade "pelo menu" das contagens de fechamento sem a mão do usuário (hipótese).
