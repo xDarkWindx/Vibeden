@@ -27,6 +27,20 @@ TEST_CASE("Fence wait is quiet only with nothing in flight and no fence work pen
     CHECK_FALSE(IsQuiet(FenceWork{.uncommitted_flushes = true}));
 }
 
+TEST_CASE("Pending downloads and pending query flushes are told apart, committed or not (32.177)", "[fence-wait-stats]") {
+    CHECK_FALSE(DownloadPending(FenceWork{}));
+    CHECK_FALSE(QueryFlushPending(FenceWork{}));
+    CHECK(DownloadPending(FenceWork{.committed_downloads = true}));
+    CHECK(DownloadPending(FenceWork{.uncommitted_downloads = true}));
+    CHECK_FALSE(QueryFlushPending(FenceWork{.committed_downloads = true, .uncommitted_downloads = true}));
+    CHECK(QueryFlushPending(FenceWork{.committed_queries = true}));
+    CHECK(QueryFlushPending(FenceWork{.uncommitted_queries = true}));
+    CHECK_FALSE(DownloadPending(FenceWork{.committed_queries = true, .uncommitted_queries = true}));
+    // The old fields alone say neither: they do not tell the caches apart.
+    CHECK_FALSE(DownloadPending(FenceWork{.fences_in_flight = true, .uncommitted_operations = true,
+                                          .committed_flushes = true, .uncommitted_flushes = true}));
+}
+
 TEST_CASE("Fence wait classification keeps each pending reason and the unknown backend apart", "[fence-wait-stats]") {
     CHECK(Classify(std::nullopt).kind == WaitNote::Kind::Unknown);
     const WaitNote quiet = Classify(FenceWork{.coalesced_pending = true});

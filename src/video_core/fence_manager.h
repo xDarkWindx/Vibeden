@@ -307,13 +307,27 @@ public:
     }
 
     FenceWaitStats::FenceWork PendingFenceWork() const {
-        return {
+        FenceWaitStats::FenceWork work{
             .fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,
             .uncommitted_operations = !uncommitted_operations.empty(),
             .committed_flushes = ShouldWait(),
             .uncommitted_flushes = ShouldFlush(),
             .coalesced_pending = coalesced_pending,
         };
+        // draw-path-plan.md 32.177: the same flushes by cache and over every queued fence (native_acquire_fences=deliver).
+        // Under the caches' lock the fence thread's PopAsyncFlushes has either written a buffer or image batch to guest
+        // memory and popped it, or not begun it. A query batch leaves its queue before its results are written
+        // (QueryCacheBase::PopAsyncFlushes): one being delivered right now may read as gone, with its fence still in
+        // flight (deliver-queries tolerates that; deliver does not force for queries at all).
+        {
+            std::scoped_lock lock{buffer_cache.mutex, texture_cache.mutex};
+            work.committed_downloads =
+                texture_cache.HasCommittedAsyncFlushes() || buffer_cache.HasCommittedAsyncFlushes();
+            work.uncommitted_downloads = texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes();
+        }
+        work.committed_queries = query_cache.HasCommittedAsyncFlushes();
+        work.uncommitted_queries = query_cache.HasUncommittedFlushes();
+        return work;
     }
 
 protected:

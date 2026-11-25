@@ -4,6 +4,7 @@
 // 7.5.11 B2: FenceManager::SignalFenceCoalescedDeferred, the REAL video_core/fence_manager.h with stand-ins for the
 // GPU, the settings and the diagnostics (tools/query-publication-harness/stub). Fake fences complete when the test says so.
 
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <functional>
@@ -67,7 +68,12 @@ struct FakeCache {
     std::mutex mutex;
     bool wait = false; ///< Committed flushes: the sync check then pops a fence only once it is signaled
     bool ShouldWaitAsyncFlushes() const { return wait; }
-    bool HasUncommittedFlushes() const { return false; }
+    /// 32.177: flushes in the batch of some queued fence (not only the oldest), and flushes the next fence would commit.
+    /// Only PendingFenceWork reads them here; the fences the tests make stay as before (no flush to commit).
+    bool committed_any = false;
+    bool uncommitted = false;
+    bool HasCommittedAsyncFlushes() const { return committed_any; }
+    bool HasUncommittedFlushes() const { return uncommitted; }
     void PopAsyncFlushes() {}
     /// BC3-B7: a texture cache that has downloaded buffers at this fence tells the callback where, and the buffer cache's
     /// NoteGuestWrite (the keep table's generation) is what the manager gives it.
@@ -329,6 +335,47 @@ TEST_CASE("WaitPendingFences gives batched fence operations a fence, forced or n
     manager.WaitPendingFences(true);
     REQUIRE(manager.created_count == 2);
     REQUIRE(ran == 2);
+}
+
+// docs/draw-path-plan.md 32.177: native_acquire_fences=deliver decides with the downloads apart from the query flushes:
+// the buffer and texture caches give the downloads, the query cache the queries, each committed (any queued fence's
+// batch) or not.
+TEST_CASE("Pending fence work tells buffer and image downloads from query flushes, committed or not", "[fence-deferred]") {
+    FenceMode mode{Settings::FenceMode::RelaxedDefault};
+    Rig rig;
+    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
+    const auto split = [&] {
+        const auto work = manager.PendingFenceWork();
+        return std::array{work.committed_downloads, work.uncommitted_downloads, work.committed_queries,
+                          work.uncommitted_queries};
+    };
+    using Split = std::array<bool, 4>;
+    REQUIRE(split() == Split{false, false, false, false});
+    rig.texture.committed_any = true;
+    REQUIRE(split() == Split{true, false, false, false});
+    rig.texture.committed_any = false;
+    rig.buffer.committed_any = true;
+    REQUIRE(split() == Split{true, false, false, false});
+    rig.buffer.committed_any = false;
+    rig.texture.uncommitted = true;
+    REQUIRE(split() == Split{false, true, false, false});
+    rig.texture.uncommitted = false;
+    rig.buffer.uncommitted = true;
+    REQUIRE(split() == Split{false, true, false, false});
+    REQUIRE(manager.PendingFenceWork().uncommitted_flushes); // the old field still sees it
+    rig.buffer.uncommitted = false;
+    rig.query.committed_any = true;
+    REQUIRE(split() == Split{false, false, true, false});
+    rig.query.committed_any = false;
+    rig.query.uncommitted = true;
+    REQUIRE(split() == Split{false, false, false, true});
+    rig.query.uncommitted = false;
+    // Only the oldest batch is ShouldWait's: a later one with downloads is seen apart from it.
+    rig.buffer.committed_any = true;
+    const auto work = manager.PendingFenceWork();
+    REQUIRE(work.committed_downloads);
+    REQUIRE_FALSE(work.committed_flushes);
+    rig.buffer.committed_any = false;
 }
 
 // docs/speed-round.md V9.1: native_acquire_fences=quiet decides with the count of fences in flight, so it is kept with

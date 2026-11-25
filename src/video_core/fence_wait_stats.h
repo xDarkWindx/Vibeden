@@ -35,7 +35,24 @@ struct FenceWork {
     bool committed_flushes{};      ///< Downloads or queries tied to a queued fence (ShouldWait)
     bool uncommitted_flushes{};    ///< Downloads or queries the next fence would commit (ShouldFlush)
     bool coalesced_pending{};      ///< A coalesced signal whose fence is not created yet (no operation left)
+    /// draw-path-plan.md 32.177 (native_acquire_fences=deliver): the flushes above split by cache, over every queued
+    /// fence and not only the oldest (committed_flushes is ShouldWait, the oldest's). Downloads: the buffer cache's and
+    /// the texture cache's, written to guest memory when their fence completes; queries: the query cache's batches.
+    bool committed_downloads{};   ///< Buffer or image downloads in the batch of any queued fence
+    bool uncommitted_downloads{}; ///< Buffer or image downloads the next fence would commit
+    bool committed_queries{};     ///< Query flushes in the batch of any queued fence
+    bool uncommitted_queries{};   ///< Query flushes the next fence would commit
 };
+
+/// 32.177: a buffer or image download destined to guest memory is pending, committed to a queued fence or not.
+[[nodiscard]] constexpr bool DownloadPending(const FenceWork& work) {
+    return work.committed_downloads || work.uncommitted_downloads;
+}
+
+/// 32.177: a query flush is pending, committed to a queued fence or not.
+[[nodiscard]] constexpr bool QueryFlushPending(const FenceWork& work) {
+    return work.committed_queries || work.uncommitted_queries;
+}
 
 /// Quiet: the wait could only invalidate the GPU cache, as nothing is in flight and no fence work is pending. The
 /// condition of Fritchii fritchii-v5.8.4 (FenceManager::FencesQuiet, strict, used by its EXP3 to skip the drain): a
