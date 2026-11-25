@@ -618,3 +618,12 @@ com o PDB do build por varredura da pilha (hipótese de grau médio: a varredura
   sincronia nunca é atendida e o `SuspendEmulation` espera por ela. Casa com as três ocorrências (32.195 `nrte`, 32.206
   e esta `trap-early-check`), todas com `trap-early`, e com ser raro (depende de um núcleo estar numa leitura armada
   na hora). O que derrubaria: um travamento igual sem `native_read_back` armando leituras.
+- **Outro defeito, mais antigo: crash ao parar a emulação** (dumps do usuário em `crashdumps\` da instalação, 10 de 20
+  a 23/11, builds `a9bcbbd`, `970b780`, `99a68c0`, `db835a3`, sem `trap-early`). Todos são `0xC0000005` na
+  `EmuControlThread`, com `GPU`, `GPUBack`, `GPURender` e os `CPUCore` já saídos; 9 de 10 são **escrita** num endereço do
+  heap (uso depois de liberar, hipótese), ~1,3 s depois do `Force stopping EmuThread` e da gravação do `qt-config.ini`.
+  O ponto é o mesmo dentro de cada build: os 6 de `99a68c0` caem em `vibeden.exe+0xc1ee37`, com a pilha
+  `+0xc1f6f5 +0xc1f68d +0xc1ea3b +0xc20406`; os de `db835a3` em `+0xc31b77`, os de `a9bcbbd` em `+0xc1bdd7` (mesmo
+  formato de pilha); o de `970b780` é leitura em `+0xcb3e7e`. **Sem nomes:** o PDB desses builds foi sobrescrito
+  (`symbols\Main` só guarda o último); para nomear, compilar `99a68c0` à parte e ler os dumps com ele. Guardar o PDB por
+  commit evitaria isso.
