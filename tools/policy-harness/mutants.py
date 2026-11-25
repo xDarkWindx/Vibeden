@@ -137,7 +137,7 @@ MUTATIONS = [
      r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"\},\n',
      '    {"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "\n     "deliver); A/B against force owed before main"},\n    {"force", "compat", ""},\n'),
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
-    ("acquire-fences-note-missing", REGISTRY, r'"breaks the image: data the guest reads from GPU buffers arrives late \(Ocarina: the brightness varies\); kept "\n     "selectable"', '""'),
+    ("acquire-fences-note-missing", REGISTRY, r'"in effect only on native channels with native_read_back other than fence \(read traps deliver GPU-written data\); "\n     "elsewhere in effect as quiet, as without traps the data arrives late \(Ocarina: the brightness varies\)"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
     ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
     ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),

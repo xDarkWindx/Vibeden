@@ -365,8 +365,11 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 };
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
+// The [.fences-idle] cases run with native_acquire_fences=idle and native_read_back=trap (idle in effect on a native
+// channel, 32.202); the [.fences-idle-fence] case with idle alone (read_back at its default, fence).
 TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);
@@ -386,6 +389,7 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; 
 }
 TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the forced wait or the release resumes the channel", "[cmd-integration][.fences-idle]") {
     REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
     Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
     FenceBackend b; f.p.BindRasterizer(&b);
     SetWord(f,1);
@@ -401,6 +405,31 @@ TEST_CASE("cmd real native acquire fences (V1.2), idle: the word written by the 
     CHECK(b.forced==2);
     CHECK(f.p.CanResumeNativeAcquire(true)); // the later release is read again too
     CHECK(b.released==1);
+}
+// 32.202: a channel that is not native arms no read traps; idle is in effect as quiet there (checks neither wait nor
+// release), while a native channel of the same process keeps idle.
+void CheckIdleAsQuiet(Fixture& f) {
+    FenceBackend b; f.p.BindRasterizer(&b);
+    SetWord(f,1);
+    Tegra::CommandListDiagnosticHarness::Suspend(f.p,8192,7);
+    for (const bool idle : {true, false, true}) {
+        CHECK_FALSE(f.p.CanResumeNativeAcquire(idle));
+        CHECK(b.forced==0); CHECK(b.released==0);
+    }
+}
+TEST_CASE("cmd real native acquire fences (V1.2), idle on a channel that is not native: in effect as quiet (32.202)", "[cmd-integration][.fences-idle]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    f.channel->memory_manager_owner->native_tiling=false;
+    CheckIdleAsQuiet(f);
+}
+TEST_CASE("cmd real native acquire fences (32.202), idle without read traps: in effect as quiet on a native channel", "[cmd-integration][.fences-idle-fence]") {
+    REQUIRE(Core::Policy::Session().native_acquire_fences == Core::Policy::NativeAcquireFences::Idle);
+    REQUIRE_FALSE(Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back));
+    Fixture f; VideoCommon::CommandListDiagnosticHarness::End(f.split);
+    REQUIRE(f.channel->memory_manager_owner->native_tiling);
+    CheckIdleAsQuiet(f);
 }
 
 namespace {

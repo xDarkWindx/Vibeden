@@ -35,7 +35,8 @@ def anonymous_namespace():
     start=s.index('namespace {\n')
     end=s.index('} // Anonymous namespace')+len('} // Anonymous namespace')
     return s[start:end]
-Path(sys.argv[1]).write_text('''#include <atomic>
+Path(sys.argv[1]).write_text('''#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <optional>

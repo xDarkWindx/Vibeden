@@ -58,7 +58,11 @@ MUTANTS={
  'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
  'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
  # docs/speed-round.md V1.2: the native acquire's fences when a suspended channel is checked again.
- 'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(AcquireFencesMode(), idle)','acquire_fences.OnCheck(AcquireFencesMode(), true)'),
+ 'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle)','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, true)'),
+ # docs/draw-path-plan.md 32.202: idle in effect only where read traps arm.
+ 'acquire-check-ignores-effective':('engines/puller.cpp','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle)','acquire_fences.OnCheck(AcquireFencesMode(), idle)'),
+ 'acquire-effective-ignores-channel':('engines/puller.cpp','ReadBackTraps(), dma_pusher.memory_manager.UsesNativeTiling())','ReadBackTraps(), true)'),
+ 'acquire-effective-ignores-read-back':('engines/puller.cpp','ReadBackTraps(), dma_pusher.memory_manager.UsesNativeTiling())','true, dma_pusher.memory_manager.UsesNativeTiling())'),
  'acquire-idle-release-forces':('engines/puller.cpp','ReleaseFences(false);\n            observed','ReleaseFences(true);\n            observed'),
  'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
  'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
@@ -106,8 +110,9 @@ def exercise(binary,directory,protocol):
     for i,name in enumerate(cases):
         env=dict(os.environ)
         # The fence cases of mode idle need that policy in their process (read once; the default is quiet, 30.7): hidden
-        # from the plain runs and given it here, as run.sh does.
-        if 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle'
+        # from the plain runs and given it here, as run.sh does (with read traps, 32.202, unless the case says without).
+        if 'idle without read traps' in name: env['EDEN_POLICY']='native_acquire_fences=idle'
+        elif 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=trap'
         outcome=run_case(binary,case_spec(name),env,directory/f'{i}.xml',protocol)
         if outcome=='kill': killed.append(name)
     return cases,killed

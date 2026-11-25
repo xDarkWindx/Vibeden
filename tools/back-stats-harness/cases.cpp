@@ -1750,6 +1750,23 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     NewGame("3");
 }
 
+TEST_CASE("BackStats levels: the split drains line says the acquires where native_acquire_fences=idle was in effect as "
+          "quiet (32.202) and takes them",
+          "[back-stats]") {
+    NewGame("full");
+    Add(shared.acquire_idle_as_quiet, 30);
+    const std::string line = Find(Window(), "Split drains by caller");
+    REQUIRE_FALSE(line.empty());
+    INFO(line);
+    std::smatch rate; // the window is about ten seconds of the wall clock
+    REQUIRE(std::regex_search(line, rate, std::regex{"; unmet acquires with idle in effect as quiet \\(no read traps on "
+                                                     "the channel, 32\\.202\\) ([0-9]+)/s$"}));
+    CHECK(std::abs(std::stoi(rate[1]) - 3) <= 1);
+    CHECK(shared.acquire_idle_as_quiet.load() == 0);
+    CHECK(Contains(Find(Window(), "Split drains by caller"), "idle in effect as quiet (no read traps on the channel, "
+                                                             "32.202) 0/s"));
+}
+
 TEST_CASE("BackStats levels: the split handoffs line says the front's publishes by cause (front_publish); taken every "
           "window",
           "[back-stats][ring-publish]") {

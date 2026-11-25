@@ -123,7 +123,14 @@ AAN_LINE = ('BackStats levels: the acquire answer line (C-3 relaxed) prints at e
 RPU_LINE = ('BackStats levels: the split handoffs line says the front\'s publishes by cause (front_publish); taken every '
             'window')
 VIDEO_MEMORY = 'BackStats levels: the basic video memory line says the device, the cache and the images of the window'
+IDLE_AS_QUIET = ('BackStats levels: the split drains line says the acquires where native_acquire_fences=idle was in effect as '
+                 'quiet (32.202) and takes them')
 MUTATIONS = [
+    # docs/draw-path-plan.md 32.202: the acquires where idle was in effect as quiet, on the split drains line.
+    ('naq-not-taken', 'const u64 acquire_idle_as_quiet = Take(shared.acquire_idle_as_quiet);',
+     'const u64 acquire_idle_as_quiet = shared.acquire_idle_as_quiet.load();', [IDLE_AS_QUIET]),
+    ('naq-not-printed', 'us_per_s(acquire_idle_force_ticks), per_s(acquire_idle_as_quiet));',
+     'us_per_s(acquire_idle_force_ticks), per_s(0));', [IDLE_AS_QUIET]),
     # front_publish (video_core/ring_publish.h): the publishes by cause on the split handoffs line.
     ('rpu-not-taken', 'const u64 publishes_idle = Take(shared.ring_publish.back_idle);',
      'const u64 publishes_idle = shared.ring_publish.back_idle.load();', [RPU_LINE]),

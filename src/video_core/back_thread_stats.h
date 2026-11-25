@@ -419,6 +419,9 @@ struct Shared {
     /// (once per suspension, native_acquire_fences=idle), and their time. Their D5 notes go to the fence_wait_* below.
     std::atomic<u64> acquire_idle_forced{};
     std::atomic<u64> acquire_idle_force_ticks{};
+    /// docs/draw-path-plan.md 32.202: unmet native acquires where native_acquire_fences=idle was in effect as quiet (no
+    /// read traps on the channel: native_read_back=fence, or not a native channel).
+    std::atomic<u64> acquire_idle_as_quiet{};
     /// XP-3 (draw-path-plan.md 32.136, 32.140; render_thread=on): C2-2, view updates whose shader stages went whole (a
     /// seed) or as changed constant buffer bindings, and those bindings.
     std::atomic<u64> xp3_view_stages_whole{}, xp3_view_stages_delta{}, xp3_view_cbuf_changes{};

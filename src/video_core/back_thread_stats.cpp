@@ -1219,13 +1219,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 op_mask = Take(shared.acquire_ops[2]);
     const u64 acquire_idle_forced = Take(shared.acquire_idle_forced);
     const u64 acquire_idle_force_ticks = Take(shared.acquire_idle_force_ticks);
+    const u64 acquire_idle_as_quiet = Take(shared.acquire_idle_as_quiet);
     STATS_LINE(Split, Medium, false,
              "Split drains by caller (count/s, front waiting): {}. Native acquires: ready {:.0f}/s, "
              "ready after releasing fences {:.0f}/s, suspended {:.0f}/s; releasing fences {:.0f} us/s; ops equal "
              "{:.0f}/s, gequal {:.0f}/s, mask {:.0f}/s. Acquires ready after the drain, by the last "
              "release there: puller {:.0f}/s, DMA {:.0f}/s, compute QMD {:.0f}/s, compute QMD add "
              "{:.0f}/s, 3D report {:.0f}/s, unknown {:.0f}/s. Suspended native acquires on an idle turn "
-             "(V1.2): forced fence waits {:.0f}/s, {:.0f} us/s",
+             "(V1.2): forced fence waits {:.0f}/s, {:.0f} us/s; unmet acquires with idle in effect as quiet (no read "
+             "traps on the channel, 32.202) {:.0f}/s",
              drain_sites(), per_s(acquire_ready),
              per_s(acquire_after_fences), per_s(acquire_suspended), us_per_s(acquire_fence_ticks),
              per_s(op_equal), per_s(op_gequal),
@@ -1236,7 +1238,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.acquire_release_source[ReleaseQmdAdd])),
              per_s(Take(shared.acquire_release_source[Release3D])),
              per_s(Take(shared.acquire_release_source[ReleaseUnknown])), per_s(acquire_idle_forced),
-             us_per_s(acquire_idle_force_ticks));
+             us_per_s(acquire_idle_force_ticks), per_s(acquire_idle_as_quiet));
     // SL-1 (docs/critical-path-study.md 8.6): only front_wake=event moves these.
     const u64 front_wake_slices_woken = Take(shared.front_wake_poll_woken);
     const u64 front_wake_slices = Take(shared.front_wake_poll_slices) + front_wake_slices_woken;
