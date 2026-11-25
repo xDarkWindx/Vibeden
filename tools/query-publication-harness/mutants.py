@@ -121,6 +121,18 @@ FENCE_MUTATIONS = {
     # BC3-B7 (32.104): the texture download delivered at a fence is told to the buffer cache.
     "bc3-fence-texture-write-not-noted": ("                buffer_cache.NoteGuestWrite(addr, size);\n", ""),
     "bc3-fence-texture-write-wrong-extent": ("                buffer_cache.NoteGuestWrite(addr, size);", "                buffer_cache.NoteGuestWrite(addr, size + 1);"),
+    # draw-path-plan.md 32.177: the downloads and the query flushes apart, over every queued fence.
+    "split-committed-oldest-only": ("texture_cache.HasCommittedAsyncFlushes() || buffer_cache.HasCommittedAsyncFlushes();",
+                                    "texture_cache.ShouldWaitAsyncFlushes() || buffer_cache.ShouldWaitAsyncFlushes();"),
+    "split-committed-no-buffer": ("texture_cache.HasCommittedAsyncFlushes() || buffer_cache.HasCommittedAsyncFlushes();",
+                                  "texture_cache.HasCommittedAsyncFlushes();"),
+    "split-uncommitted-no-texture": ("work.uncommitted_downloads = texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes();",
+                                     "work.uncommitted_downloads = buffer_cache.HasUncommittedFlushes();"),
+    "split-queries-as-downloads": ("work.uncommitted_downloads = texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes();",
+                                   "work.uncommitted_downloads = texture_cache.HasUncommittedFlushes() || buffer_cache.HasUncommittedFlushes() || query_cache.HasUncommittedFlushes();"),
+    "split-committed-queries-dropped": ("work.committed_queries = query_cache.HasCommittedAsyncFlushes();", ""),
+    "split-uncommitted-queries-swapped": ("work.uncommitted_queries = query_cache.HasUncommittedFlushes();",
+                                          "work.uncommitted_queries = query_cache.HasCommittedAsyncFlushes();"),
     "in-flight-not-read": (".fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,", ".fences_in_flight = false,"),
 }
 if __name__ == "__main__":
