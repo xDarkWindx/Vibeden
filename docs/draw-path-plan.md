@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | `trap-early` com `idle`: 35,0 ms com o brilho certo, contra 42,2 (32.190); a trás satura. **`draw_handoff=lean` (32.193) `entregue`, desligado, falta Windows**; estimativa do codador −0,5 a −0,9 ms (hipótese). Promoção da base nova pendente (rodada do testador) | 32.187 a 32.193; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Base nova `pin combo ind sl134 qmdi idle nrte`: Ocarina −7,4 ms (dois pares), FE −5,0, Pokopia igual, **Bananza +1,5 ms numa partida (falta o par)** (32.196). `draw_handoff=lean` sem ganho demonstrado; `verify` com diferenças simétricas na captura (hipótese: leitura dupla). Próximo corte: o upload inline (~3 ms da trás) | 32.190 a 32.196; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -494,3 +494,29 @@ das 7 ou 8 da janela. Imagem a olho no print da cena: igual nos três braços.
   `d08ba6e2` isso não aconteceu. A primeira tentativa de `dhl` e `dhv` rodou com o `nrte` ainda aberto e foi descartada
   (sem log). O log da partida de captura do `nrte` se perdeu numa interrupção; o da `dhl` é o `143602`. O `144041` é um
   teste da rota encurtada que parou na lista de saves.
+
+### 32.196 Leitura de 32.194 e 32.195: a base nova se sustenta no Ocarina e no FE, falta o par do Bananza; `dhl` sem ganho demonstrado e o `verify` acusa a captura lida duas vezes (planejador, 2026-11-25; logs `5d6f0b5` e `3c2c160`; guardados em `docs/logs/2026-11-25-promocao-d08ba6e/` e `docs/logs/2026-11-25-dhl-b926b3c/`)
+
+- **Promoção da base nova, `pin combo ind sl134 qmdi idle nrte` (32.194):**
+  - **Ocarina, duas partidas por braço:** 41,5 contra 34,1 ms (−7,4 ms, −18%); ruído entre partidas do mesmo braço 1,7 ms
+    no controle e 0,3 no `nrte`. **Passa.**
+  - **FE, uma por braço:** 44,2 contra 39,2 ms (−5,0 ms); imagem igual. Ganho maior que o ruído do Ocarina.
+  - **Pokopia:** 16,7 ms nos dois (preso a 60 FPS); imagem igual. Sem custo visível.
+  - **Bananza, uma por braço: 34,1 contra 35,6 ms (+1,5 ms, +4,4%)**, acima dos 3% do orçamento (`AGENTS.md` 4), mas o
+    controle foi dirigido à mão (um arquivo escrito no começo da janela) e é uma partida só. **Falta um par alternado
+    no Bananza antes de promover.**
+  - Cópias adiantadas no FE batem no teto de 64 entradas (124/s caídas, 23,6/s leituras perdidas): o teto é por quadro e
+    o FE tem muitas faixas pequenas; ajuste depois da promoção.
+- **`draw_handoff=lean` (32.195): sem ganho demonstrado.** 35,0 contra 36,0 ms numa partida por braço, dentro do ruído
+  entre partidas (1,7 ms). Não sai do `dev` ainda: o corte é pequeno por desenho (32.193 estimava 0,5 a 0,9 ms).
+- **O `verify` acusa 31 diferenças, todas na captura de handles e simétricas:** nas 16 logadas, ora a captura `lean` dá
+  certo e a `walk` desiste com `HandleTables` (motivo 10), ora o contrário, sempre com a de `walk` postada. Hipótese: a
+  captura lê a memória do jogo duas vezes no `verify` (interferência declarada em 32.193) e a tabela de handles muda entre
+  as leituras. Derruba: um controle do `verify` que compara `walk` com `walk` sem diferenças.
+- **Captura de CPU do `nrte` (`anexo-perfil-cpu-nrte-b926b3c.json.gz`), % da thread de trás:** o draw 39,4%
+  (`ConfigureSplitImpl` dos buffers 20,5; captura de handles 4,6; `Fill` 3,4; busca do pipeline 2,1; `TryPostDraw`
+  próprio 1,9); **o upload inline 9,9%** (`AccelerateInlineToMemory`: próprio 0,9, `InlineMemoryImplementation` 2,7,
+  `CatchUpRender` 1,5, trava 2); compute 7,4%; métodos 3D fora do draw ~8%. **Com a trás a ~89% de um núcleo, o upload
+  inline é ~3 ms por quadro e não aparece na trás do Fritchii:** é o próximo corte, à frente do resto da entrega do draw.
+- **Travamento ao fechar** numa partida `nrte` de `b926b3c6` (o processo parou de responder depois do `quit`), contra
+  nenhum em 7 de `d08ba6e2`: anotado, sem causa; repetir antes de culpar o `nrte`.
