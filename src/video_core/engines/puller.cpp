@@ -312,8 +312,8 @@ bool ReleaseLandingFenced() {
 }
 
 // Whether a suspension holds its met answer until the step resumes the channel (AcquireAnswer::ResumeMemo): only with the
-// experiments that defer landings (release_landing=fenced) or take the latch (acquire_equal=latched); the default path
-// decides each look afresh, as before.
+// modes that defer landings (release_landing=fenced) or take the latch (acquire_equal=latched, the default since
+// docs/draw-path-plan.md 32.215); without them each look is decided afresh, as before.
 bool KeepsMetAnswer() {
     static const bool keeps = ReleaseLandingFenced() || EqualLatched();
     return keeps;

@@ -12,17 +12,18 @@
 // unmet after its drain (policy native_acquire_fences, Core::Policy). The releases that satisfy those acquires come
 // from command lists of another channel, not yet processed, or from the guest CPU, but the forced wait also delivers to
 // the guest what the fence manager holds (buffer downloads, query batches, fence operations), which the guest may read
-// without synchronising (V1.5). "force" (the default) waits at every unmet acquire, as before V1; "idle" (selectable,
-// breaks the image: V1.5) keeps the forced wait only for when the channel is suspended and the front has nothing else
-// from the guest to process, once per suspension; "quiet" (V9.1) skips it only when the fence manager has nothing to
-// deliver (FenceWaitStats::IsQuiet), and forces it otherwise or when the backend does not say. Since 32.202 idle is in
-// effect only on a channel whose GPU writes arm read traps (EffectiveMode); elsewhere it is in effect as quiet.
+// without synchronising (V1.5). "force" waits at every unmet acquire, as before V1; "idle" (alone it breaks the image:
+// V1.5) keeps the forced wait only for when the channel is suspended and the front has nothing else from the guest to
+// process, once per suspension; "quiet" (V9.1) skips it only when the fence manager has nothing to deliver
+// (FenceWaitStats::IsQuiet), and forces it otherwise or when the backend does not say. Since 32.202 idle is in effect
+// only on a channel whose GPU writes arm read traps (EffectiveMode); elsewhere it is in effect as quiet. The default is
+// idle since docs/draw-path-plan.md 32.215 (quiet before; Core::Policy).
 // Pure: the caller (Tegra::Engines::Puller) does what the action says.
 namespace Tegra::Engines::NativeAcquireFences {
 
 enum class Mode : std::uint8_t {
-    Idle,  ///< Not the default (V1.5): no forced wait at the acquire; one per suspension on an idle turn.
-    Force, ///< The default, as before V1: the forced wait at every unmet acquire, none while suspended.
+    Idle,  ///< The default (32.215): no forced wait at the acquire; one per suspension on an idle turn.
+    Force, ///< As before V1: the forced wait at every unmet acquire, none while suspended.
     Quiet, ///< V9.1: the forced wait at an unmet acquire unless no fence work is pending; none while suspended.
 };
 

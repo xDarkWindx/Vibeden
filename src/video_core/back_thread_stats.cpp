@@ -1269,7 +1269,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
                    per_s(Take(shared.report_dropped_suppressed)));
     }
-    // docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): printed only with the policy off its default;
+    // docs/draw-path-plan.md 32.182 (native_read_back=trap and the modes after it): printed only with a trap mode;
     // taken every window. The fence downloads count in any mode, for the control arm too (printed with the policy).
     {
         const auto mib = [seconds](u64 bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0) / seconds; };

@@ -287,7 +287,7 @@ struct ExpectedLine {
     Level level;
     Group group;
 };
-const std::array<ExpectedLine, 64> LINES{{
+const std::array<ExpectedLine, 69> LINES{{
     {"Download staging:", Level::Full, Group::Upload},
     {"Back thread: ", Level::Basic, Group::Perf},
     {"Threads: ", Level::Basic, Group::Perf}, // 3.38: from Common::ThreadBudget, the report's own reader
@@ -327,9 +327,17 @@ const std::array<ExpectedLine, 64> LINES{{
     {"Split drains by caller", Level::Medium, Group::Split},
     {"Front wake (SL-1,", Level::Medium, Group::Split},
     {"Release landing (SL-2,", Level::Medium, Group::Split},
+    // The read back lines print with native_read_back other than fence (early: trap-early and trap-early-check);
+    // trap-early is the default since docs/draw-path-plan.md 32.215.
+    {"Read back (native_read_back=", Level::Medium, Group::Storage},
+    {"Read back wait (native_read_back=", Level::Medium, Group::Storage},
+    {"Read back early (native_read_back=", Level::Medium, Group::Storage},
     {"Acquire equal (SL-3,", Level::Medium, Group::Split},
     {"Front release notes (SL-4,", Level::Medium, Group::Split},
     {"Render thread packets (XP-3,", Level::Medium, Group::Split},
+    // "Draw hand-off (draw_handoff=": printed only with draw_handoff other than walk, the default.
+    // Printed with inline_upload_runs=run, the default since docs/draw-path-plan.md 32.215.
+    {"Inline upload runs (inline_upload_runs=", Level::Medium, Group::Split},
     {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
     {"GPU-written command lists, registry (15.9, 15.15):", Level::Full, Group::Split},
@@ -342,8 +350,9 @@ const std::array<ExpectedLine, 64> LINES{{
     {"Draw shortcuts (draw-path-plan 18.2):", Level::Full, Group::Descriptors},
     {"Quiet invalidations (ID-0):", Level::Full, Group::Held},
     // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
-    // "QMD reads (qmd_read, QR-1": printed only with qmd_read other than flush (basic, perf); asserted in the policy-lines case.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
+    // Printed with qmd_read other than flush; inline is the default since docs/draw-path-plan.md 32.215.
+    {"QMD reads (qmd_read, QR-1)", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
     {"Upload reordering.", Level::Full, Group::Upload},
@@ -492,7 +501,7 @@ TEST_CASE("BackStats levels: the parser reads levels, groups and verify in any o
 
 TEST_CASE("BackStats levels: each level prints the lines of the table, in the order of the full report", "[back-stats]") {
     for (const auto& [value, level, count] : std::array<std::tuple<const char*, Level, size_t>, 3>{
-             {{"1", Level::Basic, 8}, {"2", Level::Medium, 32}, {"3", Level::Full, 64}}}) {
+             {{"1", Level::Basic, 9}, {"2", Level::Medium, 37}, {"3", Level::Full, 69}}}) {
         INFO(value);
         NewGame(value);
         const std::vector<std::string> lines = Window();
@@ -506,7 +515,7 @@ TEST_CASE("BackStats levels: each level prints the lines of the table, in the or
     NewGame("1,storage");
     const auto expected = ExpectedHeads(
         [](const ExpectedLine& line) { return line.level == Level::Basic || line.group == Group::Storage; });
-    CHECK(expected.size() == 13);
+    CHECK(expected.size() == 17);
     CHECK(Heads(Window()) == expected);
     NewGame("basic,upload,held");
     CHECK(Heads(Window()) == ExpectedHeads([](const ExpectedLine& line) {
@@ -2160,28 +2169,48 @@ TEST_CASE("BackStats cost: the probes of the header gates answer as the lines th
 
 TEST_CASE("BackStats cost: the policy lines print only with their policy", "[back-stats][policy-lines]") {
     // 3.38: the draw sides parallel line with draw_sides=parallel only, the GPU-written list line with gpu_written_lists
-    // cut or indirect only. The policies are read once per process: the other case runs in a child.
+    // cut or indirect only. The policies are read once per process: the other cases run in children (1: parallel, off
+    // and verify; 2: the old defaults of the lines that print by default since docs/draw-path-plan.md 32.215).
     const char* const child = std::getenv("BSH_POLICY_CHILD");
     if (child == nullptr) {
-        NewGame("1");
+        NewGame("2");
         const std::vector<std::string> lines = Window();
         CHECK_FALSE(Has(lines, "Draw sides parallel")); // draw_sides=split by default
-        CHECK_FALSE(Has(lines, "QMD reads (qmd_read")); // qmd_read=flush by default
-        CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=cut by default
+        CHECK(Has(lines, "QMD reads (qmd_read")); // qmd_read=inline by default (32.215)
+        CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=indirect by default (32.215)
+        CHECK(Has(lines, "Read back (native_read_back=trap-early)")); // trap-early by default (32.215)
+        CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
+        CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // run by default (32.215)
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
-        const std::filesystem::path log =
-            std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
-        const int status = std::system(fmt::format("BSH_POLICY_CHILD=1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off,qmd_read=verify "
-                                                   "'{}' '[policy-lines]' > '{}' 2>&1",
-                                                   exe.string(), log.string())
-                                           .c_str());
-        std::ifstream in{log};
-        const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
-        std::filesystem::remove(log);
-        INFO(output);
-        CHECK(status == 0);
-        CHECK(Contains(output, "All tests passed"));
+        for (const char* arm : {"1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off,qmd_read=verify",
+                                "2 EDEN_POLICY=qmd_read=flush,native_read_back=fence,inline_upload_runs=word"}) {
+            INFO(arm);
+            const std::filesystem::path log =
+                std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
+            const int status = std::system(
+                fmt::format("BSH_POLICY_CHILD={} '{}' '[policy-lines]' > '{}' 2>&1", arm, exe.string(), log.string())
+                    .c_str());
+            std::ifstream in{log};
+            const std::string output{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+            std::filesystem::remove(log);
+            INFO(output);
+            CHECK(status == 0);
+            CHECK(Contains(output, "All tests passed"));
+        }
         NewGame("3");
+        return;
+    }
+    if (std::string_view{child} == "2") {
+        REQUIRE(Core::Policy::Session().qmd_read == Core::Policy::QmdRead::Flush);
+        REQUIRE(Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Fence);
+        NewGame("2");
+        const std::vector<std::string> lines = Window();
+        CHECK_FALSE(Has(lines, "QMD reads (qmd_read"));
+        CHECK_FALSE(Has(lines, "Read back (native_read_back="));
+        CHECK_FALSE(Has(lines, "Read back wait (native_read_back="));
+        CHECK_FALSE(Has(lines, "Read back early (native_read_back="));
+        CHECK_FALSE(Has(lines, "Inline upload runs (inline_upload_runs="));
+        CHECK(Has(lines, "GPU-written command lists (15.13):"));
         return;
     }
     REQUIRE(Core::Policy::Session().draw_sides_parallel);

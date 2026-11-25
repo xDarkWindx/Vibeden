@@ -11,7 +11,8 @@
 
 #include "video_core/engines/acquire_answer.h"
 
-// docs/critical-path-study.md 8.3 to 8.6 (SL-4; policy front_release_notes, default inline): the releases the split's
+// docs/critical-path-study.md 8.3 to 8.6 (SL-4; policy front_release_notes, default all since docs/draw-path-plan.md
+// 32.215, inline before): the releases the split's
 // front notes for acquire_answer besides the puller's and the eligible inline QMDs'. With "all", the 3D engine's reports
 // (Maxwell3D::FrontWrite, from the front's copy of report_semaphore, which no back-run macro writes) and the copy engine's
 // semaphores (DmaPusher, from a copy of the semaphore registers it keeps while the split runs) are noted when they are

@@ -15,8 +15,8 @@
 
 namespace VideoCommon::QmdRead {
 
-// Experiment QR-1 (policy qmd_read, AGENTS.md 4.1). The compute engine reads the 256-byte QMD it is about to run in
-// NativeQmdScheduler::Signal. Two scopes: Inline, the read of the QMD the inline launch (method 0x107) wrote a moment
+// QR-1 (policy qmd_read; inline is the default since docs/draw-path-plan.md 32.215). The compute engine reads the
+// 256-byte QMD it is about to run in NativeQmdScheduler::Signal. Two scopes: Inline, the read of the QMD the inline launch (method 0x107) wrote a moment
 // before, at the same address, inside that launch; Other, every other read (dependencies, 0xaf/0xb0 signals of QMDs
 // written earlier, chained QMDs). Modes:
 //   flush  the read through MemoryManager::ReadBlock, which first flushes the GPU-modified regions under it (a download,

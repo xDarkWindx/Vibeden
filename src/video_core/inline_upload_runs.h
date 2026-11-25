@@ -13,7 +13,7 @@
 
 namespace VideoCommon::InlineUploadRuns {
 
-// Experiment (policy inline_upload_runs, docs/draw-path-plan.md 32.199; AGENTS.md 4.1). With the GPU thread split, a
+// Policy inline_upload_runs (docs/draw-path-plan.md 32.199; run is the default since 32.215). With the GPU thread split, a
 // compute macro the front runs sends each word it writes to the upload's data port as a ring entry of its own
 // (GpuSplit::MacroWrite), and the back calls it as a last call: an upload that flushes as it goes (native channels, a
 // linear upload of one line: Upload::State::DefersPartialFlush) writes that one word at once, a whole

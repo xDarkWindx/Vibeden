@@ -56,11 +56,14 @@ const std::string instance_loop_text = "experimental: new default; A/B against o
 const std::string pipeline_cache_text =
     "experimental: new default: driver on the NVIDIA and AMD proprietary drivers, app on the others; A/B against app owed "
     "before main; boundary: process)";
-// The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists) at its default (cut since 15.58) ends every
-// effective line.
+// The sixteenth (docs/gpu-produced-data-plan.md 15.13, gpu_written_lists): cut (the default from 15.58 to draw-path-plan.md
+// 32.215) and indirect (the default since 32.215, which ends every effective line).
 const std::string gpu_lists_text =
-    "experimental: new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed "
+    "experimental: the default until draw-path-plan.md 32.215; GPU bytes past a binding's mark are not consumed "
     "(counted; exact: EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0); boundary: process)";
+const std::string gpu_lists_indirect_text =
+    "experimental: default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read "
+    "back (only the Vulkan backend carries them; elsewhere they fall back to cut, counted); boundary: process)";
 // The seventeenth (docs/draw-path-plan.md 11 and 15, held_write_answer) at its default (mirror) is the last on every line.
 const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
@@ -69,28 +72,54 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-sixth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (word) is the last.
-const std::string inline_upload_runs_default = ", inline_upload_runs=word (origin: default; compat; boundary: process)";
+// The forty-sixth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (run since 32.215, word before) is the
+// last.
+const std::string inline_upload_runs_run_text =
+    "experimental: default since draw-path-plan.md 32.215: a compute macro's upload words that follow each other in the "
+    "ring are written as one inline upload per 4 KiB page; boundary: process)";
+const std::string inline_upload_runs_default =
+    ", inline_upload_runs=run (origin: default; " + inline_upload_runs_run_text;
 // The forty-fifth (docs/draw-path-plan.md 32.193, draw_handoff) at its default (walk) comes before it.
 const std::string draw_handoff_default =
     ", draw_handoff=walk (origin: default; compat; boundary: process)" + inline_upload_runs_default;
-// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before it.
+// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (trap-early since 32.215, fence
+// before) comes before it.
+const std::string native_read_back_early_text =
+    "experimental: default since draw-path-plan.md 32.215: as trap-async, the GPU writes over pages read before are "
+    "copied back after their dispatch and at frame end (native channels only); boundary: process)";
 const std::string native_read_back_default =
-    ", native_read_back=fence (origin: default; compat; boundary: process)" + draw_handoff_default;
-// The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
-const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + native_read_back_default;
-// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
+    ", native_read_back=trap-early (origin: default; " + native_read_back_early_text + draw_handoff_default;
+// The forty-third (experiment QR-1, qmd_read) at its default (inline since 32.215, flush before) comes before it.
+const std::string qmd_read_inline_text =
+    "experimental: default since draw-path-plan.md 32.215, QR-1, exact: the QMD an inline launch has just written is "
+    "served from the engine's registers, other QMDs flush as before; boundary: process)";
+const std::string qmd_read_default =
+    ", qmd_read=inline (origin: default; " + qmd_read_inline_text + native_read_back_default;
+// The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (all since 32.215, inline
+// before) comes before it.
+const std::string front_release_notes_all_text =
+    "experimental: default since draw-path-plan.md 32.215, SL-4: the front also notes 3D reports, copy semaphores and the "
+    "releases of QMDs launched by PCAS signals; boundary: process)";
 const std::string front_release_notes_default =
-    ", front_release_notes=inline (origin: default; compat; boundary: process)" + qmd_read_default;
-// The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (drain) comes before it.
+    ", front_release_notes=all (origin: default; " + front_release_notes_all_text + qmd_read_default;
+// The forty-first (docs/critical-path-study.md 8.6, SL-3, acquire_equal) at its default (latched since 32.215, drain
+// before) comes before it.
+const std::string acquire_equal_latched_text =
+    "experimental: default since draw-path-plan.md 32.215, SL-3: an equal acquire is not drained for: a suspended one "
+    "waits for the latch of the landing write, a fresh one met by the published word and memory goes on; boundary: "
+    "process)";
 const std::string acquire_equal_default =
-    ", acquire_equal=drain (origin: default; compat; boundary: process)" + front_release_notes_default;
+    ", acquire_equal=latched (origin: default; " + acquire_equal_latched_text + front_release_notes_default;
 // The fortieth (docs/critical-path-study.md 8.6, SL-2, release_landing) at its default (at-once) comes before it.
 const std::string release_landing_default =
     ", release_landing=at-once (origin: default; compat; boundary: process)" + acquire_equal_default;
-// The thirty-ninth (docs/critical-path-study.md 8.6, SL-1, front_wake) at its default (sleep) comes before it.
+// The thirty-ninth (docs/critical-path-study.md 8.6, SL-1, front_wake) at its default (event since 32.215, sleep before)
+// comes before it.
+const std::string front_wake_event_text =
+    "experimental: default since draw-path-plan.md 32.215, SL-1: the front waits on an event (new command, landed write "
+    "on a waited word) and polls in short slices for guest CPU stores; boundary: process)";
 const std::string front_wake_default =
-    ", front_wake=sleep (origin: default; compat; boundary: process)" + release_landing_default;
+    ", front_wake=event (origin: default; " + front_wake_event_text + release_landing_default;
 // The thirty-eighth (docs/gpu-contract-inventory.md 7.10.43, VM-1, collector_reach) at its default (skip-free) comes before it.
 const std::string collector_reach_skip_free_text =
     "experimental: mitigation: the collector's pass does not spend its cap of images looked at on images it may not "
@@ -111,15 +140,24 @@ const std::string uniform_stream_reuse_on_text =
     "tick rebinds that copy; counted; A/B against off owed before main; boundary: process)";
 const std::string uniform_stream_reuse_default =
     ", uniform_stream_reuse=off (origin: default; compat; boundary: process)" + geometry_bind_memo_default;
-// The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (exact) comes before it.
+// The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (stale since 32.215, exact
+// before) comes before it.
+const std::string macro_query_reads_stale_text =
+    "experimental: default since draw-path-plan.md 32.215, relaxed, declared: a macro's read of a counter report does "
+    "not catch the render thread up when only reports touched its page (render_thread=on; inactive otherwise, said in "
+    "the log); counted; boundary: process)";
 const std::string macro_query_reads_default =
-    ", macro_query_reads=exact (origin: default; compat; boundary: process)" + uniform_stream_reuse_default;
+    ", macro_query_reads=stale (origin: default; " + macro_query_reads_stale_text + uniform_stream_reuse_default;
 // The thirty-fourth (docs/measurement.md 5, capture_compat) at its default (off) comes before it.
 const std::string capture_compat_default =
     ", capture_compat=off (origin: default; compat; boundary: process)" + macro_query_reads_default;
-// The thirty-third (docs/draw-path-plan.md 34, gpu_thread_placement) at its default (off) comes before it.
+// The thirty-third (docs/draw-path-plan.md 34, gpu_thread_placement) at its default (pin since 32.215, off before) comes
+// before it.
+const std::string gpu_thread_placement_pin_text =
+    "experimental: default since draw-path-plan.md 32.215: the GPU threads get a physical core each and the guest cores "
+    "keep off them (Windows; elsewhere nothing is placed, said in the log); boundary: process)";
 const std::string gpu_thread_placement_default =
-    ", gpu_thread_placement=off (origin: default; compat; boundary: process)" + capture_compat_default;
+    ", gpu_thread_placement=pin (origin: default; " + gpu_thread_placement_pin_text + capture_compat_default;
 // The thirty-second (video_core/ring_publish.h, front_publish) at its default (back-idle, flipped by 30.7) comes before it.
 const std::string front_publish_idle_text =
     "experimental: new default: publish once 8 words are held while the back waits for them; A/B against batch owed "
@@ -132,9 +170,14 @@ const std::string acquire_answer_noted_text =
     "before main; boundary: process)";
 const std::string acquire_answer_default =
     ", acquire_answer=noted (origin: default; " + acquire_answer_noted_text + front_publish_default;
-// The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (off) comes before it.
+// The thirtieth (docs/draw-path-plan.md 29, PD-2 E2, render_thread) at its default (on since 32.215, off before) comes
+// before it.
+const std::string render_thread_on_text =
+    "experimental: default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted to the render thread, "
+    "the rest lent; reads ahead of the stream counted; Vulkan only (elsewhere it runs as off, said in the log); boundary: "
+    "process)";
 const std::string render_thread_default =
-    ", render_thread=off (origin: default; compat; boundary: process)" + acquire_answer_default;
+    ", render_thread=on (origin: default; " + render_thread_on_text + acquire_answer_default;
 // The twenty-ninth (docs/draw-path-plan.md 29, buffer_commands) at its default (direct) comes before it.
 const std::string buffer_commands_default =
     ", buffer_commands=direct (origin: default; compat; boundary: process)" + render_thread_default;
@@ -194,22 +237,24 @@ const std::string macro_reads_snapshot_text =
     "experimental: new default: a macro memory read is answered without the drain when nothing sent since the last drained "
     "read can have changed it; A/B against drain and verify on the other three games owed before main; boundary: process)";
 const std::string macro_reads_default = ", macro_memory_reads=snapshot (origin: default; " + macro_reads_snapshot_text;
-const std::string gpu_lists_default =
-    ", gpu_written_lists=cut (origin: default; " + gpu_lists_text + held_answer_default + macro_reads_default + guest_import_default;
+const std::string gpu_lists_default = ", gpu_written_lists=indirect (origin: default; " + gpu_lists_indirect_text +
+                                      held_answer_default + macro_reads_default + guest_import_default;
 const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
-// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (quiet since 30.7; force from V1.5) comes before it.
+// The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (idle since draw-path-plan.md 32.215;
+// quiet from 30.7; force from V1.5) comes before it.
 const std::string acquire_fences_text =
-    "experimental: in effect only on native channels with native_read_back other than fence (read traps deliver "
-    "GPU-written data); elsewhere in effect as quiet, as without traps the data arrives late (Ocarina: the brightness "
-    "varies); boundary: process)";
+    "experimental: default since draw-path-plan.md 32.215: in effect only on native channels with native_read_back other "
+    "than fence (read traps deliver GPU-written data); elsewhere in effect as quiet, as without traps the data arrives "
+    "late (Ocarina: the brightness varies); boundary: process)";
 // V9.1: the mode quiet.
 const std::string acquire_fences_quiet_text =
-    "experimental: new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending "
-    "(nothing to deliver); A/B against force owed before main; boundary: process)";
-// The default since draw-path-plan.md 30.7 (round 71204fc), as it is said in the effective line.
+    "experimental: mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
+    "deliver); the default until draw-path-plan.md 32.215, and what idle is in effect as where read traps do not arm; "
+    "boundary: process)";
+// The default since draw-path-plan.md 32.215, as it is said in the effective line.
 const std::string acquire_fences_default =
-    ", native_acquire_fences=quiet (origin: default; " + acquire_fences_quiet_text + pipeline_cache_default;
+    ", native_acquire_fences=idle (origin: default; " + acquire_fences_text + pipeline_cache_default;
 // The thirteenth (S16.44, compute_write_order) at its default comes before it.
 const std::string compute_order_text = "experimental: new default; A/B against legacy owed before main; boundary: process)";
 const std::string compute_order_default =
@@ -1112,7 +1157,7 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         CHECK(s.alias_copy_upload_skip);
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", compute_write_order=legacy (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1144,11 +1189,12 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
     CHECK(P::kEntries[12].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force selectable, said in the effective line; no "
-          "alias",
+TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and force selectable, said in the effective line; "
+          "no alias",
           "[policy-pure]") {
-    // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire.
-    CHECK(Resolve().native_acquire_fences == P::NativeAcquireFences::Quiet);
+    // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. Idle is the
+    // default since draw-path-plan.md 32.215 (quiet from 30.7); the puller makes it quiet where read traps do not arm.
+    CHECK(Resolve().native_acquire_fences == P::NativeAcquireFences::Idle);
     CHECK(Resolve().resolution.selected[13].origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
@@ -1201,7 +1247,7 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
         CHECK(P::kEntries[13].modes[0].name == "idle");
         CHECK(P::kEntries[13].modes[1].name == "force");
         CHECK(P::kEntries[13].modes[2].name == "quiet");
-        CHECK(P::kEntries[13].default_mode == 2);
+        CHECK(P::kEntries[13].default_mode == 0);
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=quiet"}});
@@ -1218,7 +1264,7 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
                             "native_acquire_fences=quiet,native_acquire_fences=force"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1250,10 +1296,10 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         CHECK(s.front_instance_loop);
         CHECK_FALSE(s.buffer_table_depth_compare_null);
         CHECK(s.compute_write_order_barrier);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.ends_with(", native_acquire_fences=quiet (origin: default; " + acquire_fences_quiet_text +
+        CHECK(lines[0].text.ends_with(", native_acquire_fences=idle (origin: default; " + acquire_fences_text +
                                       ", vk_pipeline_cache=app (origin: EDEN_POLICY; compat; boundary: process)" +
                                       gpu_lists_default));
     }
@@ -1292,12 +1338,14 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
     CHECK(P::kEntries[14].parse_alias == nullptr);
 }
 
-TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the effective line; no alias",
+TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off selectable, said in the effective line; no "
+          "alias",
           "[policy-pure]") {
     // docs/gpu-produced-data-plan.md 15.13 step 7: the consumer of command lists the GPU writes, stage 1; cut by
-    // default since 15.58 (user, 2026-11-16); off stays selectable.
+    // default from 15.58 (user, 2026-11-16) to draw-path-plan.md 32.215, indirect (cut with the carried kinds) since;
+    // off stays selectable.
     CHECK(Resolve().gpu_written_lists_cut);
-    CHECK(Resolve().resolution.selected[15].mode == 0);
+    CHECK(Resolve().resolution.selected[15].mode == 2);
     CHECK(Resolve().resolution.selected[15].origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=off"}});
@@ -1308,7 +1356,7 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
         CHECK(s.held_write_merge);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1332,7 +1380,7 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         CHECK_FALSE(s.gpu_written_lists_indirect);
     }
     // docs/critical-path-study.md 8.6 (SL-5): indirect is cut with the carried kinds on top; cut and off never carry.
-    CHECK_FALSE(Resolve().gpu_written_lists_indirect);
+    CHECK(Resolve().gpu_written_lists_indirect);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}}).gpu_written_lists_indirect);
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=indirect"}});
@@ -1343,8 +1391,7 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
         CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.find(", gpu_written_lists=indirect (origin: EDEN_POLICY; experimental: experiment SL-5: cut, "
-                                 "with the entries of the kinds it carries not read back; boundary: process)") !=
+        CHECK(lines[0].text.find(", gpu_written_lists=indirect (origin: EDEN_POLICY; " + gpu_lists_indirect_text) !=
               std::string::npos);
     }
     // Not "exact" (15.12): the name of the default does not claim it.
@@ -1352,8 +1399,9 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
                             "gpu_written_lists=copy", "gpu_written_lists=off,gpu_written_lists=cut"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (cut since 15.58), with an error.
+        // An invalid value keeps the default (indirect since 32.215), with an error.
         CHECK(s.gpu_written_lists_cut);
+        CHECK(s.gpu_written_lists_indirect);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1362,7 +1410,7 @@ TEST_CASE("policy gpu_written_lists: cut by default, off selectable, said in the
     CHECK(P::kEntries[15].modes[0].name == "cut");
     CHECK(P::kEntries[15].modes[1].name == "off");
     CHECK(P::kEntries[15].modes[2].name == "indirect");
-    CHECK(P::kEntries[15].default_mode == 0);
+    CHECK(P::kEntries[15].default_mode == 2);
     CHECK(P::kEntries[15].alias.empty());
     CHECK(P::kEntries[15].parse_alias == nullptr);
 }
@@ -1381,7 +1429,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
         CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
         // The others keep their defaults.
         CHECK(s.gpu_written_lists_cut);
-        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", held_write_answer=mirror (origin: EDEN_POLICY; " + held_answer_text +
@@ -1772,11 +1820,13 @@ TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, 
                                       gpu_list_reads_default));
     }
     {
-        const auto s = Resolve({{"EDEN_POLICY", "draw_sides=legacy"}});
+        // render_thread=on (the default since draw-path-plan.md 32.215) implies the split draw: legacy needs it off.
+        CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).draw_sides_split);
+        const auto s = Resolve({{"EDEN_POLICY", "draw_sides=legacy,render_thread=off"}});
         CHECK_FALSE(s.draw_sides_split);
         CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", draw_sides=legacy (origin: EDEN_POLICY; compat; boundary: process)" +
-                                                             gpu_list_reads_default));
+        CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}), {}, settings)[0].text.ends_with(
+            ", draw_sides=legacy (origin: EDEN_POLICY; compat; boundary: process)" + gpu_list_reads_default));
         CHECK_FALSE(s.draw_sides_parallel);
     }
     // docs/draw-path-plan.md 26 (PD-1b): "parallel" is "split" with the texture side on the helper thread; opt-in.
@@ -2026,8 +2076,11 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
 
 TEST_CASE("policy buffer_commands: direct by default, staged and verify selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 29 (PD-2 E1): an experiment; direct is today's path (the runtime records into the scheduler).
-    CHECK(Resolve().buffer_commands == P::BufferCommands::Direct);
+    // docs/draw-path-plan.md 29 (PD-2 E1): an experiment; direct is the path without the render thread (the runtime
+    // records into the scheduler). render_thread=on, the default since draw-path-plan.md 32.215, runs a direct selection
+    // staged (the rasterizer says so); with render_thread=off the selection is what runs.
+    CHECK(Resolve().buffer_commands == P::BufferCommands::Staged);
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off"}}).buffer_commands == P::BufferCommands::Direct);
     CHECK(Resolve().resolution.selected[28].origin == M::Origin::Default);
     CHECK(Resolve().resolution.selected[28].mode == 0);
     const std::string staged_text = "experimental: experiment: the buffer side of a draw is recorded from a packet replayed "
@@ -2059,15 +2112,18 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=direct"}});
-        CHECK(s.buffer_commands == P::BufferCommands::Direct);
+        CHECK(s.buffer_commands == P::BufferCommands::Staged);
+        CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=direct,render_thread=off"}}).buffer_commands ==
+              P::BufferCommands::Direct);
         CHECK(s.resolution.selected[28].origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", buffer_commands=direct (origin: EDEN_POLICY; compat; boundary: process)" + render_thread_default));
     }
     // Another entry's mode does not move this one, nor this one another. The refusal of draw_sides=parallel is the
     // runtime's (buffer_commands.h EffectiveMode): the registry keeps both as selected.
-    CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=on"}}).buffer_commands == P::BufferCommands::Direct);
-    CHECK(Resolve({{"EDEN_POLICY", "draw_sides=parallel"}}).buffer_commands == P::BufferCommands::Direct);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_on_back=on,render_thread=off"}}).buffer_commands == P::BufferCommands::Direct);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_sides=parallel,render_thread=off"}}).buffer_commands ==
+          P::BufferCommands::Direct);
     CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=verify"}}).macro_on_back == P::MacroOnBack::On);
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=staged,draw_sides=parallel"}});
@@ -2079,8 +2135,9 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
                             "buffer_commands=staged,buffer_commands=verify"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (direct), with an error.
-        CHECK(s.buffer_commands == P::BufferCommands::Direct);
+        // An invalid value keeps the default (direct, run staged by the default render_thread=on), with an error.
+        CHECK(s.resolution.selected[28].mode == 0);
+        CHECK(s.buffer_commands == P::BufferCommands::Staged);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2097,12 +2154,14 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     CHECK(P::kEntries[28].parse_alias == nullptr);
 }
 
-TEST_CASE("policy render_thread: off by default, lent and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify selectable, said in the effective line; no "
+          "alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 29 (PD-2 E2): an experiment; off is today's path (the thread that prepares draws runs them).
-    CHECK(Resolve().render_thread == P::RenderThread::Off);
+    // docs/draw-path-plan.md 29 (PD-2 E2): on is the default since draw-path-plan.md 32.215; off is the path before (the
+    // thread that prepares draws runs them).
+    CHECK(Resolve().render_thread == P::RenderThread::On);
     CHECK(Resolve().resolution.selected[29].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[29].mode == 0);
+    CHECK(Resolve().resolution.selected[29].mode == 3);
     const std::string lent_text = "experimental: experiment: every draw runs on the render thread while the preparing "
                                   "thread is parked; A/B against off owed; boundary: process)";
     const std::string verify_text = "experimental: experiment: as lent, and the owner checks of the hand-off run; "
@@ -2137,7 +2196,7 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
     }
     // Another entry's mode does not move this one, nor this one another. The refusal of draw_sides=parallel is the
     // rasterizer's: the registry keeps both as selected. Every buffer_commands mode goes with every render_thread mode.
-    CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=staged"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=staged"}}).render_thread == P::RenderThread::On);
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).macro_on_back == P::MacroOnBack::On);
     {
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=lent,buffer_commands=verify"}});
@@ -2163,15 +2222,15 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
         CHECK(s.resolution.problems.empty());
         CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,buffer_commands=verify"}}).buffer_commands ==
               P::BufferCommands::Verify);
-        CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).draw_sides_split == false);
+        CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy,render_thread=off"}}).draw_sides_split == false);
         CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent,draw_sides=legacy"}}).draw_sides_split == false);
     }
     for (const char* raw : {"render_thread=Lent", "render_thread=", "render_thread=On", "render_thread=1",
                             "render_thread=lent,render_thread=verify"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.render_thread == P::RenderThread::Off);
+        // An invalid value keeps the default (on), with an error.
+        CHECK(s.render_thread == P::RenderThread::On);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2180,10 +2239,12 @@ TEST_CASE("policy render_thread: off by default, lent and verify selectable, sai
     CHECK(P::kEntries[29].modes[0].name == "off");
     CHECK(P::kEntries[29].modes[1].name == "lent");
     CHECK(P::kEntries[29].modes[2].name == "verify");
+    CHECK(P::kEntries[29].modes[3].name == "on");
     CHECK(P::kEntries[29].modes[0].classification == "compat");
     CHECK(P::kEntries[29].modes[1].classification == "experimental");
     CHECK(P::kEntries[29].modes[2].classification == "experimental");
-    CHECK(P::kEntries[29].default_mode == 0);
+    CHECK(P::kEntries[29].modes[3].classification == "experimental");
+    CHECK(P::kEntries[29].default_mode == 3);
     CHECK(P::kEntries[29].alias.empty());
     CHECK(P::kEntries[29].parse_alias == nullptr);
 }
@@ -2200,7 +2261,7 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
     const std::string verify_text =
         "experimental: experiment: as drain, and what noted would answer is checked against the drained word; late, "
         "unlanded and wrong answers are counted and logged; boundary: process)";
-    const std::string before = ", render_thread=off (origin: default; compat; boundary: process)";
+    const std::string before = ", render_thread=on (origin: default; " + render_thread_on_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
@@ -2229,8 +2290,8 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
     // Another entry's mode does not move this one, nor this one another; the old name stays an unknown policy.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=lent"}}).acquire_answer == P::AcquireAnswer::Noted);
     CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=drain"}}).front_publish == P::FrontPublish::BackIdle);
-    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).render_thread == P::RenderThread::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).render_thread == P::RenderThread::On);
+    CHECK(Resolve({{"EDEN_POLICY", "acquire_answer=noted"}}).native_acquire_fences == P::NativeAcquireFences::Idle);
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted,native_acquire_fences=quiet"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
@@ -2309,10 +2370,12 @@ TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, 
     CHECK(P::kEntries[31].parse_alias == nullptr);
 }
 
-TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in the effective line; no alias",
+TEST_CASE("policy gpu_thread_placement: pin by default (32.215), off selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 34: off leaves the threads to the system; pin is an experiment with an A/B owed.
-    CHECK_FALSE(Resolve().gpu_thread_placement_pin);
+    // docs/draw-path-plan.md 34: off leaves the threads to the system; pin is the default since draw-path-plan.md 32.215
+    // (Windows only: elsewhere the placement says once that nothing is placed).
+    CHECK(Resolve().gpu_thread_placement_pin);
+    CHECK(Resolve().resolution.selected[32].mode == 1);
     CHECK(Resolve().resolution.selected[32].origin == M::Origin::Default);
     const std::string before = ", front_publish=back-idle (origin: default; " + front_publish_idle_text;
     {
@@ -2322,9 +2385,8 @@ TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in 
         CHECK(s.resolution.selected[32].origin == M::Origin::Policy);
         CHECK(s.resolution.selected[32].mode == 1);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", gpu_thread_placement=pin (origin: EDEN_POLICY; experimental: experiment: the GPU threads get a "
-                     "physical core each and the guest cores keep off them (Windows); A/B against off owed; boundary: "
-                     "process)" + capture_compat_default));
+            before + ", gpu_thread_placement=pin (origin: EDEN_POLICY; " + gpu_thread_placement_pin_text +
+            capture_compat_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_thread_placement=off"}});
@@ -2335,14 +2397,14 @@ TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in 
             capture_compat_default));
     }
     // Another entry's mode does not move this one, nor this one another.
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_publish=batch"}}).gpu_thread_placement_pin);
+    CHECK(Resolve({{"EDEN_POLICY", "front_publish=batch"}}).gpu_thread_placement_pin);
     CHECK(Resolve({{"EDEN_POLICY", "gpu_thread_placement=pin"}}).front_publish == P::FrontPublish::BackIdle);
-    CHECK(Resolve({{"EDEN_POLICY", "gpu_thread_placement=pin"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "gpu_thread_placement=off"}}).render_thread == P::RenderThread::On);
     for (const char* raw : {"gpu_thread_placement=Pin", "gpu_thread_placement=", "gpu_thread_placement=on",
                             "gpu_thread_placement=1", "gpu_thread_placement=pin,gpu_thread_placement=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK_FALSE(s.gpu_thread_placement_pin); // an invalid value keeps the default, with an error
+        CHECK(s.gpu_thread_placement_pin); // an invalid value keeps the default, with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2352,7 +2414,7 @@ TEST_CASE("policy gpu_thread_placement: off by default, pin selectable, said in 
     CHECK(P::kEntries[32].modes[1].name == "pin");
     CHECK(P::kEntries[32].modes[0].classification == "compat");
     CHECK(P::kEntries[32].modes[1].classification == "experimental");
-    CHECK(P::kEntries[32].default_mode == 0);
+    CHECK(P::kEntries[32].default_mode == 1);
     CHECK(P::kEntries[32].alias.empty());
     CHECK(P::kEntries[32].parse_alias == nullptr);
 }
@@ -2361,7 +2423,7 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
     // docs/measurement.md 5: off changes nothing; on disables capture-conflicting features and multi-thread modes.
     CHECK_FALSE(Resolve().capture_compat);
     CHECK(Resolve().resolution.selected[33].origin == M::Origin::Default);
-    const std::string before = ", gpu_thread_placement=off (origin: default; compat; boundary: process)";
+    const std::string before = ", gpu_thread_placement=pin (origin: default; " + gpu_thread_placement_pin_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "capture_compat=on"}});
         CHECK(s.capture_compat);
@@ -2381,7 +2443,14 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", capture_compat=off (origin: EDEN_POLICY; compat; boundary: process)" + macro_query_reads_default));
     }
-    // capture_compat=on forces render_thread=Off, draw_sides_parallel=false (keeping split), and gpu_thread_placement_pin=false.
+    // capture_compat=on forces render_thread=Off, draw_sides_parallel=false (keeping split), and gpu_thread_placement_pin=false;
+    // also over the defaults (render_thread=on and gpu_thread_placement=pin since draw-path-plan.md 32.215).
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "capture_compat=on"}});
+        CHECK(s.render_thread == P::RenderThread::Off);
+        CHECK(s.buffer_commands == P::BufferCommands::Direct);
+        CHECK_FALSE(s.gpu_thread_placement_pin);
+    }
     {
         const auto s = Resolve({
             {"EDEN_POLICY", "capture_compat=on,render_thread=on,draw_sides=parallel,gpu_thread_placement=pin"},
@@ -2412,9 +2481,11 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
     CHECK(P::kEntries[33].parse_alias == nullptr);
 }
 
-TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no alias", "[policy-pure]") {
-    // docs/draw-path-plan.md 32.20 item 3 (PD2-E5-M1): stale is the relaxed read of a counter report by a macro.
-    CHECK_FALSE(Resolve().macro_query_reads_stale);
+TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable; no alias", "[policy-pure]") {
+    // docs/draw-path-plan.md 32.20 item 3 (PD2-E5-M1): stale is the relaxed read of a counter report by a macro, the
+    // default since draw-path-plan.md 32.215 (with render_thread=on, the only mode it acts with).
+    CHECK(Resolve().macro_query_reads_stale);
+    CHECK(Resolve().resolution.selected[34].mode == 1);
     CHECK(Resolve().resolution.selected[34].origin == M::Origin::Default);
     const std::string before = ", capture_compat=off (origin: default; compat; boundary: process)";
     {
@@ -2424,9 +2495,7 @@ TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no
         CHECK(s.resolution.selected[34].origin == M::Origin::Policy);
         CHECK(s.resolution.selected[34].mode == 1);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            before + ", macro_query_reads=stale (origin: EDEN_POLICY; experimental: relaxed, declared: a macro's read of "
-                     "a counter report does not catch the render thread up when only reports touched its page "
-                     "(render_thread=on); counted; image A/B against exact owed before main; boundary: process)" +
+            before + ", macro_query_reads=stale (origin: EDEN_POLICY; " + macro_query_reads_stale_text +
             uniform_stream_reuse_default));
     }
     {
@@ -2438,14 +2507,16 @@ TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no
             uniform_stream_reuse_default));
     }
     // It moves no other entry, and no other entry moves it (not even capture_compat: the rasterizer says it is inactive).
-    CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}}).render_thread == P::RenderThread::Off);
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "render_thread=on"}}).macro_query_reads_stale);
+    CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=exact"}}).render_thread == P::RenderThread::On);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "render_thread=on,macro_query_reads=exact"}}).macro_query_reads_stale);
+    // render_thread=off leaves stale selected; the rasterizer says it is inactive and the reads stay exact.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off"}}).macro_query_reads_stale);
     CHECK(Resolve({{"EDEN_POLICY", "capture_compat=on,macro_query_reads=stale"}}).macro_query_reads_stale);
     for (const char* raw : {"macro_query_reads=Stale", "macro_query_reads=", "macro_query_reads=on",
                             "macro_query_reads=stale,macro_query_reads=exact"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK_FALSE(s.macro_query_reads_stale); // an invalid value keeps the default, with an error
+        CHECK(s.macro_query_reads_stale); // an invalid value keeps the default, with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2455,7 +2526,7 @@ TEST_CASE("policy macro_query_reads: exact by default, stale only when named; no
     CHECK(P::kEntries[34].modes[1].name == "stale");
     CHECK(P::kEntries[34].modes[0].classification == "compat");
     CHECK(P::kEntries[34].modes[1].classification == "experimental");
-    CHECK(P::kEntries[34].default_mode == 0);
+    CHECK(P::kEntries[34].default_mode == 1);
     CHECK(P::kEntries[34].alias.empty());
     CHECK(P::kEntries[34].parse_alias == nullptr);
 }
@@ -2723,32 +2794,66 @@ TEST_CASE("policy: NonDefault lists only the policies off their default mode", "
     // Explicitly selecting the default mode is not "not at default".
     const auto same = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
     CHECK(M::NonDefault(P::kEntries, same.resolution).empty());
+    // docs/draw-path-plan.md 32.215: the new base is the default (tools/windows/vibeden.profiles.psd1 "base-nova" names it
+    // and lists nothing off the default); the profile "antigo" sets the eleven back to their old defaults.
+    const auto nova = Resolve({{"EDEN_POLICY",
+                                "gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,"
+                                "gpu_written_lists=indirect,front_wake=event,acquire_equal=latched,"
+                                "front_release_notes=all,qmd_read=inline,native_acquire_fences=idle,"
+                                "native_read_back=trap-early,inline_upload_runs=run"}});
+    CHECK(nova.resolution.problems.empty());
+    CHECK(M::NonDefault(P::kEntries, nova.resolution).empty());
+    const auto antigo = Resolve({{"EDEN_POLICY",
+                                  "gpu_thread_placement=off,render_thread=off,macro_query_reads=exact,"
+                                  "gpu_written_lists=cut,front_wake=sleep,acquire_equal=drain,"
+                                  "front_release_notes=inline,qmd_read=flush,native_acquire_fences=quiet,"
+                                  "native_read_back=fence,inline_upload_runs=word"}});
+    CHECK(antigo.resolution.problems.empty());
+    CHECK(M::NonDefault(P::kEntries, antigo.resolution) ==
+          "native_acquire_fences=quiet, gpu_written_lists=cut, render_thread=off, gpu_thread_placement=off, "
+          "macro_query_reads=exact, front_wake=sleep, acquire_equal=drain, front_release_notes=inline, qmd_read=flush, "
+          "native_read_back=fence, inline_upload_runs=word");
+    CHECK(antigo.render_thread == P::RenderThread::Off);
+    CHECK(antigo.buffer_commands == P::BufferCommands::Direct);
+    CHECK_FALSE(antigo.gpu_thread_placement_pin);
+    CHECK_FALSE(antigo.macro_query_reads_stale);
+    CHECK(antigo.gpu_written_lists_cut);
+    CHECK_FALSE(antigo.gpu_written_lists_indirect);
+    CHECK_FALSE(antigo.front_wake_event);
+    CHECK_FALSE(antigo.acquire_equal_latched);
+    CHECK_FALSE(antigo.front_release_notes_all);
+    CHECK(antigo.qmd_read == P::QmdRead::Flush);
+    CHECK(antigo.native_acquire_fences == P::NativeAcquireFences::Quiet);
+    CHECK(antigo.native_read_back == P::NativeReadBack::Fence);
+    CHECK(antigo.inline_upload_runs == P::InlineUploadRuns::Word);
+    CHECK_FALSE(antigo.release_landing_fenced); // SL-2 stays at-once in both bases
     // A bad registry says so instead of an empty list that reads as "default".
     M::Resolution broken;
     broken.registry_errors.push_back("x");
     CHECK(M::NonDefault(P::kEntries, broken) == "invalid registry");
 }
 
-TEST_CASE("policy front_wake: sleep by default, event selectable, said in the effective line; no alias", "[policy-pure]") {
-    CHECK_FALSE(Resolve().front_wake_event);
+TEST_CASE("policy front_wake: event by default (32.215), sleep selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().front_wake_event);
     CHECK(Resolve().resolution.selected[38].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "front_wake=event"}}).front_wake_event);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_wake=sleep"}}).front_wake_event);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_wake=event"}}), {}, settings)[0].text.ends_with(
-        ", front_wake=event (origin: EDEN_POLICY; experimental: experiment SL-1: the front waits on an event (new "
-        "command, landed write on a waited word) and polls in short slices for guest CPU stores; off by default; "
-        "boundary: process)" + release_landing_default));
-    CHECK(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).front_wake_event == false);
+        ", front_wake=event (origin: EDEN_POLICY; " + front_wake_event_text + release_landing_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_wake=sleep"}}), {}, settings)[0].text.ends_with(
+        ", front_wake=sleep (origin: EDEN_POLICY; compat; boundary: process)" + release_landing_default));
+    CHECK(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).front_wake_event);
     for (const char* raw : {"front_wake=Event", "front_wake=", "front_wake=1", "front_wake=event,front_wake=sleep"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK_FALSE(s.front_wake_event);
+        CHECK(s.front_wake_event);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[38].name == "front_wake");
     CHECK(P::kEntries[38].modes.size() == 2);
-    CHECK(P::kEntries[38].default_mode == 0);
+    CHECK(P::kEntries[38].default_mode == 1);
     CHECK(P::kEntries[38].alias.empty());
 }
 
@@ -2762,6 +2867,7 @@ TEST_CASE("policy release_landing: at-once by default, fenced selectable, said i
         "behind a fence of its own, after the downloads before it; the unmet acquire does not wait for the GPU; off by "
         "default; boundary: process)" + acquire_equal_default));
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_wake=event"}}).release_landing_fenced);
+    CHECK_FALSE(Resolve().release_landing_fenced); // SL-2 is not part of the new base (32.201, 32.215)
     for (const char* raw : {"release_landing=Fenced", "release_landing=", "release_landing=1",
                             "release_landing=fenced,release_landing=at-once"}) {
         INFO(raw);
@@ -2775,64 +2881,67 @@ TEST_CASE("policy release_landing: at-once by default, fenced selectable, said i
     CHECK(P::kEntries[39].alias.empty());
 }
 
-TEST_CASE("policy acquire_equal: drain by default, latched selectable, said in the effective line; no alias",
+TEST_CASE("policy acquire_equal: latched by default (32.215), drain selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    CHECK_FALSE(Resolve().acquire_equal_latched);
+    CHECK(Resolve().acquire_equal_latched);
     CHECK(Resolve().resolution.selected[40].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "acquire_equal=latched"}}).acquire_equal_latched);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "acquire_equal=latched"}}), {}, settings)[0].text.ends_with(
-        ", acquire_equal=latched (origin: EDEN_POLICY; experimental: experiment SL-3: an equal acquire is not drained "
-        "for: a suspended one waits for the latch of the landing write, a fresh one met by the published word and "
-        "memory goes on; off by default; boundary: process)" + front_release_notes_default));
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).acquire_equal_latched);
+        ", acquire_equal=latched (origin: EDEN_POLICY; " + acquire_equal_latched_text + front_release_notes_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "acquire_equal=drain"}}), {}, settings)[0].text.ends_with(
+        ", acquire_equal=drain (origin: EDEN_POLICY; compat; boundary: process)" + front_release_notes_default));
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "acquire_equal=drain"}}).acquire_equal_latched);
+    CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).acquire_equal_latched);
     for (const char* raw : {"acquire_equal=Latched", "acquire_equal=", "acquire_equal=1",
                             "acquire_equal=latched,acquire_equal=drain"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK_FALSE(s.acquire_equal_latched);
+        CHECK(s.acquire_equal_latched);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[40].name == "acquire_equal");
-    CHECK(P::kEntries[40].default_mode == 0);
+    CHECK(P::kEntries[40].default_mode == 1);
     CHECK(P::kEntries[40].alias.empty());
 }
 
-TEST_CASE("policy front_release_notes: inline by default, all selectable, said in the effective line; no alias",
+TEST_CASE("policy front_release_notes: all by default (32.215), inline selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    CHECK_FALSE(Resolve().front_release_notes_all);
+    CHECK(Resolve().front_release_notes_all);
     CHECK(Resolve().resolution.selected[41].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).front_release_notes_all);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
-        ", front_release_notes=all (origin: EDEN_POLICY; experimental: experiment SL-4: the front also notes 3D reports, "
-        "copy semaphores and the releases of QMDs launched by PCAS signals; off by default; boundary: process)" +
-        qmd_read_default));
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
+        ", front_release_notes=all (origin: EDEN_POLICY; " + front_release_notes_all_text + qmd_read_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=inline"}}), {}, settings)[0].text.ends_with(
+        ", front_release_notes=inline (origin: EDEN_POLICY; compat; boundary: process)" + qmd_read_default));
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_release_notes=inline"}}).front_release_notes_all);
+    CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).front_release_notes_all);
     for (const char* raw : {"front_release_notes=All", "front_release_notes=", "front_release_notes=1",
                             "front_release_notes=all,front_release_notes=inline"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK_FALSE(s.front_release_notes_all);
+        CHECK(s.front_release_notes_all);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[41].name == "front_release_notes");
-    CHECK(P::kEntries[41].default_mode == 0);
+    CHECK(P::kEntries[41].default_mode == 1);
     CHECK(P::kEntries[41].alias.empty());
 }
 
-TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectable, said in the effective line; no alias",
+TEST_CASE("policy qmd_read: inline by default (32.215), flush, direct and verify selectable, said in the effective line; "
+          "no alias",
           "[policy-pure]") {
-    CHECK(Resolve().qmd_read == P::QmdRead::Flush);
+    CHECK(Resolve().qmd_read == P::QmdRead::Inline);
     CHECK(Resolve().resolution.selected[42].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}).qmd_read == P::QmdRead::Inline);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).qmd_read == P::QmdRead::Direct);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=verify"}}).qmd_read == P::QmdRead::Verify);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=flush"}}).qmd_read == P::QmdRead::Flush);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}), {}, settings)[0].text.ends_with(
-        ", qmd_read=inline (origin: EDEN_POLICY; experimental: experiment QR-1, exact: the QMD an inline launch has just "
-        "written is served from the engine's registers, other QMDs flush as before; off by default; boundary: process)" +
-        native_read_back_default));
+        ", qmd_read=inline (origin: EDEN_POLICY; " + qmd_read_inline_text + native_read_back_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=flush"}}), {}, settings)[0].text.ends_with(
+        ", qmd_read=flush (origin: EDEN_POLICY; compat; boundary: process)" + native_read_back_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}), {}, settings)[0].text.ends_with(
         ", qmd_read=direct (origin: EDEN_POLICY; experimental: experiment QR-1, relaxed: as inline, and the other QMDs are "
         "read from guest memory without the flush of the GPU-modified region (no wait for the GPU); a field the GPU wrote "
@@ -2843,12 +2952,12 @@ TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectab
         "counts and logs the differences per scope, uses the flushing read (as flush); boundary: process)" +
         native_read_back_default));
     // The other policies do not move it, and it moves no other.
-    CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).qmd_read == P::QmdRead::Flush);
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).front_release_notes_all);
+    CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=inline"}}).qmd_read == P::QmdRead::Inline);
+    CHECK(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).front_release_notes_all);
     for (const char* raw : {"qmd_read=Direct", "qmd_read=", "qmd_read=1", "qmd_read=direct,qmd_read=flush"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.qmd_read == P::QmdRead::Flush);
+        CHECK(s.qmd_read == P::QmdRead::Inline);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2858,14 +2967,15 @@ TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectab
     CHECK(P::kEntries[42].modes[1].name == "inline");
     CHECK(P::kEntries[42].modes[2].name == "direct");
     CHECK(P::kEntries[42].modes[3].name == "verify");
-    CHECK(P::kEntries[42].default_mode == 0);
+    CHECK(P::kEntries[42].default_mode == 1);
     CHECK(P::kEntries[42].alias.empty());
     CHECK(P::kEntries[42].parse_alias == nullptr);
 }
 
-TEST_CASE("policy native_read_back: fence by default, trap selectable, said in the effective line; no alias",
+TEST_CASE("policy native_read_back: trap-early by default (32.215), fence and trap selectable, said in the effective "
+          "line; no alias",
           "[policy-pure]") {
-    CHECK(Resolve().native_read_back == P::NativeReadBack::Fence);
+    CHECK(Resolve().native_read_back == P::NativeReadBack::TrapEarly);
     CHECK(Resolve().resolution.problems.empty());
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_read_back == P::NativeReadBack::Trap);
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}).native_read_back == P::NativeReadBack::Fence);
@@ -2873,15 +2983,18 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
         ", native_read_back=trap (origin: EDEN_POLICY; experimental: experiment: native channels copy GPU-written buffer "
         "data back when the guest reads an armed page, not at fences; off by default; boundary: process)" +
         draw_handoff_default));
-    // The policies of its measuring arm do not move it, and it moves none of them.
-    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,render_thread=on"}}).native_read_back ==
-          P::NativeReadBack::Fence);
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}), {}, settings)[0].text.ends_with(
+        ", native_read_back=fence (origin: EDEN_POLICY; compat; boundary: process)" + draw_handoff_default));
+    // The policies of its measuring arm do not move it, and it moves none of them (fence leaves idle selected: the
+    // puller makes it quiet, 32.202).
+    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=quiet,render_thread=off"}}).native_read_back ==
+          P::NativeReadBack::TrapEarly);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}).native_acquire_fences == P::NativeAcquireFences::Idle);
     for (const char* raw : {"native_read_back=Trap", "native_read_back=", "native_read_back=1",
                             "native_read_back=trap,native_read_back=fence"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.native_read_back == P::NativeReadBack::Fence);
+        CHECK(s.native_read_back == P::NativeReadBack::TrapEarly);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -2892,7 +3005,7 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(P::kEntries[43].modes[2].name == "trap-async");
     CHECK(P::kEntries[43].modes[3].name == "trap-early");
     CHECK(P::kEntries[43].modes[4].name == "trap-early-check");
-    CHECK(P::kEntries[43].default_mode == 0);
+    CHECK(P::kEntries[43].default_mode == 3);
     CHECK(P::kEntries[43].alias.empty());
     CHECK(P::kEntries[43].parse_alias == nullptr);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[43].modes[0].name);
@@ -2925,9 +3038,7 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}).native_read_back ==
           P::NativeReadBack::TrapEarlyCheck);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}), {}, settings)[0].text.ends_with(
-        ", native_read_back=trap-early (origin: EDEN_POLICY; experimental: experiment: as trap-async, the GPU writes over "
-        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)" +
-        draw_handoff_default));
+        ", native_read_back=trap-early (origin: EDEN_POLICY; " + native_read_back_early_text + draw_handoff_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-early-check (origin: EDEN_POLICY; experimental: experiment: as trap-early, each read an "
         "early copy serves is compared with a synchronous download; off by default; boundary: process)" +
@@ -2941,7 +3052,8 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
         CHECK_FALSE(P::NativeReadBackAsync(mode));
         CHECK_FALSE(P::NativeReadBackEarly(mode));
     }
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-Early"}}).native_read_back == P::NativeReadBack::Fence);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-Early"}}).native_read_back == P::NativeReadBack::TrapEarly);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-Early"}}).resolution.problems.size() == 1);
 }
 
 TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, said in the effective line; no alias",
@@ -2971,8 +3083,8 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early"}}).draw_handoff ==
           P::DrawHandoff::Walk);
-    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).render_thread == P::RenderThread::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).native_read_back == P::NativeReadBack::Fence);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).render_thread == P::RenderThread::On);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).native_read_back == P::NativeReadBack::TrapEarly);
     for (const char* raw : {"draw_handoff=Lean", "draw_handoff=", "draw_handoff=1", "draw_handoff=lean,draw_handoff=walk"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
@@ -2991,28 +3103,28 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     CHECK(P::kEntries[44].parse_alias == nullptr);
 }
 
-TEST_CASE("policy inline_upload_runs: word by default, run selectable, said in the effective line; no alias",
+TEST_CASE("policy inline_upload_runs: run by default (32.215), word selectable, said in the effective line; no alias",
           "[policy-pure]") {
-    // docs/draw-path-plan.md 32.199.
-    CHECK(Resolve().inline_upload_runs == P::InlineUploadRuns::Word);
+    // docs/draw-path-plan.md 32.199; the default since 32.215.
+    CHECK(Resolve().inline_upload_runs == P::InlineUploadRuns::Run);
     CHECK(Resolve().resolution.selected[45].origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).inline_upload_runs == P::InlineUploadRuns::Run);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}).inline_upload_runs == P::InlineUploadRuns::Word);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}), {}, settings)[0].text.ends_with(
-        ", inline_upload_runs=run (origin: EDEN_POLICY; experimental: experiment: a compute macro's upload words that "
-        "follow each other in the ring are written as one inline upload per 4 KiB page; off by default; boundary: "
-        "process)"));
+        ", inline_upload_runs=run (origin: EDEN_POLICY; " + inline_upload_runs_run_text));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}), {}, settings)[0].text.ends_with(
+        ", inline_upload_runs=word (origin: EDEN_POLICY; compat; boundary: process)"));
     // The policies of its measuring arm do not move it, and it moves none of them.
-    CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early,draw_handoff=lean"}}).inline_upload_runs ==
-          P::InlineUploadRuns::Word);
-    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,native_read_back=fence,draw_handoff=lean"}}).inline_upload_runs ==
+          P::InlineUploadRuns::Run);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}).render_thread == P::RenderThread::On);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).draw_handoff == P::DrawHandoff::Walk);
     for (const char* raw : {"inline_upload_runs=Run", "inline_upload_runs=", "inline_upload_runs=1",
                             "inline_upload_runs=run,inline_upload_runs=word"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.inline_upload_runs == P::InlineUploadRuns::Word);
+        CHECK(s.inline_upload_runs == P::InlineUploadRuns::Run);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -3020,7 +3132,7 @@ TEST_CASE("policy inline_upload_runs: word by default, run selectable, said in t
     CHECK(P::kEntries[45].modes.size() == 2);
     CHECK(P::kEntries[45].modes[0].name == "word");
     CHECK(P::kEntries[45].modes[1].name == "run");
-    CHECK(P::kEntries[45].default_mode == 0);
+    CHECK(P::kEntries[45].default_mode == 1);
     CHECK(P::kEntries[45].alias.empty());
     CHECK(P::kEntries[45].parse_alias == nullptr);
 }

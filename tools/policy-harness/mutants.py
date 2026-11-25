@@ -123,21 +123,21 @@ MUTATIONS = [
     ("compute-order-projection-reads-depth-compare", REGISTRY, r'resolution\.selected\[12\]\.mode == 0;', 'resolution.selected[11].mode == 0;'),
     ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
     ("compute-order-note-missing", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "experimental", ""}'),
-    # native_acquire_fences (docs/speed-round.md V1.2), the registry entry.
-    ("acquire-fences-default-idle", REGISTRY, r'kNativeAcquireFencesModes, 2,', 'kNativeAcquireFencesModes, 0,'),
+    # native_acquire_fences (docs/speed-round.md V1.2), the registry entry; idle by default since draw-path-plan.md 32.215.
+    ("acquire-fences-default-quiet", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 2,'),
     ("acquire-fences-projection-idle-is-quiet", REGISTRY, r'resolution\.selected\[13\]\.mode == 0   \? NativeAcquireFences::Idle', 'resolution.selected[13].mode == 2   ? NativeAcquireFences::Idle'),
     ("acquire-fences-projection-reads-compute-order", REGISTRY, r'resolution\.selected\[13\]\.mode == 1 \? NativeAcquireFences::Force', 'resolution.selected[12].mode == 1 ? NativeAcquireFences::Force'),
     # V9.1: the mode quiet.
-    ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 2,', 'kNativeAcquireFencesModes, 1,'),
+    ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 1,'),
     ("acquire-fences-projection-quiet-is-force", REGISTRY, r': NativeAcquireFences::Quiet;', ': NativeAcquireFences::Force;'),
     ("acquire-fences-quiet-classified-compat", REGISTRY, r'\{"quiet", "experimental",', '{"quiet", "compat",'),
-    ("acquire-fences-quiet-note-missing", REGISTRY, r'"new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"', '""'),
+    ("acquire-fences-quiet-note-missing", REGISTRY, r'"mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); the "\n     "default until draw-path-plan\.md 32\.215, and what idle is in effect as where read traps do not arm"', '""'),
     # The order of the modes is their meaning (the projection reads indices): quiet moved before force.
     ("acquire-fences-quiet-before-force", REGISTRY,
-     r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"\},\n',
-     '    {"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "\n     "deliver); A/B against force owed before main"},\n    {"force", "compat", ""},\n'),
-    ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
-    ("acquire-fences-note-missing", REGISTRY, r'"in effect only on native channels with native_read_back other than fence \(read traps deliver GPU-written data\); "\n     "elsewhere in effect as quiet, as without traps the data arrives late \(Ocarina: the brightness varies\)"', '""'),
+     r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to deliver\); the "\n     "default until draw-path-plan\.md 32\.215, and what idle is in effect as where read traps do not arm"\},\n',
+     '    {"quiet", "experimental",\n     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); the "\n     "default until draw-path-plan.md 32.215, and what idle is in effect as where read traps do not arm"},\n    {"force", "compat", ""},\n'),
+    ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "default since', '{"idle", "compat",\n     "default since'),
+    ("acquire-fences-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: in effect only on native channels with native_read_back other than fence "\n     "\(read traps deliver GPU-written data\); elsewhere in effect as quiet, as without traps the data arrives late "\n     "\(Ocarina: the brightness varies\)"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
     ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
     ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),
@@ -145,7 +145,9 @@ MUTATIONS = [
     ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",\n', '{"auto", "compat",\n'),
     ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
-    ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 0,', 'kGpuWrittenListsModes, 1,'),
+    ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 2,', 'kGpuWrittenListsModes, 1,'),
+    ("gpu-lists-default-cut", REGISTRY, r'kGpuWrittenListsModes, 2,', 'kGpuWrittenListsModes, 0,'),
+    ("gpu-lists-indirect-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-5: cut, with the entries of the kinds it carries not read back \(only "\n     "the Vulkan backend carries them; elsewhere they fall back to cut, counted\)"', '""'),
     ("gpu-lists-projection-inverted", REGISTRY, r'resolution\.selected\[15\]\.mode != 1;', 'resolution.selected[15].mode == 1;'),
     ("gpu-lists-projection-reads-pipeline-cache", REGISTRY, r'resolution\.selected\[15\]\.mode != 1;', 'resolution.selected[14].mode != 1;'),
     ("gpu-lists-indirect-projection-reads-cut", REGISTRY, r'resolution\.selected\[15\]\.mode == 2;', 'resolution.selected[15].mode == 0;'),
@@ -289,12 +291,14 @@ MUTATIONS = [
     ("bcm-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",', '{"staged", "compat",'),
     ("bcm-verify-note-missing", REGISTRY, r'"experiment: as staged, and every replayed packet is compared with the direct calls; "\n\s*"differences are counted and logged and the direct result is recorded"', '""'),
     # render_thread (docs/draw-path-plan.md 29, PD-2 E2), the registry entry and the projection.
-    ("rth-default-lent", REGISTRY, r'kRenderThreadModes, 0,', 'kRenderThreadModes, 1,'),
-    ("rth-projection-on-as-off", REGISTRY, r'resolution\.selected\[29\]\.mode == 3 \? RenderThread::On', 'resolution.selected[29].mode == 3 ? RenderThread::Off'),
+    ("rth-default-lent", REGISTRY, r'kRenderThreadModes, 3,', 'kRenderThreadModes, 1,'),
+    ("rth-default-off", REGISTRY, r'kRenderThreadModes, 3,', 'kRenderThreadModes, 0,'),
+    ("rth-on-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, relaxed, declared: plain draws posted to the render "\n\s*"thread, the rest lent; reads ahead of the stream counted; Vulkan only \(elsewhere it runs as "\n\s*"off, said in the log\)"', '""'),
+    ("rth-projection-on-as-off", REGISTRY, r'resolution\.selected\[29\]\.mode == 3  \? RenderThread::On', 'resolution.selected[29].mode == 3  ? RenderThread::Off'),
     ("rth-on-not-split", REGISTRY, r'resolution\.selected\[24\]\.mode == 2 \|\| render_thread_on;', 'resolution.selected[24].mode == 2;'),
     ("rth-on-direct-buffer", REGISTRY, r': render_thread_on                  \? BufferCommands::Staged', ': render_thread_on                  ? BufferCommands::Direct'),
-    ("rth-projection-verify-as-lent", REGISTRY, r'resolution\.selected\[29\]\.mode == 2 \? RenderThread::Verify', 'resolution.selected[29].mode == 2 ? RenderThread::Lent'),
-    ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1   \? RenderThread::Lent', 'resolution.selected[28].mode == 1   ? RenderThread::Lent'),
+    ("rth-projection-verify-as-lent", REGISTRY, r'resolution\.selected\[29\]\.mode == 2  \? RenderThread::Verify', 'resolution.selected[29].mode == 2  ? RenderThread::Lent'),
+    ("rth-projection-reads-buffer-commands", REGISTRY, r'resolution\.selected\[29\]\.mode == 1  \? RenderThread::Lent', 'resolution.selected[28].mode == 1  ? RenderThread::Lent'),
     ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
     ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
     # front_publish (video_core/ring_publish.h), the registry entry and the projection.
@@ -311,11 +315,11 @@ MUTATIONS = [
     ("cc-keeps-gpu-thread-pin", REGISTRY, r'const bool gpu_thread_placement_pin = !capture_compat && resolution\.selected\[32\]\.mode == 1;', 'const bool gpu_thread_placement_pin = resolution.selected[32].mode == 1;'),
     ("cc-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "diagnostic: disables fastmem,', '{"on", "compat",\n     "diagnostic: disables fastmem,'),
     # macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1), the registry entry and the projection.
-    ("mqr-default-stale", REGISTRY, r'kMacroQueryReadsModes, 0,', 'kMacroQueryReadsModes, 1,'),
+    ("mqr-default-exact", REGISTRY, r'kMacroQueryReadsModes, 1,', 'kMacroQueryReadsModes, 0,'),
     ("mqr-projection-always-exact", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = false;'),
     ("mqr-projection-reads-capture-compat", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[33].mode == 1;'),
     ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
-    ("mqr-note-missing", REGISTRY, r'"relaxed, declared: a macro\'s read of a counter report does not catch the render thread up when only reports touched "\n     "its page \(render_thread=on\); counted; image A/B against exact owed before main"', '""'),
+    ("mqr-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, relaxed, declared: a macro\'s read of a counter report does not catch the "\n     "render thread up when only reports touched its page \(render_thread=on; inactive otherwise, said in the log\); "\n     "counted"', '""'),
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = resolution\.selected\[34\]\.mode == 1;', 'const bool macro_query_reads_stale = resolution.selected[34].mode == 1 || resolution.selected[29].mode == 3;'),
     # uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1), the registry entry and the projection.
     ("usr-default-on", REGISTRY, r'kUniformStreamReuseModes, 0,', 'kUniformStreamReuseModes, 1,'),
@@ -328,7 +332,8 @@ MUTATIONS = [
     ("gbm-verify-as-on", REGISTRY, r'resolution\.selected\[36\]\.mode == 2 \? GeometryBindMemo::Verify', 'resolution.selected[36].mode == 2 ? GeometryBindMemo::On'),
     ("gbm-projection-reads-uniform", REGISTRY, r'resolution\.selected\[36\]\.mode == 1   \? GeometryBindMemo::On', 'resolution.selected[35].mode == 1   ? GeometryBindMemo::On'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
-    ("gtp-default-pin", REGISTRY, r'kGpuThreadPlacementModes, 0,', 'kGpuThreadPlacementModes, 1,'),
+    ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
+    ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),
     ("gtp-projection-reads-front-publish", REGISTRY, r'resolution\.selected\[32\]\.mode == 1;', 'resolution.selected[31].mode == 1;'),
     ("gtp-pin-classified-compat", REGISTRY, r'\{"pin", "experimental",', '{"pin", "compat",'),
     ("gtp-plan-core-zero-allowed", GTP, r'if \(\(core\.mask & 1\) == 0 && gpu\.size\(\) < plan\.reserved\)', 'if (gpu.size() < plan.reserved)'),
@@ -414,8 +419,24 @@ MUTATIONS = [
     ("grain-value-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return SessionHeldWriteGrain\(\).grain;', 'return ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")).grain;'),
     ("default-manager-bypasses-registry", "core/gpu_dirty_memory_manager.h", r'GPUDirtyMemoryManager\{SessionDirtyGrain\(\), SessionDirtyStats\(\)\}', 'GPUDirtyMemoryManager{DirtyGrain::B4, SessionDirtyStats()}'),
 
+    # docs/draw-path-plan.md 32.215: the new base's defaults of front_wake, acquire_equal, front_release_notes, qmd_read and
+    # inline_upload_runs (the other six are above, with their entries).
+    ("fwk-default-sleep", REGISTRY, r'kFrontWakeModes, 1,', 'kFrontWakeModes, 0,'),
+    ("fwk-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-1: the front waits on an event \(new command, landed write on a waited "\n     "word\) and polls in short slices for guest CPU stores"', '""'),
+    ("rln-default-fenced", REGISTRY, r'kReleaseLandingModes, 0,', 'kReleaseLandingModes, 1,'),
+    ("aeq-default-drain", REGISTRY, r'kAcquireEqualModes, 1,', 'kAcquireEqualModes, 0,'),
+    ("aeq-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-3: an equal acquire is not drained for: a suspended one waits for the "\n     "latch of the landing write, a fresh one met by the published word and memory goes on"', '""'),
+    ("frn-default-inline", REGISTRY, r'kFrontReleaseNotesModes, 1,', 'kFrontReleaseNotesModes, 0,'),
+    ("frn-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-4: the front also notes 3D reports, copy semaphores and the releases "\n     "of QMDs launched by PCAS signals"', '""'),
+    ("qmd-default-flush", REGISTRY, r'kQmdReadModes, 1,', 'kQmdReadModes, 0,'),
+    ("qmd-default-direct", REGISTRY, r'kQmdReadModes, 1,', 'kQmdReadModes, 2,'),
+    ("qmd-inline-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, QR-1, exact: the QMD an inline launch has just written is served from "\n     "the engine\'s registers, other QMDs flush as before"', '""'),
+    ("iur-default-word", REGISTRY, r'kInlineUploadRunsModes, 1,', 'kInlineUploadRunsModes, 0,'),
+    ("iur-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: a compute macro\'s upload words that follow each other in the ring are "\n     "written as one inline upload per 4 KiB page"', '""'),
     # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
-    ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
+    ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 1,'),
+    ("nrb-default-fence", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 0,'),
+    ("nrb-early-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: as trap-async, the GPU writes over pages read before are copied back "\n     "after their dispatch and at frame end \(native channels only\)"', '""'),
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[43\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[42].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
     # Every mode but fence takes the traps (32.182 and 32.186).

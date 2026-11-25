@@ -11,7 +11,8 @@
 #include <string_view>
 #include <unordered_map>
 
-// docs/critical-path-study.md 8.6, SL-5 (policy gpu_written_lists=indirect, an experiment off by default): command list
+// docs/critical-path-study.md 8.6, SL-5 (policy gpu_written_lists=indirect, the default since docs/draw-path-plan.md
+// 32.215): command list
 // entries whose words the GPU wrote, carried without reading them back. Under "cut" the front drains the split at such an
 // entry, downloads its pages and composes it (video_core/gpu_written_list.h); here an entry of a kind this header knows
 // is parsed with placeholders in place of its words, and the back takes the words over on the host GPU. Every other

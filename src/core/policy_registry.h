@@ -149,24 +149,26 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. "force" (the
 // default until 2026-11-19, as before V1) forces the fences at every unmet acquire; "idle" releases them without forcing at the acquire
 // and forces them once per suspension, when the front has nothing else from the guest to process
-// (video_core/engines/native_acquire_fences.h). "quiet" is the default on the dev since draw-path-plan.md 30.7 (round
-// 71204fc); force stays selectable. "idle" is not the default because it breaks the image: the forced wait
-// also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
-// brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
-// selectable as an option, and since docs/draw-path-plan.md 32.202 it is in effect only on a channel whose GPU writes
-// arm read traps (native_read_back other than fence, a native channel), which deliver that data instead; elsewhere it is
-// in effect as quiet (Tegra::Engines::NativeAcquireFences::EffectiveMode, said by the puller). "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
+// (video_core/engines/native_acquire_fences.h). "quiet" was the default from draw-path-plan.md 30.7 (round 71204fc) to
+// 32.215; force stays selectable. "idle" alone breaks the image: the forced wait also delivered to the guest the
+// downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the brightness of the screen varies;
+// V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). So since docs/draw-path-plan.md 32.202 it is in
+// effect only on a channel whose GPU writes arm read traps (native_read_back other than fence, a native channel), which
+// deliver that data instead; elsewhere it is in effect as quiet (Tegra::Engines::NativeAcquireFences::EffectiveMode,
+// said by the puller). With that rule it is the default since docs/draw-path-plan.md 32.215 (with
+// native_read_back=trap-early); native_read_back=fence makes it quiet everywhere. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
 // their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
 inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
-     "in effect only on native channels with native_read_back other than fence (read traps deliver GPU-written data); "
-     "elsewhere in effect as quiet, as without traps the data arrives late (Ocarina: the brightness varies)"},
+     "default since draw-path-plan.md 32.215: in effect only on native channels with native_read_back other than fence "
+     "(read traps deliver GPU-written data); elsewhere in effect as quiet, as without traps the data arrives late "
+     "(Ocarina: the brightness varies)"},
     {"force", "compat", ""},
     {"quiet", "experimental",
-     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
-     "deliver); A/B against force owed before main"},
+     "mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to deliver); the "
+     "default until draw-path-plan.md 32.215, and what idle is in effect as where read traps do not arm"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -190,16 +192,18 @@ inline constexpr std::array<Machine::Mode, 3> kVkPipelineCacheModes{{
 // does not say exact: four limits are declared (a CPU rewrite of a GPU word after the submission, a remap between the
 // submission and the execution, a resumed entry, and GPU bytes past a binding's mark, 15.25), each with a counter. "off"
 // is the behaviour before: the copy from the submission or memory without a flush. "indirect" (docs/critical-path-study.md
-// 8.6, SL-5; experiment, off by default) is "cut" everywhere, except that an entry whose GPU-written words are of a kind
-// video_core/gpu_written_list_indirect.h carries is not read back: the front parses placeholders for its words and the
+// 8.6, SL-5; the default since docs/draw-path-plan.md 32.215, cut before) is "cut" everywhere, except that an entry whose
+// GPU-written words are of a kind video_core/gpu_written_list_indirect.h carries is not read back: the front parses placeholders for its words and the
 // back takes them over on the host GPU; every other entry and every other use of such a word falls back to "cut",
 // counted by reason. Read once by the DmaPusher and the buffer cache. No alias.
 inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
     {"cut", "experimental",
-     "new default; A/B against off owed before main; GPU bytes past a binding's mark are not consumed (counted; exact: "
+     "the default until draw-path-plan.md 32.215; GPU bytes past a binding's mark are not consumed (counted; exact: "
      "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB=0)"},
     {"off", "compat", ""},
-    {"indirect", "experimental", "experiment SL-5: cut, with the entries of the kinds it carries not read back"},
+    {"indirect", "experimental",
+     "default since draw-path-plan.md 32.215, SL-5: cut, with the entries of the kinds it carries not read back (only "
+     "the Vulkan backend carries them; elsewhere they fall back to cut, counted)"},
 }};
 // docs/draw-path-plan.md 11 (E2a) and 15: who answers "held" to a guest write on a page the GPU modified. "mirror" is the
 // default since the 2026-11-15 round (about 10% of the frame in FE; the A/B against "lock" is owed before main). "lock"
@@ -394,8 +398,9 @@ inline constexpr std::array<Machine::Mode, 4> kRenderThreadModes{{
                              "A/B against off owed"},
     {"verify", "experimental", "experiment: as lent, and the owner checks of the hand-off run; violations are counted "
                                "and logged"},
-    {"on", "experimental", "relaxed, declared: plain draws posted to the render thread, the rest lent; reads ahead of "
-                           "the stream counted; A/B against off owed"},
+    {"on", "experimental", "default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted to the render "
+                           "thread, the rest lent; reads ahead of the stream counted; Vulkan only (elsewhere it runs as "
+                           "off, said in the log)"},
 }};
 // docs/draw-path-plan.md 27 (C-3, relaxed) and video_core/engines/acquire_answer.h: how the split's front answers a native
 // semaphore acquire. "noted" is the default on the dev since draw-path-plan.md 30.7 (round 71204fc); "drain" (the exact one, selectable) drains the back before reading the word, as before; "noted" (relaxed,
@@ -432,17 +437,17 @@ inline constexpr std::array<Machine::Mode, 2> kFrontPublishModes{{
      "new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"},
 }};
 // gpu_thread_placement (docs/draw-path-plan.md 34, video_core/gpu_thread_placement.h): where the GPU threads and the
-// guest cores run. "off" (the default) leaves them to the system. "pin" (Windows; adapted from xFritchx bcb57076 and
+// guest cores run. "off" (the default until docs/draw-path-plan.md 32.215) leaves them to the system. "pin" (the default
+// since; Windows; adapted from xFritchx bcb57076 and
 // e9a04cc5) gives the split's front ("GPU"), its back ("GPUBack") and, when render_thread is not off, the render thread
 // ("GPURender") one physical core each, never the core of logical processor 0, and keeps the guest cores on every other
 // core, so no SMT sibling shares a GPU thread's core. Planned once from the topology and logged with the masks, or with
-// why nothing is placed (too few cores; another OS). Experiment with a destination: A/B against off on the user's machine.
-// No alias.
+// why nothing is placed (too few cores; another OS: a warning, once). No alias.
 inline constexpr std::array<Machine::Mode, 2> kGpuThreadPlacementModes{{
     {"off", "compat", ""},
     {"pin", "experimental",
-     "experiment: the GPU threads get a physical core each and the guest cores keep off them (Windows); A/B against "
-     "off owed"},
+     "default since draw-path-plan.md 32.215: the GPU threads get a physical core each and the guest cores keep off them "
+     "(Windows; elsewhere nothing is placed, said in the log)"},
 }};
 // capture_compat (docs/measurement.md 5): diagnostic mode for NVIDIA Nsight Graphics / RenderDoc capture. "off" (the
 // default) changes nothing; "on" disables fastmem, descriptor_buffer, aftermath, validation, async_presentation,
@@ -455,8 +460,9 @@ inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
      "vk_pipeline_cache, render_thread, draw_sides=parallel and gpu_thread_placement=pin for capture"},
 }};
 // macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1; video_core/render_view.h DecideMacroQueryRead): what a
-// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default) catches the render thread
-// up before every such read, as any read of guest memory does. "stale" (relaxed, declared; resolved at startup) lets the
+// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default until docs/draw-path-plan.md
+// 32.215) catches the render thread up before every such read, as any read of guest memory does. "stale" (the default
+// since; relaxed, declared; resolved at startup) lets the
 // read go on without catching R up (and without the query cache's fence release) when the range is a page that only
 // counter reports touched: no image, descriptor pool or render target of E's posts, none the buffer cache wrote, and the
 // GPU-written page bits fed (gpu_written_lists=cut). The value it reads may then lag the reports R has not played yet:
@@ -465,8 +471,9 @@ inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
 inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
     {"exact", "compat", ""},
     {"stale", "experimental",
-     "relaxed, declared: a macro's read of a counter report does not catch the render thread up when only reports touched "
-     "its page (render_thread=on); counted; image A/B against exact owed before main"},
+     "default since draw-path-plan.md 32.215, relaxed, declared: a macro's read of a counter report does not catch the "
+     "render thread up when only reports touched its page (render_thread=on; inactive otherwise, said in the log); "
+     "counted"},
 }};
 // uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1; video_core/buffer_cache/uniform_stream_reuse.h): the small
 // uniform buffers a draw streams to the GPU. "off" (the default, BC-U1-R) requests and fills a stream copy at every bind, as before. "on"
@@ -488,15 +495,15 @@ inline constexpr std::array<Machine::Mode, 5> kUniformStreamReuseModes{{
 // deleted does not change): an image the pass may not take does not spend that cap, and a second cap of 4096 images walked
 // per pass bounds its cost. Read by the texture cache at every pass. No alias.
 // front_wake (docs/critical-path-study.md 8.4 to 8.6, SL-1; video_core/front_wake.h): how the GPU thread's front waits with a
-// native channel suspended and the guest queue empty. "sleep" (the default) sleeps 1 ms and looks again, as before.
-// "event" (experiment) waits on an event a new guest command and a write landing on a waited word set, polling in 20 us
+// native channel suspended and the guest queue empty. "sleep" (the default until docs/draw-path-plan.md 32.215) sleeps
+// 1 ms and looks again, as before. "event" (the default since) waits on an event a new guest command and a write landing on a waited word set, polling in 20 us
 // slices for 500 us after its last progress (a guest CPU store sends nothing), then in 500 us sleeps. Read when the GPU
 // thread starts. No alias.
 inline constexpr std::array<Machine::Mode, 2> kFrontWakeModes{{
     {"sleep", "compat", ""},
     {"event", "experimental",
-     "experiment SL-1: the front waits on an event (new command, landed write on a waited word) and polls in short "
-     "slices for guest CPU stores; off by default"},
+     "default since draw-path-plan.md 32.215, SL-1: the front waits on an event (new command, landed write on a waited "
+     "word) and polls in short slices for guest CPU stores"},
 }};
 // release_landing (docs/critical-path-study.md 8.4 to 8.6, SL-2): where a release marked as a fence (IsAFence: a puller
 // semaphore release, a report with the fence bit, a plain QMD release, a DMA semaphore) lands; a QMD release that adds
@@ -513,8 +520,9 @@ inline constexpr std::array<Machine::Mode, 2> kReleaseLandingModes{{
      "unmet acquire does not wait for the GPU; off by default"},
 }};
 // acquire_equal (docs/critical-path-study.md 8.3 to 8.6, SL-3): how the front answers an AcquireEqual semaphore acquire
-// without draining the back. "drain" (the default) as before: a fresh one never answers from a published word, and every
-// poll of a suspended one drains. "latched" (experiment; the model of xDarkWindx/xLichx 1d471c6, nx2.h
+// without draining the back. "drain" (the default until docs/draw-path-plan.md 32.215) as before: a fresh one never
+// answers from a published word, and every poll of a suspended one drains. "latched" (the default since; the model of
+// xDarkWindx/xLichx 1d471c6, nx2.h
 // Nx2SemaphoreWaiters and puller.cpp CanResumeAcquire): a poll of a suspended one waits for the latch the landing write
 // lights (the back or the fence thread; the guest CPU is seen by the 1 ms valve), and a fresh one whose target the back
 // published, with no release queued and the word in memory equal, goes on without the drain. Needs the notes of
@@ -522,21 +530,22 @@ inline constexpr std::array<Machine::Mode, 2> kReleaseLandingModes{{
 inline constexpr std::array<Machine::Mode, 2> kAcquireEqualModes{{
     {"drain", "compat", ""},
     {"latched", "experimental",
-     "experiment SL-3: an equal acquire is not drained for: a suspended one waits for the latch of the landing write, a "
-     "fresh one met by the published word and memory goes on; off by default"},
+     "default since draw-path-plan.md 32.215, SL-3: an equal acquire is not drained for: a suspended one waits for the "
+     "latch of the landing write, a fresh one met by the published word and memory goes on"},
 }};
 
 // front_release_notes (docs/critical-path-study.md 8.3 to 8.6, SL-4; video_core/engines/front_release_notes.h): which
-// releases the split's front notes for acquire_answer. "inline" (the default) as before: puller releases and the inline
-// QMDs that launch at once with no dependency. "all" (experiment; own port of the mechanism of xDarkWindx/xLichx 1d471c6,
+// releases the split's front notes for acquire_answer. "inline" (the default until docs/draw-path-plan.md 32.215) as
+// before: puller releases and the inline QMDs that launch at once with no dependency. "all" (the default since; own port
+// of the mechanism of xDarkWindx/xLichx 1d471c6,
 // front_qmd.h, maxwell_3d.cpp FrontNoteReport, dma_pusher.cpp NoteEngineWrites): also the 3D engine's reports, the copy
 // engine's semaphores and the releases of compute QMDs launched by PCAS signals, which the front predicts by running the
 // QMD scheduling on a table of its own. Read when the split starts. No alias.
 inline constexpr std::array<Machine::Mode, 2> kFrontReleaseNotesModes{{
     {"inline", "compat", ""},
     {"all", "experimental",
-     "experiment SL-4: the front also notes 3D reports, copy semaphores and the releases of QMDs launched by PCAS "
-     "signals; off by default"},
+     "default since draw-path-plan.md 32.215, SL-4: the front also notes 3D reports, copy semaphores and the releases "
+     "of QMDs launched by PCAS signals"},
 }};
 inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
     {"skip-free", "experimental",
@@ -560,20 +569,20 @@ inline constexpr std::array<Machine::Mode, 3> kGeometryBindMemoModes{{
     {"verify", "experimental", "diagnostic: computes as off and compares what on would keep or skip"},
 }};
 // qmd_read (experiment QR-1, video_core/qmd_read.h): how the compute engine reads a QMD it is about to run (the 256-byte
-// descriptor NativeQmdScheduler::Signal fetches). "flush" (the default) reads it through MemoryManager::ReadBlock, which
-// first flushes the GPU-modified regions under it to guest memory (a download, so a wait for the GPU), as before.
-// "inline" (experiment; EXACT) serves from the engine's registers the read of the QMD the inline launch (method 0x107)
+// descriptor NativeQmdScheduler::Signal fetches). "flush" (the default until docs/draw-path-plan.md 32.215) reads it
+// through MemoryManager::ReadBlock, which first flushes the GPU-modified regions under it to guest memory (a download, so
+// a wait for the GPU), as before. "inline" (the default since; EXACT) serves from the engine's registers the read of the QMD the inline launch (method 0x107)
 // has just written, at the same address and inside that launch: nothing runs on the back between the write and the read,
 // and what the GPU had pending on those bytes was written before the inline copy; every other read flushes. "direct"
 // (experiment; RELAXED, declared) is "inline" and reads the other QMDs from guest memory as it is
 // (MemoryManager::ReadBlockUnsafe): a field the GPU wrote that was not downloaded yet reads stale. "verify" reads the way
 // of "direct" and the way of "flush", compares per scope (inline, other), counts and logs, and uses the flushing read.
-// Read when a compute engine is made. No alias. Destination: promotion or retirement after the measure.
+// Read when a compute engine is made. No alias.
 inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
     {"flush", "compat", ""},
     {"inline", "experimental",
-     "experiment QR-1, exact: the QMD an inline launch has just written is served from the engine's registers, other "
-     "QMDs flush as before; off by default"},
+     "default since draw-path-plan.md 32.215, QR-1, exact: the QMD an inline launch has just written is served from "
+     "the engine's registers, other QMDs flush as before"},
     {"direct", "experimental",
      "experiment QR-1, relaxed: as inline, and the other QMDs are read from guest memory without the flush of the "
      "GPU-modified region (no wait for the GPU); a field the GPU wrote and that was not downloaded yet reads stale; off "
@@ -584,16 +593,16 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
 }};
 // native_read_back (experiment, docs/draw-path-plan.md 32.182; port of the read traps of xLichx 1d471c6): how GPU-written
 // buffer data of a native channel (native tiling, BufferCache::AsyncBufferDownloads false) reaches guest memory. "fence"
-// (the default) as before: a guest read of a cached page only notes its pages (cpu_read_ranges) and the GPU writes there
+// (the default until docs/draw-path-plan.md 32.215) as before: a guest read of a cached page only notes its pages (cpu_read_ranges) and the GPU writes there
 // are copied back at the next fence. "trap" (experiment): a GPU write arms read traps on its pages instead of a fence copy;
 // the guest's first read of an armed page that the GPU modified flushes it on demand (GPU::OnCPURead, a synchronous
 // download), together with the GPU writes over the pages read before; armed pages drop the cores' cached read areas, and
 // with reactive flushing off they lose read permission until that read (selective protection). Other channels keep their
-// copies at fences. Read once per process. No alias. Destination: promotion or retirement after the measure.
+// copies at fences. Read once per process. No alias.
 // "trap-async" (experiment, 32.186 step 2; after the asynchronous read-back of xLichx 1d471c6): as trap, but the GPU side
 // submits the read's download without waiting for the host GPU; the reading guest thread waits for its tick and writes
 // guest memory, while the GPU side goes on (Vulkan; elsewhere as trap).
-// "trap-early" (experiment, docs/draw-path-plan.md 32.188; after the early downloads of xLichx 1d471c6,
+// "trap-early" (the default since docs/draw-path-plan.md 32.215; 32.188, after the early downloads of xLichx 1d471c6,
 // BufferCache::RecordEarlyDownloads): as trap-async, and the GPU writes over the pages the guest read before are copied
 // back right after the dispatch that wrote them and at the end of each frame, so that a later read finds them landed or
 // in flight. "trap-early-check": as trap-early, and every read an early copy serves is compared with a synchronous
@@ -607,8 +616,8 @@ inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
      "experiment: as trap, the reading guest thread waits for the download and writes it, not the GPU thread; off by "
      "default"},
     {"trap-early", "experimental",
-     "experiment: as trap-async, the GPU writes over pages read before are copied back after their dispatch and at "
-     "frame end; off by default"},
+     "default since draw-path-plan.md 32.215: as trap-async, the GPU writes over pages read before are copied back "
+     "after their dispatch and at frame end (native channels only)"},
     {"trap-early-check", "experimental",
      "experiment: as trap-early, each read an early copy serves is compared with a synchronous download; off by "
      "default"},
@@ -635,15 +644,16 @@ inline constexpr std::array<Machine::Mode, 4> kDrawHandoffModes{{
 }};
 // inline_upload_runs (experiment, docs/draw-path-plan.md 32.199): how the back thread writes the data words a compute
 // macro sends to the upload port one by one (with the GPU thread split; native channels, a linear upload of one line).
-// "word" (the default) as before: each word is its own inline upload (AccelerateInlineToMemory). "run" (experiment): a
+// "word" (the default until docs/draw-path-plan.md 32.215) as before: each word is its own inline upload
+// (AccelerateInlineToMemory). "run" (the default since): a
 // word the next ring entry continues is kept in the upload's buffer and written with the words after it, one upload per
 // run inside one 4 KiB page (video_core/inline_upload_runs.h); the bytes and their places are the same. Read once per
-// process. No alias. Destination: promotion or retirement after the measure.
+// process. No alias.
 inline constexpr std::array<Machine::Mode, 2> kInlineUploadRunsModes{{
     {"word", "compat", ""},
     {"run", "experimental",
-     "experiment: a compute macro's upload words that follow each other in the ring are written as one inline upload "
-     "per 4 KiB page; off by default"},
+     "default since draw-path-plan.md 32.215: a compute macro's upload words that follow each other in the ring are "
+     "written as one inline upload per 4 KiB page"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
@@ -676,9 +686,9 @@ inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"front_instance_loop", kFrontInstanceLoopModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_table_depth_compare", kBufferTableDepthCompareModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"compute_write_order", kComputeWriteOrderModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_acquire_fences", kNativeAcquireFencesModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_acquire_fences", kNativeAcquireFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"vk_pipeline_cache", kVkPipelineCacheModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_written_lists", kGpuWrittenListsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_written_lists", kGpuWrittenListsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"held_write_answer", kHeldWriteAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_memory_reads", kMacroMemoryReadsModes, 2, Machine::Boundary::Process, "", nullptr, "", {}},
     {"guest_memory_import", kGuestMemoryImportModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
@@ -692,23 +702,23 @@ inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"superseded_targets", kSupersededTargetsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"macro_on_back", kMacroOnBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"buffer_commands", kBufferCommandsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"render_thread", kRenderThreadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"render_thread", kRenderThreadModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_publish", kFrontPublishModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"gpu_thread_placement", kGpuThreadPlacementModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"gpu_thread_placement", kGpuThreadPlacementModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_query_reads", kMacroQueryReadsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_stream_reuse", kUniformStreamReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"geometry_bind_memo", kGeometryBindMemoModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"front_wake", kFrontWakeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_wake", kFrontWakeModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"release_landing", kReleaseLandingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"native_read_back", kNativeReadBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"front_release_notes", kFrontReleaseNotesModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"qmd_read", kQmdReadModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"native_read_back", kNativeReadBackModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_handoff", kDrawHandoffModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"inline_upload_runs", kInlineUploadRunsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"inline_upload_runs", kInlineUploadRunsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).

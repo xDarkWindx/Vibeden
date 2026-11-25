@@ -312,6 +312,11 @@ MUTATIONS = [
     ('gpu-lists-line-always', 'if (!emit || Core::Policy::Session().gpu_written_lists_cut) {', 'if (true) {', [POLICY]),
     # QR-1: the QMD reads line prints with the policy at flush too.
     ('qmd-line-always', 'qmd_mode != QmdRead::Mode::Flush) {', 'true) {', [POLICY]),
+    # draw-path-plan 32.215: the read back line prints with fence too.
+    ('read-back-line-always', '            read_back != Core::Policy::NativeReadBack::Fence) {\n            STATS_LINE(Storage, Medium, false,\n                       "Read back (native_read_back',
+     '            true) {\n            STATS_LINE(Storage, Medium, false,\n                       "Read back (native_read_back', [POLICY]),
+    # draw-path-plan 32.215: the inline upload runs line prints with word too.
+    ('upload-runs-line-always', 'runs_mode != InlineUploadRuns::Mode::Word) {', 'true) {', [POLICY]),
     # 3.38: the short form of an alarm prints without the alarm.
     ('alarm-only-ignores-alarm', '        if (emit && (alarm)) {', '        if (emit) {', [ALARMS]),
     # 3.38: the draw ends line keeps its full form below its level (zeros for what was not counted).
