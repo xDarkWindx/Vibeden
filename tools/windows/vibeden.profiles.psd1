@@ -57,6 +57,10 @@
         # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
         # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
         iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }
+        # draw-path-plan 32.204 (experiment): payload releases and clean memory flushes go on without catching the render
+        # thread up. The arm: "base-nova rcc"; rccv: decides as rcc, catches up as before and compares (a check, slower).
+        rcc      = @{ EDEN_POLICY = 'render_catch_ups=cut' }
+        rccv     = @{ EDEN_POLICY = 'render_catch_ups=verify' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
