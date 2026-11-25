@@ -55,6 +55,7 @@ add_library(core STATIC
     device_memory_manager.h
     held_write_policy.h
     policy_registry.h
+    read_trap_pages.h
     device_memory_manager.inc
     file_sys/bis_factory.cpp
     file_sys/bis_factory.h

@@ -14,6 +14,7 @@
 #include <boost/container/static_vector.hpp>
 
 #include "common/common_types.h"
+#include "core/policy_registry.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_skip.h"
 #include "video_core/render_thread.h"
@@ -110,6 +111,7 @@ public:
     bool MustFlushRegion(DAddr addr, u64 size,
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
+    void FlushRegionForRead(DAddr addr, u64 size) override;
     void NoteDirectGuestWrite(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
@@ -427,6 +429,9 @@ private:
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
+    /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
+    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
     /// docs/draw-path-plan.md 32.175 (report_fences, experiment): the releases SL-2 lands behind a fence share one fence.
     /// `batched`: batched or posted, active (release_landing=fenced and render_thread=on); `posts`: posted. `since_flush`:
     /// releases E accepted or batched since its last flush (E's only). `pending`: set by E with the first of them, cleared

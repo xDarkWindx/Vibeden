@@ -12,12 +12,14 @@
 #include <span>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "common/assert.h"
 #include "common/atomic_ops.h"
 #include "common/common_types.h"
 #include "common/heap_tracker.h"
+#include "common/log_budget.h"
 #include "common/logging.h"
 #include "common/page_table.h"
 #include "common/scope_exit.h"
@@ -32,6 +34,7 @@
 #include "core/hle/kernel/k_process.h"
 #include "core/memory.h"
 #include "core/policy_registry.h"
+#include "core/read_trap_pages.h"
 #include "core/virtual_address_range.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/list_diag.h"
@@ -494,6 +497,10 @@ struct Memory::Impl {
                 perm |= Common::MemoryPermission::Write;
             }
             host_buffer->Protect(vaddr, size, perm);
+            // docs/draw-path-plan.md 32.182: a page armed by a read trap that is cached again with read permission loses it.
+            if (read_traps_policy && cached && perm != Common::MemoryPermission{}) [[unlikely]] {
+                ProtectArmedPages(vaddr, size);
+            }
         }
 
         // Iterate over a contiguous CPU address space, which corresponds to the specified GPU
@@ -551,6 +558,128 @@ struct Memory::Impl {
                     UNREACHABLE();
                 }
             }
+        }
+    }
+
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; port of ReadTrapsEnabled of xLichx 1d471c6): the
+    /// core protects armed pages itself only without reactive flushing (core/read_trap_pages.h, SelectiveProtection).
+    [[nodiscard]] bool SelectiveReadTraps() const {
+        return ReadTraps::SelectiveProtection(read_traps_policy, Settings::values.use_reactive_flushing.GetValue(),
+                                              current_page_table != nullptr && current_page_table->fastmem_arena != nullptr,
+                                              Settings::values.cpu_backend.GetValue() == Settings::CpuBackend::Nce);
+    }
+
+    /// A GPU write of a native channel armed read traps on [vaddr, vaddr + size) (BufferCache::ArmReadTraps, through the
+    /// device memory manager; the back, under the buffer cache's mutex). The cores drop their cached read areas, so the
+    /// next read there asks the rasterizer; with selective protection the cached pages also lose read permission until
+    /// that read. Port of RasterizerArmReadTraps of xLichx 1d471c6; the blanket protection of reactive flushing is used
+    /// as it is instead of being turned off.
+    void RasterizerArmReadTraps(u64 vaddr, u64 size) {
+        namespace BackStats = VideoCommon::BackStats;
+        const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                             VideoCommon::BackStatsSelection::Level::Medium);
+        if (!read_traps_policy) [[unlikely]] {
+            // Only native_read_back=trap arms: an arm without it is a defect of the caller, said and dropped.
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_Memory, "[ReadBack] read trap armed at {:#x} ({} bytes) without native_read_back=trap; "
+                                     "ignored; {} in this session", vaddr, size, note.total);
+            }
+            return;
+        }
+        if (vaddr == 0 || size == 0 || current_page_table == nullptr ||
+            !AddressSpaceContains(*current_page_table, vaddr, size)) [[unlikely]] {
+            if (stats) {
+                BackStats::Add(BackStats::shared.read_trap_arm_outside, 1);
+            }
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_Memory, "[ReadBack] read trap at {:#x} ({} bytes) outside the address space; not armed; "
+                                       "{} in this session", vaddr, size, note.total);
+            }
+            return;
+        }
+        const bool selective = SelectiveReadTraps();
+        static std::once_flag mode_logged;
+        std::call_once(mode_logged, [selective] {
+            LOG_INFO(HW_Memory,
+                     "[ReadBack] native_read_back=trap: GPU writes of native channels arm read traps; read protection: {}",
+                     selective ? "selective (reactive flushing off: only armed pages, until their first read)"
+                               : "the blanket one (reactive flushing on, or no fastmem): armed pages drop the cores' "
+                                 "read areas");
+        });
+        if (stats) {
+            BackStats::Add(BackStats::shared.read_trap_core_arms, 1);
+        }
+        // Before the protection: a read inside an area a core keeps would skip the flush of this trap. A read between the
+        // two reads guest memory directly, racing the GPU write that armed it.
+        read_trap_generation.fetch_add(1, std::memory_order_release);
+        if (!selective) {
+            return;
+        }
+        const u64 first = vaddr >> YUZU_PAGEBITS;
+        const u64 end = ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1;
+        u64 protected_pages = 0;
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            protected_pages = read_trap_pages.Arm(
+                first, end,
+                [this](u64 page) {
+                    return std::as_const(current_page_table->entries)[page].Type() ==
+                           Common::PageType::RasterizerCachedMemory;
+                },
+                [this](u64 run_first, u64 run_pages) {
+                    host_buffer->Protect(run_first << YUZU_PAGEBITS, run_pages << YUZU_PAGEBITS,
+                                         Common::MemoryPermission{});
+                });
+        }
+        if (protected_pages != 0) {
+            // As the reference: an area a core made while the pages were being protected is dropped too.
+            read_trap_generation.fetch_add(1, std::memory_order_release);
+        }
+        if (stats) {
+            BackStats::Add(BackStats::shared.read_trap_pages_protected, protected_pages);
+        }
+    }
+
+    /// Whether a page of [vaddr, vaddr + size) is armed (selective protection only). Without the mutex when none is.
+    [[nodiscard]] bool ReadTrapArmed(u64 vaddr, u64 size) {
+        if (read_trap_pages.Count() == 0) {
+            return false;
+        }
+        std::scoped_lock lock{read_trap_mutex};
+        return read_trap_pages.Armed(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1);
+    }
+
+    /// RasterizerMarkRegionCached gave [vaddr, vaddr + size) read permission: its armed pages lose it again.
+    void ProtectArmedPages(u64 vaddr, u64 size) {
+        if (read_trap_pages.Count() == 0) {
+            return;
+        }
+        std::scoped_lock lock{read_trap_mutex};
+        read_trap_pages.Reprotect(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1, [this](u64 page) {
+            host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE, Common::MemoryPermission{});
+        });
+    }
+
+    /// A read of a cached page reached the rasterizer: the traps of its pages did their job. The page stays cached, so it
+    /// gets read permission only (writes stay trapped).
+    void DisarmReadTraps(u64 vaddr, size_t size) {
+        if (read_trap_pages.Count() == 0) {
+            return;
+        }
+        u64 disarmed = 0;
+        {
+            std::scoped_lock lock{read_trap_mutex};
+            disarmed = read_trap_pages.Disarm(vaddr >> YUZU_PAGEBITS, ((vaddr + size - 1) >> YUZU_PAGEBITS) + 1,
+                                              [this](u64 page) {
+                                                  host_buffer->Protect(page << YUZU_PAGEBITS, YUZU_PAGESIZE,
+                                                                       Common::MemoryPermission::Read);
+                                              });
+        }
+        if (disarmed != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                            VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_pages_disarmed, disarmed);
         }
     }
 
@@ -657,7 +786,12 @@ struct Memory::Impl {
         if (auto const ptr = GetPointerImpl(addr, [addr]() {
             LOG_ERROR(HW_Memory, "Unmapped Read{} @ {:#016x}", sizeof(T) * 8, addr);
         }, [&]() {
-            HandleRasterizerDownload(addr, sizeof(T));
+            // docs/draw-path-plan.md 32.182: with selective read traps, a read of a cached page none armed is served
+            // from guest memory, as the fastmem read of it is (reactive flushing off).
+            if (!read_traps_policy ||
+                ReadTraps::AsksRasterizer(SelectiveReadTraps(), ReadTrapArmed(addr & 0xffffffffffffULL, sizeof(T)))) {
+                HandleRasterizerDownload(addr, sizeof(T));
+            }
         }); ptr) [[likely]] {
             // It may be tempting to rewrite this particular section to use "reinterpret_cast";
             // afterall, it's trivially copyable so surely it can be copied ov- Alignment.
@@ -750,6 +884,21 @@ struct Memory::Impl {
         const size_t core = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(core);
         auto& current_area = rasterizer_read_areas[core];
+        if (read_traps_policy) [[unlikely]] {
+            // docs/draw-path-plan.md 32.182: an arm since this core made its area may lie inside it.
+            const u64 generation = read_trap_generation.load(std::memory_order_acquire);
+            if (core < read_area_generations.size() && read_area_generations[core] != generation) {
+                if (current_area.end_address != current_area.start_address &&
+                    VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                   VideoCommon::BackStatsSelection::Level::Medium)) {
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_area_drops, 1);
+                }
+                current_area = {};
+                read_area_generations[core] = generation;
+            }
+            // Before the area: a page armed inside a kept area was flushed with that area, and stays readable now.
+            DisarmReadTraps(v_address & 0xffffffffffffULL, size); // AARCH64 masks the upper 16 bits, as GetPointerImpl
+        }
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             const DAddr end_address = address + size;
             if (current_area.start_address <= address && end_address <= current_area.end_address)
@@ -924,6 +1073,14 @@ struct Memory::Impl {
     Common::PageTable* current_page_table = nullptr;
 
     std::array<VideoCore::RasterizerDownloadArea, Core::Hardware::NUM_CPU_CORES> rasterizer_read_areas{};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process): the arm count
+    /// each core's area was made under, the count, and the armed pages of selective protection (under read_trap_mutex,
+    /// a leaf: nothing else is taken under it).
+    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
+    std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
+    std::atomic<u64> read_trap_generation{};
+    std::mutex read_trap_mutex;
+    ReadTraps::Pages read_trap_pages;
     std::array<GPUDirtyState, Core::Hardware::NUM_CPU_CORES> rasterizer_write_areas{};
     std::array<Common::ScratchBuffer<u32>, Core::Hardware::NUM_CPU_CORES> scratch_buffers{};
     std::span<Core::GPUDirtyMemoryManager> gpu_dirty_managers;
@@ -1110,6 +1267,10 @@ Result Memory::FlushDataCache(Common::ProcessAddress dest_addr, const std::size_
 
 void Memory::RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, bool cached) {
     impl->RasterizerMarkRegionCached(GetInteger(vaddr), size, cached);
+}
+
+void Memory::RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size) {
+    impl->RasterizerArmReadTraps(GetInteger(vaddr), size);
 }
 
 void Memory::MarkRegionDebug(Common::ProcessAddress vaddr, u64 size, bool debug) {

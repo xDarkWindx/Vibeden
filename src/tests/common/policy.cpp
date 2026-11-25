@@ -69,7 +69,7 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-sixth to the fifty-seventh, at their defaults
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-seventh to the fifty-eighth, at their defaults
 // (today's routes) end every line.
 const std::string routes_default = [] {
     std::string text;
@@ -80,9 +80,12 @@ const std::string routes_default = [] {
     }
     return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
 }();
-// The forty-fifth (docs/draw-path-plan.md 32.180, list_draw_on_back) at its default (refuse) comes before them.
+// The forty-sixth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before them.
+const std::string native_read_back_default =
+    ", native_read_back=fence (origin: default; compat; boundary: process)" + routes_default;
+// The forty-fifth (docs/draw-path-plan.md 32.180, list_draw_on_back) at its default (refuse) comes before it.
 const std::string list_draw_on_back_default =
-    ", list_draw_on_back=refuse (origin: default; compat; boundary: process)" + routes_default;
+    ", list_draw_on_back=refuse (origin: default; compat; boundary: process)" + native_read_back_default;
 // The forty-fourth (docs/draw-path-plan.md 32.175, report_fences) at its default (own) comes before it.
 const std::string report_fences_default =
     ", report_fences=own (origin: default; compat; boundary: process)" + list_draw_on_back_default;
@@ -1454,7 +1457,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 57);
+    CHECK(P::kEntries.size() == 58);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2949,11 +2952,11 @@ TEST_CASE("policy list_draw_on_back: refuse by default, owner and reads selectab
         ", list_draw_on_back=owner (origin: EDEN_POLICY; experimental: experiment: with macro_on_back on, an SL-5 draw "
         "call is carried unless a back-run call owns the draw parameters or a register the call reads or writes; off by "
         "default; boundary: process)" +
-        routes_default));
+        native_read_back_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}), {}, settings)[0].text.ends_with(
         ", list_draw_on_back=reads (origin: EDEN_POLICY; experimental: experiment: as owner, refused only by a back-owned "
         "register the call reads; off by default; boundary: process)" +
-        routes_default));
+        native_read_back_default));
     // The policies it acts with do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "gpu_written_lists=indirect,macro_on_back=verify"}}).list_draw_on_back ==
           P::ListDrawOnBack::Refuse);
@@ -2976,8 +2979,44 @@ TEST_CASE("policy list_draw_on_back: refuse by default, owner and reads selectab
     CHECK(P::kEntries[44].default_mode == 0);
     CHECK(P::kEntries[44].alias.empty());
     CHECK(P::kEntries[44].parse_alias == nullptr);
-    CHECK(P::kFirstRoutePolicy == 45);
+    CHECK(P::kFirstRoutePolicy == 46);
     CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Refuse)} == P::kEntries[44].modes[0].name);
     CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Owner)} == P::kEntries[44].modes[1].name);
     CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Reads)} == P::kEntries[44].modes[2].name);
+}
+
+TEST_CASE("policy native_read_back: fence by default, trap selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().native_read_back == P::NativeReadBack::Fence);
+    CHECK(Resolve().resolution.problems.empty());
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_read_back == P::NativeReadBack::Trap);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=fence"}}).native_read_back == P::NativeReadBack::Fence);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}), {}, settings)[0].text.ends_with(
+        ", native_read_back=trap (origin: EDEN_POLICY; experimental: experiment: native channels copy GPU-written buffer "
+        "data back when the guest reads an armed page, not at fences; off by default; boundary: process)" +
+        routes_default));
+    // The policies of its measuring arm do not move it, and it moves none of them.
+    CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,render_thread=on"}}).native_read_back ==
+          P::NativeReadBack::Fence);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).list_draw_on_back == P::ListDrawOnBack::Refuse);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).routes == VideoCommon::RenderRoute::Selection{});
+    for (const char* raw : {"native_read_back=Trap", "native_read_back=", "native_read_back=1",
+                            "native_read_back=trap,native_read_back=fence"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.native_read_back == P::NativeReadBack::Fence);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[45].name == "native_read_back");
+    CHECK(P::kEntries[45].modes.size() == 2);
+    CHECK(P::kEntries[45].modes[0].name == "fence");
+    CHECK(P::kEntries[45].modes[1].name == "trap");
+    CHECK(P::kEntries[45].default_mode == 0);
+    CHECK(P::kEntries[45].alias.empty());
+    CHECK(P::kEntries[45].parse_alias == nullptr);
+    CHECK(P::kFirstRoutePolicy == 46);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[45].modes[0].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[45].modes[1].name);
 }

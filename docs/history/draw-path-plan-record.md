@@ -9370,3 +9370,150 @@ trás de ~24 para 15 a 16 ms de trabalho e de ~8,6 para ~2 ms parada.
 - **Classe:** cada passo entra como experimento atrás de política, desligado (`AGENTS.md` 4.1); promoção com desenho e
   revisão depois da medida.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.171 A nossa trás por função em `aece14ca`, contra o Fritchii v6.2 (planejador, 2026-11-24; captura do usuário de `combo-sl`, 2,05 s, ~52 quadros, 14.206 amostras, PDB casado; `perfil-cpu-20261124-070857_Main_combo-sl_aece14c.json.gz` na pasta da rodada)
+
+ms por quadro, inclusivo; o nosso lado tem ±5% (o número de quadros da janela vem do overlay) e rodou sob a captura.
+
+| | Fritchii v6.2 (32.168) | Nós |
+| --- | --- | --- |
+| **Trás na CPU** | 15,4 | 28,2 |
+| giro (laço e espera da render) | ~1,7 | 5,2 (`BackLoopImpl` 3,3; `RenderThread::Channel` 2,0) |
+| **Draw** | 7,9 | 10,3 |
+| · metade de buffers (`MemStage::FillDrawHere` lá; `ConfigureSplitImpl` aqui) | 5,3 | 5,3 |
+| · handles e pacote para a render | ~1 | 3,4 (`CaptureHandles` 1,35; `RenderViewState::Fill` 1,32; `TryPostDraw` próprio 0,72) |
+| · busca do pipeline | 0,6 | 0,6 |
+| **Compute** | 1,9 | 4,7 (dispatch 1,75 contra 1,04 lá; upload inline 1,56; report com fence 0,74) |
+| **3D fora do draw** | 2,3 | 4,1 (query 1,16 contra 0,46; uniformes 1,18; `CatchUpRender` em reset e idle 0,45) |
+| **Render: tocar os draws** | 4,7 | 8,9 (`ConfigureImpl` 7,05 contra 2,8 lá) |
+| giro da render | ~7,6 | 9,75 |
+| **Frente na CPU** | 15,1 | 21,4 (`WaitForBack` 7,0 de giro) |
+
+- **A marca de decisão de 32.167 passa com o build de hoje:** trabalho da trás ~22,2 contra ~13,7 ms (CPU menos o giro e, aqui, ~0,8 de
+  custo da própria captura; 8,5 de diferença);
+  draw 2,4, compute 2,8 e 3D fora do draw 1,8 explicam 7,0.
+- **A forma da divisão do draw é a mesma** (buffers na trás, pipeline e imagens na render): a parte de 32.160 retirada em
+  32.167 estava certa na forma e errada no custo. A diferença do draw na trás é o que se paga para **entregar** o draw à
+  render (handles e pacote, 3,4 contra ~1), não uma etapa que falte mover.
+- **A render também custa o dobro por draw** (8,9 contra 4,7), mas gira 9,75 ms: não limita hoje.
+- **`CatchUpRender` soma 1,9 ms por quadro na trás** (giro esperando a render em leitura de macro, reset de contador,
+  upload inline, idle), fora do draw.
+- **Ordem:** primeiro a espera (32.170: sem ela nenhum corte de trabalho virou quadro, como o P-4); depois, por tamanho,
+  compute (2,8), entrega do draw (2,4), 3D fora do draw (1,8). Desenho de cada um só depois do teste de 32.170.
+
+### 32.175 Relato: passo 1 de 32.174, fences dos releases do SL-2 em lote e reports com fence para a render (`report_fences`) (codador, 2026-11-25; `704a6a19..a562eefd`)
+
+```text
+Item: SP passo 1 (32.174). Commits: `704a6a19..a562eefd` (2 commits). Relato: `draw-path-plan.md` 32.175.
+Harnesses: query-publication `fence.sh`: 19 casos / 200 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12;
+  policy-harness: 113 casos / 2.413 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  frame-stats-harness: 521 casos / 1.347.450 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos / 1.273
+  asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12.
+Mutações: 7 de 7 derrubadas por asserção (fence_manager.h 5, PostsQuery 1, projeção da política 1); controle 0 de 3 casos
+  `[batched]`, 0 de 69 `[render-view]`.
+msvc-check: `704a6a19`, 10 arquivos: 9 conferidos com 0 achados; 31 no `fence_manager_deferred.cpp` (parcial, só do harness com stubs).
+Não compilou na nuvem: `vk_rasterizer.cpp`/`.h`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o mecanismo inteiro (fence por lote, posto na render, espera da Frente), a imagem e o ganho na trás.
+Custo esperado: com `own`, um teste de bool por fence da trás e `CarriedOp` de 32 para 48 bytes.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Política `report_fences`** (`own` padrão, `batched`, `posted`): só age com `release_landing=fenced` e `render_thread=on`;
+  fora disso `[ReportFences] ... is inactive`. Linha `Release fences (report_fences=...)` (split, `medium`): releases no lote
+  por segundo, fences que cobriram lote e releases por fence, os que a trás pôs no lote ela mesma, reports com fence postos na
+  render, e os flushes da trás por motivo (anel seco, dreno da Frente, teto de 32, já coberto). Perfis `rfb` e `rfp`.
+- **O que saiu da trás:** com `batched`, o fence próprio de cada release (`SignalFenceBehind` -> `SignalFenceBatched`); com
+  `posted`, também o `CatchUpRender` e o `CounterReportAt` do report payload ou samples com fence (`TryPostQuery`, carregado no
+  próximo pacote): 3D (`Query`), compute (`NativeQmdScheduler` -> `QueryAtDevice`), puller (`PublishRelease`). A render só
+  junta a operação ao lote; **o fence continua só na trás**, com a render alcançada (`FlushBatchedFences`): fence na render
+  faria `CommitAsyncFlushes` gravar downloads de draws que a trás já preparou e a render ainda não gravou.
+- **Ficou na trás (fora desta entrega):** `TryPostQuery` dos samples (`TryReserveQuery` 0,48 ms, `WfiSyncPages::Note`
+  0,13); `ResetCounter` de tipo que não é samples e o recusado pelo orçamento (`CatchUpRender`); `SignalSyncPoint` (fence
+  próprio, cobre o lote); `WaitForIdle`; o payload sem fence (`PublishEarly`, escrito na hora). O balde de query da trás
+  não chega a 0,5 ms só com isto (hipótese: sobra ~0,7 ms dos samples).
+- **Lacuna decidida, thread:** a Frente espera `fence_batch.pending` (como os carregados) em `WaitRenderAtFrontDrain`; a
+  trás o limpa ao fazer o fence no anel seco ou quando a Frente pede (`FlushCarriedOnBack`). Invariante: a trás nunca dorme
+  com lote sem fence.
+- **Lacuna decidida, publicação:** o report posto leva o escopo de `AcquireAnswer::publishing` da trás no aceite e a render o
+  restaura em `RunCarried`; por isso `CarriedOp` foi de 32 para 48 bytes (o teste de tamanho BC1-D5 mudou para 392).
+- **Riscos para a rodada:** (1) o pouso de um release espera os downloads até o fim do lote, não só até ele (mais
+  conservador, mais tarde); (2) menos `Flush` do scheduler por fence: a GPU pode começar depois; (3) leitura de macro de
+  palavra de semáforo posta: `macro_query_reads=stale` a responde sem alcançar a render (valor velho declarado), `exact`
+  alcança; (4) WFI: o report posto passa pela render antes do WFI posto, na ordem do anel; (5) ordem do SL-2: as operações
+  entram no lote na ordem do fluxo (a render toca na ordem, a trás só depois de alcançá-la) e rodam na ordem depois do fence.
+- **Rodada do Windows:** `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` (roteiro de 32.172); releases por fence e
+  flushes por motivo; `E caught R up by entry` (`query`, `signal fence`); o tempo até o pouso em `Release landing (SL-2)`;
+  engasgo ou canal suspenso preso (lote sem fence); a imagem; no perfil, `FenceManager` e `Query` na trás.
+
+### 32.177 Relato: `native_acquire_fences=deliver` e `deliver-queries`, a espera de GPU no acquire só com download pendente (codador, 2026-11-25; `7d2d50dd..HEAD` do ramo do codador)
+
+```text
+Item: SP, espera de GPU no acquire (32.176). Commits: 5 no ramo do codador, sobre `7dd81a8`. Relato: `draw-path-plan.md` 32.177.
+Harnesses: query-publication `fence.sh`: 20 casos / 210 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12;
+  policy-harness: 115 casos / 2.490 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  frame-stats-harness (`[fence-wait-stats]`): 6 casos / 46 asserções, -O2; back-stats-harness: 47 casos / 1.273 asserções,
+  -O2 e ASan+UBSan; command-list-harness: 31 + 16 + 2 casos, -O2 e TSan.
+Mutações (planejador, por subagente): 37 de 37 mortas: 30 `naf-*` e 6 `split-*` por asserção; `in-flight-not-read` por asserção
+  e depois travamento do caso seguinte (o executor de mutantes não tem tempo limite).
+msvc-check: 16 arquivos: 15 conferidos com 0 achados; 7 no `fence_manager_deferred.cpp` (parcial, só do harness com stubs).
+Não compilou na nuvem: `vk_rasterizer.cpp`, `buffer_cache.h`, `texture_cache.h`, `query_cache/query_cache.h` reais (só a sintaxe do msvc-check).
+Só o Windows confirma: o brilho do Ocarina com `deliver`, o ganho em quadro e quantas forçadas sobram.
+Custo esperado: com o padrão `quiet`, `PendingFenceWork` lê mais quatro campos sob a trava dos caches (111/s no Combo); nada por draw.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Política:** `deliver` força no acquire não atendido só com download de buffer ou imagem pendente para a memória do
+  convidado, comitado em qualquer fence da fila ou não (`FenceWaitStats::DownloadPending`); `deliver-queries` força
+  também com flush de query. Fence em voo sem download, operação de fence (release, syncpoint) e, em `deliver`, query
+  não forçam: só `ReleaseFences(false)`. Estado ausente (OpenGL) força. Desligado por padrão (`quiet`); perfis `dlv`, `dlvq`.
+- **Lacuna decidida, volta ociosa:** os dois guardam a forçada única por suspensão na volta ociosa de `idle`
+  (`Suspension::OnCheck`): sem ela, uma operação que espera o próximo fence prenderia o canal até o alarme de 2 s.
+- **Lacuna decidida, `FenceWork`:** quatro campos novos (`committed_downloads`, `uncommitted_downloads`,
+  `committed_queries`, `uncommitted_queries`), por cache e em todos os lotes da fila: `ShouldWait` só olha o mais velho.
+  Buffer: `async_buffers` com valor e `HasUncommittedFlushes`; textura: `committed_downloads` não vazio e
+  `uncommitted_downloads`; query: `flushes_pending` não zero e `HasUncommittedFlushes`. Os campos antigos e `IsQuiet` ficam.
+- **Resíduo declarado:** o lote de query sai da fila antes de ser escrito (`QueryCacheBase::PopAsyncFlushes`); um em
+  entrega pode ler como ausente em `deliver-queries`, com o fence ainda em voo.
+- **Com `release_landing=fenced`:** a forçada decidida pelo `deliver` continua evitada pelo SL-2 (contador
+  `landing_forced_waits_avoided`, não conta como forçada do `deliver`); o pulo conta. Na volta ociosa, igual a `idle` sob SL-2.
+- **Contadores** (linha `Acquire fence waits (D5)`, mesma porta do `quiet waits skipped`): `deliver modes: forced` e
+  `skipped`, cada um por campo pendente; `nothing pending` entre os pulados.
+- **Surpresa:** `quiet waits skipped` conta também as forçadas que o SL-2 evita (o ramo `else` em
+  `ProcessSemaphoreTriggerMethod`); não mexido.
+- **Hipótese para a imagem:** a exposição vem por download de buffer (V1.5: a espera entregava 0,4 a 21 MB/s de buffer e
+  `idle` 0 a 0,1). Com tiling nativo o buffer só copia de volta o que a CPU lê (`AsyncBufferDownloads`, `cpu_read_ranges`):
+  é esse fluxo que `deliver` guarda. Se o comitado em voo bastar sem a espera (a thread de fences o entrega sozinha), o
+  `committed downloads` alto nas forçadas aponta o próximo corte: forçar só pelo não comitado.
+- **SL-2 seletivo (pedido adicional): não feito.** `release_landing_fenced` é lido na Frente (`ReleaseLandingFenced`: forçada
+  evitada, `ResumeMemo`), em três sítios de `query_cache.h`, no `report_fences` da render e na estatística; um modo
+  seletivo muda o contrato de todos. E a ordem: com `render_thread=on`, o download de um draw anterior ao release pode
+  ainda não estar marcado quando a trás decide (hipótese, não conferida); um release posto sem fence o ultrapassaria.
+- **Rodada do Windows:** `pin combo ind sl134 qmdi dlv` (e `dlvq`) contra `pin combo ind sl134 qmdi` e o teto `idle` (32.176);
+  o brilho (roteiro de `speed-round.md` V1.5); `deliver modes: forced` por motivo; `Forced fence wait tail`; suspensão presa.
+
+### 32.179 Passo 2 de 32.178: escopo do lote (BAL de volta e SL-5 de draw com `macro_on_back=on`) (planejador, 2026-11-25; leitura de código e uma tentativa de revert, sem medida)
+
+- **BAL de volta:** o revert de `e7d2a88e` sobre o `dev` de hoje dá conflito em quatro arquivos e aplica limpo nos outros
+  dezoito (verificado, tentativa desfeita): `src/core/policy_registry.h` e `src/tests/common/policy.cpp` (entraram
+  `qmd_read` e `report_fences` depois; os índices de `resolution.selected` mudam), `docs/env-switches.md` e
+  `tools/windows/README.md`. Faz-se depois de o `deliver` (32.177) entrar, que mexe no mesmo registro. As políticas
+  `route_*` voltam desligadas, como eram.
+- **SL-5 de draw:** `Maxwell3D::FrontTakeListDraw` devolve `LI::FallBack::MacroOnBack` sempre que `macro_on_back` não é
+  `off`, porque uma chamada rodada na trás pode ser dona dos registradores que a chamada carregada escreve. Por isso o
+  contador `carried ... draw` fica em 0/s e os ~1.000 draws por segundo de lista escrita pela GPU caem no corte.
+  Duas formas, a escolher pelo codador com o custo de cada uma dito no relato:
+  (a) recusar só quando `MacroOnBack::Ownership` diz que a trás ainda é dona de `vertex_buffer.first`, `count` ou de um
+  registrador que a macro da chamada lê ou escreve (`RegisterUntil` diferente de zero), e rodar essa chamada na Frente
+  como já se faz com `off`; (b) levar o slot até a chamada rodada na trás. A (a) é a menor.
+- **Risco medido a evitar:** com `macro_on_back=off` o tipo draw ativou e o quadro piorou 10 a 18 ms (32.169), com giro de
+  render e Frente; hipótese: cada draw carregado alcança a render (`CatchUpRender`) e corta o render pass. O lote só
+  rende com o draw carregado **posto** na render (`route_carried_draw=post` do BAL-2). As duas partes entram juntas.
+- **Política:** modo novo de `gpu_written_lists` ou política própria, desligada; contador de recusas por dono na linha
+  `Indirect lists (SL-5)`; `verify` do `macro_on_back` continua valendo.
+- **Critério (32.178):** `carried ... draw` acima de zero com `macro_on_back=on`; dreno `list cut` da Frente caindo de
+  ~1.000/s; trabalho da trás −1,5 ms ou mais com o BAL; imagem igual.
+

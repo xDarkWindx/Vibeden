@@ -155,6 +155,12 @@ public:
 
     virtual RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) = 0;
 
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap): FlushRegion for a guest CPU read (GPU::Impl::OnCPURead). A
+    /// backend whose caches keep read traps also takes the GPU writes over the pages the guest read before.
+    virtual void FlushRegionForRead(DAddr addr, u64 size) {
+        FlushRegion(addr, size);
+    }
+
     /// Notify rasterizer that any caches of the specified region should be invalidated
     /// Guest write at a device address which bypassed ordinary cache invalidation.
     virtual void NoteDirectGuestWrite(DAddr addr, u64 size) {}

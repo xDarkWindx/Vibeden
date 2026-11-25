@@ -260,6 +260,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/composite_owner.h`, `src/tests/video_core/composite_owner.cpp` | 7.8: Composite contra o dono do TickWork; token emprestado no E2 |
 | `src/video_core/diag_skip.h`, `src/tests/video_core/diag_skip.cpp` | 16.1: o que cada modo de `diag_skip` tira; puro (`policy-harness`) |
 | `src/core/guest_counter_inline.h`, `src/tests/core/guest_counter_inline.cpp` | 34: conta do `guest_counter_read=inline` (puro), contra o `plain` (`policy-harness`) |
+| `src/core/read_trap_pages.h`, `src/tests/core/read_trap_pages.cpp` | `draw-path-plan.md` 32.182: páginas armadas do núcleo no `native_read_back=trap` e quando ele as protege (puro; `policy-harness`) |
+| `src/video_core/buffer_cache/read_traps.h`, `src/tests/video_core/read_traps.cpp` | `draw-path-plan.md` 32.182: armadilhas de leitura do cache de buffers (rastreador, resposta da leitura) no `native_read_back=trap` (puro; `policy-harness`) |
 | `src/video_core/gpu_thread_placement.h`, `src/video_core/gpu_thread_placement.cpp`, `src/tests/video_core/gpu_thread_placement.cpp` | 34 |
 | `src/video_core/quiet_pages.h` | 20.1 (ID, política `quiet_invalidations`): 1 bit por página de 4 KiB "invalidar não faz nada" e a época de armar; leitor, setor e pontos que armam |
 | `src/video_core/draw_shortcuts.h` | 18.2: decisões puras dos cortes do draw (chave, bind de índice, push de reescala), contadores e as linhas `Draw shortcuts` e `Quiet invalidations` |
