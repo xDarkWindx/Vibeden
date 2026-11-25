@@ -12,7 +12,7 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
 - **Base nova é o padrão no `dev` (32.215).** Revisão: aprovado com [D] (32.216, 32.217); fecho do
   codador feito (32.218). Switch 1 abre (32.219); D2 encerrado, D9 legado (OpenGL
-  sem uso). Falta só a rodada final do testador; depois, a base nova está pronta para o `main`. Antes do `main`, pelo 32.201, um jogo de Switch 1.
+  sem uso). `play` = `base-nova` (32.220). Falta só ler o D1 numa `medio`; depois, pronta para o `main`. Antes do `main`, pelo 32.201, um jogo de Switch 1.
   **Depois:** o estudo 3 (`critical-path-study.md` 9, hipóteses H1 a H5), começando por H5. Rodadas: `medio` sempre.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.

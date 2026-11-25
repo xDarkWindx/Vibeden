@@ -539,3 +539,10 @@ Parei por: fim da entrega.
   novo vem com dump. **D9 fica como legado** (usuário): ninguém usa OpenGL; não se corrige.
 - **Pendência antes do `main`:** só a rodada final do testador.
 
+### 32.220 Rodada final da base nova: `play` e `base-nova` iguais, e a rodada encurtada (usuário, 2026-11-25; `1e442b62`; duas capturas do overlay)
+
+- `play` 31,4 ms (32 FPS, `1% low` 27,4, `>40 ms/min` 0) e `base-nova` 31,1 ms, os dois com `policies: default`: o
+  perfil só repete os padrões, então comparar os dois é comparar a mesma coisa (usuário). O par `antigo` contra `play`
+  também sai: o ganho já está medido em vários pares (32.194, 32.197, 32.200).
+- **Falta só ler o contador do D1** numa partida `medio` do Ocarina. Com ele em 0, a base nova está terminada.
+

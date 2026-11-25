@@ -3,14 +3,10 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: rodada final da base nova (`draw-path-plan.md` 32.215; linha em `windows-pending.md`)
-- `git fetch origin dev`, `git merge --ff-only`, build `all` (a base nova é o padrão; traz as correções de 32.213).
-- **Nos quatro jogos, pela rota, `medio`:** `medio` (o `play`) e `medio base-nova`: mesmo quadro e imagem, e no `play` o
-  painel de políticas vazio e `health policies not at their default origin: none` no `.info`.
-- **No Ocarina:** um par `medio antigo` e `medio` (o ganho da base nova contra o padrão de antes, na mesma sessão).
-- **D1 (32.218):** no Ocarina, o fim da linha `Read back wait` (`landings over held CPU writes N (B bytes)`) e qualquer
-  `[ReadBack] ... over CPU writes still held`: diferente de 0 vira defeito.
-- Sem contagem de fechamentos. Travamento ao fechar, crash ao parar ou travamento na abertura: diga o braço e guarde o dump.
+## 1. Agora: o contador do D1 (`draw-path-plan.md` 32.220; linha em `windows-pending.md`)
+- Uma partida `medio` do Ocarina embaixo da sacada, pela rota. Relatar o fim da linha `Read back wait`
+  (`landings over held CPU writes N (B bytes)`) e qualquer `[ReadBack] ... over CPU writes still held`: tem de dar 0.
+- `play` e `base-nova` são o mesmo perfil desde 32.215: não comparar um com o outro.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
