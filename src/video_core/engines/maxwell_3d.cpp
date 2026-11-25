@@ -89,9 +89,6 @@ struct Maxwell3D::FrontState {
     VideoCommon::MacroOnBack::PlanTable plans;
     VideoCommon::MacroOnBack::FrontEscapes escapes;
     u32 verify_count{}; ///< verify checks one call in four
-    /// Policy list_draw_on_back (docs/draw-path-plan.md 32.180), read once per front state: whether an SL-5 draw call is
-    /// carried under macro_on_back, and what refuses it (FrontTakeListDraw).
-    Core::Policy::ListDrawOnBack list_draw_on_back{Core::Policy::Session().list_draw_on_back};
 
     static VideoCommon::MacroOnBack::Mode OnBackMode() {
         switch (Core::Policy::Session().macro_on_back) {
@@ -1043,13 +1040,11 @@ LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::Gpu
         return LI::FallBack::CallStarted;
     }
     // Under replay the registers would take the shadow words, not the call's; under macro_on_back a back-run call may
-    // own the registers the call writes (FrontOwnedRegister). list_draw_on_back (32.180) narrows that refusal to the
-    // registers a back-run call owns now (the veto below).
+    // own the registers the call writes (FrontOwnedRegister).
     if (fs.control == Regs::ShadowRamControl::Replay) {
         return LI::FallBack::ShadowReplay;
     }
-    const bool on_back = fs.on_back != VideoCommon::MacroOnBack::Mode::Off;
-    if (on_back && fs.list_draw_on_back == Core::Policy::ListDrawOnBack::Refuse) {
+    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) {
         return LI::FallBack::MacroOnBack;
     }
     LI::SlotTable* const table = rasterizer->ListSlots();
@@ -1066,30 +1061,7 @@ LI::FallBack Maxwell3D::FrontTakeListDraw(Core::System& system, VideoCommon::Gpu
     ListDrawContext context{GetNativeMacroEngine().native_decoded_code, start, native_interpreter.dram, fs.regs, *table,
                             split, rasterizer, no_write, set};
     LI::ReadBack refusal{};
-    if (!on_back) {
-        return list_draw_front->PrepareCall(context, slot, words, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
-    }
-    // list_draw_on_back: the dry run reads the front's copies (fs.regs) and the call's writes take the registers over
-    // (FrontWrite): refused while a back-run call owns one the policy names (OwnedByBack); the call then runs on the
-    // front through the cut, as before. Otherwise it is carried as with macro_on_back=off: the call is not a back-run
-    // one (its dry run escapes at a FIFO DMA read, the only kind macro_on_back queues), and FrontRunMacro runs it here.
-    std::optional<LI::OwnerRefusal> owned;
-    const bool writes_too = fs.list_draw_on_back == Core::Policy::ListDrawOnBack::Owner;
-    const auto veto = [&](std::span<const u32> reads, std::span<const LI::TaggedWrite> writes) {
-        owned = LI::OwnedByBack(fs.owner, writes_too, reads, writes);
-        return owned.has_value();
-    };
-    const bool taken = list_draw_front->PrepareCall(context, slot, words, refusal, veto);
-    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                       VideoCommon::BackStatsSelection::Level::Medium)) {
-        auto& indirect = VideoCommon::BackStats::shared.list_indirect;
-        if (taken) {
-            VideoCommon::BackStats::Add(indirect.on_back_taken, 1);
-        } else if (owned) {
-            VideoCommon::BackStats::Add(indirect.on_back_refused[static_cast<size_t>(*owned)], 1);
-        }
-    }
-    return taken ? LI::FallBack::Count : owned ? LI::FallBack::BackOwned : LI::FallBack::Refused;
+    return list_draw_front->PrepareCall(context, slot, words, refusal) ? LI::FallBack::Count : LI::FallBack::Refused;
 }
 
 template <typename Emit>
@@ -1123,17 +1095,6 @@ void Maxwell3D::FrontConcretizeListDraws(VideoCommon::GpuSplit& split, FrontStat
     LI::SlotTable* const table = rasterizer->ListSlots();
     if (table == nullptr || !list_draw_front || !list_draw_front->Busy()) {
         return;
-    }
-    if (fs.owner.Any()) [[unlikely]] {
-        // list_draw_on_back: a back-run call queued after a carried call may own a register that holds a placeholder.
-        // Its copy is taken over first (a narrow wait; the read back below drains anyway), so that a register the call
-        // wrote loses its holder (Prune) instead of getting the slot's word written over the call's value.
-        const std::vector<LI::Holder> held(list_draw_front->Registers().begin(), list_draw_front->Registers().end());
-        for (const LI::Holder& holder : held) {
-            if (fs.owner.RegisterUntil(holder.address) != 0) {
-                (void)FrontOwnedRegister(split, fs, holder.address);
-            }
-        }
     }
     const auto no_write = [](u32, u32) {};
     const auto set = [&](u32 method, u32 value) { FrontWrite(split, fs, method, value, true, false); };
@@ -1241,13 +1202,6 @@ void Maxwell3D::LeaveFront() {
         // SL-5: the engine runs its macros on the registers themselves from now on: every carried word is read back
         // (the split is stopped: the slots are read at once) and written where it still is, register and shadow word.
         if (LI::SlotTable* const table = rasterizer->ListSlots()) {
-            // list_draw_on_back: the back is stopped; a register a back-run call owns holds the back's value, which
-            // decides whether it still holds the placeholder (Prune).
-            for (const LI::Holder& holder : list_draw_front->Registers()) {
-                if (front->owner.RegisterUntil(holder.address) != 0) {
-                    front->regs[holder.address] = regs.reg_array[holder.address];
-                }
-            }
             const auto no_write = [](u32, u32) {};
             const auto set = [this](u32 method, u32 value) {
                 const u32 old = regs.reg_array[method];
@@ -1540,9 +1494,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const auto positions = GetNativeMacroPositions();
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
     if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
-        // list_draw_on_back: the call FrontTakeListDraw prepared runs here, tagged (FrontRunCarriedDraw), never queued.
-        const bool prepared = list_draw_front != nullptr && list_draw_front->Pending();
-        if (!prepared && FrontRunOnBack(system, split, fs, start, params)) {
+        if (FrontRunOnBack(system, split, fs, start, params)) {
             return;
         }
     }
@@ -1551,11 +1503,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
             return 0U;
         }
         if (fs.owner.Any()) [[unlikely]] {
-            const u32 value = FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
-            if (list_draw_front == nullptr) {
-                return value;
-            }
-            // list_draw_on_back: the copy may also hold a carried word (below).
+            return FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
         }
         if (list_draw_front != nullptr) [[unlikely]] {
             // SL-5: a draw parameter that holds a carried word is the word itself to the macro.

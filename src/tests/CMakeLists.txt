@@ -130,7 +130,6 @@ add_executable(tests
     video_core/macro_effects.cpp
     video_core/macro_on_back.cpp
     video_core/buffer_commands.cpp
-    video_core/render_route.cpp
     video_core/render_thread.cpp
     video_core/render_view.cpp
     video_core/acquire_answer.cpp

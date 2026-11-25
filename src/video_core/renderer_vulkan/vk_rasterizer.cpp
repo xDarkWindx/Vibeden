@@ -65,13 +65,11 @@
 #include "video_core/renderer_vulkan/vk_pipeline_cache.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/composite_owner.h"
-#include "video_core/engines/acquire_answer.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
 #include "video_core/render_thread.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
-#include "video_core/render_route.h"
 #include "video_core/render_view.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/query_cache/sample_segments.h"
@@ -586,11 +584,6 @@ struct RasterizerVulkan::PostedSlot {
     } query{};           ///< Query: the report, its address translated by E
     /// PD2-CARRY: the counter resets and reports E accepted before this packet; R plays them first, in order.
     VideoCommon::RenderView::CarriedQueue<> carried{};
-    /// BAL-2 (route_carried_draw=post): the draw takes its command from an SL-5 list slot (vkCmdDrawIndirect), by value:
-    /// the slot buffer lives as long as the rasterizer, and E records the slot's next snapshot only after catching R up.
-    bool list_draw{};
-    VkBuffer list_draw_buffer{};
-    VkDeviceSize list_draw_offset{};
 };
 
 struct RasterizerVulkan::PostedDraws {
@@ -947,23 +940,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                                           : "");
         }
     }
-    // docs/draw-path-plan.md 32.160 (BAL-0): the route table's routes act only with render_thread=on (refused ones count as
-    // not on); installed before any drain reaches this rasterizer, and said either way.
-    {
-        namespace RR = VideoCommon::RenderRoute;
-        const RR::Selection routes = Core::Policy::Session().routes;
-        if (render_thread_on) {
-            RR::active.Install(routes);
-            LOG_INFO(Render_Vulkan, "[RenderRoute] routes (docs/draw-path-plan.md 32.160): {}", RR::Describe(routes));
-        } else {
-            RR::active.Clear();
-            if (!(routes == RR::Selection{})) {
-                LOG_WARNING(Render_Vulkan,
-                            "[RenderRoute] routes asked ({}) are inactive: render_thread is not on; today's routes run",
-                            RR::Describe(routes));
-            }
-        }
-    }
     // PD2-E5-M1: macro_query_reads=stale acts only with render_thread=on (also refused ones count as not on); said when it
     // cannot (nothing fails silently).
     if (Core::Policy::Session().macro_query_reads_stale) {
@@ -978,58 +954,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_WARNING(Render_Vulkan,
                         "[RenderThread] macro_query_reads=stale is inactive: it acts only with render_thread=on (here "
                         "render_thread is not running posted draws); macro reads stay exact");
-        }
-    }
-    // docs/draw-path-plan.md 32.175 (report_fences, experiment): acts only with release_landing=fenced and render_thread=on;
-    // said when it cannot (nothing fails silently).
-    if (const auto report_fences = Core::Policy::Session().report_fences;
-        report_fences != Core::Policy::ReportFences::Own) {
-        const bool posts = report_fences == Core::Policy::ReportFences::Posted;
-        const char* const name = posts ? "posted" : "batched";
-        if (render_thread_on && Core::Policy::Session().release_landing_fenced) {
-            fence_batch.batched = true;
-            fence_batch.posts = posts;
-            LOG_INFO(Render_Vulkan,
-                     "[ReportFences] report_fences={} (experiment, docs/draw-path-plan.md 32.175): a release SL-2 lands "
-                     "behind a fence joins a batch with no fence of its own; the split's back makes the one fence that "
-                     "covers it when its ring runs dry, when the front drains it, after {} releases, or an earlier fence "
-                     "covers it{}; counted on the Release fences line",
-                     name, FenceBatchCap,
-                     posts ? "; fence-marked payload and samples reports are carried to the render thread, which only "
-                             "joins them to the batch"
-                           : "");
-        } else {
-            LOG_WARNING(Render_Vulkan,
-                        "[ReportFences] report_fences={} is inactive: it acts only with release_landing=fenced and "
-                        "render_thread=on (here release_landing={}, render_thread {}); each release keeps a fence of its own",
-                        name, Core::Policy::Session().release_landing_fenced ? "fenced" : "at-once",
-                        render_thread_on ? "on" : "not posting draws");
-        }
-    }
-    // docs/draw-path-plan.md 32.180: list_draw_on_back is read by the split's front (Maxwell3D::FrontTakeListDraw); said
-    // here once, with what it acts with (nothing fails silently).
-    if (const auto list_draw_on_back = Core::Policy::Session().list_draw_on_back;
-        list_draw_on_back != Core::Policy::ListDrawOnBack::Refuse) {
-        const char* const name = Core::Policy::ListDrawOnBackName(list_draw_on_back);
-        const bool on_back = Core::Policy::Session().macro_on_back != Core::Policy::MacroOnBack::Off;
-        if (Core::Policy::Session().gpu_written_lists_indirect && on_back) {
-            LOG_INFO(Render_Vulkan,
-                     "[ListDrawOnBack] list_draw_on_back={} (experiment, docs/draw-path-plan.md 32.180): an SL-5 draw "
-                     "call is carried under macro_on_back unless a back-run call owns {}; counted on the Indirect lists "
-                     "line (taken, refused by owner); the carried draw is {} (route_carried_draw)",
-                     name,
-                     list_draw_on_back == Core::Policy::ListDrawOnBack::Owner
-                         ? "the vertex count, the first vertex or a register the call reads or writes"
-                         : "a register the call reads",
-                     render_thread_on && VideoCommon::RenderRoute::active.CarriedPosted() ? "posted to the render thread"
-                     : render_thread_on                                                   ? "lent to the render thread"
-                                                                                          : "drawn on the back");
-        } else {
-            LOG_WARNING(Render_Vulkan,
-                        "[ListDrawOnBack] list_draw_on_back={} is inactive: it acts only with gpu_written_lists=indirect "
-                        "and macro_on_back on or verify (here gpu_written_lists {}, macro_on_back {}); nothing changes",
-                        name, Core::Policy::Session().gpu_written_lists_indirect ? "indirect" : "not indirect",
-                        on_back ? "on" : "off");
         }
     }
 }
@@ -1174,7 +1098,6 @@ RasterizerVulkan::~RasterizerVulkan() {
             VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);
             VideoCommon::RenderThread::front_drain_hook.function.store(nullptr, std::memory_order_release);
             VideoCommon::RenderThread::flush_carried_hook.function.store(nullptr, std::memory_order_release);
-            VideoCommon::RenderRoute::active.Clear(); // BAL-0: today's routes once R is gone
         }
         render_thread->Stop();
         VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);
@@ -1560,25 +1483,8 @@ void RasterizerVulkan::CatchUpRender(VideoCommon::RenderView::CatchUpSite site) 
         // that finds R still playing (a wait that returned early, or a path without the drain) waits here, before any
         // lock, instead of sharing the scheduler with R (owner checks: the "GPU" thread while R plays). BC1-D7: and for the
         // carried operations E holds (WaitRenderAtFrontDrain), so no entry of the front passes with one pending.
-        if (render_thread_on && VideoCommon::RenderThread::OnFront()) {
-            namespace RT = VideoCommon::RenderThread;
-            // BAL-1 (route e of a drain site): the drain left R to this first entry that needs it; timed for the Routes
-            // line by the drain's site.
-            const bool deferred = RT::front_e_drained && !RT::OnFrontDrained();
-            const u64 start = deferred && BackStats::Enabled() ? BackStats::Stamp() : 0;
-            if (WaitRenderAtFrontDrain()) [[unlikely]] {
-                RV::CheckCounters::Add(RV::checks.front_catch_ups, 1);
-            }
-            if (deferred) [[unlikely]] {
-                // R played every packet E posted, and E's carried operations, with E drained: the full-drain interval
-                // (PD2-E4-B8) from here to the next publish.
-                (void)RT::PromoteFrontDrain();
-                namespace RR = VideoCommon::RenderRoute;
-                if (start != 0 && RT::front_e_drain_site < RR::DrainSiteCount) {
-                    RR::Counters::Add(RR::counters.later_waits[RT::front_e_drain_site], 1);
-                    RR::Counters::Add(RR::counters.later_r_ticks[RT::front_e_drain_site], BackStats::Stamp() - start);
-                }
-            }
+        if (render_thread_on && VideoCommon::RenderThread::OnFront() && WaitRenderAtFrontDrain()) [[unlikely]] {
+            RV::CheckCounters::Add(RV::checks.front_catch_ups, 1);
         }
         return;
     }
@@ -1895,8 +1801,7 @@ void RasterizerVulkan::TakeNativeFailures() {
     }
 }
 
-bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
-                                   std::optional<u32> list_slot) {
+bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     namespace BackStats = VideoCommon::BackStats;
@@ -2054,11 +1959,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.mesh_groups = mesh_launch.groups;
     if (!slot.is_mesh) {
         slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
-    }
-    // BAL-2: the slot's draw command replaces the draw state's counts (its registers hold the slot's placeholders).
-    slot.list_draw = list_slot.has_value() && list_slots != nullptr;
-    if (slot.list_draw) {
-        std::tie(slot.list_draw_buffer, slot.list_draw_offset) = list_slots->DrawArguments(*list_slot);
     }
     slot.configured = false;
     {
@@ -2273,25 +2173,11 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
     case RV::CarriedKind::ResetCounter:
         query_cache.CounterReset(static_cast<VideoCommon::QueryType>(op.query.type));
         break;
-    case RV::CarriedKind::Query: {
-        // docs/draw-path-plan.md 32.175 (report_fences=posted): the scope the back had when it accepted the report, so
-        // its landing publishes for acquire_answer as the back's would (the landing captures it in CounterReportAt).
-        namespace AA = Tegra::Engines::AcquireAnswer;
-        std::optional<AA::Publishing> saved;
-        if (op.query.publish_active) [[unlikely]] {
-            saved = AA::publishing;
-            AA::publishing = {true, static_cast<AA::Producer>(op.query.publish_producer), op.query.publish_position};
-        }
-        SCOPE_EXIT {
-            if (saved) {
-                AA::publishing = *saved;
-            }
-        };
+    case RV::CarriedKind::Query:
         query_cache.CounterReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
                                     static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload,
                                     op.query.subreport);
         break;
-    }
     }
 }
 
@@ -2343,56 +2229,42 @@ void RasterizerVulkan::PlayCarried(PostedSlot& slot) {
 }
 
 void RasterizerVulkan::FlushCarriedOnBack(VideoCommon::RenderThread::CarriedFlush reason) {
-    if (!render_thread_on || !render_thread->OnLender() || render_thread->OnRender() || posted_draws->draining_carried ||
-        VideoCommon::RenderThread::CacheLockMark::Held()) {
+    if (!render_thread_on || posted_draws->pending_carried.Empty() || !render_thread->OnLender() ||
+        render_thread->OnRender() || posted_draws->draining_carried || VideoCommon::RenderThread::CacheLockMark::Held()) {
         return;
     }
-    if (!posted_draws->pending_carried.Empty()) {
-        if (render_thread->CaughtUp()) {
-            // R idle: E runs them (no packet), and the budget re-reads the counter before the next reservation.
-            DrainCarriedOnEngine();
-            samples_budget.MarkCaughtUp();
-        } else if (!FlushPendingCarriedAsPacket(reason)) {
-            (void)render_thread->WaitPlayed(render_thread->Posted());
-            DrainCarriedOnEngine();
-            samples_budget.MarkCaughtUp();
-        }
-    }
-    // docs/draw-path-plan.md 32.175 (report_fences): the batch's fence, after the carried operations above, on the same
-    // occasions: the ring ran dry or the front waits for the back. Mode off: since_flush stays 0.
-    if (fence_batch.since_flush != 0) [[unlikely]] {
-        FlushBatchedFences(reason);
+    if (render_thread->CaughtUp()) {
+        // R idle: E runs them (no packet), and the budget re-reads the counter before the next reservation.
+        DrainCarriedOnEngine();
+        samples_budget.MarkCaughtUp();
+    } else if (!FlushPendingCarriedAsPacket(reason)) {
+        (void)render_thread->WaitPlayed(render_thread->Posted());
+        DrainCarriedOnEngine();
+        samples_budget.MarkCaughtUp();
     }
 }
 
 bool RasterizerVulkan::WaitRenderAtFrontDrain() {
     std::chrono::steady_clock::time_point start;
     bool logged = false;
-    const auto wait_posted = [this] { return render_thread->WaitForAllPosted(); };
-    const auto pause = [&](u32 spins) {
-        if (spins == 0) {
-            start = std::chrono::steady_clock::now();
-        }
-        if (spins < 2048) {
-            std::this_thread::yield();
-            return;
-        }
-        std::this_thread::sleep_for(std::chrono::microseconds(50));
-        if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
-            logged = true;
-            LOG_ERROR(Render_Vulkan,
-                      "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
-                      "counter operations or to fence its batched releases (still waiting)");
-        }
-    };
-    bool waited =
-        VideoCommon::RenderThread::WaitForPostedAndCarried(posted_draws->has_pending_carried, wait_posted, pause);
-    if (fence_batch.batched) [[unlikely]] {
-        // docs/draw-path-plan.md 32.175: and for the fence of E's batched releases (E clears the mark when it ran dry or
-        // when the front's request reaches it, FlushCarriedOnBack), so the front never meets a batch no fence covers.
-        waited = VideoCommon::RenderThread::WaitForPostedAndCarried(fence_batch.pending, wait_posted, pause) || waited;
-    }
-    return waited;
+    return VideoCommon::RenderThread::WaitForPostedAndCarried(
+        posted_draws->has_pending_carried, [this] { return render_thread->WaitForAllPosted(); },
+        [&](u32 spins) {
+            if (spins == 0) {
+                start = std::chrono::steady_clock::now();
+            }
+            if (spins < 2048) {
+                std::this_thread::yield();
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+                logged = true;
+                LOG_ERROR(Render_Vulkan,
+                          "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
+                          "counter operations (still waiting)");
+            }
+        });
 }
 
 void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
@@ -2520,43 +2392,9 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
                                     ? Settings::IsGPULevelHigh()
                                     : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
-    const bool samples = type == VideoCommon::QueryType::ZPassPixelCount64;
-    const bool is_fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
-    // docs/draw-path-plan.md 32.175 (report_fences=posted): a fence-marked samples or payload report whose fence E makes
-    // (R only joins it to the batch, SignalFenceBehind), so the delayed fences do not keep it on E.
-    const bool fence_batched =
-        is_fence && fence_batch.posts && (samples || type == VideoCommon::QueryType::Payload) && OnBatchingBack();
-    if (!RV::PostsQuery(samples, is_fence, fences_delayed, fence_batched)) {
+    if (!RV::PostsQuery(type == VideoCommon::QueryType::ZPassPixelCount64,
+                        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence), fences_delayed)) {
         return false;
-    }
-    const auto publish_scope = [](RV::CarriedQueryArgs& args) {
-        // The back's scope now, restored where the report runs (RunCarried).
-        const auto& scope = Tegra::Engines::AcquireAnswer::publishing;
-        args.publish_active = scope.active;
-        args.publish_producer = static_cast<std::uint8_t>(scope.producer);
-        args.publish_position = scope.position;
-    };
-    if (!samples) {
-        // 32.175: a payload release: no samples counter on R (no budget, no WFI page); the page is marked as a report's,
-        // so E's later write to it catches R up first.
-        if (!CanPostPacket()) {
-            return false;
-        }
-        const bool has_timestamp = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout);
-        posted_draws->marks.MarkQuery(device_addr, has_timestamp ? 16 : sizeof(u32));
-        RV::CarriedOp op;
-        op.kind = RV::CarriedKind::Query;
-        op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
-                    static_cast<std::uint32_t>(flags), payload, subreport};
-        publish_scope(op.query);
-        CarryOp(op);
-        RV::CheckCounters::Add(RV::checks.posted_queries, 1);
-        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                           VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_reports_posted, 1);
-        }
-        NoteBatchedRelease();
-        return true;
     }
     // PD2-E5-B2: the report's WriteCounter on R must never reach the samples counter's drain. L4-1: a packet only when the
     // report may cross a region of the tail (query_cache.h CounterReportAt: HasTimeout writes the timestamp too).
@@ -2581,19 +2419,9 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     op.kind = RV::CarriedKind::Query;
     op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
                 static_cast<std::uint32_t>(flags), payload, subreport};
-    if (fence_batched) [[unlikely]] {
-        publish_scope(op.query);
-        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                           VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_reports_posted, 1);
-        }
-    }
     NoteSamplesSyncRange(device_addr, report_width);
     CarryOp(op); // PD2-CARRY: in the next packet, not a packet of its own
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
-    if (is_fence && fence_batch.batched) [[unlikely]] {
-        NoteBatchedRelease(); // 32.175: R joins it to the batch (SignalFenceBehind); E makes the fence
-    }
     return true;
 }
 
@@ -2679,12 +2507,6 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
         if (slot.is_mesh) {
             scheduler.Record([groups = slot.mesh_groups](vk::CommandBuffer cmdbuf) {
                 cmdbuf.DrawMeshTasksEXT(groups, 1, 1);
-            });
-        } else if (slot.list_draw) {
-            // BAL-2: as DrawCarriedDirect records it, at the draw's place in R's order (the slot's snapshot was recorded
-            // before, by E with R caught up).
-            scheduler.Record([buffer = slot.list_draw_buffer, offset = slot.list_draw_offset](vk::CommandBuffer cmdbuf) {
-                cmdbuf.DrawIndirect(buffer, offset, 1, static_cast<u32>(sizeof(VkDrawIndirectCommand)));
             });
         } else {
             scheduler.Record([draw_params = slot.params](vk::CommandBuffer cmdbuf) {
@@ -2945,38 +2767,19 @@ bool RasterizerVulkan::DrawCarried(u32 instance_count) {
         ReadCarriedDraw(LI::DrawReadBack::ResetShader); // TryNx2IndirectReset reads the count in place of the draw
         return false;
     }
-    const bool off_render = render_thread && !render_thread->OnRender();
-    bool posted = false;
-    if (off_render) [[unlikely]] {
-        namespace RR = VideoCommon::RenderRoute;
-        // BAL-2 (docs/draw-path-plan.md 32.160, route_carried_draw=post): posted as a plain draw is, E's half (the buffer
-        // side) here and the indirect draw recorded by R in order (PostedSlot::list_draw). What TryPostDraw refuses is
-        // lent as before, its reason counted there (the Render thread line's lent by reason) or the samples room.
-        const bool post_route = render_thread_on && RR::active.CarriedPosted();
-        if (post_route) {
-            std::optional<DrawLookup> post_lookup;
-            posted = TryPostDraw(false, instance_count, post_lookup, *slot);
+    const bool lent = render_thread && !render_thread->OnRender();
+    if (lent) [[unlikely]] {
+        // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked), never posted.
+        if (render_thread_on) {
+            NoteLend(VideoCommon::RenderView::LendReason::Indirect);
         }
-        if (!posted) {
-            // As DrawIndirect: the draw is lent (the render thread runs it with this thread parked).
-            if (render_thread_on && !post_route) {
-                NoteLend(VideoCommon::RenderView::LendReason::Indirect);
-            }
-            const u64 lend_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
-            LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
-            if (lend_start != 0) {
-                RR::Counters::Add(RR::counters.carried_lent, 1);
-                RR::Counters::Add(RR::counters.carried_lent_ticks, BackStats::Stamp() - lend_start);
-            }
-        } else if (BackStats::Enabled()) {
-            RR::Counters::Add(RR::counters.carried_posted, 1);
-        }
+        LendDraw([this, carried = *slot, &lookup] { DrawCarriedDirect(carried, &lookup); });
     } else {
         DrawCarriedDirect(*slot, &lookup);
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium indirect lists line (3.38)
         BackStats::Add(BackStats::shared.list_indirect.indirect_draws, 1);
-        BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, off_render && !posted ? 1 : 0);
+        BackStats::Add(BackStats::shared.list_indirect.indirect_draws_lent, lent ? 1 : 0);
     }
     return true;
 }
@@ -3905,14 +3708,7 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    // BAL-1 (docs/draw-path-plan.md 32.160): the buffer cache's answer is E's state, read under its mutex; the split's
-    // front standing in for a drained E (route e of its drain) asks it without catching R up, as E does while R plays.
-    // The texture cache's answer is R's: that part catches R up as before.
-    const bool texture_part = True(which & VideoCommon::CacheType::TextureCache) &&
-                              VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush);
-    if (texture_part || !render_thread_on || !VideoCommon::RenderThread::OnFrontEDrained()) {
-        CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
@@ -4472,92 +4268,21 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
 void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFence(std::move(func));
-    ForgetBatchIfCovered();
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFenceCoalesced(std::move(func));
-    ForgetBatchIfCovered();
 }
 
 void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFenceCoalescedDeferred(std::move(func));
-    ForgetBatchIfCovered();
 }
 
 void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {
-    if (fence_batch.batched) [[unlikely]] {
-        // docs/draw-path-plan.md 32.175 (report_fences=batched|posted): the operation joins the batch; E makes its fence.
-        if (render_thread->OnRender()) {
-            // R playing a report E accepted (E counted it then): R only appends, it commits no flush and makes no fence.
-            fence_manager.SignalFenceBatched(std::move(func));
-            return;
-        }
-        if (OnBatchingBack()) {
-            // E: R caught up first (its appends come before this one); inside a drain of the carried operations the
-            // report was counted when E accepted it.
-            CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-            fence_manager.SignalFenceBatched(std::move(func));
-            if (!posted_draws->draining_carried) {
-                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                                   VideoCommon::BackStatsSelection::Level::Medium)) {
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_batched_on_back, 1);
-                }
-                NoteBatchedRelease();
-            }
-            return;
-        }
-    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalFence(std::move(func), true); // force_delay: the operation waits for its fence
-    ForgetBatchIfCovered();
-}
-
-bool RasterizerVulkan::OnBatchingBack() const noexcept {
-    return fence_batch.batched && render_thread->OnLender() && Tegra::Engines::AcquireAnswer::on_back_thread;
-}
-
-void RasterizerVulkan::NoteBatchedRelease() {
-    if (fence_batch.since_flush++ == 0) {
-        fence_batch.pending.store(true, std::memory_order_release); // before the back stores this entry as consumed
-    }
-    // At the cap the back makes the fence here, unless it runs carried operations or holds a cache lock (it does at the
-    // next chance: the cap is a bound on the wait, not a contract).
-    if (fence_batch.since_flush >= FenceBatchCap && OnBatchingBack() && !posted_draws->draining_carried &&
-        !VideoCommon::RenderThread::CacheLockMark::Held()) {
-        FlushBatchedFences(VideoCommon::RenderThread::CarriedFlush::Full);
-    }
-}
-
-void RasterizerVulkan::FlushBatchedFences(VideoCommon::RenderThread::CarriedFlush reason) {
-    if (fence_batch.since_flush == 0) {
-        return;
-    }
-    // R plays what E posted and E runs its pending carried operations: every release E counted is in the batch now.
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    const u32 covered = fence_manager.FlushBatched();
-    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
-                                       VideoCommon::BackStatsSelection::Level::Medium)) {
-        namespace BackStats = VideoCommon::BackStats;
-        BackStats::Add(covered != 0 ? BackStats::shared.fence_batch_flushes[static_cast<std::size_t>(reason)]
-                                    : BackStats::shared.fence_batch_flush_empty,
-                       1);
-    }
-    fence_batch.since_flush = 0;
-    fence_batch.pending.store(false, std::memory_order_release);
-}
-
-void RasterizerVulkan::ForgetBatchIfCovered() {
-    // E only (R's and the front's fence entries return before reading E's state): after a fence entry caught R up, a
-    // fence it made took the batch. Not inside a drain of the carried operations: the ones after it are still to join.
-    if (!fence_batch.batched || !render_thread->OnLender() || fence_batch.since_flush == 0 ||
-        posted_draws->draining_carried || fence_manager.BatchedPending()) {
-        return;
-    }
-    fence_batch.since_flush = 0;
-    fence_batch.pending.store(false, std::memory_order_release);
 }
 
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
@@ -4568,19 +4293,16 @@ void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
 void RasterizerVulkan::SignalSyncPoint(u32 value) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalSyncPoint(value);
-    ForgetBatchIfCovered();
 }
 
 void RasterizerVulkan::SignalReference() {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     fence_manager.SignalReference();
-    ForgetBatchIfCovered();
 }
 
 void RasterizerVulkan::ReleaseFences(bool force) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
-    fence_manager.WaitPendingFences(force); // makes the batch's fence too (32.175)
-    ForgetBatchIfCovered();
+    fence_manager.WaitPendingFences(force);
 }
 
 std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingFenceWork() {

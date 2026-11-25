@@ -257,10 +257,8 @@ private:
     /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
     struct PostedSlot;
     struct PostedDraws;
-    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted. `list_slot` (BAL-2,
-    /// route_carried_draw=post): R draws indirectly from that SL-5 slot's draw command instead of the draw state's counts.
-    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
-                     std::optional<u32> list_slot = std::nullopt);
+    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
+    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
     void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
     /// docs/critical-path-study.md 8.6, SL-5, the draw kind: a non-indexed draw whose parameters name a slot (only with
     /// the slots). True: drawn indirectly from the slot's draw command (lent to the render thread when it runs); false:
@@ -434,28 +432,6 @@ private:
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
-    /// docs/draw-path-plan.md 32.175 (report_fences, experiment): the releases SL-2 lands behind a fence share one fence.
-    /// `batched`: batched or posted, active (release_landing=fenced and render_thread=on); `posts`: posted. `since_flush`:
-    /// releases E accepted or batched since its last flush (E's only). `pending`: set by E with the first of them, cleared
-    /// when E made or found their fence; the split's front waits for it to clear before it uses the rasterizer
-    /// (WaitRenderAtFrontDrain), as for the carried operations, so it never finds a batch without its fence.
-    struct FenceBatch {
-        bool batched{};
-        bool posts{};
-        u32 since_flush{};
-        std::atomic<bool> pending{false};
-    };
-    FenceBatch fence_batch;
-    /// 32.175: releases batched before the back makes their fence without waiting for its ring to run dry.
-    static constexpr u32 FenceBatchCap = 32;
-    /// 32.175, E: whether this thread batches its fences (the split's back lending to R, the mode active).
-    [[nodiscard]] bool OnBatchingBack() const noexcept;
-    /// 32.175, E: one release joins the batch (accepted for R, or batched by E); flushes at the cap when E may.
-    void NoteBatchedRelease();
-    /// 32.175, E (the split's back): R caught up, the one fence that covers the batch; counted by `reason`.
-    void FlushBatchedFences(VideoCommon::RenderThread::CarriedFlush reason);
-    /// 32.175, E right after one of its fence entries (R caught up there): the batch is over when that fence covered it.
-    void ForgetBatchIfCovered();
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);

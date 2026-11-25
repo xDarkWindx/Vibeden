@@ -4,8 +4,8 @@ Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuá
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
 ## 1. Agora: rodada de promoção da base nova (`draw-path-plan.md` 32.190; linha em `windows-pending.md`)
-- **Espere o aviso no `dev` de que a limpeza dos descartados entrou** (commit `Merge ... remove ...`); então `git fetch
-  origin dev`, `git merge --ff-only`, build `all`, `BuildType` `Release` no `.info`.
+- A limpeza dos descartados já entrou (`draw-path-plan.md` 32.191): `git fetch origin dev`, `git merge --ff-only`, build
+  `all`, `BuildType` `Release` no `.info`. Os perfis `dlv`, `dlvq`, `rfb`, `rfp`, `ldo`, `ldr`, `bal`, `nrto` não existem mais.
 - **Ocarina embaixo da sacada** (`measurement.md`): **duas partidas por braço, alternadas**: `medio combo-sl qmdi`,
   `medio pin combo ind sl134 qmdi idle nrte`, `medio combo-sl qmdi`, `medio pin combo ind sl134 qmdi idle nrte`.
 - **Outros jogos, uma partida por braço** (mesmos dois perfis, `medio`): FE na praça, Bananza na caverna, Pokopia

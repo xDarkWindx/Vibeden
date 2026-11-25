@@ -38,7 +38,7 @@
     .\vibeden.ps1 build -Tree Pai
     .\vibeden.ps1 pai -Commit 9657d6d
     .\vibeden.ps1 run
-    .\vibeden.ps1 run -Profile combo-bal
+    .\vibeden.ps1 run -Profile combo-sl
     .\vibeden.ps1 run -Profile base -Tree Pai
     .\vibeden.ps1 run -Profile 'medio combo-sl'
     .\vibeden.ps1 run -Profile 'base EDEN_POLICY=contained_images=keep,native_table_pointers=off'

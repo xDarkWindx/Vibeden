@@ -372,10 +372,6 @@ struct ListIndirectCounters {
     std::atomic<u64> owed_written{}; ///< ... the back read the slot and wrote them itself instead (waits)
     std::atomic<u64> verify_compared{};    ///< gpu_list_reads=verify: carried entries read back both ways and compared
     std::atomic<u64> verify_different{};   ///< ... whose slot words differ from the words "cut" reads
-    /// list_draw_on_back (docs/draw-path-plan.md 32.180): 3D draw calls carried with macro_on_back on, and those refused
-    /// because a back-run call owned a register, by which (also counted in fell_back as "back-owned register").
-    std::atomic<u64> on_back_taken{};
-    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::OwnerRefusal::Count)> on_back_refused{};
 };
 
 /// Written by other threads (worker, guest CPU threads, the split's front).
@@ -443,11 +439,6 @@ struct Shared {
     /// and the quiet waits native_acquire_fences=quiet skipped at an unmet acquire.
     std::atomic<u64> fence_wait_quiet_ticks{}, fence_wait_pending_ticks{};
     std::atomic<u64> fence_wait_quiet_skipped{};
-    /// draw-path-plan.md 32.177: the decisions of native_acquire_fences=deliver and deliver-queries (FenceWaitStats::Totals,
-    /// field by field).
-    std::atomic<u64> fence_deliver_forced{}, fence_deliver_skipped{}, fence_deliver_skipped_quiet{};
-    std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::DeliverReason::Count)> fence_deliver_forced_reasons{};
-    std::array<std::atomic<u64>, static_cast<size_t>(FenceWaitStats::DeliverReason::Count)> fence_deliver_skipped_reasons{};
     /// Never reset (the D5 waits read them before and after), counted where a fence's downloads are written to guest
     /// memory (PopAsyncFlushes): buffer bytes, exact (the buffer cache's copies and the texture cache's buffer
     /// downloads); the guest size of the images written back, a ceiling (it includes the padding a linear image's pitch
@@ -489,13 +480,6 @@ struct Shared {
     /// SL-2 (release_landing=fenced): releases landed behind a fence of their own and the ticks from the release to its
     /// landing; forced fence waits the unmet acquire skipped; deferred reports the publication dropped (any mode).
     std::atomic<u64> landing_fenced{}, landing_fenced_ticks{}, landing_forced_waits_avoided{};
-    /// docs/draw-path-plan.md 32.175 (report_fences=batched|posted): releases that joined a batch instead of a fence of
-    /// their own and the fences that covered a batch (FenceManager::SignalFence); those batched by the back itself; the
-    /// back's flushes of the batch by reason (render_thread.h CarriedFlush; Full is the cap of 32) and those that found it
-    /// already covered; the fence-marked reports the back carried to the render thread instead of running them.
-    std::atomic<u64> fence_batched_ops{}, fence_batch_fences{}, fence_batched_on_back{}, fence_batch_flush_empty{},
-        fence_reports_posted{};
-    std::array<std::atomic<u64>, 3> fence_batch_flushes{};
     std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): by the buffer cache, the parts and bytes a GPU write
     /// armed (not armed yet); by the core, its arms, the pages it protected and disarmed (selective protection only), the
@@ -1221,26 +1205,6 @@ inline void NoteAcquireFenceWait(const FenceWaitStats::WaitNote& note, u64 bytes
     }
     if (note.coalesced) {
         Add(shared.fence_wait_coalesced, 1);
-    }
-}
-
-/// 32.177: one decision of native_acquire_fences=deliver or deliver-queries at an unmet acquire. `forced`: the forced
-/// wait ran; otherwise it was skipped. `work`: the fence manager's state it decided with (empty: the backend does not
-/// give it, which always forces; no reason is counted then, the D5 "unknown" counts it).
-inline void NoteDeliverDecision(bool forced, const std::optional<FenceWaitStats::FenceWork>& work) {
-    Add(forced ? shared.fence_deliver_forced : shared.fence_deliver_skipped, 1);
-    if (!work) {
-        return;
-    }
-    if (!forced && FenceWaitStats::IsQuiet(*work)) {
-        Add(shared.fence_deliver_skipped_quiet, 1);
-    }
-    const auto reasons = FenceWaitStats::ReasonsOf(*work);
-    auto& counters = forced ? shared.fence_deliver_forced_reasons : shared.fence_deliver_skipped_reasons;
-    for (size_t reason = 0; reason < reasons.size(); ++reason) {
-        if (reasons[reason]) {
-            Add(counters[reason], 1);
-        }
     }
 }
 

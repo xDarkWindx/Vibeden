@@ -35,24 +35,7 @@ struct FenceWork {
     bool committed_flushes{};      ///< Downloads or queries tied to a queued fence (ShouldWait)
     bool uncommitted_flushes{};    ///< Downloads or queries the next fence would commit (ShouldFlush)
     bool coalesced_pending{};      ///< A coalesced signal whose fence is not created yet (no operation left)
-    /// draw-path-plan.md 32.177 (native_acquire_fences=deliver): the flushes above split by cache, over every queued
-    /// fence and not only the oldest (committed_flushes is ShouldWait, the oldest's). Downloads: the buffer cache's and
-    /// the texture cache's, written to guest memory when their fence completes; queries: the query cache's batches.
-    bool committed_downloads{};   ///< Buffer or image downloads in the batch of any queued fence
-    bool uncommitted_downloads{}; ///< Buffer or image downloads the next fence would commit
-    bool committed_queries{};     ///< Query flushes in the batch of any queued fence
-    bool uncommitted_queries{};   ///< Query flushes the next fence would commit
 };
-
-/// 32.177: a buffer or image download destined to guest memory is pending, committed to a queued fence or not.
-[[nodiscard]] constexpr bool DownloadPending(const FenceWork& work) {
-    return work.committed_downloads || work.uncommitted_downloads;
-}
-
-/// 32.177: a query flush is pending, committed to a queued fence or not.
-[[nodiscard]] constexpr bool QueryFlushPending(const FenceWork& work) {
-    return work.committed_queries || work.uncommitted_queries;
-}
 
 /// Quiet: the wait could only invalidate the GPU cache, as nothing is in flight and no fence work is pending. The
 /// condition of Fritchii fritchii-v5.8.4 (FenceManager::FencesQuiet, strict, used by its EXP3 to skip the drain): a
@@ -63,29 +46,6 @@ struct FenceWork {
 }
 
 enum class Reason : std::uint8_t { FencesInFlight, UncommittedOperations, CommittedFlushes, UncommittedFlushes, Count };
-
-/// 32.177: what the fence manager held at a decision of native_acquire_fences=deliver or deliver-queries (not exclusive).
-enum class DeliverReason : std::uint8_t {
-    CommittedDownloads,
-    UncommittedDownloads,
-    CommittedQueries,
-    UncommittedQueries,
-    FencesInFlight,
-    UncommittedOperations,
-    Count
-};
-using DeliverReasons = std::array<bool, static_cast<std::size_t>(DeliverReason::Count)>;
-
-[[nodiscard]] constexpr DeliverReasons ReasonsOf(const FenceWork& work) {
-    DeliverReasons reasons{};
-    reasons[static_cast<std::size_t>(DeliverReason::CommittedDownloads)] = work.committed_downloads;
-    reasons[static_cast<std::size_t>(DeliverReason::UncommittedDownloads)] = work.uncommitted_downloads;
-    reasons[static_cast<std::size_t>(DeliverReason::CommittedQueries)] = work.committed_queries;
-    reasons[static_cast<std::size_t>(DeliverReason::UncommittedQueries)] = work.uncommitted_queries;
-    reasons[static_cast<std::size_t>(DeliverReason::FencesInFlight)] = work.fences_in_flight;
-    reasons[static_cast<std::size_t>(DeliverReason::UncommittedOperations)] = work.uncommitted_operations;
-    return reasons;
-}
 
 /// One report window, from the shared counters.
 struct Totals {
@@ -108,14 +68,6 @@ struct Totals {
     double pending_wait_us{};
     double quiet_wait_us{};
     std::uint64_t quiet_skipped{};
-    /// 32.177: the decisions of native_acquire_fences=deliver and deliver-queries at an unmet acquire: forced waits run
-    /// (not those release_landing=fenced avoids) and waits skipped, each by what the fence manager held (DeliverReason,
-    /// not exclusive); skipped with nothing pending at all (FenceWaitStats::IsQuiet) apart.
-    std::uint64_t deliver_forced{};
-    std::uint64_t deliver_skipped{};
-    std::uint64_t deliver_skipped_quiet{};
-    std::array<std::uint64_t, static_cast<std::size_t>(DeliverReason::Count)> deliver_forced_reasons{};
-    std::array<std::uint64_t, static_cast<std::size_t>(DeliverReason::Count)> deliver_skipped_reasons{};
 };
 
 /// Which counters one wait adds to (the shared atomics mirror Totals field by field).
@@ -168,19 +120,6 @@ inline std::string Report(const Totals& t, double seconds) {
         << " batches/s; forced wait time: pending " << t.pending_wait_us / seconds << " us/s, quiet "
         << t.quiet_wait_us / seconds << " us/s; quiet waits skipped (native_acquire_fences=quiet) "
         << rate(t.quiet_skipped) << "/s";
-    const auto deliver_reasons = [&](const auto& reasons) {
-        const auto at = [&](DeliverReason r) { return rate(reasons[static_cast<std::size_t>(r)]); };
-        out << "committed downloads " << at(DeliverReason::CommittedDownloads) << "/s, uncommitted downloads "
-            << at(DeliverReason::UncommittedDownloads) << "/s, committed queries " << at(DeliverReason::CommittedQueries)
-            << "/s, uncommitted queries " << at(DeliverReason::UncommittedQueries) << "/s, fences in flight "
-            << at(DeliverReason::FencesInFlight) << "/s, uncommitted operations "
-            << at(DeliverReason::UncommittedOperations) << "/s";
-    };
-    out << "; deliver modes: forced " << rate(t.deliver_forced) << "/s (";
-    deliver_reasons(t.deliver_forced_reasons);
-    out << "), skipped " << rate(t.deliver_skipped) << "/s (";
-    deliver_reasons(t.deliver_skipped_reasons);
-    out << ", nothing pending " << rate(t.deliver_skipped_quiet) << "/s)";
     return out.str();
 }
 

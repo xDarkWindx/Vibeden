@@ -1015,13 +1015,6 @@ TEST_CASE("render view E5: a counter report is posted only from the samples coun
     CHECK_FALSE(V::PostsQuery(true, true, true)); // a delayed fence commits on the buffer cache: E catches R up
     CHECK_FALSE(V::PostsQuery(false, false, false)); // Payload and transform feedback: E's
     CHECK_FALSE(V::PostsQuery(false, true, false));
-    // 32.175 (report_fences=posted): a fence-marked report whose fence E makes (R only joins the batch) posts, delayed or
-    // not, samples or payload; a report that is not a fence is unchanged by the flag.
-    CHECK(V::PostsQuery(true, true, true, true));
-    CHECK(V::PostsQuery(false, true, true, true));
-    CHECK(V::PostsQuery(false, true, false, true));
-    CHECK_FALSE(V::PostsQuery(false, false, false, true));
-    CHECK_FALSE(V::PostsQuery(false, false, true, true));
 }
 
 TEST_CASE("render view posting line: posted and lent draws by reason, the guard, the leftover", "[render-view]") {
@@ -1816,8 +1809,7 @@ TEST_CASE("PD2-CARRY: CarriedQueue keeps order, holds eight and moves everything
     V::CarriedQueue<> queue;
     CHECK(queue.Empty());
     CHECK_FALSE(queue.Full());
-    // BC1-D5: 8 operations and the count; 48 bytes each since 32.175 (the publication scope of report_fences=posted).
-    CHECK(sizeof(V::CarriedQueue<>) <= 392);
+    CHECK(sizeof(V::CarriedQueue<>) <= 264); // BC1-D5: 8 operations of 32 bytes and the count
     for (std::uint32_t i = 0; i < 8; ++i) {
         CHECK_FALSE(queue.Full());
         REQUIRE(queue.TryPush(QueryOp(0x1000 + i * 8, i)));

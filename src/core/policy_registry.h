@@ -11,7 +11,6 @@
 
 #include "common/policy.h"
 #include "core/held_write_policy.h"
-#include "video_core/render_route.h"
 
 namespace Core::Policy {
 
@@ -157,11 +156,8 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // selectable as an option. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
-// their indices (idle 0, force 1, quiet 2). "deliver" and "deliver-queries" (draw-path-plan.md 32.177, experiments)
-// force only when a buffer or image download destined to guest memory is pending (deliver-queries: or a query flush);
-// otherwise they release as idle does, and keep idle's forced wait once per suspension on an idle turn. Read once by
-// the Puller. No alias.
-inline constexpr std::array<Machine::Mode, 5> kNativeAcquireFencesModes{{
+// their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
+inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
      "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
      "selectable"},
@@ -169,10 +165,6 @@ inline constexpr std::array<Machine::Mode, 5> kNativeAcquireFencesModes{{
     {"quiet", "experimental",
      "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "
      "deliver); A/B against force owed before main"},
-    {"deliver", "experimental",
-     "forced fence wait at an unmet acquire only for a pending buffer or image download; image unverified"},
-    {"deliver-queries", "experimental",
-     "forced fence wait at an unmet acquire only for a pending download or query flush; image unverified"},
 }};
 // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan (our port of Frizti/Fritchii 70b39fe1).
 // "auto" (the default) is "driver" on the drivers that keep a disk cache of built pipelines of their own (the NVIDIA and
@@ -544,20 +536,6 @@ inline constexpr std::array<Machine::Mode, 2> kFrontReleaseNotesModes{{
      "experiment SL-4: the front also notes 3D reports, copy semaphores and the releases of QMDs launched by PCAS "
      "signals; off by default"},
 }};
-// docs/draw-path-plan.md 32.160 (BAL-0, video_core/render_route.h): one policy per movable row of the route table,
-// "route_<row>", whose modes are the routes the row lists, today's first (the default). A listed route the table does not
-// implement is refused in Resolve: an error line, and the row keeps today's route. Read by the rasterizer at its start,
-// only with render_thread=on (said in the log otherwise). No alias.
-inline constexpr std::array<Machine::Mode, 2> kRouteDrainModes{{
-    {"e-r", "compat", ""},
-    {"e", "experimental",
-     "experiment BAL-1: the front's drain waits for E only; its rasterizer entries catch R up themselves; off by default"},
-}};
-inline constexpr std::array<Machine::Mode, 2> kRouteCarriedDrawModes{{
-    {"lend", "compat", ""},
-    {"post", "experimental",
-     "experiment BAL-2: the draw from a list slot is posted to R instead of lent (E parked); off by default"},
-}};
 inline constexpr std::array<Machine::Mode, 2> kCollectorReachModes{{
     {"skip-free", "experimental",
      "mitigation: the collector's pass does not spend its cap of images looked at on images it may not take, and a cap "
@@ -602,40 +580,6 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
      "experiment QR-1: reads the way of direct and of flush, counts and logs the differences per scope, uses the flushing "
      "read (as flush)"},
 }};
-// report_fences (experiment, docs/draw-path-plan.md 32.175; step 1 of 32.174): the fences of the releases SL-2 lands
-// behind a fence (release_landing=fenced, SignalFenceBehind). "own" (the default) as before: each one gets a fence of its
-// own where it runs. "batched" (experiment): it joins the uncommitted operations of the fence manager without a fence; the
-// back makes the one fence that covers the batch when its ring runs dry, when the front drains it, after 32 releases, or
-// any earlier fence covers it (FenceManager::SignalFenceBatched); fences are still made only by the back with the render
-// thread caught up. "posted" (experiment): batched, and a fence-marked payload or samples report is carried to the render
-// thread (with its publication scope) instead of the back catching it up to run it; the render thread only appends it to
-// the batch. Acts only with release_landing=fenced and render_thread=on (inactive, said in the log, otherwise). Read once
-// by the rasterizer. No alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kReportFencesModes{{
-    {"own", "compat", ""},
-    {"batched", "experimental",
-     "experiment: releases SL-2 lands behind a fence share one fence, made by the back when it runs dry, when the front "
-     "drains it or after 32; off by default"},
-    {"posted", "experimental",
-     "experiment: batched, and fence-marked payload and samples reports are carried to the render thread instead of "
-     "catching it up; off by default"},
-}};
-// list_draw_on_back (experiment, docs/draw-path-plan.md 32.179 and 32.180; step 2 of 32.178): the draw kind of SL-5
-// (gpu_written_lists=indirect) under macro_on_back on or verify. "refuse" (the default) as before: every GPU-written draw
-// call falls back to the cut (Maxwell3D::FrontTakeListDraw, macro_on_back). "owner" (experiment): the call is carried
-// unless a back-run call still owns (MacroOnBack::Ownership) the vertex count or first vertex, a register the call's dry
-// run reads, or one it writes; it then runs on the front as with macro_on_back=off. "reads" (experiment): as owner, but
-// only a register the dry run reads refuses it (a written one is taken over by the front's write, as for every macro the
-// front runs). Acts only with gpu_written_lists=indirect and macro_on_back not off (inactive, said in the log, otherwise).
-// Read once per front state. No alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kListDrawOnBackModes{{
-    {"refuse", "compat", ""},
-    {"owner", "experimental",
-     "experiment: with macro_on_back on, an SL-5 draw call is carried unless a back-run call owns the draw parameters or a "
-     "register the call reads or writes; off by default"},
-    {"reads", "experimental",
-     "experiment: as owner, refused only by a back-owned register the call reads; off by default"},
-}};
 // native_read_back (experiment, docs/draw-path-plan.md 32.182; port of the read traps of xLichx 1d471c6): how GPU-written
 // buffer data of a native channel (native tiling, BufferCache::AsyncBufferDownloads false) reaches guest memory. "fence"
 // (the default) as before: a guest read of a cached page only notes its pages (cpu_read_ranges) and the GPU writes there
@@ -644,9 +588,6 @@ inline constexpr std::array<Machine::Mode, 3> kListDrawOnBackModes{{
 // download), together with the GPU writes over the pages read before; armed pages drop the cores' cached read areas, and
 // with reactive flushing off they lose read permission until that read (selective protection). Other channels keep their
 // copies at fences. Read once per process. No alias. Destination: promotion or retirement after the measure.
-// "trap-own" (experiment, docs/draw-path-plan.md 32.186 (b)): as trap, without the GPU writes over the pages read before:
-// the read downloads only its own area; those pages flush on their own trapped read (each core area had its traps
-// forgotten, so the next GPU write there arms again and drops it).
 // "trap-async" (experiment, 32.186 step 2; after the asynchronous read-back of xLichx 1d471c6): as trap, but the GPU side
 // submits the read's download without waiting for the host GPU; the reading guest thread waits for its tick and writes
 // guest memory, while the GPU side goes on (Vulkan; elsewhere as trap).
@@ -655,13 +596,11 @@ inline constexpr std::array<Machine::Mode, 3> kListDrawOnBackModes{{
 // back right after the dispatch that wrote them and at the end of each frame, so that a later read finds them landed or
 // in flight. "trap-early-check": as trap-early, and every read an early copy serves is compared with a synchronous
 // download of the same bytes (slow; a difference is counted and logged).
-inline constexpr std::array<Machine::Mode, 6> kNativeReadBackModes{{
+inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
     {"fence", "compat", ""},
     {"trap", "experimental",
      "experiment: native channels copy GPU-written buffer data back when the guest reads an armed page, not at fences; "
      "off by default"},
-    {"trap-own", "experimental",
-     "experiment: as trap, a read downloads only its own area, not the pages read before; off by default"},
     {"trap-async", "experimental",
      "experiment: as trap, the reading guest thread waits for the download and writes it, not the GPU thread; off by "
      "default"},
@@ -675,7 +614,7 @@ inline constexpr std::array<Machine::Mode, 6> kNativeReadBackModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 58> kEntries{{
+inline constexpr std::array<Machine::Entry, 44> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -733,27 +672,8 @@ inline constexpr std::array<Machine::Entry, 58> kEntries{{
     {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"report_fences", kReportFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"list_draw_on_back", kListDrawOnBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    // The route table's movable rows, in the order of VideoCommon::RenderRoute::kMovable (checked by the tests).
-    {"route_drain_native_acquire", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_semaphore_acquire", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_acquire", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_macro_memory", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_signal_sync", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_list_cut", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_gpu_written_list", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_back_macro_read", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_back_macro_replay", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_back_macro_code", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_drain_back_macro_escape", kRouteDrainModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"route_carried_draw", kRouteCarriedDrawModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
-
-/// The index in kEntries of the first route_* policy (VideoCommon::RenderRoute::kMovable[0]).
-inline constexpr size_t kFirstRoutePolicy = 46;
-static_assert(kFirstRoutePolicy + VideoCommon::RenderRoute::kMovable.size() == kEntries.size());
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
 enum class NativeTablePointers : std::uint8_t { Off = 0, Direct = 1, Bind = 2 };
@@ -775,10 +695,9 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
 
 /// Projection of native_read_back, in the order of its modes (docs/draw-path-plan.md 32.182).
-enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, TrapAsync = 3, TrapEarly = 4, TrapEarlyCheck = 5 };
+enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, TrapEarly = 3, TrapEarlyCheck = 4 };
 [[nodiscard]] constexpr const char* NativeReadBackName(NativeReadBack mode) {
     return mode == NativeReadBack::Trap             ? "trap"
-           : mode == NativeReadBack::TrapOwn        ? "trap-own"
            : mode == NativeReadBack::TrapAsync      ? "trap-async"
            : mode == NativeReadBack::TrapEarly      ? "trap-early"
            : mode == NativeReadBack::TrapEarlyCheck ? "trap-early-check"
@@ -797,15 +716,6 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, Tra
 /// Whether the mode takes read traps (every mode but fence; docs/draw-path-plan.md 32.182 and 32.186).
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
     return mode != NativeReadBack::Fence;
-}
-
-/// Projection of report_fences, in the order of its modes (docs/draw-path-plan.md 32.175).
-enum class ReportFences : std::uint8_t { Own = 0, Batched = 1, Posted = 2 };
-
-/// Projection of list_draw_on_back, in the order of its modes (docs/draw-path-plan.md 32.180).
-enum class ListDrawOnBack : std::uint8_t { Refuse = 0, Owner = 1, Reads = 2 };
-[[nodiscard]] constexpr const char* ListDrawOnBackName(ListDrawOnBack mode) {
-    return mode == ListDrawOnBack::Owner ? "owner" : mode == ListDrawOnBack::Reads ? "reads" : "refuse";
 }
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
@@ -830,7 +740,7 @@ enum class FrontPublish : std::uint8_t { Batch = 0, BackIdle = 1 };
 enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
-enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2, Deliver = 3, DeliverQueries = 4 };
+enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
 
 struct Snapshot {
     Machine::Resolution resolution;
@@ -916,41 +826,9 @@ struct Snapshot {
     bool gpu_written_lists_indirect;
     /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 inline, 2 direct, 3 verify.
     QmdRead qmd_read;
-    /// report_fences (docs/draw-path-plan.md 32.175): the mode index, 0 own, 1 batched, 2 posted.
-    ReportFences report_fences;
-    /// list_draw_on_back (docs/draw-path-plan.md 32.180): the mode index, 0 refuse, 1 owner, 2 reads.
-    ListDrawOnBack list_draw_on_back;
     /// native_read_back (docs/draw-path-plan.md 32.182, 32.186, 32.188): the mode (NativeReadBack).
     NativeReadBack native_read_back;
-    /// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0): what runs, a refused route already at today's.
-    VideoCommon::RenderRoute::Selection routes;
 };
-
-/// BAL-0: the route_* selections as the route table allows them. A route the table does not implement is refused: an
-/// error line in `resolution.problems`, and the policy's selection goes back to its default (the effective line then says
-/// what runs).
-/// `choose` is RenderRoute::Choose; the tests give one that refuses, to reach the refusal with every route implemented.
-inline VideoCommon::RenderRoute::Selection ResolveRoutes(
-    Machine::Resolution& resolution,
-    VideoCommon::RenderRoute::Choice (*choose)(VideoCommon::RenderRoute::Entry,
-                                               VideoCommon::RenderRoute::Route) = &VideoCommon::RenderRoute::Choose) {
-    namespace RR = VideoCommon::RenderRoute;
-    RR::Selection selection;
-    for (size_t k = 0; k < RR::kMovable.size(); ++k) {
-        const size_t index = kFirstRoutePolicy + k;
-        auto& selected = resolution.selected[index];
-        const RR::Entry entry = RR::kMovable[k];
-        const RR::Route asked = RR::PolicyRoutes(entry)[selected.mode < 2 ? selected.mode : 0];
-        const RR::Choice choice = choose(entry, asked);
-        if (choice.error) {
-            resolution.problems.push_back({Machine::Level::Error, "[Policy] " + *choice.error});
-            selected.mode = kEntries[index].default_mode;
-            selected.origin = Machine::Origin::Default;
-        }
-        RR::Apply(selection, entry, choice.route);
-    }
-    return selection;
-}
 
 template <class Reader>
 Snapshot Resolve(Reader&& reader) {
@@ -992,8 +870,6 @@ Snapshot Resolve(Reader&& reader) {
     const bool compute_order_barrier = resolution.selected[12].mode == 0;
     const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
                                                : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
-                                               : resolution.selected[13].mode == 3 ? NativeAcquireFences::Deliver
-                                               : resolution.selected[13].mode == 4 ? NativeAcquireFences::DeliverQueries
                                                                                    : NativeAcquireFences::Quiet;
     const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
                                                 : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
@@ -1051,10 +927,7 @@ Snapshot Resolve(Reader&& reader) {
     const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
-    const auto report_fences = static_cast<ReportFences>(resolution.selected[43].mode);
-    const auto list_draw_on_back = static_cast<ListDrawOnBack>(resolution.selected[44].mode);
-    const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[45].mode);
-    const VideoCommon::RenderRoute::Selection routes = ResolveRoutes(resolution);
+    const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -1063,8 +936,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, qmd_read, report_fences, list_draw_on_back,
-            native_read_back, routes};
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

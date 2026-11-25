@@ -29,7 +29,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
 | `vibeden.ps1 all -Tree Pai` | Builds the second tree (`ParentSource`) and deploys it as `vibeden-pai.exe`, for A/B |
 | `vibeden.ps1 pai -Commit <hash>` | Fetches every branch of `origin` in the second tree, checks the commit out detached (asks for it when `-Commit` is missing; Enter takes `origin/<Branch>`), then builds and deploys `vibeden-pai.exe`. Refuses a Pai tree with local changes. Menu option 9 does the same |
-| `vibeden.ps1 run -Profile combo-bal` | Runs with exactly the variables of that profile, waits for it to close and saves the log. Without `-Profile` (or Enter at the menu prompt): `play`, no variables |
+| `vibeden.ps1 run -Profile combo-sl` | Runs with exactly the variables of that profile, waits for it to close and saves the log. Without `-Profile` (or Enter at the menu prompt): `play`, no variables |
 | `vibeden.ps1 run -Profile base -Tree Pai` | The same, with the second tree's executable |
 | `vibeden.ps1 logs` / `logs -Pack` | Lists the saved logs / packs them into a zip to send and moves the packed files to `logs\archived`, so the next pack only has new logs |
 | `vibeden.ps1 logs -Push` (menu: `p`) | Sends the saved logs (with their `.info`, frame CSVs and any `.json` of a converted CPU profile dropped in `logs\`) to the `logs` branch of `origin` (`LogsBranch` in the config), one commit per push, under a folder per day, and moves them to `logs\archived`. Nothing to zip or attach: tell the planner the short hash it prints. Built with git plumbing on a temporary index, so the source tree's files, index and branch are not touched. If the push fails the logs stay where they are and `-Pack` still works. The branch is a mailbox, not history: it can be deleted on the remote when it grows |
@@ -96,8 +96,8 @@ least cost: counters, and stamps only around waits, per frame, per submission an
 `medio`; everything at `full`, which also changes some behaviour, said in the report) or the check of the binding memos
 (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29 and 3.38); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
-open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without the fenced landing), `ind`, `qmdi` (the QMD read of QR-1), `bal`, `ldo` and `ldr` (the SL-5 draw under macro_on_back, 32.180), `nrt`, `nrto`, `nrta` and `idle` (the read traps of 32.182, the own-area and asynchronous reads of 32.186 and the acquire without the GPU wait), and whole rounds such as `sl-todas`, `combo-sl`
-and `combo-bal`, without statistics (`medio combo-sl` adds them). An arm whose A/B is done leaves the file, and so does
+open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without the fenced landing), `ind`, `qmdi` (the QMD read of QR-1), `nrt`, `nrta` and `idle` (the read traps of 32.182, the asynchronous read of 32.186 and the acquire without the GPU wait), and whole rounds such as `sl-todas` and `combo-sl`,
+without statistics (`medio combo-sl` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 
 **Without editing the file.** `-Profile` (and the menu prompt) also takes:
