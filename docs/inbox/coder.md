@@ -1,7 +1,7 @@
 # Pedido em aberto ao codador
 
-**Lado de buffers do draw** (`draw-path-plan.md` 32.205): (a) `PrepareGroupedStorage` só com binding não contíguo; (b) memo
-de tradução por página e reaproveitamento do `BufferId` do slot no bind de uniforme; (c) controle `walk` contra `walk`
-no `verify` de `draw_handoff`. Experimentos desligados, exatos, com `verify` onde o atalho pode mudar o resultado.
+**Travamento ao fechar com armadilhas de leitura e retirada de `render_catch_ups`** (`draw-path-plan.md` 32.208). (1) Achar
+quem espera no desligamento com `native_read_back=trap-async|trap-early` (hipótese: thread do jogo presa no tick de uma
+leitura de volta que não é mais submetida) e corrigir sem falha silenciosa; (2) apagar `render_catch_ups` (empate).
 Antes de numerar um relato, traga o topo do `dev`.
 Harnesses em paralelo: cada codador usa a sua pasta de saída (`FRAME_STATS_OUT`, `POLICY_OUT`, ...).

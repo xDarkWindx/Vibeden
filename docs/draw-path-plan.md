@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Base nova `base-nova`: 34,1 a 34,7 ms; regra do `idle` confere (32.203); falta revisão do diff e uma `nrtec` com 0 diferenças. `render_catch_ups` (32.204) falta Windows. **Próximo bloco: o lado de buffers do draw** (~20% da trás, 32.205): `uniform_stream_reuse=keep` sem código, e (a) a (c) no codador | 32.196 a 32.205; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | `base-nova` 34,1 ms; `trap-early-check` 0 diferenças (32.208). **Antes da promoção:** corrigir o travamento ao fechar com armadilhas de leitura e a revisão do diff. `render_catch_ups` empata (retirar); `keep` piora. Lado de buffers do draw: `grouped_storage`, `uniform_page_memo`, `draw_handoff=verify-self` (32.207) `entregue`, falta Windows | 32.203 a 32.208; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -542,3 +542,79 @@ Imagem a olho no print da cena: igual em todas. `keep`, `keep-verify` e `trap-ea
 - **Travamento ao fechar, no `trap-early-check`:** a mesma assinatura de 32.195 (`Force stopping EmuThread` duas vezes,
   o `quit`, o fim do FrameStats aos 226,1 s, o processo sem responder); encerrado à força, log salvo. As outras dez fecharam.
 - **Ressalvas:** uma partida de cada braço de conferência; draws por quadro diferem (18 a 25).
+### 32.207 Relato: o lado de buffers do draw sem a preparação agrupada desnecessária, com memo de página no bind de uniforme e o controle `verify-self` (codador, 2026-11-25; `ddfea7a3..fa218668`)
+
+Três experimentos do pedido de 32.205, **entregues, desligados por padrão**. Políticas, modos e linhas: `env-switches.md`
+(`grouped_storage`, `uniform_page_memo`, `draw_handoff=verify-self`); perfis `gsn`, `gsv`, `upm`, `upmv`, `dhs`.
+
+```text
+Item: lado de buffers do draw (32.205), (a), (b) e (c). Commits: `ddfea7a3..fa218668` (7 commits) e o deste relato.
+Harnesses: policy-harness: 136 casos / 2.771 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
+  frame-stats-harness: 554 casos / 1.357.054 asserções, -O2, TSan, ASan+UBSan ([grouped-storage] 5 casos / 60,
+  [uniform-page-memo] 4 / 47, [draw-handoff] 9 / 2.074); back-stats-harness: 48 casos / 1.279 asserções.
+Mutações: 25 de 25 (grouped-storage-gate-mutants.py), 18 de 18 (uniform-page-memo-mutants.py), 29 de 29 e 8 de 8
+  (draw-handoff-mutants.py, 5 novas), todas por asserção; controles 0 de 5, 0 de 4, 0 de 9.
+msvc-check: base `a3d9d4e5`: 14 arquivos, 0 achados; `--all-lines` em `vk_buffer_cache_base.cpp` (instancia o cache): limpo.
+Não compilou na nuvem: os corpos novos de `buffer_cache.h` e `vk_rasterizer.cpp` (só a sintaxe do msvc-check). O
+  storage-cache-harness não compila desde a base `a3d9d4e5` (14 erros das leituras de volta: `read_traps_policy`,
+  `early_pending`, `NoteGuestWrite`); não rodou.
+Só o Windows confirma: o mecanismo, `gsv` e `upmv` com 0 diferenças, a contagem do `dhs`, a imagem e o ganho na trás.
+Custo esperado: desligados, um teste de modo por `DoUpdate*Buffers`, um por bind de uniforme que erra o memo exato e um por
+  `FindBuffer` de uniforme; ligados, ver abaixo.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **(a) `grouped_storage=needed`, o que a trás deixa de fazer por draw e dispatch nativo:** `PrepareGroupedStorage`
+  (`buffer_cache.h`: montar a lista, ordenar faixas, `VirtualRangeCache::Query` por grupo, conferir alias, `FindBuffer`
+  por binding) quando `GroupedStorageGate::Decide` acha cada binding nulo ou uma faixa contígua no device, sem sobreposição
+  em GPU ou device salvo a mesma faixa. Aí `UpdateStorageBuffers` resolve cada um por `ResolveStorageBinding`, com o memo de
+  7.9.37 (na base, sob storage agrupado, o memo nunca rodava: `storage resolution hits 0, misses 0` no log `160243`). Mesmo
+  resultado: com grupos de uma faixa a preparação chama o mesmo `FindBuffer(device_addr, size)` por membro.
+- **Por que `UpdateStorageBuffers` zerava o `buffer_id`:** a preparação é quem resolve sob storage agrupado; o caminho
+  normal só precisa do binding com endereços (postos no bind) e do `ResolveStorageBinding`, que o `needed` volta a chamar.
+- **(b) `uniform_page_memo=on`, por bind que erra o memo exato:** o `GpuToCpuAddress` vira a base da última página do
+  slot mais o deslocamento (`UniformPageMemo::Slot::Translate`, grão `MemoryManager::TranslationGrainBits`, 4 KiB), e o
+  `FindBuffer` do `UpdateUniformBuffers` some quando a faixa nova cabe no buffer que o slot já tinha
+  (`KeepUniformBuffer`: canal, `binding_epoch` desde a resolução, binding anterior ainda nele). A referência
+  (`fritchii-v6` `c36d853a`, `TranslateBind`) só tem a tradução; o buffer guardado é nosso. O `origin/main` dela
+  (`dbd3d091`) não foi lido: o isolamento do worktree recusa git fora dele; li o checkout.
+- **(c) `draw_handoff=verify-self`:** `Capture` e `SelfStages` (`vk_rasterizer.cpp`) fazem a varredura dos dois lados, sem
+  notas (`DrawHandoff::UsesNotes`); a linha separa as diferenças da captura (`verify_capture_mismatches`) em `verify` e em
+  `verify-self`. Leitura do resultado: `dhs` com diferenças na captura parecidas com as 31 do `dhv` põe a culpa na leitura
+  dupla; `dhs` em 0 e `dhv` acima põe no `lean`.
+- **Estimativa por leitura (hipótese; captura `nrte-b926b3c`, trás ~32 ms por quadro, 1% ≈ 0,35 ms):**
+  `PrepareGroupedStorage` aparece com 1,34% inclusivo num só ramo (os outros ficam abaixo do corte de 0,5% da árvore); o
+  `needed` tira ~0,4 a 0,7 ms e devolve ~0,1 a 0,2 (portão e memo). `BindGraphicsUniformBuffer` tem 0,9% inclusivo e o
+  `FindBuffer` do update não aparece; o `upm` deve render 0,1 a 0,3 ms. Os dois juntos, **~0,4 a 0,8 ms dos ~6**; o resto
+  de `ConfigureSplitImpl` é `BindHostGraphicsUniformBuffer` (4,5%: cópia do stream, `ReadBlockUnsafe`), o bind de storage
+  e de geometria, que estes cortes não tocam.
+- **Lacunas decididas:** (a) a contiguidade vem do `DeviceContiguousSize` (mesmo critério do `Query`: mapeado e device em
+  sequência), guardada por posição com a geração; o alias usa o `device_addr` do bind (o da preparação vem do `Query`
+  agora; igual na mesma geração, o `gsv` confere); sobreposição parcial em GPU, mais de 32 bindings ou alias de device
+  sempre preparam (conservador). (b) o registro do buffer é gravado no `UpdateUniformBuffers` só com a política ligada; o
+  slot vive no cache (não por canal), por isso o canal entra na decisão. Dono e thread: os mesmos do memo exato (trás, sob a
+  trava do cache).
+- **Riscos:** (a) um `buffer_id` errado de storage se o critério de contiguidade divergir do `Query` (`gsv` acusa); (b)
+  constante lida de buffer apagado se algum caminho apagar buffer sem mover o `binding_epoch` (hoje `CreateBuffer` e
+  `DeleteBuffer` movem; `upmv` acusa); (c) nenhum para a imagem (só controle).
+- **Rodada do Windows:** Ocarina, duas `medio` por braço alternadas: `base-nova` (controle), `base-nova gsn`, `base-nova
+  upm`; mais uma `base-nova gsv`, uma `base-nova upmv` e uma `base-nova dhs` (tempos não contam). Ver: quadro, `1% low`,
+  `Back thread`; as linhas `Grouped storage` (pulados por draw e dispatch, motivos, diferenças 0) e `Uniform page memo`
+  (traduções guardadas, buffers guardados, motivos, diferenças 0); `storage resolution hits` e `uniform binds` na linha
+  `Native storage bindings`; no `dhs`, `Draw hand-off` (diferenças e as da captura) contra as 31 do `dhv`; imagem a olho.
+
+### 32.208 Leitura de 32.206: `render_catch_ups` empata e sai, `keep` piora, `trap-early-check` dá 0, e o travamento ao fechar vira defeito a corrigir antes da promoção (planejador, 2026-11-25; logs `db5a540`, guardados em `docs/logs/2026-11-25-rcc-74e394f/`)
+
+- **`render_catch_ups=cut`: empate** (34,15 contra 34,15 ms, dois pares, ruído 0,1 a 0,7). Os alcances em query e flush
+  caem pela metade e a parada neles some, mas **a espera foi para a espera de ocioso** (0,6 → 10,5 ms/s): a trás
+  espera a render no ponto de sincronia seguinte. **Retirar** (`AGENTS.md` 4.1), junto com a limpeza seguinte.
+- **`uniform_stream_reuse=keep`: +1,6 ms** (35,8 contra 34,2, dois pares); `keep-verify` 0 diferenças. Continua fora.
+- **`trap-early-check`: 0 leituras e 0 bytes diferentes** em 51 relatórios (~1.250 leituras conferidas/s). A
+  conferência da promoção que faltava está feita.
+- **Travamento ao fechar: duas vezes, ambas com armadilhas de leitura** (`nrte` em 32.195, `nrtec` aqui), entre ~20
+  partidas com elas. No log, depois do `quit` e do fim do FrameStats, não sai mais nada (numa partida normal o relatório
+  `[Health]` vem 1,2 s depois). **Hipótese:** uma thread do jogo presa esperando o tick de uma leitura de volta
+  (`trap-async`/`trap-early`) que o desligamento nunca submete. Defeito a corrigir antes da promoção.
+- **Próximo:** o codador corrige o travamento (achar quem espera no desligamento) e retira `render_catch_ups`; o
+  testador roda os experimentos de 32.207 (`gsn`, `upm`, `dhs`).

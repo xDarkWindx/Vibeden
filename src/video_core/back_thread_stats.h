@@ -36,6 +36,8 @@
 #include "video_core/ring_shortcuts.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
+#include "video_core/buffer_cache/grouped_storage_gate.h"
+#include "video_core/buffer_cache/uniform_page_memo.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/forced_wait_slice.h"
 #include "video_core/texture_cache/collector_budget.h"
@@ -631,6 +633,10 @@ struct Shared {
     UniformStreamReuse::KeepCounters uniform_stream_keep;
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): the geometry bindings kept and syncs skipped.
     GeometryBindingMemo::Counters geometry_bind_memo;
+    /// docs/draw-path-plan.md 32.207 (policy grouped_storage): the preparations skipped and why the others ran.
+    GroupedStorageGate::Counters grouped_storage;
+    /// docs/draw-path-plan.md 32.207 (policy uniform_page_memo): the translations and buffers kept by the uniform slots.
+    UniformPageMemo::Counters uniform_page_memo;
     /// Experiment QR-1 (policy qmd_read): the QMD reads of the compute engine, counted only with the policy off "flush".
     QmdRead::Counters qmd_read;
     /// docs/draw-path-plan.md 32.199 (inline_upload_runs): only touched with the policy on run.

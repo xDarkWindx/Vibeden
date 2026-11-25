@@ -1700,6 +1700,22 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const GeometryBindingMemo::Totals memo = GeometryBindingMemo::Take(shared.geometry_bind_memo);
         STATS_LINE(Perf, Basic, memo.verify_mismatches != 0, "{}", GeometryBindingMemo::Format(memo, seconds, memo_mode));
     }
+    // docs/draw-path-plan.md 32.207 (grouped_storage): while the policy is not always; a verify mismatch raises the line at
+    // every level. The counters are bumped only with the policy off always (BufferCache::DecideGroupedStorage), not by
+    // Enabled().
+    if (const auto grouped_mode = static_cast<GroupedStorageGate::Mode>(Core::Policy::Session().grouped_storage);
+        grouped_mode != GroupedStorageGate::Mode::Always) {
+        const GroupedStorageGate::Totals grouped = GroupedStorageGate::Take(shared.grouped_storage);
+        STATS_LINE(Perf, Basic, grouped.verify_mismatches != 0, "{}",
+                   GroupedStorageGate::Format(grouped, seconds, grouped_mode));
+    }
+    // docs/draw-path-plan.md 32.207 (uniform_page_memo): while the policy is not off; a verify mismatch raises the line at
+    // every level. Bumped only with the policy off off (BufferCache::TranslateUniformBind, KeepUniformBuffer).
+    if (const auto page_mode = static_cast<UniformPageMemo::Mode>(Core::Policy::Session().uniform_page_memo);
+        page_mode != UniformPageMemo::Mode::Off) {
+        const UniformPageMemo::Totals page = UniformPageMemo::Take(shared.uniform_page_memo);
+        STATS_LINE(Perf, Basic, page.verify_mismatches != 0, "{}", UniformPageMemo::Format(page, seconds, page_mode));
+    }
     // Experiment QR-1 (policy qmd_read): the QMD reads, while the policy is not "flush"; a verify mismatch raises the line
     // at every level. The counters are bumped only with the policy off "flush" (video_core/qmd_read.h), not by Enabled().
     if (const auto qmd_mode = static_cast<QmdRead::Mode>(Core::Policy::Session().qmd_read);

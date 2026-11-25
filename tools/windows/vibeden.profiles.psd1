@@ -54,6 +54,9 @@
         # "pin combo ind sl134 qmdi idle nrte dhl". dhv: both ways built and compared, the walk's posted (a check, slower).
         dhl      = @{ EDEN_POLICY = 'draw_handoff=lean' }
         dhv      = @{ EDEN_POLICY = 'draw_handoff=verify' }
+        # draw-path-plan 32.207: dhs is the control of dhv, the walk on both sides (the capture reads the guest memory twice
+        # as under dhv): a difference it shows comes from the double read, not from lean. The arm: "base-nova dhs".
+        dhs      = @{ EDEN_POLICY = 'draw_handoff=verify-self' }
         # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
         # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
         iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }
@@ -61,6 +64,16 @@
         # thread up. The arm: "base-nova rcc"; rccv: decides as rcc, catches up as before and compares (a check, slower).
         rcc      = @{ EDEN_POLICY = 'render_catch_ups=cut' }
         rccv     = @{ EDEN_POLICY = 'render_catch_ups=verify' }
+        # draw-path-plan 32.207 (experiment): a native draw or dispatch whose storage bindings are each one contiguous
+        # range, without overlaps, resolves them one by one instead of the grouped preparation. The arm: "base-nova gsn";
+        # gsv: prepares as before and compares with the one-by-one resolution (a check, slower).
+        gsn      = @{ EDEN_POLICY = 'grouped_storage=needed' }
+        gsv      = @{ EDEN_POLICY = 'grouped_storage=verify' }
+        # draw-path-plan 32.207 (experiment): a uniform buffer bind translates inside the slot's last page and keeps the
+        # slot's buffer while the new range stays inside it. The arm: "base-nova upm"; upmv: decides as upm, binds as before
+        # and compares (a check, slower).
+        upm      = @{ EDEN_POLICY = 'uniform_page_memo=on' }
+        upmv     = @{ EDEN_POLICY = 'uniform_page_memo=verify' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

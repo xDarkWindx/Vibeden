@@ -23,6 +23,9 @@ namespace VideoCommon::DrawHandoff {
 //          only those; the changes, their order and what R applies are the walk's. Where the notes cannot answer (the
 //          first packet after a seed, another bound engine, a bind outside the table) the packet takes the walk and the
 //          fallback is counted by reason. The handle capture skips the stages without texture or image descriptors.
+//   verify-self (docs/draw-path-plan.md 32.207, a control for verify): as verify, with the walk in place of lean on both
+//          sides (the bindings walked twice, the second time on a copy; the handle capture walked twice, so the guest
+//          memory is read twice as under verify). A difference it shows comes from the double read, not from lean.
 //   verify builds the changes both ways (lean on a copy of what was sent), compares, counts and logs; the packet carries
 //          the walk's.
 // This header is pure: the notes, the lean comparison, the comparison of two change lists, the counters and the line.
@@ -31,10 +34,15 @@ namespace VideoCommon::DrawHandoff {
 inline constexpr std::size_t kWalkBindings = 5 * 32;
 
 /// The policy's modes, in the order of Core::Policy::DrawHandoff.
-enum class Mode : std::uint8_t { Walk = 0, Lean = 1, Verify = 2 };
+enum class Mode : std::uint8_t { Walk = 0, Lean = 1, Verify = 2, VerifySelf = 3 };
 
 [[nodiscard]] constexpr const char* ModeName(Mode mode) noexcept {
-    return mode == Mode::Lean ? "lean" : mode == Mode::Verify ? "verify" : "walk";
+    return mode == Mode::Lean ? "lean" : mode == Mode::Verify ? "verify" : mode == Mode::VerifySelf ? "verify-self" : "walk";
+}
+
+/// Whether the mode keeps the engine's bind notes (lean, and verify for its lean side). verify-self walks both sides.
+[[nodiscard]] constexpr bool UsesNotes(Mode mode) noexcept {
+    return mode == Mode::Lean || mode == Mode::Verify;
 }
 
 /// The bindings an engine wrote since the render view last took them: bit `stage * Banks + slot`. A bind outside the
@@ -176,6 +184,7 @@ struct Counters {
     std::array<std::atomic<std::uint64_t>, kFallbacks> fallbacks{};
     std::atomic<std::uint64_t> verify_compared{};  ///< verify: packets built both ways
     std::atomic<std::uint64_t> verify_mismatches{};
+    std::atomic<std::uint64_t> verify_capture_mismatches{}; ///< 32.207: of verify_mismatches, those of the handle capture
     std::atomic<std::uint64_t> verify_mismatches_total{}; ///< since the process started (never taken)
 };
 inline Counters counters;
@@ -183,7 +192,7 @@ inline Counters counters;
 struct Totals {
     std::uint64_t draws{}, updates{}, bindings_looked{}, view_bytes{}, capture_stages_skipped{};
     std::array<std::uint64_t, kFallbacks> fallbacks{};
-    std::uint64_t verify_compared{}, verify_mismatches{}, verify_mismatches_total{};
+    std::uint64_t verify_compared{}, verify_mismatches{}, verify_capture_mismatches{}, verify_mismatches_total{};
 };
 
 [[nodiscard]] inline Totals Take(Counters& c) {
@@ -199,6 +208,7 @@ struct Totals {
     }
     t.verify_compared = take(c.verify_compared);
     t.verify_mismatches = take(c.verify_mismatches);
+    t.verify_capture_mismatches = take(c.verify_capture_mismatches);
     t.verify_mismatches_total = c.verify_mismatches_total.load(std::memory_order_relaxed);
     return t;
 }
@@ -229,7 +239,8 @@ struct Totals {
         out << (i == 0 ? " " : ", ") << kFallbackNames[i] << ' ' << per_s(t.fallbacks[i]) << "/s";
     }
     out << "; verify: packets compared " << per_s(t.verify_compared) << "/s, different " << per_s(t.verify_mismatches)
-        << "/s (must be 0), " << t.verify_mismatches_total << " so far";
+        << "/s (must be 0; in the handle capture " << per_s(t.verify_capture_mismatches) << "/s), "
+        << t.verify_mismatches_total << " so far";
     return out.str();
 }
 

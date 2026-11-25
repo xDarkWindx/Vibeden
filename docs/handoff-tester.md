@@ -3,16 +3,14 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: alcances da render cortados (`draw-path-plan.md` 32.204; linha em `windows-pending.md`)
+## 1. Agora: lado de buffers do draw (`draw-path-plan.md` 32.207; linha em `windows-pending.md`)
 - `git fetch origin dev`, `git merge --ff-only`, build `all`; `BuildType` `Release` no `.info`.
-- **Ocarina embaixo da sacada, pela rota:** `medio base-nova`, `medio base-nova rcc`, `medio base-nova`, `medio base-nova
-  rcc`, e uma `medio base-nova rccv` (conferência; o tempo dela não conta).
-- Relatar: quadro, `1% low`, `>40 ms/min`; da linha `Render thread`, `E caught R up by entry` e `E park sleep by site`
-  (query, memory flush); a linha `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; no
-  `rccv`, as diferenças (têm de ser 0) e qualquer `[RenderCatchUps]` com `LOG_ERROR`; imagem a olho.
-- **Na mesma sessão, sem código novo (32.205):** dois pares `base-nova` contra `base-nova` com
-  `uniform_stream_reuse=keep` (digitado como em 32.203, a política inteira com o `keep` a mais); uma com `keep-verify`;
-  uma com `native_read_back=trap-early-check` no lugar de `trap-early` (diferenças da linha `Read back early` = 0).
+- **Ocarina embaixo da sacada, pela rota, alternadas:** `medio base-nova`, `medio base-nova gsn`, `medio base-nova upm`,
+  e de novo as três; depois uma de cada conferência: `medio base-nova gsv`, `medio base-nova upmv`, `medio base-nova dhs`.
+- Relatar: quadro, `1% low`, `>40 ms/min`; as linhas `Grouped storage` e `Uniform page memo` (pulados ou guardados,
+  motivos, diferenças 0 nos `verify`); em `Native storage bindings`, `storage resolution hits` no `gsn`; no `dhs`, a linha
+  `Draw hand-off` (diferenças e as da captura), para comparar com as 31 do `dhv` de 32.195; imagem a olho.
+- **Travamento ao fechar:** se acontecer, diga o braço e guarde o log; é defeito conhecido em correção (32.208).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

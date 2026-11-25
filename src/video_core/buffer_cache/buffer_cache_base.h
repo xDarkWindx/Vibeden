@@ -47,6 +47,8 @@
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
+#include "video_core/buffer_cache/grouped_storage_gate.h"
+#include "video_core/buffer_cache/uniform_page_memo.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -301,6 +303,15 @@ public:
     void PrepareGroupedStorage(std::span<const std::pair<Binding*, bool>> bindings,
                                std::vector<MultiRangeSegment>& pool);
 
+    /// docs/draw-path-plan.md 32.207 (grouped_storage): whether this draw (or dispatch) runs PrepareGroupedStorage. With
+    /// grouped storage and the policy at needed, false when the gate finds every enabled storage binding resolvable one
+    /// by one; sets grouped_verify_pending under verify for such a draw. Always true with the policy at always.
+    bool DecideGroupedStorage(bool compute);
+    /// The gate's input for one enabled binding at its memo slot (GeometryBindingMemo's storage slot layout).
+    void AppendGroupedGateRange(size_t slot, const Binding& binding);
+    /// verify: after the preparation, resolves each enabled binding the per-binding way on a copy and compares.
+    void VerifyGroupedSkip(bool compute);
+
     void ResolveMultiRangeStorage(Binding& binding, bool is_written,
                                   std::vector<MultiRangeSegment>& pool);
 
@@ -445,6 +456,10 @@ public:
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
 
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size);
+    /// docs/draw-path-plan.md 32.207 (uniform_page_memo): the bind's translation through the slot's page, and the slot's
+    /// kept buffer for the new binding.
+    std::optional<DAddr> TranslateUniformBind(size_t stage, u32 index, GPUVAddr gpu_addr);
+    void KeepUniformBuffer(size_t stage, u32 index, BufferId held_buffer, Binding& binding);
 
     void DisableGraphicsUniformBuffer(size_t stage, u32 index);
 
@@ -1027,6 +1042,15 @@ private:
     std::vector<size_t> grouped_order;
     std::vector<StorageRangeGroup> grouped_groups;
     std::vector<std::pair<VirtualSegments, bool>> grouped_physical;
+    /// docs/draw-path-plan.md 32.207 (grouped_storage): the mode (read once, in the constructor), the current update's
+    /// decision (the Update*StorageBuffers and the preparation read it in the same pass), verify's pending comparison, the
+    /// gate's input, the contiguity answers per storage slot and verify's scratch pool.
+    VideoCommon::GroupedStorageGate::Mode grouped_gate_mode{VideoCommon::GroupedStorageGate::Mode::Always};
+    bool grouped_skip{};
+    bool grouped_verify_pending{};
+    std::vector<VideoCommon::GroupedStorageGate::Range> grouped_gate_ranges;
+    VideoCommon::GroupedStorageGate::ContiguityMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> grouped_contiguity;
+    std::vector<MultiRangeSegment> grouped_verify_pool;
     std::vector<MultiRangeSegment> graphics_segments;
     std::vector<MultiRangeSegment> compute_segments;
     u64 frame_tick = 0;
@@ -1056,6 +1080,11 @@ private:
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, DAddr>, NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};
+    /// docs/draw-path-plan.md 32.207 (uniform_page_memo, experiment): the mode (read once, in the constructor) and, per
+    /// (stage, slot), the last translated page and the buffer last resolved for the slot's binding. Touched only by the
+    /// thread that binds (the bind and UpdateUniformBuffers run under the cache's mutex on the back).
+    VideoCommon::UniformPageMemo::Mode uniform_page_mode{VideoCommon::UniformPageMemo::Mode::Off};
+    std::array<std::array<VideoCommon::UniformPageMemo::Slot, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_page_slots{};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
     /// range (no segments). Row NUM_STAGES is compute (7.9.50: NUM_COMPUTE_STORAGE_BUFFERS wide, graphics as before).
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>,

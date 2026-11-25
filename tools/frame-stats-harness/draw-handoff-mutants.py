@@ -56,6 +56,13 @@ HANDOFF = {
                             "<< kFallbackNames[i] << ' ' << per_s(t.fallbacks[0])"),
     "line-bytes-per-draw": ("per(t.view_bytes, t.updates)", "per(t.view_bytes, t.draws)"),
     "line-skipped-per-update": ("per(t.capture_stages_skipped, t.draws)", "per(t.capture_stages_skipped, t.updates)"),
+    # docs/draw-path-plan.md 32.207: the verify-self control and the capture's share of the differences.
+    "self-name-walk": ("mode == Mode::VerifySelf ? \"verify-self\" : \"walk\"", "mode == Mode::VerifySelf ? \"walk\" : \"walk\""),
+    "notes-in-self": ("    return mode == Mode::Lean || mode == Mode::Verify;", "    return mode != Mode::Walk;"),
+    "notes-not-in-verify": ("    return mode == Mode::Lean || mode == Mode::Verify;", "    return mode == Mode::Lean;"),
+    "take-no-capture": ("    t.verify_capture_mismatches = take(c.verify_capture_mismatches);",
+                        "    t.verify_capture_mismatches = 0;"),
+    "line-capture-as-all": ("<< per_s(t.verify_capture_mismatches) << \"/s), \"", "<< per_s(t.verify_mismatches) << \"/s), \""),
 }
 
 RENDER_VIEW = {

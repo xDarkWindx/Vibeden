@@ -10,10 +10,10 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Base nova (32.201):** perfil `base-nova`, onze políticas, 34,1 ms no Ocarina (controle 41,5); FE −5, Bananza −3.
-  Promoção desenhada em 32.201: a regra do `idle` confere no Windows (32.203); falta a revisão do diff
-  (revisor, depois do DS-1). `render_catch_ups` (32.204) no `dev`, falta a rodada. Próximo corte da trás: alcances da render por query (1.535/s) e flush (607/s).
-  Rodadas: o testador (`handoff-tester.md`), logs pelo branch `logs`, sempre com `base-nova` de controle.
+- **Base nova (`base-nova`, 32.201 a 32.208):** 34,1 ms no Ocarina; regra do `idle` e `trap-early-check` conferem.
+  **Antes da promoção:** o travamento ao fechar com armadilhas de leitura (codador, 32.208) e a revisão do diff
+  (revisor, depois do DS-1). Em rodada: `grouped_storage`, `uniform_page_memo`, `verify-self` (32.207). Rodadas: o
+  testador (`handoff-tester.md`), logs pelo branch `logs`, sempre com `base-nova` de controle.
   **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.

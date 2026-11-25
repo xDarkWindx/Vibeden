@@ -283,14 +283,15 @@ struct RasterizerVulkan::RenderViewState {
             if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
             }
-            if (handoff != VideoCommon::DrawHandoff::Mode::Walk) [[unlikely]] {
+            if (VideoCommon::DrawHandoff::UsesNotes(handoff)) [[unlikely]] {
                 StartNotes(bound, VideoCommon::DrawHandoff::Fallback::StagesWhole);
             }
             return;
         }
         update.stages_full = false;
-        const u32 count = handoff == VideoCommon::DrawHandoff::Mode::Walk ? WalkStages(update, stages)
-                                                                           : HandoffStages(update, bound);
+        const u32 count = handoff == VideoCommon::DrawHandoff::Mode::Walk         ? WalkStages(update, stages)
+                          : handoff == VideoCommon::DrawHandoff::Mode::VerifySelf ? SelfStages(update, stages)
+                                                                                  : HandoffStages(update, bound);
         update.cbuf_change_count = count;
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
@@ -326,17 +327,52 @@ struct RasterizerVulkan::RenderViewState {
         if (handoff == H::Mode::Lean) {
             return pipeline.CaptureHandles(bound, memory, out, true);
         }
-        const auto lean = pipeline.CaptureHandles(bound, memory, verify_capture, true);
+        // verify-self (32.207): the first side is the walk too, so only the double read can make them differ.
+        const bool self = handoff == H::Mode::VerifySelf;
+        const auto lean = pipeline.CaptureHandles(bound, memory, verify_capture, !self);
         const auto walk = pipeline.CaptureHandles(bound, memory, out, false);
         H::counters.verify_compared.fetch_add(1, std::memory_order_relaxed);
-        if ((lean != walk || !out.SameAs(verify_capture)) && H::CountMismatch(H::counters)) [[unlikely]] {
-            LOG_ERROR(Render_Vulkan,
-                      "[DrawHandoff] verify: the lean handle capture differs from the walk's: answers {} and {}, words "
-                      "{} and {}, blocks {} and {}, records {} and {} (the walk's capture is posted)",
-                      static_cast<int>(lean), static_cast<int>(walk), verify_capture.Size(), out.Size(),
-                      verify_capture.Blocks(), out.Blocks(), verify_capture.Records(), out.Records());
+        if (lean != walk || !out.SameAs(verify_capture)) [[unlikely]] {
+            H::counters.verify_capture_mismatches.fetch_add(1, std::memory_order_relaxed);
+            if (H::CountMismatch(H::counters)) {
+                LOG_ERROR(Render_Vulkan,
+                          "[DrawHandoff] {}: the {} handle capture differs from the walk's: answers {} and {}, words "
+                          "{} and {}, blocks {} and {}, records {} and {} (the walk's capture is posted)",
+                          H::ModeName(handoff), self ? "first walk's" : "lean", static_cast<int>(lean),
+                          static_cast<int>(walk), verify_capture.Size(), out.Size(), verify_capture.Blocks(),
+                          out.Blocks(), verify_capture.Records(), out.Records());
+            }
         }
         return walk;
+    }
+    /// verify-self (32.207): the walk into the packet, and the walk again on a copy of what was sent before it, compared
+    /// as verify compares lean's (the bindings are engine state, not guest memory: this side must always agree).
+    u32 SelfStages(ViewUpdate& update, const StageArray& stages) {
+        namespace H = VideoCommon::DrawHandoff;
+        verify_sent = sent_stages;
+        u32 copy_count = 0;
+        for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+            for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
+                const auto& now = stages[stage].const_buffers[index];
+                auto& sent = verify_sent[stage].const_buffers[index];
+                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
+                    verify_changes[copy_count++] = {stage, index, now};
+                    sent = now;
+                }
+            }
+        }
+        const u32 count = WalkStages(update, stages);
+        H::counters.verify_compared.fetch_add(1, std::memory_order_relaxed);
+        if (!H::SameChanges(update.cbuf_changes.data(), count, verify_changes.data(), copy_count) ||
+            !H::SameBindings(verify_sent, sent_stages)) [[unlikely]] {
+            if (H::CountMismatch(H::counters)) {
+                LOG_ERROR(Render_Vulkan,
+                          "[DrawHandoff] verify-self: the two walks of the constant buffer bindings differ: {} changes "
+                          "against {} (the second walk's packet is posted)",
+                          copy_count, count);
+            }
+        }
+        return count;
     }
     /// After a packet that sent every binding (`reason`), or before lean's first: `sent_stages` mirrors `bound`, whose
     /// binds are noted from here on.
