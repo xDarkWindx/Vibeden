@@ -29,6 +29,8 @@ GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 DSK = "video_core/diag_skip.h"
 GTP = "video_core/gpu_thread_placement.h"
 GCI = "core/guest_counter_inline.h"
+RTB = "video_core/buffer_cache/read_traps.h"
+RTC = "core/read_trap_pages.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -419,6 +421,25 @@ MUTATIONS = [
     ("grain-value-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return SessionHeldWriteGrain\(\).grain;', 'return ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")).grain;'),
     ("default-manager-bypasses-registry", "core/gpu_dirty_memory_manager.h", r'GPUDirtyMemoryManager\{SessionDirtyGrain\(\), SessionDirtyStats\(\)\}', 'GPUDirtyMemoryManager{DirtyGrain::B4, SessionDirtyStats()}'),
 
+    # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
+    ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
+    ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[45\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[44].mode)'),
+    ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
+    ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap;'),
+    ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),
+    ("rtb-arm-whole-range", RTB, r'if \(lower > next\) \{', 'if (false) {'),
+    ("rtb-forget-nothing", RTB, r'ranges\.Subtract\(begin, end - begin\);', '(void)begin;'),
+    ("rtb-area-ignores-texture", RTB, r'if \(texture\) \{\n        area = \*texture;', 'if (false) {\n        area = *texture;'),
+    ("rtb-area-no-buffer-flush", RTB, r'area\.preemtive = false;', 'area.preemtive = true;'),
+    ("rtb-area-unaligned", RTB, r'\.start_address = Common::AlignDown\(address, PAGE_SIZE\),', '.start_address = address,'),
+    ("rtc-selective-with-reactive", RTC, r'return active && !reactive_flushing && fastmem && !nce;', 'return active && fastmem && !nce;'),
+    ("rtc-selective-under-nce", RTC, r'return active && !reactive_flushing && fastmem && !nce;', 'return active && !reactive_flushing && fastmem;'),
+    ("rtc-asks-always", RTC, r'return !selective \|\| armed;', 'return true;'),
+    ("rtc-arm-uncached", RTC, r'if \(!is_cached\(page\) \|\| !pages\.insert\(page\)\.second\)', 'if (!pages.insert(page).second)'),
+    ("rtc-disarm-keeps-protection", RTC, r'unprotect\(\*it\);', '(void)0;'),
+    ("rtc-disarm-stale-count", RTC, r'\+\+disarmed;\n        \}\n        count\.store\(pages\.size\(\), std::memory_order_relaxed\);', '++disarmed;\n        }'),
+    ("rtc-reprotect-nothing", RTC, r'protect\(\*it\);\n            \+\+protected_pages;', '++protected_pages;'),
+
     ("merge-wrapper-old-getenv", "video_core/held_write_merge.h", r'return Core::Policy::Session\(\).held_write_merge;', 'static const bool old = std::getenv("EDEN_HELD_WRITE_MERGE") == nullptr || std::getenv("EDEN_HELD_WRITE_MERGE")[0] != \'0\'; return old;'),
 
 ]
@@ -438,6 +459,8 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/diag_skip.cpp"),
                str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
                str(ROOT / "src/tests/core/guest_counter_inline.cpp"),
+               str(ROOT / "src/tests/video_core/read_traps.cpp"),
+               str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

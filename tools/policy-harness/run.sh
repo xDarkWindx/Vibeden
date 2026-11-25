@@ -17,7 +17,8 @@ common="-std=c++20 -Wall -Wextra -Werror -pthread -I $root/tools/list-diag-harne
 # gpu_thread_placement.cpp: the masks of gpu_thread_placement=pin (draw path plan 34.1).
 # held_write_answer.cpp: what the guest thread asks and remembers with held_write_answer=lock|mirror (draw path plan 11).
 # render_route.cpp: the route table, the route_* policies and the Routes line (draw path plan 32.160, BAL-0).
-src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/render_route.cpp $root/src/tests/video_core/compute_write_order.cpp $root/src/tests/video_core/native_acquire_fences.cpp $root/src/tests/video_core/pipeline_cache_owner.cpp $root/src/tests/video_core/held_write_answer.cpp $root/src/tests/video_core/guest_memory_import.cpp $root/src/tests/video_core/diag_skip.cpp $root/src/tests/video_core/gpu_thread_placement.cpp $root/src/tests/core/guest_counter_inline.cpp"
+# read_traps.cpp, read_trap_pages.cpp: the buffer cache's and the core's side of native_read_back=trap (draw path plan 32.182).
+src="$root/src/tests/common/policy.cpp $root/src/tests/common/policy_session_peer.cpp $root/src/tests/video_core/render_route.cpp $root/src/tests/video_core/compute_write_order.cpp $root/src/tests/video_core/native_acquire_fences.cpp $root/src/tests/video_core/pipeline_cache_owner.cpp $root/src/tests/video_core/held_write_answer.cpp $root/src/tests/video_core/guest_memory_import.cpp $root/src/tests/video_core/diag_skip.cpp $root/src/tests/video_core/gpu_thread_placement.cpp $root/src/tests/core/guest_counter_inline.cpp $root/src/tests/video_core/read_traps.cpp $root/src/tests/core/read_trap_pages.cpp"
 # One object per source, built in parallel and only when the source or a header it includes changed (the compiler
 # writes the dependency list next to each object). POLICY_JOBS: parallel jobs (default: all processors). The single-call
 # build recompiled all the sources for every change.

@@ -29,6 +29,7 @@ add_executable(tests
     common/wall_clock.cpp
     core/core_timing.cpp
     core/guest_counter_inline.cpp
+    core/read_trap_pages.cpp
     core/system_test_context.h
     core/hardware_audio_codec.cpp
     core/hardware_audio_codec_protocol.cpp
@@ -116,6 +117,7 @@ add_executable(tests
     video_core/front_instance_loop.cpp
     video_core/compute_write_order.cpp
     video_core/native_acquire_fences.cpp
+    video_core/read_traps.cpp
     video_core/pipeline_cache_owner.cpp
     video_core/shader_build_stats.cpp
     video_core/draw_path_stats.cpp
