@@ -527,3 +527,26 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
     feito. A linha `Read back wait` diz quanto pesa (`queue`).
   - **Contadores:** linha `Read back wait`: leituras servidas em voo/s, MiB/s pousados pelo leitor e substituídos antes
     do pouso; no `host GPU` entra a espera e o pouso na thread do jogo.
+
+```text
+Item: 32.184 (passos 1, 2 e 3 de 32.182 item 2; (a) e (b) do planejador). Commits: `9708a2a4..HEAD` (6 commits). Estado:
+  entregue, `trap-own` e `trap-async` desligados por padrão; (a) e o esquecimento fora do canal nativo mudam `trap`.
+Harnesses: policy-harness: 142 casos / 3.465 asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12, mais os
+  processos isolados; back-stats-harness: 47 casos / 1.280 asserções, três builds e ordens.
+Mutações: 14 de 14 derrubadas por asserção (7 `rdl-*`, 7 `nrb-*`, 4 delas novas); controles do executor 10 de 10.
+msvc-check: 14 arquivos, 14 conferidos, 0 achados; um `static_assert` plantado em `RecordReadDownload` foi pego pela
+  instância de `vk_rasterizer.cpp`.
+Não compilou na nuvem: `buffer_cache.h` (templates), `gpu.cpp`, `vk_rasterizer.cpp`, `vk_buffer_cache.cpp`,
+  `back_thread_stats.cpp` (só o msvc-check e o back-stats-harness).
+Só o Windows confirma: o quadro e o brilho de cada braço; a repartição da espera; `Finish` por baixa perto de 1.
+Custo esperado: desligado, um teste de `bool` em `QueueDownload`, `ClearDownload` e `InlineMemoryImplementation`.
+Lacunas locais decididas: acima (resíduo das escritas da CPU coletadas, inline de motor, sem `in_flight`).
+Parei por: fim da entrega.
+```
+
+- **Rodada do Windows (uma `medio` por braço):** `pin combo ind sl134 qmdi idle nrt` (agora com (a)), `... idle nrto` e
+  `... idle nrta`, contra o teto `... idle`. Decidem: o quadro; na linha `Read back wait`, `queue` contra `host GPU`,
+  `Finish` por baixa e leituras servidas em voo; na linha `Read back`, `outside the address space` em 0 (condição de
+  `nrto`) e downloads nos fences em 0. Captura só se o brilho quebrar.
+- **Visto de passagem, não mudado:** `RangeSet::operator=(RangeSet&&)` em `common/range_sets.inc` não tem `return
+  *this` (comportamento indefinido se for instanciado); a fila de `read_downloads.h` evita a atribuição por movimento.
