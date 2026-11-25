@@ -433,19 +433,22 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   idle` (teto) e o controle de 32.181. Decidem: o quadro; na linha `Read back`, leituras que baixaram por segundo e a
   espera total em ms/s, e downloads nos fences perto de zero. O brilho só se vê na tela: captura só se piscar.
 
-### 32.183 `native_read_back=trap` com `idle`: o brilho fica certo, o quadro piora para 47,6 ms pela baixa síncrona (planejador, 2026-11-25; `362b3b03`, `Release` nos três `.info`; `docs/logs/2026-11-25-nrt-362b3b0/`; uma `medio` por braço; o braço sem `idle` não rodou)
+### 32.183 `native_read_back=trap` com `idle`: o brilho fica certo, o quadro piora para 47,6 ms pela baixa síncrona (planejador, 2026-11-25; `362b3b03`, `Release` nos quatro `.info`; `docs/logs/2026-11-25-nrt-362b3b0/`; uma `medio` por braço; **cena nova, embaixo da sacada**, `measurement.md`)
 
 | Braço | Quadro | Trás na CPU | Imagem |
 | --- | --- | --- | --- |
 | `medio combo-sl qmdi` (controle) | 40,0 ms | 76% | certa |
 | `medio pin combo ind sl134 qmdi idle` (teto) | 31,3 ms | 88% | lavada (névoa clara) |
 | `medio ... idle nrt` | 47,6 ms | 63% | **certa** |
+| `medio ... nrt`, sem `idle` (`083813`) | 50,0 ms | 60% | certa |
 
 - **A hipótese de 32.182 se confirma:** com as armadilhas a cena volta ao contraste do controle (capturas
   `anexo-brilho-idle-*.webp`). A exposição vem de um buffer escrito pela GPU que a leitura do jogo não baixava.
 - **O custo é a baixa síncrona:** linha `Read back`: 141 leituras/s que baixaram, **8,0 ms de espera cada**, 1.131 ms/s
   somados nas threads do jogo; 1.147 armas/s; 25,9 MiB/s baixados junto (páginas lidas antes); 0 nos fences
   (`PopAsyncBuffers` 0). A trás fica 96% ocupada; o jogo, parado esperando.
+- **Sem `idle`, o `quiet` padrão passa a pular a espera** (previsto em 32.182): forçadas 38/s (eram 117/s) e 116/s puladas;
+  o quadro segue preso pela baixa síncrona (137 leituras/s, 8,6 ms cada).
 - **Não se sabe de que são feitos os 8 ms:** a operação de sincronia esperar a vez na fila da trás (96% ocupada), ou a
   GPU terminar o trabalho à frente. Isso decide o próximo passo: a leitura assíncrona da referência (32.182, item 2)
   tira só a segunda parte; a primeira pede que a baixa não passe pela fila da trás.
