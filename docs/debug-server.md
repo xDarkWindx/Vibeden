@@ -7,7 +7,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | Item | Estado | Onde |
 | --- | --- | --- |
 | DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
-| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `aberto` | seção 3 |
+| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `aguarda pedido` (na caixa do codador, depois da entrega em curso) | seção 3 |
 
 ## 1. Como usar
 
@@ -101,3 +101,10 @@ de remendo do lado do agente, proposto ao planejador (nenhum código mudou):
    `vibeden.ps1 run -DebugServer`.
 6. **Roteiro por jogo de referência:** Ocarina embaixo da sacada é A na cutscene (~28 s depois do boot), Continue, o save
    do topo e Load, sem mexer a câmera. Proposta: o roteiro como dado, em `tools/debug-server`.
+
+**Decisão do planejador (2026-11-25):** entram, como um pedido ao codador depois da entrega em curso (`inbox/coder.md`),
+nesta ordem: (2) `quit`, (3) espera por FPS estável, (5) `run -DebugServer`, (6) o roteiro como dado; são o que faz a
+rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e só se não tocarem a frente de UI
+(`src/yuzu/`, ramo de temas): a cauda da janela medida já sai do CSV (`perf_report --from/--to`) e o brilho se vê no
+`screenshot` do quadro do jogo, sem o overlay.
+
