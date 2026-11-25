@@ -172,43 +172,65 @@ TEST_CASE("draw_handoff: verify tells change lists and bindings apart", "[draw-h
 
 TEST_CASE("draw_handoff: verify compares two handle captures as R reads them", "[draw-handoff]") {
     namespace RV = VideoCommon::RenderView;
-    const auto fill = [](RV::HandleCapture& capture, std::uint32_t word, std::uint8_t byte, std::uint32_t tic,
-                         std::size_t arena_pad) {
+    struct Shape {
+        std::uint32_t word = 1;
+        std::uint8_t byte = 0xab;
+        std::uint64_t base = 0x5000;
+        std::uint64_t past_bound = 0;
+        std::uint32_t tic = 3;
+        bool block_first = false; ///< one block more, ahead of the others (the arena offsets move too)
+        bool block_last = false;  ///< one block more, after the others
+        bool record_last = false; ///< one record more, after the others
+    };
+    const auto fill = [](RV::HandleCapture& capture, const Shape& shape) {
         capture.Clear();
-        if (arena_pad != 0) {
-            // One block more, ahead of the others (the arena offsets move too).
-            (void)capture.AllocateBlockBytes(capture.AddBlock(9), arena_pad);
+        if (shape.block_first) {
+            (void)capture.AllocateBlockBytes(capture.AddBlock(9), 8);
         }
-        capture.Add(0x1000, word);
+        capture.Add(0x1000, shape.word);
         capture.Add(0x0800, 7);
         RV::BlockCapture& block = capture.AddBlock(1);
-        block.base = 0x5000;
-        const auto bytes = capture.AllocateBlockBytes(block, 4);
-        for (auto& b : bytes) {
-            b = byte;
+        block.base = shape.base;
+        block.past_bound_bytes = shape.past_bound;
+        for (auto& b : capture.AllocateBlockBytes(block, 4)) {
+            b = shape.byte;
         }
-        RV::RecordCapture& record = capture.AddRecord(2);
-        record.tic = tic;
+        if (shape.block_last) {
+            (void)capture.AllocateBlockBytes(capture.AddBlock(9), 8);
+        }
+        capture.AddRecord(2).tic = shape.tic;
+        if (shape.record_last) {
+            capture.AddRecord(5);
+        }
         capture.Seal();
     };
     RV::HandleCapture a, b;
-    fill(a, 1, 0xab, 3, 0);
-    fill(b, 1, 0xab, 3, 0);
+    fill(a, {});
+    fill(b, {});
     CHECK(a.SameAs(b));
-    fill(b, 2, 0xab, 3, 0);
-    CHECK_FALSE(a.SameAs(b)); // a word
-    fill(b, 1, 0xac, 3, 0);
-    CHECK_FALSE(a.SameAs(b)); // a block's byte
-    fill(b, 1, 0xab, 4, 0);
-    CHECK_FALSE(a.SameAs(b)); // a record
-    fill(b, 1, 0xab, 3, 8);
-    CHECK_FALSE(a.SameAs(b)); // one block more
-    // Two empty (refused) captures are the same; an unsealed one is not the same as a sealed one.
+    const auto differs = [&](const Shape& shape) {
+        fill(b, shape);
+        return !a.SameAs(b);
+    };
+    CHECK(differs({.word = 2}));
+    CHECK(differs({.byte = 0xac}));
+    CHECK(differs({.base = 0x6000}));
+    CHECK(differs({.past_bound = 4}));
+    CHECK(differs({.tic = 4}));
+    CHECK(differs({.block_first = true}));
+    CHECK(differs({.block_last = true}));
+    CHECK(differs({.record_last = true}));
+    // Two empty (refused) captures are the same.
     a.Clear();
     b.Clear();
     CHECK(a.SameAs(b));
+    // The same word, sealed on one side only: R finds nothing in the unsealed one.
+    a.Add(0x10, 1);
+    a.Seal();
     b.Add(0x10, 1);
     CHECK_FALSE(a.SameAs(b));
+    b.Seal();
+    CHECK(a.SameAs(b));
 }
 
 TEST_CASE("draw_handoff: verify counts every difference and asks to log the first ones", "[draw-handoff]") {
