@@ -87,6 +87,8 @@ inline StubShared shared;
 inline void NoteUnifiedMemoryWrite(std::uint64_t, std::uint64_t) {}
 inline bool enabled = true;
 inline u64 clock = 0;
+/// docs/draw-path-plan.md 32.186: the host GPU wait of a guest read's operation (null outside one; never set here).
+inline thread_local u64* read_host_ticks{};
 [[nodiscard]] inline bool Enabled() {
     return enabled;
 }
@@ -285,6 +287,14 @@ struct HookCache {
         }
     } tmp_buffer;
     int cpu_read_ranges{};
+    /// docs/draw-path-plan.md 32.188 (native_read_back=trap-early): off here, as the policy's default.
+    bool read_back_early = false;
+    struct EarlyLanded {
+        [[nodiscard]] bool Empty() const {
+            return true;
+        }
+        void Subtract(u64, u64) {}
+    } early_landed;
 
     bool AsyncBufferDownloads() const {
         return true;

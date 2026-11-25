@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <deque>
 #include <utility>
 #include <vector>
@@ -32,6 +33,10 @@ template <class Staging>
 struct Entry {
     u64 tick{};
     Staging staging{};
+    /// The staging bytes the entry holds until it lands.
+    u64 staging_bytes{};
+    /// docs/draw-path-plan.md 32.188 (trap-early): recorded right after the work that wrote the bytes, for no read yet.
+    bool early{};
     std::vector<Copy> copies;
     /// The bytes that still land.
     Common::RangeSet<DAddr> land;
@@ -94,6 +99,38 @@ public:
         return entries.empty() ? 0 : entries.back().tick;
     }
 
+    /// docs/draw-path-plan.md 32.188 (trap-early): calls `fresh(lower, upper)` for the bytes of [addr, addr + size) that an
+    /// entry still lands and cleans (copied after the GPU's last write there, no newer guest bytes since): a read finds
+    /// them on their way and needs no copy of its own. Pieces of different entries may overlap.
+    template <class Fresh>
+    void ForEachFresh(DAddr addr, u64 size, Fresh&& fresh) const {
+        if (size == 0) {
+            return;
+        }
+        for (const Entry<Staging>& entry : entries) {
+            entry.clean.ForEachInRange(addr, size, fresh);
+        }
+    }
+
+    /// The newest entry that still lands bytes of [addr, addr + size): its tick (0: none) and whether it is early. Landing
+    /// up to that tick lands every entry over the range.
+    struct Newest {
+        u64 tick{};
+        bool early{};
+    };
+    [[nodiscard]] Newest NewestOver(DAddr addr, u64 size) const {
+        Newest newest;
+        if (size == 0) {
+            return newest;
+        }
+        for (const Entry<Staging>& entry : entries) {
+            if (entry.land.Intersects(addr, size)) {
+                newest = Newest{entry.tick, entry.early};
+            }
+        }
+        return newest;
+    }
+
     /// Takes out the entries with a tick up to `tick`, oldest first, each given to `land(entry)`. Returns how many.
     template <class Land>
     std::size_t PopUpTo(u64 tick, Land&& land) {
@@ -109,6 +146,26 @@ public:
 
 private:
     std::deque<Entry<Staging>> entries;
+};
+
+/// docs/draw-path-plan.md 32.188 (trap-early): the bound of the early copies' staging. A batch of early copies is recorded
+/// only while the frame's early bytes stay within kBytesPerFrame and fewer than kMaxEntries entries (early or not) are in
+/// flight; past it the batch is dropped (counted by the cache) and those pages download on their read, as trap-async.
+struct EarlyBudget {
+    static constexpr u64 kBytesPerFrame = u64{8} << 20;
+    static constexpr std::size_t kMaxEntries = 64;
+    /// The early bytes recorded since the last NewFrame (never above kBytesPerFrame).
+    u64 frame_bytes{};
+
+    [[nodiscard]] bool Admits(u64 bytes, std::size_t entries_in_flight) const {
+        return entries_in_flight < kMaxEntries && bytes <= kBytesPerFrame - frame_bytes;
+    }
+    void Take(u64 bytes) {
+        frame_bytes += bytes;
+    }
+    void NewFrame() {
+        frame_bytes = 0;
+    }
 };
 
 /// Calls `write(addr, offset, size)` for every piece of the entry's copies that still lands, in copy order, and

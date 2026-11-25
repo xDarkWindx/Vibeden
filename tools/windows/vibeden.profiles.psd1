@@ -60,6 +60,11 @@
         # draw-path-plan 32.186 step 2: as nrt, the reading guest thread waits for its download and lands it; the back goes
         # on. The arm: "pin combo ind sl134 qmdi idle nrta".
         nrta     = @{ EDEN_POLICY = 'native_read_back=trap-async' }
+        # draw-path-plan 32.188: as nrta, the GPU writes over pages read before are copied back right after their dispatch
+        # and at the frame's end, so a later read finds them landed or in flight. The arm: "pin combo ind sl134 qmdi idle
+        # nrte". nrtec: the same, each read an early copy served compared with a synchronous download (slow; a check).
+        nrte     = @{ EDEN_POLICY = 'native_read_back=trap-early' }
+        nrtec    = @{ EDEN_POLICY = 'native_read_back=trap-early-check' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

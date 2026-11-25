@@ -206,6 +206,12 @@ void BufferCache<P>::TickFrame() {
     ++frame_tick;
     delayed_destruction_ring.Tick();
 
+    if (read_back_early) {
+        // docs/draw-path-plan.md 32.188 (trap-early): the read downloads the device ran land here when no read came for
+        // them (their staging goes to the death ring, freed below: the device is done with it and the bytes are out).
+        LandDoneReadDownloads();
+        early_budget.NewFrame();
+    }
     for (auto& buffer : async_buffers_death_ring) {
         runtime.FreeDeferredStagingBuffer(buffer);
     }
@@ -223,6 +229,10 @@ void BufferCache<P>::UnmapGPUMemory(size_t as_id, GPUVAddr gpu_addr, size_t size
 template <class P>
 void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
     DrawSides::BufferCacheEntry(DrawSides::Site::BcWriteMemory);
+    if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+        // docs/draw-path-plan.md 32.188: newer guest bytes over landed early ones (trap-early-check compares no more).
+        early_landed.Subtract(device_addr, size);
+    }
     NoteListPageBufferMutation(device_addr, size, VideoCommon::ListPageCopies::MutationKind::Cpu); // LW-2 (32.42)
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): an invalidation (a service's write, an engine's write through the
     // memory manager, an unmap) over GPU words of a list page changes what the front's snapshot copied. Not counted by
@@ -239,6 +249,9 @@ void BufferCache<P>::WriteMemory(DAddr device_addr, u64 size) {
 
 template <class P>
 void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
+    if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+        early_landed.Subtract(device_addr, size); // docs/draw-path-plan.md 32.188, as WriteMemory
+    }
     // EDEN_LIST_DIAG (parts pop, blk): observe this application BEFORE anything below subtracts from
     // gpu_modified_ranges or uploads (docs/list-diag-design.md, 4 and 5). Off: the flag, a branch.
     VideoCommon::ListDiag::NoteApplyHook(
@@ -362,8 +375,21 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         // DownloadMemory per range waited once per buffer (10 to 26 Finish per read, 32.183). The same bytes as that:
         // each range and buffer is collected (and cleared) as DownloadBufferMemory does, the own range first.
         ReadCopies copies;
+        if (read_back_early) {
+            // docs/draw-path-plan.md 32.188 (trap-early): what the device already ran lands first (an early copy among
+            // them serves the read with no copy of its own); trap-early-check compares the early bytes served here.
+            LandDoneReadDownloads();
+            if (read_back_check) {
+                CheckEarlyLanded(device_addr, size);
+            }
+        }
         // docs/draw-path-plan.md 32.186 step 2 (trap-async): the same collection without clearing; landed by the reader.
         const auto collect = [&](DAddr start, u64 length) {
+            if (read_back_early) {
+                // 32.188: bytes an entry in flight brings fresh (an early copy, an earlier read's) are not copied again.
+                read_downloads.ForEachFresh(start, length,
+                                            [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); });
+            }
             return read_back_async ? CollectReadCopiesKept(start, length, copies)
                                    : CollectReadCopies(start, length, copies);
         };
@@ -384,7 +410,41 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         u64 groups = 0;
         u64 finishes = 0;
         if (read_back_async) {
+            // 32.188: the newest entry in flight over the read's own bytes, before this read's own entry.
+            const auto served = read_back_early ? read_downloads.NewestOver(device_addr, size)
+                                                : typename VideoCommon::ReadDownloads::Queue<Async_Buffer>::Newest{};
+            if (read_back_early) {
+                // Collected now, in flight with this read: no early copy of them later.
+                copies.taken.ForEach([this](DAddr lower, DAddr upper) { early_pending.Subtract(lower, upper - lower); });
+            }
             last_read_download_tick = RecordReadDownload(copies, groups);
+            if (read_back_early) {
+                if (own != 0) {
+                    if (stats) {
+                        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_missed, 1);
+                    }
+                } else if (served.tick != 0) {
+                    // Served by entries in flight: the reader waits for the newest over its bytes (its own entry, if
+                    // the pages read before made one, is newer and lands them too).
+                    if (last_read_download_tick == 0) {
+                        last_read_download_tick = served.tick;
+                        if (served.tick >= runtime.CurrentTick()) [[unlikely]] {
+                            // Not submitted yet (the hook that recorded it flushes after its locks; never expected
+                            // here): submitted now, so the reader's wait can end.
+                            (void)runtime.SubmitForHostRead();
+                            if (stats) {
+                                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_late_submits, 1);
+                            }
+                        }
+                    }
+                    if (stats) {
+                        VideoCommon::BackStats::Add(served.early
+                                                        ? VideoCommon::BackStats::shared.read_early_served_in_flight
+                                                        : VideoCommon::BackStats::shared.read_early_served_read_entry,
+                                                    1);
+                    }
+                }
+            }
         } else {
             groups = LandReadCopies(copies);
             finishes = groups != 0 ? 1 : 0;
@@ -547,7 +607,7 @@ u64 BufferCache<P>::CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopie
 }
 
 template <class P>
-u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups) {
+u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups, bool early) {
     groups = 0;
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
         if (copies.copies.empty()) {
@@ -556,6 +616,8 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups) {
         VideoCommon::ReadDownloads::Entry<Async_Buffer> entry;
         // Deferred: freed only after the reader landed it (the death ring, at the next TickFrame).
         entry.staging = runtime.DownloadStagingBuffer(copies.total_size_bytes, true);
+        entry.staging_bytes = copies.total_size_bytes;
+        entry.early = early;
         for (size_t first = 0; first < copies.copies.size();) {
             size_t end = first;
             const BufferId buffer_id = copies.copies[first].buffer_id;
@@ -573,8 +635,10 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups) {
             ++groups;
             first = end;
         }
-        entry.tick = runtime.SubmitForHostRead();
+        // docs/draw-path-plan.md 32.188: an early entry goes with the next submission (its hook flushes after the locks).
+        entry.tick = early ? runtime.CurrentTick() : runtime.SubmitForHostRead();
         const u64 tick = entry.tick;
+        const u64 staging_bytes = entry.staging_bytes;
         if (!read_downloads.Push(entry)) [[unlikely]] {
             // Never expected (each entry is submitted after the one before): landed here, synchronously.
             static Common::LogBudget budget{8};
@@ -582,9 +646,19 @@ u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups) {
                 LOG_ERROR(HW_GPU, "[ReadBack] read download tick {} below the newest in flight {}; landed at once; {} in "
                                   "this session", tick, read_downloads.NewestTick(), note.total);
             }
+            if (early) {
+                (void)runtime.SubmitForHostRead(); // its tick was the open one: the wait below needs it submitted
+            }
             runtime.WaitForHostRead(tick);
+            read_download_staging_bytes += staging_bytes; // LandReadDownload takes it out
             LandReadDownload(entry);
             return 0;
+        }
+        read_download_staging_bytes += staging_bytes;
+        if (read_back_early && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                               VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Max(VideoCommon::BackStats::shared.read_back_staging_max, read_download_staging_bytes);
+            VideoCommon::BackStats::Max(VideoCommon::BackStats::shared.read_back_entries_max, read_downloads.Size());
         }
         return tick;
     } else {
@@ -603,11 +677,148 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                 device_memory.WriteBlockUnsafe(addr, base + offset, length);
                 NoteGuestWrite(addr, length);
             },
-            [&](DAddr addr, u64 length) { gpu_modified_ranges.Subtract(addr, length); });
+            [&](DAddr addr, u64 length) {
+                gpu_modified_ranges.Subtract(addr, length);
+                if (entry.early) {
+                    // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
+                    early_landed.Add(addr, length);
+                }
+            });
         async_buffers_death_ring.emplace_back(entry.staging);
+        read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                            VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_bytes, written);
+            VideoCommon::BackStats::Add(entry.early ? VideoCommon::BackStats::shared.read_early_landed_bytes
+                                                    : VideoCommon::BackStats::shared.read_back_landed_bytes,
+                                        written);
+        }
+    }
+}
+
+template <class P>
+bool BufferCache<P>::RecordEarlyDownloads() {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (!read_back_early || early_pending.Empty()) {
+            return false;
+        }
+        // docs/draw-path-plan.md 32.188 (xLichx 1d471c6 RecordEarlyDownloads, there over pages learned from reads; here
+        // over cpu_read_ranges, as the request): collected first, the collection walks gpu_modified_ranges.
+        boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
+        early_pending.ForEach([&](DAddr lower, DAddr upper) { ranges.emplace_back(lower, upper - lower); });
+        early_pending.Clear();
+        ReadCopies copies;
+        u64 bytes = 0;
+        for (const auto& [start, length] : ranges) {
+            // Bytes an entry in flight already brings fresh are not copied again.
+            read_downloads.ForEachFresh(start, length,
+                                        [&](DAddr lower, DAddr upper) { copies.taken.Add(lower, upper - lower); });
+            bytes += CollectReadCopiesKept(start, length, copies);
+        }
+        if (copies.copies.empty()) {
+            return false;
+        }
+        const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                          VideoCommon::BackStatsSelection::Level::Medium);
+        if (!early_budget.Admits(copies.total_size_bytes, read_downloads.Size())) {
+            // Past the bound: dropped, counted; the bytes stay GPU-modified and armed, and their read downloads them.
+            if (stats) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_bytes, bytes);
+            }
+            return false;
+        }
+        early_budget.Take(copies.total_size_bytes);
+        u64 groups = 0;
+        const u64 tick = RecordReadDownload(copies, groups, true);
+        if (stats && tick != 0) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_entries, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_bytes, bytes);
+        }
+        // A refused entry (tick 0) was landed at once, submitted and waited for: nothing left to flush.
+        return tick != 0;
+    } else {
+        return false;
+    }
+}
+
+template <class P>
+void BufferCache<P>::CheckEarlyLanded(DAddr device_addr, u64 size) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        // docs/draw-path-plan.md 32.188 (trap-early-check; after EDEN_NX2_READ_CHECK of xLichx 1d471c6, smaller: the
+        // early bytes a read finds landed are compared with the GPU's bytes now). The entries over the range land first.
+        if (const auto newest = read_downloads.NewestOver(device_addr, size); newest.tick != 0) {
+            if (newest.tick >= runtime.CurrentTick()) {
+                (void)runtime.SubmitForHostRead();
+            }
+            runtime.WaitForHostRead(newest.tick);
+            (void)LandReadDownloads(newest.tick);
+        }
+        if (early_landed.Empty()) {
+            return;
+        }
+        ReadCopies copies;
+        early_landed.ForEachInRange(device_addr, size, [&](DAddr lower, DAddr upper) {
+            ForEachBufferInRange(lower, upper - lower, [&](BufferId buffer_id, Buffer& buffer) {
+                const DAddr buffer_addr = buffer.CpuAddr();
+                const DAddr begin = (std::max)(lower, buffer_addr);
+                const DAddr end = (std::min)(upper, buffer_addr + buffer.SizeBytes());
+                if (begin >= end) {
+                    return;
+                }
+                copies.copies.push_back(ReadCopy{
+                    .buffer_id = buffer_id,
+                    .copy = BufferCopy{.src_offset = begin - buffer_addr, .dst_offset = copies.total_size_bytes,
+                                       .size = end - begin},
+                });
+                copies.total_size_bytes += Common::AlignUp(end - begin, 64);
+            });
+        });
+        // Compared once: the next read of these bytes finds them taken, as without the check.
+        early_landed.Subtract(device_addr, size);
+        if (copies.copies.empty()) {
+            return;
+        }
+        auto staging = runtime.DownloadStagingBuffer(copies.total_size_bytes);
+        for (const ReadCopy& entry : copies.copies) {
+            Buffer& buffer = slot_buffers[entry.buffer_id];
+            BufferCopy copy = entry.copy;
+            copy.dst_offset += staging.offset;
+            buffer.MarkUsage(copy.src_offset, copy.size);
+            runtime.CopyBuffer(staging.buffer, buffer, std::span<BufferCopy>(&copy, 1), true);
+        }
+        const u8* const mapped = VideoCommon::ReadDownload(runtime, staging, [&] { runtime.Finish(); }).data();
+        u64 compared = 0;
+        u64 differ = 0;
+        DAddr first_differ = 0;
+        std::vector<u8> guest;
+        for (const ReadCopy& entry : copies.copies) {
+            const DAddr addr = slot_buffers[entry.buffer_id].CpuAddr() + entry.copy.src_offset;
+            guest.resize(entry.copy.size);
+            device_memory.ReadBlockUnsafe(addr, guest.data(), entry.copy.size);
+            const u8* const gpu = mapped + entry.copy.dst_offset;
+            for (u64 i = 0; i < entry.copy.size; ++i) {
+                if (guest[i] != gpu[i]) {
+                    if (differ == 0) {
+                        first_differ = addr + i;
+                    }
+                    ++differ;
+                }
+            }
+            compared += entry.copy.size;
+        }
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_checked, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_checked_bytes, compared);
+        if (differ != 0) {
+            // Never silent: counted in the "Read back early" line and logged (the first lines, then every power of two).
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_check_differ_reads, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_check_differ_bytes, differ);
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[ReadBack] trap-early-check: {} of {} early bytes landed in [{:#x}, {:#x}) differ from a "
+                          "synchronous download (first at {:#x}); {} reads in this session",
+                          differ, compared, device_addr, device_addr + size, first_differ, note.total);
+            }
         }
     }
 }
@@ -615,10 +826,39 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
 template <class P>
 VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
     DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area) {
-    const VideoCore::RasterizerDownloadArea area =
+    // docs/draw-path-plan.md 32.188 (trap-early): the reading guest thread lands what the device already ran (early copies
+    // among them) before it asks: GPU-modified bytes they bring are then in guest memory and need no sync operation.
+    bool modified_before_landing = false;
+    if (read_back_early && !read_downloads.Empty()) {
+        const DAddr page_begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
+        const DAddr page_end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
+        modified_before_landing = IsRegionGpuModified(page_begin, page_end - page_begin);
+        LandDoneReadDownloads();
+    }
+    VideoCore::RasterizerDownloadArea area =
         VideoCommon::ReadTraps::ReadArea(device_addr, size, texture_area, [this](DAddr start, u64 length) {
             return IsRegionGpuModified(start, length);
         });
+    if (read_back_early && area.preemtive && area.end_address > area.start_address) {
+        const DAddr area_begin = static_cast<DAddr>(area.start_address);
+        const u64 area_size = static_cast<u64>(area.end_address - area.start_address);
+        const bool landed_before = !modified_before_landing && early_landed.Intersects(area_begin, area_size);
+        if (modified_before_landing || landed_before) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                               VideoCommon::BackStatsSelection::Level::Medium)) {
+                VideoCommon::BackStats::Add(modified_before_landing
+                                                ? VideoCommon::BackStats::shared.read_early_served_landed_now
+                                                : VideoCommon::BackStats::shared.read_early_served_landed_before,
+                                            1);
+            }
+            if (read_back_check && early_landed.Intersects(area_begin, area_size)) {
+                // trap-early-check: the sync operation compares them (CheckEarlyLanded) before the read goes on.
+                area.preemtive = false;
+            } else {
+                early_landed.Subtract(area_begin, area_size);
+            }
+        }
+    }
     // The core keeps the area and skips later reads inside: the next GPU write there must arm the pages again.
     read_trapped_ranges.Forget(area.start_address, area.end_address - area.start_address);
     // docs/draw-path-plan.md 32.186 (b): trap-own keeps no pages read before; each flushes on its own trapped read.
@@ -633,6 +873,9 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
 
 template <class P>
 void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size) {
+    if (read_back_early && !early_landed.Empty()) [[unlikely]] {
+        early_landed.Subtract(device_addr, size); // docs/draw-path-plan.md 32.188: newer bytes than the early ones
+    }
     if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
         // docs/draw-path-plan.md 32.186 (trap-async): guest memory gets newer bytes here (a CPU write applied, a
         // synchronous download) or they are discarded: the read downloads in flight do not land them.

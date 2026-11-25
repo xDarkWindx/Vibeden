@@ -650,7 +650,12 @@ inline constexpr std::array<Machine::Mode, 3> kListDrawOnBackModes{{
 // "trap-async" (experiment, 32.186 step 2; after the asynchronous read-back of xLichx 1d471c6): as trap, but the GPU side
 // submits the read's download without waiting for the host GPU; the reading guest thread waits for its tick and writes
 // guest memory, while the GPU side goes on (Vulkan; elsewhere as trap).
-inline constexpr std::array<Machine::Mode, 4> kNativeReadBackModes{{
+// "trap-early" (experiment, docs/draw-path-plan.md 32.188; after the early downloads of xLichx 1d471c6,
+// BufferCache::RecordEarlyDownloads): as trap-async, and the GPU writes over the pages the guest read before are copied
+// back right after the dispatch that wrote them and at the end of each frame, so that a later read finds them landed or
+// in flight. "trap-early-check": as trap-early, and every read an early copy serves is compared with a synchronous
+// download of the same bytes (slow; a difference is counted and logged).
+inline constexpr std::array<Machine::Mode, 6> kNativeReadBackModes{{
     {"fence", "compat", ""},
     {"trap", "experimental",
      "experiment: native channels copy GPU-written buffer data back when the guest reads an armed page, not at fences; "
@@ -659,6 +664,12 @@ inline constexpr std::array<Machine::Mode, 4> kNativeReadBackModes{{
      "experiment: as trap, a read downloads only its own area, not the pages read before; off by default"},
     {"trap-async", "experimental",
      "experiment: as trap, the reading guest thread waits for the download and writes it, not the GPU thread; off by "
+     "default"},
+    {"trap-early", "experimental",
+     "experiment: as trap-async, the GPU writes over pages read before are copied back after their dispatch and at "
+     "frame end; off by default"},
+    {"trap-early-check", "experimental",
+     "experiment: as trap-early, each read an early copy serves is compared with a synchronous download; off by "
      "default"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
@@ -764,12 +775,24 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
 
 /// Projection of native_read_back, in the order of its modes (docs/draw-path-plan.md 32.182).
-enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, TrapAsync = 3 };
+enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, TrapAsync = 3, TrapEarly = 4, TrapEarlyCheck = 5 };
 [[nodiscard]] constexpr const char* NativeReadBackName(NativeReadBack mode) {
-    return mode == NativeReadBack::Trap        ? "trap"
-           : mode == NativeReadBack::TrapOwn   ? "trap-own"
-           : mode == NativeReadBack::TrapAsync ? "trap-async"
-                                               : "fence";
+    return mode == NativeReadBack::Trap             ? "trap"
+           : mode == NativeReadBack::TrapOwn        ? "trap-own"
+           : mode == NativeReadBack::TrapAsync      ? "trap-async"
+           : mode == NativeReadBack::TrapEarly      ? "trap-early"
+           : mode == NativeReadBack::TrapEarlyCheck ? "trap-early-check"
+                                                    : "fence";
+}
+/// Whether a read's download is left in flight for the reading guest thread (trap-async and the early modes; 32.186 step
+/// 2 and 32.188).
+[[nodiscard]] constexpr bool NativeReadBackAsync(NativeReadBack mode) {
+    return mode == NativeReadBack::TrapAsync || mode == NativeReadBack::TrapEarly ||
+           mode == NativeReadBack::TrapEarlyCheck;
+}
+/// Whether GPU writes over the pages read before are copied back early (docs/draw-path-plan.md 32.188).
+[[nodiscard]] constexpr bool NativeReadBackEarly(NativeReadBack mode) {
+    return mode == NativeReadBack::TrapEarly || mode == NativeReadBack::TrapEarlyCheck;
 }
 /// Whether the mode takes read traps (every mode but fence; docs/draw-path-plan.md 32.182 and 32.186).
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
@@ -897,7 +920,7 @@ struct Snapshot {
     ReportFences report_fences;
     /// list_draw_on_back (docs/draw-path-plan.md 32.180): the mode index, 0 refuse, 1 owner, 2 reads.
     ListDrawOnBack list_draw_on_back;
-    /// native_read_back (docs/draw-path-plan.md 32.182): the mode index, 0 fence, 1 trap.
+    /// native_read_back (docs/draw-path-plan.md 32.182, 32.186, 32.188): the mode (NativeReadBack).
     NativeReadBack native_read_back;
     /// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0): what runs, a refused route already at today's.
     VideoCommon::RenderRoute::Selection routes;

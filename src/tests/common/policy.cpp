@@ -3010,11 +3010,13 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[45].name == "native_read_back");
-    CHECK(P::kEntries[45].modes.size() == 4);
+    CHECK(P::kEntries[45].modes.size() == 6);
     CHECK(P::kEntries[45].modes[0].name == "fence");
     CHECK(P::kEntries[45].modes[1].name == "trap");
     CHECK(P::kEntries[45].modes[2].name == "trap-own");
     CHECK(P::kEntries[45].modes[3].name == "trap-async");
+    CHECK(P::kEntries[45].modes[4].name == "trap-early");
+    CHECK(P::kEntries[45].modes[5].name == "trap-early-check");
     CHECK(P::kEntries[45].default_mode == 0);
     CHECK(P::kEntries[45].alias.empty());
     CHECK(P::kEntries[45].parse_alias == nullptr);
@@ -3023,6 +3025,8 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[45].modes[1].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[45].modes[2].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[45].modes[3].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[45].modes[4].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[45].modes[5].name);
 }
 
 TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said in the effective line", "[policy-pure]") {
@@ -3048,4 +3052,33 @@ TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said
         "waits for the download and writes it, not the GPU thread; off by default; boundary: process)" +
         routes_default));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapAsync));
+    CHECK(P::NativeReadBackAsync(P::NativeReadBack::TrapAsync));
+    CHECK_FALSE(P::NativeReadBackEarly(P::NativeReadBack::TrapAsync));
+}
+
+TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, async with early copies, said in the "
+          "effective line", "[policy-pure]") {
+    // docs/draw-path-plan.md 32.188.
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}).native_read_back == P::NativeReadBack::TrapEarly);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}).resolution.problems.empty());
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}).native_read_back ==
+          P::NativeReadBack::TrapEarlyCheck);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early"}}), {}, settings)[0].text.ends_with(
+        ", native_read_back=trap-early (origin: EDEN_POLICY; experimental: experiment: as trap-async, the GPU writes over "
+        "pages read before are copied back after their dispatch and at frame end; off by default; boundary: process)" +
+        routes_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-early-check"}}), {}, settings)[0].text.ends_with(
+        ", native_read_back=trap-early-check (origin: EDEN_POLICY; experimental: experiment: as trap-early, each read an "
+        "early copy serves is compared with a synchronous download; off by default; boundary: process)" +
+        routes_default));
+    for (const auto mode : {P::NativeReadBack::TrapEarly, P::NativeReadBack::TrapEarlyCheck}) {
+        CHECK(P::NativeReadBackTraps(mode));
+        CHECK(P::NativeReadBackAsync(mode));
+        CHECK(P::NativeReadBackEarly(mode));
+    }
+    for (const auto mode : {P::NativeReadBack::Fence, P::NativeReadBack::Trap, P::NativeReadBack::TrapOwn}) {
+        CHECK_FALSE(P::NativeReadBackAsync(mode));
+        CHECK_FALSE(P::NativeReadBackEarly(mode));
+    }
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-Early"}}).native_read_back == P::NativeReadBack::Fence);
 }

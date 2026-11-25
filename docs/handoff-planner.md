@@ -11,7 +11,7 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
 - **Espera no acquire (32.181 a 32.187):** `native_read_back=trap-async` com `idle` dá 35,6 ms com o brilho certo (teto
-  32,3 errado). Sobra a GPU antes da cópia (~4 ms por leitura). **Próxima ação:** baixas adiantadas (codador), depois
+  32,3 errado). Sobra a GPU antes da cópia (~4 ms por leitura). **Próxima ação:** ler a rodada de `trap-early` (32.188), depois
   apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL e `trap-own`; a rodada seguinte leva o controle junto.
   Plano dos gargalos seguintes: `plan.md` 2 e 32.184 (Carbon), com o parecer de 32.185. Rodadas: o agente roda pelo
   servidor de depuração (`debug-server.md`); **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**

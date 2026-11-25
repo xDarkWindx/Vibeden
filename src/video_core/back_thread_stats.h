@@ -519,6 +519,18 @@ struct Shared {
     /// in flight (the rest were served synchronously) and the bytes it landed; by the cache, the bytes of downloads in
     /// flight that newer guest bytes replaced before they landed.
     std::atomic<u64> read_back_async_reads{}, read_back_landed_bytes{}, read_back_replaced_bytes{};
+    /// docs/draw-path-plan.md 32.188 (trap-early): by the back, the early entries recorded and their bytes, the batches
+    /// the staging bound dropped and their bytes; by the reading guest thread, the reads served by bytes landed at the
+    /// read (by the read's landing of what the device ran) or before it (early bytes landed earlier); by the back, the
+    /// reads served by an early entry in flight, by an earlier read's entry in flight, those that needed a copy of their
+    /// own, and the early ticks a read had to submit; the early bytes landed (any thread); the high-water marks of the
+    /// staging bytes and entries in flight (the window's max at a record, any mode with read downloads in flight);
+    /// trap-early-check: the reads compared, the bytes compared and those that differed, and the reads with a difference.
+    std::atomic<u64> read_early_entries{}, read_early_bytes{}, read_early_dropped{}, read_early_dropped_bytes{},
+        read_early_served_landed_now{}, read_early_served_landed_before{}, read_early_served_in_flight{},
+        read_early_served_read_entry{}, read_early_missed{}, read_early_late_submits{}, read_early_landed_bytes{},
+        read_back_staging_max{}, read_back_entries_max{}, read_early_checked{}, read_early_checked_bytes{},
+        read_early_check_differ_bytes{}, read_early_check_differ_reads{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

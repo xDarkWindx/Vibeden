@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | **`native_read_back=trap-async` com `idle`: 35,6 ms com o brilho certo** (teto 32,3 com o errado; 32.187). O que sobra é a GPU terminar o quadro antes da cópia (~4 ms por leitura). **Próximo: baixas adiantadas** como a referência; depois apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL e `trap-own` | 32.182 a 32.187; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | **`native_read_back=trap-async` com `idle`: 35,6 ms com o brilho certo** (teto 32,3 com o errado; 32.187). **`trap-early` (baixas adiantadas, 32.188) `entregue`, desligado, falta Windows.** Depois: apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL e `trap-own` | 32.182 a 32.188; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -181,67 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.102 Parecer do micro-delta final do Bloco Crítico 2 (`8d67976e`; relato 32.101) (revisor, 2026-11-22)
-
-**Veredito:** aprovado. [B] abertos: nenhum. O diff do Bloco Crítico 2 (`8c6d838f`, `e5037e25`, `8d67976e`) está
-aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
-
-- **BC2-B6, fechado.** A obtenção dos destinos do WFI usa `WfiDestinationOperation`, que é `DoNothing`, como o legado.
-  O `MarkUsage` ficou (`vk_rasterizer.cpp:3951–3955`). O teste modela o despacho de `ObtainCPUBuffer` com as estruturas
-  reais de faixas, o registro de escritas e as mutações de LW-2, e lê a mesma constante que a produção. O mutante que
-  repõe `MarkAsWritten` na constante cai.
-- **BC2-D3, incorporado.** No `SyncValues` postado, um alvo nulo publica o halt, conta, registra no log e lança antes de
-  desreferenciar (`vk_query_cache.cpp:1732–1736`). O lote não grava nada.
-- **[D] BC2-D4:** o teste reproduz só três efeitos de `MarkWrittenBuffer` (faixas, registro, LW-2), e não o
-  `QueueDownload` nem o `QuietPages`. Hoje isso basta, porque a prova é a constante compartilhada. Se a escolha deixar
-  de ser uma constante, o teste tem de chamar o `ObtainCPUBuffer` real.
-
-**Rodou:** só leitura do commit, do teste e do mutante contra 32.98 e 32.100. Não repeti a suíte e os mutantes de
-32.101. **Não rodou:** build completo, jogo e A/B (Windows).
-
-### 32.114 Parecer do micro-delta de QC-1 sobre `0991ef88` (revisor, 2026-11-22)
-
-**Veredito:** aprovado no diff. [B] abertos: nenhum. BC4-B5 fechado.
-
-- **BC4-B5 fechado:** a retirada fria deixa a lista existente vazia. A quente troca dois vetores já construídos
-  com alocadores iguais. No STL 17.14, `swap` troca os proxies e os ponteiros, sem construir outro vetor.
-  O alocador padrão continua nas duas instâncias de produção. O teste conta uma construção por `SignalFence`
-  nas duas condições, a da inserção na fila. Os dois mutantes distinguem essa construção das que voltariam
-  na retirada. [STL 17.14, `vector`](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/vector#L418)
-- **Decisão do planejador conferida:** antes de QC-1, a inserção sob `guard` já chamava o construtor de
-  movimento de `deque`, que aloca o proxy no modo Debug. Os modos de falha diferem: o construtor antigo
-  podia propagar a exceção com o lock manual ainda tomado, e a construção do `vector` é `noexcept`.
-  A inserção e sua exposição a OOM ficam como resíduo pré-existente para esta revisão. [STL 17.14, `deque`](https://github.com/microsoft/STL/blob/vs-2022-17.14/stl/inc/deque#L704)
-- A sonda com o produtor parado na reserva fria confirmou que a thread de fences ainda publica antes de
-  liberar o produtor. O diff mantém os pontos de chamada da seção 7 de `critical-path-study.md`.
-  Conferir no Windows a retirada em MSVC Debug e o perfil de alocação, `E + Park` e cauda do Ocarina.
-
-**Rodou:** sonda assíncrona da reserva parada e leitura do diff, mutantes, código pré-QC-1 e STL alvo.
-**Não rodou:** baterias relatadas em 32.112, build MSVC e A/B em jogo.
-
-### 32.115 Rodada Windows dos Blocos Críticos 1–4 (`99a68c0626`), raio-X `CvTrace` e plano pós-Blocos 1–4 (planejador, 2026-11-22; `docs/logs/2026-11-22-blocos1-4-99a68c0/`)
-
-**Evidência medida (`99a68c0626`, Ocarina sacada + FE praça, `Release` MSVC 19.51, 7 partidas guardadas + 2 perfis CPU + 4 capturas de jogo + captura Concurrency Visualizer `CvTrace` de 10,56 s):**
-- **FPS sem stats (sacada, imagem limpa nos 4 anexos):**
-  - **Base + `pin` + `keep`:** **`28 FPS` (`35,71 ms`, Avg `36,1 ms`, `1% low: 24,2 FPS`, `>40 ms: 14,8/min`)** — ganho de **+4 a +5 FPS (−7,3 ms/f)** contra `824fb44e` (`43,0 ms`).
-  - **Base + `pin` + `keep` + `guest_counter_read=inline`:** **`28 FPS` (`35,71 ms`, Avg `36,2 ms`, `1% low: 24,3 FPS`)** — confirma o Fenômeno 2 (`CPUCore_0` em busy-wait fora do caminho crítico).
-  - **Combo (`pin, render_thread=on, stale`):** **`26 FPS` (`38,46 ms`, Avg `39,5 ms`, `1% low: 21,3 FPS`, `>40 ms: 368,1/min`)**; com `keep`: **`26 FPS` (`38,46 ms`, `1% low: 21,5 FPS`)**; sem `pin`: **`25 FPS` (`40,28 ms`, `>40 ms: 759,5/min`)** (`pin` ajuda `+1 FPS` e corta jitter pela metade).
-  - *(Descartada por defeito de roteiro, não guardada: `100032` combinou `EDEN_TEXTURE_TABLE_STATS=1` com `render_thread=on`, disparando `LendReason::Diagnostic` e emprestando 100% dos draws — `18,33 FPS`.)*
-- **Veredito por bloco:**
-  - **Blocos 1 e 2 (`095246`):** `Park` caiu `6,43 → 1,9 ms/f` (`44,0 ms/s`), `ring full 0/s`, `66.497/s` draws postados (99,4%), `draws lent 432/s` (0 Mesh, 0 IndexConversion), `WFI posted 1.318/s` (`wait for idle 2,5 ms/s`, `seals charged 36/s == recorded 36/s`, `target misses 0`), **0 alarmes**.
-  - **Bloco 3 (`FM-1`, `BC-U2`, `LW-2b`):** `FM-1` zerou `operator new` em `FrontRunMacro`; `BC-U2` `keep-verify` zerou `verify mismatches` em **35/35 janelas** (`095104` Base e `095246` Combo com WFI, `provable ~87–90k/s` = ~25%, `bypassed 66%`); **`LW-2b` / listas (`094916`, `gpu_list_reads=verify`) ACIONOU O "PARE SE":** embora na sacada estacionária (`t>=101s`) os fallbacks `CPU` tenham zerado (`after CPU writes 4.635/s`), entre `86,448 s` e `97,900 s` houve **22 linhas logadas e `>= 1.024` entradas divergentes** (`157/s`, `94/s`, `18/s`), todas com `"snapshot of an earlier entry of this cut"` e `drained 0x00` vs snapshot antigo (`0x2a`/`0x04`/`0x8a`/`0x0f`/`0x0b`).
-  - **Bloco 4 (`QC-1`, `TC-M1`):** `QC-1` zerou `operator new`/`std::deque` sob `CounterReportAt`; `TC-M1` levou `buffer arrays reused` a **`86,1%`** no Ocarina (`095412`) e `cbuf arrays reused` a **`99,7%`** de `25.193/s` no **FE (`100842`, `55,7 pairs / 47,9 unique views`, 0% inflação)**; `GPURender` caiu para `26,6%` busy (`~10,5 ms/f`).
-- **Raio-X definitivo do gargalo (`CvTrace` Combo `99a68c0626` + perfis CPU Base/Combo):**
-  1. **Preempção = `0,00%`** nas threads da GPU (`anexo-cvtrace-resumo-threads.csv`): todo o tempo fora de execução (`13908` `GPUBack` `28,6%`, `26496` `GPURender` `46,0%`, `18112` `GPU Front` `34,3%` sync + `13,7%` E/S) é bloqueio real, não falta de núcleo.
-  2. **Culpado nº 1 capturado na pilha (`anexo-cv-18112-wait-list-copy-9ms.png`):** uma vez por quadro (~23% do quadro de `38,46 ms`), **`GPU Front` (`18112`) bloqueia por `9,2612 ms` em E/S** dentro de `MasterSemaphore::Wait` ← `BufferCacheRuntime::WaitSubmittedListCopyTick` ← `BufferCache::ServeListPagesFromCopies` ← `TakeGpuWrittenListSnapshot` ← `ProcessGpuWrittenEntry` — **com `split.Drain()` + `buffer_cache.mutex` tomados**, congelando em cascata **`GPUBack` (`13908`, 9 ms vermelho), `GPURender` (`26496`, 11 ms vermelho) e `VulkanWorker` (`25116`, 11 ms vermelho)** ao mesmo tempo (`anexo-cv-28936-fencemanager.png`, `anexo-cv-13976-front-18112-io.png`, `anexo-cv-25116-vulkanworker.png`).
-  3. **Base+`pin`+`keep` (`28 FPS / 35,71 ms`, perfil CPU):** trabalho real de `GPUBack` = **`22,64 ms/f`** (`ProcessDraw` `13,39 ms` — `SimpleStorageSpec` `7,80 ms` + `SimpleVertexFragmentSpec` `3,01 ms`; `KeplerCompute` `2,77 ms`; `Maxwell3D` fora de draw `4,02 ms`; `Execute`/`SignalSyncPoint` `2,46 ms`); trabalho real de `GPU Front` = `11,88 ms/f`.
-  4. **Dois achados adicionais do `CvTrace`:** `GPURender` (`26496`) fica até **`8,62 ms`** bloqueada esperando `GPUBack` (`13908`) verde (`anexo-cv-26496-channel-loop-8ms.png`); e `CoreTiming` (`18480`) ficou **`98,4%` executando** (`10,39 s` de `10,56 s`, `anexo-cv-31740-coretiming-18480.png`) — conferir se é spin de precisão do `HostTiming` consumindo 1 núcleo físico inteiro.
-- **Plano fechado pós-Blocos 1–4 (Base como braço principal; Combo como experimento opt-in; meta imediata `1% low >= 25 FPS` e quedas `>40 ms` perto de zero):**
-  1. **Etapa 1 (prioridade #1, `AGENTS.md` 1) — Fechar a divergência das listas (`094916`):** reproduzir a transição `80–100 s` em `824fb44e` vs `99a68c06` (`gpu_list_reads=verify`), isolar `4850e0a7` (`LW-2b`) vs validade do snapshot reaproveitado (`earlier_snapshot`), corrigir com teste + mutante no harness e exigir `0` divergências em Base, Combo e Bananza. Controle conservador: `gpu_written_lists=cut,gpu_list_reads=entry`.
-  2. **Etapa 2 — Fixar a Base e medir Combo e `keep` com variáveis separadas:** no mesmo build (pós-Etapa 1), alternar `off → on → on → off` de `render_thread` (`pin`, `uniform_stream_reuse=off`, `macro_query_reads=exact`), depois `exact → stale` (só se Combo competir), e `uniform_stream_reuse=off → keep` na Base+`pin` isoladamente.
-  3. **Etapa 3 — Eliminar a paralisação de `9,26 ms/f` em `WaitSubmittedListCopyTick` e reduzir a espera `F ↔ E`:** atacar a espera síncrona de `MasterSemaphore::Wait` no snapshot de listas (desacoplar da fila do frame inteiro / avaliar indireção estilo `Nx2ListIndirect` ou cópia fora do lock/dreno) e só então medir quanto resta de espera `F ↔ E` nos acquires (mantendo o acquire no dono atual `Puller` + `Scheduler::ResumePending`, **descartando** `AcquireEqual` bloqueante no anel de `E`).
-  4. **Etapa 4 — Cortar trabalho comum do draw na Base (`SimpleStorageSpec` `7,80 ms` + `SimpleVertexFragmentSpec` `3,01 ms` + `KeplerCompute` `2,77 ms`):** comparar com `xFritchx` (`ONEF=0/1`) e exigir piso `>= 3 ms/quadro` demonstrados. `PD2-COMPUTE` só abre se captura temporal mostrar `E` atrasando o quadro com `R` folgada no mesmo intervalo.
-
 ### 32.182 Leitura de volta por armadilha nos títulos nativos (`native_read_back`): o passo 0 e o relato (codador, 2026-11-25; sobre `ba8fa2e7`)
 
 **Passo 0: por que o jogo lê exposição velha com `idle` e `use_reactive_flushing` ligado.**
@@ -503,3 +442,91 @@ Parei por: fim da entrega.
   vez de entrar atrás do quadro. Alvo, hipótese: o `nrta` chegar ao teto (~32 ms). Depois, apagar os descartados
   (`deliver`, `report_fences`, `list_draw_on_back`, BAL e o modo `trap-own`).
 - **A próxima rodada inclui o controle `combo-sl qmdi`**, para o ganho ter par na mesma sessão.
+
+### 32.188 Baixas adiantadas da leitura de volta (`native_read_back=trap-early`): a cópia sai logo depois da escrita (codador, 2026-11-25; sobre `0495fc35`)
+
+Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão**; `fence`, `trap`, `trap-own` e `trap-async` sem
+mudança de comportamento. Pedido: 32.187 (a cópia da leitura do `nrta` entra atrás do quadro e espera 3,9 a 4,3 ms).
+
+- **O que a referência faz (`xLichx` `1d471c6`):** `BufferCache::RecordEarlyDownloads` grava, depois de cada dispatch e
+  no `TickFrame`, cópias das páginas que aprendeu serem lidas depois de escritas (`read_back_pages`, duas leituras
+  seguidas, até 512 páginas), como `ReadDownload` sem leitor (`QueueForHostRead`), com teto de 8 MiB por quadro e 512
+  em voo; `NoteWorkRecorded` pousa as prontas; a leitura do jogo coberta por baixas em voo pula a operação de
+  sincronia (`in_flight`, só `FinishRead`), e `DownloadLanding`/`PendingCpuWriteRanges` seguram as escritas da CPU até
+  o pouso; `EDEN_NX2_READ_CHECK` refaz 1 em n baixas de forma síncrona e compara.
+- **O que entrou aqui (`trap-early`):** como `trap-async`, e:
+  - **Escrita da GPU (`QueueDownload`, sob a trava do cache):** a parte sobre `cpu_read_ranges` vai a `early_pending`
+    (as páginas que o jogo leu, como o pedido; não a heurística de páginas aprendidas da referência).
+  - **Trás, com a render alcançada:** `BufferCache::RecordEarlyDownloads` coleta `early_pending` como a leitura
+    (`CollectReadCopiesKept`, sem os bytes que uma baixa em voo ainda traz fresca, `ReadDownloads::Queue::ForEachFresh`)
+    e grava uma entrada `early` na fila de `trap-async` (`RecordReadDownload`, staging adiada, tick aberto, sem `Flush`).
+    Dois ganchos, em `vk_rasterizer.cpp`: o `SCOPE_EXIT` de `RasterizerVulkan::DispatchCompute` (depois de
+    `FlushStorageWrites` e das cópias de lista, sob as duas travas) e `RasterizerVulkan::TickFrame` (antes do
+    `BufferCache::TickFrame`); cada um dá `scheduler.Flush()` depois de soltar as travas (PD2-E4-B2), para a cópia não
+    esperar o trabalho do quadro seguinte.
+  - **Render thread:** nada novo e **nenhum catch-up a mais**: os dois ganchos já começam com `CatchUpRender`
+    (`DispatchCompute`, `Submit` no `TickFrame`) e a trás não posta nada entre ele e a gravação; toda escrita anotada
+    já está gravada antes da cópia. Custo por quadro: um `Flush` a mais no `TickFrame` e um por dispatch que gravou
+    cópia adiantada (contados na linha como entradas/s).
+  - **Pouso:** quem acha a baixa pronta (`BufferCacheRuntime::HostReadDoneTick`, o contador do semáforo, sem o teto
+    da render) pousa tudo até ali, da mais velha à mais nova (`LandDoneReadDownloads`): a trás no `TickFrame`, a thread
+    do jogo na leitura armada (`ReadTrapFlushArea`, antes de decidir a área) e a operação de sincronia de uma leitura
+    (`DownloadMemoryForRead`). Os bytes pousados saem de `gpu_modified_ranges` e entram em `early_landed`.
+  - **Leitura do jogo:** (a) os bytes já pousados: a área sai preemptiva e **não há operação de sincronia** (contada
+    como pousada na leitura ou antes); (b) em voo: a operação de sincronia segue (as escritas da CPU seguradas são
+    aplicadas antes, como em `trap-async`), não copia o que a entrada traz fresco e devolve o tick dela; a thread do
+    jogo espera só esse tick (submetido; se não estivesse, a operação submete e conta); (c) o resto copia como
+    `trap-async` (contado como perdida).
+- **Cópia adiantada velha:** escrita da GPU depois da cópia (`QueueDownload` → `ReadDownloads::Queue::GpuRewrote`): a
+  entrada ainda pousa o valor da hora da cópia, mas os bytes ficam modificados pela GPU e armados; a leitura seguinte
+  arma, acha-os modificados e baixa de novo (não são "frescos"). `early_landed` também os perde.
+- **Escritas da CPU entre a cópia e o pouso:** aplicadas (`WriteMemory`, `ClearDownload`): `ReadDownloads::Queue::Replaced`
+  tira os bytes do pouso, como em `trap-async`. **Resíduo declarado, maior que o de `trap-async`:** escrita da CPU
+  segurada e ainda não aplicada quando a entrada pousa é sobrescrita pela cópia (o pouso fora da operação de
+  sincronia não aplica as seguradas antes); a janela vai da cópia (fim do dispatch ou do quadro) ao pouso, a mesma
+  classe da cópia dos fences do padrão (`PopAsyncBuffers`). A referência fecha isso com `DownloadLanding`; não
+  portado (caminho de escrita dos núcleos). Por isso o caso (b) não pula a operação de sincronia como a referência.
+- **Staging:** `ReadDownloads::EarlyBudget`: até **8 MiB por quadro** de cópias adiantadas e **64 entradas em voo**
+  (adiantadas ou de leitura); além disso o lote cai inteiro (contado em MiB/s), os bytes seguem modificados e armados
+  e a leitura baixa como `trap-async`. As entradas pousam no máximo no `TickFrame` seguinte ao fim da GPU; a staging vai
+  ao anel de morte. Marca d'água por janela na linha.
+- **`trap-early-check`:** como `trap-early`; a leitura que acha bytes pousados por cópia adiantada não sai preemptiva e
+  a operação de sincronia (`CheckEarlyLanded`) espera as entradas sobre a área, pousa, copia os mesmos bytes do buffer
+  agora com `Finish` e compara com a memória do jogo; diferença vira contador na linha e `LOG_ERROR` `[ReadBack]`
+  (16 linhas, depois potências de dois). Lento: só para conferir. Falso positivo possível (hipótese): escrita da GPU que
+  não passa por `QueueDownload` nem `ClearDownload` (resultado de query escrito no buffer).
+- **Contadores:** linha `Read back early (native_read_back=...)` (`storage`, `medium`, só nos dois modos): cópias
+  adiantadas/s e MiB/s, caídas pelo teto, MiB/s pousados; leituras servidas por bytes pousados na leitura, antes, por
+  cópia adiantada em voo, por baixa de outra leitura em voo, perdidas, ticks submetidos pela leitura; staging em voo
+  (marca d'água, MiB e entradas); conferidas/s, MiB/s e diferenças. A espera da thread do jogo segue na linha
+  `Read back wait` (só as leituras que passam pela operação; as do caso (a) não entram nela).
+- **Diferenças da referência e por quê:** páginas por `cpu_read_ranges` (pedido; sem heurística nova); sem pular a
+  operação no caso (b) (sem `DownloadLanding`); pouso só no `TickFrame`, na leitura e na operação, não a cada 32 draws
+  (menos consultas ao semáforo; a cópia de um draw só sai no fim do quadro); teto de entradas 64, não 512 (a fila é
+  varrida por leitura); a conferência compara os bytes pousados com uma baixa síncrona na leitura que eles servem (a
+  referência sorteia 1 em n baixas e compara cópia com cópia).
+
+```text
+Item: 32.188 (baixas adiantadas). Commits: `0495fc35..HEAD`. Estado: entregue, `trap-early` e `trap-early-check` desligados.
+Harnesses: policy-harness: 146 casos / 3.514 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
+  isolados; gpu-written-lists-harness: 101 casos e 22 de ganchos (`WriteMemory`, `CachedWriteMemory` extraídos),
+  seis rodadas cada; back-stats-harness: 47 casos / 1.280 asserções, três builds e ordens.
+Mutações: 10 de 10 derrubadas (3 `nrb-*`, 7 `rdl-*` novas); 2 reescritas por não compilarem sob `-Werror`;
+  controles do executor 10 de 10.
+msvc-check: 12 arquivos, 12 conferidos, 0 achados; um `static_assert` plantado em `CheckEarlyLanded` foi pego pela
+  instância de `vk_rasterizer.cpp`.
+Não compilou na nuvem: `buffer_cache.h` (templates), `vk_rasterizer.cpp`, `vk_buffer_cache.cpp`, `gpu.cpp`,
+  `back_thread_stats.cpp` (só o msvc-check e os harnesses que os incluem ou extraem). De passagem: o substituto de
+  `BackStats` do gpu-written-lists-harness não tinha `read_host_ticks` (32.186) e o harness falhava; corrigido à parte.
+Só o Windows confirma: o quadro e o brilho; leituras servidas por pousadas contra perdidas; a espera por leitura.
+Custo esperado: desligado, um teste de `bool` em `QueueDownload`, `WriteMemory`, `CachedWriteMemory`, `ClearDownload`,
+  `TickFrame`, `ReadTrapFlushArea` e no fim de cada dispatch. Ligado: um `Flush` por quadro e por dispatch com cópia.
+Lacunas locais decididas: acima (páginas por `cpu_read_ranges`, caso (b) pela operação, teto 8 MiB e 64 entradas).
+Parei por: fim da entrega.
+```
+
+- **Rodada do Windows (uma `medio` por braço, mesma sessão):** `combo-sl qmdi` (controle), `pin combo ind sl134 qmdi
+  idle nrta` e `pin combo ind sl134 qmdi idle nrte`. Decidem: o quadro e o brilho; na linha `Read back early`, leituras
+  servidas por bytes pousados (na leitura ou antes) contra em voo e perdidas, MiB/s copiados e caídos pelo teto; na
+  `Read back wait`, leituras que passam pela operação por segundo e a GPU do host por leitura. Se o brilho quebrar,
+  uma partida `nrtec` e a linha das diferenças.

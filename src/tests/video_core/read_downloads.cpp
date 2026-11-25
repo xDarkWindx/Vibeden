@@ -109,3 +109,58 @@ TEST_CASE("policy native_read_back, read downloads: an entry whose tick goes dow
     CHECK(refused.copies.size() == 1);
     CHECK(LandAll(refused).first == Writes{{0x3000, 0, 0x10}});
 }
+
+// docs/draw-path-plan.md 32.188 (trap-early): what a read finds on its way, and the bound of the early copies.
+TEST_CASE("policy native_read_back, early downloads: a read finds the fresh bytes of the entries, not the rewritten or "
+          "replaced ones", "[policy-pure]") {
+    RD::Queue<int> queue;
+    REQUIRE(PushNew(queue, MakeEntry(5, 1, {{0x1000, 0x100}})));
+    REQUIRE(PushNew(queue, MakeEntry(6, 2, {{0x3000, 0x40}})));
+    queue.GpuRewrote(0x1040, 0x20);
+    CHECK(queue.Replaced(0x10c0, 0x10) == 0x10);
+    Cleans fresh;
+    queue.ForEachFresh(0x0, 0x4000, [&](u64 lower, u64 upper) { fresh.emplace_back(lower, upper - lower); });
+    CHECK(fresh == Cleans{{0x1000, 0x40}, {0x1060, 0x60}, {0x10d0, 0x30}, {0x3000, 0x40}});
+    // Clipped to the range asked.
+    fresh.clear();
+    queue.ForEachFresh(0x1020, 0x50, [&](u64 lower, u64 upper) { fresh.emplace_back(lower, upper - lower); });
+    CHECK(fresh == Cleans{{0x1020, 0x20}, {0x1060, 0x10}});
+    fresh.clear();
+    queue.ForEachFresh(0x1000, 0, [&](u64 lower, u64 upper) { fresh.emplace_back(lower, upper - lower); });
+    CHECK(fresh.empty());
+}
+
+TEST_CASE("policy native_read_back, early downloads: the newest entry over a range, early or not", "[policy-pure]") {
+    RD::Queue<int> queue;
+    Entry early = MakeEntry(4, 1, {{0x1000, 0x100}});
+    early.early = true;
+    REQUIRE(queue.Push(early));
+    REQUIRE(PushNew(queue, MakeEntry(7, 2, {{0x1080, 0x100}})));
+    CHECK(queue.NewestOver(0x1000, 0x40).tick == 4);
+    CHECK(queue.NewestOver(0x1000, 0x40).early);
+    CHECK(queue.NewestOver(0x1000, 0x100).tick == 7);
+    CHECK_FALSE(queue.NewestOver(0x1000, 0x100).early);
+    CHECK(queue.NewestOver(0x2000, 0x100).tick == 0);
+    CHECK(queue.NewestOver(0x1000, 0).tick == 0);
+    // A GPU rewrite still lands (the tick is still waited for); replaced bytes no longer land.
+    queue.GpuRewrote(0x1000, 0x40);
+    CHECK(queue.NewestOver(0x1000, 0x40).tick == 4);
+    (void)queue.Replaced(0x1000, 0x40);
+    CHECK(queue.NewestOver(0x1000, 0x40).tick == 0);
+}
+
+TEST_CASE("policy native_read_back, early downloads: the staging bound per frame and in flight", "[policy-pure]") {
+    RD::EarlyBudget budget;
+    CHECK(budget.Admits(RD::EarlyBudget::kBytesPerFrame, 0));
+    CHECK_FALSE(budget.Admits(RD::EarlyBudget::kBytesPerFrame + 1, 0));
+    CHECK_FALSE(budget.Admits(1, RD::EarlyBudget::kMaxEntries));
+    CHECK(budget.Admits(1, RD::EarlyBudget::kMaxEntries - 1));
+    budget.Take(RD::EarlyBudget::kBytesPerFrame - 0x100);
+    CHECK(budget.Admits(0x100, 0));
+    CHECK_FALSE(budget.Admits(0x101, 0));
+    budget.Take(0x100);
+    CHECK_FALSE(budget.Admits(1, 0));
+    budget.NewFrame();
+    CHECK(budget.frame_bytes == 0);
+    CHECK(budget.Admits(0x101, 0));
+}
