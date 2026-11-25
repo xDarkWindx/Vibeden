@@ -425,6 +425,28 @@ private:
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};
+    /// docs/draw-path-plan.md 32.175 (report_fences, experiment): the releases SL-2 lands behind a fence share one fence.
+    /// `batched`: batched or posted, active (release_landing=fenced and render_thread=on); `posts`: posted. `since_flush`:
+    /// releases E accepted or batched since its last flush (E's only). `pending`: set by E with the first of them, cleared
+    /// when E made or found their fence; the split's front waits for it to clear before it uses the rasterizer
+    /// (WaitRenderAtFrontDrain), as for the carried operations, so it never finds a batch without its fence.
+    struct FenceBatch {
+        bool batched{};
+        bool posts{};
+        u32 since_flush{};
+        std::atomic<bool> pending{false};
+    };
+    FenceBatch fence_batch;
+    /// 32.175: releases batched before the back makes their fence without waiting for its ring to run dry.
+    static constexpr u32 FenceBatchCap = 32;
+    /// 32.175, E: whether this thread batches its fences (the split's back lending to R, the mode active).
+    [[nodiscard]] bool OnBatchingBack() const noexcept;
+    /// 32.175, E: one release joins the batch (accepted for R, or batched by E); flushes at the cap when E may.
+    void NoteBatchedRelease();
+    /// 32.175, E (the split's back): R caught up, the one fence that covers the batch; counted by `reason`.
+    void FlushBatchedFences(VideoCommon::RenderThread::CarriedFlush reason);
+    /// 32.175, E right after one of its fence entries (R caught up there): the batch is over when that fence covered it.
+    void ForgetBatchIfCovered();
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
