@@ -514,11 +514,15 @@ Parei por: fim da entrega.
 
 | Partida | Quadro médio | Frente | Trás | Render | Trás na CPU, do quadro |
 | --- | --- | --- | --- | --- | --- |
-| sem stats, ainda assentando (28 s de 60) | 32,9 ms | 15,1 (+5,9) | 25,8 (+3,1) | 11,8 (+11,0) | 87% |
-| `medio`, assentada | 30,1 ms | 14,8 (+5,4) | 24,9 (+2,6) | 11,6 (+10,0) | 91% |
+| sem stats | 32,9 ms | 15,1 (+5,9) | 25,8 (+3,1) | 11,8 (+11,0) | 87% |
+| `medio` | 30,1 ms | 14,8 (+5,4) | 24,9 (+2,6) | 11,6 (+10,0) | 91% |
 
 - **Medido, com ressalva:** contra 36,5 a 38,0 ms de `combo-sl` no overlay (32.170), **−5 a −7 ms**. Sem controle na mesma
-  sessão; uma partida de cada. A `medio` não é mais rápida por causa das stats: a outra ainda assentava.
+  sessão; uma partida de cada.
+- **A `medio` saiu 2,8 ms mais rápida que a sem stats, sem explicação.** Retirada: "a outra ainda assentava" (usuário:
+  nada muda depois dos primeiros 5 s com a câmera parada). É a segunda vez: em 32.170 `medio combo-sl qmdi` deu 34,5 a
+  35,7 contra 36,5 a 38,0 ms sem stats. Hipótese: numa cadeia limitada por espera, o atraso das sondas muda o encaixe
+  entre as threads. Uma partida por braço não separa isso de variação entre partidas.
 - **É teto, não candidato:** `idle` quebra o brilho do Ocarina (`env-switches.md`); as capturas saem lavadas.
 - **A previsão de −8 a −10 ms não se confirmou; a de saturar a trás, sim** (87 a 91% na CPU contra ~71%).
 - **O que muda em 32.174:** a espera de GPU no acquire vale 5 a 7 ms e vem **antes** dos passos de trabalho; com ela fora,
