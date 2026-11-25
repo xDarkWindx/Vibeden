@@ -208,3 +208,18 @@ Parei por: fim da entrega.
 - **Captura de CPU sem o usuário:** `VSDiagnostics.exe start <id> /attach:<pid> /loadConfig:...\CpuUsageHigh.json` e
   `stop <id> /output:<arquivo>.diagsession` rodaram sem elevação no PC (verificado: 3,9 s, 111.901 amostras).
   Um passo de rota ou uma opção do `arm` que faça isso durante a cena evitaria a quinta partida.
+
+### 4.9 Rodada de 32.195: travamento ao fechar e rotas mais curtas (testador, 2026-11-25)
+
+- **Travamento depois do `quit`** (verificado num log, `b926b3c6`, `nrte`): o processo parou de responder depois do
+  `CloseMainWindow()`, e o agente seguiu para a partida seguinte com ele aberto. Duas instâncias disputaram a porta
+  6545 e as duas rotas falharam. O agente agora espera a saída por até 120 s e para se ela não vier. Um `quit` que
+  também feche o app (4.1) e uma recusa do servidor a subir com a porta ocupada evitariam isso (hipótese).
+- **Diálogos do Qt fora de alcance, por um tempo:** numa hora da rodada o `CopyFromScreen` falhou ("identificador
+  inválido") e as teclas enviadas não chegaram aos diálogos de confirmação; ~20 min depois, na mesma sessão 1, o
+  print funcionou, e o usuário via a área de trabalho pelo acesso remoto, sem bloqueio. Causa não achada (hipótese:
+  nenhuma tela ligada à sessão naquele momento). Fechar por `CloseMainWindow()` com o jogo rodando abre a
+  confirmação; o `quit` antes do fechamento evita o diálogo.
+- **Rotas encurtadas** (`7fa73bf5`): 40 s parado em vez de 60 (o relatório lê de 5 a 35 s). No Ocarina, o A da
+  cutscene vai aos 22 s e cada menu espera 1,5 s. Aos 14 s a tela ainda está preta e o A se perde (verificado). O
+  trecho até a confirmação do Load foi provado aos 22 s; do Load em diante, os passos são os de antes.

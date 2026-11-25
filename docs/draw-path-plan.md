@@ -463,3 +463,34 @@ janela. Imagem a olho no print da cena: igual entre os braços nos quatro jogos 
   título), `133309` (Bananza pelo `.nsp` base: `IGraphicsSupervisor command 4` não implementado e `Userspace PANIC` aos
   2,2 s), `134005` (Bananza `nrte`, rota parada no título). `Userspace PANIC` também aparece em todas as partidas do
   Ocarina aos ~57 s, durante o load do save (já nas rodadas de 32.186 e 32.189; o jogo segue), e nas outras no `quit`.
+
+### 32.195 Rodada do Windows de 32.193: `dhl` 35,0 ms contra `nrte` 36,0; o `dhv` acusa 31 diferenças (testador, 2026-11-25; build `b926b3c6`, `Release`; logs `3c2c160`)
+
+Ocarina embaixo da sacada, uma `medio` por braço, mesma sessão, pelo DS-2 (rota de `9c55eaac`: 28 s e 60 s parado).
+Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 56 ao `quit` menos 26); linhas de leitura, média
+das 7 ou 8 da janela. Imagem a olho no print da cena: igual nos três braços.
+
+| Braço (`pin combo ind sl134 qmdi idle nrte` +) | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Trás ocupada | `Threads:` trás / render / frente (+giro) |
+| --- | --- | --- | --- | --- | --- | --- |
+| nada (controle) | 36,0 ms | 22,8 | 54 | 26 | 92,1% | 80,0 (+9,2) / 36,0 (+32,5) / 43,0 (+17,4) |
+| `dhl` | 35,0 ms | 23,5 | 28 | 23 | 90,6% | 77,9 (+9,5) / 36,0 (+32,5) / 44,1 (+17,7) |
+| `dhv` (o tempo não conta) | 37,5 ms | 21,2 | 128 | 22 | 93,6% | 81,9 (+8,3) / 33,1 (+35,2) / 40,7 (+18,1) |
+
+- **`dhv`: as diferenças não ficaram em 0.** A linha `Draw hand-off` chega a `31 so far` no `quit`: 1 no load (63 s
+  do log), 14 entre 63 e 67 s (o começo da cena) e depois 1 a cada 4 a 8 s com a cena parada (0,125/s na janela). Pacotes
+  comparados 223 mil/s. O log não diz quais campos diferem.
+- **`Draw hand-off` do `dhl`, na janela:** atualizações de view 162 mil/s; por atualização, 1,5 bindings comparados (a
+  varredura compara 160) e 274 B de estado; estágios pulados na captura 4,2 por draw; estágios varridos inteiros 405/s;
+  `bound engine changed`, `not noted yet` e `bind outside the table` em 0/s.
+- **Leitura de volta (`nrte` em todos):** `outside the address space` 0/s nos três; leituras que esperaram 95, 115 e
+  66/s, de 3,5, 2,8 e 3,1 ms; `Finish` da trás 0, 0 e 0,15/s; cópias adiantadas sem queda pelo teto.
+- **Captura de CPU, `nrte` e `dhl`** (`20261125-oot-nrte-cpu-b926b3c.json` e `...-dhl-...` nos logs; VS CPU Usage
+  `CpuUsageHigh`, 3,9 s cada, sem avisos, partidas à parte, ~5 s depois do `wait_stable`). Na árvore da thread `GPUBack`:
+  `TryPostDraw` inclusivo 37,7% e 37,0%; `CaptureHandles` 4,6% e 4,4%; `RenderViewState::Fill` 3,4% + 1,2% (dois
+  caminhos) e 2,4% (um). `TryPostDraw` inclusivo no processo: 4,66% e 4,57%. Thread `GPUBack` a 89,0% e 88,5% de um núcleo.
+- **Ressalvas:** uma partida por braço; draws por quadro diferem (26, 23, 22). **A partida do `nrte` travou ao fechar:**
+  o `quit` chegou (`Force stopping EmuThread` duas vezes, a primeira antes da linha do `quit`), o FrameStats fechou aos
+  128,5 s e o processo parou de responder (encerrado à força; a janela medida vem antes). Nas 7 partidas `nrte` de
+  `d08ba6e2` isso não aconteceu. A primeira tentativa de `dhl` e `dhv` rodou com o `nrte` ainda aberto e foi descartada
+  (sem log). O log da partida de captura do `nrte` se perdeu numa interrupção; o da `dhl` é o `143602`. O `144041` é um
+  teste da rota encurtada que parou na lista de saves.
