@@ -137,7 +137,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
-| 3.22 | Reforço do harness Qt | entregue (relato 3.26). |
+| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.27, `3.22-B1` e `3.22-B3`). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -249,6 +249,37 @@ Parei por: fim da entrega.
 ```
 
 **Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 1 commit limpo em `tools/qt-library-harness/qt_lint.py` (`bda1c61`), `qt_lint.py` rodado aqui (262 RTTI / 24 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; as três sondas/mutações de 3.22-B1..B3 constam no relato e no auto-teste. Discordo de: nada que bloqueie.
+
+### 3.27 Parecer do delta de 3.22-B1, 3.22-B2 e 3.22-B3 sobre `bda1c61` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `3.22-B1` e `3.22-B3`. `3.22-B2` fechado pelos casos de
+`1'000` e do literal cru no auto-teste (`tools/qt-library-harness/qt_lint.py:268`, execução registrada em 3.26).
+
+- **[B] 3.22-B1:** `has_free_reference` (`tools/qt-library-harness/qt_lint.py:141`) ignora uma chamada
+  válida a `N::helper()` quando `helper` é a função `static` do próprio namespace `N`. As chamadas
+  `s. helper()` e `S :: helper()` contam como uso de uma função livre homônima, embora chamem
+  membros. As três sondas reproduziram os resultados. Fecha quando o lint aceitar o uso
+  qualificado da função interna e recusar a função sem uso diante de membros homônimos com espaços
+  ou comentários junto aos operadores.
+- **[B] 3.22-B3:** `collect_touched_files` e `git_modified_cpp`
+  (`tools/qt-library-harness/qt_lint.py:245`, :309) deixam de fora unidades da entrega quando a árvore
+  está limpa e o último commit só toca documentação. Na ponta `5e7a669d`, a seleção ficou sem
+  `src/yuzu/configuration/configure_per_game.cpp` (`e35ec1aa`) e
+  `src/yuzu/configuration/configure_per_game_addons.cpp` (`d6333ec1`). A sonda em
+  `controller_navigation.cpp` registrada em 3.26 cobre um dos caminhos adicionados à lista fixa.
+  Fecha quando a seleção cobrir também as unidades já entregues com árvore limpa e um commit de
+  documentação na ponta. Um caso com função interna sem uso numa dessas unidades deve sair com erro.
+- **[D] 3.22-D1:** o ramo de literal de caractere em `strip_comments_and_strings`
+  (`tools/qt-library-harness/qt_lint.py:112`) perde a quebra de linha em uma continuação com
+  barra invertida. A sonda detectou `typeid` na linha 2 em vez da 3. Alternativa: preservar a quebra
+  de linha nesse ramo como já se faz com strings.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `bda1c61^..bda1c61` e do relato 3.26, quatro sondas unitárias em memória
+(três de referência C5245 e uma de linha RTTI), uma conferência da seleção C5245 na ponta limpa,
+um controle de sintaxe C++ e `git diff --check`.
+**Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.26.
+O build MSVC completo segue pendente no Windows.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 

@@ -1,13 +1,14 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-25. Parecer 3.24 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
+Atualizado em 2026-11-25. Parecer 3.27 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
 
 ## 1. Agora
 
 - `draw-path-plan.md` 29.11: E4 bloqueada por B2, B3 e B5. B1 fechado. O planejador retira o pedido respondido
   da caixa e encaminha os deltas pendentes.
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
-- Temas Qt (`ui/temas-v1`): 3.22 bloqueada por `3.22-B1` a `3.22-B3` (`desenho-tecnico-ui-temas.md` 3.24).
+- Temas Qt (`ui/temas-v1`): 3.22 segue bloqueada por `3.22-B1` e `3.22-B3`.
+  `3.22-B2` fechado (`desenho-tecnico-ui-temas.md` 3.27).
   O planejador lê o parecer e encaminha o delta do lint.
 
 ## 2. Aguardando validação
