@@ -119,32 +119,6 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      ? "; verify computes as off and counts where on would differ (must be 0)"
                      : "");
     }
-    // docs/draw-path-plan.md 32.207 (grouped_storage, experiment): read once and said.
-    grouped_gate_mode = static_cast<VideoCommon::GroupedStorageGate::Mode>(Core::Policy::Session().grouped_storage);
-    if (grouped_gate_mode != VideoCommon::GroupedStorageGate::Mode::Always) {
-        LOG_INFO(HW_GPU,
-                 "[GroupedStorage] grouped_storage={}: a native draw or dispatch whose enabled storage bindings are each "
-                 "null or one device-contiguous range, with no overlap in GPU or device addresses unless the same range, "
-                 "{} (docs/draw-path-plan.md 32.207)",
-                 VideoCommon::GroupedStorageGate::ModeName(grouped_gate_mode),
-                 grouped_gate_mode == VideoCommon::GroupedStorageGate::Mode::Verify
-                     ? "is prepared as always and also resolved one by one on a copy, compared and counted (must be 0)"
-                     : "resolves them one by one (ResolveStorageBinding) instead of the grouped preparation");
-    }
-    // docs/draw-path-plan.md 32.207 (uniform_page_memo, experiment): read once and said.
-    uniform_page_mode = static_cast<VideoCommon::UniformPageMemo::Mode>(Core::Policy::Session().uniform_page_memo);
-    if (uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off) {
-        LOG_INFO(HW_GPU,
-                 "[UniformPageMemo] uniform_page_memo={}: a uniform buffer bind the exact memo misses translates inside "
-                 "the slot's last page (address space, mapping generation) and keeps the buffer last resolved for the "
-                 "slot while the new range lies inside it and no buffer was made or deleted (not with accurate GPU "
-                 "fences){} (docs/draw-path-plan.md 32.207)",
-                 VideoCommon::UniformPageMemo::ModeName(uniform_page_mode),
-                 uniform_page_mode == VideoCommon::UniformPageMemo::Mode::Verify
-                     ? "; verify binds as off, walks the page table and runs FindBuffer, and counts where on would "
-                       "differ (must be 0)"
-                     : "");
-    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1131,11 +1105,7 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
             return;
         }
     }
-    // docs/draw-path-plan.md 32.207 (uniform_page_memo): off, as before; otherwise through the slot's page (same answer).
-    const bool page_memo = uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off && use_memo;
-    const BufferId held_buffer = current.buffer_id;
-    const std::optional<DAddr> device_addr =
-        page_memo ? TranslateUniformBind(stage, index, gpu_addr) : gpu_memory->GpuToCpuAddress(gpu_addr);
+    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
     if (!device_addr) {
         const u64 total = ++VideoCommon::uniform_binding_unmapped;
         VideoCommon::NoteHealth(VideoCommon::HealthSign::UniformUnmapped);
@@ -1154,91 +1124,10 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         .size = size,
         .buffer_id = BufferId{},
     };
-    if (page_memo) {
-        KeepUniformBuffer(stage, index, held_buffer, current);
-    }
     if (use_memo) {
         memo.Store(key, *device_addr);
     } else {
         memo.Clear();
-    }
-}
-
-// docs/draw-path-plan.md 32.207 (uniform_page_memo): GpuToCpuAddress through the slot's last translated page. Verify walks
-// the table always (its answer is used) and compares a kept answer with it.
-template <class P>
-std::optional<DAddr> BufferCache<P>::TranslateUniformBind(size_t stage, u32 index, GPUVAddr gpu_addr) {
-    namespace U = VideoCommon::UniformPageMemo;
-    auto& counters = VideoCommon::BackStats::shared.uniform_page_memo;
-    U::Slot& slot = uniform_page_slots[stage][index];
-    const unsigned grain = static_cast<unsigned>(gpu_memory->TranslationGrainBits());
-    const U::PageKey key = U::MakeKey(gpu_memory->GetID(), gpu_memory->CommandMapGeneration(), gpu_addr, grain);
-    const std::optional<u64> kept = slot.Translate(key, gpu_addr, grain);
-    if (kept && uniform_page_mode == U::Mode::On) {
-        U::Add(counters.translations_kept);
-        return static_cast<DAddr>(*kept);
-    }
-    const std::optional<DAddr> walked = gpu_memory->GpuToCpuAddress(gpu_addr);
-    if (kept) {
-        // Verify: what on would have answered.
-        U::Add(counters.translations_kept);
-        U::Add(counters.verify_compared);
-        if (!walked || *walked != *kept) {
-            U::Add(counters.verify_mismatches);
-            static Common::LogBudget budget{16};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "[UniformPageMemo] verify: stage {} slot {} gpu_addr={:#x}: the page kept {:#x}, the walk gave "
-                          "{} (the walk's is bound); {} in this session",
-                          stage, index, gpu_addr, *kept, walked ? fmt::format("{:#x}", *walked) : std::string{"nothing"},
-                          note.total);
-            }
-        }
-        return walked;
-    }
-    U::Add(counters.translations_walked);
-    if (walked && !slot.Keep(key, *walked, gpu_addr, grain, gpu_memory->CommandMapGeneration())) {
-        U::Add(counters.walks_not_kept);
-    }
-    return walked;
-}
-
-// docs/draw-path-plan.md 32.207 (uniform_page_memo): the new binding takes the slot's kept buffer when the binding it
-// replaces held it and the range lies inside it, with the epoch unmoved since UpdateUniformBuffers resolved it (FindBuffer
-// would return it: no buffer was made or deleted, and cache buffers never overlap). It is then marked dirty as
-// UpdateUniformBuffers would. Verify leaves the binding to UpdateUniformBuffers and runs FindBuffer here to compare (its
-// interference: one more FindBuffer per kept buffer, which may create one where on would have kept a wrong buffer).
-template <class P>
-void BufferCache<P>::KeepUniformBuffer(size_t stage, u32 index, BufferId held_buffer, Binding& binding) {
-    namespace U = VideoCommon::UniformPageMemo;
-    auto& counters = VideoCommon::BackStats::shared.uniform_page_memo;
-    const U::Slot& slot = uniform_page_slots[stage][index];
-    const bool has_buffer = held_buffer && held_buffer != NULL_BUFFER_ID;
-    const U::Reuse reuse = slot.Decide(channel_state, binding_epoch, has_buffer, held_buffer.index, [&] {
-        return slot_buffers[held_buffer].IsInBounds(binding.device_addr, binding.size);
-    });
-    U::Note(counters, reuse);
-    if (reuse != U::Reuse::Kept) {
-        return;
-    }
-    if (uniform_page_mode == U::Mode::On) {
-        binding.buffer_id = held_buffer;
-        if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
-            channel_state->dirty_uniform_buffers[stage] |= 1U << index;
-        }
-        return;
-    }
-    const BufferId found = FindBuffer(binding.device_addr, binding.size, false);
-    U::Add(counters.verify_compared);
-    if (found != held_buffer) {
-        U::Add(counters.verify_mismatches);
-        static Common::LogBudget budget{16};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_ERROR(HW_GPU,
-                      "[UniformPageMemo] verify: stage {} slot {} device_addr={:#x} size={:#x}: the slot kept buffer {}, "
-                      "FindBuffer gave {} (left to UpdateUniformBuffers); {} in this session",
-                      stage, index, binding.device_addr, binding.size, held_buffer.index, found.index, note.total);
-        }
     }
 }
 
@@ -2317,137 +2206,6 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
     }
 }
 
-// docs/draw-path-plan.md 32.207 (grouped_storage, experiment; our own cut, no reference has it). Only with grouped
-// storage (a native pipeline) and the policy off always; otherwise it answers true at once and touches nothing else.
-template <class P>
-bool BufferCache<P>::DecideGroupedStorage(bool compute) {
-    namespace S = VideoCommon::GroupedStorageGate;
-    grouped_skip = false;
-    grouped_verify_pending = false;
-    if (grouped_gate_mode == S::Mode::Always) {
-        return true;
-    }
-    if constexpr (requires { runtime.UseGroupedStorage(); }) {
-        if (!runtime.UseGroupedStorage()) {
-            return true;
-        }
-        grouped_gate_ranges.clear();
-        if (compute) {
-            ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
-                AppendGroupedGateRange(VideoCommon::GeometryBindingMemo::ComputeStorageSlotBase + index,
-                                       channel_state->compute_storage_buffers[index]);
-            });
-        } else {
-            for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-                ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
-                    AppendGroupedGateRange(stage * NUM_STORAGE_BUFFERS + index, channel_state->storage_buffers[stage][index]);
-                });
-            }
-        }
-        const S::Verdict verdict = S::Decide(grouped_gate_ranges);
-        S::Note(VideoCommon::BackStats::shared.grouped_storage, verdict, compute);
-        if (verdict != S::Verdict::Skip) {
-            return true;
-        }
-        if (grouped_gate_mode == S::Mode::Verify) {
-            grouped_verify_pending = true;
-            return true;
-        }
-        grouped_skip = true;
-        return false;
-    } else {
-        (void)compute;
-        return true;
-    }
-}
-
-// The binding's addresses were set when it was bound, so the gate reads them before the Update*StorageBuffers of the
-// pass. A binding is contiguous when its whole GPU range is one device-contiguous run (DeviceContiguousSize: mapped,
-// device addresses following each other; the criterion VirtualRangeCache::Query splits on). The answer is kept per slot
-// for the address space, the mapping generation read before the walk (stable, and unchanged after it) and the range.
-template <class P>
-void BufferCache<P>::AppendGroupedGateRange(size_t slot, const Binding& binding) {
-    namespace S = VideoCommon::GroupedStorageGate;
-    S::Range range{.gpu_addr = binding.gpu_addr, .device_addr = binding.device_addr, .size = binding.size};
-    if (!S::IsNull(range)) {
-        const S::ContiguityKey key{.address_space = gpu_memory->GetID(),
-                                   .generation = gpu_memory->CommandMapGeneration(),
-                                   .gpu_addr = binding.gpu_addr,
-                                   .size = binding.size};
-        auto& counters = VideoCommon::BackStats::shared.grouped_storage;
-        if (const bool* const kept = grouped_contiguity.Find(slot, key)) {
-            range.contiguous = *kept;
-            S::Add(counters.contiguity_hits);
-        } else {
-            range.contiguous = gpu_memory->DeviceContiguousSize(binding.gpu_addr, binding.size) >= binding.size;
-            S::Add(counters.contiguity_walks);
-            if (VideoCommon::MapGeneration::Stable(key.generation) &&
-                gpu_memory->CommandMapGeneration() == key.generation) {
-                grouped_contiguity.Store(slot, key, range.contiguous);
-            }
-        }
-    }
-    grouped_gate_ranges.push_back(range);
-}
-
-// verify: the preparation ran (its result is what the draw uses); each enabled binding is resolved again the way needed
-// would, on a copy, and compared. A pass in which a buffer was deleted (has_deleted_buffers: the pass repeats) is not
-// compared, only counted. Interference: the per-binding resolution fills its memo and runs FindBuffer again.
-template <class P>
-void BufferCache<P>::VerifyGroupedSkip(bool compute) {
-    namespace S = VideoCommon::GroupedStorageGate;
-    if (!grouped_verify_pending) {
-        return;
-    }
-    grouped_verify_pending = false;
-    auto& counters = VideoCommon::BackStats::shared.grouped_storage;
-    grouped_verify_pool.clear();
-    const auto compare = [&](size_t memo_stage, u32 index, const Binding& prepared, bool is_written) {
-        if (channel_state->has_deleted_buffers) {
-            S::Add(counters.verify_not_compared);
-            return;
-        }
-        Binding copy = prepared;
-        ResolveStorageBinding(memo_stage, index, copy, is_written, grouped_verify_pool);
-        if (channel_state->has_deleted_buffers) {
-            S::Add(counters.verify_not_compared);
-            return;
-        }
-        S::Add(counters.verify_compared);
-        const bool same = copy.buffer_id == prepared.buffer_id && copy.segment_count == prepared.segment_count &&
-                          copy.segment_offset == prepared.segment_offset && copy.segment_size == prepared.segment_size &&
-                          copy.segment_written == prepared.segment_written;
-        if (same) {
-            return;
-        }
-        S::Add(counters.verify_mismatches);
-        static Common::LogBudget budget{16};
-        if (const auto note = budget.Next(); note.log) {
-            LOG_ERROR(HW_GPU,
-                      "[GroupedStorage] verify: {} position {}/{} gpu_addr={:#x} device_addr={:#x} size={:#x} {}: the "
-                      "preparation gave buffer {} with {} segments, the one-by-one resolution buffer {} with {} segments "
-                      "(the preparation's is used); {} in this session",
-                      compute ? "dispatch" : "draw", memo_stage, index, prepared.gpu_addr, prepared.device_addr,
-                      prepared.size, is_written ? "written" : "read", prepared.buffer_id.index,
-                      prepared.segment_count, copy.buffer_id.index, copy.segment_count, note.total);
-        }
-    };
-    if (compute) {
-        ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
-            compare(NUM_STAGES, index, channel_state->compute_storage_buffers[index],
-                    channel_state->written_compute_storage_buffers.Test(index));
-        });
-    } else {
-        for (size_t stage = 0; stage < NUM_STAGES; ++stage) {
-            ForEachEnabledBit(channel_state->enabled_storage_buffers[stage], [&](u32 index) {
-                compare(stage, index, channel_state->storage_buffers[stage][index],
-                        ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0);
-            });
-        }
-    }
-    grouped_verify_pool.clear();
-}
-
 template <class P>
 void BufferCache<P>::RefreshMultiRangeSegments(std::vector<MultiRangeSegment>& pool) {
     if constexpr (requires { runtime.BindMultiRangeStorageBuffer(u64{}, bool{}); }) {
@@ -2875,7 +2633,6 @@ template <class P>
 void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
     graphics_segments.clear();
     BufferOperations([&]() {
-        const bool prepare_grouped = DecideGroupedStorage(false);
         if (is_indexed) {
             UpdateIndexBuffer();
         }
@@ -2892,7 +2649,7 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
             UpdateDrawIndirect();
         }
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            if (runtime.UseGroupedStorage() && prepare_grouped) {
+            if (runtime.UseGroupedStorage()) {
                 std::vector<std::pair<Binding*, bool>>& bindings = grouped_bindings;
                 bindings.clear();
                 for (size_t stage = 0; stage < NUM_STAGES; ++stage)
@@ -2901,7 +2658,6 @@ void BufferCache<P>::DoUpdateGraphicsBuffers(bool is_indexed, bool geometry) {
                             ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0);
                     });
                 PrepareGroupedStorage(bindings, graphics_segments);
-                VerifyGroupedSkip(false);
             }
         }
         RefreshMultiRangeSegments(graphics_segments);
@@ -2912,12 +2668,11 @@ template <class P>
 void BufferCache<P>::DoUpdateComputeBuffers() {
     compute_segments.clear();
     BufferOperations([&]() {
-        const bool prepare_grouped = DecideGroupedStorage(true);
         UpdateComputeUniformBuffers();
         UpdateComputeStorageBuffers();
         UpdateComputeTextureBuffers();
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            if (runtime.UseGroupedStorage() && prepare_grouped) {
+            if (runtime.UseGroupedStorage()) {
                 std::vector<std::pair<Binding*, bool>>& bindings = grouped_bindings;
                 bindings.clear();
                 ForEachEnabledBit(channel_state->enabled_compute_storage_buffers, [&](u32 index) {
@@ -2925,7 +2680,6 @@ void BufferCache<P>::DoUpdateComputeBuffers() {
                         channel_state->written_compute_storage_buffers.Test(index));
                 });
                 PrepareGroupedStorage(bindings, compute_segments);
-                VerifyGroupedSkip(true);
             }
         }
         RefreshMultiRangeSegments(compute_segments);
@@ -3207,10 +2961,6 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
         }
         // Resolve buffer
         binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
-        if (uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off) {
-            // 32.207: the epoch after the lookup (a buffer it made is part of what is kept).
-            uniform_page_slots[stage][index].Record(channel_state, binding_epoch, binding.buffer_id.index);
-        }
     });
 }
 
@@ -3220,8 +2970,7 @@ void BufferCache<P>::UpdateStorageBuffers(size_t stage) {
         // Resolve buffer
         Binding& binding = channel_state->storage_buffers[stage][index];
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            // 32.207: grouped_skip only under grouped_storage=needed, for a draw the gate let through.
-            if (runtime.UseGroupedStorage() && !grouped_skip) { binding.buffer_id = NULL_BUFFER_ID; return; }
+            if (runtime.UseGroupedStorage()) { binding.buffer_id = NULL_BUFFER_ID; return; }
         }
         const bool is_written = ((channel_state->written_storage_buffers[stage] >> index) & 1) != 0;
         ResolveStorageBinding(stage, index, binding, is_written, graphics_segments);
@@ -3288,8 +3037,7 @@ void BufferCache<P>::UpdateComputeStorageBuffers() {
         // Resolve buffer
         Binding& binding = channel_state->compute_storage_buffers[index];
         if constexpr (requires { runtime.UseGroupedStorage(); }) {
-            // 32.207: as UpdateStorageBuffers.
-            if (runtime.UseGroupedStorage() && !grouped_skip) { binding.buffer_id = NULL_BUFFER_ID; return; }
+            if (runtime.UseGroupedStorage()) { binding.buffer_id = NULL_BUFFER_ID; return; }
         }
         const bool is_written = channel_state->written_compute_storage_buffers.Test(index);
         ResolveStorageBinding(NUM_STAGES, index, binding, is_written, compute_segments);

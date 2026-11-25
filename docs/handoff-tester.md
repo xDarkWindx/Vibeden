@@ -9,7 +9,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
   `medio base-nova dhl`. Relatar quadro, `1% low`, `>40 ms/min`, imagem.
 - **Fechamentos:** conte os limpos com `base-nova` (meta 30, metade pelo `quit`, metade pelo menu; partidas extras só de
   abrir e fechar valem); em cada log, `[Health]` depois do `quit`. Travamento: log e dump, e as linhas `[SyncOps]` ou
-  `[ReadBack] ... has waited`. Crash ao parar ou travamento na abertura: anote o build e guarde o dump (32.212).
+  `[ReadBack] ... has waited`. Crash ao parar e travamento na abertura **corrigidos** (32.213): conte também as paradas sem
+  dump novo em `crashdumps\` (meta: 20, com e sem `render_thread=on`); se voltar, guarde o dump.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
