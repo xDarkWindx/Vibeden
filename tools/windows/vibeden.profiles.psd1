@@ -61,6 +61,11 @@
         # thread up. The arm: "base-nova rcc"; rccv: decides as rcc, catches up as before and compares (a check, slower).
         rcc      = @{ EDEN_POLICY = 'render_catch_ups=cut' }
         rccv     = @{ EDEN_POLICY = 'render_catch_ups=verify' }
+        # draw-path-plan 32.207 (experiment): a native draw or dispatch whose storage bindings are each one contiguous
+        # range, without overlaps, resolves them one by one instead of the grouped preparation. The arm: "base-nova gsn";
+        # gsv: prepares as before and compares with the one-by-one resolution (a check, slower).
+        gsn      = @{ EDEN_POLICY = 'grouped_storage=needed' }
+        gsv      = @{ EDEN_POLICY = 'grouped_storage=verify' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

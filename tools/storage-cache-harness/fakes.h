@@ -208,6 +208,9 @@ public:
         binding.segment_count=forced_segments;
     }
     void ResolveStorageBinding(size_t,u32,Binding&,bool,std::vector<MultiRangeSegment>&);
+    // docs/draw-path-plan.md 32.207: the gate's decision the update loops read (set by DecideGroupedStorage, not
+    // extracted here: false is grouped_storage=always, the default).
+    bool grouped_skip=false;
     void UpdateStorageBuffers(size_t);
     void UpdateComputeStorageBuffers();
     // Inventory 7.9.50: the real compute bind, unbind and the statistics of a wide dispatch.

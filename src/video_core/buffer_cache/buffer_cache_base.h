@@ -47,6 +47,7 @@
 #include "video_core/buffer_cache/table_entry.h"
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
+#include "video_core/buffer_cache/grouped_storage_gate.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -300,6 +301,15 @@ public:
 
     void PrepareGroupedStorage(std::span<const std::pair<Binding*, bool>> bindings,
                                std::vector<MultiRangeSegment>& pool);
+
+    /// docs/draw-path-plan.md 32.207 (grouped_storage): whether this draw (or dispatch) runs PrepareGroupedStorage. With
+    /// grouped storage and the policy at needed, false when the gate finds every enabled storage binding resolvable one
+    /// by one; sets grouped_verify_pending under verify for such a draw. Always true with the policy at always.
+    bool DecideGroupedStorage(bool compute);
+    /// The gate's input for one enabled binding at its memo slot (GeometryBindingMemo's storage slot layout).
+    void AppendGroupedGateRange(size_t slot, const Binding& binding);
+    /// verify: after the preparation, resolves each enabled binding the per-binding way on a copy and compares.
+    void VerifyGroupedSkip(bool compute);
 
     void ResolveMultiRangeStorage(Binding& binding, bool is_written,
                                   std::vector<MultiRangeSegment>& pool);
@@ -1027,6 +1037,15 @@ private:
     std::vector<size_t> grouped_order;
     std::vector<StorageRangeGroup> grouped_groups;
     std::vector<std::pair<VirtualSegments, bool>> grouped_physical;
+    /// docs/draw-path-plan.md 32.207 (grouped_storage): the mode (read once, in the constructor), the current update's
+    /// decision (the Update*StorageBuffers and the preparation read it in the same pass), verify's pending comparison, the
+    /// gate's input, the contiguity answers per storage slot and verify's scratch pool.
+    VideoCommon::GroupedStorageGate::Mode grouped_gate_mode{VideoCommon::GroupedStorageGate::Mode::Always};
+    bool grouped_skip{};
+    bool grouped_verify_pending{};
+    std::vector<VideoCommon::GroupedStorageGate::Range> grouped_gate_ranges;
+    VideoCommon::GroupedStorageGate::ContiguityMemo<VideoCommon::GeometryBindingMemo::NumStorageSlots> grouped_contiguity;
+    std::vector<MultiRangeSegment> grouped_verify_pool;
     std::vector<MultiRangeSegment> graphics_segments;
     std::vector<MultiRangeSegment> compute_segments;
     u64 frame_tick = 0;
