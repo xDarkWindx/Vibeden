@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire medido: 30 a 33 ms contra 37 a 38, trás 87 a 91% na CPU (32.176). **A espera de GPU no acquire vem antes dos passos de trabalho de 32.174.** Candidato seguro: `report_fences` (32.175), `entregue`, desligado, falta Windows. Base `combo-sl` com `qmd_read=inline` | 32.167 a 32.176; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire medido: 30 a 33 ms contra 37 a 38, trás 87 a 91% na CPU (32.176). **A espera de GPU no acquire vem antes dos passos de trabalho de 32.174.** `native_acquire_fences=deliver` (32.177), `entregue`, desligado, falta Windows. Candidato seguro: `report_fences` (32.175), `entregue`, desligado, falta Windows. Base `combo-sl` com `qmd_read=inline` | 32.167 a 32.177; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -529,3 +529,49 @@ Parei por: fim da entrega.
   a trás limita de fato e cada ms cortado nela deve virar quadro. A meta de 20 a 24 ms pede os dois.
 - **Candidato seguro já no `dev`:** `report_fences=batched` (32.175), que mantém o SL-2 e agrupa os fences. Mede-se
   `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` e contra este teto; chegar perto do teto com o brilho certo decide.
+
+### 32.177 Relato: `native_acquire_fences=deliver` e `deliver-queries`, a espera de GPU no acquire só com download pendente (codador, 2026-11-25; `7d2d50dd..HEAD` do ramo do codador)
+
+```text
+Item: SP, espera de GPU no acquire (32.176). Commits: 5 no ramo do codador, sobre `7dd81a8`. Relato: `draw-path-plan.md` 32.177.
+Harnesses: query-publication `fence.sh`: 20 casos / 210 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12;
+  policy-harness: 115 casos / 2.490 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  frame-stats-harness (`[fence-wait-stats]`): 6 casos / 46 asserções, -O2; back-stats-harness: 47 casos / 1.273 asserções,
+  -O2 e ASan+UBSan; command-list-harness: 31 + 16 + 2 casos, -O2 e TSan.
+Mutações: no relato ao planejador (policy-harness `naf-*`, query-publication `split-*`).
+msvc-check: 16 arquivos: 15 conferidos com 0 achados; 7 no `fence_manager_deferred.cpp` (parcial, só do harness com stubs).
+Não compilou na nuvem: `vk_rasterizer.cpp`, `buffer_cache.h`, `texture_cache.h`, `query_cache/query_cache.h` reais (só a sintaxe do msvc-check).
+Só o Windows confirma: o brilho do Ocarina com `deliver`, o ganho em quadro e quantas forçadas sobram.
+Custo esperado: com o padrão `quiet`, `PendingFenceWork` lê mais quatro campos sob a trava dos caches (111/s no Combo); nada por draw.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Política:** `deliver` força no acquire não atendido só com download de buffer ou imagem pendente para a memória do
+  convidado, comitado em qualquer fence da fila ou não (`FenceWaitStats::DownloadPending`); `deliver-queries` força
+  também com flush de query. Fence em voo sem download, operação de fence (release, syncpoint) e, em `deliver`, query
+  não forçam: só `ReleaseFences(false)`. Estado ausente (OpenGL) força. Desligado por padrão (`quiet`); perfis `dlv`, `dlvq`.
+- **Lacuna decidida, volta ociosa:** os dois guardam a forçada única por suspensão na volta ociosa de `idle`
+  (`Suspension::OnCheck`): sem ela, uma operação que espera o próximo fence prenderia o canal até o alarme de 2 s.
+- **Lacuna decidida, `FenceWork`:** quatro campos novos (`committed_downloads`, `uncommitted_downloads`,
+  `committed_queries`, `uncommitted_queries`), por cache e em todos os lotes da fila: `ShouldWait` só olha o mais velho.
+  Buffer: `async_buffers` com valor e `HasUncommittedFlushes`; textura: `committed_downloads` não vazio e
+  `uncommitted_downloads`; query: `flushes_pending` não zero e `HasUncommittedFlushes`. Os campos antigos e `IsQuiet` ficam.
+- **Resíduo declarado:** o lote de query sai da fila antes de ser escrito (`QueryCacheBase::PopAsyncFlushes`); um em
+  entrega pode ler como ausente em `deliver-queries`, com o fence ainda em voo.
+- **Com `release_landing=fenced`:** a forçada decidida pelo `deliver` continua evitada pelo SL-2 (contador
+  `landing_forced_waits_avoided`, não conta como forçada do `deliver`); o pulo conta. Na volta ociosa, igual a `idle` sob SL-2.
+- **Contadores** (linha `Acquire fence waits (D5)`, mesma porta do `quiet waits skipped`): `deliver modes: forced` e
+  `skipped`, cada um por campo pendente; `nothing pending` entre os pulados.
+- **Surpresa:** `quiet waits skipped` conta também as forçadas que o SL-2 evita (o ramo `else` em
+  `ProcessSemaphoreTriggerMethod`); não mexido.
+- **Hipótese para a imagem:** a exposição vem por download de buffer (V1.5: a espera entregava 0,4 a 21 MB/s de buffer e
+  `idle` 0 a 0,1). Com tiling nativo o buffer só copia de volta o que a CPU lê (`AsyncBufferDownloads`, `cpu_read_ranges`):
+  é esse fluxo que `deliver` guarda. Se o comitado em voo bastar sem a espera (a thread de fences o entrega sozinha), o
+  `committed downloads` alto nas forçadas aponta o próximo corte: forçar só pelo não comitado.
+- **SL-2 seletivo (pedido adicional): não feito.** `release_landing_fenced` é lido na Frente (`ReleaseLandingFenced`: forçada
+  evitada, `ResumeMemo`), em três sítios de `query_cache.h`, no `report_fences` da render e na estatística; um modo
+  seletivo muda o contrato de todos. E a ordem: com `render_thread=on`, o download de um draw anterior ao release pode
+  ainda não estar marcado quando a trás decide (hipótese, não conferida); um release posto sem fence o ultrapassaria.
+- **Rodada do Windows:** `pin combo ind sl134 qmdi dlv` (e `dlvq`) contra `pin combo ind sl134 qmdi` e o teto `idle` (32.176);
+  o brilho (roteiro de `speed-round.md` V1.5); `deliver modes: forced` por motivo; `Forced fence wait tail`; suspensão presa.
