@@ -511,3 +511,29 @@ anteriores (outra grandeza e outra vista; 32.170 deu 38,0 ms no overlay para `co
 - **Não se sabe para onde foi a espera:** os braços `medio` de 32.170 (`Finish`, canal suspenso, drenos) não rodaram. O
   critério de derrubada de 32.170 (quadro igual, com a Frente esperando dreno) não foi testado; o quadro não ficou igual.
 - **O que derrubaria:** um terceiro par na mesma sessão invertendo a ordem e sem a diferença.
+
+### 32.173 Os braços `medio` do par: sem o SL-2 a Frente deixa de dormir em canal suspenso e passa a esperar no dreno de acquire nativo (2026-11-24; `52a8d3af`; mesma pasta de logs; uma partida por braço, mesma vista e roteiro de 32.172)
+
+Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Frente por segundo de relógio.
+
+| | `medio combo-sl qmdi` (`205307`) | `medio pin combo ind sl134 qmdi` (`205534`) |
+| --- | --- | --- |
+| Quadro (`FrameStats`, médio) | 42,8 ms | 41,8 ms |
+| Frente dormindo em canal suspenso | 238 ms/s | **0** |
+| Dreno: acquire nativo | 6 ms/s | **82 ms/s** |
+| Dreno: acquire de semáforo | 195 ms/s | 186 ms/s |
+| Dreno: corte de lista | 113 ms/s | 96 ms/s |
+| Dreno: lista escrita pela GPU | 78 ms/s | 6 ms/s |
+| `Finish` da trás | ~1/s | 0 |
+| Submits | 1.195/s | 842/s |
+| Giro: Frente / trás / render (% do quadro) | 18,3 / 10,3 / 26,5 | 12,3 / 7,0 / 25,7 |
+| `[ThreadBudget]`: Frente / trás / render (ms) | ~16 / ~28,5 / ~12 | ~16 / ~26,6 / ~12 |
+
+- **Medido (uma partida por braço):** sem o SL-2 somem os 238 ms/s de sono em canal suspenso; o dreno de acquire
+  nativo sobe 76 ms/s; o da lista escrita pela GPU cai 72; os submits caem 30%; a trás trabalha ~2 ms a menos por
+  quadro. O quadro cai 1 ms (32.172).
+- **O critério de derrubada de 32.170 bateu em parte:** a espera da Frente mudou de lugar pela quarta vez (agora o
+  acquire nativo), e o quadro quase não mudou. A soma das esperas medidas caiu, mas a cadeia segue com a Frente
+  esperando a GPU em 360 ms/s de drenos: o que limita é a ida e volta Frente → trás → GPU, não um ponto só.
+- **Ainda sem causa:** o engasgo de ~150 a 180 ms por minuto sem o SL-2 (também aqui, 168 ms no relatório 16); nenhuma
+  linha do log no trecho o explica.
