@@ -28,6 +28,7 @@ add_executable(tests
     common/unique_function.cpp
     common/wall_clock.cpp
     core/core_timing.cpp
+    core/timing_thread_stop.cpp
     core/guest_counter_inline.cpp
     core/read_trap_pages.cpp
     core/system_test_context.h
