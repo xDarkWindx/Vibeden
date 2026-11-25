@@ -515,6 +515,10 @@ struct Shared {
     /// maps), their Finish calls (one at most each) and their CopyBuffer runs (one per buffer run: the Finish count of the
     /// download per range and buffer before).
     std::atomic<u64> read_back_flushes{}, read_back_finishes{}, read_back_buffer_groups{};
+    /// docs/draw-path-plan.md 32.184 step 2 (trap-async): by the reading guest thread, its reads served by a read download
+    /// in flight (the rest were served synchronously) and the bytes it landed; by the cache, the bytes of downloads in
+    /// flight that newer guest bytes replaced before they landed.
+    std::atomic<u64> read_back_async_reads{}, read_back_landed_bytes{}, read_back_replaced_bytes{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

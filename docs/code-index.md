@@ -261,6 +261,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/diag_skip.h`, `src/tests/video_core/diag_skip.cpp` | 16.1: o que cada modo de `diag_skip` tira; puro (`policy-harness`) |
 | `src/core/guest_counter_inline.h`, `src/tests/core/guest_counter_inline.cpp` | 34: conta do `guest_counter_read=inline` (puro), contra o `plain` (`policy-harness`) |
 | `src/core/read_trap_pages.h`, `src/tests/core/read_trap_pages.cpp` | `draw-path-plan.md` 32.182: páginas armadas do núcleo no `native_read_back=trap` e quando ele as protege (puro; `policy-harness`) |
+| `src/video_core/buffer_cache/read_downloads.h`, `src/tests/video_core/read_downloads.cpp` | `draw-path-plan.md` 32.184: as baixas de leitura em voo do `native_read_back=trap-async` (fila, reescrita da GPU, bytes substituídos, pouso; puro; `policy-harness`) |
 | `src/video_core/buffer_cache/read_traps.h`, `src/tests/video_core/read_traps.cpp` | `draw-path-plan.md` 32.182: armadilhas de leitura do cache de buffers (rastreador, resposta da leitura) no `native_read_back=trap` (puro; `policy-harness`) |
 | `src/video_core/gpu_thread_placement.h`, `src/video_core/gpu_thread_placement.cpp`, `src/tests/video_core/gpu_thread_placement.cpp` | 34 |
 | `src/video_core/quiet_pages.h` | 20.1 (ID, política `quiet_invalidations`): 1 bit por página de 4 KiB "invalidar não faz nada" e a época de armar; leitor, setor e pontos que armam |

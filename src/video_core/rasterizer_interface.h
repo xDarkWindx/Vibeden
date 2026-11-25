@@ -161,6 +161,16 @@ public:
         FlushRegion(addr, size);
     }
 
+    /// docs/draw-path-plan.md 32.184 step 2 (native_read_back=trap-async): by the sync operation right after
+    /// FlushRegionForRead, the tick of the read download it left in flight (0: none, the bytes are in guest memory).
+    [[nodiscard]] virtual u64 TakeReadDownloadTick() {
+        return 0;
+    }
+
+    /// By the reading guest thread after that operation: waits for the tick and writes the downloads up to it to guest
+    /// memory.
+    virtual void FinishRead(u64 tick) {}
+
     /// Notify rasterizer that any caches of the specified region should be invalidated
     /// Guest write at a device address which bypassed ordinary cache invalidation.
     virtual void NoteDirectGuestWrite(DAddr addr, u64 size) {}

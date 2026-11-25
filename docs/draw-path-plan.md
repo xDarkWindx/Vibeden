@@ -491,3 +491,39 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
     em 0. A leitura que corre com a arma lê velho uma vez, como em `trap`.
   - **Lado da textura:** igual nos dois modos (o lote é só de buffer; a área de textura vem de
     `TextureCache::GetFlushArea` e não passa por armadilhas).
+- **Passo 2, `native_read_back=trap-async` (feito; experimento desligado, perfil `nrta`; só Vulkan com mapas de
+  memória, fora disso como `trap`).** Na leitura:
+  - **Thread da trás (a operação de sincronia de `GPU::Impl::OnCPURead`):** aplica as escritas seguradas
+    (`InvalidateGPUCache`), alcança a render (`CatchUpRender`), baixa texturas e queries como antes (síncrono) e, no
+    cache de buffers, `CollectReadCopiesKept` (a mesma coleta, sem limpar o rastreamento: os bytes ficam modificados
+    pela GPU até pousar, como as cópias de fence) e `RecordReadDownload`: cópias numa staging adiada,
+    `BufferCacheRuntime::SubmitForHostRead` (`Scheduler::Flush`, sem `Finish`) e a entrada na fila
+    (`ReadDownloads::Queue`, `buffer_cache/read_downloads.h`). Devolve o tick (`TakeReadDownloadTick`) e segue.
+  - **Render thread:** nada novo; com `render_thread=on` o catch-up de `FlushRegionForRead` a deixa parada, a trás grava
+    a cópia direto no scheduler e o `Flush` dá um tick real (a referência não tem render thread).
+  - **Thread do jogo (`RasterizerVulkan::FinishRead`):** espera o tick no semáforo mestre sem trava
+    (`WaitForHostRead`; não `Scheduler::Wait`, que pode dar `Flush` e mexer no teto da render), depois, sob
+    `buffer_cache.mutex`, pousa todas as entradas até o tick, da mais velha à mais nova (`LandReadDownloads`): escreve a
+    memória do jogo, tira os bytes de `gpu_modified_ranges` e entrega a staging ao anel de morte (liberada no próximo
+    `TickFrame` da trás). Nenhuma trava nova; ordem: só a do cache de buffers, sem outra por baixo.
+  - **Escritas entre a submissão e o pouso:** escrita da GPU (`QueueDownload`): o pouso mantém os bytes (o valor da hora
+    da leitura, como o síncrono) e eles continuam modificados pela GPU, para a leitura seguinte baixar de novo. Memória
+    do jogo com bytes mais novos (escrita da CPU aplicada por `WriteMemory`/`ClearDownload` ou
+    `InlineMemoryImplementation`, baixa síncrona, descarte): esses bytes **não pousam** (pula a sobreposição).
+  - **Resíduo declarado (relaxado, igual ao `fence` padrão):** escrita da CPU coletada e ainda não aplicada quando o
+    pouso chega é sobrescrita pela cópia velha e depois reaplicada da memória já sobrescrita; é a mesma janela do pouso
+    das cópias de fence (`PopAsyncBuffers`, que o `EDEN_LIST_DIAG` só observa). A referência fecha isso com
+    `DownloadLanding` (a escrita do núcleo espera o pouso) e `PendingCpuWriteRanges`; não portado: toca o caminho de
+    escrita dos núcleos e o gerenciador de sujos. Dados inline de motor da GPU sobre a área contam como substituídos
+    (hipótese: raro).
+  - **Diferenças da referência:** sem `in_flight` (uma segunda leitura da mesma página em voo baixa de novo e pousa
+    depois, na ordem); sem downloads adiantados nem conferência (`EDEN_NX2_READ_CHECK`); o lote das páginas lidas antes
+    entra na mesma entrada, sem repetir bytes (`ReadCopies::taken`). A espera da fila da trás continua: a operação ainda
+    passa pela fila (ver abaixo).
+  - **Fila da trás, leitura do código (hipótese até a rodada):** `TickWork` roda a cada draw, clear e dispatch, então a
+    fila espera no máximo um item de trabalho da trás, salvo quando ela está parada numa espera (acquire, `Finish`,
+    catch-up). Tirar a fila pede servir a leitura sem a operação de sincronia: a gravação da cópia mexe no scheduler e no
+    rastreamento, que são da trás; com `render_thread=on`, também no catch-up da render. Não é pequeno nem seguro: não
+    feito. A linha `Read back wait` diz quanto pesa (`queue`).
+  - **Contadores:** linha `Read back wait`: leituras servidas em voo/s, MiB/s pousados pelo leitor e substituídos antes
+    do pouso; no `host GPU` entra a espera e o pouso na thread do jogo.

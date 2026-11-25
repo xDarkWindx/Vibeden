@@ -647,13 +647,19 @@ inline constexpr std::array<Machine::Mode, 3> kListDrawOnBackModes{{
 // "trap-own" (experiment, docs/draw-path-plan.md 32.184 (b)): as trap, without the GPU writes over the pages read before:
 // the read downloads only its own area; those pages flush on their own trapped read (each core area had its traps
 // forgotten, so the next GPU write there arms again and drops it).
-inline constexpr std::array<Machine::Mode, 3> kNativeReadBackModes{{
+// "trap-async" (experiment, 32.184 step 2; after the asynchronous read-back of xLichx 1d471c6): as trap, but the GPU side
+// submits the read's download without waiting for the host GPU; the reading guest thread waits for its tick and writes
+// guest memory, while the GPU side goes on (Vulkan; elsewhere as trap).
+inline constexpr std::array<Machine::Mode, 4> kNativeReadBackModes{{
     {"fence", "compat", ""},
     {"trap", "experimental",
      "experiment: native channels copy GPU-written buffer data back when the guest reads an armed page, not at fences; "
      "off by default"},
     {"trap-own", "experimental",
      "experiment: as trap, a read downloads only its own area, not the pages read before; off by default"},
+    {"trap-async", "experimental",
+     "experiment: as trap, the reading guest thread waits for the download and writes it, not the GPU thread; off by "
+     "default"},
 }};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
@@ -758,9 +764,12 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
 
 /// Projection of native_read_back, in the order of its modes (docs/draw-path-plan.md 32.182).
-enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2 };
+enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, TrapAsync = 3 };
 [[nodiscard]] constexpr const char* NativeReadBackName(NativeReadBack mode) {
-    return mode == NativeReadBack::Trap ? "trap" : mode == NativeReadBack::TrapOwn ? "trap-own" : "fence";
+    return mode == NativeReadBack::Trap        ? "trap"
+           : mode == NativeReadBack::TrapOwn   ? "trap-own"
+           : mode == NativeReadBack::TrapAsync ? "trap-async"
+                                               : "fence";
 }
 /// Whether the mode takes read traps (every mode but fence; docs/draw-path-plan.md 32.182 and 32.184).
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {

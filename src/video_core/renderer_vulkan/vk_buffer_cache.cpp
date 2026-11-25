@@ -942,6 +942,21 @@ void BufferCacheRuntime::Finish() {
     scheduler.Finish();
 }
 
+u64 BufferCacheRuntime::SubmitForHostRead() {
+    // As Finish: the tick recorded into is the one the submission signals.
+    const u64 tick = scheduler.CurrentTick();
+    scheduler.Flush();
+    return tick;
+}
+
+void BufferCacheRuntime::WaitForHostRead(u64 tick) {
+    // Not Scheduler::Wait: that may Flush the open tick and move the render thread's cap, both the recording thread's.
+    // The tick went to the scheduler's worker (SubmitForHostRead) before the reader got it, ordered by the sync
+    // operation's fence; the worker's queue submission may come later, which a host wait on the timeline allows.
+    const VideoCommon::BackStats::WaitOriginScope origin{VideoCommon::GpuWaitOrigins::Origin::BufferCache}; // GW
+    scheduler.GetMasterSemaphore().Wait(tick);
+}
+
 bool BufferCacheRuntime::CanReorderUpload(const Buffer& buffer,
                                           std::span<const VideoCommon::BufferCopy> copies) {
     return VideoCommon::UploadFlow::CanReorderUpload(Settings::values.disable_buffer_reorder.GetValue(), buffer,

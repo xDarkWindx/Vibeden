@@ -117,6 +117,7 @@ add_executable(tests
     video_core/front_instance_loop.cpp
     video_core/compute_write_order.cpp
     video_core/native_acquire_fences.cpp
+    video_core/read_downloads.cpp
     video_core/read_traps.cpp
     video_core/pipeline_cache_owner.cpp
     video_core/shader_build_stats.cpp

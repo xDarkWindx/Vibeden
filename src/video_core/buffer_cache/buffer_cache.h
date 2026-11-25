@@ -362,7 +362,12 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
         // DownloadMemory per range waited once per buffer (10 to 26 Finish per read, 32.183). The same bytes as that:
         // each range and buffer is collected (and cleared) as DownloadBufferMemory does, the own range first.
         ReadCopies copies;
-        const u64 own = CollectReadCopies(device_addr, size, copies);
+        // docs/draw-path-plan.md 32.184 step 2 (trap-async): the same collection without clearing; landed by the reader.
+        const auto collect = [&](DAddr start, u64 length) {
+            return read_back_async ? CollectReadCopiesKept(start, length, copies)
+                                   : CollectReadCopies(start, length, copies);
+        };
+        const u64 own = collect(device_addr, size);
         u64 before = 0;
         if (download_cpu_read_ranges) {
             download_cpu_read_ranges = false;
@@ -373,14 +378,21 @@ u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
                                                    [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
             });
             for (const auto& [start, length] : ranges) {
-                before += CollectReadCopies(start, length, copies);
+                before += collect(start, length);
             }
         }
-        const u64 groups = LandReadCopies(copies);
+        u64 groups = 0;
+        u64 finishes = 0;
+        if (read_back_async) {
+            last_read_download_tick = RecordReadDownload(copies, groups);
+        } else {
+            groups = LandReadCopies(copies);
+            finishes = groups != 0 ? 1 : 0;
+        }
         if (stats) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_flushes, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_buffer_groups, groups);
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_finishes, groups != 0 ? 1 : 0);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_finishes, finishes);
             if (own + before != 0) {
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_downloads, 1);
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_bytes, own);
@@ -482,6 +494,125 @@ u64 BufferCache<P>::LandReadCopies(ReadCopies& copies) {
 }
 
 template <class P>
+u64 BufferCache<P>::CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopies& out) {
+    // docs/draw-path-plan.md 32.184 step 2 (trap-async): the bytes CollectReadCopies takes, but the tracking stays (as
+    // CommitAsyncFlushesHigh leaves it): the GPU-modified ranges drop them when they land. Each buffer's walk is clamped
+    // to the buffer; bytes an earlier range of this read took are left out.
+    DrawSides::BufferCacheEntry(DrawSides::Site::BcDownloadMemory);
+    u64 copied_bytes = 0;
+    const auto add = [&](BufferId buffer_id, DAddr buffer_addr, DAddr start, DAddr end) {
+        out.copies.push_back(ReadCopy{
+            .buffer_id = buffer_id,
+            .copy = BufferCopy{.src_offset = start - buffer_addr, .dst_offset = out.total_size_bytes, .size = end - start},
+        });
+        out.total_size_bytes += Common::AlignUp(end - start, 64);
+        out.taken.Add(start, end - start);
+        copied_bytes += end - start;
+    };
+    ForEachBufferInRange(device_addr, size, [&](BufferId buffer_id, Buffer& buffer) {
+        const DAddr buffer_addr = buffer.CpuAddr();
+        const DAddr begin = (std::max)(device_addr, buffer_addr);
+        const DAddr end = (std::min)(device_addr + size, buffer_addr + buffer.SizeBytes());
+        if (begin >= end) {
+            return;
+        }
+        boost::container::small_vector<std::pair<DAddr, DAddr>, 8> pieces;
+        memory_tracker.ForEachDownloadRange(begin, end - begin, false, [&](u64 run_addr, u64 run_size) {
+            gpu_modified_ranges.ForEachInRange(run_addr, run_size, [&](DAddr start, DAddr stop) {
+                // Without what is already taken (collected first: `taken` grows below).
+                DAddr next = start;
+                out.taken.ForEachInRange(start, stop - start, [&](DAddr lower, DAddr upper) {
+                    if (lower > next) {
+                        pieces.emplace_back(next, lower);
+                    }
+                    next = (std::max)(next, upper);
+                });
+                if (next < stop) {
+                    pieces.emplace_back(next, stop);
+                }
+            });
+        });
+        for (const auto& [start, stop] : pieces) {
+            add(buffer_id, buffer_addr, start, stop);
+        }
+    });
+    // The copies taken at fences there are older: they must not land after these (ClearDownload without its own effect
+    // on the read downloads in flight, whose readers still land theirs, older first).
+    async_downloads.DeleteAll(device_addr, size);
+    uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
+    for (auto& interval_set : committed_gpu_modified_ranges) {
+        interval_set.Subtract(device_addr, size);
+    }
+    return copied_bytes;
+}
+
+template <class P>
+u64 BufferCache<P>::RecordReadDownload(ReadCopies& copies, u64& groups) {
+    groups = 0;
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        if (copies.copies.empty()) {
+            return 0;
+        }
+        VideoCommon::ReadDownloads::Entry<Async_Buffer> entry;
+        // Deferred: freed only after the reader landed it (the death ring, at the next TickFrame).
+        entry.staging = runtime.DownloadStagingBuffer(copies.total_size_bytes, true);
+        for (size_t first = 0; first < copies.copies.size();) {
+            size_t end = first;
+            const BufferId buffer_id = copies.copies[first].buffer_id;
+            boost::container::small_vector<BufferCopy, 4> run;
+            Buffer& buffer = slot_buffers[buffer_id];
+            while (end < copies.copies.size() && copies.copies[end].buffer_id == buffer_id) {
+                BufferCopy copy = copies.copies[end].copy;
+                entry.AddCopy(buffer.CpuAddr() + copy.src_offset, copy.dst_offset, copy.size);
+                copy.dst_offset += entry.staging.offset;
+                buffer.MarkUsage(copy.src_offset, copy.size);
+                run.push_back(copy);
+                ++end;
+            }
+            runtime.CopyBuffer(entry.staging.buffer, buffer, std::span<BufferCopy>(run.data(), run.size()), true);
+            ++groups;
+            first = end;
+        }
+        entry.tick = runtime.SubmitForHostRead();
+        const u64 tick = entry.tick;
+        if (!read_downloads.Push(entry)) [[unlikely]] {
+            // Never expected (each entry is submitted after the one before): landed here, synchronously.
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU, "[ReadBack] read download tick {} below the newest in flight {}; landed at once; {} in "
+                                  "this session", tick, read_downloads.NewestTick(), note.total);
+            }
+            runtime.WaitForHostRead(tick);
+            LandReadDownload(entry);
+            return 0;
+        }
+        return tick;
+    } else {
+        return 0;
+    }
+}
+
+template <class P>
+void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+    if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+        // The device reached the entry's tick (the reader waited for it, or a later one).
+        const u8* const base = VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data();
+        const u64 written = VideoCommon::ReadDownloads::Land(
+            entry,
+            [&](DAddr addr, u64 offset, u64 length) {
+                device_memory.WriteBlockUnsafe(addr, base + offset, length);
+                NoteGuestWrite(addr, length);
+            },
+            [&](DAddr addr, u64 length) { gpu_modified_ranges.Subtract(addr, length); });
+        async_buffers_death_ring.emplace_back(entry.staging);
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                           VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_bytes, written);
+        }
+    }
+}
+
+template <class P>
 VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
     DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area) {
     const VideoCore::RasterizerDownloadArea area =
@@ -502,6 +633,15 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
 
 template <class P>
 void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size) {
+    if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
+        // docs/draw-path-plan.md 32.184 (trap-async): guest memory gets newer bytes here (a CPU write applied, a
+        // synchronous download) or they are discarded: the read downloads in flight do not land them.
+        const u64 replaced = read_downloads.Replaced(device_addr, size);
+        if (replaced != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                            VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_replaced_bytes, replaced);
+        }
+    }
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
     for (auto& interval_set : committed_gpu_modified_ranges) {
@@ -3597,6 +3737,15 @@ template <class P>
 void BufferCache<P>::InlineMemoryImplementation(DAddr dest_address, size_t copy_size,
                                                 std::span<const u8> inlined_buffer) {
     NoteListPageBufferMutation(dest_address, copy_size, VideoCommon::ListPageCopies::MutationKind::Inline); // LW-2
+    if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
+        // docs/draw-path-plan.md 32.184 (trap-async): a held CPU write applied (or inline data) over a read download in
+        // flight: guest memory holds the newer bytes, the download does not land them.
+        const u64 replaced = read_downloads.Replaced(dest_address, copy_size);
+        if (replaced != 0 && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                            VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_replaced_bytes, replaced);
+        }
+    }
     UploadEnv env{*this};
     VideoCommon::UploadFlow::RunInlineMemory(env, dest_address, copy_size, inlined_buffer);
 }

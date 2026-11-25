@@ -4023,6 +4023,34 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
     query_cache.FlushRegion(addr, size);
 }
 
+u64 RasterizerVulkan::TakeReadDownloadTick() {
+    // docs/draw-path-plan.md 32.184 step 2 (native_read_back=trap-async): by the same sync operation, right after
+    // FlushRegionForRead.
+    if (!read_traps_policy) {
+        return 0;
+    }
+    DRAW_SIDE_BACK_ONLY(Memory, TakeReadDownloadTick());
+    std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    return buffer_cache.TakeReadDownloadTick();
+}
+
+void RasterizerVulkan::FinishRead(u64 tick) {
+    // docs/draw-path-plan.md 32.184 step 2: the reading guest thread, after its sync operation. The wait for the device
+    // holds no lock; the landing takes only the buffer cache's (the order of GetFlushArea's second lock, nothing under it).
+    // It touches no state of the render thread: the read downloads in flight, the GPU-modified ranges, guest memory, the
+    // staging's invalidation and the death ring, all under the buffer cache's mutex.
+    if (tick == 0) {
+        return;
+    }
+    buffer_cache.WaitReadDownloadTick(tick);
+    const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
+    std::scoped_lock lock{buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    lock_timer.Acquired();
+    (void)buffer_cache.LandReadDownloads(tick);
+}
+
 void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
     std::scoped_lock lock{buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark;

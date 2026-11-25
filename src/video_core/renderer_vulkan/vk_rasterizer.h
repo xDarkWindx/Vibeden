@@ -112,6 +112,8 @@ public:
                          VideoCommon::CacheType which = VideoCommon::CacheType::All) override;
     VideoCore::RasterizerDownloadArea GetFlushArea(DAddr addr, u64 size) override;
     void FlushRegionForRead(DAddr addr, u64 size) override;
+    [[nodiscard]] u64 TakeReadDownloadTick() override;
+    void FinishRead(u64 tick) override;
     void NoteDirectGuestWrite(DAddr addr, u64 size) override;
     void InvalidateRegion(DAddr addr, u64 size,
                           VideoCommon::CacheType which = VideoCommon::CacheType::All) override;

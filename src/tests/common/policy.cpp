@@ -3010,10 +3010,11 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[45].name == "native_read_back");
-    CHECK(P::kEntries[45].modes.size() == 3);
+    CHECK(P::kEntries[45].modes.size() == 4);
     CHECK(P::kEntries[45].modes[0].name == "fence");
     CHECK(P::kEntries[45].modes[1].name == "trap");
     CHECK(P::kEntries[45].modes[2].name == "trap-own");
+    CHECK(P::kEntries[45].modes[3].name == "trap-async");
     CHECK(P::kEntries[45].default_mode == 0);
     CHECK(P::kEntries[45].alias.empty());
     CHECK(P::kEntries[45].parse_alias == nullptr);
@@ -3021,6 +3022,7 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[45].modes[0].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[45].modes[1].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[45].modes[2].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[45].modes[3].name);
 }
 
 TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said in the effective line", "[policy-pure]") {
@@ -3035,4 +3037,15 @@ TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said i
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::Trap));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapOwn));
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=Trap-Own"}}).native_read_back == P::NativeReadBack::Fence);
+}
+
+TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said in the effective line", "[policy-pure]") {
+    // docs/draw-path-plan.md 32.184 step 2.
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}).native_read_back == P::NativeReadBack::TrapAsync);
+    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}).resolution.problems.empty());
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}), {}, settings)[0].text.ends_with(
+        ", native_read_back=trap-async (origin: EDEN_POLICY; experimental: experiment: as trap, the reading guest thread "
+        "waits for the download and writes it, not the GPU thread; off by default; boundary: process)" +
+        routes_default));
+    CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapAsync));
 }

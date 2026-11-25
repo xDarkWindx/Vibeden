@@ -40,6 +40,7 @@
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
+#include "video_core/buffer_cache/read_downloads.h"
 #include "video_core/buffer_cache/read_traps.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
@@ -359,6 +360,27 @@ public:
     /// GPU writes there (the old path waited for the fence), and its pages join cpu_read_ranges. Under the cache's lock.
     [[nodiscard]] VideoCore::RasterizerDownloadArea ReadTrapFlushArea(
         DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area);
+
+    /// docs/draw-path-plan.md 32.184 step 2 (trap-async): the tick of the read download the last DownloadMemoryForRead
+    /// recorded, taken once (0: none, the read's bytes are in guest memory). Under the cache's lock, by the operation.
+    [[nodiscard]] u64 TakeReadDownloadTick() {
+        return std::exchange(last_read_download_tick, u64{0});
+    }
+
+    /// The reader's side, without the cache's lock: waits for the device to reach `tick`.
+    void WaitReadDownloadTick(u64 tick) {
+        if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
+            runtime.WaitForHostRead(tick);
+        }
+    }
+
+    /// The reader's side, under the cache's lock: lands every read download up to `tick`, oldest first. Returns the
+    /// entries landed.
+    std::size_t LandReadDownloads(u64 tick) {
+        return read_downloads.PopUpTo(tick, [this](VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry) {
+            LandReadDownload(entry);
+        });
+    }
 
     /// docs/draw-path-plan.md 32.184: a guest read outside a native channel hands the core `area` too: its traps are
     /// forgotten as ReadTrapFlushArea forgets them, so every area a core keeps had its traps forgotten when it was made.
@@ -861,6 +883,11 @@ private:
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
     void QueueDownload(DAddr addr, u64 size) {
+        if (read_back_async && !read_downloads.Empty()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.184 (trap-async): a GPU write over a read download in flight; it still lands (the
+            // bytes as of its read), and they stay GPU-modified for a later read.
+            read_downloads.GpuRewrote(addr, size);
+        }
         if (read_traps_policy && ReadTrapsActive()) [[unlikely]] {
             // docs/draw-path-plan.md 32.182 (native_read_back=trap): no copy at the next fence; the guest's next read of
             // these pages takes a trap and flushes them (GetFlushArea, ReadTrapFlushArea).
@@ -900,12 +927,30 @@ private:
     struct ReadCopies {
         boost::container::small_vector<ReadCopy, 16> copies;
         u64 total_size_bytes{};
+        /// trap-async only: the bytes already taken (nothing is cleared, so a later range would take them again).
+        Common::RangeSet<DAddr> taken;
     };
     /// Collects (and clears from the tracking) what DownloadMemory(device_addr, size) would download. Returns its bytes.
     u64 CollectReadCopies(DAddr device_addr, u64 size, ReadCopies& out);
     /// Copies them into one staging buffer, waits once (Finish) and writes them to guest memory. Returns the CopyBuffer
     /// calls (one per run of a buffer's copies), the Finish count DownloadMemory per range had at most.
     u64 LandReadCopies(ReadCopies& copies);
+    /// docs/draw-path-plan.md 32.184 step 2 (native_read_back=trap-async, read once; with memory maps outside OpenGL):
+    /// the read's download is submitted without waiting and landed by the reading guest thread.
+    const bool read_back_async{!IS_OPENGL && USE_MEMORY_MAPS &&
+                               Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::TrapAsync};
+    /// The read downloads in flight (under the cache's mutex), and the tick of the last one recorded, for the operation
+    /// that recorded it (TakeReadDownloadTick).
+    VideoCommon::ReadDownloads::Queue<Async_Buffer> read_downloads;
+    u64 last_read_download_tick{};
+    /// Collects what DownloadMemory(device_addr, size) would download, without clearing the tracking: the bytes stay
+    /// GPU-modified until they land (as the fence copies). Older fence copies there no longer land.
+    u64 CollectReadCopiesKept(DAddr device_addr, u64 size, ReadCopies& out);
+    /// Copies them into a deferred staging buffer, submits without waiting and queues the entry. Returns its tick (0:
+    /// nothing to copy); `groups`: the CopyBuffer calls.
+    u64 RecordReadDownload(ReadCopies& copies, u64& groups);
+    /// Writes an entry whose tick the device reached to guest memory and hands its staging to the death ring.
+    void LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Buffer>& entry);
     /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.
     void ArmReadTraps(DAddr addr, u64 size) {
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
