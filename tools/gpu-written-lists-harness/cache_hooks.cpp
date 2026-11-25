@@ -87,6 +87,8 @@ inline StubShared shared;
 inline void NoteUnifiedMemoryWrite(std::uint64_t, std::uint64_t) {}
 inline bool enabled = true;
 inline u64 clock = 0;
+/// docs/draw-path-plan.md 32.186: the host GPU wait of a guest read's operation (null outside one; never set here).
+inline thread_local u64* read_host_ticks{};
 [[nodiscard]] inline bool Enabled() {
     return enabled;
 }
