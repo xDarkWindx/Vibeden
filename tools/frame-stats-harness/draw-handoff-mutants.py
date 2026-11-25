@@ -67,8 +67,8 @@ RENDER_VIEW = {
     "sameas-no-past-bound": ("a.past_bound_bytes != b.past_bound_bytes || a.size != b.size)", "a.size != b.size)"),
     "sameas-no-block-bytes": ("if (!std::equal(bytes.begin(), bytes.end(), other_bytes.begin(), other_bytes.end())) {",
                               "if (false) {"),
-    "sameas-no-records": ("records[i].key != other.records[i].key || !records[i].SameResult(other.records[i])",
-                          "records[i].key != other.records[i].key"),
+    "sameas-no-records": ("records[n].key != other.records[n].key || !records[n].SameResult(other.records[n])",
+                          "records[n].key != other.records[n].key"),
 }
 
 

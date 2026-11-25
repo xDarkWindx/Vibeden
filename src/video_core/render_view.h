@@ -844,9 +844,9 @@ public:
             records_used != other.records_used) {
             return false;
         }
-        for (std::size_t i = 0; i < blocks_used; ++i) {
-            const BlockCapture& a = blocks[i];
-            const BlockCapture& b = other.blocks[i];
+        for (std::size_t n = 0; n < blocks_used; ++n) {
+            const BlockCapture& a = blocks[n];
+            const BlockCapture& b = other.blocks[n];
             if (a.key != b.key || a.base != b.base || a.past_bound_bytes != b.past_bound_bytes || a.size != b.size) {
                 return false;
             }
@@ -856,8 +856,8 @@ public:
                 return false;
             }
         }
-        for (std::size_t i = 0; i < records_used; ++i) {
-            if (records[i].key != other.records[i].key || !records[i].SameResult(other.records[i])) {
+        for (std::size_t n = 0; n < records_used; ++n) {
+            if (records[n].key != other.records[n].key || !records[n].SameResult(other.records[n])) {
                 return false;
             }
         }
