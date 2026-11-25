@@ -248,6 +248,8 @@ Lacunas locais decididas: nenhuma.
 Parei por: fim da entrega.
 ```
 
+**Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 1 commit limpo em `tools/qt-library-harness/qt_lint.py` (`bda1c61`), `qt_lint.py` rodado aqui (262 RTTI / 24 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; as três sondas/mutações de 3.22-B1..B3 constam no relato e no auto-teste. Discordo de: nada que bloqueie.
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
