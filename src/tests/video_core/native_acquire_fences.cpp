@@ -92,3 +92,29 @@ TEST_CASE("policy native_acquire_fences: force neither waits nor releases while 
     }
     CHECK_FALSE(suspension.Forced());
 }
+
+TEST_CASE("policy native_acquire_fences: idle is in effect only where read traps arm, as quiet elsewhere (32.202)",
+          "[policy-pure]") {
+    // Every combination of the read-back policy (traps or fence) and the channel (native or not), for each mode.
+    for (const bool traps : {false, true}) {
+        for (const bool native : {false, true}) {
+            for (const NAF::Mode mode : {NAF::Mode::Force, NAF::Mode::Quiet}) {
+                const NAF::Effective effective = NAF::EffectiveMode(mode, traps, native);
+                CHECK(effective.mode == mode);
+                CHECK(effective.fallback == NAF::Fallback::None);
+            }
+            const NAF::Effective idle = NAF::EffectiveMode(NAF::Mode::Idle, traps, native);
+            if (traps && native) {
+                CHECK(idle.mode == NAF::Mode::Idle);
+                CHECK(idle.fallback == NAF::Fallback::None);
+            } else {
+                CHECK(idle.mode == NAF::Mode::Quiet);
+                // The process-wide reason first: with native_read_back=fence no channel arms.
+                CHECK(idle.fallback == (traps ? NAF::Fallback::NotNative : NAF::Fallback::ReadBackFence));
+            }
+        }
+    }
+    // The defaults (quiet, fence) change nothing, on any channel.
+    CHECK(NAF::EffectiveMode(NAF::Mode::Quiet, false, true).mode == NAF::Mode::Quiet);
+    CHECK(NAF::EffectiveMode(NAF::Mode::Quiet, false, false).mode == NAF::Mode::Quiet);
+}

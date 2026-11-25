@@ -378,6 +378,13 @@ MUTATIONS = [
     ("naf-quiet-is-force", NAF, r'    case Mode::Quiet:\n        return work &&', '    case Mode::Quiet:\n        if (true) break;\n        return work &&'),
     ("naf-quiet-reads-nothing", NAF, r'return mode == Mode::Quiet;', '(void)mode; return false;'),
     ("naf-every-mode-reads", NAF, r'return mode == Mode::Quiet;', '(void)mode; return true;'),
+    # docs/draw-path-plan.md 32.202: idle in effect only where read traps arm (EffectiveMode).
+    ("naf-idle-ignores-read-back", NAF, r'if \(!read_back_traps\) \{', '(void)read_back_traps; if (false) {'),
+    ("naf-idle-ignores-channel", NAF, r'if \(!native_channel\) \{', '(void)native_channel; if (false) {'),
+    ("naf-idle-falls-back-to-force", NAF, r'return \{Mode::Quiet, Fallback::ReadBackFence\};', 'return {Mode::Force, Fallback::ReadBackFence};'),
+    ("naf-fallback-reasons-swapped", NAF, r'return \{Mode::Quiet, Fallback::NotNative\};', 'return {Mode::Quiet, Fallback::ReadBackFence};'),
+    ("naf-fallback-not-said", NAF, r'return \{Mode::Quiet, Fallback::ReadBackFence\};', 'return {Mode::Quiet, Fallback::None};'),
+    ("naf-effective-changes-force", NAF, r'return \{mode, Fallback::None\};', 'return {mode == Mode::Force ? Mode::Quiet : mode, Fallback::None};'),
     ("naf-forces-every-idle-turn", NAF, r'            forced = true;\n', ''),
     ("naf-never-forces", NAF, r'if \(!forced\) \{', 'if (false) {'),
     ("naf-later-idle-turns-nothing", NAF, r'return Action::Release;\n    \}\n\n    \[\[nodiscard\]\] bool Forced', 'return Action::None;\n    }\n\n    [[nodiscard]] bool Forced'),
