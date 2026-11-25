@@ -493,9 +493,12 @@ com o PDB do build por varredura da pilha (hipótese de grau médio: a varredura
   heap (uso depois de liberar, hipótese), ~1,3 s depois do `Force stopping EmuThread` e da gravação do `qt-config.ini`.
   O ponto é o mesmo dentro de cada build: os 6 de `99a68c0` caem em `vibeden.exe+0xc1ee37`, com a pilha
   `+0xc1f6f5 +0xc1f68d +0xc1ea3b +0xc20406`; os de `db835a3` em `+0xc31b77`, os de `a9bcbbd` em `+0xc1bdd7` (mesmo
-  formato de pilha); o de `970b780` é leitura em `+0xcb3e7e`. **Sem nomes:** o PDB desses builds foi sobrescrito
-  (`symbols\Main` só guarda o último); para nomear, compilar `99a68c0` à parte e ler os dumps com ele. Guardar o PDB por
-  commit evitaria isso.
+  formato de pilha); o de `970b780` é leitura em `+0xcb3e7e`. **Nomes** (o `99a68c0` recompilado na árvore Pai, PDB
+  carregado à força; a imagem tem uma página a mais que a do dump, então os nomes são aproximados, mas a cadeia é
+  coerente): a escrita cai em `Vulkan::Scheduler::InvalidateState`, vinda de `SubmitExecution` ← `Finish` ← `WaitWorker`
+  ← `~RasterizerVulkan` ← `~RendererVulkan` ← destrutor do `GPU::Impl`. O `InvalidateState` de hoje ainda escreve em
+  `state` e em `state_tracker.InvalidateCommandBufferState()`; hipótese: o destrutor do rasterizador espera o worker
+  depois que algo que esse caminho toca já foi destruído.
 
 ### 32.210 Relato: o travamento ao fechar com armadilhas de leitura corrigido e `render_catch_ups` retirado (codador, 2026-11-25; `3924a50e..93721dd7`)
 
