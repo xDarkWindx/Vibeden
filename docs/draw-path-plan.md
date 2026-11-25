@@ -450,3 +450,11 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   GPU terminar o trabalho à frente. Isso decide o próximo passo: a leitura assíncrona da referência (32.182, item 2)
   tira só a segunda parte; a primeira pede que a baixa não passe pela fila da trás.
 - **Próximo:** a leitura assíncrona, com um contador que separe as duas esperas.
+
+### 32.184 Leitura de volta mais barata: a espera repartida, uma baixa por leitura e os modos novos (codador, 2026-11-25; sobre `9708a2a4`)
+
+- **Contador da espera (feito):** linha `Read back wait (native_read_back=...)` (`storage`, `medium`, com a política fora
+  do padrão), por leitura que baixou: fila até a operação de sincronia começar na thread que a serve, a operação sem a
+  GPU do host, a espera da GPU do host (o `Finish` das baixas de buffer da leitura) e o acordar da thread do jogo. Vale
+  também para `trap`. Interferência: quatro carimbos por leitura, só com a linha; a espera do catch-up da render
+  continua na linha `Render thread` (sítio `MemoryFlush`), dentro da "operação".

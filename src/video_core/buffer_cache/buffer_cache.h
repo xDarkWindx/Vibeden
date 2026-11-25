@@ -3615,8 +3615,16 @@ u64 BufferCache<P>::DownloadBufferMemory(Buffer& buffer, DAddr device_addr, u64 
             buffer.MarkUsage(copy.src_offset, copy.size);
         }
         runtime.CopyBuffer(download_staging.buffer, buffer, copies_span, true);
-        const u8* const mapped_memory = VideoCommon::ReadDownload(
-            runtime, download_staging, [&] { runtime.Finish(); }).data();
+        const u8* const mapped_memory = VideoCommon::ReadDownload(runtime, download_staging, [&] {
+            // docs/draw-path-plan.md 32.184: inside a guest read's operation (statistics only), the host GPU wait.
+            if (u64* const host_ticks = VideoCommon::BackStats::read_host_ticks; host_ticks != nullptr) [[unlikely]] {
+                const u64 start = VideoCommon::BackStats::Stamp();
+                runtime.Finish();
+                *host_ticks += VideoCommon::BackStats::Stamp() - start;
+            } else {
+                runtime.Finish();
+            }
+        }).data();
         for (const BufferCopy& copy : copies) {
             const DAddr copy_device_addr = buffer.CpuAddr() + copy.src_offset;
             // Undo the modified offset

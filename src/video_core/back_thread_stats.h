@@ -507,6 +507,10 @@ struct Shared {
         read_trap_pages_disarmed{}, read_trap_area_drops{}, read_trap_arm_outside{}, read_back_reads{},
         read_back_wait_ticks{}, read_back_downloads{}, read_back_bytes{}, read_back_batch_bytes{},
         fence_download_batches{}, fence_download_bytes{};
+    /// docs/draw-path-plan.md 32.184: by the reading guest thread, its wait split (ReadOpStamps): from the request to the
+    /// start of the sync operation on the serving thread (its queue), the operation without the host GPU waits, those
+    /// waits, and from the end of the operation to the reader's wake.
+    std::atomic<u64> read_back_queue_ticks{}, read_back_op_ticks{}, read_back_host_ticks{}, read_back_wake_ticks{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},
@@ -1306,6 +1310,20 @@ private:
     u64 start;
     GpuWaitOrigins::Origin origin;
 };
+
+/// docs/draw-path-plan.md 32.184 (native_read_back, the split of a read's wait): the stamps of one guest read's sync
+/// operation. Written by the thread that serves it (GPU::Impl::TickWork) and read by the reading thread after
+/// WaitForSyncOperation returned (ordered by sync_request_mutex). `host`: the ticks the serving thread waited for the host
+/// GPU inside the read's buffer downloads (the Finish of BufferCache::DownloadBufferMemory), through `read_host_ticks`.
+struct ReadOpStamps {
+    u64 start{};
+    u64 end{};
+    u64 host{};
+};
+
+/// The serving thread's accumulator of host GPU waits for the read whose operation it runs; null otherwise (one test of a
+/// pointer per synchronous buffer download).
+inline thread_local u64* read_host_ticks{};
 
 /// Whether this thread is inside GPU::Impl::OnCPURead's wait (the read path) and not another caller of
 /// WaitForSyncOperation; own to the thread.

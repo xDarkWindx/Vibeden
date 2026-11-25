@@ -414,29 +414,49 @@ struct GPU::Impl {
         // docs/draw-path-plan.md 32.182 (native_read_back=trap): the flush for a read also takes the GPU writes over the
         // pages read before, and the reading thread's wait is counted.
         const bool read_traps = read_traps_policy;
-        const u64 fence = RequestSyncOperation([this, raster_area, read_traps]() {
+        namespace BackStats = VideoCommon::BackStats;
+        const bool read_stats = read_traps && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                                VideoCommon::BackStatsSelection::Level::Medium);
+        // docs/draw-path-plan.md 32.184: the split of the wait (queue, operation, host GPU, wake), only with the line.
+        BackStats::ReadOpStamps stamps{};
+        BackStats::ReadOpStamps* const op_stamps = read_stats ? &stamps : nullptr;
+        const u64 request = read_stats ? BackStats::Stamp() : 0;
+        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps]() {
+            const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).
             InvalidateGPUCache();
             const u64 area_size = raster_area.end_address - raster_area.start_address;
             if (read_traps) {
+                u64* const outer = BackStats::read_host_ticks;
+                BackStats::read_host_ticks = op_stamps != nullptr ? &op_stamps->host : nullptr;
                 renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
+                BackStats::read_host_ticks = outer;
             } else {
                 renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, area_size);
             }
+            if (op_stamps != nullptr) {
+                op_stamps->start = op_start;
+                op_stamps->end = BackStats::Stamp();
+            }
         });
         gpu_thread.TickGPU(is_async);
-        const bool read_stats = read_traps && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
-                                                                             VideoCommon::BackStatsSelection::Level::Medium);
-        const u64 wait_start = read_stats ? VideoCommon::BackStats::Stamp() : 0;
+        const u64 wait_start = read_stats ? BackStats::Stamp() : 0;
         {
-            const VideoCommon::BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
+            const BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
             WaitForSyncOperation(fence);
         }
         if (read_stats) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_reads, 1);
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_wait_ticks,
-                                        VideoCommon::BackStats::Stamp() - wait_start);
+            const u64 wait_end = BackStats::Stamp();
+            BackStats::Add(BackStats::shared.read_back_reads, 1);
+            BackStats::Add(BackStats::shared.read_back_wait_ticks, wait_end - wait_start);
+            // Stamps of two threads on one clock: a difference that runs backwards counts as zero.
+            const auto span = [](u64 from, u64 to) { return to > from ? to - from : u64{0}; };
+            const u64 op = span(stamps.start, stamps.end);
+            BackStats::Add(BackStats::shared.read_back_queue_ticks, span(request, stamps.start));
+            BackStats::Add(BackStats::shared.read_back_op_ticks, op > stamps.host ? op - stamps.host : u64{0});
+            BackStats::Add(BackStats::shared.read_back_host_ticks, stamps.host);
+            BackStats::Add(BackStats::shared.read_back_wake_ticks, span(stamps.end, wait_end));
         }
         return raster_area;
     }
