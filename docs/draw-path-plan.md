@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Só `idle` sai dos 38 a 40 ms (31,3), com o brilho errado (32.181). Causa verificada no código (32.182): no Vulkan a leitura do jogo em página de buffer não baixa nada; o dado só chega pelo fence. **`native_read_back=trap` `entregue`, desligado, falta Windows:** a leitura armada baixa na hora (síncrono). A leitura assíncrona na thread do jogo `aberto` (pede desenho). Descartados a apagar: `deliver`, `report_fences`, `list_draw_on_back`, BAL | 32.176 a 32.182; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | **Causa do brilho confirmada (32.183):** com `native_read_back=trap` e `idle` a imagem fica certa, mas o quadro vai a 47,6 ms: 141 leituras/s do jogo esperam 8 ms cada pela baixa síncrona. **Próximo: leitura assíncrona** (32.182, item 2), com contador que separe a fila da trás da GPU. Descartados a apagar: `deliver`, `report_fences`, `list_draw_on_back`, BAL | 32.176 a 32.183; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -432,3 +432,21 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
 - **Rodada do Windows (uma `medio` por braço):** `pin combo ind sl134 qmdi idle nrt` contra `pin combo ind sl134 qmdi
   idle` (teto) e o controle de 32.181. Decidem: o quadro; na linha `Read back`, leituras que baixaram por segundo e a
   espera total em ms/s, e downloads nos fences perto de zero. O brilho só se vê na tela: captura só se piscar.
+
+### 32.183 `native_read_back=trap` com `idle`: o brilho fica certo, o quadro piora para 47,6 ms pela baixa síncrona (planejador, 2026-11-25; `362b3b03`, `Release` nos três `.info`; `docs/logs/2026-11-25-nrt-362b3b0/`; uma `medio` por braço; o braço sem `idle` não rodou)
+
+| Braço | Quadro | Trás na CPU | Imagem |
+| --- | --- | --- | --- |
+| `medio combo-sl qmdi` (controle) | 40,0 ms | 76% | certa |
+| `medio pin combo ind sl134 qmdi idle` (teto) | 31,3 ms | 88% | lavada (névoa clara) |
+| `medio ... idle nrt` | 47,6 ms | 63% | **certa** |
+
+- **A hipótese de 32.182 se confirma:** com as armadilhas a cena volta ao contraste do controle (capturas
+  `anexo-brilho-idle-*.webp`). A exposição vem de um buffer escrito pela GPU que a leitura do jogo não baixava.
+- **O custo é a baixa síncrona:** linha `Read back`: 141 leituras/s que baixaram, **8,0 ms de espera cada**, 1.131 ms/s
+  somados nas threads do jogo; 1.147 armas/s; 25,9 MiB/s baixados junto (páginas lidas antes); 0 nos fences
+  (`PopAsyncBuffers` 0). A trás fica 96% ocupada; o jogo, parado esperando.
+- **Não se sabe de que são feitos os 8 ms:** a operação de sincronia esperar a vez na fila da trás (96% ocupada), ou a
+  GPU terminar o trabalho à frente. Isso decide o próximo passo: a leitura assíncrona da referência (32.182, item 2)
+  tira só a segunda parte; a primeira pede que a baixa não passe pela fila da trás.
+- **Próximo:** a leitura assíncrona, com um contador que separe as duas esperas.
