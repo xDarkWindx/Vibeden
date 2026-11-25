@@ -11,8 +11,8 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
 - **Base nova (32.201):** perfil `base-nova`, onze políticas, 34,1 ms no Ocarina (controle 41,5); FE −5, Bananza −3.
-  Promoção desenhada em 32.201: a regra do `idle` entrou (32.202, falta Windows); falta a revisão do diff
-  (revisor, depois do DS-1). Próximo corte da trás: alcances da render por query (1.535/s) e flush (607/s).
+  Promoção desenhada em 32.201: a regra do `idle` confere no Windows (32.203); falta a revisão do diff
+  (revisor, depois do DS-1). `render_catch_ups` (32.204) no `dev`, falta a rodada. Próximo corte da trás: alcances da render por query (1.535/s) e flush (607/s).
   Rodadas: o testador (`handoff-tester.md`), logs pelo branch `logs`, sempre com `base-nova` de controle.
   **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:

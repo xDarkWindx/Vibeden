@@ -1086,6 +1086,26 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "render_thread is not running posted draws); macro reads stay exact");
         }
     }
+    // docs/draw-path-plan.md 32.204 (render_catch_ups, experiment): only with render_thread=on; said either way.
+    if (const auto catch_ups = static_cast<VideoCommon::RenderCatchUps::Mode>(Core::Policy::Session().render_catch_ups);
+        catch_ups != VideoCommon::RenderCatchUps::Mode::All) {
+        if (render_thread_on) {
+            render_catch_ups = catch_ups;
+            LOG_INFO(Render_Vulkan,
+                     "[RenderCatchUps] render_catch_ups={} (experiment, docs/draw-path-plan.md 32.204): a payload release "
+                     "published at once and a memory flush over pages no posted packet, image, render target, GPU buffer "
+                     "write or registered report touches {}; counted by reason on the Render catch-ups line",
+                     VideoCommon::RenderCatchUps::ModeName(catch_ups),
+                     catch_ups == VideoCommon::RenderCatchUps::Mode::Cut
+                         ? "go on without catching the render thread up"
+                         : "still catch it up, then the cut's verdict is compared (differences logged, must be 0)");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[RenderCatchUps] render_catch_ups={} is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); every catch-up stays",
+                        VideoCommon::RenderCatchUps::ModeName(catch_ups));
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagSkipped(bool is_draw) {
@@ -3569,7 +3589,25 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
             return;
         }
     }
+    // docs/draw-path-plan.md 32.204 (render_catch_ups): a payload release that depends on nothing R still records.
+    std::optional<DAddr> verify_release;
+    if (render_catch_ups != VideoCommon::RenderCatchUps::Mode::All) [[unlikely]] {
+        const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+        switch (ReleaseCatchUp(device_addr, type, flags)) {
+        case VideoCommon::RenderCatchUps::Action::Skip:
+            RunCutRelease(*device_addr, type, flags, payload, subreport);
+            return;
+        case VideoCommon::RenderCatchUps::Action::Verify:
+            verify_release = device_addr;
+            break;
+        case VideoCommon::RenderCatchUps::Action::CatchUp:
+            break;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    if (verify_release) [[unlikely]] {
+        VerifyReleaseCut(*verify_release);
+    }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         NoteSamplesSyncRange(device_addr,
@@ -3587,7 +3625,24 @@ bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType t
     if (render_thread_on && TryPostQuery(device_addr, type, flags, payload, subreport)) {
         return true;
     }
+    // docs/draw-path-plan.md 32.204 (render_catch_ups): a payload release that depends on nothing R still records.
+    bool verify_release = false;
+    if (render_catch_ups != VideoCommon::RenderCatchUps::Mode::All) [[unlikely]] {
+        switch (ReleaseCatchUp(device_addr, type, flags)) {
+        case VideoCommon::RenderCatchUps::Action::Skip:
+            RunCutRelease(device_addr, type, flags, payload, subreport);
+            return true;
+        case VideoCommon::RenderCatchUps::Action::Verify:
+            verify_release = true;
+            break;
+        case VideoCommon::RenderCatchUps::Action::CatchUp:
+            break;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    if (verify_release) [[unlikely]] {
+        VerifyReleaseCut(device_addr);
+    }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         NoteSamplesSyncRange(device_addr,
                              VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
@@ -3648,6 +3703,145 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
 }
 
+namespace {
+/// The fence manager delays a fence with this setting (FenceManager::SignalFenceCoalesced reads the same one).
+bool FenceBehaviourDelays() {
+    return Settings::IsGPUFenceBehaviorDefault()
+               ? Settings::IsGPULevelHigh()
+               : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+}
+} // namespace
+
+VideoCommon::RenderCatchUps::Action RasterizerVulkan::ReleaseCatchUp(std::optional<DAddr> device_addr,
+                                                                     VideoCommon::QueryType type,
+                                                                     VideoCommon::QueryPropertiesFlags flags) {
+    namespace C = VideoCommon::RenderCatchUps;
+    namespace BackStats = VideoCommon::BackStats;
+    if (!render_thread->OnLender() || render_thread->OnRender()) {
+        return C::Action::CatchUp; // CatchUpRender decides for another thread, as before
+    }
+    // The fenced landing is read once per process, as query_cache.h CounterReportAt reads it.
+    static const bool landing_fenced = Core::Policy::Session().release_landing_fenced;
+    C::ReleaseInputs in;
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
+    in.payload = type == VideoCommon::QueryType::Payload;
+    in.address = device_addr.has_value();
+    in.landing_fenced = landing_fenced;
+    in.is_fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
+    in.fences_delayed = FenceBehaviourDelays();
+    in.ordering_accurate = VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering);
+    // The value, and with a timestamp the timestamp after it (query_cache.h CounterReportAt), as TryPostQuery marks it.
+    in.posted_report =
+        in.payload && device_addr &&
+        posted_draws->marks.AnyQuery(*device_addr,
+                                     True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : sizeof(u32));
+    const C::Release verdict = C::DecideRelease(
+        in, [&] { return query_cache.WordHeldByOtherCounter(*device_addr, VideoCommon::QueryType::Payload); });
+    C::NoteRelease(BackStats::shared.render_catch_ups, verdict, !render_thread->CaughtUp(),
+                   BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                     VideoCommon::BackStatsSelection::Level::Medium));
+    return C::ActionOf(render_catch_ups, verdict == C::Release::Cut);
+}
+
+void RasterizerVulkan::RunCutRelease(DAddr device_addr, VideoCommon::QueryType type,
+                                     VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    // 32.204: the payload report, as after the catch-up (CounterReport translates to the same device address); its
+    // in-place fence publication sees the scope (SignalFenceCoalesced).
+    release_cut_scope = true;
+    SCOPE_EXIT {
+        release_cut_scope = false;
+    };
+    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
+}
+
+void RasterizerVulkan::VerifyReleaseCut(DAddr device_addr) {
+    namespace C = VideoCommon::RenderCatchUps;
+    // R is caught up: a report of another counter it registered at the word while playing was ordered before this
+    // release, and the cut would have published the release ahead of it.
+    const bool differs = query_cache.WordHeldByOtherCounter(device_addr, VideoCommon::QueryType::Payload);
+    if (C::NoteCompared(VideoCommon::BackStats::shared.render_catch_ups, differs)) {
+        LOG_ERROR(Render_Vulkan,
+                  "[RenderCatchUps] verify: the release at {:#x} would have been cut, but after the catch-up its word "
+                  "holds another counter's report the render thread registered ({} differences so far)",
+                  device_addr,
+                  VideoCommon::BackStats::shared.render_catch_ups.differences_total.load(std::memory_order_relaxed));
+    }
+}
+
+VideoCommon::RenderCatchUps::Action RasterizerVulkan::FlushCatchUp(DAddr addr, u64 size) {
+    namespace C = VideoCommon::RenderCatchUps;
+    namespace BackStats = VideoCommon::BackStats;
+    if (!render_thread->OnLender() || render_thread->OnRender()) {
+        return C::Action::CatchUp; // CatchUpRender decides for another thread, as before
+    }
+    const auto& posted = *posted_draws;
+    C::FlushInputs in;
+    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
+    in.empty = addr == 0 || size == 0;
+    // Only with the GPU-written page bits fed is a clean bit evidence (as macro_query_reads=stale's).
+    in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
+    in.targets_marked = macro_query_reads_stale; // posted draws and clears mark their targets only with it
+    in.marking_uncertain = posted.rt_marking_uncertain;
+    if (!in.empty) {
+        in.posted_report = posted.marks.AnyQuery(addr, size);
+        in.image = posted.marks.AnyImage(addr, size);
+        in.render_target = posted.marks.AnyRenderTarget(addr, size);
+        // A range past the address space answers true there.
+        in.gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
+    }
+    const C::Flush verdict = C::DecideFlush(in, [&] { return query_cache.AnyQueryIn(addr, size); });
+    C::NoteFlush(BackStats::shared.render_catch_ups, verdict, !render_thread->CaughtUp(),
+                 BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                   VideoCommon::BackStatsSelection::Level::Medium));
+    return C::ActionOf(render_catch_ups, verdict == C::Flush::Cut);
+}
+
+RasterizerVulkan::FlushCutProbe RasterizerVulkan::BeginFlushCutProbe(DAddr addr, u64 size) {
+    // 32.204 (verify): the bytes the cut would have left the reader, before the catch-up. A guest CPU write to the range
+    // between this read and the one after the flush also shows as a difference (declared interference).
+    FlushCutProbe probe;
+    if (size > VideoCommon::RenderCatchUps::kVerifyBytes) {
+        VideoCommon::BackStats::shared.render_catch_ups.not_compared.fetch_add(1, std::memory_order_relaxed);
+        return probe;
+    }
+    probe.before.resize(static_cast<std::size_t>(size));
+    device_memory.ReadBlockUnsafe(addr, probe.before.data(), probe.before.size());
+    probe.compared = true;
+    return probe;
+}
+
+void RasterizerVulkan::CheckFlushCutClaims(FlushCutProbe& probe, DAddr addr, u64 size) {
+    // 32.204 (verify): with R caught up, no cache may hold GPU data in the range, or the flush has a download to do.
+    probe.cache_claims = query_cache.AnyQueryIn(addr, size);
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+        probe.cache_claims = probe.cache_claims || buffer_cache.IsRegionGpuModified(addr, size);
+    }
+    std::scoped_lock lock{texture_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    probe.cache_claims = probe.cache_claims || texture_cache.IsRegionGpuModified(addr, size);
+}
+
+void RasterizerVulkan::EndFlushCutProbe(const FlushCutProbe& probe, DAddr addr, u64 size) {
+    namespace C = VideoCommon::RenderCatchUps;
+    bool bytes_differ = false;
+    if (probe.compared) {
+        std::vector<u8> after(probe.before.size());
+        device_memory.ReadBlockUnsafe(addr, after.data(), after.size());
+        bytes_differ = after != probe.before;
+    }
+    if (C::NoteCompared(VideoCommon::BackStats::shared.render_catch_ups, bytes_differ || probe.cache_claims)) {
+        LOG_ERROR(Render_Vulkan,
+                  "[RenderCatchUps] verify: the flush of {:#x} ({} bytes) would have been cut, but {}{}{} ({} "
+                  "differences so far)",
+                  addr, size, probe.cache_claims ? "a cache held GPU data there after the catch-up" : "",
+                  probe.cache_claims && bytes_differ ? " and " : "",
+                  bytes_differ ? "its bytes changed across the catch-up and the flush" : "",
+                  VideoCommon::BackStats::shared.render_catch_ups.differences_total.load(std::memory_order_relaxed));
+    }
+}
+
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     // PD2-E5-M1: a macro's read of a counter report's page goes on without catching R up (macro_query_reads=stale). The
     // cheap tests first: nothing here runs with the policy exact (the default).
@@ -3660,7 +3854,24 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         VideoCommon::RenderThread::ThrowIfFatalHalt();
         return;
     }
+    // docs/draw-path-plan.md 32.204 (render_catch_ups): a flush over pages that hold nothing to download and that no
+    // posted packet writes.
+    std::optional<FlushCutProbe> probe;
+    if (render_catch_ups != VideoCommon::RenderCatchUps::Mode::All) [[unlikely]] {
+        switch (FlushCatchUp(addr, size)) {
+        case VideoCommon::RenderCatchUps::Action::Skip:
+            return;
+        case VideoCommon::RenderCatchUps::Action::Verify:
+            probe.emplace(BeginFlushCutProbe(addr, size));
+            break;
+        case VideoCommon::RenderCatchUps::Action::CatchUp:
+            break;
+        }
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    if (probe) [[unlikely]] {
+        CheckFlushCutClaims(*probe, addr, size);
+    }
     DRAW_SIDE_BACK_ONLY(Memory, FlushRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
@@ -3681,6 +3892,9 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
     }
     if ((True(which & VideoCommon::CacheType::QueryCache))) {
         query_cache.FlushRegion(addr, size);
+    }
+    if (probe) [[unlikely]] {
+        EndFlushCutProbe(*probe, addr, size);
     }
 }
 
@@ -4407,7 +4621,12 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    // docs/draw-path-plan.md 32.204 (render_catch_ups): a release the cut let through is published here in place (no
+    // delayed fence), so nothing waits for R; with the setting changed since its verdict the fence is a real one and
+    // catches R up as before.
+    if (!release_cut_scope || FenceBehaviourDelays()) {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    }
     fence_manager.SignalFenceCoalesced(std::move(func));
 }
 

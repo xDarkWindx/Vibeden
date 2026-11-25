@@ -9,6 +9,8 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <optional>
+#include <vector>
 #include <array>
 
 #include <boost/container/static_vector.hpp>
@@ -17,6 +19,7 @@
 #include "core/policy_registry.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_skip.h"
+#include "video_core/render_catch_ups.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -435,6 +438,32 @@ private:
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
+    /// docs/draw-path-plan.md 32.204 (render_catch_ups, experiment): the mode with render_thread=on, All otherwise (said in
+    /// the log). Read once.
+    VideoCommon::RenderCatchUps::Mode render_catch_ups{VideoCommon::RenderCatchUps::Mode::All};
+    /// 32.204: set by a release the cut lets through while the query cache runs it, so SignalFenceCoalesced's in-place
+    /// publication does not catch R up either (E's only).
+    bool release_cut_scope{};
+    /// 32.204: what a payload release does at Query and QueryAtDevice (render_catch_ups.h DecideRelease), counted.
+    [[nodiscard]] VideoCommon::RenderCatchUps::Action ReleaseCatchUp(std::optional<DAddr> device_addr,
+                                                                     VideoCommon::QueryType type,
+                                                                     VideoCommon::QueryPropertiesFlags flags);
+    /// 32.204: a release the cut lets through, on E without the catch-up.
+    void RunCutRelease(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
+                       u32 payload, u32 subreport);
+    /// 32.204 (verify): after the catch-up, whether the release's word now holds another counter's report.
+    void VerifyReleaseCut(DAddr device_addr);
+    /// 32.204: what FlushRegion does (render_catch_ups.h DecideFlush), counted.
+    [[nodiscard]] VideoCommon::RenderCatchUps::Action FlushCatchUp(DAddr addr, u64 size);
+    /// 32.204 (verify): the flush's bytes before the catch-up, and whether a cache held GPU data there after it.
+    struct FlushCutProbe {
+        std::vector<u8> before;
+        bool compared{};
+        bool cache_claims{};
+    };
+    [[nodiscard]] FlushCutProbe BeginFlushCutProbe(DAddr addr, u64 size);
+    void CheckFlushCutClaims(FlushCutProbe& probe, DAddr addr, u64 size);
+    void EndFlushCutProbe(const FlushCutProbe& probe, DAddr addr, u64 size);
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
     [[nodiscard]] auto SamplesPressureSource() {
         return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };

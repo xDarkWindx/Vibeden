@@ -10086,3 +10086,55 @@ das 7 ou 8 linhas da janela. Brilho a olho no `screenshot` do passo 9: certo nos
   (42,2) está acima do de 32.183 (40,0, outra sessão). Uma partida por braço: o ruído entre partidas não foi medido.
   Não há teto `idle` nesta sessão; comparar com o 32,3 de 32.186 é de grau baixo.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.190 Leitura de 32.189: `trap-early` tira 7 ms com o brilho certo e deixa a trás saturada; a próxima espera é trabalho dela (planejador, 2026-11-25; logs `933516a`, guardados em `docs/logs/2026-11-25-nrte-c67ddfb/`)
+
+- **Medido, mesma sessão, uma `medio` por braço:** controle 42,2 ms, `nrta` 37,9, `nrte` 35,0, brilho certo nos três;
+  `>40 ms/min` cai de 1.212 para 34. **−7,2 ms (17%) contra o controle.** Uma partida por braço: o ruído entre partidas
+  desta cena não foi medido (na sacada era ~3 ms, 32.176).
+- **A trás satura no `nrte`:** 27,8 ms de trabalho + 3,2 de giro em 34,5 ms de quadro (90% na CPU; controle 73%). As
+  leituras do jogo ainda esperam 163 ms/s (55/s × 2,9 ms), agora sobretudo **fila da trás** (1,98 ms de 2,9). Com a trás
+  cheia, o próximo ganho é trabalho dela (os lotes de 32.171 e de 32.184), não mais espera.
+- **Base nova de medida:** `pin combo ind sl134 qmdi idle nrte`. Para virar padrão (`AGENTS.md` 4.1, promoção): segunda
+  partida de cada braço, FE, Bananza e Pokopia sem regressão nem imagem errada, revisão do diff de 32.182, 32.186 e 32.188
+  e desenho curto. Até lá fica em perfil.
+- **Apagar agora** (sem ganho medido): `deliver`, `deliver-queries`, `report_fences`, `list_draw_on_back`, o BAL e o modo
+  `trap-own` (52,8 ms, 32.187).
+- **Ferramenta:** o erro do `quit` no Windows (`debug-server.md` 4.7) era a sonda: a conexão a porta fechada em localhost
+  estoura os 2 s antes da recusa. Corrigido: o timeout da sonda conta como "não escuta".
+
+### 32.191 Retirada dos experimentos sem ganho de 32.190 (codador, 2026-11-25; sobre `9e93d5c0`)
+
+O que 32.190 mandou apagar saiu do código, um commit por item; o resto ficou igual. Medidas no Ocarina, Windows,
+uma partida por braço (ruído entre partidas não medido).
+
+| Item | Medida que o derrubou | Commit | O que saiu |
+| --- | --- | --- | --- |
+| `native_acquire_fences=deliver` e `deliver-queries` (32.177) | 40,0 e 38,5 ms (`dlv`), 40,0 (`dlvq`) contra 38,5 do controle; força como o `quiet` (32.181) | `b726d4c0` | os dois modos, a divisão do `FenceWork` por cache (`committed_downloads` e afins, `HasCommittedAsyncFlushes`), as decisões na linha `Acquire fence waits (D5)`, testes, mutantes, perfis `dlv` e `dlvq` |
+| `report_fences=batched` e `posted` (32.175) | 40,0 ms nos dois; 1,5 release por fence (32.181) | `e77a85cb` | a política, `SignalFenceBatched`/`FlushBatched`, o report com fence postado na render e o escopo de publicação dele (`CarriedOp` volta a 32 bytes, teste BC1-D5 a 264), a linha `Release fences`, testes, perfis `rfb` e `rfp` |
+| `list_draw_on_back=owner` e `reads` (32.180) | 47,6 a 50,0 ms; 787 draws/s de mesh leem o slot de volta (32.181) | `655970aa` | a política, `OwnedByBack`, o veto de `PrepareCall`, os contadores na linha `Indirect lists (SL-5)`, testes, perfis `ldo` e `ldr`; sob `macro_on_back` a chamada volta a cair no corte (`FallBack::MacroOnBack`) |
+| BAL: tabela de rotas e as doze políticas `route_*` (32.160, de volta em 32.180) | `... dlv bal` 38,5 ms, igual ao controle (32.181) | `a7e8ae38` | o mesmo que `e7d2a88e` tirou: `render_route.h`, a linha `Routes (BAL)`, testes, sítios de estatística, perfis `bal` e `combo-bal` |
+| `native_read_back=trap-own` (32.186 b) | 52,8 ms, o pior dos três; ~8x mais leituras, cada uma com um `Finish` (32.187) | `2b5a8114` | o modo e o perfil `nrto`; os modos seguintes descem um índice |
+
+- **Ficou de propósito:** `native_acquire_fences` `idle`, `force` e `quiet` (o `quiet` lê `FenceWork` sem os campos
+  apagados); `native_read_back` `fence`, `trap`, `trap-async`, `trap-early`, `trap-early-check`, e a correção de
+  `55408626` (a leitura fora de canal nativo esquece as armadilhas da área), que o `trap` também precisa.
+- **Registro:** `kEntries` cai de 58 para 44 políticas; `native_read_back` é a última (índice 43).
+
+### 32.192 Próximo: o trabalho da trás, começando pela entrega do draw à render (planejador, 2026-11-25; sobre a proposta da Neon e o plano de 32.184)
+
+- **Por quê agora:** com `nrte` a trás está a 90% (32.190); o que se cortar dela deve virar quadro.
+- **Primeiro experimento (codador):** a entrega do draw à render numa passada só. No perfil de 32.171 (registro) a trás
+  gasta ~3,4 ms por quadro em `GraphicsPipeline::CaptureHandles` (1,35), `RasterizerVulkan::RenderViewState::Fill`
+  (1,32) e o próprio `TryPostDraw` (0,72), contra ~1 ms no Fritchii v6.2; a busca do pipeline, 0,6. Alvo, hipótese:
+  −2 ms de trabalho da trás. Política desligada, contador, modo no log (`AGENTS.md` 4.1).
+- **Segundo, depois do primeiro medido:** o upload inline e as queries e reports postados na render (alcances da render
+  pela trás: 3.512/s com `nrte`), que toca o dono da escrita e a ordem com o compute que lê; e as baixas adiantadas por
+  página aprendida (com `nrte`, 77 MiB/s de cópias adiantadas e 2.446 submits/s contra 1.140 no controle).
+- **Não entra pela evidência que se tem:** proteção seletiva sob `use_reactive_flushing` para cortar as travas `other`.
+  Com `nrte` elas são 215 ms/s contra 88 no controle, mas o teto `idle` sem armadilhas já dava 267 (32.185): o aumento
+  acompanha o ritmo do `idle`, não as armadilhas.
+- **Um implementador por vez nestes arquivos:** a Neon pode revisar o desenho e o diff; o código sai pelo codador.
+

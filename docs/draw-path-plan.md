@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Base nova `base-nova` (onze políticas): 34,1 ms no Ocarina (32.201). Regra do `idle` só com armadilhas ativas no canal `entregue` (32.202), falta Windows. **Falta para virar padrão:** a revisão do diff. Próximo corte da trás: alcances da render por query e flush de memória | 32.190 a 32.202; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Base nova `base-nova`: 34,1 a 34,7 ms no Ocarina; a regra do `idle` confere no Windows (32.203: sem armadilhas cai para `quiet` e o brilho fica certo). **Falta para virar padrão:** a revisão do diff. **`render_catch_ups=cut` (32.204) `entregue`, desligado, falta Windows** | 32.193 a 32.204; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -181,55 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.190 Leitura de 32.189: `trap-early` tira 7 ms com o brilho certo e deixa a trás saturada; a próxima espera é trabalho dela (planejador, 2026-11-25; logs `933516a`, guardados em `docs/logs/2026-11-25-nrte-c67ddfb/`)
-
-- **Medido, mesma sessão, uma `medio` por braço:** controle 42,2 ms, `nrta` 37,9, `nrte` 35,0, brilho certo nos três;
-  `>40 ms/min` cai de 1.212 para 34. **−7,2 ms (17%) contra o controle.** Uma partida por braço: o ruído entre partidas
-  desta cena não foi medido (na sacada era ~3 ms, 32.176).
-- **A trás satura no `nrte`:** 27,8 ms de trabalho + 3,2 de giro em 34,5 ms de quadro (90% na CPU; controle 73%). As
-  leituras do jogo ainda esperam 163 ms/s (55/s × 2,9 ms), agora sobretudo **fila da trás** (1,98 ms de 2,9). Com a trás
-  cheia, o próximo ganho é trabalho dela (os lotes de 32.171 e de 32.184), não mais espera.
-- **Base nova de medida:** `pin combo ind sl134 qmdi idle nrte`. Para virar padrão (`AGENTS.md` 4.1, promoção): segunda
-  partida de cada braço, FE, Bananza e Pokopia sem regressão nem imagem errada, revisão do diff de 32.182, 32.186 e 32.188
-  e desenho curto. Até lá fica em perfil.
-- **Apagar agora** (sem ganho medido): `deliver`, `deliver-queries`, `report_fences`, `list_draw_on_back`, o BAL e o modo
-  `trap-own` (52,8 ms, 32.187).
-- **Ferramenta:** o erro do `quit` no Windows (`debug-server.md` 4.7) era a sonda: a conexão a porta fechada em localhost
-  estoura os 2 s antes da recusa. Corrigido: o timeout da sonda conta como "não escuta".
-
-### 32.191 Retirada dos experimentos sem ganho de 32.190 (codador, 2026-11-25; sobre `9e93d5c0`)
-
-O que 32.190 mandou apagar saiu do código, um commit por item; o resto ficou igual. Medidas no Ocarina, Windows,
-uma partida por braço (ruído entre partidas não medido).
-
-| Item | Medida que o derrubou | Commit | O que saiu |
-| --- | --- | --- | --- |
-| `native_acquire_fences=deliver` e `deliver-queries` (32.177) | 40,0 e 38,5 ms (`dlv`), 40,0 (`dlvq`) contra 38,5 do controle; força como o `quiet` (32.181) | `b726d4c0` | os dois modos, a divisão do `FenceWork` por cache (`committed_downloads` e afins, `HasCommittedAsyncFlushes`), as decisões na linha `Acquire fence waits (D5)`, testes, mutantes, perfis `dlv` e `dlvq` |
-| `report_fences=batched` e `posted` (32.175) | 40,0 ms nos dois; 1,5 release por fence (32.181) | `e77a85cb` | a política, `SignalFenceBatched`/`FlushBatched`, o report com fence postado na render e o escopo de publicação dele (`CarriedOp` volta a 32 bytes, teste BC1-D5 a 264), a linha `Release fences`, testes, perfis `rfb` e `rfp` |
-| `list_draw_on_back=owner` e `reads` (32.180) | 47,6 a 50,0 ms; 787 draws/s de mesh leem o slot de volta (32.181) | `655970aa` | a política, `OwnedByBack`, o veto de `PrepareCall`, os contadores na linha `Indirect lists (SL-5)`, testes, perfis `ldo` e `ldr`; sob `macro_on_back` a chamada volta a cair no corte (`FallBack::MacroOnBack`) |
-| BAL: tabela de rotas e as doze políticas `route_*` (32.160, de volta em 32.180) | `... dlv bal` 38,5 ms, igual ao controle (32.181) | `a7e8ae38` | o mesmo que `e7d2a88e` tirou: `render_route.h`, a linha `Routes (BAL)`, testes, sítios de estatística, perfis `bal` e `combo-bal` |
-| `native_read_back=trap-own` (32.186 b) | 52,8 ms, o pior dos três; ~8x mais leituras, cada uma com um `Finish` (32.187) | `2b5a8114` | o modo e o perfil `nrto`; os modos seguintes descem um índice |
-
-- **Ficou de propósito:** `native_acquire_fences` `idle`, `force` e `quiet` (o `quiet` lê `FenceWork` sem os campos
-  apagados); `native_read_back` `fence`, `trap`, `trap-async`, `trap-early`, `trap-early-check`, e a correção de
-  `55408626` (a leitura fora de canal nativo esquece as armadilhas da área), que o `trap` também precisa.
-- **Registro:** `kEntries` cai de 58 para 44 políticas; `native_read_back` é a última (índice 43).
-
-### 32.192 Próximo: o trabalho da trás, começando pela entrega do draw à render (planejador, 2026-11-25; sobre a proposta da Neon e o plano de 32.184)
-
-- **Por quê agora:** com `nrte` a trás está a 90% (32.190); o que se cortar dela deve virar quadro.
-- **Primeiro experimento (codador):** a entrega do draw à render numa passada só. No perfil de 32.171 (registro) a trás
-  gasta ~3,4 ms por quadro em `GraphicsPipeline::CaptureHandles` (1,35), `RasterizerVulkan::RenderViewState::Fill`
-  (1,32) e o próprio `TryPostDraw` (0,72), contra ~1 ms no Fritchii v6.2; a busca do pipeline, 0,6. Alvo, hipótese:
-  −2 ms de trabalho da trás. Política desligada, contador, modo no log (`AGENTS.md` 4.1).
-- **Segundo, depois do primeiro medido:** o upload inline e as queries e reports postados na render (alcances da render
-  pela trás: 3.512/s com `nrte`), que toca o dono da escrita e a ordem com o compute que lê; e as baixas adiantadas por
-  página aprendida (com `nrte`, 77 MiB/s de cópias adiantadas e 2.446 submits/s contra 1.140 no controle).
-- **Não entra pela evidência que se tem:** proteção seletiva sob `use_reactive_flushing` para cortar as travas `other`.
-  Com `nrte` elas são 215 ms/s contra 88 no controle, mas o teto `idle` sem armadilhas já dava 267 (32.185): o aumento
-  acompanha o ritmo do `idle`, não as armadilhas.
-- **Um implementador por vez nestes arquivos:** a Neon pode revisar o desenho e o diff; o código sai pelo codador.
-
 ### 32.193 Relato: a entrega do draw à render sem a varredura dos bindings (`draw_handoff=lean`) (codador, 2026-11-25; `1b1a8a81..41016782`)
 
 Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`walk`); pedido de 32.192. Política, modos e linha:
@@ -619,3 +570,54 @@ Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit
   (`Merge-ProfileVars`: a mesma chave com dois valores, `trap-early` e `fence`). Rodou com `medio EDEN_POLICY=` mais a
   política inteira do `base-nova`, trocando só `native_read_back=trap-early` por `fence` (conferido no `.info`).
 - **Ressalvas:** uma partida por braço; o (2) não é braço de velocidade (o controle de quadro é o `base-nova`).
+
+### 32.204 Relato: a trás segue sem alcançar a render em liberações de payload e flushes limpos (`render_catch_ups=cut`) (codador, 2026-11-25; `58d9523b..f439e156`)
+
+Experimento do pedido de 32.201 (`E caught R up by entry`: query 1.535/s, flush de memória 607/s). Política e linha:
+`env-switches.md`.
+
+```text
+Item: alcances em query e flush (32.201). Commits: `58d9523b..f439e156` (3 commits) e o deste relato.
+Harnesses: policy-harness: 134 casos / 2.700 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
+  frame-stats-harness: 545 casos / 1.356.939 asserções, -O2, TSan, ASan+UBSan ([render-catch-ups]: 9 casos / 96 asserções);
+  back-stats-harness: 48 casos / 1.279 asserções.
+Mutações: 44 de 44 derrubadas por asserção (render-catch-ups-mutants.py); controle 0 de 9.
+msvc-check: base `62a6eea4`: 0 achados nos arquivos do emulador.
+Não compilou na nuvem: os corpos novos de `vk_rasterizer.cpp` e `QueryCacheBase::WordHeldByOtherCounter` (só o msvc-check).
+Só o Windows confirma: quadro e imagem do Ocarina com `base-nova rcc`; `rccv` com diferenças 0.
+Custo esperado: desligado, uma comparação de modo em Query, QueryAtDevice e FlushRegion e uma leitura de flag em
+  SignalFenceCoalesced; ligado, por liberação e por flush, quatro bits de página, o mapa de reports sob a trava do query cache.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Por que a trás alcançava:** em `Query`/`QueryAtDevice` (contador que a render não posta) a trás roda o report e o query
+  cache e o agendador são da render enquanto ela toca; em `FlushRegion`, o download grava no agendador e lê o que a render
+  ainda grava. Leitura do código: a liberação de payload com cerca não atrasada (`FenceManager::SignalFenceCoalesced` roda a
+  operação na hora) ou sem cerca (publicação adiantada) só escreve uma constante e toca o streamer de payload, que é da trás;
+  o flush de páginas sem nada da GPU não grava nada.
+- **Condições (`render_catch_ups.h`, `DecideRelease`, `DecideFlush`; motivos na linha):** liberação: payload, endereço,
+  `release_landing=at-once`, cerca não atrasada (ou ordem de query não exata sem cerca), sem marca de report postado ou
+  carregado nos 4 ou 16 bytes, sem report de outro contador registrado na palavra (`QueryCacheBase::WordHeldByOtherCounter`:
+  o `ObtainQuery` da publicação adiantada leria um streamer que a render cresce). Flush: `gpu_written_lists` ligado,
+  `macro_query_reads=stale` (marca os render targets), marcação certa, nenhuma marca de report, imagem ou render target, sem
+  bit de página escrita pela GPU, sem report registrado (`AnyQueryIn`). O `SignalFenceCoalesced` interno pula o alcance só
+  dentro do escopo do corte e só se a cerca continua não atrasada.
+- **Fora, com o motivo:** espera de ocioso (834/s): a recusa `other sync` vem do `GuestStreamer`, que põe toda liberação de
+  payload em `pending_sync`, e o `SyncWrites` grava cópias no agendador; postá-la à render pede outro desenho. Reset e report
+  de amostras recusados pelo orçamento (o `ResetCounter` era 1,0% da trás na captura de `b926b3c`) ficam como `not payload`;
+  `GetFlushArea`, `MustFlushRegion`, `FlushRegionForRead` e as leituras de lista ficam como estavam.
+- **Estimativa por leitura (hipótese):** na captura de `b926b3c`, alcance pela liberação do puller 1,6% da trás, pelo
+  `ProcessQueryGet` 0,8% (parte é amostra recusada) e pelo flush das leituras de macro 1,9%; o corte pega a liberação toda e
+  o flush cujas páginas estão limpas. Da espera, até ~5 ms/s em query e ~3 ms/s em flush, se a render não for alcançada logo
+  depois por outro sítio; o `SyncViewEngine` (~1%) some com cada alcance cortado. Os motivos da linha dizem a parte real.
+- **Riscos:** imagem: o jogo vê a liberação antes de a render gravar os draws anteriores; a CPU do jogo que reescreve uma
+  textura que um desses draws envia entra com os bytes novos (declarado; o `verify` não vê). Ordem: menos alcances deixam o
+  orçamento de amostras sem nova leitura por mais tempo; recusas de amostras podem subir (`not payload` e
+  `run on E for samples room`). Valores: a liberação escreve a mesma constante; o flush cortado não teria download.
+- **Lacuna decidida:** o `FlushRegion` cortado não roda o `TakeNativeFailures` nem avança o teto de ticks; o próximo alcance
+  faz os dois.
+- **Rodada do Windows:** Ocarina, duas `medio` por braço alternadas, `base-nova` contra `base-nova rcc`, mais uma
+  `base-nova rccv`. Ver: quadro e `1% low`; `E caught R up by entry` e `E park sleep` (query e memory flush); linha
+  `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; `[RenderCatchUps]` com `LOG_ERROR` (0) e a
+  linha do `rccv` com diferenças 0; imagem a olho no print.
