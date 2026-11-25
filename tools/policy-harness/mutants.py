@@ -433,6 +433,8 @@ MUTATIONS = [
     ("qmd-inline-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, QR-1, exact: the QMD an inline launch has just written is served from "\n     "the engine\'s registers, other QMDs flush as before"', '""'),
     ("iur-default-word", REGISTRY, r'kInlineUploadRunsModes, 1,', 'kInlineUploadRunsModes, 0,'),
     ("iur-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: a compute macro\'s upload words that follow each other in the ring are "\n     "written as one inline upload per 4 KiB page"', '""'),
+    # draw_handoff's retirement (docs/draw-path-plan.md 32.214) moved inline_upload_runs to the forty-fifth entry.
+    ("iur-projection-reads-neighbour", REGISTRY, r'static_cast<InlineUploadRuns>\(resolution\.selected\[44\]\.mode\)', 'static_cast<InlineUploadRuns>(resolution.selected[43].mode)'),
     # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 1,'),
     ("nrb-default-fence", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 0,'),

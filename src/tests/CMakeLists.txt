@@ -134,7 +134,6 @@ add_executable(tests
     video_core/render_thread.cpp
     video_core/sync_requests.cpp
     video_core/render_view.cpp
-    video_core/draw_handoff.cpp
     video_core/acquire_answer.cpp
     video_core/front_release_notes.cpp
     video_core/front_qmd.cpp

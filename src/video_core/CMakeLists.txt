@@ -107,7 +107,6 @@ add_library(video_core STATIC
     buffer_commands.h
     render_thread.h
     render_view.h
-    draw_handoff.h
     render_pages.h
     macro_turing.h
     macro_turing_jit.h

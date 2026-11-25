@@ -53,14 +53,6 @@
         # nrte". nrtec: the same, each read an early copy served compared with a synchronous download (slow; a check).
         nrte     = @{ EDEN_POLICY = 'native_read_back=trap-early' }
         nrtec    = @{ EDEN_POLICY = 'native_read_back=trap-early-check' }
-        # draw-path-plan 32.193 (experiment): the back hands a posted draw to the render thread comparing only the constant
-        # buffer bindings bound since the last packet and capturing handles only of the stages with descriptors. The arm:
-        # "pin combo ind sl134 qmdi idle nrte dhl". dhv: both ways built and compared, the walk's posted (a check, slower).
-        dhl      = @{ EDEN_POLICY = 'draw_handoff=lean' }
-        dhv      = @{ EDEN_POLICY = 'draw_handoff=verify' }
-        # draw-path-plan 32.207: dhs is the control of dhv, the walk on both sides (the capture reads the guest memory twice
-        # as under dhv): a difference it shows comes from the double read, not from lean. The arm: "base-nova dhs".
-        dhs      = @{ EDEN_POLICY = 'draw_handoff=verify-self' }
         # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
         # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
         iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }
@@ -69,7 +61,7 @@
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         # The new base of draw-path-plan 32.201, the defaults since 32.215: every measured gain on, under one name. It
-        # names the defaults, so it runs as play; it stays as the explicit arm (and composes with dhs, medio, ...).
+        # names the defaults, so it runs as play; it stays as the explicit arm (and composes with medio, ...).
         'base-nova' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,gpu_written_lists=indirect,front_wake=event,acquire_equal=latched,front_release_notes=all,qmd_read=inline,native_acquire_fences=idle,native_read_back=trap-early,inline_upload_runs=run' }
         # The old base (draw-path-plan 32.215): the eleven policies of base-nova back at their defaults of before, the
         # control of an A/B against play. It conflicts with any piece above that sets one of them (the run stops and says
