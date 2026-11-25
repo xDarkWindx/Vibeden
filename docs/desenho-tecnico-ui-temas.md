@@ -179,6 +179,22 @@ Entrega 3 (3a a 3c e deltas) aprovada; falta o Windows e a 3d. O build MSVC do u
 
 O que nada disso cobre (`main_window.cpp` inteiro, por exemplo) continua só no build do Windows.
 
+### 3.23 Relato: macros QT_NO_CAST_*, lint de /GR- e C5245, e 3.14-D2 (codador, 2026-11-25; `b52bf89..12e5f52`)
+
+```text
+Item: 3.22. Commits: `b52bf89..12e5f52` (3 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3.23).
+Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 22 C5245; `theme-manifest-harness`: 141 asserções + `path_lint` 26.
+Mutações: 1 de 1 derrubada por asserção (`style_apply.cpp` sem `QAbstractItemView` cai em `theme.cpp:708`); `qt_lint` derruba 4 de 4 negativos no auto-teste e `IsDirection` em `5e72c3f^`.
+msvc-check: `msvc-check: 0 file(s): 0 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+Não compilou na nuvem: nenhum (nenhum arquivo de `src/` foi tocado; `QT_NO_CAST_*` só exigiu ajuste nos arquivos do próprio harness).
+Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: `qt_lint.py` separado em `tools/qt-library-harness/` (com auto-teste e registrado em `code-index.md`) em vez de inline no `run.sh`.
+Parei por: fim da entrega.
+```
+
+- `schema_check.py` pulou a validação do esquema no `theme-manifest-harness` porque `python3` do ambiente (`/opt/pyenv/shims/python3`) não tem `jsonschema`.
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
