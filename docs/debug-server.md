@@ -143,3 +143,16 @@ rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e
   do perfil (`Resolve-ProfileSpec` só chama de `custom` o que foi digitado como `NOME=valor`). A variável vai ao `.info`.
   Perfil que já a define fica com o valor dele (aviso). Só com `run`. Não executado: a nuvem não tem PowerShell.
 
+### 4.4 Roteiro como dado
+
+- `tools/debug-server/routes/<jogo>-<cena>.json`, tocado por `run_route.py`: `program_id` (o jogo que roda tem de ser
+  esse, conferido no `status` antes do primeiro passo), `title`, `scene` e `steps`. Passo: `call` de uma ferramenta do
+  adaptador com `params` (nomes conferidos contra o esquema dela ao carregar; os valores, pelo emulador ao rodar),
+  `sleep_s`, ou `until_uptime_s` (dorme até o servidor ter rodado tanto, o tempo desde o load; nada se já passou);
+  `note` e `expect` (o que o print deve mostrar) opcionais. Uma linha JSON por passo; os prints vão a `--out-dir`;
+  para no primeiro erro e diz `--from <n>` para retomar; `--check` só lê o arquivo.
+- **Ocarina, embaixo da sacada** (`routes/ocarina-under-balcony.json`): espera até 28 s de servidor, A na cutscene,
+  print, A (Continue), print, A (save do topo), print, A (Load), `wait_stable` 25 a 50 ms por 5 s, print salvo, 60 s
+  parado, `quit`. Sem analógico em passo nenhum. **Os quadros de cada passo não foram provados no PC (hipótese):** a
+  primeira rodada confere cada print contra o `expect` e acerta os números no arquivo.
+
