@@ -3,7 +3,8 @@
 
 // docs/critical-path-study.md 8.6, SL-5, the compute kind: the placeholders, the slot table, the tagged dry run against
 // the real TuringMacroInterpreter, and ComputeFront with a stand-in engine (video_core/gpu_written_list_indirect.h and
-// gpu_written_list_indirect_front.h). Run by tools/gpu-written-lists-harness and by tests.exe.
+// gpu_written_list_indirect_front.h); the draw kind (DrawFront) and its list_draw_on_back veto (OwnedByBack, with the
+// real MacroOnBack::Ownership). Run by tools/gpu-written-lists-harness and by tests.exe.
 
 #include <algorithm>
 #include <array>
@@ -21,6 +22,7 @@
 
 #include "video_core/gpu_written_list_indirect.h"
 #include "video_core/gpu_written_list_indirect_front.h"
+#include "video_core/macro_on_back.h"
 #include "video_core/macro_turing.h"
 
 namespace {
@@ -872,4 +874,120 @@ TEST_CASE("ListIndirect draw front: the placement rules for a 3D call's tagged r
     // Untagged writes elsewhere are the call's own; a tagged one is not where the back takes it from.
     run.emits = {{0x200, 1, false}, {0x201, LI::Placeholder(3, 0), true}};
     CHECK(LI::DrawPlaces(run) == LI::ReadBack::Sink);
+}
+
+// list_draw_on_back (docs/draw-path-plan.md 32.180): the draw kind under macro_on_back, refused only by a register a
+// back-run call still owns.
+
+TEST_CASE("ListIndirect draw front: OwnedByBack names the first back-owned register the call needs",
+          "[gpu-written-list-indirect]") {
+    VideoCommon::MacroOnBack::Ownership owner{0x1000};
+    const std::vector<Word> reads{0x130};
+    const std::vector<LI::TaggedWrite> writes{{kDrawBegin, 0, false},
+                                              {LI::DrawCountRegister, LI::Placeholder(2, 0), true},
+                                              {LI::DrawFirstRegister, LI::Placeholder(2, 1), true},
+                                              {0x200, 7, false}};
+    const auto owned = [&](bool writes_too) {
+        return LI::OwnedByBack(owner, writes_too, std::span<const Word>{reads},
+                               std::span<const LI::TaggedWrite>{writes});
+    };
+    // Nothing owned: both modes carry.
+    CHECK_FALSE(owned(true));
+    CHECK_FALSE(owned(false));
+    // A register no read or write touches: still carried.
+    owner.MarkBack(std::vector<Word>{0x300}, 0, 10);
+    CHECK_FALSE(owned(true));
+    CHECK_FALSE(owned(false));
+    // A written register: refused by owner only (reads lets the front's write take it over).
+    owner.MarkBack(std::vector<Word>{0x200}, 0, 11);
+    CHECK(owned(true) == LI::OwnerRefusal::Write);
+    CHECK_FALSE(owned(false));
+    // A read register: refused by both.
+    owner.MarkBack(std::vector<Word>{0x130}, 0, 12);
+    CHECK(owned(true) == LI::OwnerRefusal::Read);
+    CHECK(owned(false) == LI::OwnerRefusal::Read);
+    // A draw parameter comes first under owner, whatever the call reads or writes.
+    owner.MarkBack(std::vector<Word>{LI::DrawFirstRegister}, 0, 13);
+    CHECK(owned(true) == LI::OwnerRefusal::DrawParameter);
+    CHECK(owned(false) == LI::OwnerRefusal::Read);
+    owner.TakeRegister(LI::DrawFirstRegister);
+    owner.MarkBack(std::vector<Word>{LI::DrawCountRegister}, 0, 14);
+    CHECK(owned(true) == LI::OwnerRefusal::DrawParameter);
+    // Taken over by the front: nothing refuses again.
+    for (const Word method : {Word{0x130}, Word{0x200}, Word{0x300}, LI::DrawCountRegister}) {
+        owner.TakeRegister(method);
+    }
+    CHECK_FALSE(owned(true));
+    CHECK_FALSE(owned(false));
+}
+
+TEST_CASE("ListIndirect draw front: a vetoed call holds and sends nothing; the veto sees the run's reads and writes",
+          "[gpu-written-list-indirect]") {
+    // A state read of 0x130 and of 0x131 after writing it (the call's own write: not a read of the front's copy),
+    // then the draw.
+    Ins read_130;
+    read_130.l0 = {22, 1, Imm, Zero, 0x130};
+    Ins read_131;
+    read_131.l0 = {22, 2, Imm, Zero, 0x131};
+    const auto code = Decode({EmitTo(0x131, OutImm0, Zero, false), read_130, read_131,
+                              EmitTo(LI::DrawCountRegister, OutLoad0, Zero, false),
+                              EmitTo(LI::DrawFirstRegister, OutLoad0, Zero, false), EmitTo(kDrawEnd, OutAlu0), Nop()});
+    DrawEngine engine;
+    engine.registers[0x130] = 5;
+    const auto slot = engine.slots->Acquire();
+    REQUIRE(slot);
+    engine.slot_words[*slot] = {120, 36, 0};
+    DrawContext context = MakeDraw(engine, code);
+    std::vector<Word> seen_reads;
+    std::vector<Word> seen_writes;
+    bool refuse = true;
+    const auto veto = [&](std::span<const Word> reads, std::span<const LI::TaggedWrite> writes) {
+        seen_reads.assign(reads.begin(), reads.end());
+        seen_writes.clear();
+        for (const LI::TaggedWrite& write : writes) {
+            seen_writes.push_back(write.address);
+        }
+        return refuse;
+    };
+    LI::DrawWords moved{9, 9};
+    LI::ReadBack refusal = LI::ReadBack::Stop;
+    CHECK_FALSE(engine.front.PrepareCall(context, *slot, moved, refusal, veto));
+    CHECK(seen_reads == std::vector<Word>{0x130});
+    CHECK(seen_writes == std::vector<Word>{0x131, LI::DrawCountRegister, LI::DrawFirstRegister, kDrawEnd});
+    CHECK(refusal == LI::ReadBack::Stop); // Left as it was
+    CHECK(moved == LI::DrawWords{9, 9});
+    CHECK_FALSE(engine.front.Busy());
+    CHECK(engine.slots->FrontHolds(*slot) == 0);
+    CHECK(engine.emitted.empty());
+    CHECK(engine.reads == 0);
+    // Not vetoed: prepared as without a veto.
+    refuse = false;
+    REQUIRE(engine.front.PrepareCall(context, *slot, moved, refusal, veto));
+    CHECK(moved == LI::DrawWords{0, 1});
+    CHECK(engine.front.Pending());
+    CHECK(engine.slots->FrontHolds(*slot) == 1);
+    CHECK(engine.emitted.empty());
+}
+
+TEST_CASE("ListIndirect draw front: a veto is asked only for a call that would be carried",
+          "[gpu-written-list-indirect]") {
+    // count + 1: refused by the dry run before the veto.
+    Ins add;
+    add.l0 = {Add, 1, Load0, Imm, 1};
+    const auto code = Decode({add, EmitTo(LI::DrawCountRegister, OutAlu0, 1, false),
+                              EmitTo(LI::DrawFirstRegister, OutLoad0), Nop()});
+    DrawEngine engine;
+    const auto slot = engine.slots->Acquire();
+    REQUIRE(slot);
+    DrawContext context = MakeDraw(engine, code);
+    int asked = 0;
+    const auto veto = [&](std::span<const Word>, std::span<const LI::TaggedWrite>) {
+        ++asked;
+        return false;
+    };
+    LI::DrawWords moved{};
+    LI::ReadBack refusal{};
+    CHECK_FALSE(engine.front.PrepareCall(context, *slot, moved, refusal, veto));
+    CHECK(refusal == LI::ReadBack::Escaped);
+    CHECK(asked == 0);
 }

@@ -45,6 +45,11 @@
         # image download (dlv), or for a query flush too (dlvq). For the arm without SL-2: "pin combo ind sl134 qmdi dlv".
         dlv      = @{ EDEN_POLICY = 'native_acquire_fences=deliver' }
         dlvq     = @{ EDEN_POLICY = 'native_acquire_fences=deliver-queries' }
+        # Step 2 of draw-path-plan 32.178 (32.180, experiment): the SL-5 draw kind with macro_on_back on, refused only by a
+        # register a back-run call owns (ldo; ldr: only by one the call reads), the carried draw posted to the render
+        # thread. Acts only with combo-sl: "combo-sl qmdi ldo"; with BAL: "combo-sl qmdi bal ldo".
+        ldo      = @{ EDEN_POLICY = 'list_draw_on_back=owner,route_carried_draw=post' }
+        ldr      = @{ EDEN_POLICY = 'list_draw_on_back=reads,route_carried_draw=post' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

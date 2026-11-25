@@ -1006,6 +1006,32 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         render_thread_on ? "on" : "not posting draws");
         }
     }
+    // docs/draw-path-plan.md 32.180: list_draw_on_back is read by the split's front (Maxwell3D::FrontTakeListDraw); said
+    // here once, with what it acts with (nothing fails silently).
+    if (const auto list_draw_on_back = Core::Policy::Session().list_draw_on_back;
+        list_draw_on_back != Core::Policy::ListDrawOnBack::Refuse) {
+        const char* const name = Core::Policy::ListDrawOnBackName(list_draw_on_back);
+        const bool on_back = Core::Policy::Session().macro_on_back != Core::Policy::MacroOnBack::Off;
+        if (Core::Policy::Session().gpu_written_lists_indirect && on_back) {
+            LOG_INFO(Render_Vulkan,
+                     "[ListDrawOnBack] list_draw_on_back={} (experiment, docs/draw-path-plan.md 32.180): an SL-5 draw "
+                     "call is carried under macro_on_back unless a back-run call owns {}; counted on the Indirect lists "
+                     "line (taken, refused by owner); the carried draw is {} (route_carried_draw)",
+                     name,
+                     list_draw_on_back == Core::Policy::ListDrawOnBack::Owner
+                         ? "the vertex count, the first vertex or a register the call reads or writes"
+                         : "a register the call reads",
+                     render_thread_on && VideoCommon::RenderRoute::active.CarriedPosted() ? "posted to the render thread"
+                     : render_thread_on                                                   ? "lent to the render thread"
+                                                                                          : "drawn on the back");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[ListDrawOnBack] list_draw_on_back={} is inactive: it acts only with gpu_written_lists=indirect "
+                        "and macro_on_back on or verify (here gpu_written_lists {}, macro_on_back {}); nothing changes",
+                        name, Core::Policy::Session().gpu_written_lists_indirect ? "indirect" : "not indirect",
+                        on_back ? "on" : "off");
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagSkipped(bool is_draw) {

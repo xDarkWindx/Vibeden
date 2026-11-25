@@ -69,7 +69,7 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-fifth to the fifty-sixth, at their defaults
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-sixth to the fifty-seventh, at their defaults
 // (today's routes) end every line.
 const std::string routes_default = [] {
     std::string text;
@@ -80,9 +80,12 @@ const std::string routes_default = [] {
     }
     return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
 }();
-// The forty-fourth (docs/draw-path-plan.md 32.175, report_fences) at its default (own) comes before them.
+// The forty-fifth (docs/draw-path-plan.md 32.180, list_draw_on_back) at its default (refuse) comes before them.
+const std::string list_draw_on_back_default =
+    ", list_draw_on_back=refuse (origin: default; compat; boundary: process)" + routes_default;
+// The forty-fourth (docs/draw-path-plan.md 32.175, report_fences) at its default (own) comes before it.
 const std::string report_fences_default =
-    ", report_fences=own (origin: default; compat; boundary: process)" + routes_default;
+    ", report_fences=own (origin: default; compat; boundary: process)" + list_draw_on_back_default;
 // The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
 const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + report_fences_default;
 // The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
@@ -1451,7 +1454,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 56);
+    CHECK(P::kEntries.size() == 57);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2908,11 +2911,11 @@ TEST_CASE("policy report_fences: own by default, batched and posted selectable, 
         ", report_fences=batched (origin: EDEN_POLICY; experimental: experiment: releases SL-2 lands behind a fence share "
         "one fence, made by the back when it runs dry, when the front drains it or after 32; off by default; boundary: "
         "process)" +
-        routes_default));
+        list_draw_on_back_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "report_fences=posted"}}), {}, settings)[0].text.ends_with(
         ", report_fences=posted (origin: EDEN_POLICY; experimental: experiment: batched, and fence-marked payload and "
         "samples reports are carried to the render thread instead of catching it up; off by default; boundary: process)" +
-        routes_default));
+        list_draw_on_back_default));
     // The policies it acts with do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced,render_thread=on"}}).report_fences == P::ReportFences::Own);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "report_fences=posted"}}).release_landing_fenced);
@@ -2933,4 +2936,48 @@ TEST_CASE("policy report_fences: own by default, batched and posted selectable, 
     CHECK(P::kEntries[43].default_mode == 0);
     CHECK(P::kEntries[43].alias.empty());
     CHECK(P::kEntries[43].parse_alias == nullptr);
+}
+
+TEST_CASE("policy list_draw_on_back: refuse by default, owner and reads selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    CHECK(Resolve().list_draw_on_back == P::ListDrawOnBack::Refuse);
+    CHECK(Resolve().resolution.problems.empty());
+    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).list_draw_on_back == P::ListDrawOnBack::Owner);
+    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}).list_draw_on_back == P::ListDrawOnBack::Reads);
+    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=refuse"}}).list_draw_on_back == P::ListDrawOnBack::Refuse);
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}), {}, settings)[0].text.ends_with(
+        ", list_draw_on_back=owner (origin: EDEN_POLICY; experimental: experiment: with macro_on_back on, an SL-5 draw "
+        "call is carried unless a back-run call owns the draw parameters or a register the call reads or writes; off by "
+        "default; boundary: process)" +
+        routes_default));
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}), {}, settings)[0].text.ends_with(
+        ", list_draw_on_back=reads (origin: EDEN_POLICY; experimental: experiment: as owner, refused only by a back-owned "
+        "register the call reads; off by default; boundary: process)" +
+        routes_default));
+    // The policies it acts with do not move it, and it moves none of them.
+    CHECK(Resolve({{"EDEN_POLICY", "gpu_written_lists=indirect,macro_on_back=verify"}}).list_draw_on_back ==
+          P::ListDrawOnBack::Refuse);
+    CHECK_FALSE(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).gpu_written_lists_indirect);
+    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}).macro_on_back == P::MacroOnBack::On);
+    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).routes == VideoCommon::RenderRoute::Selection{});
+    for (const char* raw : {"list_draw_on_back=Owner", "list_draw_on_back=", "list_draw_on_back=1",
+                            "list_draw_on_back=owner,list_draw_on_back=refuse"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.list_draw_on_back == P::ListDrawOnBack::Refuse);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[44].name == "list_draw_on_back");
+    CHECK(P::kEntries[44].modes.size() == 3);
+    CHECK(P::kEntries[44].modes[0].name == "refuse");
+    CHECK(P::kEntries[44].modes[1].name == "owner");
+    CHECK(P::kEntries[44].modes[2].name == "reads");
+    CHECK(P::kEntries[44].default_mode == 0);
+    CHECK(P::kEntries[44].alias.empty());
+    CHECK(P::kEntries[44].parse_alias == nullptr);
+    CHECK(P::kFirstRoutePolicy == 45);
+    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Refuse)} == P::kEntries[44].modes[0].name);
+    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Owner)} == P::kEntries[44].modes[1].name);
+    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Reads)} == P::kEntries[44].modes[2].name);
 }
