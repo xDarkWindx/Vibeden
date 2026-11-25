@@ -450,9 +450,11 @@ MUTATIONS = [
     ("rdl-replaced-stays-clean", RDL, r'entry\.land\.Subtract\(addr, size\);\n            entry\.clean\.Subtract\(addr, size\);', 'entry.land.Subtract(addr, size);'),
     ("rdl-pop-past-tick", RDL, r'entries\.front\(\)\.tick <= tick', 'entries.front().tick <= tick + 1'),
     ("rdl-land-wrong-offset", RDL, r'copy\.offset \+ \(lower - copy\.addr\)', 'copy.offset'),
-    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach', 'entry.land.ForEach'),
+    # Anchored on the lambda: entry.clean.ForEachInRange (CleanIn) shares the prefix.
+    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[', 'entry.land.ForEach(['),
     # 32.186 step 2: trap-async has its name and its class.
-    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync \? "trap-async"', 'NativeReadBack::TrapAsync ? "fence"'),
+    # The names are aligned by clang-format: the spaces before the '?' vary.
+    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync( +)\? "trap-async"', 'NativeReadBack::TrapAsync      ? "fence"'),
     ("nrb-async-classified-compat", REGISTRY, r'\{"trap-async", "experimental",', '{"trap-async", "compat",'),
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
     ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),
