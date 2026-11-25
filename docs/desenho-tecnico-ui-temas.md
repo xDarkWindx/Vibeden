@@ -137,6 +137,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
+| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.24, `3.22-B1` a `3.22-B3`). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -196,6 +197,34 @@ Parei por: fim da entrega.
 - `schema_check.py` pulou a validação do esquema no `theme-manifest-harness` porque `python3` do ambiente (`/opt/pyenv/shims/python3`) não tem `jsonschema`.
 
 **Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 3 commits separados como pedido (`b52bf89..12e5f52`), `qt_lint.py` rodado aqui (262 RTTI / 22 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; nenhum arquivo de `src/` precisou de ajuste para `QT_NO_CAST_*` (relato). Discordo de: nada que bloqueie. Nota ao revisor: `qt_lint.py` checa C5245 por regex sobre texto sem comentários/strings nos 4 caminhos fixos do tema/game_list/`main_window.cpp` — conferir se o escopo e o parser não têm ponto cego relevante para o objetivo de lint barato.
+
+### 3.24 Parecer do diff sobre `12e5f52` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `3.22-B1`, `3.22-B2` e `3.22-B3`.
+
+- **[B] 3.22-B1:** o lint deixa passar funções de ligação interna sem uso em arquivos que ele varre.
+  `find_unused_internal` (`tools/qt-library-harness/qt_lint.py:106`, :136) só procura `static` na
+  profundidade zero e aceita qualquer ocorrência do nome como uso. O próprio
+  `AsBackgroundLayer` (`src/yuzu/theme/style_apply.cpp:335`, em `DesktopTheme`) passou sem achado
+  ao trocar as duas chamadas por casts diretos em memória. Uma função em namespace anônimo também
+  passou quando a única outra ocorrência do nome era um método de outra classe. Fecha quando o lint
+  recusar esses dois casos e aceitar os controles com chamadas às funções.
+- **[B] 3.22-B2:** a leitura de literais deixa passar RTTI real e acusa texto dentro de literal cru.
+  `strip_comments_and_strings` (`tools/qt-library-harness/qt_lint.py:40`, :53) tratou o apóstrofo de
+  `1'000` como início de literal de caractere e ocultou um `typeid(k)` na linha seguinte.
+  Em `R"cpp("typeid(x)")cpp"`, tratou as aspas internas como delimitadores e acusou `typeid`.
+  Fecha quando os casos isolados detectarem o RTTI real na linha certa e aceitarem o literal cru.
+- **[B] 3.22-B3:** a lista de arquivos do C5245 exclui unidades de tradução tocadas pelos temas.
+  `touched_files` (`tools/qt-library-harness/qt_lint.py:203`) deixa fora, por exemplo,
+  `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp`,
+  ambos alterados em `9fe79458` (3c). Fecha quando a seleção cobrir as unidades tocadas pelos temas
+  e uma função interna sem uso num caminho antes omitido fizer o lint sair com erro.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `b52bf89^..12e5f52` e do relato 3.23, quatro sondas dirigidas em memória
+(dois escapes de C5245, um escape e um falso positivo de RTTI) e `git diff --check`.
+**Não rodou:** harnesses, auto-teste do lint, mutações e `msvc-check` já registrados em 3.23.
+O build MSVC completo segue pendente no Windows.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
