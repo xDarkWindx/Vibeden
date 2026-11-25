@@ -442,7 +442,7 @@ MUTATIONS = [
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[43\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[42].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
     # 32.216 (D6): fence outside Vulkan, the selection on it.
-    ("nrb-backend-ignored", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return selected;'),
+    ("nrb-backend-ignored", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return (vulkan || true) ? selected : NativeReadBack::Fence;'),
     ("nrb-backend-inverted", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return !vulkan ? selected : NativeReadBack::Fence;'),
     # Every mode but fence takes the traps (32.182 and 32.186).
     ("nrb-traps-only-trap", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
