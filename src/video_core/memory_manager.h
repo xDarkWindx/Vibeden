@@ -63,6 +63,12 @@ public:
         return unique_identifier;
     }
 
+    /// docs/draw-path-plan.md 32.207: the bits of the finest page of the two tables. Inside an aligned block of this size
+    /// GpuToCpuAddress is linear (each table maps whole pages of its own size, both powers of two).
+    [[nodiscard]] u64 TranslationGrainBits() const noexcept {
+        return page_bits < big_page_bits ? page_bits : big_page_bits;
+    }
+
     /// Binds a renderer to the memory manager.
     void BindRasterizer(VideoCore::RasterizerInterface* rasterizer);
 

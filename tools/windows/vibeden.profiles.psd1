@@ -66,6 +66,11 @@
         # gsv: prepares as before and compares with the one-by-one resolution (a check, slower).
         gsn      = @{ EDEN_POLICY = 'grouped_storage=needed' }
         gsv      = @{ EDEN_POLICY = 'grouped_storage=verify' }
+        # draw-path-plan 32.207 (experiment): a uniform buffer bind translates inside the slot's last page and keeps the
+        # slot's buffer while the new range stays inside it. The arm: "base-nova upm"; upmv: decides as upm, binds as before
+        # and compares (a check, slower).
+        upm      = @{ EDEN_POLICY = 'uniform_page_memo=on' }
+        upmv     = @{ EDEN_POLICY = 'uniform_page_memo=verify' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

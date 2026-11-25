@@ -48,6 +48,7 @@
 #include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/buffer_cache/grouped_storage_gate.h"
+#include "video_core/buffer_cache/uniform_page_memo.h"
 #include "video_core/buffer_cache/virtual_range_cache.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/delayed_destruction_ring.h"
@@ -455,6 +456,10 @@ public:
     bool InlineMemory(DAddr dest_address, size_t copy_size, std::span<const u8> inlined_buffer);
 
     void BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr gpu_addr, u32 size);
+    /// docs/draw-path-plan.md 32.207 (uniform_page_memo): the bind's translation through the slot's page, and the slot's
+    /// kept buffer for the new binding.
+    std::optional<DAddr> TranslateUniformBind(size_t stage, u32 index, GPUVAddr gpu_addr);
+    void KeepUniformBuffer(size_t stage, u32 index, BufferId held_buffer, Binding& binding);
 
     void DisableGraphicsUniformBuffer(size_t stage, u32 index);
 
@@ -1075,6 +1080,11 @@ private:
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::UniformBindMemoKey, DAddr>, NUM_GRAPHICS_UNIFORM_BUFFERS>,
                NUM_STAGES>
         uniform_bind_memo{};
+    /// docs/draw-path-plan.md 32.207 (uniform_page_memo, experiment): the mode (read once, in the constructor) and, per
+    /// (stage, slot), the last translated page and the buffer last resolved for the slot's binding. Touched only by the
+    /// thread that binds (the bind and UpdateUniformBuffers run under the cache's mutex on the back).
+    VideoCommon::UniformPageMemo::Mode uniform_page_mode{VideoCommon::UniformPageMemo::Mode::Off};
+    std::array<std::array<VideoCommon::UniformPageMemo::Slot, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES> uniform_page_slots{};
     /// Inventory 7.9.37 (P3): the buffer the last resolution of each storage position found when it found a single
     /// range (no segments). Row NUM_STAGES is compute (7.9.50: NUM_COMPUTE_STORAGE_BUFFERS wide, graphics as before).
     std::array<std::array<VideoCommon::BindingMemo<VideoCommon::StorageResolveMemoKey, BufferId>,

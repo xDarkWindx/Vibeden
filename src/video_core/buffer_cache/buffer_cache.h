@@ -131,6 +131,20 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      ? "is prepared as always and also resolved one by one on a copy, compared and counted (must be 0)"
                      : "resolves them one by one (ResolveStorageBinding) instead of the grouped preparation");
     }
+    // docs/draw-path-plan.md 32.207 (uniform_page_memo, experiment): read once and said.
+    uniform_page_mode = static_cast<VideoCommon::UniformPageMemo::Mode>(Core::Policy::Session().uniform_page_memo);
+    if (uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off) {
+        LOG_INFO(HW_GPU,
+                 "[UniformPageMemo] uniform_page_memo={}: a uniform buffer bind the exact memo misses translates inside "
+                 "the slot's last page (address space, mapping generation) and keeps the buffer last resolved for the "
+                 "slot while the new range lies inside it and no buffer was made or deleted (not with accurate GPU "
+                 "fences){} (docs/draw-path-plan.md 32.207)",
+                 VideoCommon::UniformPageMemo::ModeName(uniform_page_mode),
+                 uniform_page_mode == VideoCommon::UniformPageMemo::Mode::Verify
+                     ? "; verify binds as off, walks the page table and runs FindBuffer, and counts where on would "
+                       "differ (must be 0)"
+                     : "");
+    }
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1117,7 +1131,11 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
             return;
         }
     }
-    const std::optional<DAddr> device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+    // docs/draw-path-plan.md 32.207 (uniform_page_memo): off, as before; otherwise through the slot's page (same answer).
+    const bool page_memo = uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off && use_memo;
+    const BufferId held_buffer = current.buffer_id;
+    const std::optional<DAddr> device_addr =
+        page_memo ? TranslateUniformBind(stage, index, gpu_addr) : gpu_memory->GpuToCpuAddress(gpu_addr);
     if (!device_addr) {
         const u64 total = ++VideoCommon::uniform_binding_unmapped;
         VideoCommon::NoteHealth(VideoCommon::HealthSign::UniformUnmapped);
@@ -1136,10 +1154,91 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         .size = size,
         .buffer_id = BufferId{},
     };
+    if (page_memo) {
+        KeepUniformBuffer(stage, index, held_buffer, current);
+    }
     if (use_memo) {
         memo.Store(key, *device_addr);
     } else {
         memo.Clear();
+    }
+}
+
+// docs/draw-path-plan.md 32.207 (uniform_page_memo): GpuToCpuAddress through the slot's last translated page. Verify walks
+// the table always (its answer is used) and compares a kept answer with it.
+template <class P>
+std::optional<DAddr> BufferCache<P>::TranslateUniformBind(size_t stage, u32 index, GPUVAddr gpu_addr) {
+    namespace U = VideoCommon::UniformPageMemo;
+    auto& counters = VideoCommon::BackStats::shared.uniform_page_memo;
+    U::Slot& slot = uniform_page_slots[stage][index];
+    const unsigned grain = static_cast<unsigned>(gpu_memory->TranslationGrainBits());
+    const U::PageKey key = U::MakeKey(gpu_memory->GetID(), gpu_memory->CommandMapGeneration(), gpu_addr, grain);
+    const std::optional<u64> kept = slot.Translate(key, gpu_addr, grain);
+    if (kept && uniform_page_mode == U::Mode::On) {
+        U::Add(counters.translations_kept);
+        return static_cast<DAddr>(*kept);
+    }
+    const std::optional<DAddr> walked = gpu_memory->GpuToCpuAddress(gpu_addr);
+    if (kept) {
+        // Verify: what on would have answered.
+        U::Add(counters.translations_kept);
+        U::Add(counters.verify_compared);
+        if (!walked || *walked != *kept) {
+            U::Add(counters.verify_mismatches);
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU,
+                          "[UniformPageMemo] verify: stage {} slot {} gpu_addr={:#x}: the page kept {:#x}, the walk gave "
+                          "{} (the walk's is bound); {} in this session",
+                          stage, index, gpu_addr, *kept, walked ? fmt::format("{:#x}", *walked) : std::string{"nothing"},
+                          note.total);
+            }
+        }
+        return walked;
+    }
+    U::Add(counters.translations_walked);
+    if (walked && !slot.Keep(key, *walked, gpu_addr, grain, gpu_memory->CommandMapGeneration())) {
+        U::Add(counters.walks_not_kept);
+    }
+    return walked;
+}
+
+// docs/draw-path-plan.md 32.207 (uniform_page_memo): the new binding takes the slot's kept buffer when the binding it
+// replaces held it and the range lies inside it, with the epoch unmoved since UpdateUniformBuffers resolved it (FindBuffer
+// would return it: no buffer was made or deleted, and cache buffers never overlap). It is then marked dirty as
+// UpdateUniformBuffers would. Verify leaves the binding to UpdateUniformBuffers and runs FindBuffer here to compare (its
+// interference: one more FindBuffer per kept buffer, which may create one where on would have kept a wrong buffer).
+template <class P>
+void BufferCache<P>::KeepUniformBuffer(size_t stage, u32 index, BufferId held_buffer, Binding& binding) {
+    namespace U = VideoCommon::UniformPageMemo;
+    auto& counters = VideoCommon::BackStats::shared.uniform_page_memo;
+    const U::Slot& slot = uniform_page_slots[stage][index];
+    const bool has_buffer = held_buffer && held_buffer != NULL_BUFFER_ID;
+    const U::Reuse reuse = slot.Decide(channel_state, binding_epoch, has_buffer, held_buffer.index, [&] {
+        return slot_buffers[held_buffer].IsInBounds(binding.device_addr, binding.size);
+    });
+    U::Note(counters, reuse);
+    if (reuse != U::Reuse::Kept) {
+        return;
+    }
+    if (uniform_page_mode == U::Mode::On) {
+        binding.buffer_id = held_buffer;
+        if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+            channel_state->dirty_uniform_buffers[stage] |= 1U << index;
+        }
+        return;
+    }
+    const BufferId found = FindBuffer(binding.device_addr, binding.size, false);
+    U::Add(counters.verify_compared);
+    if (found != held_buffer) {
+        U::Add(counters.verify_mismatches);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[UniformPageMemo] verify: stage {} slot {} device_addr={:#x} size={:#x}: the slot kept buffer {}, "
+                      "FindBuffer gave {} (left to UpdateUniformBuffers); {} in this session",
+                      stage, index, binding.device_addr, binding.size, held_buffer.index, found.index, note.total);
+        }
     }
 }
 
@@ -3108,6 +3207,10 @@ void BufferCache<P>::UpdateUniformBuffers(size_t stage) {
         }
         // Resolve buffer
         binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
+        if (uniform_page_mode != VideoCommon::UniformPageMemo::Mode::Off) {
+            // 32.207: the epoch after the lookup (a buffer it made is part of what is kept).
+            uniform_page_slots[stage][index].Record(channel_state, binding_epoch, binding.buffer_id.index);
+        }
     });
 }
 
