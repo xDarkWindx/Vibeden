@@ -43,7 +43,7 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 | `plan.md` | a ordem do trabalho, quem espera o quê, decisões vigentes |
 | `findings.md` | o que já foi pesquisado e medido, uma linha por achado: leia antes de pesquisar |
 | `code-index.md` | todo arquivo nosso de `src/` e `tools/` e as estruturas herdadas em que nos apoiamos |
-| `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md` | o que a próxima sessão de cada papel precisa |
+| `handoff-planner.md`, `handoff-coder.md`, `handoff-reviewer.md`, `handoff-tester.md` | o que a próxima sessão de cada papel precisa (o testador é o agente que roda as partidas pelo servidor de depuração) |
 | `inbox/` | o pedido em aberto de cada papel |
 | `windows-pending.md` | o que falta mostrar numa rodada do Windows, por item |
 | `backlog.md` | itens abertos sem pedido nem dono |
