@@ -31,6 +31,7 @@ GTP = "video_core/gpu_thread_placement.h"
 GCI = "core/guest_counter_inline.h"
 RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
+RDL = "video_core/buffer_cache/read_downloads.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -425,6 +426,20 @@ MUTATIONS = [
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[45\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[44].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
+    # docs/draw-path-plan.md 32.186 (b): trap-own takes the traps and has its name.
+    ("nrb-own-no-traps", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
+    ("nrb-own-named-trap", REGISTRY, r'NativeReadBack::TrapOwn   \? "trap-own"', 'NativeReadBack::TrapOwn   ? "trap"'),
+    # 32.186 step 2: the read downloads in flight of trap-async.
+    ("rdl-push-any-tick", RDL, r'entry\.tick < entries\.back\(\)\.tick', 'false'),
+    ("rdl-rewrite-drops-landing", RDL, r'for \(Entry<Staging>& entry : entries\) \{\n            entry\.clean\.Subtract\(addr, size\);\n        \}', 'for (Entry<Staging>& entry : entries) {\n            entry.land.Subtract(addr, size);\n            entry.clean.Subtract(addr, size);\n        }'),
+    ("rdl-replaced-still-lands", RDL, r'entry\.land\.Subtract\(addr, size\);\n            entry\.clean', 'entry.clean'),
+    ("rdl-replaced-stays-clean", RDL, r'entry\.land\.Subtract\(addr, size\);\n            entry\.clean\.Subtract\(addr, size\);', 'entry.land.Subtract(addr, size);'),
+    ("rdl-pop-past-tick", RDL, r'entries\.front\(\)\.tick <= tick', 'entries.front().tick <= tick + 1'),
+    ("rdl-land-wrong-offset", RDL, r'copy\.offset \+ \(lower - copy\.addr\)', 'copy.offset'),
+    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach', 'entry.land.ForEach'),
+    # 32.186 step 2: trap-async has its name and its class.
+    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync \? "trap-async"', 'NativeReadBack::TrapAsync ? "fence"'),
+    ("nrb-async-classified-compat", REGISTRY, r'\{"trap-async", "experimental",', '{"trap-async", "compat",'),
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
     ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),
     ("rtb-arm-whole-range", RTB, r'if \(lower > next\) \{', 'if (false) {'),
@@ -461,6 +476,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/core/guest_counter_inline.cpp"),
                str(ROOT / "src/tests/video_core/read_traps.cpp"),
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
+               str(ROOT / "src/tests/video_core/read_downloads.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

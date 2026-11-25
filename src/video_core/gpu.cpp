@@ -414,29 +414,65 @@ struct GPU::Impl {
         // docs/draw-path-plan.md 32.182 (native_read_back=trap): the flush for a read also takes the GPU writes over the
         // pages read before, and the reading thread's wait is counted.
         const bool read_traps = read_traps_policy;
-        const u64 fence = RequestSyncOperation([this, raster_area, read_traps]() {
+        namespace BackStats = VideoCommon::BackStats;
+        const bool read_stats = read_traps && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                                VideoCommon::BackStatsSelection::Level::Medium);
+        // docs/draw-path-plan.md 32.186: the split of the wait (queue, operation, host GPU, wake), only with the line.
+        BackStats::ReadOpStamps stamps{};
+        BackStats::ReadOpStamps* const op_stamps = read_stats ? &stamps : nullptr;
+        const u64 request = read_stats ? BackStats::Stamp() : 0;
+        // docs/draw-path-plan.md 32.186 step 2 (trap-async): the tick of the read download the operation left in flight,
+        // written by the serving thread and read here after the wait (ordered by sync_request_mutex).
+        u64 read_tick = 0;
+        u64* const read_tick_out = &read_tick;
+        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps, read_tick_out]() {
+            const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).
             InvalidateGPUCache();
             const u64 area_size = raster_area.end_address - raster_area.start_address;
             if (read_traps) {
+                u64* const outer = BackStats::read_host_ticks;
+                BackStats::read_host_ticks = op_stamps != nullptr ? &op_stamps->host : nullptr;
                 renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
+                if (read_back_async_policy) {
+                    *read_tick_out = renderer->ReadRasterizer()->TakeReadDownloadTick();
+                }
+                BackStats::read_host_ticks = outer;
             } else {
                 renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, area_size);
             }
+            if (op_stamps != nullptr) {
+                op_stamps->start = op_start;
+                op_stamps->end = BackStats::Stamp();
+            }
         });
         gpu_thread.TickGPU(is_async);
-        const bool read_stats = read_traps && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
-                                                                             VideoCommon::BackStatsSelection::Level::Medium);
-        const u64 wait_start = read_stats ? VideoCommon::BackStats::Stamp() : 0;
+        const u64 wait_start = read_stats ? BackStats::Stamp() : 0;
         {
-            const VideoCommon::BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
+            const BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
             WaitForSyncOperation(fence);
         }
+        const u64 op_wait_end = read_stats ? BackStats::Stamp() : 0;
+        if (read_tick != 0) {
+            // The GPU side went on: this thread waits for the host GPU and lands the bytes in guest memory.
+            renderer->ReadRasterizer()->FinishRead(read_tick);
+        }
         if (read_stats) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_reads, 1);
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_wait_ticks,
-                                        VideoCommon::BackStats::Stamp() - wait_start);
+            const u64 wait_end = read_tick != 0 ? BackStats::Stamp() : op_wait_end;
+            BackStats::Add(BackStats::shared.read_back_reads, 1);
+            BackStats::Add(BackStats::shared.read_back_wait_ticks, wait_end - wait_start);
+            // Stamps of two threads on one clock: a difference that runs backwards counts as zero.
+            const auto span = [](u64 from, u64 to) { return to > from ? to - from : u64{0}; };
+            const u64 op = span(stamps.start, stamps.end);
+            BackStats::Add(BackStats::shared.read_back_queue_ticks, span(request, stamps.start));
+            BackStats::Add(BackStats::shared.read_back_op_ticks, op > stamps.host ? op - stamps.host : u64{0});
+            // trap: the serving thread's Finish; trap-async: this thread's wait and landing (FinishRead).
+            BackStats::Add(BackStats::shared.read_back_host_ticks, stamps.host + (wait_end - op_wait_end));
+            BackStats::Add(BackStats::shared.read_back_wake_ticks, span(stamps.end, op_wait_end));
+            if (read_tick != 0) {
+                BackStats::Add(BackStats::shared.read_back_async_reads, 1);
+            }
         }
         return raster_area;
     }
@@ -604,7 +640,10 @@ struct GPU::Impl {
     /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap); the policy is frozen per process.
-    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
+    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
+    /// docs/draw-path-plan.md 32.186 step 2: native_read_back=trap-async (the read's download may be left in flight).
+    const bool read_back_async_policy{Core::Policy::Session().native_read_back ==
+                                      Core::Policy::NativeReadBack::TrapAsync};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;
     /// PD2-E4-B2: the one thread that serves the sync requests at a time.

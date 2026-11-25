@@ -1076,7 +1076,7 @@ struct Memory::Impl {
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process): the arm count
     /// each core's area was made under, the count, and the armed pages of selective protection (under read_trap_mutex,
     /// a leaf: nothing else is taken under it).
-    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
+    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
     std::array<u64, Core::Hardware::NUM_CPU_CORES> read_area_generations{};
     std::atomic<u64> read_trap_generation{};
     std::mutex read_trap_mutex;

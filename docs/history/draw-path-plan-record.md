@@ -9517,3 +9517,118 @@ Parei por: fim da entrega.
 - **Critério (32.178):** `carried ... draw` acima de zero com `macro_on_back=on`; dreno `list cut` da Frente caindo de
   ~1.000/s; trabalho da trás −1,5 ms ou mais com o BAL; imagem igual.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.176 O teto sem espera de GPU no acquire: 30 a 33 ms, com a trás perto de saturar (planejador, 2026-11-25; `52a8d3af`, duas capturas do overlay do usuário, sem `.info` nem log; `docs/logs/2026-11-24-par-sl134-52a8d3a/anexo-overlay-teto-idle-*.webp`)
+
+`pin combo ind sl134 qmdi` com `native_acquire_fences=idle` (sem o SL-2 e sem `ForceFencesForAcquire`), na vista do load.
+
+| Partida | Quadro médio | Frente | Trás | Render | Trás na CPU, do quadro |
+| --- | --- | --- | --- | --- | --- |
+| sem stats | 32,9 ms | 15,1 (+5,9) | 25,8 (+3,1) | 11,8 (+11,0) | 87% |
+| `medio` | 30,1 ms | 14,8 (+5,4) | 24,9 (+2,6) | 11,6 (+10,0) | 91% |
+
+- **Medido, com ressalva:** contra 36,5 a 38,0 ms de `combo-sl` no overlay (32.170), **−5 a −7 ms**. Sem controle na mesma
+  sessão; uma partida de cada.
+- **Terceira captura, sem stats: 30,1 ms** (trás 24,5 +3,0). A sem stats de 32,9 ms era variação entre partidas (~3 ms),
+  não efeito das stats. Retiradas: "a outra ainda assentava" (usuário: nada muda depois dos 5 s iniciais) e a hipótese
+  de que as sondas encurtam a espera. **Fica: uma partida por braço não separa menos de ~3 ms.**
+- **Logs do teto (`220700` `medio`, `221600` sem stats; `Pai`, `52a8d3af`, `Release`):** trás ocupada 91,4%, dormindo
+  38 ms/s (era ~255); espera forçada de fence ~1/s (era 111/s); sono em canal suspenso 18 ms/s. A Frente agora espera a
+  trás: 317 ms/s em drenos (acquire de semáforo 219, corte de lista 173). **A trás passou a ser o limite.** O upload
+  inline pesa 8,1% da trás (~2,4 ms por quadro).
+- **É teto, não candidato:** `idle` quebra o brilho do Ocarina (`env-switches.md`); as capturas saem lavadas.
+- **A previsão de −8 a −10 ms não se confirmou; a de saturar a trás, sim** (87 a 91% na CPU contra ~71%).
+- **O que muda em 32.174:** a espera de GPU no acquire vale 5 a 7 ms e vem **antes** dos passos de trabalho; com ela fora,
+  a trás limita de fato e cada ms cortado nela deve virar quadro. A meta de 20 a 24 ms pede os dois.
+- **Candidato seguro já no `dev`:** `report_fences=batched` (32.175), que mantém o SL-2 e agrupa os fences. Mede-se
+  `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` e contra este teto; chegar perto do teto com o brilho certo decide.
+
+### 32.178 Ordem aprovada, substitui a de 32.174 (usuário, 2026-11-25; auditoria de 32.115 a 32.174 feita por outra sessão, parecer do planejador)
+
+**O que a auditoria muda (medido no log `220700`, 32.176):** SL-1, SL-3, SL-4, SL-5 e QR-1 não falharam; foram medidos com a
+Frente parada ~244 ms/s atrás do fence do SL-2 ou da espera forçada, que escondia o ganho. Sem essa espera o conjunto dá
+30,1 ms com a trás a 91%. BAL e P-4 foram julgados atrás da mesma parede.
+
+| Passo | O quê | Critério |
+| --- | --- | --- |
+| 1 | Espera de GPU no acquire: `native_acquire_fences=deliver` e `deliver-queries` (32.177), `report_fences` (32.175); rodada única contra o controle `combo-sl qmdi` e o teto | 30 a 31 ms com o brilho certo. Se `dlv` não chegar (downloads de buffer frequentes demais), reabre o SL-2 seletivo, com as cinco leituras do modo e a ordem com a render como entrada (32.177) |
+| 2 | Lote único: restaurar o BAL (código no histórico) e destravar o SL-5 de draw com `macro_on_back=on` (`Maxwell3D::FrontTakeListDraw`, saída `MacroOnBack`) | teto de 2 a 3 ms pela espera (a trás já está a 91%); o resto é o trabalho que o BAL-1 tirava da trás (−1,6 ms num par só, dentro do ruído) |
+| 3 | Lotes de trabalho da trás, cada um atrás da sua política: A, entrega do draw à render e `CatchUpRender` fora do draw; B, compute e 3D fora do draw, com o P-4 refeito | trás de ~25 para ~16 ms; perfil por função a cada lote |
+
+- **Hipóteses, não medidas:** por que `macro_on_back=off` piorou (o SL-5 de draw ativando sem o BAL-2); o P-4 ter sido cortado
+  pela metade (publicação a cada 8 palavras, `view_epoch` por par); 21 a 24 ms no fim.
+- **Não se ressuscita:** tíquete de espera na Frente (SP-T), reuso do draw inteiro (XP-4), `uniform_stream_reuse=keep` na
+  forma atual, clang-cl.
+- **Valem de 32.174:** uma partida não separa menos de ~3 ms, então duas por braço, alternadas, sem stats; vigiar o giro
+  da render; da referência, a forma; PGO por último.
+
+### 32.180 Relato: passo 2 de 32.178, BAL de volta e o SL-5 de draw com `macro_on_back=on` (`list_draw_on_back`) (codador, 2026-11-25; `82dd4f95..HEAD` do ramo do codador)
+
+```text
+Item: passo 2 de 32.178 (escopo 32.179). Commits: 2 no ramo do codador, sobre `82dd4f95`. Relato: `draw-path-plan.md` 32.180.
+Harnesses: policy-harness: 127 casos / 3.308 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  gpu-written-lists-harness: 101 casos / 63.096.993 asserções e 22 / 583.410 (ganchos), -O2 e ASan+UBSan, ordem declarada e
+  sementes 11 e 12; back-stats-harness: 47 casos / 1.280 asserções, -O2 e ASan+UBSan; frame-stats-harness `o2` (só depois do
+  revert): 524 casos / 1.347.481 asserções.
+Mutações: 11 de 11 derrubadas por asserção (`OwnedByBack` 5, veto e leituras do ensaio 3, projeção da política 3).
+msvc-check: 16 arquivos: 16 conferidos, 0 achados.
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp`, `back_thread_stats.cpp`, `gpu_split.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o draw levado com `macro_on_back=on`, a imagem, as recusas por dono e o ganho.
+Custo esperado: com `refuse` (padrão), uma comparação a mais em `FrontTakeListDraw`; com `owner`/`reads`, por entrada de draw
+  escrita pela GPU, os registradores lidos no ensaio guardados e um `RegisterUntil` por leitura e escrita (só com dono na trás).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **BAL:** revert de `e7d2a88e`; as `route_*` voltam desligadas, depois de `qmd_read`, `report_fences` e da política nova
+  (`kFirstRoutePolicy` 45). Perfis `bal` e `combo-bal` de volta.
+- **Política `list_draw_on_back`** (`refuse` padrão, `owner`, `reads`): forma (a) de 32.179. A (b) não: levar o slot à
+  chamada rodada na trás pediria o ensaio marcado no intérprete da trás. `owner` é a forma pedida (contagem, primeiro vértice,
+  lidos e escritos); `reads` só recusa pelo lido, porque a escrita da Frente já toma o registrador (`MacroOnBack::PrepareWrite`,
+  como em toda macro que ela roda) e as macros de draw indireto da trás escrevem esses dois o tempo todo (hipótese).
+- **Lacuna decidida, posse dos marcadores:** uma chamada da trás posterior ao draw levado pode ser dona de um registrador com
+  marcador. Antes de ler o slot de volta (`FrontConcretizeListDraws`) a Frente toma esses registradores (espera estreita), e ao
+  parar (`LeaveFront`) copia o valor da trás: o marcador sobrescrito sai sem escrever a palavra por cima. A leitura de macro da
+  Frente com dono na trás agora também pergunta pelo marcador. Sem teste na nuvem (`maxwell_3d.cpp`).
+- **Custo do draw levado com `combo-sl qmdi ldo` (leitura de código):** Frente: dois ensaios curtos e quatro `FrontWrite`, sem
+  dreno de corte. Trás: o `SnapshotList` ainda chama `CatchUpRender` (`DispatchCompute`) por draw e grava a cópia fora do render
+  pass; depois só a metade dela do draw (`TryPostDraw`). Render: o render pass recomeça a cada draw levado e grava
+  `vkCmdDrawIndirect`. O `post` tira o empréstimo, não o alcance da cópia: a hipótese de 32.169 fica pela metade.
+- **Rodada do Windows:** `combo-sl qmdi ldo` e `combo-sl qmdi bal ldo` contra `combo-sl qmdi`, duas por braço, alternadas, sem
+  stats, e uma `medio`; `ldr` se `refused by owner` for alto. Olhar `carried ... draw` e `taken` acima de zero, `macro_on_back`
+  em 0 entre os que caem, o dreno `list cut` da Frente, `E caught R up` por `dispatch compute`, `carried_draw post` sem
+  `lent`, o giro da render; a grama e a vegetação.
+
+### 32.181 Leitura da rodada dos passos 1 e 2: nenhum candidato fecha a espera; só `idle` sai dos 38 a 40 ms (planejador, 2026-11-25; `191f87a1`, `Release` nos 17 `.info`; `docs/logs/2026-11-25-passos12-191f87a/`; uma partida por braço, mediana das janelas `[ThreadBudget]` da cena; **primeira rodada embaixo da sacada**, `measurement.md`: o teto de 31,3 aqui não se compara com os 30,1 de 32.176)
+
+| Braço | Quadro | Trás na CPU | Observação |
+| --- | --- | --- | --- |
+| `combo-sl qmdi` (controle) | 38,5 ms | 74% | |
+| `sl134 qmdi` com `native_acquire_fences=idle` (teto) | 31,3 ms | 85% | brilho errado |
+| `pin combo ind sl134 qmdi dlv` (2 partidas, uma `medio`) | 40,0 e 38,5 | 67 a 70% | espera forçada 117/s, 267 ms/s: igual ao `quiet` |
+| o mesmo com `dlvq` | 40,0 | 68% | |
+| `combo-sl qmdi rfb` (2, uma `medio`) | 40,0 e 40,0 | 72 a 75% | 1,5 release por fence; 1,64 ms do release ao pouso; Frente dormindo 255 ms/s |
+| `combo-sl qmdi rfp` | 40,0 | 74% | |
+| `... dlv bal` | 38,5 | 69% | o BAL sozinho não muda |
+| `ldo`, com ou sem `bal`, `rfp` ou `dlv` (7 partidas) | 47,6 a 50,0 | 56 a 63% | giro da render +5 ms |
+
+- **`deliver`: sem ganho.** Força como o `quiet`. O motivo por campo não saiu: a linha `Acquire fence waits (D5)` só imprimia
+  no nível `full` (corrigido neste commit: agora `medium`). Hipótese: há download de buffer pendente em quase todo acquire
+  (`PopAsyncBuffers` 36 MiB/s nesta partida).
+- **`report_fences`: sem ganho.** O lote junta só 1,5 release por fence; a Frente segue dormindo atrás do pouso.
+- **`list_draw_on_back`: piora 9 a 11 ms, descartado nesta forma.** O tipo draw ativa (828/s levados, 0 recusados), mas
+  **787/s são draws de pipeline de mesh, que leem o slot de volta: 339 ms/s em `slots read`** e nenhum draw indireto.
+  É também a explicação medida da piora do `mob0` (32.169). Sem draw indireto para mesh, o SL-5 de draw não serve.
+- **Conclusão medida:** todo modo que faz o acquire esperar a GPU fica em 38 a 40 ms; só `idle` (31,3) sai, com a imagem
+  errada. Agrupar ou filtrar a espera não basta: ela é necessária para alguma leitura do jogo e cara em todas.
+- **O que a referência faz (verificado em `xLichx` `1d471c6`):** não espera a GPU no acquire nem baixa a cada fence nos
+  títulos nativos (`buffer_cache.h`, `preflush = !g_nx2_ampere`); arma proteção de leitura só nas páginas que a GPU
+  escreve, até a primeira leitura (`Memory::RasterizerArmReadTraps`), e a thread do jogo que lê espera só o seu download
+  (`GPU::OnCPURead`, `FinishRead`), com a thread da GPU seguindo.
+- **Correção a um relato recebido:** nas nossas partidas `use_reactive_flushing` está ligado (log), não desligado. Por que
+  o brilho quebra em `idle` mesmo com a proteção geral ligada **não está explicado**; é a primeira pergunta do porte.
+- **Próximo (substitui o passo 1 de 32.178):** portar o par da referência, armadilhas de leitura seletivas e leitura
+  assíncrona na thread do jogo, como experimento desligado, medido com `idle`. Passo 2 fica só com o BAL, sem ganho medido.
+

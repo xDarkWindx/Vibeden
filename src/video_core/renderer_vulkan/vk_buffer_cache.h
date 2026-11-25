@@ -140,6 +140,14 @@ public:
 
     void Finish();
 
+    /// docs/draw-path-plan.md 32.186 (native_read_back=trap-async): submits what was recorded, without waiting, and
+    /// returns the tick of that submission. The recording thread only (as Finish).
+    [[nodiscard]] u64 SubmitForHostRead();
+
+    /// Waits for the device to reach a submitted tick, on the master semaphore only (no Flush, no cap): any thread, the
+    /// reading guest thread included.
+    void WaitForHostRead(u64 tick);
+
     u64 GetDeviceLocalMemory() const;
 
     u64 GetDeviceMemoryUsage() const;
