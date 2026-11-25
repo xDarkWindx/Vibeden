@@ -10279,3 +10279,26 @@ das 7 ou 8 da janela. Imagem a olho no print da cena: igual nos três braços.
   (sem log). O log da partida de captura do `nrte` se perdeu numa interrupção; o da `dhl` é o `143602`. O `144041` é um
   teste da rota encurtada que parou na lista de saves.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.197 Rodada do Windows de 32.196: o par do Bananza, `nrte` 35,9 ms contra o controle 38,9 (testador, 2026-11-25; build `b926b3c6`, `Release`; logs `5bf5c44`)
+
+Bananza na caverna (File 2), quatro `medio` alternadas na mesma sessão, todas pela rota (`7fa73bf5`: 40 s parado),
+nenhum comando dentro da janela. Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit`
+menos 6); linhas, média das 7 da janela. Imagem a olho no print da cena: igual nos quatro. As quatro fecharam sem travar.
+
+| Partida | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Trás ocupada | `Finish` da trás |
+| --- | --- | --- | --- | --- | --- | --- |
+| controle `combo-sl qmdi` (1) | 38,9 ms | 22,7 | 182 | 30 | 80,7% | 489/s |
+| `pin combo ind sl134 qmdi idle nrte` (1) | 34,1 ms | 23,3 | 22 | 29 | 84,1% | 445/s |
+| controle (2) | 38,9 ms | 23,2 | 172 | 31 | 79,5% | 488/s |
+| `nrte` (2) | 37,6 ms | 23,9 | 140 | 31 | 81,2% | 471/s |
+
+- **Médias:** controle 38,9 ms (as duas iguais), `nrte` 35,9 ms (34,1 e 37,6: ruído de 3,5 ms entre as duas).
+- **Leitura de volta (`nrte`):** `outside the address space` 0/s; leituras que esperaram 0,6 e 0,7/s, de 0,36 e 0,24
+  ms; cópias adiantadas 336 e 304/s (17,1 e 15,7 MiB/s), 0 caídas pelo teto, 306 e 278/s servidas por bytes pousados
+  antes, perdidas 0,43/s.
+- **Ressalvas:** o `Finish` da trás fica perto de 470/s nos dois braços (não é da leitura de volta: as leituras que
+  esperam são menos de 1/s). Em 32.194 o controle foi dirigido à mão e deu 34,1 ms; aqui, pela rota, 38,9 nas duas.
+

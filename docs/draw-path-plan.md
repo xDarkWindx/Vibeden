@@ -207,26 +207,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Travamento ao fechar** numa partida `nrte` de `b926b3c6` (o processo parou de responder depois do `quit`), contra
   nenhum em 7 de `d08ba6e2`: anotado, sem causa; repetir antes de culpar o `nrte`.
 
-### 32.197 Rodada do Windows de 32.196: o par do Bananza, `nrte` 35,9 ms contra o controle 38,9 (testador, 2026-11-25; build `b926b3c6`, `Release`; logs `5bf5c44`)
-
-Bananza na caverna (File 2), quatro `medio` alternadas na mesma sessão, todas pela rota (`7fa73bf5`: 40 s parado),
-nenhum comando dentro da janela. Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit`
-menos 6); linhas, média das 7 da janela. Imagem a olho no print da cena: igual nos quatro. As quatro fecharam sem travar.
-
-| Partida | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Trás ocupada | `Finish` da trás |
-| --- | --- | --- | --- | --- | --- | --- |
-| controle `combo-sl qmdi` (1) | 38,9 ms | 22,7 | 182 | 30 | 80,7% | 489/s |
-| `pin combo ind sl134 qmdi idle nrte` (1) | 34,1 ms | 23,3 | 22 | 29 | 84,1% | 445/s |
-| controle (2) | 38,9 ms | 23,2 | 172 | 31 | 79,5% | 488/s |
-| `nrte` (2) | 37,6 ms | 23,9 | 140 | 31 | 81,2% | 471/s |
-
-- **Médias:** controle 38,9 ms (as duas iguais), `nrte` 35,9 ms (34,1 e 37,6: ruído de 3,5 ms entre as duas).
-- **Leitura de volta (`nrte`):** `outside the address space` 0/s; leituras que esperaram 0,6 e 0,7/s, de 0,36 e 0,24
-  ms; cópias adiantadas 336 e 304/s (17,1 e 15,7 MiB/s), 0 caídas pelo teto, 306 e 278/s servidas por bytes pousados
-  antes, perdidas 0,43/s.
-- **Ressalvas:** o `Finish` da trás fica perto de 470/s nos dois braços (não é da leitura de volta: as leituras que
-  esperam são menos de 1/s). Em 32.194 o controle foi dirigido à mão e deu 34,1 ms; aqui, pela rota, 38,9 nas duas.
-
 ### 32.198 Leitura de 32.197 e o que falta para a base nova virar padrão (planejador, 2026-11-25; logs `5bf5c44`, guardados em `docs/logs/2026-11-25-bananza-b926b3c/`)
 
 - **Bananza, dois pares pela rota:** controle 38,9 e 38,9 ms, `nrte` 34,1 e 37,6 (média 35,9): **−3,0 ms, sem regressão**;
@@ -618,3 +598,23 @@ Parei por: fim da entrega.
   (`trap-async`/`trap-early`) que o desligamento nunca submete. Defeito a corrigir antes da promoção.
 - **Próximo:** o codador corrige o travamento (achar quem espera no desligamento) e retira `render_catch_ups`; o
   testador roda os experimentos de 32.207 (`gsn`, `upm`, `dhs`).
+
+### 32.209 Travamento ao fechar com `trap-early`: dois núcleos presos na espera da leitura de volta depois que a GPU saiu (testador, 2026-11-25; build `74e394fc`; log `175130`, dump no PC)
+
+Reproduzido à mão pelo usuário (`trap-early-check`, fechado pelo menu, sem o servidor de depuração): o log para em
+`Force stopping EmuThread` e no fim do FrameStats aos 95,9 s, a janela fica "não está respondendo". Minidump só com as
+pilhas (`20261125-hang-trap-early-check-74e394f.dmp`, 2,6 MB, em `logs\` da instalação; não vai pelo `logs -Push`), lido
+com o PDB do build por varredura da pilha (hipótese de grau médio: a varredura pode pegar quadros velhos).
+
+- **Interface:** `MainWindow::closeEvent` → `OnExit` → `OnEmulationStopped` → `QThread::wait`.
+- **`EmuControlThread`:** `EmuThread::run` → `Core::System::Impl::ShutdownMainProcess` → `KernelCore::SuspendEmulation` →
+  `KThread::DummyThreadBeginWait`.
+- **`CPUCore_2` e `CPUCore_3`:** `Memory::Impl::Read32` → `HandleRasterizerDownload` → `Tegra::GPU::OnCPURead` →
+  `GPU::Impl::WaitForSyncOperation` → `Cnd_wait`, com `BufferCache::ReadTrapFlushArea` na pilha. Os outros quatro
+  núcleos estão ociosos (`PhysicalCore::Idle`).
+- **As threads `GPU` e `GPUBack` não existem mais no dump;** `GPURender` segue em `RenderThread::Channel<64>::Loop`,
+  `GPUFencingThread` em `ReleaseThreadFunc`.
+- **Hipótese:** no desligamento a thread da GPU sai antes; uma leitura do convidado parada na espera da operação de
+  sincronia nunca é atendida e o `SuspendEmulation` espera por ela. Casa com as três ocorrências (32.195 `nrte`, 32.206
+  e esta `trap-early-check`), todas com `trap-early`, e com ser raro (depende de um núcleo estar numa leitura armada
+  na hora). O que derrubaria: um travamento igual sem `native_read_back` armando leituras.
