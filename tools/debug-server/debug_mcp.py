@@ -20,6 +20,7 @@ import math
 import os
 import socket
 import sys
+import time
 
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
 DEFAULT_SERVER = "127.0.0.1:6545"
@@ -174,6 +175,20 @@ TOOLS = [
                        "current state.",
         "inputSchema": {"type": "object", "properties": {"on": {"type": "boolean"}}},
     },
+    {
+        "name": "quit",
+        "description": "Stops the emulation the way a game that exits does (no confirmation "
+                       "dialog), then waits up to timeout_s (default 30) for the debug server to "
+                       "go away, which confirms the stop. The main window stays open: close it "
+                       "with CloseMainWindow() (no dialog once no game runs) so vibeden.ps1 run "
+                       "saves the log and the report. Fails when nothing listens, when the "
+                       "frontend has no exit path, or when the emulator still answers at the "
+                       "timeout.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"timeout_s": {"type": "integer", "minimum": 1, "maximum": 120}},
+        },
+    },
 ]
 
 TOOL_NAMES = {tool["name"] for tool in TOOLS}
@@ -200,6 +215,24 @@ class Emulator:
         self.sock = None
         self.buffer = b""
 
+    def address(self):
+        return f"{self.host}:{self.port}"
+
+    def not_listening_error(self):
+        return EmulatorError(
+            f"nothing listens on {self.address()}: start the emulator with "
+            f"EDEN_NX2_DEBUG_SERVER={self.address()} and boot a game")
+
+    def listening(self):
+        """Whether the debug server accepts a connection now (a probe, closed at once)."""
+        try:
+            socket.create_connection((self.host, self.port), timeout=2).close()
+        except ConnectionRefusedError:
+            return False
+        except OSError as error:
+            raise EmulatorError(f"cannot probe {self.address()}: {error}") from error
+        return True
+
     def call(self, method, params, timeout):
         for attempt in (0, 1):
             try:
@@ -222,9 +255,7 @@ class Emulator:
                 self.close()
                 if isinstance(error, socket.timeout):
                     raise EmulatorError(f"no answer within {timeout} s") from error
-                raise EmulatorError(
-                    f"nothing listens on {self.host}:{self.port}: start the emulator with "
-                    f"EDEN_NX2_DEBUG_SERVER={self.host}:{self.port} and boot a game") from error
+                raise self.not_listening_error() from error
             except OSError as error:
                 # A stale connection from an earlier boot: reconnect once.
                 self.close()
@@ -258,12 +289,42 @@ class Adapter:
         if name not in TOOL_NAMES:
             raise EmulatorError(f"unknown tool {name}")
         params = dict(arguments)
+        if name == "quit":
+            return self.quit(params), None
         timeout = max(int(params.get("timeout_s", default_timeout(name, params))), 1) + 30
         result = self.emulator.call(name, params, timeout)
         if name == "screenshot":
             png = result.pop("png_base64", None)
             return result, base64.b64decode(png) if png else None
         return result, None
+
+    def quit(self, params):
+        """Asks the emulator to stop, then confirms it by the debug server going away: the
+        shutdown destroys the server, so the reply itself may be lost in the race."""
+        wait = int(params.get("timeout_s", 30))
+        if not 1 <= wait <= 120:
+            raise ValueError("timeout_s must be 1 to 120")
+        emulator = self.emulator
+        if not emulator.listening():
+            raise emulator.not_listening_error()
+        begin = time.monotonic()
+        try:
+            reply = emulator.call("quit", {}, 10)
+        except EmulatorError as error:
+            # A lost reply is fine once the server is gone; an error it answered is not.
+            if emulator.sock is not None or emulator.listening():
+                raise
+            reply = {"stopping": True, "reply": f"lost in the shutdown ({error})"}
+        emulator.close()
+        while emulator.listening():
+            if time.monotonic() - begin >= wait:
+                raise EmulatorError(
+                    f"the emulator still answers on {emulator.address()} {wait} s after quit: the "
+                    "frontend did not stop the emulation")
+            time.sleep(0.25)
+        return {**reply, "stopped": True, "elapsed_s": round(time.monotonic() - begin, 2),
+                "next": "the main window stays open: close it (CloseMainWindow(); no dialog "
+                        "once no game runs) so vibeden.ps1 run saves the log and the report"}
 
     def call_tool(self, name, arguments):
         result, png = self.run(name, arguments)

@@ -1105,12 +1105,13 @@ void System::RegisterExitCallback(ExitCallback&& callback) {
     impl->exit_callback = std::move(callback);
 }
 
-void System::Exit() {
+bool System::Exit() {
     if (impl->exit_callback) {
         impl->exit_callback();
-    } else {
-        LOG_CRITICAL(Core, "exit_callback must be initialized by the frontend");
+        return true;
     }
+    LOG_CRITICAL(Core, "exit_callback must be initialized by the frontend");
+    return false;
 }
 
 void System::RegisterApplicationChangedCallback(ApplicationChangedCallback&& callback) {

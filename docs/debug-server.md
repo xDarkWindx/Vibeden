@@ -7,7 +7,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | Item | Estado | Onde |
 | --- | --- | --- |
 | DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
-| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `aguarda pedido` (na caixa do codador, depois da entrega em curso) | seção 3 |
+| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `em implementação` | seções 3 e 4 |
 
 ## 1. Como usar
 
@@ -34,6 +34,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | `input`, `input_sequence` | segura botões e analógicos no jogador 1 (ou portátil) por N quadros apresentados, passos seguidos; solta em qualquer saída |
 | `speed_limit` | tira ou devolve o limite de velocidade (para passar logos e menus; devolva antes de medir) |
 | `read_memory`, `search_memory` | lê até 64 KiB da memória virtual do convidado; procura um padrão de bytes no heap ou no espaço todo |
+| `quit` | para a emulação como um jogo que sai (sem o diálogo) e espera o servidor sumir (`timeout_s`, padrão 30); a janela principal fica aberta (seção 4.1) |
 
 A entrada é contada em **quadros apresentados**, não em tempo: um quadro lento estica o passo no relógio, não em
 quadros, e o mesmo roteiro move a câmera igual em cada partida. Os botões injetados somam com os do usuário; um
@@ -107,4 +108,20 @@ nesta ordem: (2) `quit`, (3) espera por FPS estável, (5) `run -DebugServer`, (6
 rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e só se não tocarem a frente de UI
 (`src/yuzu/`, ramo de temas): a cauda da janela medida já sai do CSV (`perf_report --from/--to`) e o brilho se vê no
 `screenshot` do quadro do jogo, sem o overlay.
+
+## 4. DS-2: a entrega (codador, 2026-11-25)
+
+### 4.1 `quit`
+
+- **Caminho:** `System::Exit`, o mesmo de um jogo que sai (`svc_process.cpp`, `window_system.cpp`). No Qt, o callback de
+  `main_window.cpp` (`RegisterExitCallback`) para a thread de emulação e chama `MainWindow::OnExit` → `ShutdownGame`,
+  sem `ConfirmShutdownGame` (verificado). `System::Exit` passou a dizer se havia callback; sem ele, `quit` é erro.
+- **A janela principal fica aberta** (verificado: nenhum caminho do núcleo fecha o `MainWindow` sem tocar `src/yuzu/`).
+  Sem jogo, `ConfirmClose` não pergunta (`emu_thread` nulo), então `CloseMainWindow()` fecha sem diálogo e o `run` salva
+  log e relatório (hipótese até a primeira rodada). Para o `quit` fechar o app sozinho, o frontend precisaria, no
+  callback de saída, de um pedido que vire `close()` do `MainWindow` (por exemplo, um sinal novo do `GRenderWindow`
+  ligado a `MainWindow::close`, só quando o pedido vem do servidor).
+- **Confirmação:** o desligamento destrói o servidor e pode engolir a resposta; o adaptador confirma pelo servidor
+  sumir (sonda de conexão a cada 0,25 s) e falha se nada escutava antes, se o emulador respondeu erro ou se ainda
+  responde ao fim de `timeout_s`.
 

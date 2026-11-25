@@ -113,6 +113,12 @@ struct Png {
 [[nodiscard]] Png CaptureScreenshot(System& system, u32 height, std::chrono::seconds timeout,
                                     const std::atomic<bool>& stop);
 
+/// The quit tool: asks the frontend to stop the emulation through System::Exit, the path a game
+/// that exits takes (in the Qt frontend, MainWindow::ShutdownGame, with no confirmation dialog).
+/// The main window stays open: docs/debug-server.md 4.1. Throws std::runtime_error when no
+/// frontend registered an exit callback.
+[[nodiscard]] nlohmann::json RequestExit(System& system);
+
 /// The service when EDEN_NX2_DEBUG_SERVER is set and it can listen, otherwise null.
 [[nodiscard]] std::unique_ptr<Service> MaybeStartService(System& system, std::string title,
                                                          u64 program_id);

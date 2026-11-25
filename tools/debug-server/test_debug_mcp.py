@@ -33,6 +33,9 @@ class FakeEmulator:
         self.listener.listen()
         self.port = self.listener.getsockname()[1]
         self.requests = []
+        # quit: "stop" answers and stops listening, "linger" answers and keeps listening,
+        # "refuse" answers an error (no frontend exit path).
+        self.on_quit = "stop"
         threading.Thread(target=self.serve, daemon=True).start()
 
     def answer(self, request):
@@ -49,6 +52,10 @@ class FakeEmulator:
             return {"result": {"previous": True, "on": request["params"].get("on", True)}}
         if method in ("input", "input_sequence"):
             return {"result": {"controller": "player1", "frames": 3}}
+        if method == "quit":
+            if self.on_quit == "refuse":
+                return {"error": "no frontend registered an exit callback"}
+            return {"result": {"stopping": True}}
         return {"error": f"unknown method \"{method}\""}
 
     def serve(self):
@@ -64,6 +71,9 @@ class FakeEmulator:
                     response = {"id": request["id"], **self.answer(request)}
                     stream.write(json.dumps(response).encode() + b"\n")
                     stream.flush()
+                    if request["method"] == "quit" and self.on_quit == "stop":
+                        self.listener.close()
+                        return
 
     def close(self):
         self.listener.close()
@@ -98,7 +108,7 @@ class AdapterTest(unittest.TestCase):
                  ["result"]["tools"]]
         self.assertEqual(names, ["status", "frame_times", "screenshot", "log_tail", "log_filter",
                                  "read_memory", "search_memory", "input", "input_sequence",
-                                 "speed_limit"])
+                                 "speed_limit", "quit"])
         self.assertEqual(self.adapter.handle({"id": 3, "method": "bogus"})["error"]["code"], -32601)
 
     def test_frame_times_is_forwarded(self):
@@ -156,6 +166,30 @@ class AdapterTest(unittest.TestCase):
         self.assertFalse(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"]), {"previous": True, "on": False})
         self.assertEqual(self.fake.requests[-1]["params"], {"on": False})
+
+    def test_quit_waits_for_the_server_to_go_away(self):
+        result = self.call("quit")
+        self.assertFalse(result["isError"], result)
+        reply = json.loads(result["content"][0]["text"])
+        self.assertTrue(reply["stopped"])
+        self.assertIn("CloseMainWindow", reply["next"])
+        self.assertEqual(self.fake.requests[-1], {"id": self.fake.requests[-1]["id"],
+                                                  "method": "quit", "params": {}})
+        # Nothing listens any more: a second quit says how to start the emulator.
+        again = self.call("quit")
+        self.assertTrue(again["isError"])
+        self.assertIn("EDEN_NX2_DEBUG_SERVER", again["content"][0]["text"])
+
+    def test_quit_fails_when_the_emulator_keeps_running(self):
+        self.fake.on_quit = "linger"
+        result = self.call("quit", {"timeout_s": 1})
+        self.assertTrue(result["isError"])
+        self.assertIn("still answers", result["content"][0]["text"])
+        self.fake.on_quit = "refuse"
+        refused = self.call("quit", {"timeout_s": 1})
+        self.assertTrue(refused["isError"])
+        self.assertIn("no frontend", refused["content"][0]["text"])
+        self.assertTrue(self.call("quit", {"timeout_s": 0})["isError"])
 
     def test_restarted_emulator_is_reconnected(self):
         self.call("status")
