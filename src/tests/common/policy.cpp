@@ -69,14 +69,8 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-eighth (docs/draw-path-plan.md 32.207, uniform_page_memo) at its default (off) is the last.
-const std::string uniform_page_memo_default = ", uniform_page_memo=off (origin: default; compat; boundary: process)";
-// The forty-seventh (docs/draw-path-plan.md 32.207, grouped_storage) at its default (always) comes before it.
-const std::string grouped_storage_default =
-    ", grouped_storage=always (origin: default; compat; boundary: process)" + uniform_page_memo_default;
-// The forty-sixth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (word) comes before it.
-const std::string inline_upload_runs_default =
-    ", inline_upload_runs=word (origin: default; compat; boundary: process)" + grouped_storage_default;
+// The forty-sixth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (word) is the last.
+const std::string inline_upload_runs_default = ", inline_upload_runs=word (origin: default; compat; boundary: process)";
 // The forty-fifth (docs/draw-path-plan.md 32.193, draw_handoff) at its default (walk) comes before it.
 const std::string draw_handoff_default =
     ", draw_handoff=walk (origin: default; compat; boundary: process)" + inline_upload_runs_default;
@@ -1423,7 +1417,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 48);
+    CHECK(P::kEntries.size() == 46);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -3008,8 +3002,7 @@ TEST_CASE("policy inline_upload_runs: word by default, run selectable, said in t
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}), {}, settings)[0].text.ends_with(
         ", inline_upload_runs=run (origin: EDEN_POLICY; experimental: experiment: a compute macro's upload words that "
         "follow each other in the ring are written as one inline upload per 4 KiB page; off by default; boundary: "
-        "process)" +
-        grouped_storage_default));
+        "process)"));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early,draw_handoff=lean"}}).inline_upload_runs ==
           P::InlineUploadRuns::Word);
@@ -3030,83 +3023,4 @@ TEST_CASE("policy inline_upload_runs: word by default, run selectable, said in t
     CHECK(P::kEntries[45].default_mode == 0);
     CHECK(P::kEntries[45].alias.empty());
     CHECK(P::kEntries[45].parse_alias == nullptr);
-}
-
-TEST_CASE("policy grouped_storage: always by default, needed and verify selectable, said in the effective line; no alias",
-          "[policy-pure]") {
-    // docs/draw-path-plan.md 32.207.
-    CHECK(Resolve().grouped_storage == P::GroupedStorage::Always);
-    CHECK(Resolve().resolution.selected[46].origin == M::Origin::Default);
-    CHECK(Resolve({{"EDEN_POLICY", "grouped_storage=needed"}}).grouped_storage == P::GroupedStorage::Needed);
-    CHECK(Resolve({{"EDEN_POLICY", "grouped_storage=verify"}}).grouped_storage == P::GroupedStorage::Verify);
-    CHECK(Resolve({{"EDEN_POLICY", "grouped_storage=always"}}).grouped_storage == P::GroupedStorage::Always);
-    CHECK(Resolve({{"EDEN_POLICY", "grouped_storage=needed"}}).resolution.problems.empty());
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "grouped_storage=needed"}}), {}, settings)[0].text.ends_with(
-        ", grouped_storage=needed (origin: EDEN_POLICY; experimental: experiment: a native draw or dispatch whose storage "
-        "bindings are each one contiguous range, with no overlap, resolves them one by one instead of the grouped "
-        "preparation; off by default; boundary: process)" +
-        uniform_page_memo_default));
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "grouped_storage=verify"}}), {}, settings)[0].text.ends_with(
-        ", grouped_storage=verify (origin: EDEN_POLICY; experimental: experiment: prepares as always and compares with the "
-        "one-by-one resolution where needed would skip, counting the differences; off by default; boundary: process)" +
-        uniform_page_memo_default));
-    // The policies of its measuring arm do not move it, and it moves none of them.
-    CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early"}}).grouped_storage ==
-          P::GroupedStorage::Always);
-    CHECK(Resolve({{"EDEN_POLICY", "grouped_storage=needed"}}).geometry_bind_memo == Resolve().geometry_bind_memo);
-    for (const char* raw : {"grouped_storage=Needed", "grouped_storage=", "grouped_storage=1",
-                            "grouped_storage=needed,grouped_storage=always"}) {
-        INFO(raw);
-        const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.grouped_storage == P::GroupedStorage::Always);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems.front().level == M::Level::Error);
-    }
-    CHECK(P::kEntries[46].name == "grouped_storage");
-    CHECK(P::kEntries[46].modes.size() == 3);
-    CHECK(P::kEntries[46].modes[0].name == "always");
-    CHECK(P::kEntries[46].modes[1].name == "needed");
-    CHECK(P::kEntries[46].modes[2].name == "verify");
-    CHECK(P::kEntries[46].default_mode == 0);
-    CHECK(P::kEntries[46].alias.empty());
-    CHECK(P::kEntries[46].parse_alias == nullptr);
-}
-
-TEST_CASE("policy uniform_page_memo: off by default, on and verify selectable, said in the effective line; no alias",
-          "[policy-pure]") {
-    // docs/draw-path-plan.md 32.207.
-    CHECK(Resolve().uniform_page_memo == P::UniformPageMemo::Off);
-    CHECK(Resolve().resolution.selected[47].origin == M::Origin::Default);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=on"}}).uniform_page_memo == P::UniformPageMemo::On);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=verify"}}).uniform_page_memo == P::UniformPageMemo::Verify);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=off"}}).uniform_page_memo == P::UniformPageMemo::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=on"}}).resolution.problems.empty());
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "uniform_page_memo=on"}}), {}, settings)[0].text.ends_with(
-        ", uniform_page_memo=on (origin: EDEN_POLICY; experimental: experiment: a uniform buffer bind translates inside "
-        "the slot's last page and keeps the slot's buffer while the range stays inside it; off by default; boundary: "
-        "process)"));
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "uniform_page_memo=verify"}}), {}, settings)[0].text.ends_with(
-        ", uniform_page_memo=verify (origin: EDEN_POLICY; experimental: experiment: decides as on, binds as off, compares "
-        "and counts the differences; off by default; boundary: process)"));
-    // The policies of its measuring arm do not move it, and it moves none of them.
-    CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,uniform_stream_reuse=keep,grouped_storage=needed"}})
-              .uniform_page_memo == P::UniformPageMemo::Off);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=on"}}).grouped_storage == P::GroupedStorage::Always);
-    CHECK(Resolve({{"EDEN_POLICY", "uniform_page_memo=on"}}).uniform_stream_reuse == Resolve().uniform_stream_reuse);
-    for (const char* raw : {"uniform_page_memo=On", "uniform_page_memo=", "uniform_page_memo=1",
-                            "uniform_page_memo=on,uniform_page_memo=off"}) {
-        INFO(raw);
-        const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.uniform_page_memo == P::UniformPageMemo::Off);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems.front().level == M::Level::Error);
-    }
-    CHECK(P::kEntries[47].name == "uniform_page_memo");
-    CHECK(P::kEntries[47].modes.size() == 3);
-    CHECK(P::kEntries[47].modes[0].name == "off");
-    CHECK(P::kEntries[47].modes[1].name == "on");
-    CHECK(P::kEntries[47].modes[2].name == "verify");
-    CHECK(P::kEntries[47].default_mode == 0);
-    CHECK(P::kEntries[47].alias.empty());
-    CHECK(P::kEntries[47].parse_alias == nullptr);
 }

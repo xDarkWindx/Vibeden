@@ -645,43 +645,10 @@ inline constexpr std::array<Machine::Mode, 2> kInlineUploadRunsModes{{
      "experiment: a compute macro's upload words that follow each other in the ring are written as one inline upload "
      "per 4 KiB page; off by default"},
 }};
-// grouped_storage (experiment, docs/draw-path-plan.md 32.207): whether a native draw or dispatch runs the grouped storage
-// preparation (buffer_cache.h PrepareGroupedStorage) when it does not need it. "always" (the default) as before: every
-// native draw and dispatch prepares. "needed" (experiment): when every enabled storage binding is null or one
-// device-contiguous range, and no two of them overlap in GPU or device addresses unless they are the same range
-// (video_core/buffer_cache/grouped_storage_gate.h), each binding is resolved on its own (ResolveStorageBinding, with its
-// memo), which gives the same buffers. "verify": prepares as always and, where needed would skip, resolves each binding
-// the per-binding way on a copy and compares, counted and logged. Read once per process. No alias. Destination:
-// promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kGroupedStorageModes{{
-    {"always", "compat", ""},
-    {"needed", "experimental",
-     "experiment: a native draw or dispatch whose storage bindings are each one contiguous range, with no overlap, "
-     "resolves them one by one instead of the grouped preparation; off by default"},
-    {"verify", "experimental",
-     "experiment: prepares as always and compares with the one-by-one resolution where needed would skip, counting the "
-     "differences; off by default"},
-}};
-// uniform_page_memo (experiment, docs/draw-path-plan.md 32.207): the bind of a graphics uniform buffer that the exact-
-// address memo misses (a constant buffer pointer sliding through a ring). "off" (the default) as before: the address is
-// translated by walking the page table and the binding waits for FindBuffer at the draw. "on" (experiment): the slot
-// keeps its last translated page (address space, mapping generation) and translates inside it from the kept base, and
-// keeps the buffer UpdateUniformBuffers last resolved for it (channel, binding_epoch): a new range inside that buffer
-// while the epoch has not moved takes it without FindBuffer (video_core/buffer_cache/uniform_page_memo.h). Not with
-// accurate GPU fences. "verify": decides as on, binds as off and compares (the walk's address, FindBuffer's buffer),
-// counted and logged. Read once per process. No alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kUniformPageMemoModes{{
-    {"off", "compat", ""},
-    {"on", "experimental",
-     "experiment: a uniform buffer bind translates inside the slot's last page and keeps the slot's buffer while the "
-     "range stays inside it; off by default"},
-    {"verify", "experimental",
-     "experiment: decides as on, binds as off, compares and counts the differences; off by default"},
-}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 48> kEntries{{
+inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -742,8 +709,6 @@ inline constexpr std::array<Machine::Entry, 48> kEntries{{
     {"native_read_back", kNativeReadBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_handoff", kDrawHandoffModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"inline_upload_runs", kInlineUploadRunsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"grouped_storage", kGroupedStorageModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"uniform_page_memo", kUniformPageMemoModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -796,14 +761,6 @@ enum class DrawHandoff : std::uint8_t { Walk = 0, Lean = 1, Verify = 2, VerifySe
 /// Projection of inline_upload_runs, in the order of its modes (docs/draw-path-plan.md 32.199;
 /// video_core/inline_upload_runs.h Mode takes the same values).
 enum class InlineUploadRuns : std::uint8_t { Word = 0, Run = 1 };
-
-/// Projection of grouped_storage, in the order of its modes (docs/draw-path-plan.md 32.207;
-/// video_core/buffer_cache/grouped_storage_gate.h Mode takes the same values).
-enum class GroupedStorage : std::uint8_t { Always = 0, Needed = 1, Verify = 2 };
-
-/// Projection of uniform_page_memo, in the order of its modes (docs/draw-path-plan.md 32.207;
-/// video_core/buffer_cache/uniform_page_memo.h Mode takes the same values).
-enum class UniformPageMemo : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -919,10 +876,6 @@ struct Snapshot {
     DrawHandoff draw_handoff;
     /// inline_upload_runs (docs/draw-path-plan.md 32.199): the mode (InlineUploadRuns).
     InlineUploadRuns inline_upload_runs;
-    /// grouped_storage (docs/draw-path-plan.md 32.207): the mode (GroupedStorage).
-    GroupedStorage grouped_storage;
-    /// uniform_page_memo (docs/draw-path-plan.md 32.207): the mode (UniformPageMemo).
-    UniformPageMemo uniform_page_memo;
 };
 
 template <class Reader>
@@ -1025,8 +978,6 @@ Snapshot Resolve(Reader&& reader) {
     const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
     const auto draw_handoff = static_cast<DrawHandoff>(resolution.selected[44].mode);
     const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[45].mode);
-    const auto grouped_storage = static_cast<GroupedStorage>(resolution.selected[46].mode);
-    const auto uniform_page_memo = static_cast<UniformPageMemo>(resolution.selected[47].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -1036,7 +987,7 @@ Snapshot Resolve(Reader&& reader) {
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
             front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back, draw_handoff,
-            inline_upload_runs, grouped_storage, uniform_page_memo};
+            inline_upload_runs};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
