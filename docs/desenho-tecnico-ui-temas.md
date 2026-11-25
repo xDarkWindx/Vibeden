@@ -137,7 +137,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
-| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.24, `3.22-B1` a `3.22-B3`). |
+| 3.22 | Reforço do harness Qt | entregue (relato 3.26). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -233,6 +233,20 @@ Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceit
 1. **`3.22-B1` (`find_unused_internal`):** cobrir `static` em escopo de namespace nomeado (não só profundidade 0, pegando `AsBackgroundLayer` em `style_apply.cpp:335` quando sem chamada) e não contar acesso de membro (`.nome`, `->nome`) nem qualificação de outro tipo (`Outro::nome`) como uso de função livre interna; auto-teste recusando os dois escapes e aceitando os controles com chamada.
 2. **`3.22-B2` (`strip_comments_and_strings`):** não abrir literal de caractere em separador de dígitos C++ (`1'000`) e tratar literais crus (`R"delim(...)delim"`), preservando contagem de linhas; auto-teste recusando `typeid` após `1'000` na linha certa e aceitando `R"cpp("typeid(x)")cpp"`.
 3. **`3.22-B3` (`touched_files`):** incluir `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp` na lista fixa e somar os `.cpp` de `src/yuzu/` e `src/qt_common/` modificados no working tree / último commit quando `git` estiver disponível; provar com mutação numa dessas unidades antes omitidas que o lint sai com erro.
+
+### 3.26 Relato: delta 3.22-B1..B3 em qt_lint.py (codador, 2026-11-25; `bda1c61`)
+
+```text
+Item: 3.22 (delta 3.22-B1..B3). Commits: `bda1c61` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8 (3.26).
+Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 24 C5245, auto-teste passou.
+Mutações: 3.22-B1 sonda em `style_apply.cpp` (`AsBackgroundLayer` trocada por cast direto) cai em `style_apply.cpp:335`; 3.22-B3 sonda em `controller_navigation.cpp` (`UnusedProbe`) cai em `controller_navigation.cpp:274`; 3.22-B2 (`1'000` + `typeid` na linha 2, `R"cpp("typeid(x)")cpp"`) e escapes de 3.22-B1 no auto-teste do `qt_lint`.
+msvc-check: não rodado (só `tools/qt-library-harness/qt_lint.py` foi alterado).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: nenhuma.
+Parei por: fim da entrega.
+```
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
