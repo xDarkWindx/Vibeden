@@ -469,3 +469,17 @@ O texto integral sem cortes mora em `docs/plan.md` 2 (fonte da ordem); aqui fica
   3. **Gargalo 3 (`~27,5 → 21,0–22,5 ms`):** passe único do draw na Trás (`32.171`: lookup + handles + delta mínimo de `Fill`) + upload inline (`44.033 catch-ups/s`) e queries/reports (`1.018 catch-ups/s`) postados na `GPURender`.
   4. **Gargalo 4 (`~21,5 → 17,5–19,0 ms`):** memo de UBO/SSBO em compute (`4,7` vs `1,9 ms`) e 3D (`354` misses vs `55` hits/draw), `P-4` corrigido, `TC-M2` na `GPURender`, e por último `SL-0` (PGO MSVC).
 
+
+### 32.185 Parecer do planejador sobre 32.184: furo 1 confirmado, furo 3 atribuído errado (planejador, 2026-11-25; logs de `docs/logs/2026-11-25-nrt-362b3b0/`)
+
+- **Furo 1 confirmado no log:** `Back thread waits: Finish` 1.498/s, 334 a 339 ms/s em `083231` e `083813` (com armadilhas),
+  contra 1/s no controle `083517` e 30/s no teto `083055`. Já pedido ao codador da leitura assíncrona, antes dela: uma
+  cópia e uma espera por leitura, e um modo que baixa só a faixa da leitura, se toda página do lote tiver armadilha própria.
+- **Furo 3, retirada da atribuição:** as travas `other` ficam em 268 ms/s **também no teto sem armadilhas** (`083055`,
+  267 ms/s), contra 106 no controle: o aumento vem do ritmo do `idle`, não das armadilhas. E as leituras lentas do núcleo
+  0 são de **todos** os braços (controle 6,3 milhões/s, teto 3,1, armadilhas 1,4), quase todas leitura de contador: é o
+  custo do `use_reactive_flushing` ligado, anterior a 32.182. Proteção seletiva com ele ligado pode valer, mas como item
+  próprio, medido contra o controle; não explica os 8 ms.
+- **Furos 2 e 4:** o 4 (escritas da CPU entre a submissão e o pouso, e a ordem com a render) já está no pedido do codador;
+  o 2 (fila única do `ExclusiveServer`, `TickWork` em compute e upload inline, `CatchUpRender` incondicional na leitura) é
+  hipótese plausível sem medida; o contador de fila contra GPU pedido ao codador a decide.
