@@ -53,6 +53,8 @@
 
     -Game <path>: run opens that game at once (the emulator's -g), for a run an agent drives through the debug server
     (docs/debug-server.md); without it the game list opens, as before.
+    -DebugServer: run also sets EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545, so the log keeps the profile's name (as a variable
+    typed into the profile it would be 'custom').
     -Clang: the main tree built with clang-cl instead of cl (README, "Clang build"); own build folder (<BuildDir>-clang)
     and executable (<ExeBase>-clang.exe).
     -Pgo Generate / Use: MSVC profile-guided optimization of the main tree (README, "PGO build"). Own build folders
@@ -78,7 +80,8 @@ param(
     [string]$Pgo = 'Off',
     [switch]$Clang,
     [switch]$KeepGoing,
-    [string]$Game = ''
+    [string]$Game = '',
+    [switch]$DebugServer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -680,6 +683,15 @@ function Invoke-Run($cfg, $tree, $spec) {
     $resolved = Resolve-ProfileSpec $cfg $spec
     $profileName = $resolved.Label
     $vars = $resolved.Vars
+    # -DebugServer adds the variable to a copy of the profile's variables, not to the profile, and keeps its label.
+    if ($DebugServer) {
+        $vars = $vars.Clone()
+        if ($vars.ContainsKey('EDEN_NX2_DEBUG_SERVER')) {
+            Write-Host "-DebugServer: the profile already sets EDEN_NX2_DEBUG_SERVER=$($vars['EDEN_NX2_DEBUG_SERVER']); kept." -ForegroundColor Yellow
+        } else {
+            $vars['EDEN_NX2_DEBUG_SERVER'] = '127.0.0.1:6545'
+        }
+    }
     $install = $cfg.Install
     $name = Get-DeployedName $cfg $tree
     $exe = Join-Path $install "$name.exe"
@@ -1077,6 +1089,7 @@ if ($Clang) {
     if ($Tree -ne 'Main') { throw '-Clang works on the main tree only.' }
     if ($Pgo -ne 'Off') { throw '-Clang and -Pgo do not combine: the PGO build is MSVC only.' }
 }
+if ($DebugServer -and $Action -ne 'run') { throw "-DebugServer works with run only (not '$Action')." }
 if ($Pgo -ne 'Off') {
     if ($Action -notin 'build', 'deploy', 'run') { throw "-Pgo works with build, deploy and run only (not '$Action')." }
     if ($Tree -ne 'Main') { throw '-Pgo works on the main tree only.' }

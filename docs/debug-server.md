@@ -14,6 +14,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 1. Rodar o emulador com `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` (só loopback: `127.0.0.1`, `::1` ou `localhost`;
    `0` escolhe uma porta livre). Opcional: `EDEN_NX2_DEBUG_DIR=<pasta>` para os prints salvos; o padrão é
    `<log>/debug-server`. O log diz `Debug server listening on 127.0.0.1:6545` quando o jogo termina de carregar.
+   No PC do usuário: `vibeden.ps1 run -Profile <perfil> -Game <jogo> -DebugServer` (seção 4.3).
 2. Uma chamada pelo shell, com o Python do Windows (no Git Bash, `C:/Python311/python.exe`, não o atalho da loja):
 
    ```
@@ -135,4 +136,10 @@ rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e
 - **Ocarina, embaixo da sacada:** `{"min_ms":25,"max_ms":50,"hold_s":5}` (a cena roda a ~33 ms, seção 2; a carga, a
   16,7). Se um braço levar a cena a 60 FPS, a espera vence por tempo e diz as medianas: é sinal para o `screenshot`,
   não para baixar o piso. Uma transição escura a 30 FPS também passaria: confira com o `screenshot` depois.
+
+### 4.3 `vibeden.ps1 run -DebugServer`
+
+- Põe `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` numa cópia das variáveis do perfil, sem mudar o rótulo: o log sai com o nome
+  do perfil (`Resolve-ProfileSpec` só chama de `custom` o que foi digitado como `NOME=valor`). A variável vai ao `.info`.
+  Perfil que já a define fica com o valor dele (aviso). Só com `run`. Não executado: a nuvem não tem PowerShell.
 
