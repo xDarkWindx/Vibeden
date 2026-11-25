@@ -34,6 +34,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | `input`, `input_sequence` | segura botões e analógicos no jogador 1 (ou portátil) por N quadros apresentados, passos seguidos; solta em qualquer saída |
 | `speed_limit` | tira ou devolve o limite de velocidade (para passar logos e menus; devolva antes de medir) |
 | `read_memory`, `search_memory` | lê até 64 KiB da memória virtual do convidado; procura um padrão de bytes no heap ou no espaço todo |
+| `wait_stable` | só no adaptador: espera a mediana do tempo de quadro de janelas seguidas (`window_s`) ficar em `[min_ms, max_ms]` por `hold_s`; erro em `timeout_s` com as últimas medianas (seção 4.2) |
 | `quit` | para a emulação como um jogo que sai (sem o diálogo) e espera o servidor sumir (`timeout_s`, padrão 30); a janela principal fica aberta (seção 4.1) |
 
 A entrada é contada em **quadros apresentados**, não em tempo: um quadro lento estica o passo no relógio, não em
@@ -124,4 +125,14 @@ rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e
 - **Confirmação:** o desligamento destrói o servidor e pode engolir a resposta; o adaptador confirma pelo servidor
   sumir (sonda de conexão a cada 0,25 s) e falha se nada escutava antes, se o emulador respondeu erro ou se ainda
   responde ao fim de `timeout_s`.
+
+### 4.2 `wait_stable`
+
+- No adaptador, sobre `frame_times`: janelas seguidas de `window_s` (padrão 1 s); a janela conta se tem 2 intervalos ou
+  mais e a **mediana** fica em `[min_ms, max_ms]`; `hold_s` (padrão 5) delas em fila encerram; qualquer outra zera a
+  fila. `min_ms` é obrigatório: é o piso que a carga a 16,7 ms constante não passa. Erro em `timeout_s` (padrão 120)
+  com as medianas das últimas janelas; argumento desconhecido ou faixa incoerente também é erro.
+- **Ocarina, embaixo da sacada:** `{"min_ms":25,"max_ms":50,"hold_s":5}` (a cena roda a ~33 ms, seção 2; a carga, a
+  16,7). Se um braço levar a cena a 60 FPS, a espera vence por tempo e diz as medianas: é sinal para o `screenshot`,
+  não para baixar o piso. Uma transição escura a 30 FPS também passaria: confira com o `screenshot` depois.
 

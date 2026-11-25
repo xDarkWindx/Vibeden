@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,12 +37,21 @@ class FakeEmulator:
         # quit: "stop" answers and stops listening, "linger" answers and keeps listening,
         # "refuse" answers an error (no frontend exit path).
         self.on_quit = "stop"
+        # frame_times medians to answer in turn, then the last one forever (None: one interval);
+        # empty: the fixed answer below.
+        self.medians = []
         threading.Thread(target=self.serve, daemon=True).start()
 
     def answer(self, request):
         method = request["method"]
         if method == "status":
             return {"result": {"title": "Test", "presents": 3}}
+        if method == "frame_times" and self.medians:
+            time.sleep(request["params"]["seconds"])
+            median = self.medians.pop(0) if len(self.medians) > 1 else self.medians[0]
+            if median is None:
+                return {"result": {"frames": 1, "p50_ms": 33.0}}
+            return {"result": {"frames": 30, "p50_ms": median, "mean_ms": median}}
         if method == "frame_times":
             return {"result": {"frames": 2, "intervals_ms": [16.7, 33.3], "truncated": False}}
         if method == "screenshot":
@@ -108,7 +118,7 @@ class AdapterTest(unittest.TestCase):
                  ["result"]["tools"]]
         self.assertEqual(names, ["status", "frame_times", "screenshot", "log_tail", "log_filter",
                                  "read_memory", "search_memory", "input", "input_sequence",
-                                 "speed_limit", "quit"])
+                                 "speed_limit", "wait_stable", "quit"])
         self.assertEqual(self.adapter.handle({"id": 3, "method": "bogus"})["error"]["code"], -32601)
 
     def test_frame_times_is_forwarded(self):
@@ -166,6 +176,31 @@ class AdapterTest(unittest.TestCase):
         self.assertFalse(result["isError"])
         self.assertEqual(json.loads(result["content"][0]["text"]), {"previous": True, "on": False})
         self.assertEqual(self.fake.requests[-1]["params"], {"on": False})
+
+    def wait_stable(self, **arguments):
+        result = self.call("wait_stable", {"window_s": 0.05, "hold_s": 0.15, **arguments})
+        return result["isError"], result["content"][0]["text"]
+
+    def test_wait_stable_skips_a_steady_loading_screen(self):
+        # Loading at 60 fps, a window with one interval (its median would be in the band), two
+        # windows in the band broken by a spike, then the scene at 30 fps.
+        self.fake.medians = [16.7, None, 33.0, 33.1, 70.0, 33.2, 32.9, 33.4]
+        failed, text = self.wait_stable(min_ms=25, max_ms=50, timeout_s=5)
+        self.assertFalse(failed, text)
+        result = json.loads(text)
+        self.assertEqual(result["held_medians_ms"], [33.2, 32.9, 33.4])
+        self.assertEqual(result["windows"], 8)
+        self.assertEqual(self.fake.requests[-1]["params"], {"seconds": 0.05})
+
+    def test_wait_stable_times_out_on_a_loading_screen(self):
+        self.fake.medians = [16.7]
+        failed, text = self.wait_stable(min_ms=25, max_ms=50, timeout_s=1)
+        self.assertTrue(failed)
+        self.assertIn("no stable scene within 1 s", text)
+        self.assertIn("16.7", text)
+        for bad in ({}, {"min_ms": 30, "max_ms": 20}, {"min_ms": 25, "hold_s": 0.01},
+                    {"min_ms": 25, "timeout_s": 0}, {"min_ms": 25, "frames": 3}):
+            self.assertTrue(self.call("wait_stable", bad)["isError"], bad)
 
     def test_quit_waits_for_the_server_to_go_away(self):
         result = self.call("quit")

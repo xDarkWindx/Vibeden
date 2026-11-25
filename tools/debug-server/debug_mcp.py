@@ -176,6 +176,26 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"on": {"type": "boolean"}}},
     },
     {
+        "name": "wait_stable",
+        "description": "Waits until the median frame time of consecutive window_s windows (default "
+                       "1) stays inside [min_ms, max_ms] for hold_s seconds (default 5), built on "
+                       "frame_times. min_ms is required: a loading screen at a steady 16.7 ms must "
+                       "fall below it (Ocarina under the balcony: min_ms 25, max_ms 50). A window "
+                       "with fewer than 2 intervals breaks the streak. Fails after timeout_s "
+                       "(default 120) with the medians of the last windows.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "min_ms": {"type": "number", "exclusiveMinimum": 0},
+                "max_ms": {"type": "number", "exclusiveMinimum": 0, "default": 1000},
+                "hold_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 300, "default": 5},
+                "window_s": {"type": "number", "exclusiveMinimum": 0, "maximum": 60, "default": 1},
+                "timeout_s": {"type": "integer", "minimum": 1, "maximum": 900, "default": 120},
+            },
+            "required": ["min_ms"],
+        },
+    },
+    {
         "name": "quit",
         "description": "Stops the emulation the way a game that exits does (no confirmation "
                        "dialog), then waits up to timeout_s (default 30) for the debug server to "
@@ -291,12 +311,53 @@ class Adapter:
         params = dict(arguments)
         if name == "quit":
             return self.quit(params), None
+        if name == "wait_stable":
+            return self.wait_stable(params), None
         timeout = max(int(params.get("timeout_s", default_timeout(name, params))), 1) + 30
         result = self.emulator.call(name, params, timeout)
         if name == "screenshot":
             png = result.pop("png_base64", None)
             return result, base64.b64decode(png) if png else None
         return result, None
+
+    def wait_stable(self, params):
+        """Consecutive frame_times windows until hold_s of them have their median in the band."""
+        unknown = set(params) - {"min_ms", "max_ms", "hold_s", "window_s", "timeout_s"}
+        if unknown:
+            raise ValueError(f"unknown argument {sorted(unknown)[0]}: want min_ms, max_ms, hold_s, "
+                             "window_s, timeout_s")
+        low = float(params["min_ms"])
+        high = float(params.get("max_ms", 1000))
+        hold = float(params.get("hold_s", 5))
+        window = float(params.get("window_s", 1))
+        wait = int(params.get("timeout_s", 120))
+        if not 0 < low < high:
+            raise ValueError("want 0 < min_ms < max_ms")
+        if not 0 < window <= 60 or not window <= hold <= 300:
+            raise ValueError("want 0 < window_s <= 60 and window_s <= hold_s <= 300")
+        if not hold < wait <= 900:
+            raise ValueError("want hold_s < timeout_s <= 900")
+        needed = math.ceil(hold / window - 1e-9)
+        begin = time.monotonic()
+        medians = []
+        streak = 0
+        while True:
+            elapsed = time.monotonic() - begin
+            if elapsed + window > wait:
+                raise EmulatorError(
+                    f"no stable scene within {wait} s: want {needed} windows of {window} s in a "
+                    f"row with the median in [{low}, {high}] ms; last medians (ms, None = under 2 "
+                    f"intervals): {medians[-10:]}")
+            times = self.emulator.call("frame_times", {"seconds": window},
+                                       default_timeout("frame_times", {"seconds": window}) + 30)
+            median = times.get("p50_ms") if times.get("frames", 0) >= 2 else None
+            medians.append(None if median is None else round(median, 1))
+            streak = streak + 1 if median is not None and low <= median <= high else 0
+            if streak >= needed:
+                return {"stable": True, "elapsed_s": round(time.monotonic() - begin, 2),
+                        "windows": len(medians), "held_medians_ms": medians[-needed:],
+                        "last": {key: times.get(key) for key in
+                                 ("frames", "mean_ms", "fps", "p50_ms", "p99_ms", "max_ms")}}
 
     def quit(self, params):
         """Asks the emulator to stop, then confirms it by the debug server going away: the
