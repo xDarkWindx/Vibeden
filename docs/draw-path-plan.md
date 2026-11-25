@@ -528,3 +528,12 @@ Parei por: fim da entrega.
   O log (4 primeiras, depois potências de dois) só sai com `medio`.
 - **D7:** além do conserto, `nrb-backend-ignored` (novo) não compilava sob `-Werror` e ganhou commit próprio; o
   `command-list-harness` deixou de compilar entre `b6014a4f` e `d78f5f8b` (falta da função na fixture).
+
+### 32.219 A base nova como padrão em títulos de Switch 1 e no Ocarina, a olho (usuário, 2026-11-25; registrado pelo planejador; sem logs no repositório)
+
+- **Switch 1:** Fire Emblem Engage e Kirby, testados antes, abrem e rodam com a base nova como padrão. Teste de fumaça, sem
+  A/B nem medida; o que a promoção pedia (32.201) era o jogo de Switch 1 não quebrar, porque as armadilhas não armam
+  fora dos canais nativos e o `idle` cai para `quiet` (32.202).
+- **Ocarina:** chega a ~30 FPS com o brilho certo; o teto `idle` sem armadilhas (brilho errado) ficava em ~32 ms.
+- **Pendências antes do `main`:** a rodada final do testador, os fechamentos (D2) e o D9 (pin no OpenGL).
+
