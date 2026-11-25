@@ -270,67 +270,6 @@ TEST_CASE("Deferred coalesced sample runs on the fencing thread after a delayed 
     }
 }
 
-// docs/draw-path-plan.md 32.175 (report_fences=batched|posted): releases behind a fence share one, made by the owner's flush,
-// by any later fence or by WaitPendingFences; their operations run after it, in the order they were appended.
-TEST_CASE("Batched fence operations share one fence and run after its completion, in order", "[fence-deferred][batched]") {
-    FenceMode mode{Settings::FenceMode::Accurate}; // SL-2's releases go behind a fence whatever the behaviour
-    Rig rig;
-    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
-    std::vector<int> ran;
-    for (int i = 0; i < 5; ++i) {
-        manager.SignalFenceBatched([&ran, i] { ran.push_back(i); });
-    }
-    REQUIRE(manager.created_count == 0); // no fence per release
-    REQUIRE(manager.BatchedPending());
-    REQUIRE(manager.PendingFenceWork().uncommitted_operations); // the acquire's reading of fence work sees them
-    REQUIRE(manager.FlushBatched() == 5);
-    REQUIRE(manager.created_count == 1);
-    REQUIRE_FALSE(manager.BatchedPending());
-    REQUIRE(ran.empty()); // created, not completed
-    REQUIRE(manager.FlushBatched() == 0); // nothing left: no second fence
-    REQUIRE(manager.created_count == 1);
-    manager.CompleteAll();
-    manager.WaitPendingFences(false);
-    REQUIRE(ran == std::vector<int>{0, 1, 2, 3, 4});
-}
-
-TEST_CASE("Batched fence operations are covered by a later regular fence, after the operations before it", "[fence-deferred][batched]") {
-    FenceMode mode{Settings::FenceMode::RelaxedDefault};
-    Rig rig;
-    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
-    std::vector<int> ran;
-    manager.SyncOperation([&] { ran.push_back(0); });
-    manager.SignalFenceBatched([&] { ran.push_back(1); });
-    manager.SignalFence([&] { ran.push_back(2); }); // relaxed: a regular fence runs its own operation at once
-    REQUIRE(manager.created_count == 1);
-    REQUIRE_FALSE(manager.BatchedPending());
-    REQUIRE(ran == std::vector<int>{2});
-    REQUIRE(manager.FlushBatched() == 0);
-    REQUIRE(manager.created_count == 1);
-    manager.CompleteAll();
-    manager.WaitPendingFences(false);
-    REQUIRE(ran == std::vector<int>{2, 0, 1});
-}
-
-TEST_CASE("WaitPendingFences gives batched fence operations a fence, forced or not", "[fence-deferred][batched]") {
-    FenceMode mode{Settings::FenceMode::RelaxedDefault};
-    Rig rig;
-    TestManager<false> manager{rig.gpu, rig.texture, rig.buffer, rig.query};
-    int ran = 0;
-    manager.SignalFenceBatched([&] { ++ran; });
-    manager.WaitPendingFences(false); // an unmet acquire's release (native_acquire_fences, SL-2)
-    REQUIRE(manager.created_count == 1);
-    REQUIRE_FALSE(manager.BatchedPending());
-    manager.CompleteAll();
-    manager.WaitPendingFences(false);
-    REQUIRE(ran == 1);
-    manager.SignalFenceBatched([&] { ++ran; });
-    // Sync check without the waiting caches (rig.buffer.wait false): the forced call makes the fence and pops it at once.
-    manager.WaitPendingFences(true);
-    REQUIRE(manager.created_count == 2);
-    REQUIRE(ran == 2);
-}
-
 // docs/speed-round.md V9.1: native_acquire_fences=quiet decides with the count of fences in flight, so it is kept with
 // the statistics off (this stub's BackStats::Enabled() is false). A fence enters the count when it is queued and
 // leaves it only after its downloads and operations ran, on each path that pops a fence.

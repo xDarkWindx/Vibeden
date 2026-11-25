@@ -37,10 +37,6 @@
         # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU, exact: only the QMD an inline launch
         # just wrote (compose: "pin combo ind qmdi"). The relaxed and the comparing modes were measured (draw-path-plan 32.170).
         qmdi     = @{ EDEN_POLICY = 'qmd_read=inline' }
-        # Step 1 of draw-path-plan 32.174 (32.175, experiment): the releases SL-2 fences share one fence (rfb), and the
-        # fence-marked reports go to the render thread too (rfp). Acts only with combo-sl: "combo-sl qmdi rfp".
-        rfb      = @{ EDEN_POLICY = 'report_fences=batched' }
-        rfp      = @{ EDEN_POLICY = 'report_fences=posted' }
         # Step 2 of draw-path-plan 32.178 (32.180, experiment): the SL-5 draw kind with macro_on_back on, refused only by a
         # register a back-run call owns (ldo; ldr: only by one the call reads), the carried draw posted to the render
         # thread. Acts only with combo-sl: "combo-sl qmdi ldo"; with BAL: "combo-sl qmdi bal ldo".

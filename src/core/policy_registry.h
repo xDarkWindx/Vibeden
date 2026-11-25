@@ -595,24 +595,6 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
      "experiment QR-1: reads the way of direct and of flush, counts and logs the differences per scope, uses the flushing "
      "read (as flush)"},
 }};
-// report_fences (experiment, docs/draw-path-plan.md 32.175; step 1 of 32.174): the fences of the releases SL-2 lands
-// behind a fence (release_landing=fenced, SignalFenceBehind). "own" (the default) as before: each one gets a fence of its
-// own where it runs. "batched" (experiment): it joins the uncommitted operations of the fence manager without a fence; the
-// back makes the one fence that covers the batch when its ring runs dry, when the front drains it, after 32 releases, or
-// any earlier fence covers it (FenceManager::SignalFenceBatched); fences are still made only by the back with the render
-// thread caught up. "posted" (experiment): batched, and a fence-marked payload or samples report is carried to the render
-// thread (with its publication scope) instead of the back catching it up to run it; the render thread only appends it to
-// the batch. Acts only with release_landing=fenced and render_thread=on (inactive, said in the log, otherwise). Read once
-// by the rasterizer. No alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kReportFencesModes{{
-    {"own", "compat", ""},
-    {"batched", "experimental",
-     "experiment: releases SL-2 lands behind a fence share one fence, made by the back when it runs dry, when the front "
-     "drains it or after 32; off by default"},
-    {"posted", "experimental",
-     "experiment: batched, and fence-marked payload and samples reports are carried to the render thread instead of "
-     "catching it up; off by default"},
-}};
 // list_draw_on_back (experiment, docs/draw-path-plan.md 32.179 and 32.180; step 2 of 32.178): the draw kind of SL-5
 // (gpu_written_lists=indirect) under macro_on_back on or verify. "refuse" (the default) as before: every GPU-written draw
 // call falls back to the cut (Maxwell3D::FrontTakeListDraw, macro_on_back). "owner" (experiment): the call is carried
@@ -668,7 +650,7 @@ inline constexpr std::array<Machine::Mode, 6> kNativeReadBackModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 58> kEntries{{
+inline constexpr std::array<Machine::Entry, 57> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -726,7 +708,6 @@ inline constexpr std::array<Machine::Entry, 58> kEntries{{
     {"acquire_equal", kAcquireEqualModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"front_release_notes", kFrontReleaseNotesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"report_fences", kReportFencesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"list_draw_on_back", kListDrawOnBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     // The route table's movable rows, in the order of VideoCommon::RenderRoute::kMovable (checked by the tests).
@@ -745,7 +726,7 @@ inline constexpr std::array<Machine::Entry, 58> kEntries{{
 }};
 
 /// The index in kEntries of the first route_* policy (VideoCommon::RenderRoute::kMovable[0]).
-inline constexpr size_t kFirstRoutePolicy = 46;
+inline constexpr size_t kFirstRoutePolicy = 45;
 static_assert(kFirstRoutePolicy + VideoCommon::RenderRoute::kMovable.size() == kEntries.size());
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -791,9 +772,6 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, Tra
 [[nodiscard]] constexpr bool NativeReadBackTraps(NativeReadBack mode) {
     return mode != NativeReadBack::Fence;
 }
-
-/// Projection of report_fences, in the order of its modes (docs/draw-path-plan.md 32.175).
-enum class ReportFences : std::uint8_t { Own = 0, Batched = 1, Posted = 2 };
 
 /// Projection of list_draw_on_back, in the order of its modes (docs/draw-path-plan.md 32.180).
 enum class ListDrawOnBack : std::uint8_t { Refuse = 0, Owner = 1, Reads = 2 };
@@ -909,8 +887,6 @@ struct Snapshot {
     bool gpu_written_lists_indirect;
     /// qmd_read (experiment QR-1): the mode index, 0 flush, 1 inline, 2 direct, 3 verify.
     QmdRead qmd_read;
-    /// report_fences (docs/draw-path-plan.md 32.175): the mode index, 0 own, 1 batched, 2 posted.
-    ReportFences report_fences;
     /// list_draw_on_back (docs/draw-path-plan.md 32.180): the mode index, 0 refuse, 1 owner, 2 reads.
     ListDrawOnBack list_draw_on_back;
     /// native_read_back (docs/draw-path-plan.md 32.182, 32.186, 32.188): the mode (NativeReadBack).
@@ -1042,9 +1018,8 @@ Snapshot Resolve(Reader&& reader) {
     const bool acquire_equal_latched = resolution.selected[40].mode == 1;
     const bool front_release_notes_all = resolution.selected[41].mode == 1;
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
-    const auto report_fences = static_cast<ReportFences>(resolution.selected[43].mode);
-    const auto list_draw_on_back = static_cast<ListDrawOnBack>(resolution.selected[44].mode);
-    const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[45].mode);
+    const auto list_draw_on_back = static_cast<ListDrawOnBack>(resolution.selected[43].mode);
+    const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[44].mode);
     const VideoCommon::RenderRoute::Selection routes = ResolveRoutes(resolution);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
@@ -1054,7 +1029,7 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, qmd_read, report_fences, list_draw_on_back,
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read, list_draw_on_back,
             native_read_back, routes};
 }
 

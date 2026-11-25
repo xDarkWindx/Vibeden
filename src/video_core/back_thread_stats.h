@@ -484,13 +484,6 @@ struct Shared {
     /// SL-2 (release_landing=fenced): releases landed behind a fence of their own and the ticks from the release to its
     /// landing; forced fence waits the unmet acquire skipped; deferred reports the publication dropped (any mode).
     std::atomic<u64> landing_fenced{}, landing_fenced_ticks{}, landing_forced_waits_avoided{};
-    /// docs/draw-path-plan.md 32.175 (report_fences=batched|posted): releases that joined a batch instead of a fence of
-    /// their own and the fences that covered a batch (FenceManager::SignalFence); those batched by the back itself; the
-    /// back's flushes of the batch by reason (render_thread.h CarriedFlush; Full is the cap of 32) and those that found it
-    /// already covered; the fence-marked reports the back carried to the render thread instead of running them.
-    std::atomic<u64> fence_batched_ops{}, fence_batch_fences{}, fence_batched_on_back{}, fence_batch_flush_empty{},
-        fence_reports_posted{};
-    std::array<std::atomic<u64>, 3> fence_batch_flushes{};
     std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): by the buffer cache, the parts and bytes a GPU write
     /// armed (not armed yet); by the core, its arms, the pages it protected and disarmed (selective protection only), the
