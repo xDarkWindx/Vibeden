@@ -489,3 +489,18 @@ uma partida por braço (ruído entre partidas não medido).
   apagados); `native_read_back` `fence`, `trap`, `trap-async`, `trap-early`, `trap-early-check`, e a correção de
   `55408626` (a leitura fora de canal nativo esquece as armadilhas da área), que o `trap` também precisa.
 - **Registro:** `kEntries` cai de 58 para 44 políticas; `native_read_back` é a última (índice 43).
+
+### 32.192 Próximo: o trabalho da trás, começando pela entrega do draw à render (planejador, 2026-11-25; sobre a proposta da Neon e o plano de 32.184)
+
+- **Por quê agora:** com `nrte` a trás está a 90% (32.190); o que se cortar dela deve virar quadro.
+- **Primeiro experimento (codador):** a entrega do draw à render numa passada só. No perfil de 32.171 (registro) a trás
+  gasta ~3,4 ms por quadro em `GraphicsPipeline::CaptureHandles` (1,35), `RasterizerVulkan::RenderViewState::Fill`
+  (1,32) e o próprio `TryPostDraw` (0,72), contra ~1 ms no Fritchii v6.2; a busca do pipeline, 0,6. Alvo, hipótese:
+  −2 ms de trabalho da trás. Política desligada, contador, modo no log (`AGENTS.md` 4.1).
+- **Segundo, depois do primeiro medido:** o upload inline e as queries e reports postados na render (alcances da render
+  pela trás: 3.512/s com `nrte`), que toca o dono da escrita e a ordem com o compute que lê; e as baixas adiantadas por
+  página aprendida (com `nrte`, 77 MiB/s de cópias adiantadas e 2.446 submits/s contra 1.140 no controle).
+- **Não entra pela evidência que se tem:** proteção seletiva sob `use_reactive_flushing` para cortar as travas `other`.
+  Com `nrte` elas são 215 ms/s contra 88 no controle, mas o teto `idle` sem armadilhas já dava 267 (32.185): o aumento
+  acompanha o ritmo do `idle`, não as armadilhas.
+- **Um implementador por vez nestes arquivos:** a Neon pode revisar o desenho e o diff; o código sai pelo codador.

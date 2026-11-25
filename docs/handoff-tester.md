@@ -14,6 +14,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - Por partida: `.\vibeden.ps1 run -Profile "<perfil>" -Game "<caminho>" -DebugServer` em segundo plano; o roteiro;
   `quit` (o erro de sonda do 4.7 está corrigido); `CloseMainWindow()`.
 - **Imagem:** compare a olho o `screenshot` da cena entre os dois braços de cada jogo; diferença vira print no relato.
+- **Uma captura de CPU do braço `nrte` no Ocarina** (Concurrency Visualizer ou o ETL do kernel, ~2 s na cena), convertida
+  no PC com `tools/diagsession-json` e o PDB deste build (`measurement.md`); o `.json` vai com os logs. Serve ao 32.192.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
