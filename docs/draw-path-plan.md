@@ -422,3 +422,44 @@ Parei por: fim da entrega.
 `pin combo ind sl134 qmdi idle nrte dhl`; mais uma `pin combo ind sl134 qmdi idle nrte dhv` (diferenças 0; o tempo dela não
 conta). Ler: quadro, `Back thread` (trabalho e giro), a linha `Draw hand-off` (quedas, bindings por atualização), o brilho
 e a imagem; e, se houver captura de CPU, `Fill`, `CaptureHandles` e o próprio `TryPostDraw` nos dois braços.
+
+### 32.194 Rodada do Windows de 32.190: `nrte` contra o controle em quatro jogos, e a captura de CPU (testador, 2026-11-25; build `d08ba6e2`, `Release`; logs `5d6f0b5`)
+
+Pelo DS-2. Ocarina embaixo da sacada, duas partidas por braço, alternadas; FE na praça, Bananza na caverna (File 2) e
+Pokopia no começo do save, uma por braço. Janela de 30 s: no Ocarina, de 5 a 35 s depois do `wait_stable` (do `quit`
+menos 56 ao `quit` menos 26); nos outros, do `quit` menos 45 ao `quit` menos 15. Linhas de leitura: média das 7 ou 8 da
+janela. Imagem a olho no print da cena: igual entre os braços nos quatro jogos (sem print no relato).
+
+| Jogo, braço | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `Finish` da trás |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina, controle (1) | 42,4 ms | 19,6 | 1222 | 25 | 0,6/s |
+| Ocarina, `nrte` (1) | 33,9 ms | 22,1 | 76 | 21 | 0/s |
+| Ocarina, controle (2) | 40,7 ms | 20,3 | 868 | 22 | 1,6/s |
+| Ocarina, `nrte` (2) | 34,2 ms | 23,8 | 34 | 19 | 0/s |
+| FE, controle | 44,2 ms | 15,4 | 886 | 13 | 22,6/s |
+| FE, `nrte` | 39,2 ms | 20,8 | 696 | 10 | 25,4/s |
+| Bananza, controle | 34,1 ms | 25,5 | 4 | 29 | 464/s |
+| Bananza, `nrte` | 35,6 ms | 25,4 | 6 | 30 | 533/s |
+| Pokopia, controle | 16,7 ms | 46,5 | 0 | 55 | 0/s |
+| Pokopia, `nrte` | 16,7 ms | 47,2 | 0 | 47 | 0/s |
+
+- **Ruído do Ocarina, entre as duas partidas do mesmo braço:** controle 1,7 ms (42,4 e 40,7), `nrte` 0,3 ms (33,9 e
+  34,2). Médias: controle 41,5 ms, `nrte` 34,1.
+- **`Read back` (`outside the address space`):** 0/s em todas as partidas `nrte`. Leituras que esperaram: Ocarina 75 e
+  89/s, 3,4 ms cada; FE 23,6/s, 2,9 ms; Bananza 0,1/s; Pokopia 0/s.
+- **`Read back wait`, por leitura que esperou:** Ocarina fila 2,54 e 2,57 ms, operação 0,06, GPU do host 0,83 e 0,78,
+  0 `Finish`; FE fila 0,03 ms, operação 0,09, GPU do host 2,82, 0 `Finish`, 2,3 cópias cada.
+- **`Read back early`:** Ocarina 1.880 e 1.650 cópias/s, 119 e 117 MiB/s, 0 caídas pelo teto, servidas por bytes
+  pousados antes 1.740/s, por cópia em voo 49 e 57/s, perdidas 0,25 e 0,38/s, pico de staging 4,1 MiB em 56 e 50
+  entradas. **FE: 1.630 cópias/s, 3,5 MiB/s, 124/s caídas pelo teto (0,58 MiB/s), pico de 64 entradas (o teto de
+  entradas), perdidas 23,6/s** contra 15,8/s servidas por bytes pousados antes e 9,9/s na leitura. Bananza: 322/s,
+  18,1 MiB/s, 0 caídas, 304/s pousadas antes. Pokopia: 60/s, 0 MiB/s.
+- **Captura de CPU do `nrte` no Ocarina:** `20261125-oot-nrte-cpu-d08ba6e.json` nos logs (Visual Studio CPU Usage,
+  `CpuUsageHigh`, 3,9 s, 111.901 amostras, PDB deste build, sem avisos). Ela vem de uma quinta partida `nrte` só para
+  ela (log `135236`), feita ~5 s depois do `wait_stable`; essa partida não entra na tabela.
+- **Ressalvas:** uma partida por braço fora do Ocarina. Os controles do FE, do Bananza e do Pokopia foram dirigidos à
+  mão (status e prints antes da janela; no do Bananza, um arquivo foi escrito no começo da janela); os `nrte`, pelas
+  rotas novas. Draws por quadro diferem entre braços. Logs fora da tabela: `132650` (FE, caiu na apresentação do
+  título), `133309` (Bananza pelo `.nsp` base: `IGraphicsSupervisor command 4` não implementado e `Userspace PANIC` aos
+  2,2 s), `134005` (Bananza `nrte`, rota parada no título). `Userspace PANIC` também aparece em todas as partidas do
+  Ocarina aos ~57 s, durante o load do save (já nas rodadas de 32.186 e 32.189; o jogo segue), e nas outras no `quit`.

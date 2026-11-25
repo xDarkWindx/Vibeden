@@ -194,3 +194,17 @@ Parei por: fim da entrega.
   checagem própria da porta antes de fechar a janela.
 - **Corrigido (planejador, 2026-11-25):** em `Emulator.listening`, o timeout da sonda conta como "não escuta";
   teste `test_probe_timeout_counts_as_not_listening`.
+
+### 4.8 Rodada de 32.194: três rotas novas e o que faltou (testador, 2026-11-25)
+
+- **Rotas novas, provadas no PC** (`routes/fe-plaza.json`, `bananza-cave.json`, `pokopia-start.json`): cada uma rodou do
+  boot ao `quit` no braço `nrte`. O `quit` confirmou sem erro nas 10 partidas (a correção do 4.7 vale).
+- **O FE começa a apresentação ~10 s depois do título sem entrada** (só o Plus sai dela): o primeiro A tem de ir assim
+  que o título firma. O `.nsp` base do Bananza cai no boot (`Userspace PANIC` aos 2,2 s); a rota usa o `.nsp` do update.
+- **Falta: esperar uma tela, não um FPS.** No Bananza e no Pokopia as telas antes do título rodam a 60 FPS como ele, e
+  o `wait_stable` não as separa (no Bananza, os A foram cedo e se perderam; contornado com `until_uptime_s`). Uma
+  ferramenta que espere o print mudar pouco por N s, ou casar com uma imagem de referência guardada com a rota,
+  tiraria a dependência do tempo de boot (hipótese).
+- **Captura de CPU sem o usuário:** `VSDiagnostics.exe start <id> /attach:<pid> /loadConfig:...\CpuUsageHigh.json` e
+  `stop <id> /output:<arquivo>.diagsession` rodaram sem elevação no PC (verificado: 3,9 s, 111.901 amostras).
+  Um passo de rota ou uma opção do `arm` que faça isso durante a cena evitaria a quinta partida.
