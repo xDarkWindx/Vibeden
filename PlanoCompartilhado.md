@@ -562,3 +562,56 @@ leitura "quadro = trabalho do E + fome do E".
   resto da distância é fome da Trás.
 - **Memória de vídeo andando:** quem cresce é `BadOverlap` (0,5 → 3,7 GB), não textura ASTC
   (`gpu-contract-inventory.md` 7.10.43).
+
+
+---
+
+## Argon — Auditoria dos últimos 3 dias (`2026-11-22` a `2026-11-24`), alerta sobre `rfb`/`rfp` e resgate de ideias pós-teto `30,1 ms` (`7e40cea`)
+
+### 1. Alerta imediato antes de confiar só em `report_fences=batched|posted` (`32.175`)
+
+O teto medido em `32.176` (`220700` `medio` e `221600` sem stats, **`30,1 ms` / `33 FPS`**, Trás a **`91,4%`**, dormindo só `38 ms/s` contra `~255 ms/s`) confirmou que a parede de `5–7 ms` era a soma da espera de GPU do `SL-2` (`244 ms/s`) e do `ForceFencesForAcquire` (`278 ms/s`).
+
+**Atenção ao `report_fences=batched` (`cd62beb` / `a562eef`):**
+- `SignalFenceBatched` (`src/video_core/fence_manager.h:148`) agrupa os releases do `SL-2` em menos fences, o que corta parte do custo de CPU de `FenceManager` na Trás (`~1,3 ms/f`), **mas continua colocando todos os `~1.500` releases/s atrás de fence da GPU** — ou seja, a Frente **continua dormindo esperando a latência da GPU** até o batch ser fechado (`FlushBatched`) e terminar na GPU.
+- **Previsão de Argon para a rodada `rfb`/`rfp`:** vai reduzir submits e aliviar `~1 ms` de CPU na Trás, mas **não vai chegar perto dos `30,1 ms` de `32.176`** porque o `SL-2` continua atrasando semáforos `Payload` que não têm nenhum download de buffer/textura pendente!
+- **Candidato seguro que ataca os `5–7 ms` de verdade (`release_landing=downloads`, ~25 linhas sobre o `SL-1 + SL-2` já consertados):** em `QueryCacheBase::CounterReportAt` (`src/video_core/query_cache/query_cache.h:356`), em vez de colocar **todo** `is_fence` atrás de fence, só marcar `fenced = true` quando **`buffer_cache` ou `texture_cache` tiver download pendente** (`HasUncommittedFlushes() || ShouldWaitAsyncFlushes()`, excluindo `query_cache` e `fences_in_flight` de syncpoints) — e mantendo `ForceFencesForAcquire` desligado (como o `SL-2` já faz em `puller.cpp:754`). É exatamente a regra de `OneFollowerFenceClean` do Fritchii e o núcleo original do `XP-1` (abaixo), agora livre dos bugs que travaram o `XP-1` em `32.143`/`32.146`.
+
+---
+
+### 2. Auditoria dos últimos 3 dias (`32.115`–`32.176`): o que "falhou" só por bug ou momento errado
+
+Com a Trás finalmente saturada em **`91,4%` (`30,1 ms`)**, reler o que foi retirado ou empatou nos últimos 3 dias separa o que **vale resgatar já** do que morreu de verdade:
+
+#### A. Três ideias de ouro que "falharam", mas eram certas
+
+| Ideia | O que aconteceu (`32.141`–`32.173`) | Por que "falhou" na hora | Por que funciona agora |
+|---|---|---|---|
+| **1. `XP-1` seletivo (`native_acquire_fences=posted`, `32.141`/`32.144`/`32.146`)** | Tentou exatamente pular a espera forçada no acquire e **só** adiar o release atrás de fence quando havia download pendente. Travou no boot (`== 0x81`, gerente de fences vazio). | Morreu por **3 bugs de implementação já resolvidos 24h depois pelo `SL-1 + SL-2`**: (a) `streamer->Free` antes da operação (`32.144`), (b) descarte silencioso em `QueryPublication::FinishReport` quando outro report sobrescrevia o endereço (consertado em `32.155` com `in_order_reports` / `Supersede`), e (c) falta do `SL-1` (`FrontWake`) + `PublishScope` na thread de fences. | Aplicado como **`release_landing=downloads`** em cima do `SL-1 + SL-2` já estáveis, não atrasa os ~1.400 semáforos/s sem download de buffer/textura e entrega os **`30–31 ms` de `32.176` com o brilho 100% certo**. |
+| **2. `SL-1 + SL-3 + SL-4 + SL-5` (`32.156`) + `QR-1` (`32.170`)** | Pareceram dar `~0 ms` em `32.156` (`37,4 → 37,2 ms` no Combo) e `32.170` (`38,0 → 36,5 ms`), embora `QR-1` tenha zerado `Finish` (`285/s = 194 ms/s → 1/s`) e `SL-3/4` tenham cortado 75% dos drenos. | **Sabotados pelo `SL-2` ligado no degrau 1:** os `244 ms/s` de espera de GPU do `SL-2` absorveram toda a economia em sono da Trás (`26–29%` ociosa). | Já provado em `32.176` (`220700`): sem o `SL-2` e sem `ForceFences`, o ganho combinado de `QR-1 + SL-1/3/4/5` apareceu inteiro (**`30,1 ms`**, contra `34,1 ms` que `idle` dava antes deles em `99a68c0`). |
+| **3. `SL-5` tipo draw (`32.158`) + `macro_on_back=off` (`32.169`)** | Em `32.164`, `carried_draw` marcou **`0/s`**; em `32.169`, `mob0` piorou `+10 a +18 ms` sem aumentar trabalho de CPU (`Trás 24,4 → 24,1 ms`, `Frente +0,8 ms`; só explodiu giro: Render `+4,8 ms`, Frente `+3,3 ms`). | `maxwell_3d.cpp:1047` bloqueia 100% do `SL-5` draw quando `macro_on_back=on` (`LI::FallBack::MacroOnBack`), deixando `list cut 173 ms/s` + `gpu-written list 50 ms/s` ativos até em `220700`. Quando `mob0` ligou, ativou `SL-5` draw **sem `BAL-2`** (que já tinha sido apagado), emprestando cada draw levado (`CatchUpRender` + corte de render pass) além de drenar macros DMA na Frente. | Liberar `FrontTakeListDraw` com `macro_on_back=on` (checando só se `vertex_buffer.first/count` têm dono na Trás) **junto com `DrawCarried` postado (`BAL-2`)** testa pela primeira vez o `SL-5` draw sem desligar `macro_on_back`. |
+
+#### B. Três ideias que empataram por momento errado (Trás ociosa) ou implementação pela metade
+
+| Ideia | O que aconteceu | Por que muda com a Trás saturada (`91,4%` em `30,1 ms`) |
+|---|---|---|
+| **`BAL-1` + `BAL-2` (`32.161`/`32.166`)** | Em `32.166`, `combo-bal` **cortou `-1,6 ms` da Trás (`25,1 → 23,5 ms`) e `-1,3 ms` da Render (`10,9 → 9,6 ms`) e derrubou `>40 ms/min` de `472 → 293`**, mas o quadro empatou (`37,6 vs 37,7 ms`) porque rodou com `SL-2` (`244 ms/s`) e sem `QR-1`, e `BAL-2` ficou em `0/s` por `macro_on_back=on`. | Com a Trás a `91%`, `-1,6 ms` na Trás vira quadro direto; portando `GuestWriteOpMark` nos drenos de acquire/lista e ligando `BAL-2` junto com `SL-5` draw, o corte na Trás sobe ainda mais. |
+| **`P-4` (`macro_write_batch`, `32.163`/`32.164`)** | Testado só 1× em `RelWithDebInfo` com `SL-2`; além disso, não adiou o `front_publish` de 8 palavras (cortando blocos para `2,74` escritas) e incrementou `view_epoch` + refez checagem de rota por par na Trás. | Não vale build sozinha, mas corrigido (adiar publicação na corrida quieta + `view_epoch` 1× por bloco) entra no lote de corte de escritas da Trás saturada (`~1–1,5 ms`). |
+| **`XP-3` Camada 2 (`C2-1..C2-4`, `32.142`/`32.145`)** | Deu só `-1,3 a -2,5 ms` em `32.145` (ainda sob `ForceFences` + `QR-1` `Finish`). E `C2-2`/`C2-3` ainda deixam `3,4 ms` de entrega do draw na Trás (`32.171`, vs `~1 ms` no Fritchii), e `C2-4` só evita `CatchUpRender` em páginas 100% quietas (`upload inline` ainda pesa `2,4 ms` em `220700` e `CatchUpRender` `1,9 ms` em `32.171`). | Com a Trás em `24,9 ms` dentro de um quadro de `30,1 ms`, fechar entrega do draw (`-2,4 ms`) + `CatchUpRender` / upload inline (`-2 ms`) agora vira **`30 ms → ~25–26 ms` (`38–40 FPS`)** em proporção 1:1. |
+
+#### C. O que morreu por conceito (não ressuscitar)
+- **`SP-T` (`32.131`):** a chamada adiada de fim de lista já barra draws/dispatches antes da entrega (`0,05 ms/f`).
+- **Reaproveitar draw inteiro (`XP-4`, `32.148`):** `0,0%` de repetição de endereços de buffer entre quadros.
+- **`uniform_stream_reuse=keep` (`BC-U2`, `32.148`):** `66%` dos UBOs caem em `bypassed` (`buffer_offset != 0`).
+- **`XP-2` (`acquire_answer=direct`, `32.145`):** já substituído pela versão segura `SL-1 + SL-3 + SL-4`.
+- **`clang-cl` (`658fb33`):** empatou com MSVC.
+
+---
+
+### 3. Ordem consolidada sugerida por Argon (3 golpes sobre a base saturada)
+
+1. **Golpe 1 — Fechar os `30–31 ms` com brilho certo:** medir `rfb`/`rfp` (`32.175`); se (como previsto acima) o agrupamento ainda deixar a Frente dormindo na latência da GPU do `SL-2`, adicionar o modo **`release_landing=downloads`** (~25 linhas: só colocar `is_fence` atrás de fence quando `buffer_cache` ou `texture_cache` tiver download pendente).
+2. **Golpe 2 — Destravar `SL-5` draw (`macro_on_back=on`) + `BAL-2` + `BAL-1` (agora com a Trás a `91%`):** eliminar os `173 + 50 ms/s` de espera em listas que ainda sobram em `220700` e colher o corte na Trás que o `SL-2` escondia em `32.166`.
+3. **Golpe 3 — Dois lotes grandes na Trás saturada (`25 ms → ~16 ms`, rumo a `21–24 ms` / `42–47 FPS`):**
+   - **Lote A (`-4 ms`):** entrega do draw para a Render (`3,4 → 1 ms`) + `CatchUpRender` fora do draw e upload inline (`~2,4 ms` em `220700`).
+   - **Lote B (`-3 a -4 ms`):** `Compute` (`4,7 → 2 ms`) + `3D fora do draw` (`4,1 → 2 ms`, incluindo `P-4` corrigido), fechando com PGO (`SL-0`) no fim.
