@@ -1407,13 +1407,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const InlineUploadRuns::Totals runs = InlineUploadRuns::Take(shared.inline_upload_runs);
         STATS_LINE(Split, Medium, runs.Alarm(), "{}", InlineUploadRuns::Format(runs, seconds, runs_mode));
     }
-    // docs/draw-path-plan.md 32.204 (render_catch_ups): only with the policy off all; its alarm is a verify difference
-    // (must be 0).
-    if (const auto catch_ups = static_cast<RenderCatchUps::Mode>(Core::Policy::Session().render_catch_ups);
-        catch_ups != RenderCatchUps::Mode::All) {
-        const RenderCatchUps::Totals cuts = RenderCatchUps::Take(shared.render_catch_ups);
-        STATS_LINE(Split, Medium, cuts.Alarm(), "{}", RenderCatchUps::Format(cuts, seconds, catch_ups));
-    }
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

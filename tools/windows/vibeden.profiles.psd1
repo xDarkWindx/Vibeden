@@ -60,10 +60,6 @@
         # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
         # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
         iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }
-        # draw-path-plan 32.204 (experiment): payload releases and clean memory flushes go on without catching the render
-        # thread up. The arm: "base-nova rcc"; rccv: decides as rcc, catches up as before and compares (a check, slower).
-        rcc      = @{ EDEN_POLICY = 'render_catch_ups=cut' }
-        rccv     = @{ EDEN_POLICY = 'render_catch_ups=verify' }
         # draw-path-plan 32.207 (experiment): a native draw or dispatch whose storage bindings are each one contiguous
         # range, without overlaps, resolves them one by one instead of the grouped preparation. The arm: "base-nova gsn";
         # gsv: prepares as before and compares with the one-by-one resolution (a check, slower).
