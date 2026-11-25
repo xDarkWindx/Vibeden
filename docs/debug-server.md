@@ -180,3 +180,15 @@ Parei por: fim da entrega.
 
 - `quit` não fecha o app: falta o passo do frontend (4.1); o roteiro diz ao agente fechar a janela depois.
 
+
+### 4.7 Primeira rodada com o DS-2 (testador, 2026-11-25; 32.189)
+
+- **O roteiro do Ocarina rodou sem ajuste nos três braços:** os quadros de cada passo chegaram às telas do `expect`, e o
+  `wait_stable` fechou em ~27 s com medianas de 37 a 46 ms (verificado nos prints e nas linhas JSON).
+- **`quit` para a emulação, mas o passo sai com erro no Windows** (verificado nos três braços): `cannot probe
+  127.0.0.1:6545: timed out`. A emulação parou (o log tem `Debug server quit` e `CloseMainWindow()` fechou sem
+  diálogo), mas a sonda de `listening()` em `debug_mcp.py` usa `timeout=2` e só trata `ConnectionRefusedError` como
+  "não escuta". No Windows, a conexão a uma porta fechada em localhost reenvia o SYN e passa de 2 s, então vira
+  `socket.timeout` (hipótese; uma conexão com `timeout=6` depois recebeu a recusa, `WinError 10061`). Sugestão: tratar
+  o timeout como "não escuta" no laço de confirmação do `quit`, ou subir o timeout da sonda. O agente contornou com uma
+  checagem própria da porta antes de fechar a janela.

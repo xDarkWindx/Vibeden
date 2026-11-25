@@ -530,3 +530,28 @@ Parei por: fim da entrega.
   servidas por bytes pousados (na leitura ou antes) contra em voo e perdidas, MiB/s copiados e caídos pelo teto; na
   `Read back wait`, leituras que passam pela operação por segundo e a GPU do host por leitura. Se o brilho quebrar,
   uma partida `nrtec` e a linha das diferenças.
+
+### 32.189 Rodada do Windows de 32.188: `nrte` 35,0 ms com o brilho certo, `nrta` 37,9, controle 42,2 (testador, 2026-11-25; build `c67ddfb8`, `Release`; logs `933516a`)
+
+Uma `medio` por braço, na mesma sessão, Ocarina embaixo da sacada, pelo DS-2 (`run -DebugServer`, `run_route.py`
+com `routes/ocarina-under-balcony.json` sem ajuste nos três braços, `quit`). Janela de 30 s da cena: de 5 a 35 s depois
+do `wait_stable` (`perf_report --from/--to`: controle 77..107 s do log, os outros 71..101). Linhas de leitura: média
+das 7 ou 8 linhas da janela. Brilho a olho no `screenshot` do passo 9: certo nos três, então sem `nrtec` e sem print.
+
+| Braço | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `Finish` da trás |
+| --- | --- | --- | --- | --- | --- |
+| `combo-sl qmdi` (controle) | 42,2 ms (23,7 FPS) | 19,9 | 1212 | 20 | 0,5/s |
+| `pin combo ind sl134 qmdi idle nrta` | 37,9 ms (26,4) | 21,0 | 294 | 23 | 0,3/s |
+| `pin combo ind sl134 qmdi idle nrte` | 35,0 ms (28,6) | 22,6 | 34 | 25 | 0/s |
+
+- **`Read back` (`outside the address space`):** 0/s nos dois. Leituras do jogo que esperaram: `nrta` 118/s, 5,8 ms
+  cada (678 ms/s); `nrte` 55,5/s, 2,9 ms cada (163 ms/s). Downloads em cercas: 0/s nos dois.
+- **`Read back wait`, por leitura que esperou:** `nrta` fila 1,41 ms, operação 0,04, GPU do host 4,31; 117 downloads/s,
+  0 `Finish`, 5,2 cópias cada, 118/s servidas em voo. `nrte` fila 1,98 ms, operação 0,08, GPU do host 0,87; 55,5/s
+  pela operação, downloads para leitura 20,4/s, 0 `Finish`, 0,39 cópias cada, 39/s servidas em voo.
+- **`Read back early` (`nrte`):** cópias adiantadas 1.860/s, 66,7 MiB/s, caídas pelo teto 0/s (0 MiB/s), pousadas
+  66,7 MiB/s; leituras servidas por bytes pousados na leitura 5,6/s, antes 1.720/s; por cópia adiantada em voo 33,9/s,
+  por download anterior em voo 0,13/s; perdidas (cópia própria) 0,38/s. Pico de staging em voo 2,35 MiB em 57 entradas.
+- **Ressalvas:** draws por quadro diferem entre braços (20, 23, 25), como na rodada de 32.186. O controle desta sessão
+  (42,2) está acima do de 32.183 (40,0, outra sessão). Uma partida por braço: o ruído entre partidas não foi medido.
+  Não há teto `idle` nesta sessão; comparar com o 32,3 de 32.186 é de grau baixo.
