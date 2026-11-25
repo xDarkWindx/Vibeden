@@ -597,3 +597,31 @@ média das 7 ou 8 da janela. Imagem e brilho a olho no print da cena: iguais nos
 - **Revisão do diff:** das armadilhas de leitura (32.182, 32.186, 32.188), do `inline_upload_runs` (32.199) e das SL-1,
   3, 4 e 5, que nunca passaram pelo revisor (`inbox/reviewer.md`, depois do DS-1).
 - **Até a revisão:** a base fica como perfil (`play` não muda); o testador mede sempre com ela como controle.
+
+### 32.202 Relato: `native_acquire_fences=idle` só onde as armadilhas de leitura armam (codador, 2026-11-25; `107b6eed..d6e1e3a5`)
+
+Regra da promoção de 32.201 (classe contrato). Política e linha: `env-switches.md`.
+
+```text
+Item: idle só com armadilhas (32.201). Commits: `107b6eed..d6e1e3a5` (2 commits) e o deste relato.
+Harnesses: policy-harness: 133 casos / 2.665 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados; back-stats-harness:
+  48 casos / 1.279 asserções; command-list-harness: 31 e 16 casos, `[fences-idle]` 3 casos / 37 asserções (idle e `trap`),
+  `[fences-idle-fence]` 1 caso / 12 asserções (idle e `fence`), -O2, TSan, ASan, três ordens.
+Mutações: 14 de 14 derrubadas por asserção (6 `naf-*` do header, 6 do puller no command-list-harness, 2 `naq-*` da linha).
+msvc-check: base `02625623`, 7 arquivos: 7 conferidos, 0 achados.
+Não compilou na nuvem: `puller.cpp` fora das funções que o command-list-harness extrai (o local da aquisição só pelo msvc-check).
+Só o Windows confirma: imagem e quadro do Ocarina com `base-nova` (idle efetivo) e com `base-nova` + `native_read_back=fence`.
+Custo esperado: por aquisição não atendida e por checagem da suspensa, duas leituras de política congelada e uma de
+  `MemoryManager::UsesNativeTiling`; com `idle`, mais uma leitura atômica do aviso. Nenhum caminho por draw.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Onde se decide:** `NativeAcquireFences::EffectiveMode` (puro, `Fallback` diz o motivo); o puller o chama em
+  `EffectiveFencesMode`, na aquisição (`ProcessSemaphoreTriggerMethod`) e na checagem da suspensa (`LookAtNativeAcquire`).
+- **Canal nativo:** `dma_pusher.memory_manager.UsesNativeTiling()`, o mesmo fato que `BufferCache::AsyncBufferDownloads`
+  nega (o cache olha o gerenciador do canal ligado). Modo de leitura: `NativeReadBackTraps`, lido uma vez (`ReadBackTraps`).
+- **Log:** `[AcquireFences]`, uma vez por desfecho (efetivo, `quiet` por `fence`, `quiet` por canal não nativo). A nota
+  de `idle` na linha da política passou a dizer a regra. Contador: "unmet acquires with idle in effect as quiet" na
+  linha `Split drains by caller` (`medium`), contado só na aquisição.
+- **Precedência:** com `fence` e canal não nativo, o motivo dito é `fence` (vale para o processo).
