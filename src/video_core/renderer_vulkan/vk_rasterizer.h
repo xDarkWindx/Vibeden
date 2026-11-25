@@ -431,7 +431,7 @@ private:
     bool macro_query_reads_stale{};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
-    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
+    const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
     /// docs/draw-path-plan.md 32.175 (report_fences, experiment): the releases SL-2 lands behind a fence share one fence.
     /// `batched`: batched or posted, active (release_landing=fenced and render_thread=on); `posts`: posted. `since_flush`:
     /// releases E accepted or batched since its last flush (E's only). `pending`: set by E with the first of them, cleared

@@ -490,7 +490,8 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
         });
     // The core keeps the area and skips later reads inside: the next GPU write there must arm the pages again.
     read_trapped_ranges.Forget(area.start_address, area.end_address - area.start_address);
-    if (!area.preemtive) {
+    // docs/draw-path-plan.md 32.184 (b): trap-own keeps no pages read before; each flushes on its own trapped read.
+    if (!area.preemtive && !read_back_own_only) {
         const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
         cpu_read_ranges.Add(begin, end - begin);

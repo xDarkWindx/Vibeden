@@ -54,6 +54,9 @@
         # page, not at fences (nrt), with the unmet native acquire not waiting for the GPU (idle; alone it is the ceiling of
         # 32.176, with the wrong brightness). The arm: "pin combo ind sl134 qmdi idle nrt"; the ceiling without nrt.
         nrt      = @{ EDEN_POLICY = 'native_read_back=trap' }
+        # draw-path-plan 32.184 (b): as nrt, a read downloads only its own area, not the pages read before.
+        # The arm: "pin combo ind sl134 qmdi idle nrto".
+        nrto     = @{ EDEN_POLICY = 'native_read_back=trap-own' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

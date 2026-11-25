@@ -473,3 +473,21 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   velho, salvo outra arma qualquer derrubar as áreas. Agora `RasterizerVulkan::GetFlushArea` chama
   `BufferCache::ForgetReadTraps` também nesse ramo: toda área que um núcleo guarda teve as armadilhas esquecidas ao
   nascer.
+- **(b) `native_read_back=trap-own` (feito; experimento desligado, perfil `nrto`):** como `trap`, mas
+  `BufferCache::ReadTrapFlushArea` não junta a leitura a `cpu_read_ranges`: a baixa é só da área da leitura. Conferido
+  no código se toda página lida antes e escrita depois pela GPU tem a própria armadilha:
+  - **Verificado:** toda escrita da GPU em buffer passa por `QueueDownload` (`MarkWrittenBuffer`, e o espelho do
+    `DMACopy`), que no canal nativo arma (`ArmReadTraps`) as partes ainda não armadas; cada parte nova vai ao núcleo, que
+    soma a geração e derruba as áreas de leitura de todos os núcleos (`Memory::Impl::RasterizerArmReadTraps`,
+    `HandleRasterizerDownload`).
+  - **Verificado:** com `use_reactive_flushing` ligado (a partida medida), a página em cache fica sem leitura
+    (`RasterizerMarkRegionCached`); toda leitura dela vai ao caminho lento e confere a geração antes da área.
+  - **Achado e fechado (commit anterior):** a leitura com canal não nativo corrente entregava a área sem esquecer as
+    armadilhas; depois disso, toda área guardada teve as armadilhas esquecidas ao nascer, e a próxima escrita ali arma e
+    derruba a área. Sem essa correção `trap-own` lia velho nesse caso; o lote de `trap` o cobria só se a página estivesse
+    em `cpu_read_ranges`.
+  - **Resta, contado:** arma fora do espaço de endereços (`outside the address space` na linha `Read back`) não protege
+    nem derruba áreas; com `trap` o lote ainda pegava a página se lida antes. Com `trap-own`, esse contador precisa ficar
+    em 0. A leitura que corre com a arma lê velho uma vez, como em `trap`.
+  - **Lado da textura:** igual nos dois modos (o lote é só de buffer; a área de textura vem de
+    `TextureCache::GetFlushArea` e não passa por armadilhas).

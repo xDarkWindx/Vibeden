@@ -425,6 +425,9 @@ MUTATIONS = [
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[45\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[44].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
+    # docs/draw-path-plan.md 32.184 (b): trap-own takes the traps and has its name.
+    ("nrb-own-no-traps", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
+    ("nrb-own-named-trap", REGISTRY, r'mode == NativeReadBack::TrapOwn \? "trap-own" : "fence"', 'mode == NativeReadBack::TrapOwn ? "trap" : "fence"'),
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
     ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),
     ("rtb-arm-whole-range", RTB, r'if \(lower > next\) \{', 'if (false) {'),
