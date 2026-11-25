@@ -3,7 +3,8 @@
 """Cheap source checks for Qt frontend code built with /GR- and C5245 on MSVC:
   - refuses dynamic_cast and typeid anywhere in src/yuzu/ and src/qt_common/;
   - refuses unused internal-linkage functions (anonymous namespace or file/namespace-scope static)
-    in the theme, game-list, input/controller and git-modified files under src/yuzu/ and src/qt_common/.
+    in the theme, game-list, input/controller, per-game config and git-modified files under
+    src/yuzu/ and src/qt_common/.
 Proves itself on built-in negative and positive cases first. Run from the repository root."""
 import pathlib
 import re
@@ -17,7 +18,7 @@ FUNC_DEF_RE = re.compile(
 STATIC_FUNC_RE = re.compile(
     r"\bstatic\s+(?:inline\s+)?(?:[A-Za-z_][\w:<>*&\s]*?[\s*&])([A-Za-z_]\w*)\s*\([^;{}]*\)\s*(?:noexcept\s*)?\{"
 )
-NAMESPACE_OPEN_RE = re.compile(r"\bnamespace(?:\s+[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)?\s*\{")
+NAMESPACE_OPEN_RE = re.compile(r"\bnamespace(?:\s+([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*))?\s*\{")
 KEYWORDS = {"if", "for", "while", "switch", "catch", "sizeof", "alignof", "decltype"}
 
 
@@ -111,10 +112,10 @@ def strip_comments_and_strings(text: str) -> str:
             i += 1
             while i < n and text[i] != "'":
                 if text[i] == "\\" and i + 1 < n:
-                    out.append("  ")
+                    out.append("\n" if text[i + 1] == "\n" else "  ")
                     i += 2
                 else:
-                    out.append(" ")
+                    out.append("\n" if text[i] == "\n" else " ")
                     i += 1
             if i < n:
                 out.append("'")
@@ -136,19 +137,39 @@ def find_rtti(text: str):
 
 
 NON_TYPE_BEFORE = {"return", "case", "throw", "co_return", "delete", "else"}
+QUAL_TAIL_RE = re.compile(r"([A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)$")
 
 
-def has_free_reference(clean: str, def_start: int, def_end: int, name: str) -> bool:
-    pat = re.compile(rf"(?<!\.)(?<!->)(?<!\w::)\b{re.escape(name)}\b")
+def is_valid_free_occurrence(clean: str, pos: int, ns_parts: tuple[str, ...]) -> bool:
+    before = clean[max(0, pos - 120) : pos].rstrip()
+    if before.endswith((".", "->", ".*", "->*")):
+        return False
+    if before.endswith("::"):
+        qual_tail = before[:-2].rstrip()
+        qm = QUAL_TAIL_RE.search(qual_tail)
+        if not qm:
+            return len(ns_parts) == 0
+        qual_parts = tuple(re.split(r"\s*::\s*", qm.group(1)))
+        return len(ns_parts) >= len(qual_parts) and ns_parts[-len(qual_parts) :] == qual_parts
+    return True
+
+
+def has_free_reference(
+    clean: str, def_start: int, def_end: int, name: str, ns_parts: tuple[str, ...] = ()
+) -> bool:
+    pat = re.compile(rf"\b{re.escape(name)}\b")
     def_tail = re.compile(
         r"\s*\([^(){};]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:->[^{;]+)?(\{|;)"
     )
     type_before = re.compile(r"(?:[*&>\]\s]|^)\s*([A-Za-z_]\w*)[*&\s]*$")
     for segment, offset in ((clean[:def_start], 0), (clean[def_end:], def_end)):
         for m in pat.finditer(segment):
+            pos = offset + m.start()
+            if not is_valid_free_occurrence(clean, pos, ns_parts):
+                continue
             tail = def_tail.match(clean, offset + m.end())
             if tail:
-                raw_prefix = clean[max(0, offset + m.start() - 60) : offset + m.start()]
+                raw_prefix = clean[max(0, pos - 60) : pos]
                 prefix = re.split(r"[;{}]|^\s*#[^\n]*\n|\n\s*#[^\n]*\n", raw_prefix)[-1]
                 tb = type_before.search(prefix)
                 if tb and tb.group(1) not in NON_TYPE_BEFORE:
@@ -204,7 +225,7 @@ def find_unused_internal(text: str):
 
     # 2. File-scope and named-namespace-scope `static` functions.
     depth = 0
-    ns_depths = {0}
+    ns_scopes: dict[int, tuple[str, ...]] = {0: ()}
     i = 0
     n = len(clean)
     while i < n:
@@ -212,14 +233,16 @@ def find_unused_internal(text: str):
             depth += 1
             i += 1
         elif clean[i] == "}":
-            ns_depths.discard(depth)
+            ns_scopes.pop(depth, None)
             depth = max(0, depth - 1)
             i += 1
-        elif depth in ns_depths:
+        elif depth in ns_scopes:
             nm = NAMESPACE_OPEN_RE.match(clean, i)
             if nm:
+                parent_ns = ns_scopes[depth]
+                parts = tuple(nm.group(1).split("::")) if nm.group(1) else ()
                 depth += 1
-                ns_depths.add(depth)
+                ns_scopes[depth] = parent_ns + parts
                 i = nm.end()
                 continue
             sm = STATIC_FUNC_RE.match(clean, i)
@@ -228,7 +251,7 @@ def find_unused_internal(text: str):
                 def_start = sm.start(1)
                 def_end = sm.end(1)
                 if def_start not in seen_defs and not has_free_reference(
-                    clean, def_start, def_end, name
+                    clean, def_start, def_end, name, ns_scopes[depth]
                 ):
                     line = clean[:def_start].count("\n") + 1
                     unused.append((line, name))
@@ -248,6 +271,7 @@ def git_modified_cpp():
         ["git", "diff", "--name-only", "HEAD"],
         ["git", "diff", "--name-only", "--cached"],
         ["git", "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"],
+        ["git", "diff", "--name-only", "origin/dev...HEAD"],
     ]
     for cmd in commands:
         try:
@@ -270,6 +294,7 @@ def selftest():
         ("auto* x = dynamic_cast<QWidget*>(obj);", 1),
         ("const auto& info = typeid(*ptr);", 1),
         ("const int n = 1'000;\nconst auto& info = typeid(k);", 2),
+        ("const char c = '\\\n';\nconst auto& info = typeid(k);", 3),
     ]
     rtti_good = [
         "// dynamic_cast is undefined under /GR-",
@@ -290,13 +315,17 @@ def selftest():
         "static int DeadHelper() { return 42; }\nint main() { return 0; }",
         "namespace DesktopTheme {\nstatic const int* AsBackgroundLayer(const int* w) { return w; }\n"
         "int f(const Obj& o) { return o.AsBackgroundLayer(); }\n}",
-        "namespace { void Helper() {} }\nstruct S { void Helper() {} };\nvoid g() { S::Helper(); }",
+        "namespace { void helper() {} }\nstruct S { void helper() {} };\nvoid f(S s) { s. helper(); }",
+        "namespace { void helper() {} }\nstruct S { static void helper() {} };\nvoid f() { S :: helper(); }",
+        "namespace { void helper() {} }\nstruct S { static void helper() {} };\nvoid f() { S /*c*/::/*c*/ helper(); }",
     ]
     unused_good = [
         "namespace { bool IsUsed(int k) { return k == 0; } }\nint f() { return IsUsed(0); }",
         "static int LiveHelper() { return 42; }\nint main() { return LiveHelper(); }",
         "namespace DesktopTheme {\nstatic const int* AsBackgroundLayer(const int* w) { return w; }\n"
         "const int* f(const int* p) { return AsBackgroundLayer(p); }\n}",
+        "namespace N { static void helper() {} }\nvoid f() { N::helper(); }",
+        "namespace N { static void helper() {} }\nvoid f() { N :: helper(); }",
     ]
     for sample in unused_bad:
         if not find_unused_internal(sample):
@@ -315,6 +344,8 @@ def collect_touched_files():
             pathlib.Path("src/yuzu/main_window.cpp"),
             pathlib.Path("src/yuzu/util/controller_navigation.cpp"),
             pathlib.Path("src/yuzu/configuration/configure_input_player.cpp"),
+            pathlib.Path("src/yuzu/configuration/configure_per_game.cpp"),
+            pathlib.Path("src/yuzu/configuration/configure_per_game_addons.cpp"),
         ]
     )
     seen = set()
