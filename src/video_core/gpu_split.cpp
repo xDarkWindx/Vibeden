@@ -15,6 +15,7 @@
 #include "common/thread_budget.h"
 #include "core/core.h"
 #include "core/policy_registry.h"
+#include "video_core/render_route.h"
 #include "video_core/render_thread.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/accuracy_parts.h"
@@ -30,7 +31,48 @@
 
 namespace VideoCommon {
 
+// docs/draw-path-plan.md 32.160 (BAL-0): the route table's drain rows follow BackStats::DrainSite.
+static_assert(RenderRoute::DrainSiteCount == BackStats::DrainBackMacroVerify + 1);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBind) == BackStats::DrainBind);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainNativeAcquire) == BackStats::DrainNativeAcquire);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainSemaphoreAcquire) == BackStats::DrainSemaphoreAcquire);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainAcquire) == BackStats::DrainAcquire);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainMacroMemory) == BackStats::DrainMacroMemory);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainFront3D) == BackStats::DrainFront3D);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainFrontCompute) == BackStats::DrainFrontCompute);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainSignalSync) == BackStats::DrainSignalSync);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainListCut) == BackStats::DrainListCut);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainGpuWrittenList) == BackStats::DrainGpuWrittenList);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroRead) == BackStats::DrainBackMacroRead);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroReplay) == BackStats::DrainBackMacroReplay);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroCode) == BackStats::DrainBackMacroCode);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroEscape) == BackStats::DrainBackMacroEscape);
+static_assert(static_cast<u32>(RenderRoute::Entry::DrainBackMacroVerify) == BackStats::DrainBackMacroVerify);
+
 namespace {
+
+/// The front's wait for R after its wait for E (route e-r), counted and timed by site for the Routes line (statistics
+/// only: two clock reads per drain). BAL-1, route e (RenderRoute::active, only installed with render_thread=on): no wait
+/// for R here; a fatal halt R published still reaches the caller before it reads anything.
+bool WaitForRenderAtSite(u32 site, bool e_only) {
+    if (e_only) [[unlikely]] {
+        if (BackStats::Enabled()) {
+            RenderRoute::Counters::Add(RenderRoute::counters.drains[site], 1);
+        }
+        RenderThread::ThrowIfFatalHalt();
+        return false;
+    }
+    if (!BackStats::Enabled()) {
+        return RenderThread::WaitForRenderAtDrain();
+    }
+    const u64 start = BackStats::Stamp();
+    const bool waited = RenderThread::WaitForRenderAtDrain();
+    if (site < RenderRoute::DrainSiteCount) {
+        RenderRoute::Counters::Add(RenderRoute::counters.drains[site], 1);
+        RenderRoute::Counters::Add(RenderRoute::counters.drain_r_ticks[site], BackStats::Stamp() - start);
+    }
+    return waited;
+}
 
 
 void Pause() {
@@ -364,13 +406,20 @@ bool GpuSplit::Drain(u32 site) {
         waited = true;
     }
     // docs/draw-path-plan.md 29.4 (PD-2 E4e, render_thread=on): the back done is not the draws done; the render thread
-    // plays what the back posted before the front relies on a drained back (a no-op without posted draws).
-    if (RenderThread::WaitForRenderAtDrain()) {
+    // plays what the back posted before the front relies on a drained back (a no-op without posted draws). BAL-1: not
+    // with route e (the route read once per drain).
+    const bool e_only = RenderRoute::active.DrainWaitsForEOnly(site);
+    if (WaitForRenderAtSite(site, e_only)) {
         waited = true;
     }
     // PD2-E4-B8: E consumed everything sent and R played every posted packet; the front may use the scheduler safely
-    // until it commits or publishes more work (or the split starts/stops).
-    RenderThread::EnterFrontDrain();
+    // until it commits or publishes more work (or the split starts/stops). BAL-1, route e: E consumed everything but R
+    // was not waited for: the front stands in for E only, until a rasterizer entry catches R up (PromoteFrontDrain).
+    if (e_only) [[unlikely]] {
+        RenderThread::EnterFrontEDrain(site);
+    } else {
+        RenderThread::EnterFrontDrain();
+    }
     return waited;
 }
 
@@ -392,7 +441,7 @@ bool GpuSplit::WaitUntil(u64 position, u32 site) {
     }
     // E4e: every packet the back posted so far is played too (it may have posted past `position`: waiting longer is
     // sound, the precise per-entry position is not tracked).
-    if (RenderThread::WaitForRenderAtDrain()) {
+    if (WaitForRenderAtSite(site, RenderRoute::active.DrainWaitsForEOnly(site))) {
         waited = true;
     }
     return waited;
@@ -453,7 +502,7 @@ void GpuSplit::WaitListCutSlow() {
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
     // The drain can throw a fatal halt to the caller before it reads the list.
-    (void)RenderThread::WaitForRenderAtDrain();
+    (void)WaitForRenderAtSite(BackStats::DrainListCut, RenderRoute::active.DrainWaitsForEOnly(BackStats::DrainListCut));
 }
 
 void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {

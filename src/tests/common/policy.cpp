@@ -69,8 +69,20 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-fourth (docs/draw-path-plan.md 32.175, report_fences) at its default (own) is the last.
-const std::string report_fences_default = ", report_fences=own (origin: default; compat; boundary: process)";
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-fifth to the fifty-sixth, at their defaults
+// (today's routes) end every line.
+const std::string routes_default = [] {
+    std::string text;
+    for (const char* name : {"drain_native_acquire", "drain_semaphore_acquire", "drain_acquire", "drain_macro_memory",
+                             "drain_signal_sync", "drain_list_cut", "drain_gpu_written_list", "drain_back_macro_read",
+                             "drain_back_macro_replay", "drain_back_macro_code", "drain_back_macro_escape"}) {
+        text += std::string{", route_"} + name + "=e-r (origin: default; compat; boundary: process)";
+    }
+    return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
+}();
+// The forty-fourth (docs/draw-path-plan.md 32.175, report_fences) at its default (own) comes before them.
+const std::string report_fences_default =
+    ", report_fences=own (origin: default; compat; boundary: process)" + routes_default;
 // The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
 const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + report_fences_default;
 // The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
@@ -1439,7 +1451,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 44);
+    CHECK(P::kEntries.size() == 56);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2895,10 +2907,12 @@ TEST_CASE("policy report_fences: own by default, batched and posted selectable, 
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "report_fences=batched"}}), {}, settings)[0].text.ends_with(
         ", report_fences=batched (origin: EDEN_POLICY; experimental: experiment: releases SL-2 lands behind a fence share "
         "one fence, made by the back when it runs dry, when the front drains it or after 32; off by default; boundary: "
-        "process)"));
+        "process)" +
+        routes_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "report_fences=posted"}}), {}, settings)[0].text.ends_with(
         ", report_fences=posted (origin: EDEN_POLICY; experimental: experiment: batched, and fence-marked payload and "
-        "samples reports are carried to the render thread instead of catching it up; off by default; boundary: process)"));
+        "samples reports are carried to the render thread instead of catching it up; off by default; boundary: process)" +
+        routes_default));
     // The policies it acts with do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced,render_thread=on"}}).report_fences == P::ReportFences::Own);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "report_fences=posted"}}).release_landing_fenced);

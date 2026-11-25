@@ -253,8 +253,10 @@ private:
     /// E4d: one posted draw by value, and the slots (vk_rasterizer.cpp).
     struct PostedSlot;
     struct PostedDraws;
-    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted.
-    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup);
+    /// E4d, E: posts a plain draw (render_thread=on) or returns false with its lend reason counted. `list_slot` (BAL-2,
+    /// route_carried_draw=post): R draws indirectly from that SL-5 slot's draw command instead of the draw state's counts.
+    bool TryPostDraw(bool is_indexed, u32 instance_count, std::optional<DrawLookup>& lookup,
+                     std::optional<u32> list_slot = std::nullopt);
     void DrawDirect(bool is_indexed, u32 instance_count, const DrawLookup* lookup);
     /// docs/critical-path-study.md 8.6, SL-5, the draw kind: a non-indexed draw whose parameters name a slot (only with
     /// the slots). True: drawn indirectly from the slot's draw command (lent to the render thread when it runs); false:
