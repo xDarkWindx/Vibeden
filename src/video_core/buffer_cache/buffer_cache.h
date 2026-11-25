@@ -26,6 +26,7 @@
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/cache_buffer_size.h"
 #include "video_core/back_thread_stats.h"
+#include "core/gpu_dirty_memory_manager.h"
 #include "video_core/draw_sides.h"
 #include "video_core/render_pages.h"
 #include "video_core/draw_split.h"
@@ -671,9 +672,31 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
         // The device reached the entry's tick (the reader waited for it, or a later one).
         const u8* const base = VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data();
+        // docs/draw-path-plan.md 32.216 (D1), with the medium storage line only: the CPU writes still held when the entry
+        // lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so its bytes may
+        // go over the guest's newer ones; counted and the first ones logged. Nothing held: four uncontended guards.
+        const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                          VideoCommon::BackStatsSelection::Level::Medium);
+        boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
+        if (stats) {
+            Core::SessionDirtyGuardRegistry().ForEach(
+                [&held](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                    manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
+                });
+        }
+        u64 over_held = 0;
+        DAddr first_over_held = 0;
         const u64 written = VideoCommon::ReadDownloads::Land(
             entry,
             [&](DAddr addr, u64 offset, u64 length) {
+                for (const auto& [held_addr, held_size] : held) {
+                    const DAddr lower = (std::max)(addr, held_addr);
+                    const DAddr upper = (std::min)(addr + length, held_addr + held_size);
+                    if (lower < upper) {
+                        first_over_held = over_held == 0 ? lower : first_over_held;
+                        over_held += upper - lower;
+                    }
+                }
                 device_memory.WriteBlockUnsafe(addr, base + offset, length);
                 NoteGuestWrite(addr, length);
             },
@@ -686,11 +709,22 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
             });
         async_buffers_death_ring.emplace_back(entry.staging);
         read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
-        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
-                                           VideoCommon::BackStatsSelection::Level::Medium)) {
+        if (stats) {
             VideoCommon::BackStats::Add(entry.early ? VideoCommon::BackStats::shared.read_early_landed_bytes
                                                     : VideoCommon::BackStats::shared.read_back_landed_bytes,
                                         written);
+            if (over_held != 0) [[unlikely]] {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held_bytes, over_held);
+                static Common::LogBudget budget{4};
+                if (const auto note = budget.Next(); note.log) {
+                    LOG_WARNING(HW_GPU,
+                                "[ReadBack] a read download (tick {}, {}) landed {} bytes over CPU writes still held, "
+                                "the first at {:#x}: the guest's newer bytes there may be lost (draw-path-plan 32.216 "
+                                "D1); {} in this session",
+                                entry.tick, entry.early ? "early" : "a read's", over_held, first_over_held, note.total);
+                }
+            }
         }
     }
 }

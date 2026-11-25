@@ -507,6 +507,11 @@ struct Shared {
     /// in flight (the rest were served synchronously) and the bytes it landed; by the cache, the bytes of downloads in
     /// flight that newer guest bytes replaced before they landed.
     std::atomic<u64> read_back_async_reads{}, read_back_landed_bytes{}, read_back_replaced_bytes{};
+    /// docs/draw-path-plan.md 32.216 (D1): by whoever lands a read download (BufferCache::LandReadDownload: the reader, the
+    /// back at TickFrame, the sync operation), the landings that wrote over CPU writes still held (not applied by
+    /// InvalidateGPUCache yet; GPUDirtyMemoryManager::ForEachHeld, a floor) and those bytes: the landing may have put the
+    /// GPU's older bytes over the guest's newer ones.
+    std::atomic<u64> read_back_landed_over_held{}, read_back_landed_over_held_bytes{};
     /// docs/draw-path-plan.md 32.188 (trap-early): by the back, the early entries recorded and their bytes, the batches
     /// the staging bound dropped and their bytes; by the reading guest thread, the reads served by bytes landed at the
     /// read (by the read's landing of what the device ran) or before it (early bytes landed earlier); by the back, the

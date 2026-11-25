@@ -1311,6 +1311,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 async_reads = Take(shared.read_back_async_reads);
         const u64 landed_bytes = Take(shared.read_back_landed_bytes);
         const u64 replaced_bytes = Take(shared.read_back_replaced_bytes);
+        const u64 over_held = Take(shared.read_back_landed_over_held);
+        const u64 over_held_bytes = Take(shared.read_back_landed_over_held_bytes);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             read_back != Core::Policy::NativeReadBack::Fence) {
             const auto per_read = [&](u64 ticks) {
@@ -1320,12 +1322,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "Read back wait (native_read_back={}): per read that flushed, queue to the sync operation {:.0f} "
                        "us, operation without the host GPU {:.0f} us, host GPU {:.0f} us, wake {:.0f} us; read downloads "
                        "{:.0f}/s with {:.2f} Finish and {:.2f} buffer copies each; reads served in flight {:.0f}/s, landed "
-                       "by the reader {:.2f} MiB/s, replaced before landing {:.2f} MiB/s",
+                       "by the reader {:.2f} MiB/s, replaced before landing {:.2f} MiB/s; landings over held CPU writes "
+                       "{} ({} bytes)",
                        Core::Policy::NativeReadBackName(read_back), per_read(queue_ticks), per_read(op_ticks),
                        per_read(host_ticks), per_read(wake_ticks), per_s(flushes),
                        flushes != 0 ? static_cast<double>(finishes) / static_cast<double>(flushes) : 0.0,
                        flushes != 0 ? static_cast<double>(buffer_groups) / static_cast<double>(flushes) : 0.0,
-                       per_s(async_reads), mib(landed_bytes), mib(replaced_bytes));
+                       per_s(async_reads), mib(landed_bytes), mib(replaced_bytes), over_held, over_held_bytes);
         }
         // docs/draw-path-plan.md 32.188 (trap-early): what the early copies did, and the staging they held.
         const u64 early_entries = Take(shared.read_early_entries);
