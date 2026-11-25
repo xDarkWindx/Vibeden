@@ -137,7 +137,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
-| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.27, `3.22-B1` e `3.22-B3`). |
+| 3.22 | Reforço do harness Qt | entregue (relato 3.29). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -242,6 +242,20 @@ O build MSVC completo segue pendente no Windows.
 1. **`3.22-B1` (`has_free_reference`):** guardar a pilha de namespaces nomeados ao achar `static` e aceitar chamada qualificada pelo próprio namespace (`N::helper()`, inclusive com espaços junto a `::`); recusar acesso de membro (`.`, `->`) e qualificação de outro tipo (`S :: helper()`) mesmo com espaços ou comentários (já virados espaço) junto aos operadores. Auto-teste com os três casos de 3.27.
 2. **`3.22-B3` (`collect_touched_files` / `git_modified_cpp`):** incluir `src/yuzu/configuration/configure_per_game.cpp` e `src/yuzu/configuration/configure_per_game_addons.cpp` na lista fixa e cobrir os `.cpp` tocados na branch desde a base (`git diff --name-only origin/dev...HEAD` quando disponível, além do working tree), para não depender de o último commit tocar C++. Provar com sonda numa dessas unidades com árvore limpa e commit de docs na ponta.
 3. **`3.22-D1` (`strip_comments_and_strings`):** preservar `\n` em continuação `\` dentro de literal de caractere, como já faz em string; auto-teste conferindo o número da linha do `typeid` seguinte.
+
+### 3.29 Relato: último delta 3.22-B1, B3 e D1 em qt_lint.py (codador, 2026-11-25; `1b19fa7`)
+
+```text
+Item: 3.22 (delta 3.22-B1, 3.22-B3 e 3.22-D1). Commits: `1b19fa7` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8 (3.29).
+Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 26 C5245, auto-teste passou.
+Mutações: 3.22-B1 (`N::helper()` aceita `[]`; `s. helper()` e `S :: helper()` recusadas `[(1, 'helper')]`); 3.22-B3 (sonda em `configure_per_game.cpp` cai na linha 208 com árvore limpa); 3.22-D1 (`'\\\n'` + `typeid` cai na linha 3).
+msvc-check: não rodado (só `tools/qt-library-harness/qt_lint.py` foi alterado).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: nenhuma.
+Parei por: fim da entrega.
+```
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
