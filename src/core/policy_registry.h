@@ -153,14 +153,16 @@ inline constexpr std::array<Machine::Mode, 2> kComputeWriteOrderModes{{
 // 71204fc); force stays selectable. "idle" is not the default because it breaks the image: the forced wait
 // also delivered to the guest the downloads of GPU buffers that it reads, and without it they arrive late (Ocarina: the
 // brightness of the screen varies; V1.5 of docs/speed-round.md, measured on Windows on 2026-11-14). It stays
-// selectable as an option. "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
+// selectable as an option, and since docs/draw-path-plan.md 32.202 it is in effect only on a channel whose GPU writes
+// arm read traps (native_read_back other than fence, a native channel), which deliver that data instead; elsewhere it is
+// in effect as quiet (Tegra::Engines::NativeAcquireFences::EffectiveMode, said by the puller). "quiet" (V9.1) skips the forced wait only when the fence manager has nothing to deliver
 // (no fence in flight, no uncommitted operation, no committed or uncommitted flush: FenceWaitStats::IsQuiet), and
 // forces it otherwise, as "force" does; a backend that does not give that state is treated as pending. The modes keep
 // their indices (idle 0, force 1, quiet 2). Read once by the Puller. No alias.
 inline constexpr std::array<Machine::Mode, 3> kNativeAcquireFencesModes{{
     {"idle", "experimental",
-     "breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); kept "
-     "selectable"},
+     "in effect only on native channels with native_read_back other than fence (read traps deliver GPU-written data); "
+     "elsewhere in effect as quiet, as without traps the data arrives late (Ocarina: the brightness varies)"},
     {"force", "compat", ""},
     {"quiet", "experimental",
      "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "

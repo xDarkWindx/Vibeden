@@ -15,7 +15,8 @@
 // without synchronising (V1.5). "force" (the default) waits at every unmet acquire, as before V1; "idle" (selectable,
 // breaks the image: V1.5) keeps the forced wait only for when the channel is suspended and the front has nothing else
 // from the guest to process, once per suspension; "quiet" (V9.1) skips it only when the fence manager has nothing to
-// deliver (FenceWaitStats::IsQuiet), and forces it otherwise or when the backend does not say.
+// deliver (FenceWaitStats::IsQuiet), and forces it otherwise or when the backend does not say. Since 32.202 idle is in
+// effect only on a channel whose GPU writes arm read traps (EffectiveMode); elsewhere it is in effect as quiet.
 // Pure: the caller (Tegra::Engines::Puller) does what the action says.
 namespace Tegra::Engines::NativeAcquireFences {
 
@@ -31,6 +32,36 @@ enum class Action : std::uint8_t {
     Release, ///< ReleaseFences(false): release what the GPU finished, then read the word again.
     Force,   ///< ReleaseFences(true): wait for the GPU to finish all it was given, then read the word again.
 };
+
+/// Why the mode in effect at an acquire is not the policy's (docs/draw-path-plan.md 32.201 and 32.202).
+enum class Fallback : std::uint8_t {
+    None,          ///< The policy's mode is in effect.
+    ReadBackFence, ///< Idle as quiet: native_read_back=fence, no read trap delivers what the forced wait did (V1.5).
+    NotNative,     ///< Idle as quiet: the channel is not native, its GPU writes are copied back at fences, not trapped.
+};
+
+struct Effective {
+    Mode mode;
+    Fallback fallback;
+};
+
+/// The mode in effect at an acquire of a channel (32.202). Idle drops the forced wait that delivered GPU-written buffer
+/// data to the guest before it read it; only the read traps (native_read_back other than fence) deliver it instead, and
+/// they arm only for the writes of a native channel (MemoryManager::UsesNativeTiling, the opposite of
+/// BufferCache::AsyncBufferDownloads). Without them idle is in effect as quiet. `read_back_traps`: the process-wide policy
+/// arms traps; `native_channel`: the channel doing the acquire is native. Force and quiet are in effect as they are.
+[[nodiscard]] constexpr Effective EffectiveMode(Mode mode, bool read_back_traps, bool native_channel) {
+    if (mode != Mode::Idle) {
+        return {mode, Fallback::None};
+    }
+    if (!read_back_traps) {
+        return {Mode::Quiet, Fallback::ReadBackFence};
+    }
+    if (!native_channel) {
+        return {Mode::Quiet, Fallback::NotNative};
+    }
+    return {Mode::Idle, Fallback::None};
+}
 
 /// Whether AtAcquire needs the fence manager's state (RasterizerInterface::PendingFenceWork): only "quiet" decides
 /// with it, so the other modes do not pay for reading it.

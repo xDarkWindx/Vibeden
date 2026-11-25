@@ -137,7 +137,7 @@ MUTATIONS = [
      r'    \{"force", "compat", ""\},\n    \{"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending \(nothing to "\n     "deliver\); A/B against force owed before main"\},\n',
      '    {"quiet", "experimental",\n     "new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending (nothing to "\n     "deliver); A/B against force owed before main"},\n    {"force", "compat", ""},\n'),
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "breaks the image', '{"idle", "compat",\n     "breaks the image'),
-    ("acquire-fences-note-missing", REGISTRY, r'"breaks the image: data the guest reads from GPU buffers arrives late \(Ocarina: the brightness varies\); kept "\n     "selectable"', '""'),
+    ("acquire-fences-note-missing", REGISTRY, r'"in effect only on native channels with native_read_back other than fence \(read traps deliver GPU-written data\); "\n     "elsewhere in effect as quiet, as without traps the data arrives late \(Ocarina: the brightness varies\)"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
     ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
     ("pipeline-cache-projection-auto-is-app", REGISTRY, r'resolution\.selected\[14\]\.mode == 0   \?', 'resolution.selected[14].mode == 2   ?'),
@@ -378,6 +378,13 @@ MUTATIONS = [
     ("naf-quiet-is-force", NAF, r'    case Mode::Quiet:\n        return work &&', '    case Mode::Quiet:\n        if (true) break;\n        return work &&'),
     ("naf-quiet-reads-nothing", NAF, r'return mode == Mode::Quiet;', '(void)mode; return false;'),
     ("naf-every-mode-reads", NAF, r'return mode == Mode::Quiet;', '(void)mode; return true;'),
+    # docs/draw-path-plan.md 32.202: idle in effect only where read traps arm (EffectiveMode).
+    ("naf-idle-ignores-read-back", NAF, r'if \(!read_back_traps\) \{', '(void)read_back_traps; if (false) {'),
+    ("naf-idle-ignores-channel", NAF, r'if \(!native_channel\) \{', '(void)native_channel; if (false) {'),
+    ("naf-idle-falls-back-to-force", NAF, r'return \{Mode::Quiet, Fallback::ReadBackFence\};', 'return {Mode::Force, Fallback::ReadBackFence};'),
+    ("naf-fallback-reasons-swapped", NAF, r'return \{Mode::Quiet, Fallback::NotNative\};', 'return {Mode::Quiet, Fallback::ReadBackFence};'),
+    ("naf-fallback-not-said", NAF, r'return \{Mode::Quiet, Fallback::ReadBackFence\};', 'return {Mode::Quiet, Fallback::None};'),
+    ("naf-effective-changes-force", NAF, r'return \{mode, Fallback::None\};', 'return {mode == Mode::Force ? Mode::Quiet : mode, Fallback::None};'),
     ("naf-forces-every-idle-turn", NAF, r'            forced = true;\n', ''),
     ("naf-never-forces", NAF, r'if \(!forced\) \{', 'if (false) {'),
     ("naf-later-idle-turns-nothing", NAF, r'return Action::Release;\n    \}\n\n    \[\[nodiscard\]\] bool Forced', 'return Action::None;\n    }\n\n    [[nodiscard]] bool Forced'),

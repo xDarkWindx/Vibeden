@@ -3,9 +3,13 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: nada pendente
-- O controle de toda rodada passa a ser o perfil `base-nova` (onze políticas, `draw-path-plan.md` 32.201). A próxima
-  rodada vem com o próximo corte da trás; o planejador atualiza esta seção.
+## 1. Agora: conferir a regra do `idle` (`draw-path-plan.md` 32.202; linha em `windows-pending.md`)
+- `git fetch origin dev`, `git merge --ff-only`, build `all`; `BuildType` `Release` no `.info`.
+- **Ocarina embaixo da sacada, duas `medio` pela rota:** (1) `medio base-nova`; (2) `medio base-nova` mais
+  `EDEN_POLICY=native_read_back=fence` (perfil digitado; o nome do log sai `custom`, diga qual é qual).
+- Relatar: em (1), a linha `[AcquireFences] ... idle in effect` no log, o contador `idle in effect as quiet` da linha
+  `Split drains by caller`, quadro e brilho; em (2), a linha `... in effect as quiet on every channel ...`, quadro e
+  **brilho certo** (sem a névoa lavada de 32.183). O controle de quadro de toda rodada é `base-nova`.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

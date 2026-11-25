@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2022 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -252,6 +253,50 @@ NativeAcquireFences::Mode AcquireFencesMode() {
         return NativeAcquireFences::Mode::Force;
     }();
     return mode;
+}
+
+// docs/draw-path-plan.md 32.202: policy native_read_back, read once by the front: whether native channels arm read traps.
+bool ReadBackTraps() {
+    static const bool traps = Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back);
+    return traps;
+}
+
+// docs/draw-path-plan.md 32.202: the fence mode in effect at an acquire of this channel. Idle is in effect only where read
+// traps arm (the policy and a native channel); elsewhere as quiet. Each outcome of idle is said once in the log. Per call:
+// two reads of frozen policies and one of the channel's memory manager.
+NativeAcquireFences::Effective EffectiveFencesMode(const DmaPusher& dma_pusher) {
+    const NativeAcquireFences::Mode mode = AcquireFencesMode();
+    const NativeAcquireFences::Effective effective =
+        NativeAcquireFences::EffectiveMode(mode, ReadBackTraps(), dma_pusher.memory_manager.UsesNativeTiling());
+    if (mode == NativeAcquireFences::Mode::Idle) [[unlikely]] {
+        static std::array<std::atomic<bool>, 3> announced{};
+        const auto outcome = static_cast<std::size_t>(effective.fallback);
+        if (outcome < announced.size() && !announced[outcome].load(std::memory_order_relaxed) &&
+            !announced[outcome].exchange(true, std::memory_order_relaxed)) {
+            switch (effective.fallback) {
+            case NativeAcquireFences::Fallback::None:
+                LOG_INFO(HW_GPU,
+                         "[AcquireFences] native_acquire_fences=idle in effect (first on channel {}): a native channel "
+                         "and native_read_back={}, whose read traps deliver the GPU writes the forced wait delivered",
+                         dma_pusher.channel_state.bind_id,
+                         Core::Policy::NativeReadBackName(Core::Policy::Session().native_read_back));
+                break;
+            case NativeAcquireFences::Fallback::ReadBackFence:
+                LOG_INFO(HW_GPU,
+                         "[AcquireFences] native_acquire_fences=idle in effect as quiet on every channel: "
+                         "native_read_back=fence arms no read traps, and without the forced wait GPU-written data would "
+                         "reach the guest late (speed-round V1.5)");
+                break;
+            case NativeAcquireFences::Fallback::NotNative:
+                LOG_INFO(HW_GPU,
+                         "[AcquireFences] native_acquire_fences=idle in effect as quiet on channel {} (the first of its "
+                         "kind): not a native channel, its GPU writes are copied back at fences and arm no read traps",
+                         dma_pusher.channel_state.bind_id);
+                break;
+            }
+        }
+    }
+    return effective;
 }
 
 // SL-3 (docs/critical-path-study.md 8.6): policy acquire_equal, read once by the front.
@@ -564,7 +609,7 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         // front has nothing else from the guest to process (an idle turn), the release may depend on the GPU
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
-        NativeAcquireFences::Action check = acquire_fences.OnCheck(AcquireFencesMode(), idle);
+        NativeAcquireFences::Action check = acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle);
         if (check == NativeAcquireFences::Action::Force && ReleaseLandingFenced()) {
             // SL-2: no forced wait on the idle turn either.
             if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
@@ -739,7 +784,14 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     // wait moves to the idle turns of the suspension (CanResumeNativeAcquire). quiet: the forced wait
                     // unless the fence manager has nothing to deliver; its state is read here, after the full drain
                     // above and before anything else goes to the back (the exception AGENTS.md 4 allows).
-                    const NativeAcquireFences::Mode fences_mode = AcquireFencesMode();
+                    // 32.202: idle only where read traps arm; elsewhere as quiet, counted.
+                    const NativeAcquireFences::Effective effective_fences = EffectiveFencesMode(dma_pusher);
+                    const NativeAcquireFences::Mode fences_mode = effective_fences.mode;
+                    if (effective_fences.fallback != NativeAcquireFences::Fallback::None &&
+                        BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                          VideoCommon::BackStatsSelection::Level::Medium)) {
+                        BackStats::Add(BackStats::shared.acquire_idle_as_quiet, 1);
+                    }
                     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
                         fence_work = dma_pusher.rasterizer->PendingFenceWork();

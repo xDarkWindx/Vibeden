@@ -200,8 +200,9 @@ const std::string pipeline_cache_default =
     ", vk_pipeline_cache=auto (origin: default; " + pipeline_cache_text + gpu_lists_default;
 // The fourteenth (docs/speed-round.md V1.2, native_acquire_fences) at its default (quiet since 30.7; force from V1.5) comes before it.
 const std::string acquire_fences_text =
-    "experimental: breaks the image: data the guest reads from GPU buffers arrives late (Ocarina: the brightness varies); "
-    "kept selectable; boundary: process)";
+    "experimental: in effect only on native channels with native_read_back other than fence (read traps deliver "
+    "GPU-written data); elsewhere in effect as quiet, as without traps the data arrives late (Ocarina: the brightness "
+    "varies); boundary: process)";
 // V9.1: the mode quiet.
 const std::string acquire_fences_quiet_text =
     "experimental: new default, mitigation: no forced fence wait at an unmet acquire when no fence work is pending "
