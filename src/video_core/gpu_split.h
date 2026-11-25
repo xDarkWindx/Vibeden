@@ -435,7 +435,11 @@ private:
 
     void BackLoop(std::stop_token stop_token);
     template<bool Diagnostic> void BackLoopImpl(std::stop_token stop_token);
-    size_t Execute(const u64* entry);
+    /// `next`: inline_upload_runs=run only, the word after a one-word entry when the front published it (else null).
+    size_t Execute(const u64* entry, const u64* next = nullptr);
+    /// inline_upload_runs=run: whether the macro write of `method` the back is about to call is held by its engine's upload
+    /// (the entry after it, `next_head`, writes the same port: InlineUploadRuns::NextContinues).
+    bool HoldMacroWord(Tegra::Engines::EngineInterface* engine, u32 method, u64 next_head);
 
     Core::System* system{};
     std::vector<std::function<void()>> on_stop;
@@ -458,6 +462,9 @@ private:
     RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
     u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
+    /// Back side, inline_upload_runs=run: the entry just run held its word (the read position is not handed back
+    /// between it and the entry that writes it).
+    bool upload_word_held{};
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;

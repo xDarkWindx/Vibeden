@@ -240,6 +240,13 @@ public:
     /// Write multiple values to the register identified by method.
     void CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) override;
 
+    /// inline_upload_runs=run (docs/draw-path-plan.md 32.199): a macro's data_upload word the next ring entry continues.
+    /// CallMethod takes such a word as ProcessData(word, false), which only fills the upload's buffer.
+    VideoCommon::InlineUploadRuns::Hold HoldMacroWord(u32 method) override {
+        return method == KEPLER_COMPUTE_REG_INDEX(data_upload) ? upload_state.TryHoldWord()
+                                                               : VideoCommon::InlineUploadRuns::Hold::NotPort;
+    }
+
     std::optional<GPUVAddr> GetIndirectComputeAddress() const {
         return indirect_compute;
     }

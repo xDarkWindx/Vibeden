@@ -137,6 +137,7 @@ add_executable(tests
     video_core/front_release_notes.cpp
     video_core/front_qmd.cpp
     video_core/qmd_read.cpp
+    video_core/inline_upload_runs.cpp
     video_core/ring_publish.cpp
     video_core/oom_fallback.cpp
     video_core/pending_framebuffer_removals.cpp

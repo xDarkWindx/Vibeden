@@ -54,6 +54,9 @@
         # "pin combo ind sl134 qmdi idle nrte dhl". dhv: both ways built and compared, the walk's posted (a check, slower).
         dhl      = @{ EDEN_POLICY = 'draw_handoff=lean' }
         dhv      = @{ EDEN_POLICY = 'draw_handoff=verify' }
+        # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
+        # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
+        iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }
         idle     = @{ EDEN_POLICY = 'native_acquire_fences=idle' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

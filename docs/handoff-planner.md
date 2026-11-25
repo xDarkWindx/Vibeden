@@ -11,8 +11,8 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
 - **Base nova medida nos quatro jogos (32.198):** Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual. **Falta:** o
-  desenho curto da promoção das dez políticas (meu) e o pedido de revisão (o revisor ainda tem o DS-1 na caixa). **Em
-  curso:** o upload inline fora da trás (codador). `draw_handoff=lean` sem ganho demonstrado; controle `walk` contra
+  desenho curto da promoção das dez políticas (meu) e o pedido de revisão (o revisor ainda tem o DS-1 na caixa). `inline_upload_runs`
+  (32.199) no `dev`, falta a rodada do testador. `draw_handoff=lean` sem ganho demonstrado; controle `walk` contra
   `walk` do `verify` pendente. Rodadas: o testador (`handoff-tester.md`), logs pelo branch `logs`.
   **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:

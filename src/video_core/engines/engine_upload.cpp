@@ -8,6 +8,8 @@
 
 #include "common/algorithm.h"
 #include "common/assert.h"
+#include "common/logging.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/guest_memory.h"
 #include "video_core/memory_manager.h"
@@ -26,6 +28,15 @@ void State::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
 }
 
 void State::ProcessExec(const bool is_linear_) {
+    if (held_words != 0) [[unlikely]] {
+        // inline_upload_runs: a word is held only when the next ring entry writes the port again, which flushes it; a
+        // new upload finding held words would lose them (must not happen).
+        if (VideoCommon::InlineUploadRuns::NoteDropped(VideoCommon::BackStats::shared.inline_upload_runs, held_words)) {
+            LOG_ERROR(HW_GPU, "[InlineUploadRuns] a new upload found {} held words of {:#x} not written (offsets {} to {})",
+                      held_words, regs.dest.Address(), flushed_offset, write_offset);
+        }
+        held_words = 0;
+    }
     write_offset = 0;
     flushed_offset = 0;
     copy_size = regs.line_length_in * regs.line_count;
@@ -52,11 +63,35 @@ void State::FlushPartial() {
         return;
     }
     const u32 count = write_offset - flushed_offset;
+    if (held_words != 0) [[unlikely]] {
+        // inline_upload_runs: this flush writes a run; it must stay in one page (InlineUploadRuns::MayHold).
+        const GPUVAddr address = regs.dest.Address() + flushed_offset;
+        const bool rates = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+                                                          VideoCommon::BackStatsSelection::Level::Medium);
+        if (VideoCommon::InlineUploadRuns::NoteFlush(VideoCommon::BackStats::shared.inline_upload_runs, held_words,
+                                                     address, count, rates)) {
+            LOG_ERROR(HW_GPU, "[InlineUploadRuns] a run of {} held words at {:#x} ({} bytes) crosses a page", held_words,
+                      address, count);
+        }
+        held_words = 0;
+    }
     if (count) {
         rasterizer->AccelerateInlineToMemory(regs.dest.Address() + flushed_offset, count,
             std::span<const u8>{inner_buffer.data() + flushed_offset, count});
         flushed_offset = write_offset;
     }
+}
+
+VideoCommon::InlineUploadRuns::Hold State::TryHoldWord() {
+    namespace IR = VideoCommon::InlineUploadRuns;
+    if (!DefersPartialFlush()) {
+        return IR::Hold::NotPort;
+    }
+    if (!IR::MayHold(true, regs.dest.Address(), flushed_offset, write_offset, copy_size)) {
+        return IR::Hold::PageOrEnd;
+    }
+    ++held_words;
+    return IR::Hold::Hold;
 }
 
 bool State::LastWordIs(u32 value) const {
