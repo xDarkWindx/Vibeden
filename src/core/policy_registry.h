@@ -626,10 +626,22 @@ inline constexpr std::array<Machine::Mode, 3> kDrawHandoffModes{{
      "experiment: builds the packet as walk and as lean, counts and logs the differences, posts the walk's; off by "
      "default"},
 }};
+// inline_upload_runs (experiment, docs/draw-path-plan.md 32.199): how the back thread writes the data words a compute
+// macro sends to the upload port one by one (with the GPU thread split; native channels, a linear upload of one line).
+// "word" (the default) as before: each word is its own inline upload (AccelerateInlineToMemory). "run" (experiment): a
+// word the next ring entry continues is kept in the upload's buffer and written with the words after it, one upload per
+// run inside one 4 KiB page (video_core/inline_upload_runs.h); the bytes and their places are the same. Read once per
+// process. No alias. Destination: promotion or retirement after the measure.
+inline constexpr std::array<Machine::Mode, 2> kInlineUploadRunsModes{{
+    {"word", "compat", ""},
+    {"run", "experimental",
+     "experiment: a compute macro's upload words that follow each other in the ring are written as one inline upload "
+     "per 4 KiB page; off by default"},
+}};
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 45> kEntries{{
+inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -689,6 +701,7 @@ inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"qmd_read", kQmdReadModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"draw_handoff", kDrawHandoffModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"inline_upload_runs", kInlineUploadRunsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -737,6 +750,10 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, T
 /// Projection of draw_handoff, in the order of its modes (docs/draw-path-plan.md 32.193; video_core/draw_handoff.h Mode
 /// takes the same values).
 enum class DrawHandoff : std::uint8_t { Walk = 0, Lean = 1, Verify = 2 };
+
+/// Projection of inline_upload_runs, in the order of its modes (docs/draw-path-plan.md 32.199;
+/// video_core/inline_upload_runs.h Mode takes the same values).
+enum class InlineUploadRuns : std::uint8_t { Word = 0, Run = 1 };
 
 /// Projection of macro_on_back, in the order of its modes (video_core/macro_on_back.h).
 enum class MacroOnBack : std::uint8_t { Off = 0, On = 1, Verify = 2 };
@@ -850,6 +867,8 @@ struct Snapshot {
     NativeReadBack native_read_back;
     /// draw_handoff (docs/draw-path-plan.md 32.193): the mode (DrawHandoff).
     DrawHandoff draw_handoff;
+    /// inline_upload_runs (docs/draw-path-plan.md 32.199): the mode (InlineUploadRuns).
+    InlineUploadRuns inline_upload_runs;
 };
 
 template <class Reader>
@@ -951,6 +970,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
     const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
     const auto draw_handoff = static_cast<DrawHandoff>(resolution.selected[44].mode);
+    const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[45].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -959,7 +979,8 @@ Snapshot Resolve(Reader&& reader) {
             macro_on_back, buffer_commands, render_thread, acquire_answer, front_publish, gpu_thread_placement_pin,
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
-            front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back, draw_handoff};
+            front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back, draw_handoff,
+            inline_upload_runs};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

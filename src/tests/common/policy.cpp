@@ -69,8 +69,11 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-fifth (docs/draw-path-plan.md 32.193, draw_handoff) at its default (walk) is the last.
-const std::string draw_handoff_default = ", draw_handoff=walk (origin: default; compat; boundary: process)";
+// The forty-sixth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (word) is the last.
+const std::string inline_upload_runs_default = ", inline_upload_runs=word (origin: default; compat; boundary: process)";
+// The forty-fifth (docs/draw-path-plan.md 32.193, draw_handoff) at its default (walk) comes before it.
+const std::string draw_handoff_default =
+    ", draw_handoff=walk (origin: default; compat; boundary: process)" + inline_upload_runs_default;
 // The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before it.
 const std::string native_read_back_default =
     ", native_read_back=fence (origin: default; compat; boundary: process)" + draw_handoff_default;
@@ -1413,7 +1416,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 45);
+    CHECK(P::kEntries.size() == 46);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2952,10 +2955,12 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}), {}, settings)[0].text.ends_with(
         ", draw_handoff=lean (origin: EDEN_POLICY; experimental: experiment: the posted draw's packet compares only the "
         "constant buffer bindings bound since the last one and captures handles only of the stages with descriptors; "
-        "off by default; boundary: process)"));
+        "off by default; boundary: process)" +
+        inline_upload_runs_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=verify"}}), {}, settings)[0].text.ends_with(
         ", draw_handoff=verify (origin: EDEN_POLICY; experimental: experiment: builds the packet as walk and as lean, "
-        "counts and logs the differences, posts the walk's; off by default; boundary: process)"));
+        "counts and logs the differences, posts the walk's; off by default; boundary: process)" +
+        inline_upload_runs_default));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early"}}).draw_handoff ==
           P::DrawHandoff::Walk);
@@ -2976,4 +2981,38 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     CHECK(P::kEntries[44].default_mode == 0);
     CHECK(P::kEntries[44].alias.empty());
     CHECK(P::kEntries[44].parse_alias == nullptr);
+}
+
+TEST_CASE("policy inline_upload_runs: word by default, run selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/draw-path-plan.md 32.199.
+    CHECK(Resolve().inline_upload_runs == P::InlineUploadRuns::Word);
+    CHECK(Resolve().resolution.selected[45].origin == M::Origin::Default);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).inline_upload_runs == P::InlineUploadRuns::Run);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}).inline_upload_runs == P::InlineUploadRuns::Word);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).resolution.problems.empty());
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}), {}, settings)[0].text.ends_with(
+        ", inline_upload_runs=run (origin: EDEN_POLICY; experimental: experiment: a compute macro's upload words that "
+        "follow each other in the ring are written as one inline upload per 4 KiB page; off by default; boundary: "
+        "process)"));
+    // The policies of its measuring arm do not move it, and it moves none of them.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early,draw_handoff=lean"}}).inline_upload_runs ==
+          P::InlineUploadRuns::Word);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).render_thread == P::RenderThread::Off);
+    CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).draw_handoff == P::DrawHandoff::Walk);
+    for (const char* raw : {"inline_upload_runs=Run", "inline_upload_runs=", "inline_upload_runs=1",
+                            "inline_upload_runs=run,inline_upload_runs=word"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.inline_upload_runs == P::InlineUploadRuns::Word);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[45].name == "inline_upload_runs");
+    CHECK(P::kEntries[45].modes.size() == 2);
+    CHECK(P::kEntries[45].modes[0].name == "word");
+    CHECK(P::kEntries[45].modes[1].name == "run");
+    CHECK(P::kEntries[45].default_mode == 0);
+    CHECK(P::kEntries[45].alias.empty());
+    CHECK(P::kEntries[45].parse_alias == nullptr);
 }
