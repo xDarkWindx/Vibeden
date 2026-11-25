@@ -41,6 +41,10 @@
         # fence-marked reports go to the render thread too (rfp). Acts only with combo-sl: "combo-sl qmdi rfp".
         rfb      = @{ EDEN_POLICY = 'report_fences=batched' }
         rfp      = @{ EDEN_POLICY = 'report_fences=posted' }
+        # draw-path-plan 32.177 (experiment): the forced GPU wait of an unmet native acquire only for a pending buffer or
+        # image download (dlv), or for a query flush too (dlvq). For the arm without SL-2: "pin combo ind sl134 qmdi dlv".
+        dlv      = @{ EDEN_POLICY = 'native_acquire_fences=deliver' }
+        dlvq     = @{ EDEN_POLICY = 'native_acquire_fences=deliver-queries' }
         # The same, whole, under one name: the Base and the Combo with every SL experiment on.
         'sl-todas' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }
         'combo-sl' = @{ EDEN_POLICY = 'gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,front_wake=event,release_landing=fenced,acquire_equal=latched,front_release_notes=all,gpu_written_lists=indirect' }

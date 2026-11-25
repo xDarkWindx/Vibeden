@@ -1190,11 +1190,39 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
                                       acquire_fences_quiet_text + pipeline_cache_default));
     }
     {
-        CHECK(P::kEntries[13].modes.size() == 3);
+        // 32.177: deliver and deliver-queries come after the first three, which keep their indices.
+        CHECK(P::kEntries[13].modes.size() == 5);
         CHECK(P::kEntries[13].modes[0].name == "idle");
         CHECK(P::kEntries[13].modes[1].name == "force");
         CHECK(P::kEntries[13].modes[2].name == "quiet");
+        CHECK(P::kEntries[13].modes[3].name == "deliver");
+        CHECK(P::kEntries[13].modes[4].name == "deliver-queries");
         CHECK(P::kEntries[13].default_mode == 2);
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=deliver"}});
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::Deliver);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[13].mode == 3);
+        CHECK(s.resolution.selected[13].origin == M::Origin::Policy);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(
+            ", native_acquire_fences=deliver (origin: EDEN_POLICY; experimental: forced fence wait at an unmet acquire "
+            "only for a pending buffer or image download; image unverified; boundary: process)" +
+            pipeline_cache_default));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=deliver-queries"}});
+        CHECK(s.native_acquire_fences == P::NativeAcquireFences::DeliverQueries);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[13].mode == 4);
+        const auto lines = P::Describe(s, {}, settings);
+        REQUIRE(lines.size() == 3);
+        CHECK(lines[0].text.ends_with(
+            ", native_acquire_fences=deliver-queries (origin: EDEN_POLICY; experimental: forced fence wait at an unmet "
+            "acquire only for a pending download or query flush; image unverified; boundary: process)" +
+            pipeline_cache_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=quiet"}});
@@ -1208,7 +1236,8 @@ TEST_CASE("policy native_acquire_fences: quiet by default (30.7), idle and force
     }
     for (const char* raw : {"native_acquire_fences=off", "native_acquire_fences=", "native_acquire_fences=Force",
                             "native_acquire_fences=Quiet", "native_acquire_fences=force,native_acquire_fences=idle",
-                            "native_acquire_fences=quiet,native_acquire_fences=force"}) {
+                            "native_acquire_fences=quiet,native_acquire_fences=force", "native_acquire_fences=Deliver",
+                            "native_acquire_fences=deliver_queries", "native_acquire_fences=deliver-query"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);

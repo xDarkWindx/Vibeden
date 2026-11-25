@@ -218,6 +218,13 @@ public:
         return committed_flushes.front() != nullptr;
     }
 
+    /// draw-path-plan.md 32.177: whether the batch of any queued fence flushes queries (ShouldWaitAsyncFlushes asks only
+    /// the oldest).
+    bool HasCommittedAsyncFlushes() const {
+        std::unique_lock lock{mutex};
+        return std::ranges::any_of(committed_flushes, [](const auto& batch) { return batch != nullptr; });
+    }
+
     void PopAsyncFlushes() {
         std::unique_lock lock{mutex};
         if (committed_flushes.empty()) {

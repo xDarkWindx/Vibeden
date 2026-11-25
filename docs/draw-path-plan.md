@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire: 30,1 ms, trás a 91% (32.176). **Ordem aprovada (32.178):** (1) essa espera, com `deliver` (32.177) e `report_fences` (32.175), `entregue`, desligados, falta Windows; (2) BAL de volta e SL-5 de draw com `macro_on_back=on`; (3) lotes A e B de trabalho da trás | 32.167 a 32.178; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire: 30,1 ms, trás a 91% (32.176). **Ordem aprovada (32.178):** (1) essa espera, com `deliver` (32.177) e `report_fences` (32.175), no `dev`, desligados, falta Windows; (2) BAL de volta e SL-5 de draw com `macro_on_back=on` (32.179, pedido na caixa do codador); (3) lotes A e B de trabalho da trás | 32.171 a 32.179; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -242,112 +242,6 @@ aprovado e segue para o build e o A/B no Windows (32.81, `windows-pending.md`).
   3. **Etapa 3 — Eliminar a paralisação de `9,26 ms/f` em `WaitSubmittedListCopyTick` e reduzir a espera `F ↔ E`:** atacar a espera síncrona de `MasterSemaphore::Wait` no snapshot de listas (desacoplar da fila do frame inteiro / avaliar indireção estilo `Nx2ListIndirect` ou cópia fora do lock/dreno) e só então medir quanto resta de espera `F ↔ E` nos acquires (mantendo o acquire no dono atual `Puller` + `Scheduler::ResumePending`, **descartando** `AcquireEqual` bloqueante no anel de `E`).
   4. **Etapa 4 — Cortar trabalho comum do draw na Base (`SimpleStorageSpec` `7,80 ms` + `SimpleVertexFragmentSpec` `3,01 ms` + `KeplerCompute` `2,77 ms`):** comparar com `xFritchx` (`ONEF=0/1`) e exigir piso `>= 3 ms/quadro` demonstrados. `PD2-COMPUTE` só abre se captura temporal mostrar `E` atrasando o quadro com `R` folgada no mesmo intervalo.
 
-### 32.167 A divisão entre Trás e Render volta à mesa; QR-1 entregue (planejador, 2026-11-24; ETLs em `docs/logs/2026-11-23-cv-40bfb48/`; QR-1 `eaf8fa02`..`a5afd98a`, merge `30a517d3`)
-
-**Retirada de 32.160, parte 1** ("a divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato
-de contabilidade"). Era leitura de código, sem medida por thread. Medido agora, ms por quadro: Fritchii v6.2 na CPU,
-frente 15,5, trás 15,3, render 16,0, e dormindo 1,0, 2,2 e 1,5; nós com `combo-sl`, na CPU 21,3, 28,2 e 19,9, com a trás
-em 24 a 25 de trabalho e a render em ~10 (overlay). **São duas coisas ao mesmo tempo, espera e divisão; o BAL só mexeu
-na espera e empatou (32.166).** O alvo de 32.159 (trás ~17, render ~16) volta a valer.
-
-**Espera: QR-1, `qmd_read` (`entregue`, desligado, sem build do Windows).** Pilha medida do sono da trás (~7 por quadro,
-~5 ms): `KeplerCompute::ProcessNativeMethod` no `0x107` grava o QMD inline com `AccelerateInlineToMemory` e o relê pelo
-caminho coerente, que baixa da GPU com `Scheduler::Finish`. Modos: `flush` (padrão), `inline` (essa releitura vem dos
-registradores; exato por construção), `direct` (mais as outras leituras sem flush; relaxado), `verify` (compara por
-escopo). Linha `QMD reads (qmd_read, QR-1)`. Perfis `qmdi`, `qmd`, `qmdv`.
-
-**Divisão: comparar por função, com nomes.** As amostras do `fritchii.exe` saem como endereço na nuvem; a conversão roda
-no Windows com os PDBs (`tools/diagsession-json` aceita o `.etl` do kernel: testado aqui sem símbolos, 17.239 amostras
-em 2,1 s). **Marca de decisão, antes de medir:** a lista tem de explicar pelo menos ~6 ms da diferença da trás; se as
-primeiras linhas não chegarem a isso, a diferença é de configuração (o modo LEAN e a busca de pipeline na trás, lá) e
-testa-se a configuração direto, sem mais desenho.
-
-**Primeiro candidato, sem código:** `macro_on_back=on` (padrão) roda as macros 3D na trás e ainda bloqueia o tipo draw
-do SL-5 (`Maxwell3D::FrontTakeListDraw`, saída `MacroOnBack`). Teste: `combo-sl` contra `combo-sl mob0`, lido no overlay
-por thread. Ressalva: a Frente passa a carregar esse trabalho e pode virar ela o limite; `macro_on_back=on` valeu −3,2 ms
-quando entrou, sem a render ligada.
-
-### 32.168 A trás do Fritchii v6.2 por função (planejador, 2026-11-24; ETL do usuário, 2,1 s, 120 quadros; símbolos do PDB público da v6.2, 4.819 amostras resolvidas e 4 não; `docs/logs/2026-11-23-cv-40bfb48/anexo-perfil-por-funcao-fritchii-v62.txt`)
-
-Amostragem de 1 ms; ~1.850 amostras por thread, então ±0,1 ms por linha. Tempo inclusivo, ms por quadro de 17,5 ms.
-
-| Thread dele | Na CPU | O que faz |
-| --- | --- | --- |
-| Trás | 15,4 | `GpuSplit::Execute` 14,0: `Maxwell3D::CallMethod` 9,2, do qual `RasterizerVulkan::Draw` 7,9 (`OneFollowerDraw::FillRing` 6,6, `MemStage::FillDrawHere` 5,3); compute 1,9 (`NativeQmdScheduler::Signal` 1,8); `ApplyPairs` 0,5 e `CallConstBufferWords` 0,5; giro do laço ~1,0 |
-| Render | 16,0 | `RenderMain` 15,1, mas `PlayDraw` só 4,7 (`PrepareDraw` 4,4), clears e queries ~2: **o resto, ~7 a 8 ms, é giro** |
-| Frente | 15,1 | `DmaPusher::Step` 12,2: `FrontCallMultiMethod` 6,0, **macros na Frente** (`FrontRunMacroFeatures` 3,1), `FrontDmaRead` 3,0, `GpuSplit::WaitFor` 2,5 |
-
-- **A render deles não trabalha mais que a nossa** (~7 a 8 ms contra ~10): "render 15,8" no overlay deles é CPU com giro.
-  **A diferença é a trás: ~14,4 ms de trabalho lá contra 24 a 25 aqui.**
-- **Contra os nossos baldes do Combo (32.162, perfil `100521`, build antigo, de antes da camada 2):** draw 10,1 aqui contra
-  7,9 lá; registradores e macros 4,4 contra ~2 (lá as macros 3D rodam na Frente); compute 3,7 contra 1,9; mais `Park` 1,3
-  e query, sync e alocação (~4) aqui. Os três primeiros somam ~6,4 ms: **passa a marca de decisão de 32.167**, com a
-  ressalva de que o nosso lado é de um build antigo. Falta o nosso ETL de hoje com símbolos para fechar a tabela.
-- **Não é uma função só:** a diferença está espalhada por draw, registradores e compute, como em 32.162.
-- **Há código por título lá:** `OotMacros::Detail::E02` e `OotFrontContext` na Frente (macros do Ocarina compiladas à mão).
-  Não se copia (`AGENTS.md` 4); o que vale é a forma geral, as macros na Frente.
-- **Reforça o teste `mob0`** (`macro_on_back=off`) de 32.167.
-
-
-### 32.169 Leitura da rodada de 32.167: `inline` empata, `mob0` piora, e a releitura do QMD baixa a página, não o QMD (planejador, 2026-11-24; `aece14ca`, `Release` em todos os `.info`; `docs/logs/2026-11-24-qr1-aece14c/`; uma partida por braço, Ocarina na sacada)
-
-Overlay por thread, ms por quadro, trabalho (+giro):
-
-| Braço | Quadro | Frente | Trás | Render |
-| --- | --- | --- | --- | --- |
-| `combo-sl`, controle de ontem (`eda23223`, 32.166) | 37,6 | 15,3 (+8,0) | 25,1 (+3,8) | 10,9 (+10,6) |
-| `combo-sl` de hoje (`070857`), **sob captura do Concurrency Visualizer** | 37,0 a 41,7 | 13,4 a 16,2 | 23,4 a 26,1 | 9,6 a 10,7 |
-| `combo-sl qmdi` (`070033`) | 37,2 | 14,5 (+7,5) | 24,4 (+4,2) | 10,0 (+10,2) |
-| `combo-sl mob0` (`070255`; `065725` igual) | 47,6 a 55,5 | 15,3 (+10,8) | 24,1 (+5,4) | 10,5 (+15,0) |
-| `medio combo-sl qmdv` (`070456`) | 38,9 | 13,9 (+7,8) | 24,5 (+3,8) | 10,9 (+10,0) |
-
-- **`qmd_read=inline`: não foi demonstrado ganho** (37,2 contra 37,6 de ontem; o controle de hoje rodou sob captura e não
-  serve de par). A trás fica fora da CPU o mesmo tanto (~8,6 ms por quadro nos dois).
-- **`verify`: zero diferenças nos dois escopos**, 21 janelas, ~7.300 leituras/s no inline e ~1.180/s no outro. E **a
-  região lida nunca está marcada como escrita pela GPU (0/s nos dois)**, com `Finish` a 290/s e 185 ms/s (~7 ms por
-  quadro) na mesma partida.
-- **Por quê (verificado no código):** `MemoryManager::ReadBlock` chama `FlushRegion`, e o download do cache de buffers
-  anda por página de 4 KiB (`MemoryTracker::ForEachDownloadRangeAndClear`, `word_manager.h`); `DownloadBufferMemory`
-  baixa todo intervalo escrito pela GPU nessas páginas. O contador pergunta pelos 256 bytes exatos
-  (`IsRegionGpuModified`). **A releitura paga o download dos vizinhos de página, nunca do QMD.**
-- **Hipótese para o empate do `inline`:** a página segue suja e a leitura seguinte do outro escopo (ainda com flush)
-  paga o mesmo `Finish`. Sem contagem de `Finish` no braço `qmdi` (rodou sem stats), é hipótese. **Decide o `direct`**
-  (`qmd`), liberado pelo `verify` zerado: com ele, `Finish` tem de cair; se ficar em ~290/s, vem de outro leitor e o
-  QR-1 sai. Se render, a forma a promover é exata e geral: não baixar quando os bytes pedidos não estão no conjunto
-  escrito pela GPU.
-- **`macro_on_back=off` no Combo: +10 a +18 ms, descartado.** O trabalho da trás não cai (24,1 contra 24,4) e o da Frente
-  sobe 0,8: executar as macros custa menos de 1 ms; os "registradores e macros 4,4" de 32.168 são aplicar as escritas,
-  que ficam na trás de qualquer forma. O que sobe é giro (frente +3,3, render +4,8). Macros na Frente, na forma de hoje,
-  não é a divisão que falta.
-- **Captura nova para o perfil por função:** `vibeden_2026-11-24_070836` (kernel 99 MB), de `combo-sl` neste build. O
-  usuário não conseguiu converter no Windows (sem a mensagem de erro); o PDB de `aece14ca` vale enquanto não houver
-  outro `all`.
-
-### 32.170 Leitura da rodada de 32.169: `inline` zera o `Finish` sozinho e o quadro não muda; a espera foi para a Frente (planejador, 2026-11-24; `aece14ca`, `Release` nos quatro `.info`; `docs/logs/2026-11-24-qr1-aece14c/`; uma partida por braço)
-
-| Braço | Quadro (overlay) | `Finish` da trás | Trás ociosa | Frente dormindo em canal suspenso | Submits |
-| --- | --- | --- | --- | --- | --- |
-| `combo-sl` (`073052`) | 38,0 ms médio (janelas de 33,3 a 38,5) | sem stats | | | |
-| `combo-sl qmd` (`073237`) | 36,5 ms médio (35,7 a 40,0) | sem stats | | | |
-| `medio combo-sl qmdv` (`070456`, 32.169) | 38,9 | 285/s, 194 ms/s | 10,4% | 56 ms/s | 1.727/s |
-| `medio combo-sl qmdi` (`073405`) | 34,5 a 35,7 | 0,5 a 2/s | 26,3% | 207 ms/s | 1.326/s |
-| `medio combo-sl qmd` (`073538`) | 37,0 a 38,5 | 0,5 a 3/s | 27,4% | 223 ms/s | 1.249/s |
-
-- **Retirada da hipótese de 32.169** ("com `inline`, a leitura do outro escopo paga o mesmo `Finish`"): o `inline` sozinho leva
-  o `Finish` de ~290/s a ~1/s. O `direct` não acrescenta nada medido; o modo relaxado não é preciso.
-- **Não foi demonstrado ganho de quadro** (36,5 contra 38,0 ms, com janelas que variam 5 ms dentro de uma partida). **A
-  espera mudou de lugar pela terceira vez** (32.157): a trás deixou de dormir no `Finish` e passou a ficar ociosa; a Frente
-  passou a dormir ~8 ms por quadro em canal suspenso, à espera do release que o SL-2 pousa atrás de um fence
-  (`Release landing (SL-2)`: 1.748 releases/s atrás de fence próprio, **1,33 ms em média do release ao pouso**; 587
-  acquires nativos suspensos por segundo). Antes, o `Finish` da trás adiantava esses pousos de carona.
-- **Ninguém está saturado:** Frente 54% ocupada, 24% esperando dreno, 22% dormindo em canal suspenso; trás 73% ocupada.
-  O quadro é a cadeia Frente → trás → GPU → Frente, ~22 voltas por quadro.
-- **Próximo teste, sem código (hipótese):** com o `Finish` fora, o pouso `at-once` (padrão; o release pousa quando a trás
-  o roda) deixa de ter espera de GPU no caminho. Braços: `pin combo ind qmdi` e `pin combo ind sl134 qmdi` (SL-1, 3 e 4
-  sem o SL-2) contra `combo-sl qmdi`. Derruba: quadro igual com a Frente esperando dreno no lugar do canal suspenso.
-- **QR-1 fica no `dev`, desligado, até esse teste**: sozinho não rende, mas é a condição dele. Os perfis `qmd`, `qmdv` e
-  `mob0` saíram do script.
-
 ### 32.171 A nossa trás por função em `aece14ca`, contra o Fritchii v6.2 (planejador, 2026-11-24; captura do usuário de `combo-sl`, 2,05 s, ~52 quadros, 14.206 amostras, PDB casado; `perfil-cpu-20261124-070857_Main_combo-sl_aece14c.json.gz` na pasta da rodada)
 
 ms por quadro, inclusivo; o nosso lado tem ±5% (o número de quadros da janela vem do overlay) e rodou sob a captura.
@@ -377,26 +271,6 @@ ms por quadro, inclusivo; o nosso lado tem ±5% (o número de quadros da janela 
   upload inline, idle), fora do draw.
 - **Ordem:** primeiro a espera (32.170: sem ela nenhum corte de trabalho virou quadro, como o P-4); depois, por tamanho,
   compute (2,8), entrega do draw (2,4), 3D fora do draw (1,8). Desenho de cada um só depois do teste de 32.170.
-
-### 32.172 O par de 32.170 (ajuste 1 da outra sessão): sem o pouso `fenced` do SL-2 o quadro cai ~1 ms (2026-11-24; `52a8d3af`, `Release`; `docs/logs/2026-11-24-par-sl134-52a8d3a/`; duas partidas por braço, alternadas, dirigidas pelo agente pelo servidor de depuração, `debug-server.md`)
-
-Ocarina na sacada, câmera erguida até o ponto de FPS mais baixo (direcional direito para cima 8 e 3 quadros a partir da
-vista do load; mesma vista dos prints arquivados de `824fb44`), sem stats. Medida: `frame_times` de 60 s (intervalo
-entre presents do vi2), 5 s depois de parar a câmera. **Não se compara em absoluto** com o overlay das rodadas
-anteriores (outra grandeza e outra vista; 32.170 deu 38,0 ms no overlay para `combo-sl`).
-
-| Braço | Partidas (ordem) | Média | p50 | p99 | Máximo |
-| --- | --- | --- | --- | --- | --- |
-| `combo-sl qmdi` | 1 e 3 | 42,6 e 43,2 ms | 42,4 e 43,0 | 49,0 e 49,0 | 56 e 64 |
-| `pin combo ind sl134 qmdi` | 2 e 4 | 42,1 e 41,8 ms | 41,9 e 41,5 | 48,8 e 48,9 | **154 e 165** |
-
-- **Medido:** sem o SL-2 o quadro fica ~1,0 ms menor (42,9 contra 41,9 ms de média dos braços; 2,3%), nos dois pares
-  (0,55 e 1,39 ms). O ruído dentro do braço é de 0,3 a 0,6 ms: a diferença é real, mas pequena.
-- **Novo sem o SL-2:** um engasgo de ~150 ms por minuto, nas duas partidas; com o SL-2 o máximo fica em 64 ms. Hipótese
-  sem evidência sobre a causa.
-- **Não se sabe para onde foi a espera:** os braços `medio` de 32.170 (`Finish`, canal suspenso, drenos) não rodaram. O
-  critério de derrubada de 32.170 (quadro igual, com a Frente esperando dreno) não foi testado; o quadro não ficou igual.
-- **O que derrubaria:** um terceiro par na mesma sessão invertendo a ordem e sem a diferença.
 
 ### 32.173 Os braços `medio` do par: sem o SL-2 a Frente deixa de dormir em canal suspenso e passa a esperar no dreno de acquire nativo (2026-11-24; `52a8d3af`; mesma pasta de logs; uma partida por braço, mesma vista e roteiro de 32.172)
 
@@ -532,6 +406,53 @@ Parei por: fim da entrega.
   a trás limita de fato e cada ms cortado nela deve virar quadro. A meta de 20 a 24 ms pede os dois.
 - **Candidato seguro já no `dev`:** `report_fences=batched` (32.175), que mantém o SL-2 e agrupa os fences. Mede-se
   `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` e contra este teto; chegar perto do teto com o brilho certo decide.
+
+### 32.177 Relato: `native_acquire_fences=deliver` e `deliver-queries`, a espera de GPU no acquire só com download pendente (codador, 2026-11-25; `7d2d50dd..HEAD` do ramo do codador)
+
+```text
+Item: SP, espera de GPU no acquire (32.176). Commits: 5 no ramo do codador, sobre `7dd81a8`. Relato: `draw-path-plan.md` 32.177.
+Harnesses: query-publication `fence.sh`: 20 casos / 210 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12;
+  policy-harness: 115 casos / 2.490 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  frame-stats-harness (`[fence-wait-stats]`): 6 casos / 46 asserções, -O2; back-stats-harness: 47 casos / 1.273 asserções,
+  -O2 e ASan+UBSan; command-list-harness: 31 + 16 + 2 casos, -O2 e TSan.
+Mutações (planejador, por subagente): 37 de 37 mortas: 30 `naf-*` e 6 `split-*` por asserção; `in-flight-not-read` por asserção
+  e depois travamento do caso seguinte (o executor de mutantes não tem tempo limite).
+msvc-check: 16 arquivos: 15 conferidos com 0 achados; 7 no `fence_manager_deferred.cpp` (parcial, só do harness com stubs).
+Não compilou na nuvem: `vk_rasterizer.cpp`, `buffer_cache.h`, `texture_cache.h`, `query_cache/query_cache.h` reais (só a sintaxe do msvc-check).
+Só o Windows confirma: o brilho do Ocarina com `deliver`, o ganho em quadro e quantas forçadas sobram.
+Custo esperado: com o padrão `quiet`, `PendingFenceWork` lê mais quatro campos sob a trava dos caches (111/s no Combo); nada por draw.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Política:** `deliver` força no acquire não atendido só com download de buffer ou imagem pendente para a memória do
+  convidado, comitado em qualquer fence da fila ou não (`FenceWaitStats::DownloadPending`); `deliver-queries` força
+  também com flush de query. Fence em voo sem download, operação de fence (release, syncpoint) e, em `deliver`, query
+  não forçam: só `ReleaseFences(false)`. Estado ausente (OpenGL) força. Desligado por padrão (`quiet`); perfis `dlv`, `dlvq`.
+- **Lacuna decidida, volta ociosa:** os dois guardam a forçada única por suspensão na volta ociosa de `idle`
+  (`Suspension::OnCheck`): sem ela, uma operação que espera o próximo fence prenderia o canal até o alarme de 2 s.
+- **Lacuna decidida, `FenceWork`:** quatro campos novos (`committed_downloads`, `uncommitted_downloads`,
+  `committed_queries`, `uncommitted_queries`), por cache e em todos os lotes da fila: `ShouldWait` só olha o mais velho.
+  Buffer: `async_buffers` com valor e `HasUncommittedFlushes`; textura: `committed_downloads` não vazio e
+  `uncommitted_downloads`; query: `flushes_pending` não zero e `HasUncommittedFlushes`. Os campos antigos e `IsQuiet` ficam.
+- **Resíduo declarado:** o lote de query sai da fila antes de ser escrito (`QueryCacheBase::PopAsyncFlushes`); um em
+  entrega pode ler como ausente em `deliver-queries`, com o fence ainda em voo.
+- **Com `release_landing=fenced`:** a forçada decidida pelo `deliver` continua evitada pelo SL-2 (contador
+  `landing_forced_waits_avoided`, não conta como forçada do `deliver`); o pulo conta. Na volta ociosa, igual a `idle` sob SL-2.
+- **Contadores** (linha `Acquire fence waits (D5)`, mesma porta do `quiet waits skipped`): `deliver modes: forced` e
+  `skipped`, cada um por campo pendente; `nothing pending` entre os pulados.
+- **Surpresa:** `quiet waits skipped` conta também as forçadas que o SL-2 evita (o ramo `else` em
+  `ProcessSemaphoreTriggerMethod`); não mexido.
+- **Hipótese para a imagem:** a exposição vem por download de buffer (V1.5: a espera entregava 0,4 a 21 MB/s de buffer e
+  `idle` 0 a 0,1). Com tiling nativo o buffer só copia de volta o que a CPU lê (`AsyncBufferDownloads`, `cpu_read_ranges`):
+  é esse fluxo que `deliver` guarda. Se o comitado em voo bastar sem a espera (a thread de fences o entrega sozinha), o
+  `committed downloads` alto nas forçadas aponta o próximo corte: forçar só pelo não comitado.
+- **SL-2 seletivo (pedido adicional): não feito.** `release_landing_fenced` é lido na Frente (`ReleaseLandingFenced`: forçada
+  evitada, `ResumeMemo`), em três sítios de `query_cache.h`, no `report_fences` da render e na estatística; um modo
+  seletivo muda o contrato de todos. E a ordem: com `render_thread=on`, o download de um draw anterior ao release pode
+  ainda não estar marcado quando a trás decide (hipótese, não conferida); um release posto sem fence o ultrapassaria.
+- **Rodada do Windows:** `pin combo ind sl134 qmdi dlv` (e `dlvq`) contra `pin combo ind sl134 qmdi` e o teto `idle` (32.176);
+  o brilho (roteiro de `speed-round.md` V1.5); `deliver modes: forced` por motivo; `Forced fence wait tail`; suspensão presa.
 
 ### 32.178 Ordem aprovada, substitui a de 32.174 (usuário, 2026-11-25; auditoria de 32.115 a 32.174 feita por outra sessão, parecer do planejador)
 

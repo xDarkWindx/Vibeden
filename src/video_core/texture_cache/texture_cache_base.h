@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <limits>
@@ -272,6 +273,12 @@ public:
 
     /// Return true when the caller should wait for async downloads
     [[nodiscard]] bool ShouldWaitAsyncFlushes() const noexcept;
+
+    /// draw-path-plan.md 32.177: whether the batch of any queued fence downloads images (ShouldWaitAsyncFlushes asks
+    /// only the oldest). Under `mutex`, as the fence thread pops the batches under it.
+    [[nodiscard]] bool HasCommittedAsyncFlushes() const noexcept {
+        return std::ranges::any_of(committed_downloads, [](const auto& batch) { return !batch.empty(); });
+    }
 
     /// Commit asynchronous downloads
     void CommitAsyncFlushes();

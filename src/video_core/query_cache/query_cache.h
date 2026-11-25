@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <deque>
@@ -686,6 +687,12 @@ template <typename Traits>
 bool QueryCacheBase<Traits>::ShouldWaitAsyncFlushes() {
     std::scoped_lock lk(impl->flush_guard);
     return !impl->flushes_pending.empty() && impl->flushes_pending.front() != 0ULL;
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::HasCommittedAsyncFlushes() {
+    std::scoped_lock lk(impl->flush_guard);
+    return std::ranges::any_of(impl->flushes_pending, [](u64 mask) { return mask != 0ULL; });
 }
 
 template <typename Traits>

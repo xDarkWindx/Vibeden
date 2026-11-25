@@ -246,6 +246,10 @@ NativeAcquireFences::Mode AcquireFencesMode() {
             return NativeAcquireFences::Mode::Idle;
         case Core::Policy::NativeAcquireFences::Quiet:
             return NativeAcquireFences::Mode::Quiet;
+        case Core::Policy::NativeAcquireFences::Deliver:
+            return NativeAcquireFences::Mode::Deliver;
+        case Core::Policy::NativeAcquireFences::DeliverQueries:
+            return NativeAcquireFences::Mode::DeliverQueries;
         case Core::Policy::NativeAcquireFences::Force:
             break;
         }
@@ -417,7 +421,7 @@ void Puller::CheckSuspensionAlarm(DmaPusher& dma_pusher, u64 now_ns) {
     const u32 word = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);
     const auto work = dma_pusher.rasterizer->PendingFenceWork();
     const auto& policy = Core::Policy::Session();
-    static constexpr std::array<const char*, 3> fence_modes{"idle", "force", "quiet"};
+    static constexpr std::array<const char*, 5> fence_modes{"idle", "force", "quiet", "deliver", "deliver-queries"};
     static constexpr std::array<const char*, 3> answer_modes{"drain", "noted", "verify"};
     const auto fence_mode = static_cast<std::size_t>(policy.native_acquire_fences);
     const auto answer_mode = static_cast<std::size_t>(policy.acquire_answer);
@@ -737,8 +741,10 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     // but the forced wait also delivers what the fence manager holds, which the guest may read (V1.5).
                     // force: the forced wait, as before. idle: only release what the GPU already finished; the forced
                     // wait moves to the idle turns of the suspension (CanResumeNativeAcquire). quiet: the forced wait
-                    // unless the fence manager has nothing to deliver; its state is read here, after the full drain
-                    // above and before anything else goes to the back (the exception AGENTS.md 4 allows).
+                    // unless the fence manager has nothing to deliver; deliver (draw-path-plan.md 32.177): the forced
+                    // wait only for a pending buffer or image download (deliver-queries: or query flush). The state is
+                    // read here, after the full drain above and before anything else goes to the back (the exception
+                    // AGENTS.md 4 allows).
                     const NativeAcquireFences::Mode fences_mode = AcquireFencesMode();
                     std::optional<VideoCommon::FenceWaitStats::FenceWork> fence_work;
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
@@ -750,6 +756,12 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                         NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force;
                     if (force_at_acquire && ReleaseLandingFenced() && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
                         BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
+                    }
+                    // 32.177: the deliver modes' decisions, counted where the wait runs or is skipped (one that
+                    // release_landing=fenced avoids is counted above, not here).
+                    if (probe && NativeAcquireFences::Delivers(fences_mode) &&
+                        (!force_at_acquire || !ReleaseLandingFenced())) {
+                        BackStats::NoteDeliverDecision(force_at_acquire, fence_work);
                     }
                     if (force_at_acquire && !ReleaseLandingFenced()) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,

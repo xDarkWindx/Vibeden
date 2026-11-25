@@ -82,6 +82,71 @@ TEST_CASE("policy native_acquire_fences: idle forces once per suspension, and on
     CHECK(suspension.OnCheck(NAF::Mode::Idle, true) == NAF::Action::Release);
 }
 
+// 32.177 of docs/draw-path-plan.md: deliver forces only for a pending buffer or image download; deliver-queries for a
+// query flush too. Everything else pending (fences in flight, operations, the old flush fields) does not force.
+TEST_CASE("policy native_acquire_fences: deliver forces only for a pending download, deliver-queries for a query too",
+          "[policy-pure]") {
+    CHECK(NAF::ReadsFenceWork(NAF::Mode::Deliver));
+    CHECK(NAF::ReadsFenceWork(NAF::Mode::DeliverQueries));
+    CHECK(NAF::Delivers(NAF::Mode::Deliver));
+    CHECK(NAF::Delivers(NAF::Mode::DeliverQueries));
+    for (const NAF::Mode mode : {NAF::Mode::Idle, NAF::Mode::Force, NAF::Mode::Quiet}) {
+        CHECK_FALSE(NAF::Delivers(mode));
+    }
+    // Nothing pending, or a coalesced mark: no forced wait, in both.
+    for (const NAF::Mode mode : {NAF::Mode::Deliver, NAF::Mode::DeliverQueries}) {
+        CHECK(NAF::AtAcquire(mode, FenceWork{}) == NAF::Action::Release);
+        CHECK(NAF::AtAcquire(mode, FenceWork{.coalesced_pending = true}) == NAF::Action::Release);
+        // What quiet forces for, with no download or query behind it: fences in flight, operations, and the old
+        // flush fields (they do not say which cache; the split fields do).
+        for (const FenceWork& work : kPendingStates) {
+            CHECK(NAF::AtAcquire(mode, work) == NAF::Action::Release);
+        }
+        CHECK(NAF::AtAcquire(mode, FenceWork{.fences_in_flight = true,
+                                             .uncommitted_operations = true,
+                                             .committed_flushes = true,
+                                             .uncommitted_flushes = true}) == NAF::Action::Release);
+        // A pending download, committed to any queued fence or not: the forced wait, alone or with anything else.
+        CHECK(NAF::AtAcquire(mode, FenceWork{.committed_downloads = true}) == NAF::Action::Force);
+        CHECK(NAF::AtAcquire(mode, FenceWork{.uncommitted_downloads = true}) == NAF::Action::Force);
+        CHECK(NAF::AtAcquire(mode, FenceWork{.fences_in_flight = true, .committed_flushes = true,
+                                             .committed_downloads = true, .committed_queries = true}) ==
+              NAF::Action::Force);
+        // A backend that does not give the state is treated as pending.
+        CHECK(NAF::AtAcquire(mode, std::nullopt) == NAF::Action::Force);
+    }
+    // Query flushes alone: deliver does not force, deliver-queries does.
+    for (const FenceWork& work : {FenceWork{.committed_queries = true}, FenceWork{.uncommitted_queries = true},
+                                  FenceWork{.fences_in_flight = true, .uncommitted_flushes = true,
+                                            .uncommitted_queries = true}}) {
+        CHECK(NAF::AtAcquire(NAF::Mode::Deliver, work) == NAF::Action::Release);
+        CHECK(NAF::AtAcquire(NAF::Mode::DeliverQueries, work) == NAF::Action::Force);
+    }
+    // The modes before 32.177 do not look at the split fields: quiet forces for them as for any pending work, and a
+    // state with only the split fields set (impossible from the fence manager) is quiet for it.
+    CHECK(NAF::AtAcquire(NAF::Mode::Quiet, FenceWork{.uncommitted_flushes = true, .uncommitted_queries = true}) ==
+          NAF::Action::Force);
+    CHECK(NAF::AtAcquire(NAF::Mode::Quiet, FenceWork{.committed_downloads = true}) == NAF::Action::Release);
+    CHECK(NAF::AtAcquire(NAF::Mode::Idle, FenceWork{.committed_downloads = true}) == NAF::Action::Release);
+    CHECK(NAF::AtAcquire(NAF::Mode::Force, FenceWork{}) == NAF::Action::Force);
+}
+
+TEST_CASE("policy native_acquire_fences: the deliver modes force once per suspension on an idle turn, as idle",
+          "[policy-pure]") {
+    for (const NAF::Mode mode : {NAF::Mode::Deliver, NAF::Mode::DeliverQueries}) {
+        NAF::Suspension suspension;
+        suspension.Begin();
+        CHECK(suspension.OnCheck(mode, false) == NAF::Action::None);
+        CHECK_FALSE(suspension.Forced());
+        CHECK(suspension.OnCheck(mode, true) == NAF::Action::Force);
+        CHECK(suspension.Forced());
+        CHECK(suspension.OnCheck(mode, true) == NAF::Action::Release);
+        CHECK(suspension.OnCheck(mode, false) == NAF::Action::None);
+        suspension.Begin();
+        CHECK(suspension.OnCheck(mode, true) == NAF::Action::Force);
+    }
+}
+
 TEST_CASE("policy native_acquire_fences: force neither waits nor releases while suspended, as before V1",
           "[policy-pure]") {
     NAF::Suspension suspension;
