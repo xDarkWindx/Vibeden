@@ -524,6 +524,8 @@ Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Fr
 | Dreno: acquire de semáforo | 195 ms/s | 186 ms/s |
 | Dreno: corte de lista | 113 ms/s | 96 ms/s |
 | Dreno: lista escrita pela GPU | 78 ms/s | 6 ms/s |
+| Espera forçada de fence no acquire (`Forced fence wait tail`) | 0 | **247 ms/s** (111/s, 2,2 ms cada) |
+| Trás ociosa | 28,4% | 29,6% |
 | `Finish` da trás | ~1/s | 0 |
 | Submits | 1.195/s | 842/s |
 | Giro: Frente / trás / render (% do quadro) | 18,3 / 10,3 / 26,5 | 12,3 / 7,0 / 25,7 |
@@ -540,6 +542,11 @@ Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Fr
   quadro; nas vizinhas, 0,5 a 3,4 ms/s, e com o SL-2 é 0 em todas. Frente, trás e GPU ficaram ociosas: quem parou foi
   o jogo. **Hipótese:** ele esperava algo que o emulador lhe deve (syncpoint ou evento de fence) e que só chegou por
   tempo esgotado. Sem compilação de shader nem `Finish` relevante no trecho.
+- **Correção (2026-11-25, apontada por outra sessão e conferida no log e no código):** a tabela omitia a espera
+  forçada. Sem o SL-2, `puller.cpp` volta a chamar `ForceFencesForAcquire` (`force_at_acquire && !ReleaseLandingFenced()`):
+  247 ms/s de espera de GPU no lugar dos 238 do canal suspenso. **O braço `sl134` nunca rodou sem espera de GPU**, e a
+  trás fica ~29% ociosa nos dois. Falta o teto: `pin combo ind sl134 qmdi` com `native_acquire_fences=idle` (quebra o
+  brilho; só teto). Se o quadro cair 8 a 10 ms e a trás saturar, a espera volta à frente dos passos de 32.174.
 
 ### 32.174 Ordem aprovada: tirar trabalho da trás em três passos, a espera por último (usuário, 2026-11-25; proposta trazida pelo usuário, parecer do planejador; substitui a ordem de 32.171)
 
