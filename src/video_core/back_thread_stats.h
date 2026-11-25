@@ -49,6 +49,7 @@
 #include "video_core/macro_read_md.h"
 #include "video_core/qmd_read.h"
 #include "video_core/inline_upload_runs.h"
+#include "video_core/render_catch_ups.h"
 #include "video_core/macro_read_sim.h"
 #include "video_core/register_write_stats.h"
 #include "video_core/shader_build_stats.h"
@@ -634,6 +635,8 @@ struct Shared {
     QmdRead::Counters qmd_read;
     /// docs/draw-path-plan.md 32.199 (inline_upload_runs): only touched with the policy on run.
     InlineUploadRuns::Counters inline_upload_runs;
+    /// docs/draw-path-plan.md 32.204 (render_catch_ups): only touched with the policy off all and render_thread=on.
+    RenderCatchUps::Counters render_catch_ups;
     // Texture cache work behind the view resolution (docs/perf-ledger.md 4, P8), from whichever thread holds its lock.
     // Uploads of guest bytes whose hash was taken: the first of an image, and those of an image uploaded before
     // (resent), of which the ones whose bytes hash as the last upload's did.
