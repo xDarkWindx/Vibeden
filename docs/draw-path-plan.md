@@ -549,3 +549,42 @@ Parei por: fim da entrega.
   ocorrência com a taxa antiga). Procurar `[SyncOps]` no log: a primeira queda e o total mostram que o caminho correu; um
   `[SyncOps] ... has waited` ou `[ReadBack] ... has waited 2 s` num travamento diz quem espera. O `[Health]` sai depois do
   `quit`.
+
+### 32.211 Rodada do Windows de 32.207: `upm` 31,8 ms e `gsn` 33,2 contra `base-nova` 32,1; `gsv` e `upmv` em 0, `dhs` com 44 diferenças, todas da captura (testador, 2026-11-25; build `f66ae7fa`, antes da correção de 32.210; logs `dcc2347`, num zip: `2026-11-25/vibeden-logs-20261125-183355.zip`)
+
+Ocarina embaixo da sacada, nove `medio` na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da janela.
+Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6); linhas, média das 7 ou 8
+da janela. Imagem a olho no print da cena: igual em todas. Nenhuma travou ao fechar.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| `base-nova` (1) | `180251` | 31,9 ms | 25,6 | 4 | 23 |
+| `base-nova gsn` (1) | `181328` | 34,2 ms | 24,5 | 12 | 19 |
+| `base-nova upm` (1) | `181514` | 32,2 ms | 25,2 | 6 | 21 |
+| `base-nova` (2) | `181658` | 32,3 ms | 18,2 | 10 | 22 |
+| `base-nova gsn` (2) | `181842` | 32,2 ms | 25,4 | 6 | 18 |
+| `base-nova upm` (2) | `182035` | 31,3 ms | 25,6 | 6 | 22 |
+| `base-nova gsv` (não conta) | `182219` | 32,7 ms | 19,5 | 8 | 25 |
+| `base-nova upmv` (não conta) | `182404` | 33,7 ms | 8,7 | 70 | 26 |
+| `base-nova dhs` (não conta) | `182548` | 33,8 ms | 23,1 | 16 | 19 |
+
+- **Médias:** `base-nova` 32,1 ms (ruído 0,4), `gsn` 33,2 ms (ruído 2,0), `upm` 31,8 ms (ruído 0,9). Nenhuma diferença
+  passa do ruído das duas partidas de cada braço.
+- **`Grouped storage` (`gsn` 1 e 2):** preparação pulada em 52,7 e 56,6 mil draws/s e 1,66 e 1,59 mil dispatches/s;
+  preparados 29,9 e 31,8 mil/s, quase todos por `GPU overlap` (29,8 e 31,8 mil/s), `too many` 29 e 31/s, os outros
+  motivos 0/s; contiguidade guardada 407 e 435 mil/s, varrida 26,9 e 28,6 mil/s. Em `Native storage bindings`,
+  `storage resolution hits` 156 e 166 (`misses` 11,1 e 11,5); no `base-nova` e no `upm`, 0 e 0.
+- **`Uniform page memo` (`upm` 1 e 2):** traduções da página guardadas 77,9 e 79,4 mil/s, varridas 197 e 202 mil/s
+  (`mapping change overlapped` 72 e 65/s); buffers guardados 90,3 e 91,6 mil/s; deixados ao `FindBuffer`: `no record` 95
+  e 98 mil/s, `out of bounds` 89 e 92 mil/s, `epoch moved` 33 e 30/s, os outros 0/s.
+- **`gsv`:** comparados 237 mil/s, `not compared (a buffer was deleted)` 3,5/s, `mismatches` 0 em todas as 36 linhas da
+  sessão. **`upmv`:** comparados 151 mil/s, `mismatches` 0 nas 36 linhas.
+- **`dhs` (a varredura contra ela mesma):** 44 diferenças até o `quit` (92,6 s), **todas na captura dos handles**
+  (`in the handle capture` igual ao total em toda linha): 10 aos 49,6 s (o load), 26 aos 53,6, depois ~1 a cada 4 a
+  8 s com a cena parada. Mesmo ritmo das 31 do `dhv` de 32.195; pacotes comparados 202 mil/s.
+- **Travamento na abertura (outro defeito, uma vez):** a primeira tentativa do `gsn` (log `181133`, sem `quit`) parou aos
+  1,15 s do log, no carregador, com a janela sem responder. Minidump das pilhas (`20261125-hang-boot-gsn-f66ae7f.dmp` em
+  `logs\` da instalação): a thread principal em `System::Impl::Initialize` → `CoreTiming::Initialize` →
+  `CoreTiming::Reset` → `std::thread::join` da `HostTiming`; a `HostTiming` em `Cnd_wait` dentro do laço iniciado pelo
+  `Initialize`, com `KernelCore::RegisterHostThread` na pilha. Hipótese: corrida entre o `Reset` e o começo da thread
+  de tempo. Encerrado à força; o `gsn` foi repetido (`181328`).
