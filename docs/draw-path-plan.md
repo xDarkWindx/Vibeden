@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire medido: 30 a 33 ms contra 37 a 38, trás 87 a 91% na CPU (32.176). **A espera de GPU no acquire vem antes dos passos de trabalho de 32.174.** Candidato seguro: `report_fences` (32.175), `entregue`, desligado, falta Windows. Base `combo-sl` com `qmd_read=inline` | 32.167 a 32.176; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Teto sem espera de GPU no acquire: 30,1 ms, trás a 91% (32.176). **Ordem aprovada (32.178):** (1) essa espera, com `deliver` (32.177) e `report_fences` (32.175), `entregue`, desligados, falta Windows; (2) BAL de volta e SL-5 de draw com `macro_on_back=on`; (3) lotes A e B de trabalho da trás | 32.167 a 32.178; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -532,3 +532,22 @@ Parei por: fim da entrega.
   a trás limita de fato e cada ms cortado nela deve virar quadro. A meta de 20 a 24 ms pede os dois.
 - **Candidato seguro já no `dev`:** `report_fences=batched` (32.175), que mantém o SL-2 e agrupa os fences. Mede-se
   `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` e contra este teto; chegar perto do teto com o brilho certo decide.
+
+### 32.178 Ordem aprovada, substitui a de 32.174 (usuário, 2026-11-25; auditoria de 32.115 a 32.174 feita por outra sessão, parecer do planejador)
+
+**O que a auditoria muda (medido no log `220700`, 32.176):** SL-1, SL-3, SL-4, SL-5 e QR-1 não falharam; foram medidos com a
+Frente parada ~244 ms/s atrás do fence do SL-2 ou da espera forçada, que escondia o ganho. Sem essa espera o conjunto dá
+30,1 ms com a trás a 91%. BAL e P-4 foram julgados atrás da mesma parede.
+
+| Passo | O quê | Critério |
+| --- | --- | --- |
+| 1 | Espera de GPU no acquire: `native_acquire_fences=deliver` e `deliver-queries` (32.177), `report_fences` (32.175); rodada única contra o controle `combo-sl qmdi` e o teto | 30 a 31 ms com o brilho certo. Se `dlv` não chegar (downloads de buffer frequentes demais), reabre o SL-2 seletivo, com as cinco leituras do modo e a ordem com a render como entrada (32.177) |
+| 2 | Lote único: restaurar o BAL (código no histórico) e destravar o SL-5 de draw com `macro_on_back=on` (`Maxwell3D::FrontTakeListDraw`, saída `MacroOnBack`) | teto de 2 a 3 ms pela espera (a trás já está a 91%); o resto é o trabalho que o BAL-1 tirava da trás (−1,6 ms num par só, dentro do ruído) |
+| 3 | Lotes de trabalho da trás, cada um atrás da sua política: A, entrega do draw à render e `CatchUpRender` fora do draw; B, compute e 3D fora do draw, com o P-4 refeito | trás de ~25 para ~16 ms; perfil por função a cada lote |
+
+- **Hipóteses, não medidas:** por que `macro_on_back=off` piorou (o SL-5 de draw ativando sem o BAL-2); o P-4 ter sido cortado
+  pela metade (publicação a cada 8 palavras, `view_epoch` por par); 21 a 24 ms no fim.
+- **Não se ressuscita:** tíquete de espera na Frente (SP-T), reuso do draw inteiro (XP-4), `uniform_stream_reuse=keep` na
+  forma atual, clang-cl.
+- **Valem de 32.174:** uma partida não separa menos de ~3 ms, então duas por braço, alternadas, sem stats; vigiar o giro
+  da render; da referência, a forma; PGO por último.
