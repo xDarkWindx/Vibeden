@@ -10302,3 +10302,137 @@ menos 6); linhas, média das 7 da janela. Imagem a olho no print da cena: igual 
 - **Ressalvas:** o `Finish` da trás fica perto de 470/s nos dois braços (não é da leitura de volta: as leituras que
   esperam são menos de 1/s). Em 32.194 o controle foi dirigido à mão e deu 34,1 ms; aqui, pela rota, 38,9 nas duas.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.196 Leitura de 32.194 e 32.195: a base nova se sustenta no Ocarina e no FE, falta o par do Bananza; `dhl` sem ganho demonstrado e o `verify` acusa a captura lida duas vezes (planejador, 2026-11-25; logs `5d6f0b5` e `3c2c160`; guardados em `docs/logs/2026-11-25-promocao-d08ba6e/` e `docs/logs/2026-11-25-dhl-b926b3c/`)
+
+- **Promoção da base nova, `pin combo ind sl134 qmdi idle nrte` (32.194):**
+  - **Ocarina, duas partidas por braço:** 41,5 contra 34,1 ms (−7,4 ms, −18%); ruído entre partidas do mesmo braço 1,7 ms
+    no controle e 0,3 no `nrte`. **Passa.**
+  - **FE, uma por braço:** 44,2 contra 39,2 ms (−5,0 ms); imagem igual. Ganho maior que o ruído do Ocarina.
+  - **Pokopia:** 16,7 ms nos dois (preso a 60 FPS); imagem igual. Sem custo visível.
+  - **Bananza, uma por braço: 34,1 contra 35,6 ms (+1,5 ms, +4,4%)**, acima dos 3% do orçamento (`AGENTS.md` 4), mas o
+    controle foi dirigido à mão (um arquivo escrito no começo da janela) e é uma partida só. **Falta um par alternado
+    no Bananza antes de promover.**
+  - Cópias adiantadas no FE batem no teto de 64 entradas (124/s caídas, 23,6/s leituras perdidas): o teto é por quadro e
+    o FE tem muitas faixas pequenas; ajuste depois da promoção.
+- **`draw_handoff=lean` (32.195): sem ganho demonstrado.** 35,0 contra 36,0 ms numa partida por braço, dentro do ruído
+  entre partidas (1,7 ms). Não sai do `dev` ainda: o corte é pequeno por desenho (32.193 estimava 0,5 a 0,9 ms).
+- **O `verify` acusa 31 diferenças, todas na captura de handles e simétricas:** nas 16 logadas, ora a captura `lean` dá
+  certo e a `walk` desiste com `HandleTables` (motivo 10), ora o contrário, sempre com a de `walk` postada. Hipótese: a
+  captura lê a memória do jogo duas vezes no `verify` (interferência declarada em 32.193) e a tabela de handles muda entre
+  as leituras. Derruba: um controle do `verify` que compara `walk` com `walk` sem diferenças.
+- **Captura de CPU do `nrte` (`anexo-perfil-cpu-nrte-b926b3c.json.gz`), % da thread de trás:** o draw 39,4%
+  (`ConfigureSplitImpl` dos buffers 20,5; captura de handles 4,6; `Fill` 3,4; busca do pipeline 2,1; `TryPostDraw`
+  próprio 1,9); **o upload inline 9,9%** (`AccelerateInlineToMemory`: próprio 0,9, `InlineMemoryImplementation` 2,7,
+  `CatchUpRender` 1,5, trava 2); compute 7,4%; métodos 3D fora do draw ~8%. **Com a trás a ~89% de um núcleo, o upload
+  inline é ~3 ms por quadro e não aparece na trás do Fritchii:** é o próximo corte, à frente do resto da entrega do draw.
+- **Travamento ao fechar** numa partida `nrte` de `b926b3c6` (o processo parou de responder depois do `quit`), contra
+  nenhum em 7 de `d08ba6e2`: anotado, sem causa; repetir antes de culpar o `nrte`.
+
+### 32.198 Leitura de 32.197 e o que falta para a base nova virar padrão (planejador, 2026-11-25; logs `5bf5c44`, guardados em `docs/logs/2026-11-25-bananza-b926b3c/`)
+
+- **Bananza, dois pares pela rota:** controle 38,9 e 38,9 ms, `nrte` 34,1 e 37,6 (média 35,9): **−3,0 ms, sem regressão**;
+  imagem igual, as quatro fecharam sem travar. O +1,5 ms de 32.194 vinha do controle dirigido à mão (34,1 ali, 38,9 aqui).
+- **A medida da promoção está completa:** Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual (preso a 60 FPS),
+  imagem igual nos quatro.
+- **O que falta (`AGENTS.md` 4.1, promoção):** a base é a soma de dez políticas fora do padrão (`gpu_thread_placement=pin`,
+  `render_thread=on`, `macro_query_reads=stale`, `gpu_written_lists=indirect`, `front_wake=event`, `acquire_equal=latched`,
+  `front_release_notes=all`, `qmd_read=inline`, `native_acquire_fences=idle`, `native_read_back=trap-early`). Desenho curto
+  por política (o que fica, o que é relaxado e declarado, o que a derruba), revisão do diff das que nunca passaram pelo
+  revisor, e a regra de que `idle` só vale com as armadilhas de leitura ativas no canal (sem elas, título de Switch 1
+  perderia o dado que a espera entregava, como em V1.5). Nenhum jogo de Switch 1 foi medido.
+- **Meta de jogabilidade:** 34,1 ms dá 29,3 FPS de média e `1% low` ~23: perto do ideal de 30, sem cumprir; o
+  trabalho da trás continua o limite.
+
+### 32.199 Relato: as palavras de upload das macros de compute gravadas em sequência (`inline_upload_runs=run`) (codador, 2026-11-25; `9ac7a541..af0e4e72`)
+
+Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`word`); pedido de 32.196 e 32.198. Política, modos e
+linha: `env-switches.md`; perfil `iur`.
+
+```text
+Item: upload inline fora da trás (32.196, 32.198). Commits: `9ac7a541..af0e4e72` (3 commits) e o deste relato.
+Harnesses: policy-harness: 132 casos / 2.639 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
+  isolados; frame-stats-harness: 536 casos / 1.356.843 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos / 1.273 asserções;
+  command-list-harness: 16 casos / 161 asserções e 2 casos / 24 asserções (`[fences-idle]`), três ordens.
+Mutações: 33 de 33 derrubadas por asserção (`inline-upload-runs-mutants.py`, `inline_upload_runs.h`); controle 0 de 6 casos.
+msvc-check: `96a71004`, 9 arquivos: 9 conferidos, 0 parciais, 0 achados.
+Não compilou na nuvem: `gpu_split.cpp` só nos fakes do command-list-harness; `engine_upload.cpp`, `kepler_compute.h`,
+  `vk_rasterizer.cpp`, `back_thread_stats.cpp` só a sintaxe do msvc-check (o back-stats-harness compila o último).
+Só o Windows confirma: o mecanismo inteiro, o tamanho das sequências no Ocarina, a imagem e o ganho na trás.
+Custo esperado: desligado, um teste de bool por entrada do anel (o `next` nulo) e um por escrita de macro; ligado, abaixo.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **De onde vem o custo (captura de 32.196, `GPUBack`):** os 9,86% de `AccelerateInlineToMemory` vêm todos de
+  `Upload::State::ProcessData` chamado por `KeplerCompute::CallMethod` dentro de `GpuSplit::Execute` (entradas de um
+  método só). No XP-3 do mesmo log são ~284 mil uploads/s (225 mil sem alcance da render, 59,5 mil com) para ~9,2 mil
+  QMDs/s: **~30 uploads por dispatch**. Com a trás dividida, a frente roda a macro e manda cada palavra que ela escreve
+  na porta `data_upload` como uma entrada (`GpuSplit::MacroWrite`); a trás a chama como final e o upload que grava à
+  medida (`Upload::State::DefersPartialFlush`) grava 4 bytes por chamada.
+- **O que a referência faz (Fritchii `c36d853`, a cópia local está em `fritchii-v6`, não em `origin/main`):** junta as
+  palavras na frente (`MacroWords`, `EXP124=1` por padrão; "Market 56,2 → 58,4 fps, a zona de métodos da trás −11
+  ms/s"): uma entrada leva as palavras de uma macro, `KeplerCompute::CallMacroWords` chama só a última como final e
+  `AccelerateInlineWords` grava um pedaço por página de 4 KiB **só quando a página nunca foi escrita pela GPU**
+  (`InlineSkipsCaches`, sem a trava do buffer cache); no resto, palavra a palavra como antes. Com `FRITCHII_ONEF_COPY_E`
+  (padrão) o upload roda no E sem alcançar a render; a parte da render (texturas, shaders) vai emprestada só onde o
+  filtro acusa.
+- **O que fiz, e por que diferente:** a junção fica **na trás**, sem formato novo de entrada nem mudança na frente: em
+  `GpuSplit::Execute`, uma escrita de macro cuja entrada seguinte, já publicada, é escrita de macro do mesmo método do
+  mesmo motor (`InlineUploadRuns::NextContinues`) pergunta ao motor (`EngineInterface::HoldMacroWord`); o
+  `KeplerCompute` responde pelo upload (`Upload::State::TryHoldWord`, `InlineUploadRuns::MayHold`) e a palavra é chamada
+  como não final (`ProcessData(word, false)` só enche o buffer). A última da sequência grava tudo num
+  `AccelerateInlineToMemory`. Vale para **qualquer página**, inclusive as escritas pela GPU (as 59,5 mil/s com alcance e
+  upload no lugar, onde está o custo), porque a sequência não sai da página do seu primeiro byte: os caches classificam
+  por página, e a página dá a mesma resposta a todas as palavras. Juntar na frente mexeria no `FrontNoteEntry` (as
+  posições de `PlaceUpload` com `front_release_notes=all`) e no `SendOwed` do SL-5; na trás, as entradas continuam uma
+  a uma (posição, `ConsumeSink`, `MacroWriteScope`, `back_entry_position`).
+- **O que a trás deixa de fazer por palavra retida:** um `AccelerateInlineToMemory` inteiro: `CatchUpRender` (o
+  `SyncViewEngine` com `Fill`/`WalkStages`), a trava do buffer cache e `InlineMemory` (`UploadFlow::RunInlineMemory`:
+  staging, `ClearDownload`, `SubtractGpuModified`, `FindBuffer`, `Synchronize`, a cópia gravada;
+  `ReadDownloads::Queue::Replaced`), a classificação das páginas quietas (`ClassifyWrite`, `AnyQueryIn` com a trava
+  disputada do query cache, `WriteMemoryWouldMark`, `AnyEntryOnPages`), `query_cache.InvalidateRegion`, a trava do
+  texture cache e `WriteMemory`, `pipeline_cache.InvalidateRegion`; no caminho quieto, `AllQuiet` e a nota UM-1. Fica
+  por sequência um de cada, sobre a faixa toda; o `memcpy` da palavra fica.
+- **Estimativa, hipótese por leitura:** o custo é quase todo por chamada (dos 9,9%, próprio 0,9 inclui a cópia). Se as
+  ~30 palavras por dispatch vierem seguidas no anel e na mesma página, as chamadas caem ~95% e a trás perde **~2 a 2,5
+  ms dos ~3**; com sequências de 4 palavras, ~1,5 ms; nada, se as palavras vierem intercaladas com outros métodos (a
+  linha diz: palavras retidas por sequência e as não retidas por página ou fim).
+- **Ordem garantida:** só se juntam entradas consecutivas da porta; qualquer outra entrada (o lançamento 0xb0/0x107 que
+  lê os bytes, um `Call` como o `SendOwed`/`LandListWord`, um `MacroEnd`, outro motor, um `Wrap`) roda depois do flush
+  da sequência, como rodava depois de cada palavra: a escrita na memória do jogo e no buffer acontece na trás, em
+  `Upload::State::FlushPartial`, antes de `GpuSplit::Execute` passar à entrada seguinte. A palavra só é retida se a
+  seguinte já está publicada (`read_position + 1 != available` em `GpuSplit::BackLoopImpl`), e a posição lida não volta
+  à frente entre uma palavra retida e a que a grava (`upload_word_held` suspende o `StoreConsumed` de 4096 em 4096; o
+  do fim do lote só acontece depois da última entrada publicada, que nunca fica retida). A frente, as leituras do jogo
+  e as armadilhas de `native_read_back` só veem a memória depois de posições ou semáforos posteriores à sequência.
+- **Mesmos bytes (sem `verify`):** o buffer do upload é o mesmo e cada byte vai ao mesmo endereço. O que muda é como os
+  caches são avisados: uma vez sobre a faixa. Diferenças possíveis, declaradas: numa página escrita pela GPU, as
+  palavras depois de a página deixar de ser `GpuModified` iam por `WriteMemory` (sincronizadas na próxima vinculação) e
+  agora vão no lugar com as outras (o buffer fica com os mesmos bytes, mais cedo); se a faixa juntada cobre o fim de um
+  buffer registrado, `FindBuffer` pode criar ou juntar um buffer que as palavras sozinhas não pediriam.
+- **Contadores** (linha `Inline upload runs (inline_upload_runs=run)`, `split`, `medium`, só fora de `word`): uploads
+  inline/s e bytes/s (todos os de `AccelerateInlineToMemory`), palavras retidas/s (uploads não feitos), sequências/s e
+  palavras por sequência, palavras continuadas não retidas por página ou fim de upload/s; e os que devem ser 0, contados
+  em qualquer nível com a política ligada, com `LOG_ERROR` `[InlineUploadRuns]` nas 16 primeiras e alarme da linha:
+  sequência gravada sobre duas páginas, palavras retidas que um upload novo achou sem gravar. Alcances evitados por
+  motivo: cada palavra retida é uma chamada a menos, quieta ou com alcance; o XP-3 (`inline uploads without a
+  catch-up`, `caught up`) mostra as duas contagens por chamada nos dois braços. Sem sítio novo de
+  `BackStats::Enabled()`: `stats_sites.py` sem linha nova.
+- **Lacunas decididas (desenho da promoção):** thread: tudo na trás (`Execute`, `Upload::State`); os contadores são
+  atômicos relaxados lidos pelo relatório. Dono: `Upload::State::held_words` do motor de compute. Lifetime: a palavra
+  retida vive de uma entrada à seguinte, já publicada e rodada em seguida. Fora do escopo: o `inline_data` do 3D
+  (`HoldMacroWord` responde `NotPort`), o caminho de uma thread só (o `emit` de `ProcessNativeMethod` segue palavra a
+  palavra) e o corte (a) do pedido, o alcance sem o `SyncViewEngine` (1,2% da trás por chamada), que fica como próximo
+  se as sequências forem curtas.
+- **O que derrubaria a regra:** uma entrada entre duas palavras que leia a memória ou o buffer do upload sem passar pelo
+  flush (não existe hoje: toda entrada que não é a porta encerra a sequência), ou uma escrita na porta cuja página o
+  cache classifique por algo além da página (o `IsRegionRegistered` por faixa, acima).
+
+**Rodada do Windows:** uma `medio` por braço, mesma sessão: `pin combo ind sl134 qmdi idle nrte` (controle) e
+`pin combo ind sl134 qmdi idle nrte iur`; duas por braço se o ganho ficar abaixo de ~2 ms. Ler: quadro, `Back thread`
+(ocupada, `inline upload`), a linha `Inline upload runs` (palavras por sequência, os dois que devem ser 0), o XP-3 nos dois
+braços, o brilho e a imagem; se houver captura de CPU, `AccelerateInlineToMemory` na `GPUBack`.
+
