@@ -260,12 +260,23 @@ TEST_CASE("draw_handoff: the line", "[draw-handoff]") {
     c.fallbacks[2] = 6;
     c.fallbacks[3] = 8;
     c.verify_compared = 400;
+    c.verify_mismatches = 6;
+    c.verify_capture_mismatches = 4;
     const std::string line = H::Line(H::Mode::Lean, H::Take(c), 2.0);
     CHECK(line ==
           "Draw hand-off (draw_handoff=lean, draw-path-plan 32.193): draws 100/s, view updates 200/s; per update: "
           "bindings compared 2.5 (the walk compares 160), view state carried 200.0 B; capture stages skipped 3.0 per "
           "draw; walked instead: stages whole 2/s, bound engine changed 1/s, not noted yet 3/s, bind outside the table "
-          "4/s; verify: packets compared 200/s, different 0/s (must be 0), 0 so far");
+          "4/s; verify: packets compared 200/s, different 3/s (must be 0; in the handle capture 2/s), 0 so far");
     CHECK(H::Line(H::Mode::Verify, H::Take(c), 0.0).starts_with("Draw hand-off (draw_handoff=verify, "));
+    CHECK(H::Line(H::Mode::VerifySelf, H::Take(c), 1.0).find("in the handle capture 0/s") != std::string::npos);
     CHECK(std::string{H::ModeName(H::Mode::Walk)} == "walk");
+    // docs/draw-path-plan.md 32.207: the control mode and which modes keep the bind notes.
+    CHECK(std::string{H::ModeName(H::Mode::VerifySelf)} == "verify-self");
+    CHECK(std::string{H::ModeName(H::Mode::Verify)} == "verify");
+    CHECK(std::string{H::ModeName(H::Mode::Lean)} == "lean");
+    CHECK(H::UsesNotes(H::Mode::Lean));
+    CHECK(H::UsesNotes(H::Mode::Verify));
+    CHECK_FALSE(H::UsesNotes(H::Mode::VerifySelf));
+    CHECK_FALSE(H::UsesNotes(H::Mode::Walk));
 }

@@ -2961,6 +2961,7 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).draw_handoff == P::DrawHandoff::Lean);
     CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=verify"}}).draw_handoff == P::DrawHandoff::Verify);
     CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=walk"}}).draw_handoff == P::DrawHandoff::Walk);
+    CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=verify-self"}}).draw_handoff == P::DrawHandoff::VerifySelf);
     CHECK(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=lean"}}), {}, settings)[0].text.ends_with(
         ", draw_handoff=lean (origin: EDEN_POLICY; experimental: experiment: the posted draw's packet compares only the "
@@ -2970,6 +2971,11 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=verify"}}), {}, settings)[0].text.ends_with(
         ", draw_handoff=verify (origin: EDEN_POLICY; experimental: experiment: builds the packet as walk and as lean, "
         "counts and logs the differences, posts the walk's; off by default; boundary: process)" +
+        inline_upload_runs_default));
+    // docs/draw-path-plan.md 32.207: the control mode of verify.
+    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_handoff=verify-self"}}), {}, settings)[0].text.ends_with(
+        ", draw_handoff=verify-self (origin: EDEN_POLICY; experimental: experiment: a control for verify, builds the "
+        "packet as walk twice, counts and logs the differences, posts the first; off by default; boundary: process)" +
         inline_upload_runs_default));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=on,native_read_back=trap-early"}}).draw_handoff ==
@@ -2984,10 +2990,11 @@ TEST_CASE("policy draw_handoff: walk by default, lean and verify selectable, sai
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[44].name == "draw_handoff");
-    CHECK(P::kEntries[44].modes.size() == 3);
+    CHECK(P::kEntries[44].modes.size() == 4);
     CHECK(P::kEntries[44].modes[0].name == "walk");
     CHECK(P::kEntries[44].modes[1].name == "lean");
     CHECK(P::kEntries[44].modes[2].name == "verify");
+    CHECK(P::kEntries[44].modes[3].name == "verify-self");
     CHECK(P::kEntries[44].default_mode == 0);
     CHECK(P::kEntries[44].alias.empty());
     CHECK(P::kEntries[44].parse_alias == nullptr);

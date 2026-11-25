@@ -54,6 +54,9 @@
         # "pin combo ind sl134 qmdi idle nrte dhl". dhv: both ways built and compared, the walk's posted (a check, slower).
         dhl      = @{ EDEN_POLICY = 'draw_handoff=lean' }
         dhv      = @{ EDEN_POLICY = 'draw_handoff=verify' }
+        # draw-path-plan 32.207: dhs is the control of dhv, the walk on both sides (the capture reads the guest memory twice
+        # as under dhv): a difference it shows comes from the double read, not from lean. The arm: "base-nova dhs".
+        dhs      = @{ EDEN_POLICY = 'draw_handoff=verify-self' }
         # draw-path-plan 32.199 (experiment): a compute macro's upload words that follow each other in the ring are written
         # as one inline upload per 4 KiB page, not one per word. The arm: "pin combo ind sl134 qmdi idle nrte iur".
         iur      = @{ EDEN_POLICY = 'inline_upload_runs=run' }

@@ -618,8 +618,10 @@ inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
 // 160 of them with the last packet's, and the handle capture walks the five stages. "lean" (experiment): the engine notes
 // the bindings ProcessCBBind writes and only those are compared, and the capture skips the stages without texture or
 // image descriptors; the packet R plays is the same. "verify": builds both ways, counts and logs the differences, posts
-// the walk's packet. Read once per process. No alias. Destination: promotion or retirement after the measure.
-inline constexpr std::array<Machine::Mode, 3> kDrawHandoffModes{{
+// the walk's packet. "verify-self" (docs/draw-path-plan.md 32.207, a control for verify): as verify with the walk on both
+// sides, so a difference comes from verify's double read of the guest memory, not from lean. Read once per process. No
+// alias. Destination: promotion or retirement after the measure.
+inline constexpr std::array<Machine::Mode, 4> kDrawHandoffModes{{
     {"walk", "compat", ""},
     {"lean", "experimental",
      "experiment: the posted draw's packet compares only the constant buffer bindings bound since the last one and "
@@ -627,6 +629,9 @@ inline constexpr std::array<Machine::Mode, 3> kDrawHandoffModes{{
     {"verify", "experimental",
      "experiment: builds the packet as walk and as lean, counts and logs the differences, posts the walk's; off by "
      "default"},
+    {"verify-self", "experimental",
+     "experiment: a control for verify, builds the packet as walk twice, counts and logs the differences, posts the "
+     "first; off by default"},
 }};
 // inline_upload_runs (experiment, docs/draw-path-plan.md 32.199): how the back thread writes the data words a compute
 // macro sends to the upload port one by one (with the GPU thread split; native channels, a linear upload of one line).
@@ -804,7 +809,7 @@ enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, T
 
 /// Projection of draw_handoff, in the order of its modes (docs/draw-path-plan.md 32.193; video_core/draw_handoff.h Mode
 /// takes the same values).
-enum class DrawHandoff : std::uint8_t { Walk = 0, Lean = 1, Verify = 2 };
+enum class DrawHandoff : std::uint8_t { Walk = 0, Lean = 1, Verify = 2, VerifySelf = 3 };
 
 /// Projection of inline_upload_runs, in the order of its modes (docs/draw-path-plan.md 32.199;
 /// video_core/inline_upload_runs.h Mode takes the same values).
