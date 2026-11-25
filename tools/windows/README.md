@@ -67,7 +67,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
   before and a line says the report was skipped.
 - When the emulator closes, copies `user\log\eden_log.txt` to `logs\<date>_<tree>_<profile>_<commit>.txt`, with a
   `.info` file listing the tree, the commit, the variables and the `[Policy]` lines of the log, and the frame CSVs of
-  the run next to it. `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
+  the run moved next to it (out of `user\log`, so that folder does not fill up). `-NoWait` starts it without waiting; that run's log is not saved (copy it by hand).
 - `-Game <path>` boots that game at once (the emulator's `-g`) instead of opening the game list: a run an agent drives
   through the debug server (`docs/debug-server.md`).
 - `-DebugServer` also sets `EDEN_NX2_DEBUG_SERVER=127.0.0.1:6545` (on a copy of the profile's variables; a profile that

@@ -811,7 +811,7 @@ function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(
     } else {
         $header += '# WARNING: no [Policy] line in this log'
     }
-    # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), next to the log.
+    # The frame-pacing CSVs this run wrote (EDEN_BACK_THREAD_STATS; one per game session), moved next to the saved log.
     $csvs = @()
     if ($start) {
         $csvs = @(Get-ChildItem (Split-Path $log) -Filter 'frametimes_*.csv' -ErrorAction SilentlyContinue |
@@ -821,7 +821,8 @@ function Save-RunLog($cfg, $tree, $profileName, $vars, $log, $start, $notes = @(
     foreach ($c in $csvs) {
         $i++
         $dest = "$file.frametimes$i.csv"
-        Copy-Item $c.FullName $dest
+        # Moved, not copied: the emulator's log folder would otherwise keep every CSV forever (the saved run has it).
+        Move-Item $c.FullName $dest -Force
         $header += "# frametimes CSV: $($c.Name) -> $(Split-Path $dest -Leaf)"
     }
     if ($vars.ContainsKey('EDEN_BACK_THREAD_STATS') -and $csvs.Count -eq 0) {
