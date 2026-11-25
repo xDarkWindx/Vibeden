@@ -670,7 +670,10 @@ void SetBase(Fixture& f, const QString& sheet) {
 void ExerciseThemeStyle() {
     ThemeFixture f;
     // The application's own sheet is on, as UpdateUITheme leaves it before the first theme (3.14-B1).
-    const QString app_sheet = QStringLiteral("/*base*/ QTextEdit { background-color: #303030; }");
+    // Include item-view rules so the child view check proves the library sheet overrides them (3.14-D2).
+    const QString app_sheet = QStringLiteral(
+        "/*base*/ QTextEdit { background-color: #303030; }"
+        " QTreeView, QListView { background-color: #112233; }");
     SetBase(f, app_sheet);
     const QPalette original = QApplication::palette();
     const QFont original_font = QApplication::font();
@@ -699,6 +702,10 @@ void ExerciseThemeStyle() {
     CHECK(root->palette().color(QPalette::Window).name() == QStringLiteral("#202020"));
     CHECK(root->styleSheet().contains(QStringLiteral("rgba(32, 32, 32, 255)")));
     CHECK(f.before.palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
+    auto* child_view = f.base.list->CollectionPart()->findChild<QAbstractItemView*>();
+    CHECK(child_view && child_view->viewport());
+    QApplication::processEvents();
+    CHECK(child_view->viewport()->grab().toImage().pixelColor(4, 4).name() == QStringLiteral("#202020"));
 
     apply("paper-3");
     CHECK(window_color() == QStringLiteral("#f4f0e8"));
