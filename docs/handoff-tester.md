@@ -10,7 +10,9 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - Relatar: quadro, `1% low`, `>40 ms/min`; as linhas `Grouped storage` e `Uniform page memo` (pulados ou guardados,
   motivos, diferenças 0 nos `verify`); em `Native storage bindings`, `storage resolution hits` no `gsn`; no `dhs`, a linha
   `Draw hand-off` (diferenças e as da captura), para comparar com as 31 do `dhv` de 32.195; imagem a olho.
-- **Travamento ao fechar:** se acontecer, diga o braço e guarde o log; é defeito conhecido em correção (32.208).
+- **Travamento ao fechar (32.210, corrigido no `dev`):** conte os fechamentos limpos com `base-nova` (meta: 30, metade
+  pelo `quit` e metade pelo menu) e confira em cada log o `[Health]` depois do `quit`; num travamento, guarde log e dump
+  e copie as linhas `[SyncOps]`/`[ReadBack] ... has waited`. O PDB de cada build agora fica em `symbols\Main\by-commit\`.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

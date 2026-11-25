@@ -131,6 +131,7 @@ add_executable(tests
     video_core/macro_on_back.cpp
     video_core/buffer_commands.cpp
     video_core/render_thread.cpp
+    video_core/sync_requests.cpp
     video_core/render_view.cpp
     video_core/draw_handoff.cpp
     video_core/acquire_answer.cpp
@@ -138,7 +139,6 @@ add_executable(tests
     video_core/front_qmd.cpp
     video_core/qmd_read.cpp
     video_core/inline_upload_runs.cpp
-    video_core/render_catch_ups.cpp
     video_core/grouped_storage_gate.cpp
     video_core/uniform_page_memo.cpp
     video_core/ring_publish.cpp

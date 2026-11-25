@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | `base-nova` 34,1 ms; `trap-early-check` 0 diferenças (32.208). **Antes da promoção:** corrigir o travamento ao fechar com armadilhas de leitura e a revisão do diff. `render_catch_ups` empata (retirar); `keep` piora. Lado de buffers do draw: `grouped_storage`, `uniform_page_memo`, `draw_handoff=verify-self` (32.207) `entregue`, falta Windows | 32.203 a 32.208; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | `base-nova` 34,1 ms; `trap-early-check` 0 diferenças. Travamento ao fechar: causa no dump (32.209) e correção `entregue` (32.210: a fila de operações de sincronia descarta no desligamento), **falta Windows (30 fechamentos com armadilhas)**; depois, a revisão do diff para promover. `render_catch_ups` retirado. Em rodada: `grouped_storage`, `uniform_page_memo`, `verify-self` (32.207) | 32.203 a 32.210; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -181,137 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.196 Leitura de 32.194 e 32.195: a base nova se sustenta no Ocarina e no FE, falta o par do Bananza; `dhl` sem ganho demonstrado e o `verify` acusa a captura lida duas vezes (planejador, 2026-11-25; logs `5d6f0b5` e `3c2c160`; guardados em `docs/logs/2026-11-25-promocao-d08ba6e/` e `docs/logs/2026-11-25-dhl-b926b3c/`)
-
-- **Promoção da base nova, `pin combo ind sl134 qmdi idle nrte` (32.194):**
-  - **Ocarina, duas partidas por braço:** 41,5 contra 34,1 ms (−7,4 ms, −18%); ruído entre partidas do mesmo braço 1,7 ms
-    no controle e 0,3 no `nrte`. **Passa.**
-  - **FE, uma por braço:** 44,2 contra 39,2 ms (−5,0 ms); imagem igual. Ganho maior que o ruído do Ocarina.
-  - **Pokopia:** 16,7 ms nos dois (preso a 60 FPS); imagem igual. Sem custo visível.
-  - **Bananza, uma por braço: 34,1 contra 35,6 ms (+1,5 ms, +4,4%)**, acima dos 3% do orçamento (`AGENTS.md` 4), mas o
-    controle foi dirigido à mão (um arquivo escrito no começo da janela) e é uma partida só. **Falta um par alternado
-    no Bananza antes de promover.**
-  - Cópias adiantadas no FE batem no teto de 64 entradas (124/s caídas, 23,6/s leituras perdidas): o teto é por quadro e
-    o FE tem muitas faixas pequenas; ajuste depois da promoção.
-- **`draw_handoff=lean` (32.195): sem ganho demonstrado.** 35,0 contra 36,0 ms numa partida por braço, dentro do ruído
-  entre partidas (1,7 ms). Não sai do `dev` ainda: o corte é pequeno por desenho (32.193 estimava 0,5 a 0,9 ms).
-- **O `verify` acusa 31 diferenças, todas na captura de handles e simétricas:** nas 16 logadas, ora a captura `lean` dá
-  certo e a `walk` desiste com `HandleTables` (motivo 10), ora o contrário, sempre com a de `walk` postada. Hipótese: a
-  captura lê a memória do jogo duas vezes no `verify` (interferência declarada em 32.193) e a tabela de handles muda entre
-  as leituras. Derruba: um controle do `verify` que compara `walk` com `walk` sem diferenças.
-- **Captura de CPU do `nrte` (`anexo-perfil-cpu-nrte-b926b3c.json.gz`), % da thread de trás:** o draw 39,4%
-  (`ConfigureSplitImpl` dos buffers 20,5; captura de handles 4,6; `Fill` 3,4; busca do pipeline 2,1; `TryPostDraw`
-  próprio 1,9); **o upload inline 9,9%** (`AccelerateInlineToMemory`: próprio 0,9, `InlineMemoryImplementation` 2,7,
-  `CatchUpRender` 1,5, trava 2); compute 7,4%; métodos 3D fora do draw ~8%. **Com a trás a ~89% de um núcleo, o upload
-  inline é ~3 ms por quadro e não aparece na trás do Fritchii:** é o próximo corte, à frente do resto da entrega do draw.
-- **Travamento ao fechar** numa partida `nrte` de `b926b3c6` (o processo parou de responder depois do `quit`), contra
-  nenhum em 7 de `d08ba6e2`: anotado, sem causa; repetir antes de culpar o `nrte`.
-
-### 32.198 Leitura de 32.197 e o que falta para a base nova virar padrão (planejador, 2026-11-25; logs `5bf5c44`, guardados em `docs/logs/2026-11-25-bananza-b926b3c/`)
-
-- **Bananza, dois pares pela rota:** controle 38,9 e 38,9 ms, `nrte` 34,1 e 37,6 (média 35,9): **−3,0 ms, sem regressão**;
-  imagem igual, as quatro fecharam sem travar. O +1,5 ms de 32.194 vinha do controle dirigido à mão (34,1 ali, 38,9 aqui).
-- **A medida da promoção está completa:** Ocarina −7,4 ms, FE −5,0, Bananza −3,0, Pokopia igual (preso a 60 FPS),
-  imagem igual nos quatro.
-- **O que falta (`AGENTS.md` 4.1, promoção):** a base é a soma de dez políticas fora do padrão (`gpu_thread_placement=pin`,
-  `render_thread=on`, `macro_query_reads=stale`, `gpu_written_lists=indirect`, `front_wake=event`, `acquire_equal=latched`,
-  `front_release_notes=all`, `qmd_read=inline`, `native_acquire_fences=idle`, `native_read_back=trap-early`). Desenho curto
-  por política (o que fica, o que é relaxado e declarado, o que a derruba), revisão do diff das que nunca passaram pelo
-  revisor, e a regra de que `idle` só vale com as armadilhas de leitura ativas no canal (sem elas, título de Switch 1
-  perderia o dado que a espera entregava, como em V1.5). Nenhum jogo de Switch 1 foi medido.
-- **Meta de jogabilidade:** 34,1 ms dá 29,3 FPS de média e `1% low` ~23: perto do ideal de 30, sem cumprir; o
-  trabalho da trás continua o limite.
-
-### 32.199 Relato: as palavras de upload das macros de compute gravadas em sequência (`inline_upload_runs=run`) (codador, 2026-11-25; `9ac7a541..af0e4e72`)
-
-Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`word`); pedido de 32.196 e 32.198. Política, modos e
-linha: `env-switches.md`; perfil `iur`.
-
-```text
-Item: upload inline fora da trás (32.196, 32.198). Commits: `9ac7a541..af0e4e72` (3 commits) e o deste relato.
-Harnesses: policy-harness: 132 casos / 2.639 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
-  isolados; frame-stats-harness: 536 casos / 1.356.843 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos / 1.273 asserções;
-  command-list-harness: 16 casos / 161 asserções e 2 casos / 24 asserções (`[fences-idle]`), três ordens.
-Mutações: 33 de 33 derrubadas por asserção (`inline-upload-runs-mutants.py`, `inline_upload_runs.h`); controle 0 de 6 casos.
-msvc-check: `96a71004`, 9 arquivos: 9 conferidos, 0 parciais, 0 achados.
-Não compilou na nuvem: `gpu_split.cpp` só nos fakes do command-list-harness; `engine_upload.cpp`, `kepler_compute.h`,
-  `vk_rasterizer.cpp`, `back_thread_stats.cpp` só a sintaxe do msvc-check (o back-stats-harness compila o último).
-Só o Windows confirma: o mecanismo inteiro, o tamanho das sequências no Ocarina, a imagem e o ganho na trás.
-Custo esperado: desligado, um teste de bool por entrada do anel (o `next` nulo) e um por escrita de macro; ligado, abaixo.
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **De onde vem o custo (captura de 32.196, `GPUBack`):** os 9,86% de `AccelerateInlineToMemory` vêm todos de
-  `Upload::State::ProcessData` chamado por `KeplerCompute::CallMethod` dentro de `GpuSplit::Execute` (entradas de um
-  método só). No XP-3 do mesmo log são ~284 mil uploads/s (225 mil sem alcance da render, 59,5 mil com) para ~9,2 mil
-  QMDs/s: **~30 uploads por dispatch**. Com a trás dividida, a frente roda a macro e manda cada palavra que ela escreve
-  na porta `data_upload` como uma entrada (`GpuSplit::MacroWrite`); a trás a chama como final e o upload que grava à
-  medida (`Upload::State::DefersPartialFlush`) grava 4 bytes por chamada.
-- **O que a referência faz (Fritchii `c36d853`, a cópia local está em `fritchii-v6`, não em `origin/main`):** junta as
-  palavras na frente (`MacroWords`, `EXP124=1` por padrão; "Market 56,2 → 58,4 fps, a zona de métodos da trás −11
-  ms/s"): uma entrada leva as palavras de uma macro, `KeplerCompute::CallMacroWords` chama só a última como final e
-  `AccelerateInlineWords` grava um pedaço por página de 4 KiB **só quando a página nunca foi escrita pela GPU**
-  (`InlineSkipsCaches`, sem a trava do buffer cache); no resto, palavra a palavra como antes. Com `FRITCHII_ONEF_COPY_E`
-  (padrão) o upload roda no E sem alcançar a render; a parte da render (texturas, shaders) vai emprestada só onde o
-  filtro acusa.
-- **O que fiz, e por que diferente:** a junção fica **na trás**, sem formato novo de entrada nem mudança na frente: em
-  `GpuSplit::Execute`, uma escrita de macro cuja entrada seguinte, já publicada, é escrita de macro do mesmo método do
-  mesmo motor (`InlineUploadRuns::NextContinues`) pergunta ao motor (`EngineInterface::HoldMacroWord`); o
-  `KeplerCompute` responde pelo upload (`Upload::State::TryHoldWord`, `InlineUploadRuns::MayHold`) e a palavra é chamada
-  como não final (`ProcessData(word, false)` só enche o buffer). A última da sequência grava tudo num
-  `AccelerateInlineToMemory`. Vale para **qualquer página**, inclusive as escritas pela GPU (as 59,5 mil/s com alcance e
-  upload no lugar, onde está o custo), porque a sequência não sai da página do seu primeiro byte: os caches classificam
-  por página, e a página dá a mesma resposta a todas as palavras. Juntar na frente mexeria no `FrontNoteEntry` (as
-  posições de `PlaceUpload` com `front_release_notes=all`) e no `SendOwed` do SL-5; na trás, as entradas continuam uma
-  a uma (posição, `ConsumeSink`, `MacroWriteScope`, `back_entry_position`).
-- **O que a trás deixa de fazer por palavra retida:** um `AccelerateInlineToMemory` inteiro: `CatchUpRender` (o
-  `SyncViewEngine` com `Fill`/`WalkStages`), a trava do buffer cache e `InlineMemory` (`UploadFlow::RunInlineMemory`:
-  staging, `ClearDownload`, `SubtractGpuModified`, `FindBuffer`, `Synchronize`, a cópia gravada;
-  `ReadDownloads::Queue::Replaced`), a classificação das páginas quietas (`ClassifyWrite`, `AnyQueryIn` com a trava
-  disputada do query cache, `WriteMemoryWouldMark`, `AnyEntryOnPages`), `query_cache.InvalidateRegion`, a trava do
-  texture cache e `WriteMemory`, `pipeline_cache.InvalidateRegion`; no caminho quieto, `AllQuiet` e a nota UM-1. Fica
-  por sequência um de cada, sobre a faixa toda; o `memcpy` da palavra fica.
-- **Estimativa, hipótese por leitura:** o custo é quase todo por chamada (dos 9,9%, próprio 0,9 inclui a cópia). Se as
-  ~30 palavras por dispatch vierem seguidas no anel e na mesma página, as chamadas caem ~95% e a trás perde **~2 a 2,5
-  ms dos ~3**; com sequências de 4 palavras, ~1,5 ms; nada, se as palavras vierem intercaladas com outros métodos (a
-  linha diz: palavras retidas por sequência e as não retidas por página ou fim).
-- **Ordem garantida:** só se juntam entradas consecutivas da porta; qualquer outra entrada (o lançamento 0xb0/0x107 que
-  lê os bytes, um `Call` como o `SendOwed`/`LandListWord`, um `MacroEnd`, outro motor, um `Wrap`) roda depois do flush
-  da sequência, como rodava depois de cada palavra: a escrita na memória do jogo e no buffer acontece na trás, em
-  `Upload::State::FlushPartial`, antes de `GpuSplit::Execute` passar à entrada seguinte. A palavra só é retida se a
-  seguinte já está publicada (`read_position + 1 != available` em `GpuSplit::BackLoopImpl`), e a posição lida não volta
-  à frente entre uma palavra retida e a que a grava (`upload_word_held` suspende o `StoreConsumed` de 4096 em 4096; o
-  do fim do lote só acontece depois da última entrada publicada, que nunca fica retida). A frente, as leituras do jogo
-  e as armadilhas de `native_read_back` só veem a memória depois de posições ou semáforos posteriores à sequência.
-- **Mesmos bytes (sem `verify`):** o buffer do upload é o mesmo e cada byte vai ao mesmo endereço. O que muda é como os
-  caches são avisados: uma vez sobre a faixa. Diferenças possíveis, declaradas: numa página escrita pela GPU, as
-  palavras depois de a página deixar de ser `GpuModified` iam por `WriteMemory` (sincronizadas na próxima vinculação) e
-  agora vão no lugar com as outras (o buffer fica com os mesmos bytes, mais cedo); se a faixa juntada cobre o fim de um
-  buffer registrado, `FindBuffer` pode criar ou juntar um buffer que as palavras sozinhas não pediriam.
-- **Contadores** (linha `Inline upload runs (inline_upload_runs=run)`, `split`, `medium`, só fora de `word`): uploads
-  inline/s e bytes/s (todos os de `AccelerateInlineToMemory`), palavras retidas/s (uploads não feitos), sequências/s e
-  palavras por sequência, palavras continuadas não retidas por página ou fim de upload/s; e os que devem ser 0, contados
-  em qualquer nível com a política ligada, com `LOG_ERROR` `[InlineUploadRuns]` nas 16 primeiras e alarme da linha:
-  sequência gravada sobre duas páginas, palavras retidas que um upload novo achou sem gravar. Alcances evitados por
-  motivo: cada palavra retida é uma chamada a menos, quieta ou com alcance; o XP-3 (`inline uploads without a
-  catch-up`, `caught up`) mostra as duas contagens por chamada nos dois braços. Sem sítio novo de
-  `BackStats::Enabled()`: `stats_sites.py` sem linha nova.
-- **Lacunas decididas (desenho da promoção):** thread: tudo na trás (`Execute`, `Upload::State`); os contadores são
-  atômicos relaxados lidos pelo relatório. Dono: `Upload::State::held_words` do motor de compute. Lifetime: a palavra
-  retida vive de uma entrada à seguinte, já publicada e rodada em seguida. Fora do escopo: o `inline_data` do 3D
-  (`HoldMacroWord` responde `NotPort`), o caminho de uma thread só (o `emit` de `ProcessNativeMethod` segue palavra a
-  palavra) e o corte (a) do pedido, o alcance sem o `SyncViewEngine` (1,2% da trás por chamada), que fica como próximo
-  se as sequências forem curtas.
-- **O que derrubaria a regra:** uma entrada entre duas palavras que leia a memória ou o buffer do upload sem passar pelo
-  flush (não existe hoje: toda entrada que não é a porta encerra a sequência), ou uma escrita na porta cuja página o
-  cache classifique por algo além da página (o `IsRegionRegistered` por faixa, acima).
-
-**Rodada do Windows:** uma `medio` por braço, mesma sessão: `pin combo ind sl134 qmdi idle nrte` (controle) e
-`pin combo ind sl134 qmdi idle nrte iur`; duas por braço se o ganho ficar abaixo de ~2 ms. Ler: quadro, `Back thread`
-(ocupada, `inline upload`), a linha `Inline upload runs` (palavras por sequência, os dois que devem ser 0), o XP-3 nos dois
-braços, o brilho e a imagem; se houver captura de CPU, `AccelerateInlineToMemory` na `GPUBack`.
-
 ### 32.200 Rodada do Windows de 32.199: `iur` 34,1 ms contra `nrte` 36,3, upload inline da trás de 9,8% para 3,5% (testador, 2026-11-25; build `a437a985`, `Release`; logs `699e1a2`)
 
 Ocarina embaixo da sacada, quatro `medio` alternadas na mesma sessão, todas pela rota (`7fa73bf5`), nenhum comando
@@ -627,3 +496,56 @@ com o PDB do build por varredura da pilha (hipótese de grau médio: a varredura
   formato de pilha); o de `970b780` é leitura em `+0xcb3e7e`. **Sem nomes:** o PDB desses builds foi sobrescrito
   (`symbols\Main` só guarda o último); para nomear, compilar `99a68c0` à parte e ler os dumps com ele. Guardar o PDB por
   commit evitaria isso.
+
+### 32.210 Relato: o travamento ao fechar com armadilhas de leitura corrigido e `render_catch_ups` retirado (codador, 2026-11-25; `3924a50e..93721dd7`)
+
+- **Quem espera quem (verificado no código; casa com o dump de 32.209):** `System::Impl::ShutdownMainProcess` chama
+  `GPU::Impl::NotifyShutdown`, que junta a thread `GPU` (e com ela `GPUBack`, `GpuSplit::Stop`); os núcleos do jogo seguem
+  rodando até `KernelCore::SuspendEmulation`, que gira (`while (!TryWait())`) até nenhum núcleo ter thread do processo
+  corrente. Só a frente e a trás chamam `GPU::Impl::TickWork` (a `GPURender` só com draw emprestado, e não há quem
+  empreste). Uma leitura armada (`OnCPURead`) que enfileirou a operação de sincronia depois do último `TickWork` ficava
+  para sempre em `WaitForSyncOperation`, e o `SuspendEmulation` esperava por ela. As armadilhas só tornam o caminho
+  frequente (dezenas a centenas de leituras/s com a operação); a corrida é a mesma em qualquer modo.
+- **As outras esperas das leituras de volta (verificado):** `FinishRead` → `WaitForHostRead` espera um tick já entregue ao
+  worker do scheduler (`SubmitForHostRead`; a entrada adiantada com tick aberto é submetida pela própria operação,
+  `read_early_late_submits`), e o worker só sai no `gpu_core.reset()`, depois do `SuspendEmulation`: termina. O tratador
+  de `core/memory.cpp` não espera mais nada.
+- **Correção:** a fila foi para `video_core/sync_requests.h` (`SyncRequests`, puro); `NotifyShutdown` chama `Stop` depois
+  da junção e serve uma vez. Depois do `Stop` um pedido cai sem rodar (destruído antes de quem espera voltar) e conta como
+  completo; quem espera faz o próprio serviço pelo `ExclusiveServer` de sempre, então a ordem das conclusões fica a da fila e
+  quem espera um pedido que outro servidor ainda roda não volta antes dele. **O que a leitura recebe:** a memória do jogo
+  como está (pode ser mais velha que os bytes da GPU); a área volta como "preemptiva" e o núcleo a guarda; a sessão está
+  acabando. Contado: `[SyncOps]` `LOG_WARNING` na primeira queda e o total (e quantas eram leituras) no `~Impl`.
+- **Diagnóstico para o caso que isso não cobrir:** espera da operação de sincronia acima de 2 s loga uma vez por espera
+  (thread, fence, servido até, enfileirado até, se a GPU parou); `WaitForHostRead` acima de 2 s loga thread e ticks
+  (`[ReadBack]`; só com semáforo de timeline; sem ele espera como antes). Custo: a espera da operação usa `wait_until` em
+  vez de `wait` (só quando ela não terminou); a do host chama `WaitFor` com prazo em vez de `Wait`.
+- **Retirada de `render_catch_ups` (32.208):** foram a política (índice 46; `grouped_storage` e `uniform_page_memo` descem
+  para 46 e 47), `render_catch_ups.h`, o teste, os mutantes, a linha `Render catch-ups`, os sítios de `Query`,
+  `QueryAtDevice` e `FlushRegion`, o `release_cut_scope` em `RasterizerVulkan::SignalFence`, `QueryCacheBase::WordHeldByOtherCounter`
+  (sem outro uso), os perfis `rcc` e `rccv` e a linha de `env-switches.md`. Ficou de propósito: nada.
+- **Retirada:** "`render_catch_ups=cut` tira a espera da trás pela render" (32.204) caiu: a espera foi para a espera de
+  ocioso (32.206), empate.
+
+```text
+Item: travamento ao fechar (32.208, 32.209) e retirada de render_catch_ups (32.204). Commits: `3924a50e..93721dd7` (4 commits) e o deste relato.
+Harnesses: frame-stats-harness: 561 casos / 1.357.102 asserções antes da retirada e 552 / 1.357.006 depois, -O2,
+  TSan e ASan+UBSan ([sync-requests]: 7 casos / 48 asserções); policy-harness: 135 casos / 2.735 asserções, -O2 e
+  ASan+UBSan, mais os isolados; back-stats-harness: 48 casos / 1.279 asserções.
+Mutações: 12 de 12 derrubadas por asserção (sync-requests-mutants.py; uma espera que não termina falha pelo prazo do
+  teste); controle 0 de 7. Os mutantes de política não rodaram: nenhum cobre os índices que desceram.
+msvc-check: base `9b827f3f`: 13 arquivos verificados, 0 achados.
+Não compilou na nuvem: `gpu.cpp`, `vk_master_semaphore.cpp`, `vk_buffer_cache.cpp`, `vk_rasterizer.cpp`,
+  `back_thread_stats.cpp`, `query_cache_base.h` (só o msvc-check).
+Só o Windows confirma: o fechamento com `trap-early`/`trap-early-check` termina; FE e Ocarina sem mudança.
+Custo esperado: nenhum caminho quente novo; a espera da operação de sincronia ganha um prazo de 2 s (`wait_until`).
+Lacunas locais decididas: a leitura abandonada lê a memória como está (não há quem baixe); pedidos depois do `Stop` entram
+  na fila e caem pelo próprio waiter (um caminho só).
+Parei por: fim da entrega.
+```
+
+- **Rodada do Windows:** fechar pelo `quit` do servidor de depuração e pelo menu, com `base-nova` (`trap-early`) e
+  `nrtec`, ao menos 30 partidas com armadilhas (taxa vista ~1 em 10; 30 sem travar dá ~96% de chance de ter pegado uma
+  ocorrência com a taxa antiga). Procurar `[SyncOps]` no log: a primeira queda e o total mostram que o caminho correu; um
+  `[SyncOps] ... has waited` ou `[ReadBack] ... has waited 2 s` num travamento diz quem espera. O `[Health]` sai depois do
+  `quit`.

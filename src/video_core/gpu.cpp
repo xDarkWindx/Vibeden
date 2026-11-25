@@ -23,6 +23,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
+#include "common/thread.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/frontend/emu_window.h"
@@ -55,6 +56,7 @@
 #include "video_core/memory_manager.h"
 #include "video_core/renderer_base.h"
 #include "video_core/shader_notify.h"
+#include "video_core/sync_requests.h"
 
 namespace Tegra {
 
@@ -103,6 +105,13 @@ struct GPU::Impl {
         if (off != 0 || none != 0) {
             LOG_WARNING(HW_GPU, "Composite ran outside the TickWork thread {} times; before any TickWork {} times",
                         off, none);
+        }
+        // docs/draw-path-plan.md 32.210: the session's total of sync operations dropped at shutdown (the guest cores
+        // are joined by now, so it is final).
+        if (const u64 dropped = sync_ops.Abandoned(); dropped != 0) {
+            LOG_WARNING(HW_GPU, "[SyncOps] shutdown: {} sync operation(s) dropped without running, {} of them guest "
+                                "reads (OnCPURead) that went on with guest memory as it was",
+                        dropped, sync_dropped_reads.load(std::memory_order_relaxed));
         }
     }
 
@@ -274,24 +283,48 @@ struct GPU::Impl {
     /// Request a host GPU memory flush from the CPU.
     template <typename Func>
     [[nodiscard]] u64 RequestSyncOperation(Func&& action) {
-        std::unique_lock lck{sync_request_mutex};
-        const u64 fence = ++last_sync_fence;
-        sync_requests.emplace_back(std::forward<Func>(action));
-        // V3.1 item 2: set under the lock, with the request already queued (see TickWork).
-        // PD2-E4-B2: sequentially consistent, before the tick that serves it (ExclusiveServer::ServeUntilEmpty).
-        has_sync_requests.store(true, std::memory_order_seq_cst);
-        return fence;
+        // V3.1 item 2: the flag is set under the lock, with the request already queued (see TickWork).
+        return sync_ops.Push(std::forward<Func>(action));
     }
 
     /// Obtains current flush request fence id.
     [[nodiscard]] u64 CurrentSyncRequestFence() const {
-        return current_sync_fence.load(std::memory_order_relaxed);
+        return sync_ops.CurrentFence();
+    }
+
+    /// One serve of the sync requests through the one-at-a-time server (PD2-E4-B2); after shutdown it drops them.
+    void ServeSyncRequests() {
+        sync_server.ServeUntilEmpty([this] { NoteDroppedSyncRequests(sync_ops.ServeQueued()); },
+                                    [this] { return sync_ops.Pending(); });
+    }
+
+    /// docs/draw-path-plan.md 32.210: requests dropped because no thread serves them any more (after NotifyShutdown).
+    /// Never silent: the first drop is logged at once, the total when the GPU goes (~Impl).
+    void NoteDroppedSyncRequests(u64 dropped) {
+        if (dropped != 0 && !sync_drop_logged.exchange(true, std::memory_order_relaxed)) {
+            LOG_WARNING(HW_GPU,
+                        "[SyncOps] shutdown: the GPU thread is stopped, so {} sync operation(s) queued after it are "
+                        "dropped without running and their threads go on (a guest read gets guest memory as it is, "
+                        "which may be older than the GPU's bytes); the total is logged when the GPU goes",
+                        dropped);
+        }
     }
 
     void WaitForSyncOperation(const u64 fence) {
         const VideoCommon::BackStats::SyncWaitTimer sync_timer; // GW: by guest core and caller, only with its line
-        std::unique_lock lck{sync_request_mutex};
-        sync_request_cv.wait(lck, [this, fence] { return CurrentSyncRequestFence() >= fence; });
+        // docs/draw-path-plan.md 32.210: after NotifyShutdown the waiter drops the queue itself (no thread serves it);
+        // a wait that passes 2 s says who waits on what, once per wait (the diagnostic of a hang this does not cover).
+        sync_ops.Wait(
+            fence, [this] { ServeSyncRequests(); },
+            [this](u64 wait_fence, u64 current, std::chrono::steady_clock::duration waited) {
+                LOG_WARNING(HW_GPU,
+                            "[SyncOps] thread '{}' has waited {} ms for sync operation {} (served up to {}, queued up "
+                            "to {}; GPU thread stopped: {})",
+                            Common::GetCurrentThreadName(),
+                            std::chrono::duration_cast<std::chrono::milliseconds>(waited).count(), wait_fence,
+                            current, sync_ops.LastFence(), sync_ops.Stopped());
+            },
+            std::chrono::seconds{2});
     }
 
     void WaitForIdle() {
@@ -314,27 +347,14 @@ struct GPU::Impl {
         //  - A caller that queues and then makes this thread tick (TickGPU: the GPU thread's queue, and under the split
         //    the deferral to the back) has its release store ordered before that tick by those queues, so the tick it
         //    asked for sees the flag set (or a later clear, which happens only after that request was served).
-        if (!has_sync_requests.load(std::memory_order_acquire)) {
+        if (!sync_ops.MaybePending()) {
             return;
         }
         // docs/draw-path-plan.md 29.9 (PD2-E4-B2): one thread serves at a time, so that the completions (the fence count)
         // follow the queue's order even when several threads tick; a thread that finds the server busy goes on, and the
         // server looks at the queue again after it lets go, so no request waits for a later tick.
-        sync_server.ServeUntilEmpty([this] {
-            std::unique_lock lck{sync_request_mutex};
-            while (!sync_requests.empty()) {
-                auto request = std::move(sync_requests.front());
-                sync_requests.pop_front();
-                sync_request_mutex.unlock();
-                request();
-                current_sync_fence.fetch_add(1, std::memory_order_release);
-                sync_request_mutex.lock();
-                sync_request_cv.notify_all();
-            }
-            // Under the lock with the queue empty: no request can be queued between the loop's last check and this store.
-            has_sync_requests.store(false, std::memory_order_relaxed);
-        },
-        [this] { return has_sync_requests.load(std::memory_order_seq_cst); });
+        // Under the lock with the queue empty the flag is cleared (VideoCommon::SyncRequests::ServeQueued).
+        ServeSyncRequests();
     }
 
     [[nodiscard]] u64 GetTicks() const {
@@ -370,6 +390,11 @@ struct GPU::Impl {
 
     void NotifyShutdown() {
         gpu_thread.NotifyShutdown();
+        // docs/draw-path-plan.md 32.210: the GPU thread (and the back and render threads with it) is joined, and the guest
+        // cores still run until Kernel::ShutdownCores joins them: a sync operation queued from here on (or queued after
+        // the last serve) would never run, its guest thread would never return and ShutdownCores would wait for it.
+        sync_ops.Stop();
+        ServeSyncRequests();
         if (VideoCommon::BackStats::Enabled()) {
             // The GPU thread is joined; the application process and its loader are still alive here.
             std::string title;
@@ -422,10 +447,14 @@ struct GPU::Impl {
         BackStats::ReadOpStamps* const op_stamps = read_stats ? &stamps : nullptr;
         const u64 request = read_stats ? BackStats::Stamp() : 0;
         // docs/draw-path-plan.md 32.186 step 2 (trap-async): the tick of the read download the operation left in flight,
-        // written by the serving thread and read here after the wait (ordered by sync_request_mutex).
+        // written by the serving thread and read here after the wait (ordered by the sync requests' mutex).
         u64 read_tick = 0;
         u64* const read_tick_out = &read_tick;
-        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps, read_tick_out]() {
+        // docs/draw-path-plan.md 32.210: false after the wait when the operation was dropped at shutdown.
+        bool served = false;
+        bool* const served_out = &served;
+        const u64 fence = RequestSyncOperation([this, raster_area, read_traps, op_stamps, read_tick_out, served_out]() {
+            *served_out = true;
             const u64 op_start = op_stamps != nullptr ? BackStats::Stamp() : 0;
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).
@@ -454,6 +483,12 @@ struct GPU::Impl {
             WaitForSyncOperation(fence);
         }
         const u64 op_wait_end = read_stats ? BackStats::Stamp() : 0;
+        if (!served) [[unlikely]] {
+            // Dropped at shutdown (no thread serves the queue): the read goes on with guest memory as it is. Counted;
+            // the first drop and the total are logged (NoteDroppedSyncRequests, ~Impl).
+            sync_dropped_reads.fetch_add(1, std::memory_order_relaxed);
+            return raster_area;
+        }
         if (read_tick != 0) {
             // The GPU side went on: this thread waits for the host GPU and lands the bytes in guest memory.
             renderer->ReadRasterizer()->FinishRead(read_tick);
@@ -632,11 +667,11 @@ struct GPU::Impl {
 
     std::condition_variable sync_cv;
 
-    std::list<std::function<void()>> sync_requests;
-    /// V3.1 item 2: set with each request queued, cleared under sync_request_mutex once TickWork emptied the queue;
-    /// TickWork reads it without the lock.
-    std::atomic<bool> has_sync_requests{};
-    std::atomic<u64> current_sync_fence{};
+    /// The sync operations' queue, its fences and its end at shutdown (docs/draw-path-plan.md 32.210).
+    VideoCommon::SyncRequests sync_ops;
+    std::atomic<bool> sync_drop_logged{};
+    /// Guest reads (OnCPURead) whose operation was dropped at shutdown.
+    std::atomic<u64> sync_dropped_reads{};
     /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap); the policy is frozen per process.
@@ -644,11 +679,8 @@ struct GPU::Impl {
     /// docs/draw-path-plan.md 32.186 step 2: native_read_back=trap-async and the early modes of 32.188 (the read's
     /// download may be left in flight).
     const bool read_back_async_policy{Core::Policy::NativeReadBackAsync(Core::Policy::Session().native_read_back)};
-    u64 last_sync_fence{};
-    std::mutex sync_request_mutex;
     /// PD2-E4-B2: the one thread that serves the sync requests at a time.
     VideoCommon::RenderThread::ExclusiveServer sync_server;
-    std::condition_variable sync_request_cv;
 
     const bool is_async;
 

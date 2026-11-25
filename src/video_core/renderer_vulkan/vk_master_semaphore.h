@@ -54,6 +54,10 @@ public:
     /// Waits for a tick to be hit on the GPU
     void Wait(u64 tick);
 
+    /// As Wait, for at most `timeout_ns`: false when it timed out. Without timeline semaphores it waits as Wait and
+    /// returns true (no timed wait there: the fence thread's tick has none).
+    [[nodiscard]] bool WaitFor(u64 tick, u64 timeout_ns);
+
     /// Submits the device graphics queue, updating the tick as necessary
     VkResult SubmitQueue(vk::CommandBuffer& cmdbuf, vk::CommandBuffer& upload_cmdbuf,
                          VkSemaphore signal_semaphore, VkSemaphore wait_semaphore, u64 host_tick);

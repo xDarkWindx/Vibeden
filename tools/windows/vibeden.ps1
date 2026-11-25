@@ -644,6 +644,13 @@ function Invoke-Deploy($cfg, $tree) {
     }
 
     $git = Get-GitInfo $dir
+    # A copy per commit as well: a crash dump of an older build needs that build's PDB, and the folder above only keeps
+    # the last one (draw-path-plan 32.209: dumps of four builds could not be named). Dirty trees get a suffix.
+    if ($git.Commit) {
+        $byCommit = Join-Path $sym ("by-commit\" + "$($git.Commit)".Substring(0, [Math]::Min(10, "$($git.Commit)".Length)) + $(if ($git.Dirty) { '-dirty' } else { '' }))
+        New-Item -ItemType Directory -Force $byCommit | Out-Null
+        $pdbs | ForEach-Object { Copy-Item $_.FullName $byCommit -Force }
+    }
     $infoFile = Join-Path $install "BUILD-INFO-$name.txt"
     @(
         "Tree:      $tree ($dir)"

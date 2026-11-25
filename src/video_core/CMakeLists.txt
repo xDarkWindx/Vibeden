@@ -283,6 +283,7 @@ add_library(video_core STATIC
     pipeline_cache_compaction.h
     shader_notify.cpp
     shader_notify.h
+    sync_requests.h
     smaa_area_tex.h
     smaa_search_tex.h
     surface.cpp

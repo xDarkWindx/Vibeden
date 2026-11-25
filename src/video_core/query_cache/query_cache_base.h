@@ -74,19 +74,6 @@ public:
         return found;
     }
 
-    /// docs/draw-path-plan.md 32.204 (render_catch_ups): whether the report registered at the word `addr` (the entry an
-    /// early publication there would supersede), if any, is of another counter than `own`. Takes the cache lock; changes
-    /// nothing; resolves no query (another counter's streamer may be growing on another thread).
-    [[nodiscard]] bool WordHeldByOtherCounter(VAddr addr, QueryType own) {
-        std::scoped_lock lock(cache_mutex);
-        const auto page = cached_queries.find(addr >> Core::DEVICE_PAGEBITS);
-        if (page == cached_queries.end()) {
-            return false;
-        }
-        const auto word = page->second.find(static_cast<u32>(addr & Core::DEVICE_PAGEMASK));
-        return word != page->second.end() && word->second.stream_id.Value() != static_cast<u32>(own);
-    }
-
     void FlushRegion(VAddr addr, std::size_t size) {
         bool result = false;
         IterateCache<false>(addr, size, [this, &result](QueryLocation location) {
