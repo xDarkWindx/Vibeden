@@ -3953,14 +3953,18 @@ VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64
             return buffer_cache.ReadTrapFlushArea(addr, size, texture_area);
         }
         // Other channels: as below (their GPU writes are copied back at fences; NoteCpuRead does nothing there).
-        if (texture_area) {
-            return *texture_area;
-        }
-        return VideoCore::RasterizerDownloadArea{
-            .start_address = Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
-            .end_address = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE),
-            .preemtive = true,
-        };
+        const VideoCore::RasterizerDownloadArea area =
+            texture_area ? *texture_area
+                         : VideoCore::RasterizerDownloadArea{
+                               .start_address = Common::AlignDown(addr, Core::DEVICE_PAGESIZE),
+                               .end_address = Common::AlignUp(addr + size, Core::DEVICE_PAGESIZE),
+                               .preemtive = true,
+                           };
+        // docs/draw-path-plan.md 32.184: the core keeps this area too, so its traps go as in a native channel's read: a
+        // later GPU write of a native channel there arms again and drops the area. Without it a page still armed from
+        // before kept its stale area through that write (no new part, no arm of the core).
+        buffer_cache.ForgetReadTraps(area);
+        return area;
     }
     {
         // Guest CPU reads of buffer memory decide which GPU-written buffer data is copied back.

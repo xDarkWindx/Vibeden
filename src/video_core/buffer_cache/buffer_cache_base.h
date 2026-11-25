@@ -360,6 +360,16 @@ public:
     [[nodiscard]] VideoCore::RasterizerDownloadArea ReadTrapFlushArea(
         DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area);
 
+    /// docs/draw-path-plan.md 32.184: a guest read outside a native channel hands the core `area` too: its traps are
+    /// forgotten as ReadTrapFlushArea forgets them, so every area a core keeps had its traps forgotten when it was made.
+    /// Under the cache's lock.
+    void ForgetReadTraps(const VideoCore::RasterizerDownloadArea& area) {
+        if (area.end_address > area.start_address) {
+            read_trapped_ranges.Forget(static_cast<DAddr>(area.start_address),
+                                       static_cast<u64>(area.end_address - area.start_address));
+        }
+    }
+
     /// docs/gpu-produced-data-plan.md 15.44 (CL-D18): the pages of a positive entry become list pages, before the held CPU
     /// writes are applied, so that their application retires on a first read as on a known page. Returns the new pages.
     /// Under the cache's lock, by the front with the back drained (AGENTS.md 4) or by the only GPU thread.

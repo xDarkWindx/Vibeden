@@ -467,3 +467,9 @@ Parei por: fim da entrega; (2) pede dono, thread e lifetime novos do download (a
   baixa. Visto de passagem, não mudado: a coleta de `DownloadBufferMemory` anda a faixa inteira com a base de cada
   buffer; uma faixa que cruza dois buffers sairia com deslocamento errado no primeiro (herdado do yuzu; hipótese de que
   não ocorre, as faixas são páginas de buffers alinhados em 64 KiB).
+- **Armadilhas esquecidas também fora do canal nativo (feito; muda `trap`):** a leitura com outro canal corrente devolvia
+  a área ao núcleo sem esquecer as armadilhas dela; uma página ainda armada ali não armava de novo na próxima escrita da
+  GPU de canal nativo (parte já armada, nenhuma arma no núcleo, área mantida) e a leitura seguinte dentro da área lia
+  velho, salvo outra arma qualquer derrubar as áreas. Agora `RasterizerVulkan::GetFlushArea` chama
+  `BufferCache::ForgetReadTraps` também nesse ramo: toda área que um núcleo guarda teve as armadilhas esquecidas ao
+  nascer.
