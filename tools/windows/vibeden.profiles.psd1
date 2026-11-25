@@ -41,9 +41,6 @@
         # page, not at fences (nrt), with the unmet native acquire not waiting for the GPU (idle; alone it is the ceiling of
         # 32.176, with the wrong brightness). The arm: "pin combo ind sl134 qmdi idle nrt"; the ceiling without nrt.
         nrt      = @{ EDEN_POLICY = 'native_read_back=trap' }
-        # draw-path-plan 32.186 (b): as nrt, a read downloads only its own area, not the pages read before.
-        # The arm: "pin combo ind sl134 qmdi idle nrto".
-        nrto     = @{ EDEN_POLICY = 'native_read_back=trap-own' }
         # draw-path-plan 32.186 step 2: as nrt, the reading guest thread waits for its download and lands it; the back goes
         # on. The arm: "pin combo ind sl134 qmdi idle nrta".
         nrta     = @{ EDEN_POLICY = 'native_read_back=trap-async' }

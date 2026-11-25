@@ -96,7 +96,7 @@ least cost: counters, and stamps only around waits, per frame, per submission an
 `medio`; everything at `full`, which also changes some behaviour, said in the report) or the check of the binding memos
 (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29 and 3.38); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
-open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without the fenced landing), `ind`, `qmdi` (the QMD read of QR-1), `nrt`, `nrto`, `nrta` and `idle` (the read traps of 32.182, the own-area and asynchronous reads of 32.186 and the acquire without the GPU wait), and whole rounds such as `sl-todas` and `combo-sl`,
+open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without the fenced landing), `ind`, `qmdi` (the QMD read of QR-1), `nrt`, `nrta` and `idle` (the read traps of 32.182, the asynchronous read of 32.186 and the acquire without the GPU wait), and whole rounds such as `sl-todas` and `combo-sl`,
 without statistics (`medio combo-sl` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 

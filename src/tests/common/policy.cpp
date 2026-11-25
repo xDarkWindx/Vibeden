@@ -2878,35 +2878,20 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[43].name == "native_read_back");
-    CHECK(P::kEntries[43].modes.size() == 6);
+    CHECK(P::kEntries[43].modes.size() == 5);
     CHECK(P::kEntries[43].modes[0].name == "fence");
     CHECK(P::kEntries[43].modes[1].name == "trap");
-    CHECK(P::kEntries[43].modes[2].name == "trap-own");
-    CHECK(P::kEntries[43].modes[3].name == "trap-async");
-    CHECK(P::kEntries[43].modes[4].name == "trap-early");
-    CHECK(P::kEntries[43].modes[5].name == "trap-early-check");
+    CHECK(P::kEntries[43].modes[2].name == "trap-async");
+    CHECK(P::kEntries[43].modes[3].name == "trap-early");
+    CHECK(P::kEntries[43].modes[4].name == "trap-early-check");
     CHECK(P::kEntries[43].default_mode == 0);
     CHECK(P::kEntries[43].alias.empty());
     CHECK(P::kEntries[43].parse_alias == nullptr);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[43].modes[0].name);
     CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[43].modes[1].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[43].modes[2].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[43].modes[3].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[43].modes[4].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[43].modes[5].name);
-}
-
-TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said in the effective line", "[policy-pure]") {
-    // docs/draw-path-plan.md 32.186 (b).
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-own"}}).native_read_back == P::NativeReadBack::TrapOwn);
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap-own"}}).resolution.problems.empty());
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-own"}}), {}, settings)[0].text.ends_with(
-        ", native_read_back=trap-own (origin: EDEN_POLICY; experimental: experiment: as trap, a read downloads only its "
-        "own area, not the pages read before; off by default; boundary: process)"));
-    CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBack::Fence));
-    CHECK(P::NativeReadBackTraps(P::NativeReadBack::Trap));
-    CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapOwn));
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=Trap-Own"}}).native_read_back == P::NativeReadBack::Fence);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[43].modes[2].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[43].modes[3].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[43].modes[4].name);
 }
 
 TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said in the effective line", "[policy-pure]") {
@@ -2916,6 +2901,8 @@ TEST_CASE("policy native_read_back: trap-async selectable, takes the traps, said
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "native_read_back=trap-async"}}), {}, settings)[0].text.ends_with(
         ", native_read_back=trap-async (origin: EDEN_POLICY; experimental: experiment: as trap, the reading guest thread "
         "waits for the download and writes it, not the GPU thread; off by default; boundary: process)"));
+    CHECK_FALSE(P::NativeReadBackTraps(P::NativeReadBack::Fence));
+    CHECK(P::NativeReadBackTraps(P::NativeReadBack::Trap));
     CHECK(P::NativeReadBackTraps(P::NativeReadBack::TrapAsync));
     CHECK(P::NativeReadBackAsync(P::NativeReadBack::TrapAsync));
     CHECK_FALSE(P::NativeReadBackEarly(P::NativeReadBack::TrapAsync));
@@ -2939,7 +2926,7 @@ TEST_CASE("policy native_read_back: trap-early and trap-early-check selectable, 
         CHECK(P::NativeReadBackAsync(mode));
         CHECK(P::NativeReadBackEarly(mode));
     }
-    for (const auto mode : {P::NativeReadBack::Fence, P::NativeReadBack::Trap, P::NativeReadBack::TrapOwn}) {
+    for (const auto mode : {P::NativeReadBack::Fence, P::NativeReadBack::Trap}) {
         CHECK_FALSE(P::NativeReadBackAsync(mode));
         CHECK_FALSE(P::NativeReadBackEarly(mode));
     }

@@ -936,8 +936,6 @@ private:
     VideoCommon::ReadTraps::Tracker read_trapped_ranges;
     /// A trapped read flushed since the last DownloadMemoryForRead: that one also takes the pages read before.
     bool download_cpu_read_ranges{};
-    /// docs/draw-path-plan.md 32.186 (b), native_read_back=trap-own (read once): a read downloads only its own area.
-    const bool read_back_own_only{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::TrapOwn};
     /// docs/draw-path-plan.md 32.186 (a): the copies of one read's download, every range and buffer together, with the
     /// staging offsets they take (from 0).
     struct ReadCopy {

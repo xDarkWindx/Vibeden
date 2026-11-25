@@ -588,9 +588,6 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
 // download), together with the GPU writes over the pages read before; armed pages drop the cores' cached read areas, and
 // with reactive flushing off they lose read permission until that read (selective protection). Other channels keep their
 // copies at fences. Read once per process. No alias. Destination: promotion or retirement after the measure.
-// "trap-own" (experiment, docs/draw-path-plan.md 32.186 (b)): as trap, without the GPU writes over the pages read before:
-// the read downloads only its own area; those pages flush on their own trapped read (each core area had its traps
-// forgotten, so the next GPU write there arms again and drops it).
 // "trap-async" (experiment, 32.186 step 2; after the asynchronous read-back of xLichx 1d471c6): as trap, but the GPU side
 // submits the read's download without waiting for the host GPU; the reading guest thread waits for its tick and writes
 // guest memory, while the GPU side goes on (Vulkan; elsewhere as trap).
@@ -599,13 +596,11 @@ inline constexpr std::array<Machine::Mode, 4> kQmdReadModes{{
 // back right after the dispatch that wrote them and at the end of each frame, so that a later read finds them landed or
 // in flight. "trap-early-check": as trap-early, and every read an early copy serves is compared with a synchronous
 // download of the same bytes (slow; a difference is counted and logged).
-inline constexpr std::array<Machine::Mode, 6> kNativeReadBackModes{{
+inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
     {"fence", "compat", ""},
     {"trap", "experimental",
      "experiment: native channels copy GPU-written buffer data back when the guest reads an armed page, not at fences; "
      "off by default"},
-    {"trap-own", "experimental",
-     "experiment: as trap, a read downloads only its own area, not the pages read before; off by default"},
     {"trap-async", "experimental",
      "experiment: as trap, the reading guest thread waits for the download and writes it, not the GPU thread; off by "
      "default"},
@@ -700,10 +695,9 @@ enum class MacroMemoryReads : std::uint8_t { Drain = 0, Verify = 1, Snapshot = 2
 enum class QmdRead : std::uint8_t { Flush = 0, Inline = 1, Direct = 2, Verify = 3 };
 
 /// Projection of native_read_back, in the order of its modes (docs/draw-path-plan.md 32.182).
-enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapOwn = 2, TrapAsync = 3, TrapEarly = 4, TrapEarlyCheck = 5 };
+enum class NativeReadBack : std::uint8_t { Fence = 0, Trap = 1, TrapAsync = 2, TrapEarly = 3, TrapEarlyCheck = 4 };
 [[nodiscard]] constexpr const char* NativeReadBackName(NativeReadBack mode) {
     return mode == NativeReadBack::Trap             ? "trap"
-           : mode == NativeReadBack::TrapOwn        ? "trap-own"
            : mode == NativeReadBack::TrapAsync      ? "trap-async"
            : mode == NativeReadBack::TrapEarly      ? "trap-early"
            : mode == NativeReadBack::TrapEarlyCheck ? "trap-early-check"

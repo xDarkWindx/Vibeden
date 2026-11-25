@@ -411,9 +411,8 @@ MUTATIONS = [
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
     ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[43\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[42].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
-    # docs/draw-path-plan.md 32.186 (b): trap-own takes the traps and has its name.
-    ("nrb-own-no-traps", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
-    ("nrb-own-named-trap", REGISTRY, r'NativeReadBack::TrapOwn   \? "trap-own"', 'NativeReadBack::TrapOwn   ? "trap"'),
+    # Every mode but fence takes the traps (32.182 and 32.186).
+    ("nrb-traps-only-trap", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
     # 32.186 step 2: the read downloads in flight of trap-async.
     ("rdl-push-any-tick", RDL, r'entry\.tick < entries\.back\(\)\.tick', 'false'),
     ("rdl-rewrite-drops-landing", RDL, r'for \(Entry<Staging>& entry : entries\) \{\n            entry\.clean\.Subtract\(addr, size\);\n        \}', 'for (Entry<Staging>& entry : entries) {\n            entry.land.Subtract(addr, size);\n            entry.clean.Subtract(addr, size);\n        }'),
