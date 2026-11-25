@@ -497,3 +497,29 @@ Parei por: fim da entrega.
   o brilho quebra em `idle` mesmo com a proteção geral ligada **não está explicado**; é a primeira pergunta do porte.
 - **Próximo (substitui o passo 1 de 32.178):** portar o par da referência, armadilhas de leitura seletivas e leitura
   assíncrona na thread do jogo, como experimento desligado, medido com `idle`. Passo 2 fica só com o BAL, sem ganho medido.
+
+### 32.182 Leitura de volta por armadilha nos títulos nativos (`native_read_back`): o passo 0 e o relato (codador, 2026-11-25; sobre `ba8fa2e7`)
+
+**Passo 0: por que o jogo lê exposição velha com `idle` e `use_reactive_flushing` ligado.**
+
+- **Verificado:** no Vulkan, a leitura do jogo de uma página de buffer em cache nunca baixa o buffer.
+  `RasterizerVulkan::GetFlushArea` só anota a leitura (`BufferCache::NoteCpuRead`) e pergunta ao cache de texturas; para
+  buffer devolve `preemtive = true`, e `GPU::Impl::OnCPURead` volta sem operação de sincronia. `BufferCache::GetFlushArea`
+  só o OpenGL chama. A proteção geral do reactive flushing pega a leitura e não traz nada de buffer.
+- **Verificado:** nos canais nativos (`UsesNativeTiling`, `AsyncBufferDownloads()` falso) o dado de buffer escrito pela GPU
+  só chega à memória do jogo pelo fence: `QueueDownload` (na escrita da GPU) enfileira só o que cai em `cpu_read_ranges`,
+  `CommitAsyncFlushesHigh` copia no próximo `SignalFence` e `PopAsyncBuffers` escreve quando a thread de fences vê o fence
+  do host (`FenceManager::ReleaseThreadFunc`) ou numa espera forçada. A primeira leitura de uma página só a anota: o que a
+  GPU escreveu antes dela não vai.
+- **Verificado:** o núcleo guarda a área devolvida por núcleo (`rasterizer_read_areas`, `HandleRasterizerDownload`); as
+  leituras seguintes na mesma página não perguntam de novo. Hoje é inócuo (nada a trazer); qualquer baixa na leitura
+  precisa derrubar essa área quando a GPU volta a escrever a página.
+- **Verificado no `env-switches.md`; o momento da leitura do jogo é hipótese:** com `release_landing=at-once` (`sl134`) o
+  release pousa quando a trás o roda, sem esperar a GPU do host, e com `idle` o acquire não espera fence. O jogo lê o buffer
+  antes de a thread de fences entregar a cópia (ou antes de a trás gravar o compute que o escreve). Com `force` a espera do
+  acquire fazia o pop entregar antes (V1.5: 6,8 a 21 MB/s de buffer na espera).
+- **Hipótese, improvável:** página sem proteção por não estar em cache. Ela sai do cache numa escrita da CPU que o cache não
+  segura (`WriteMemory`, `MarkRegionAsCpuModified`), mas volta quando a GPU sincroniza o buffer antes de escrevê-lo.
+- **Conclusão:** com `idle` o brilho quebra porque, para buffer, só o fence entrega; o reactive flushing pega a leitura e não
+  faz nada com ela. Mecanismo verificado no código; que a exposição seja um buffer lido assim é hipótese (os MB/s do V1.5
+  apoiam). Derrubaria: o brilho quebrar com a leitura baixando o buffer (32.182 abaixo) e `idle`.
