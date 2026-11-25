@@ -32,3 +32,17 @@ espera quem, e o que as referências fazem diferente na mesma cena. **Regra: nen
 - **Uma lista curta de diferenças de forma** (o que a referência faz em outra thread, de outro jeito ou não faz), cada uma
   com o tamanho medido; o próximo pedido sai do topo dela, com o critério escrito antes de medir.
 
+
+### 9.3 Hipóteses de partida (leitura preliminar do usuário, 2026-11-25, com o grau dado pelo planejador)
+
+| # | Hipótese | O que já sustenta | O que pesa contra ou falta |
+| --- | --- | --- | --- |
+| H1 | A divisão trás/render está manca: a trás faz ~75% de cada draw e paga a entrega (handles, `Fill`, três tomadas da trava do cache de buffers em `TryPostDraw`, linhas 2135, 2192 e 2202 de `vk_rasterizer.cpp`) | verificado no código (as três tomadas); `TryPostDraw` 37,7% da trás na captura | a render fica 60% ociosa **e** a trás estaciona 8% esperando vaga no anel (marca d'água 63 de 64): a render não é folga uniforme, é rajada; falta o caminho crítico com trocas de contexto |
+| H2 | Uma trava global do cache de buffers e árvores de intervalos estrangulam as threads (400 ms/s de espera em trava; `interval_set::subtract` 1,7% da trás) | medido (as esperas e o perfil) | as esperas `other` acompanham o ritmo do `idle`, não as armadilhas (32.185); **as leituras lentas do núcleo 0 são quase todas leitura de contador** (laço de espera do jogo, maior no controle): o núcleo 0 a 88% é espera do jogo, não trabalho, e não vira teto quando a GPU acelera |
+| H3 | As cópias adiantadas (77 a 123 MiB/s) e os submits (~2.500/s contra ~1.150) são desperdício: `cpu_read_ranges` só cresce | medido nos logs; o crescimento sem fim é verificado no código (32.182) | o custo na trás e no worker ainda não foi separado no perfil |
+| H4 | 16,6% da trás é giro ou espera (laço vazio 8,7%, estacionada no anel 8%), e a Frente espera a trás 29% (cortes de lista de draws de mesh, ~1.250/s) | medido na captura e nos logs | parte é efeito da trás saturada; o corte de lista de mesh pede draw indireto de mesh (32.181) |
+| H5 | Ciclo de vida implícito: os três defeitos de 32.209 a 32.212 têm a mesma raiz (sem fases ordenadas de parada) | os três vistos em dump | a correção pontual de 32.210 e a do codador atual tratam sintomas; o contrato de parada em fases é desenho próprio |
+
+**Ordem proposta:** H5 primeiro, como desenho curto do contrato de parada depois das correções pontuais (estabilidade);
+depois as capturas de 9.1 decidem a ordem de H1, H3 e H4 pelo tamanho medido no caminho crítico; H2 só com evidência
+nova. A limpeza das políticas decididas e a divisão dos três arquivos grandes vêm junto da promoção da base nova.
