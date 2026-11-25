@@ -10,17 +10,17 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Ordem aprovada (32.178, usuário, 2026-11-25):** (1) a espera de GPU no acquire (teto 30,1 ms, trás a 91%): `deliver`
-  (32.177) e `report_fences` (32.175); (2) BAL de volta e `list_draw_on_back` (32.180); (3) lotes A e B de trabalho da
-  trás (32.171). Passos 1 e 2 no `dev`, desligados, sem Windows. **Próxima ação:** ler a rodada única (`windows-pending`),
-  fixar a base e pedir os lotes A e B; `dlv` longe de 30 a 31 ms reabre o SL-2 seletivo (objeções em 32.177).
+- **Rodada dos passos 1 e 2 lida (32.181):** `deliver`, `report_fences` e BAL sem ganho; `list_draw_on_back` piora 10 ms
+  (draws de mesh leem o slot de volta). Só `idle` sai dos 38 a 40 ms (31,3), com o brilho errado. **Próxima ação:** o
+  porte do `xLichx` (armadilhas de leitura seletivas e leitura assíncrona na thread do jogo), experimento desligado;
+  depois os lotes A e B (32.171). **O usuário quer `medio` em toda partida e print só quando preciso.**
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
 - Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.171 a 32.180; `debug-server.md`; `docs/logs/2026-11-24-qr1-aece14c/`.
+- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.171 a 32.181; `debug-server.md`; `docs/logs/2026-11-24-qr1-aece14c/`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight

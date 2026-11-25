@@ -9302,3 +9302,71 @@ anteriores (outra grandeza e outra vista; 32.170 deu 38,0 ms no overlay para `co
   critério de derrubada de 32.170 (quadro igual, com a Frente esperando dreno) não foi testado; o quadro não ficou igual.
 - **O que derrubaria:** um terceiro par na mesma sessão invertendo a ordem e sem a diferença.
 
+
+<!-- moved from docs/draw-path-plan.md -->
+
+### 32.173 Os braços `medio` do par: sem o SL-2 a Frente deixa de dormir em canal suspenso e passa a esperar no dreno de acquire nativo (2026-11-24; `52a8d3af`; mesma pasta de logs; uma partida por braço, mesma vista e roteiro de 32.172)
+
+Média dos 5 últimos relatórios da cena (sem o derradeiro); ms de espera da Frente por segundo de relógio.
+
+| | `medio combo-sl qmdi` (`205307`) | `medio pin combo ind sl134 qmdi` (`205534`) |
+| --- | --- | --- |
+| Quadro (`FrameStats`, médio) | 42,8 ms | 41,8 ms |
+| Frente dormindo em canal suspenso | 238 ms/s | **0** |
+| Dreno: acquire nativo | 6 ms/s | **82 ms/s** |
+| Dreno: acquire de semáforo | 195 ms/s | 186 ms/s |
+| Dreno: corte de lista | 113 ms/s | 96 ms/s |
+| Dreno: lista escrita pela GPU | 78 ms/s | 6 ms/s |
+| Espera forçada de fence no acquire (`Forced fence wait tail`) | 0 | **247 ms/s** (111/s, 2,2 ms cada) |
+| Trás ociosa | 28,4% | 29,6% |
+| `Finish` da trás | ~1/s | 0 |
+| Submits | 1.195/s | 842/s |
+| Giro: Frente / trás / render (% do quadro) | 18,3 / 10,3 / 26,5 | 12,3 / 7,0 / 25,7 |
+| `[ThreadBudget]`: Frente / trás / render (ms) | ~16 / ~28,5 / ~12 | ~16 / ~26,6 / ~12 |
+
+- **Medido (uma partida por braço):** sem o SL-2 somem os 238 ms/s de sono em canal suspenso; o dreno de acquire
+  nativo sobe 76 ms/s; o da lista escrita pela GPU cai 72; os submits caem 30%; a trás trabalha ~2 ms a menos por
+  quadro. O quadro cai 1 ms (32.172).
+- **O critério de derrubada de 32.170 bateu em parte:** a espera da Frente mudou de lugar pela quarta vez (agora o
+  acquire nativo), e o quadro quase não mudou. A soma das esperas medidas caiu, mas a cadeia segue com a Frente
+  esperando a GPU em 360 ms/s de drenos: o que limita é a ida e volta Frente → trás → GPU, não um ponto só.
+- **O engasgo sem o SL-2 é a Frente sem comando do jogo (planejador, 2026-11-25; `205534`, uma partida):** na janela
+  seguinte à do quadro de 168,7 ms, `front waiting for guest submissions` marca 33,4 ms/s, ~134 ms em 4 s, o excesso do
+  quadro; nas vizinhas, 0,5 a 3,4 ms/s, e com o SL-2 é 0 em todas. Frente, trás e GPU ficaram ociosas: quem parou foi
+  o jogo. **Hipótese:** ele esperava algo que o emulador lhe deve (syncpoint ou evento de fence) e que só chegou por
+  tempo esgotado. Sem compilação de shader nem `Finish` relevante no trecho.
+- **Correção (2026-11-25, apontada por outra sessão e conferida no log e no código):** a tabela omitia a espera
+  forçada. Sem o SL-2, `puller.cpp` volta a chamar `ForceFencesForAcquire` (`force_at_acquire && !ReleaseLandingFenced()`):
+  247 ms/s de espera de GPU no lugar dos 238 do canal suspenso. **O braço `sl134` nunca rodou sem espera de GPU**, e a
+  trás fica ~29% ociosa nos dois. Falta o teto: `pin combo ind sl134 qmdi` com `native_acquire_fences=idle` (quebra o
+  brilho; só teto). Se o quadro cair 8 a 10 ms e a trás saturar, a espera volta à frente dos passos de 32.174.
+
+### 32.174 Ordem aprovada: tirar trabalho da trás em três passos, a espera por último (usuário, 2026-11-25; proposta trazida pelo usuário, parecer do planejador; substitui a ordem de 32.171)
+
+**Por quê:** quatro rodadas atacando a espera (SL, BAL, QR-1, o par sem o SL-2) só a mudaram de lugar (32.157, 32.170,
+32.173). A trás é a thread que limita e o custo de cada drenagem cresce com a fila dela (relato da proposta: 163, 40 e
+11 µs por drenagem conforme a fila encolhe; não conferido aqui). **Meta (hipótese):** quadro de 37 para 20 a 24 ms, com a
+trás de ~24 para 15 a 16 ms de trabalho e de ~8,6 para ~2 ms parada.
+
+| Passo | O quê | Tira da trás (perfil de 32.171) | Passa ao próximo quando |
+| --- | --- | --- | --- |
+| 1 | Queries, reports, resets de contador e criação de fence fora da trás (para a render) ou baratos; inclui agrupar o fence por release do SL-2 (`SignalFenceBehind`) | ~3 ms | trabalho da trás −2,5 ms ou mais; balde de query da trás ≤ 0,5 ms no perfil |
+| 2 | Menos escrita chegando à trás: (a) filtrar na Frente a escrita que repete o valor presente; escrita de uniforme, registrador e macro mais barata; (b) upload inline fora da trás | ~3 ms | trás −2,5 ms ou mais |
+| 3 | Preparo do draw numa passada: vista para a render, captura de handles e busca de pipeline juntos | ~2 ms | trás em 16 a 17 ms de trabalho |
+| 4 | O revezamento Frente e trás: cortes de lista (SL-5 de draw com `macro_on_back=on`) e drenagens de acquire só até a posição do release | trás parada de ~8,6 para ~2 ms | quadro ≤ 24 ms |
+
+- **Base fixa: `combo-sl` com `qmd_read=inline`.** O par de 32.172 mediu a base sem o SL-2: ~1 ms a menos, com um
+  engasgo de ~150 ms por minuto sem causa; não paga a troca. O `inline` é exato e fica.
+- **Medida de cada passo, um passo por build:** duas partidas por braço, alternadas, sem stats (roteiro e vista de
+  32.172, `debug-server.md`); e um perfil por função, convertido antes do `all` seguinte (o PDB tem de ser o do build
+  medido), para conferir que o balde certo encolheu.
+- **Derruba a ordem:** um passo que tira 2,5 ms ou mais do trabalho da trás sem o quadro cair. Então o passo 4 sobe.
+- **Vigiar a render** (ajuste do planejador): ela gira 9,75 ms, mas toca os draws em 8,9 contra 4,7 lá, e os passos 1 e
+  2 jogam trabalho nela. Giro da render abaixo de ~3 ms: o corte seguinte é nela.
+- **O passo 2 mede (a) e (b) separados, (a) primeiro** (ajuste do planejador): o filtro é localizado; o upload inline
+  mexe no dono da escrita e na ordem com o compute que a lê.
+- **Fora até o passo 4:** política nova de sincronização, PGO e compilador, `macro_on_back=off`, `qmd_read=direct`.
+- **Da referência, a forma:** o código por título dela não entra (`AGENTS.md` 4).
+- **Classe:** cada passo entra como experimento atrás de política, desligado (`AGENTS.md` 4.1); promoção com desenho e
+  revisão depois da medida.
+
