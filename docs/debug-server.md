@@ -7,7 +7,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 | Item | Estado | Onde |
 | --- | --- | --- |
 | DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
-| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `em implementação` | seções 3 e 4 |
+| DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `entregue`; `overlay` e print da janela não feitos (precisam de `src/yuzu/`, 4.5) | seções 3 e 4 |
 
 ## 1. Como usar
 
@@ -155,4 +155,28 @@ rodada sair sem remendo. (1) `overlay` e (4) print da janela ficam por último e
   print, A (Continue), print, A (save do topo), print, A (Load), `wait_stable` 25 a 50 ms por 5 s, print salvo, 60 s
   parado, `quit`. Sem analógico em passo nenhum. **Os quadros de cada passo não foram provados no PC (hipótese):** a
   primeira rodada confere cada print contra o `expect` e acerta os números no arquivo.
+
+### 4.5 Não feitos: `overlay` e print da janela
+
+Os dois só existem no Qt (verificado): o `PerformanceOverlay` e o `action_Show_Performance_Overlay` vivem no
+`MainWindow`, e `UISettings::values.show_perf_overlay` só é lido na partida. O que precisariam, em `src/yuzu/`: um pedido
+do núcleo que o `MainWindow` atenda na thread da UI (um callback registrado como o de saída), que marque ou desmarque
+a ação e chame `PerformanceOverlay::clearSamples`; e, para o print, `QScreen::grabWindow` da janela principal (o
+`QWidget::grab` pode não pegar a superfície Vulkan; hipótese), devolvido ao servidor como PNG.
+
+### 4.6 DS-2 Relato: `quit`, `wait_stable`, `run -DebugServer` e o roteiro do Ocarina (codador, 2026-11-25; 5 commits desde `b157a12a`)
+
+```text
+Item: DS-2. Commits: 5 desde `b157a12a`. Relato: `debug-server.md` 4.6.
+Harnesses: test_debug_mcp.py: 26 casos (16 antes), OK; o caso C++ novo de `[nx2_debug_server]` não roda na nuvem.
+Mutações: 15 de 15 derrubadas (quit 3, wait_stable 4, run_route 8), controle OK; o caso C++ não foi mutado.
+msvc-check: 5 arquivos, 5 verificados, 0 achados (com nlohmann-json3-dev e libstb-dev do apt).
+Não compilou na nuvem: core.cpp, nx2_debug_tools.cpp, tests/core/nx2_debug_server.cpp (só a análise do msvc-check).
+Só o Windows confirma: `tests.exe "[nx2_debug_server]"` (16 casos); vibeden.ps1 -DebugServer; o roteiro no jogo.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: `wait_stable` e o roteiro no adaptador, não no C++; `System::Exit` devolve bool.
+Parei por: fim da entrega.
+```
+
+- `quit` não fecha o app: falta o passo do frontend (4.1); o roteiro diz ao agente fechar a janela depois.
 
