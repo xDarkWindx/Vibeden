@@ -117,8 +117,13 @@ struct GPU::Impl {
         // command buffer (Scheduler::Finish), and InvalidateState writes the dirty flags of the bound channel's
         // Maxwell3D, which `channels` owns; its pipeline workers notify `shader_notify`. Both are declared after
         // `renderer` and, left to member order, were freed before it (the write-after-free at stop of
-        // docs/draw-path-plan.md 32.209). The GPU threads were joined by NotifyShutdown.
-        renderer.reset();
+        // docs/draw-path-plan.md 32.209). The GPU threads were joined by NotifyShutdown. Deleted in place and released
+        // after, as the member's own destructor did: reset() would null `renderer` before ~RendererVulkan runs, and
+        // anything reaching it through the GPU during that teardown would now find null.
+        if (renderer) {
+            renderer.get_deleter()(renderer.get());
+            (void)renderer.release();
+        }
     }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
