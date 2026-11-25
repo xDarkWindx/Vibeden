@@ -387,7 +387,7 @@ MUTATIONS = [
     ("naf-deliver-is-quiet", NAF, r'return work && !VideoCommon::FenceWaitStats::DownloadPending\(\*work\) \?', 'return work && VideoCommon::FenceWaitStats::IsQuiet(*work) ?'),
     ("naf-deliver-queries-ignores-queries", NAF, r' &&\n\s*!VideoCommon::FenceWaitStats::QueryFlushPending\(\*work\)', ''),
     ("naf-deliver-queries-ignores-downloads", NAF, r'return work && !VideoCommon::FenceWaitStats::DownloadPending\(\*work\) &&', 'return work &&'),
-    ("naf-deliver-queries-absent-skips", NAF, r'return work && !VideoCommon::FenceWaitStats::DownloadPending\(\*work\) &&', 'return !work || !VideoCommon::FenceWaitStats::DownloadPending(*work) &&'),
+    ("naf-deliver-queries-absent-skips", NAF, r'return work && !VideoCommon::FenceWaitStats::DownloadPending\(\*work\) &&\n\s*!VideoCommon::FenceWaitStats::QueryFlushPending\(\*work\)', 'return (!work || (!VideoCommon::FenceWaitStats::DownloadPending(*work) && !VideoCommon::FenceWaitStats::QueryFlushPending(*work)))'),
     ("naf-registry-deliver-swapped", REGISTRY, r'mode == 3 \? NativeAcquireFences::Deliver', 'mode == 3 ? NativeAcquireFences::DeliverQueries'),
     ("naf-registry-deliver-queries-is-quiet", REGISTRY, r': resolution.selected\[13\].mode == 4 \? NativeAcquireFences::DeliverQueries\n', ''),
     ("naf-forces-every-idle-turn", NAF, r'            forced = true;\n', ''),
