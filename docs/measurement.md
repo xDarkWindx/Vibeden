@@ -45,7 +45,7 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
 - Ponto de medida: FE ~25 s depois de carregar o save, parado; Bananza ~40 s parado na caverna; Ocarina ~30 s parado **embaixo da sacada**, onde o
   save novo começa, com a câmera fixa desde o load, sem ajuste nem servidor de depuração (usuário, 2026-11-25: na sacada o
   save abria com a animação do Link olhando para baixo e a câmera tinha de ser reajustada). **Partidas na sacada (até
-  `191f87a1`, `draw-path-plan.md` 32.181) e embaixo dela (desde `362b3b03`, 32.183) não se comparam em absoluto**;
+  `52a8d3af`, `draw-path-plan.md` 32.176) e embaixo dela (desde `191f87a1`, 32.181) não se comparam em absoluto**;
   fechar pelo menu.
 - `EDEN_BACK_THREAD_STATS=1` nos dois braços de um A/B.
 - **Alinhamento (desde 2026-11-17):** a janela são os **5 últimos relatórios da cena** (o trecho acima de 40 mil draws/s),

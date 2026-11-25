@@ -13,7 +13,7 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
 - **Espera no acquire (32.181 a 32.183):** a causa do brilho é a leitura do jogo em buffer não baixar; `native_read_back=
   trap` com `idle` acerta a imagem mas custa 8 ms por leitura (141/s, quadro 47,6). **Próxima ação:** a leitura assíncrona
   (32.182 item 2) com contador fila-da-trás contra GPU; depois apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL
-  e pedir os lotes A e B. **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.183.**
+  e pedir os lotes A e B. **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
   do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).

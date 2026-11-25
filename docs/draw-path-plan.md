@@ -323,7 +323,7 @@ Parei por: fim da entrega.
   em 0 entre os que caem, o dreno `list cut` da Frente, `E caught R up` por `dispatch compute`, `carried_draw post` sem
   `lent`, o giro da render; a grama e a vegetação.
 
-### 32.181 Leitura da rodada dos passos 1 e 2: nenhum candidato fecha a espera; só `idle` sai dos 38 a 40 ms (planejador, 2026-11-25; `191f87a1`, `Release` nos 17 `.info`; `docs/logs/2026-11-25-passos12-191f87a/`; uma partida por braço, mediana das janelas `[ThreadBudget]` da cena)
+### 32.181 Leitura da rodada dos passos 1 e 2: nenhum candidato fecha a espera; só `idle` sai dos 38 a 40 ms (planejador, 2026-11-25; `191f87a1`, `Release` nos 17 `.info`; `docs/logs/2026-11-25-passos12-191f87a/`; uma partida por braço, mediana das janelas `[ThreadBudget]` da cena; **primeira rodada embaixo da sacada**, `measurement.md`: o teto de 31,3 aqui não se compara com os 30,1 de 32.176)
 
 | Braço | Quadro | Trás na CPU | Observação |
 | --- | --- | --- | --- |
