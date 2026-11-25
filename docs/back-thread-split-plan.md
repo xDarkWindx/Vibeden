@@ -221,7 +221,7 @@ há como pedir menos, e um valor inválido da variável não diz nada: `EDEN_BAC
 | 14 | `New images from a join` | `upload` | completo | | 780 |
 | 28 | `Upload reordering.` | `upload` | completo | | 600 |
 | 5 | `Composite off-owner:` | `split` | completo | | 129 |
-| 23 | `Acquire fence waits (D5):` | `split` | completo | `unknown` acima de zero, ou bytes ou lotes entregues por espera quieta (os "expected 0" de `fence_wait_stats.h`) | 513 |
+| 23 | `Acquire fence waits (D5):` | `split` | médio | `unknown` acima de zero, ou bytes ou lotes entregues por espera quieta (os "expected 0" de `fence_wait_stats.h`) | 513 |
 | 7 | `Back thread ring` | `engine` | completo | | 394 |
 | 15 | `Register writes applied` | `engine` | completo | | 438 |
 | 9 | `Back thread descriptors:` | `descriptors` | completo | | 413 |
