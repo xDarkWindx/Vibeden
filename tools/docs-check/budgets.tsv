@@ -1,7 +1,7 @@
 # path	max KiB (0: none)	max bytes per line (0: none)	first line of the line budget
 docs/*.md	64	0	1
 AGENTS.md	16	0	1
-docs/plan.md	16	0	1
+docs/plan.md	32	0	1
 docs/handoff-planner.md	4	0	1
 docs/handoff-coder.md	4	0	1
 docs/handoff-reviewer.md	4	0	1

@@ -10,17 +10,14 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Espera no acquire (32.181 a 32.183):** a causa do brilho é a leitura do jogo em buffer não baixar; `native_read_back=
-  trap` com `idle` acerta a imagem mas custa 8 ms por leitura (141/s, quadro 47,6). **Próxima ação:** a leitura assíncrona
-  (32.182 item 2) com contador fila-da-trás contra GPU; depois apagar `deliver`, `report_fences`, `list_draw_on_back`, BAL
-  e pedir os lotes A e B. **`medio` sempre, print só se preciso; cena embaixo da sacada desde 32.181.**
+- **Espera no acquire e Plano dos 4 Gargalos (`plan.md` 2, `32.181`–`32.184`):** `native_read_back=trap` + `idle` acerta o
+  brilho (`083231`), mas custou `47,6 ms` pelos **4 furos auditados em `plan.md` 2B / `32.184`** (25× `Finish` em `cpu_read_ranges` = `333,5 ms/s`, 6 cores no `ExclusiveServer` + `TickWork` ausente em compute/inline + `CatchUpRender` incondicional, `use_reactive_flushing` travando `SelectiveReadTraps` = `267,6 ms/s` de lock, e risco de corrupção sem `DownloadLanding`). **Próxima ação:** Gargalo 1 completo (`RecordReadDownload`+`FinishRead` fechando os 4 furos + limpeza de `dlv`/`rfb`/`ldo`), depois Gargalos 2 (Mesh Indirect em `SL-5`), 3 e 4 (`plan.md` 2C). **`medio` sempre; cena embaixo da sacada.**
 - **O usuário não quer rodadas de medida avulsas.** Não pedir partida sem motivo forte e sem juntar tudo numa.
-- **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Decisão do usuário sobre custo
-  do diagnóstico por camada: `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39).
-- Bloqueio: nenhum.
+- **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
+  `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.176 a 32.183; `debug-server.md`; `docs/logs/2026-11-24-qr1-aece14c/`.
+- `plan.md` 2 (integral); `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.176 a 32.184; `debug-server.md`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
