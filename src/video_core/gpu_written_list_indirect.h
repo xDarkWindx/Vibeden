@@ -45,24 +45,12 @@ enum class FallBack : std::uint8_t {
     Refused,        ///< The dry run of the call does not leave the words only where the back takes them over
     ShadowReplay,   ///< A 3D call under shadow RAM replay: the registers would take the shadow words, not the call's
     MacroOnBack,    ///< A 3D call while macro_on_back may own the registers the call writes
-    BackOwned,      ///< list_draw_on_back: a back-run call owns a register the 3D call needs (OwnerRefusal says which)
     Count,
 };
 inline constexpr std::array<std::string_view, static_cast<std::size_t>(FallBack::Count)> fall_back_names{
     "not a whole call", "resumed",   "other engine", "kind not carried",       "front not running macros",
     "call started",     "placement", "no slot",      "refused by the dry run", "shadow RAM replay",
-    "macro_on_back",    "back-owned register"};
-
-/// list_draw_on_back (docs/draw-path-plan.md 32.180): which register a back-run call (macro_on_back) still owned when a
-/// 3D draw call was refused (FallBack::BackOwned), first match in this order.
-enum class OwnerRefusal : std::uint8_t {
-    DrawParameter, ///< The vertex count or the first vertex (owner only)
-    Read,          ///< A register the call's dry run reads
-    Write,         ///< A register the call's dry run writes (owner only)
-    Count,
-};
-inline constexpr std::array<std::string_view, static_cast<std::size_t>(OwnerRefusal::Count)> owner_refusal_names{
-    "draw parameter", "read register", "written register"};
+    "macro_on_back"};
 
 /// Why the front read carried words back after all (it concretized them: drained the split and read the slots), or why
 /// the back did. Counted; the macro then runs on the words themselves, as under "cut".

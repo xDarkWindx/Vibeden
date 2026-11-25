@@ -409,7 +409,7 @@ MUTATIONS = [
 
     # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
     ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 0,', 'kNativeReadBackModes, 1,'),
-    ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[44\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[43].mode)'),
+    ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(resolution\.selected\[43\]\.mode\)', 'static_cast<NativeReadBack>(resolution.selected[42].mode)'),
     ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
     # docs/draw-path-plan.md 32.186 (b): trap-own takes the traps and has its name.
     ("nrb-own-no-traps", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),

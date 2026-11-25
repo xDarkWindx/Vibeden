@@ -69,7 +69,7 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-sixth to the fifty-seventh, at their defaults
+// The route_* policies (docs/draw-path-plan.md 32.160, BAL-0), the forty-fifth to the fifty-sixth, at their defaults
 // (today's routes) end every line.
 const std::string routes_default = [] {
     std::string text;
@@ -80,14 +80,11 @@ const std::string routes_default = [] {
     }
     return text + ", route_carried_draw=lend (origin: default; compat; boundary: process)";
 }();
-// The forty-fifth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before them.
+// The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (fence) comes before them.
 const std::string native_read_back_default =
     ", native_read_back=fence (origin: default; compat; boundary: process)" + routes_default;
-// The forty-fourth (docs/draw-path-plan.md 32.180, list_draw_on_back) at its default (refuse) comes before it.
-const std::string list_draw_on_back_default =
-    ", list_draw_on_back=refuse (origin: default; compat; boundary: process)" + native_read_back_default;
 // The forty-third (experiment QR-1, qmd_read) at its default (flush) comes before it.
-const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + list_draw_on_back_default;
+const std::string qmd_read_default = ", qmd_read=flush (origin: default; compat; boundary: process)" + native_read_back_default;
 // The forty-second (docs/critical-path-study.md 8.6, SL-4, front_release_notes) at its default (inline) comes before it.
 const std::string front_release_notes_default =
     ", front_release_notes=inline (origin: default; compat; boundary: process)" + qmd_read_default;
@@ -1425,7 +1422,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 57);
+    CHECK(P::kEntries.size() == 56);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2840,16 +2837,16 @@ TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectab
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}), {}, settings)[0].text.ends_with(
         ", qmd_read=inline (origin: EDEN_POLICY; experimental: experiment QR-1, exact: the QMD an inline launch has just "
         "written is served from the engine's registers, other QMDs flush as before; off by default; boundary: process)" +
-        list_draw_on_back_default));
+        native_read_back_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}), {}, settings)[0].text.ends_with(
         ", qmd_read=direct (origin: EDEN_POLICY; experimental: experiment QR-1, relaxed: as inline, and the other QMDs are "
         "read from guest memory without the flush of the GPU-modified region (no wait for the GPU); a field the GPU wrote "
         "and that was not downloaded yet reads stale; off by default; boundary: process)" +
-        list_draw_on_back_default));
+        native_read_back_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "qmd_read=verify"}}), {}, settings)[0].text.ends_with(
         ", qmd_read=verify (origin: EDEN_POLICY; experimental: experiment QR-1: reads the way of direct and of flush, "
         "counts and logs the differences per scope, uses the flushing read (as flush); boundary: process)" +
-        list_draw_on_back_default));
+        native_read_back_default));
     // The other policies do not move it, and it moves no other.
     CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).qmd_read == P::QmdRead::Flush);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).front_release_notes_all);
@@ -2871,50 +2868,6 @@ TEST_CASE("policy qmd_read: flush by default, inline, direct and verify selectab
     CHECK(P::kEntries[42].parse_alias == nullptr);
 }
 
-TEST_CASE("policy list_draw_on_back: refuse by default, owner and reads selectable, said in the effective line; no alias",
-          "[policy-pure]") {
-    CHECK(Resolve().list_draw_on_back == P::ListDrawOnBack::Refuse);
-    CHECK(Resolve().resolution.problems.empty());
-    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).list_draw_on_back == P::ListDrawOnBack::Owner);
-    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}).list_draw_on_back == P::ListDrawOnBack::Reads);
-    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=refuse"}}).list_draw_on_back == P::ListDrawOnBack::Refuse);
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}), {}, settings)[0].text.ends_with(
-        ", list_draw_on_back=owner (origin: EDEN_POLICY; experimental: experiment: with macro_on_back on, an SL-5 draw "
-        "call is carried unless a back-run call owns the draw parameters or a register the call reads or writes; off by "
-        "default; boundary: process)" +
-        native_read_back_default));
-    CHECK(P::Describe(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}), {}, settings)[0].text.ends_with(
-        ", list_draw_on_back=reads (origin: EDEN_POLICY; experimental: experiment: as owner, refused only by a back-owned "
-        "register the call reads; off by default; boundary: process)" +
-        native_read_back_default));
-    // The policies it acts with do not move it, and it moves none of them.
-    CHECK(Resolve({{"EDEN_POLICY", "gpu_written_lists=indirect,macro_on_back=verify"}}).list_draw_on_back ==
-          P::ListDrawOnBack::Refuse);
-    CHECK_FALSE(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).gpu_written_lists_indirect);
-    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=reads"}}).macro_on_back == P::MacroOnBack::On);
-    CHECK(Resolve({{"EDEN_POLICY", "list_draw_on_back=owner"}}).routes == VideoCommon::RenderRoute::Selection{});
-    for (const char* raw : {"list_draw_on_back=Owner", "list_draw_on_back=", "list_draw_on_back=1",
-                            "list_draw_on_back=owner,list_draw_on_back=refuse"}) {
-        INFO(raw);
-        const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.list_draw_on_back == P::ListDrawOnBack::Refuse);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems.front().level == M::Level::Error);
-    }
-    CHECK(P::kEntries[43].name == "list_draw_on_back");
-    CHECK(P::kEntries[43].modes.size() == 3);
-    CHECK(P::kEntries[43].modes[0].name == "refuse");
-    CHECK(P::kEntries[43].modes[1].name == "owner");
-    CHECK(P::kEntries[43].modes[2].name == "reads");
-    CHECK(P::kEntries[43].default_mode == 0);
-    CHECK(P::kEntries[43].alias.empty());
-    CHECK(P::kEntries[43].parse_alias == nullptr);
-    CHECK(P::kFirstRoutePolicy == 45);
-    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Refuse)} == P::kEntries[43].modes[0].name);
-    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Owner)} == P::kEntries[43].modes[1].name);
-    CHECK(std::string_view{P::ListDrawOnBackName(P::ListDrawOnBack::Reads)} == P::kEntries[43].modes[2].name);
-}
-
 TEST_CASE("policy native_read_back: fence by default, trap selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().native_read_back == P::NativeReadBack::Fence);
@@ -2929,7 +2882,6 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
     CHECK(Resolve({{"EDEN_POLICY", "native_acquire_fences=idle,render_thread=on"}}).native_read_back ==
           P::NativeReadBack::Fence);
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).native_acquire_fences == P::NativeAcquireFences::Quiet);
-    CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).list_draw_on_back == P::ListDrawOnBack::Refuse);
     CHECK(Resolve({{"EDEN_POLICY", "native_read_back=trap"}}).routes == VideoCommon::RenderRoute::Selection{});
     for (const char* raw : {"native_read_back=Trap", "native_read_back=", "native_read_back=1",
                             "native_read_back=trap,native_read_back=fence"}) {
@@ -2939,24 +2891,24 @@ TEST_CASE("policy native_read_back: fence by default, trap selectable, said in t
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[44].name == "native_read_back");
-    CHECK(P::kEntries[44].modes.size() == 6);
-    CHECK(P::kEntries[44].modes[0].name == "fence");
-    CHECK(P::kEntries[44].modes[1].name == "trap");
-    CHECK(P::kEntries[44].modes[2].name == "trap-own");
-    CHECK(P::kEntries[44].modes[3].name == "trap-async");
-    CHECK(P::kEntries[44].modes[4].name == "trap-early");
-    CHECK(P::kEntries[44].modes[5].name == "trap-early-check");
-    CHECK(P::kEntries[44].default_mode == 0);
-    CHECK(P::kEntries[44].alias.empty());
-    CHECK(P::kEntries[44].parse_alias == nullptr);
-    CHECK(P::kFirstRoutePolicy == 45);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[44].modes[0].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[44].modes[1].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[44].modes[2].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[44].modes[3].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[44].modes[4].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[44].modes[5].name);
+    CHECK(P::kEntries[43].name == "native_read_back");
+    CHECK(P::kEntries[43].modes.size() == 6);
+    CHECK(P::kEntries[43].modes[0].name == "fence");
+    CHECK(P::kEntries[43].modes[1].name == "trap");
+    CHECK(P::kEntries[43].modes[2].name == "trap-own");
+    CHECK(P::kEntries[43].modes[3].name == "trap-async");
+    CHECK(P::kEntries[43].modes[4].name == "trap-early");
+    CHECK(P::kEntries[43].modes[5].name == "trap-early-check");
+    CHECK(P::kEntries[43].default_mode == 0);
+    CHECK(P::kEntries[43].alias.empty());
+    CHECK(P::kEntries[43].parse_alias == nullptr);
+    CHECK(P::kFirstRoutePolicy == 44);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[43].modes[0].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[43].modes[1].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapOwn)} == P::kEntries[43].modes[2].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[43].modes[3].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[43].modes[4].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[43].modes[5].name);
 }
 
 TEST_CASE("policy native_read_back: trap-own selectable, takes the traps, said in the effective line", "[policy-pure]") {

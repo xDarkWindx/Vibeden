@@ -37,11 +37,6 @@
         # QR-1 (docs/env-switches.md): the compute QMD read without the wait for the GPU, exact: only the QMD an inline launch
         # just wrote (compose: "pin combo ind qmdi"). The relaxed and the comparing modes were measured (draw-path-plan 32.170).
         qmdi     = @{ EDEN_POLICY = 'qmd_read=inline' }
-        # Step 2 of draw-path-plan 32.178 (32.180, experiment): the SL-5 draw kind with macro_on_back on, refused only by a
-        # register a back-run call owns (ldo; ldr: only by one the call reads), the carried draw posted to the render
-        # thread. Acts only with combo-sl: "combo-sl qmdi ldo"; with BAL: "combo-sl qmdi bal ldo".
-        ldo      = @{ EDEN_POLICY = 'list_draw_on_back=owner,route_carried_draw=post' }
-        ldr      = @{ EDEN_POLICY = 'list_draw_on_back=reads,route_carried_draw=post' }
         # draw-path-plan 32.182 (experiment): native channels copy GPU-written buffer data back when the guest reads an armed
         # page, not at fences (nrt), with the unmet native acquire not waiting for the GPU (idle; alone it is the ceiling of
         # 32.176, with the wrong brightness). The arm: "pin combo ind sl134 qmdi idle nrt"; the ceiling without nrt.

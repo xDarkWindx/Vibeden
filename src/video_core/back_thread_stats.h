@@ -372,10 +372,6 @@ struct ListIndirectCounters {
     std::atomic<u64> owed_written{}; ///< ... the back read the slot and wrote them itself instead (waits)
     std::atomic<u64> verify_compared{};    ///< gpu_list_reads=verify: carried entries read back both ways and compared
     std::atomic<u64> verify_different{};   ///< ... whose slot words differ from the words "cut" reads
-    /// list_draw_on_back (docs/draw-path-plan.md 32.180): 3D draw calls carried with macro_on_back on, and those refused
-    /// because a back-run call owned a register, by which (also counted in fell_back as "back-owned register").
-    std::atomic<u64> on_back_taken{};
-    std::array<std::atomic<u64>, static_cast<size_t>(ListIndirect::OwnerRefusal::Count)> on_back_refused{};
 };
 
 /// Written by other threads (worker, guest CPU threads, the split's front).

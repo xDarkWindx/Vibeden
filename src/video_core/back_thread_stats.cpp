@@ -1549,8 +1549,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         static_assert(std::tuple_size_v<decltype(indirect.read_back)> == ListIndirect::read_back_names.size());
         static_assert(std::tuple_size_v<decltype(indirect.draw_read_back)> ==
                       ListIndirect::draw_read_back_names.size());
-        static_assert(std::tuple_size_v<decltype(indirect.on_back_refused)> ==
-                      ListIndirect::owner_refusal_names.size());
         if (!full_form(BackStatsSelection::Group::Split, BackStatsSelection::Level::Medium)) {
             // 3.38: counted only while the line prints (nothing to take otherwise); the texts are not made.
         } else {
@@ -1560,8 +1558,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const auto [read_back, read_back_text] = named(indirect.read_back, ListIndirect::read_back_names);
         const auto [draw_read_back, draw_read_back_text] =
             named(indirect.draw_read_back, ListIndirect::draw_read_back_names);
-        const auto [on_back_refused, on_back_refused_text] =
-            named(indirect.on_back_refused, ListIndirect::owner_refusal_names);
         STATS_LINE(Split, Medium, false,
                    "Indirect lists (SL-5): {}; GPU-written entries of a kind {:.0f}/s ({}); carried {:.0f}/s ({}), "
                    "without the cut wait {:.0f}/s, words placed {:.0f}/s; fell back to cut {:.0f}/s ({}); read back "
@@ -1569,8 +1565,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    "guest memory instead {:.0f}/s), indirect dispatches {:.0f}/s, indirect draws {:.0f}/s (lent to "
                    "the render thread {:.0f}/s), draws that read their words back {:.0f}/s ({}), uploaded words "
                    "landed from the slot {:.0f}/s (read back and written instead {:.0f}/s); verify: carried entries "
-                   "compared {:.0f}/s, different from cut {:.0f}/s; list_draw_on_back={}: draw calls taken under macro_on_back "
-                   "{:.0f}/s, refused by owner {:.0f}/s ({})",
+                   "compared {:.0f}/s, different from cut {:.0f}/s",
                    Core::Policy::Session().gpu_written_lists_indirect ? "gpu_written_lists=indirect"
                                                                       : "off (nothing carried)",
                    per_s(candidates), candidates_text, per_s(carried), carried_text,
@@ -1580,9 +1575,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    per_s(Take(indirect.snapshots_read)), per_s(Take(indirect.indirect_dispatches)),
                    per_s(Take(indirect.indirect_draws)), per_s(Take(indirect.indirect_draws_lent)),
                    per_s(draw_read_back), draw_read_back_text, per_s(Take(indirect.owed_landed)), per_s(Take(indirect.owed_written)),
-                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)),
-                   Core::Policy::ListDrawOnBackName(Core::Policy::Session().list_draw_on_back),
-                   per_s(Take(indirect.on_back_taken)), per_s(on_back_refused), on_back_refused_text);
+                   per_s(Take(indirect.verify_compared)), per_s(Take(indirect.verify_different)));
         }
     }
     {
