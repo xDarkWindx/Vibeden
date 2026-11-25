@@ -181,31 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.189 Rodada do Windows de 32.188: `nrte` 35,0 ms com o brilho certo, `nrta` 37,9, controle 42,2 (testador, 2026-11-25; build `c67ddfb8`, `Release`; logs `933516a`)
-
-Uma `medio` por braço, na mesma sessão, Ocarina embaixo da sacada, pelo DS-2 (`run -DebugServer`, `run_route.py`
-com `routes/ocarina-under-balcony.json` sem ajuste nos três braços, `quit`). Janela de 30 s da cena: de 5 a 35 s depois
-do `wait_stable` (`perf_report --from/--to`: controle 77..107 s do log, os outros 71..101). Linhas de leitura: média
-das 7 ou 8 linhas da janela. Brilho a olho no `screenshot` do passo 9: certo nos três, então sem `nrtec` e sem print.
-
-| Braço | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `Finish` da trás |
-| --- | --- | --- | --- | --- | --- |
-| `combo-sl qmdi` (controle) | 42,2 ms (23,7 FPS) | 19,9 | 1212 | 20 | 0,5/s |
-| `pin combo ind sl134 qmdi idle nrta` | 37,9 ms (26,4) | 21,0 | 294 | 23 | 0,3/s |
-| `pin combo ind sl134 qmdi idle nrte` | 35,0 ms (28,6) | 22,6 | 34 | 25 | 0/s |
-
-- **`Read back` (`outside the address space`):** 0/s nos dois. Leituras do jogo que esperaram: `nrta` 118/s, 5,8 ms
-  cada (678 ms/s); `nrte` 55,5/s, 2,9 ms cada (163 ms/s). Downloads em cercas: 0/s nos dois.
-- **`Read back wait`, por leitura que esperou:** `nrta` fila 1,41 ms, operação 0,04, GPU do host 4,31; 117 downloads/s,
-  0 `Finish`, 5,2 cópias cada, 118/s servidas em voo. `nrte` fila 1,98 ms, operação 0,08, GPU do host 0,87; 55,5/s
-  pela operação, downloads para leitura 20,4/s, 0 `Finish`, 0,39 cópias cada, 39/s servidas em voo.
-- **`Read back early` (`nrte`):** cópias adiantadas 1.860/s, 66,7 MiB/s, caídas pelo teto 0/s (0 MiB/s), pousadas
-  66,7 MiB/s; leituras servidas por bytes pousados na leitura 5,6/s, antes 1.720/s; por cópia adiantada em voo 33,9/s,
-  por download anterior em voo 0,13/s; perdidas (cópia própria) 0,38/s. Pico de staging em voo 2,35 MiB em 57 entradas.
-- **Ressalvas:** draws por quadro diferem entre braços (20, 23, 25), como na rodada de 32.186. O controle desta sessão
-  (42,2) está acima do de 32.183 (40,0, outra sessão). Uma partida por braço: o ruído entre partidas não foi medido.
-  Não há teto `idle` nesta sessão; comparar com o 32,3 de 32.186 é de grau baixo.
-
 ### 32.190 Leitura de 32.189: `trap-early` tira 7 ms com o brilho certo e deixa a trás saturada; a próxima espera é trabalho dela (planejador, 2026-11-25; logs `933516a`, guardados em `docs/logs/2026-11-25-nrte-c67ddfb/`)
 
 - **Medido, mesma sessão, uma `medio` por braço:** controle 42,2 ms, `nrta` 37,9, `nrte` 35,0, brilho certo nos três;
@@ -625,3 +600,22 @@ Parei por: fim da entrega.
   de `idle` na linha da política passou a dizer a regra. Contador: "unmet acquires with idle in effect as quiet" na
   linha `Split drains by caller` (`medium`), contado só na aquisição.
 - **Precedência:** com `fence` e canal não nativo, o motivo dito é `fence` (vale para o processo).
+
+### 32.203 Rodada do Windows de 32.202: a regra do `idle` confere nos dois braços, e o `fence` sai com o brilho certo (testador, 2026-11-25; build `62a6eea4`, `Release`; logs `b184932`)
+
+Ocarina embaixo da sacada, duas `medio` na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da janela.
+Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6). Brilho a olho no print da cena.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `idle in effect as quiet` | Brilho |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| (1) `medio base-nova` | `164938` (`medio+base-nova`) | 34,7 ms | 22,9 | 50 | 21 | 0/s | certo |
+| (2) `base-nova` com `native_read_back=fence` | `165123` (`custom`) | 41,3 ms | 20,6 | 1072 | 20 | 176/s | certo |
+
+- **(1):** `[AcquireFences] native_acquire_fences=idle in effect (first on channel 2): a native channel and
+  native_read_back=trap-early, ...` aos 12,5 s do log.
+- **(2):** `[AcquireFences] native_acquire_fences=idle in effect as quiet on every channel: native_read_back=fence arms
+  no read traps, ...` aos 12,4 s. Sem a névoa lavada de 32.183 no print da cena.
+- **Como o (2) foi digitado:** `medio base-nova EDEN_POLICY=native_read_back=fence` é recusado pelo `vibeden.ps1`
+  (`Merge-ProfileVars`: a mesma chave com dois valores, `trap-early` e `fence`). Rodou com `medio EDEN_POLICY=` mais a
+  política inteira do `base-nova`, trocando só `native_read_back=trap-early` por `fence` (conferido no `.info`).
+- **Ressalvas:** uma partida por braço; o (2) não é braço de velocidade (o controle de quadro é o `base-nova`).
