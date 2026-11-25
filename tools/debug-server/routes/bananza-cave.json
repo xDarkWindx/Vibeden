@@ -19,7 +19,7 @@
   {"call": "wait_stable", "params": {"min_ms": 30, "max_ms": 70, "hold_s": 5, "timeout_s": 150},
    "note": "the menu runs at 16.7 ms and the load at 0 FPS, both outside the band"},
   {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "DK and the monkey on the platform in the cave"},
-  {"sleep_s": 60, "note": "the measuring window: stay still"},
+  {"sleep_s": 40, "note": "the measuring window: stay still; the report reads 5 to 35 s after wait_stable"},
   {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
  ]
 }

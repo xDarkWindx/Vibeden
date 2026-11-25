@@ -4,14 +4,14 @@
  "scene": "under the balcony, where the save starts, camera untouched since the load (docs/measurement.md)",
  "note": "From the user's route of 2026-11-25 (docs/debug-server.md 3, item 6). Frame counts not tried on the PC yet: check each screenshot against its expect and tune the frames here.",
  "steps": [
-  {"until_uptime_s": 28, "note": "the intro cutscene"},
-  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 120}]},
+  {"until_uptime_s": 22, "note": "the intro cutscene; at 14 s the screen is still black and the A is lost"},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 45}]},
    "note": "A at the cutscene"},
   {"call": "screenshot", "params": {"height": 540}, "expect": "the menu, Continue selected"},
-  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 120}]},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 45}]},
    "note": "Continue"},
   {"call": "screenshot", "params": {"height": 540}, "expect": "the save list, the top save selected"},
-  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 120}]},
+  {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 45}]},
    "note": "the top save"},
   {"call": "screenshot", "params": {"height": 540}, "expect": "Load selected"},
   {"call": "input_sequence", "params": {"steps": [{"buttons": ["A"], "frames": 5}, {"frames": 10}]},
@@ -19,7 +19,7 @@
   {"call": "wait_stable", "params": {"min_ms": 25, "max_ms": 50, "hold_s": 5, "timeout_s": 180},
    "note": "the loading screen runs at 16.7 ms and stays under min_ms; the scene runs near 33 ms"},
   {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "Link under the balcony"},
-  {"sleep_s": 60, "note": "the measuring window: stay still (docs/measurement.md)"},
+  {"sleep_s": 40, "note": "the measuring window: stay still (docs/measurement.md); the report reads 5 to 35 s after wait_stable"},
   {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
  ]
 }

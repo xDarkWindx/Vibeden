@@ -19,7 +19,7 @@
   {"call": "wait_stable", "params": {"min_ms": 25, "max_ms": 60, "hold_s": 5, "timeout_s": 120},
    "note": "the plaza runs near 36 ms"},
   {"call": "screenshot", "params": {"height": 720, "save": true}, "expect": "the plaza, the lord standing, the minimap at the top right"},
-  {"sleep_s": 60, "note": "the measuring window: stay still"},
+  {"sleep_s": 40, "note": "the measuring window: stay still; the report reads 5 to 35 s after wait_stable"},
   {"call": "quit", "note": "then close the main window (CloseMainWindow), so vibeden.ps1 run saves the log"}
  ]
 }
