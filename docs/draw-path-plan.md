@@ -534,3 +534,63 @@ da janela. Imagem a olho no print da cena: igual em todas. Nenhuma travou ao fec
     caminho toca;
   - **travamento na abertura** (uma vez): a thread principal em `CoreTiming::Reset` → `join` da `HostTiming`, que espera
     dentro do laço que o `Initialize` acabou de iniciar. Hipótese: corrida entre o `Reset` e o começo da thread de tempo.
+
+### 32.213 Relato: o crash ao parar e o travamento na abertura corrigidos, `grouped_storage` e `uniform_page_memo` retirados (codador, 2026-11-25; `7b0f58e3..08af7966`)
+
+- **Crash ao parar (32.209), causa (verificado no código, `gpu.cpp` `GPU::Impl`):** os membros morrem na ordem inversa
+  da declaração, e `channels` (e o `Tegra::Control::Scheduler`, `shader_notify`, `sync_ops`, `cpu_context`) vêm depois de
+  `renderer`: morriam antes dele. O `~RasterizerVulkan` faz o último `Scheduler::Finish` → `SubmitExecution` →
+  `InvalidateState` → `StateTracker::InvalidateCommandBufferState`, que escreve em `*flags`: os flags sujos do
+  `Maxwell3D` do canal ligado (`ChannelState::payload`, no heap pelo `make_shared` de `CreateChannel`; com
+  `render_thread=on`, os do motor da vista, que é do rasterizador e está vivo). As outras referências ao canal
+  (`nvhost_gpu`, pelo módulo do `nvdrv`) já saíram em `KernelCore::CloseServices` e `services.reset()`, antes do
+  `gpu_core.reset()` (verificado para o `nvdrv`; não varri todo dono possível). O `Scheduler` e o `StateTracker` são do
+  `RendererVulkan`, declarados antes do rasterizador: vivos. Que esta é a escrita dos dumps é hipótese de grau alto (casa
+  com a pilha, com ser escrita no heap e com ser o mesmo ponto em cada build; os nomes vêm de um PDB aproximado). Os
+  workers do cache de pipelines também avisam `shader_notify` (`GraphicsPipeline`), que morria antes deles.
+- **Correção:** o `~Impl` destrói o renderer primeiro (no lugar, sem anular o ponteiro antes, como o destrutor do membro
+  fazia). A frente (`src/yuzu/`) não entra: o que ela faz é só esperar a `EmuControlThread`.
+- **O que segue fora (sem caso visto):** o `host1x` guarda o ponteiro do rasterizador e morre depois do `gpu_core`; o
+  `gpu_memory` do rasterizador aponta para o `MemoryManager` do espaço de endereço, que pode sair com os serviços. Nenhum
+  dos dois está no caminho do `Finish`.
+- **Travamento na abertura (32.211), causa (verificado no código, `core_timing.cpp` `CoreTiming::Reset`):** o `Reset`
+  acordava os eventos (`pause_event.Set`, `event.Set`) antes do `request_stop`. A `HostTiming` parada em
+  `pause_event.Wait` (o `Common::Event` é de auto-reset) podia acordar, ver o token sem parada, consumir o sinal e voltar a
+  esperar sem ninguém para acordá-la; o `join` não voltava. Com o `Initialize` chamando `Reset` de uma thread iniciada há
+  pouco (a pilha com `RegisterHostThread`), basta ela chegar à espera antes do `request_stop`. Que esta foi a ocorrência é
+  hipótese (uma ocorrência, só as pilhas).
+- **Correção:** `core/timing_thread_stop.h` (`StopAndJoin`, puro): pede a parada, depois acorda, depois junta. O teste
+  força a ordem ruim (o `Set` só volta depois de a thread acordar e voltar a esperar) e falha por asserção com a ordem
+  antiga (mutante `wake-before-stop`).
+- **Retirada (32.212):** foram as políticas `grouped_storage` e `uniform_page_memo` (índices 46 e 47; `inline_upload_runs`
+  volta a ser a última, 45), `buffer_cache/grouped_storage_gate.h` e `buffer_cache/uniform_page_memo.h`, os testes, os
+  mutantes, as duas linhas do relatório e os contadores, os sítios do `buffer_cache.h` e do `buffer_cache_base.h`,
+  `MemoryManager::TranslationGrainBits` (sem outro uso), o campo do substituto do `storage-cache-harness`, os perfis `gsn`,
+  `gsv`, `upm` e `upmv`, as linhas de `env-switches.md`, `code-index.md` e `tools/README.md`. Os arquivos de código
+  voltaram ao que eram antes de `ddfea7a3` (conferido com `git diff ddfea7a3^`: só fica a retirada de `render_catch_ups`).
+  Ficou de propósito: `draw_handoff` e o `verify-self`.
+
+```text
+Item: crash ao parar (32.209), travamento na abertura (32.211), retirada de gsn e upm (32.212). Commits: `7b0f58e3..08af7966` (4 commits) e o deste relato.
+Harnesses: frame-stats-harness: 547 casos / 1.356.909 asserções, -O2, TSan e ASan+UBSan ([timing-thread-stop]: 4 casos
+  / 10 asserções; os de grouped_storage_gate e uniform_page_memo saíram); policy-harness: 133 casos / 2.668 asserções, -O2 e
+  ASan+UBSan, ordem declarada e sementes 11 e 12, mais os isolados; back-stats-harness: 48 casos / 1.279 asserções.
+  storage-cache-harness não compila, já na base `7b0f58e3` (21 erros lá, 14 aqui: `recipes.h` extraído do `buffer_cache.h`
+  sem `read_traps_policy`, `ReadTrapsActive`, `NoteGuestWrite` no substituto); fora deste item.
+Mutações: 3 de 3 derrubadas por asserção (timing-thread-stop-mutants.py); controle 0 de 4. Os mutantes de política não
+  rodaram: nenhum cobre os índices que saíram.
+msvc-check: base `7b0f58e3`: 11 arquivos verificados, 0 achados.
+Não compilou na nuvem: `gpu.cpp`, `core_timing.cpp`, `buffer_cache.h` (templates), `back_thread_stats.cpp` fora do
+  back-stats-harness (só o msvc-check).
+Só o Windows confirma: parar a emulação não cai; a abertura não trava; FE e Ocarina sem mudança.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (a retirada volta ao caminho padrão de antes).
+Lacunas locais decididas: o teste do `StopAndJoin` mora no frame-stats-harness (como o `commit_wait`); thread não juntável
+  não recebe `Set` (antes recebia, sem efeito: não havia quem esperasse).
+Parei por: fim da entrega.
+```
+
+- **Rodada do Windows:** parar a emulação pelo menu e pelo `quit` do servidor de depuração ao menos 20 vezes, com e sem
+  `render_thread=on` (a taxa antiga não foi contada: 10 dumps em quatro builds, de 20 a 23/11; com 1 em 10, 20 paradas
+  sem crash dariam ~88% de chance de ter visto uma); nenhum dump novo em `crashdumps\`. A abertura: o travamento foi 1 em dezenas
+  de partidas; conta-se como corrigido só pela ausência ao longo das rodadas seguintes (cada `vibeden.ps1` abre várias),
+  sem rodada própria. Um travamento novo na abertura com a mesma pilha derruba a causa.
