@@ -126,6 +126,10 @@ public:
     // New batch API to update multiple ranges with a single lock acquisition.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap): arms the read traps of the guest pages behind
+    /// [addr, addr + size), one call per contiguous run of a process (Core::Memory::Memory::RasterizerArmReadTraps).
+    void ArmReadTraps(DAddr addr, size_t size);
+
 private:
     struct TranslationEntry {
         DAddr guest_page{};

@@ -497,6 +497,16 @@ struct Shared {
         fence_reports_posted{};
     std::array<std::atomic<u64>, 3> fence_batch_flushes{};
     std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): by the buffer cache, the parts and bytes a GPU write
+    /// armed (not armed yet); by the core, its arms, the pages it protected and disarmed (selective protection only), the
+    /// arms that dropped the cores' read areas, the arms outside the address space; by the reading guest thread, the reads
+    /// that flushed on demand and the ticks they waited; by the back, the flushes for a read that downloaded buffer bytes,
+    /// those bytes, and the bytes of the pages read before taken with them (cpu_read_ranges); by the back, the fences that
+    /// committed buffer downloads and their bytes (any mode, any channel).
+    std::atomic<u64> read_trap_parts_armed{}, read_trap_bytes_armed{}, read_trap_core_arms{}, read_trap_pages_protected{},
+        read_trap_pages_disarmed{}, read_trap_area_drops{}, read_trap_arm_outside{}, read_back_reads{},
+        read_back_wait_ticks{}, read_back_downloads{}, read_back_bytes{}, read_back_batch_bytes{},
+        fence_download_batches{}, fence_download_bytes{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

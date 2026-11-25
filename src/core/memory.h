@@ -486,6 +486,13 @@ public:
     void RasterizerMarkRegionCached(Common::ProcessAddress vaddr, u64 size, bool cached);
 
     /**
+     * docs/draw-path-plan.md 32.182 (native_read_back=trap): a GPU write of a native channel armed read traps on the
+     * pages of the range. The cores drop their cached read areas; without reactive flushing the cached pages lose read
+     * permission until their first read.
+     */
+    void RasterizerArmReadTraps(Common::ProcessAddress vaddr, u64 size);
+
+    /**
      * Marks each page within the specified address range as debug or non-debug.
      * Debug addresses are not accessible from fastmem pointers.
      *

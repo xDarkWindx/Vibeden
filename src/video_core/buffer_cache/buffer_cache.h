@@ -354,6 +354,50 @@ u64 BufferCache<P>::DownloadMemory(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+u64 BufferCache<P>::DownloadMemoryForRead(DAddr device_addr, u64 size) {
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                      VideoCommon::BackStatsSelection::Level::Medium);
+    const u64 own = DownloadMemory(device_addr, size);
+    u64 before = 0;
+    if (download_cpu_read_ranges) {
+        download_cpu_read_ranges = false;
+        // Collected first: DownloadMemory takes the ranges out of gpu_modified_ranges while they are walked otherwise.
+        boost::container::small_vector<std::pair<DAddr, u64>, 16> ranges;
+        cpu_read_ranges.ForEach([&](DAddr lower, DAddr upper) {
+            gpu_modified_ranges.ForEachInRange(lower, upper - lower,
+                                               [&](DAddr start, DAddr end) { ranges.emplace_back(start, end - start); });
+        });
+        for (const auto& [start, length] : ranges) {
+            before += DownloadMemory(start, length);
+        }
+    }
+    if (stats && own + before != 0) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_downloads, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_bytes, own);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_batch_bytes, before);
+    }
+    return own + before;
+}
+
+template <class P>
+VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
+    DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area) {
+    const VideoCore::RasterizerDownloadArea area =
+        VideoCommon::ReadTraps::ReadArea(device_addr, size, texture_area, [this](DAddr start, u64 length) {
+            return IsRegionGpuModified(start, length);
+        });
+    // The core keeps the area and skips later reads inside: the next GPU write there must arm the pages again.
+    read_trapped_ranges.Forget(area.start_address, area.end_address - area.start_address);
+    if (!area.preemtive) {
+        const DAddr begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
+        const DAddr end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
+        cpu_read_ranges.Add(begin, end - begin);
+        download_cpu_read_ranges = true;
+    }
+    return area;
+}
+
+template <class P>
 void BufferCache<P>::ClearDownload(DAddr device_addr, u64 size) {
     async_downloads.DeleteAll(device_addr, size);
     uncommitted_gpu_modified_ranges.Subtract(device_addr, size);
@@ -947,6 +991,12 @@ void BufferCache<P>::CommitAsyncFlushesHigh() {
         normalized_copies.push_back(second_copy);
     }
     runtime.PostCopyBarrier();
+    // docs/draw-path-plan.md 32.182: the fence downloads, in any mode, against the reads' downloads of native_read_back.
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                       VideoCommon::BackStatsSelection::Level::Medium)) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_download_batches, 1);
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.fence_download_bytes, total_size_bytes);
+    }
     pending_downloads.emplace_back(std::move(normalized_copies));
     async_buffers.emplace_back(download_staging);
 }

@@ -411,16 +411,32 @@ struct GPU::Impl {
         }
         raster_area.preemtive = true;
         VideoCommon::BackStats::NoteGuestGpuModifiedRead(); // draw-path-plan 19.1: this read found bytes to flush
-        const u64 fence = RequestSyncOperation([this, raster_area]() {
+        // docs/draw-path-plan.md 32.182 (native_read_back=trap): the flush for a read also takes the GPU writes over the
+        // pages read before, and the reading thread's wait is counted.
+        const bool read_traps = read_traps_policy;
+        const u64 fence = RequestSyncOperation([this, raster_area, read_traps]() {
             // Guest writes still held for the caches go in first: the download would otherwise
             // put the GPU's older copy over them (from PokeDinner).
             InvalidateGPUCache();
-            renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, raster_area.end_address - raster_area.start_address);
+            const u64 area_size = raster_area.end_address - raster_area.start_address;
+            if (read_traps) {
+                renderer->ReadRasterizer()->FlushRegionForRead(raster_area.start_address, area_size);
+            } else {
+                renderer->ReadRasterizer()->FlushRegion(raster_area.start_address, area_size);
+            }
         });
         gpu_thread.TickGPU(is_async);
+        const bool read_stats = read_traps && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                                             VideoCommon::BackStatsSelection::Level::Medium);
+        const u64 wait_start = read_stats ? VideoCommon::BackStats::Stamp() : 0;
         {
             const VideoCommon::BackStats::SyncReadScope read_scope; // GW: the read path, apart from the other callers
             WaitForSyncOperation(fence);
+        }
+        if (read_stats) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_reads, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_wait_ticks,
+                                        VideoCommon::BackStats::Stamp() - wait_start);
         }
         return raster_area;
     }
@@ -587,6 +603,8 @@ struct GPU::Impl {
     std::atomic<u64> current_sync_fence{};
     /// The report timestamp's session state (docs/ocarina-walk-design.md 9.1, P-1); the policy is frozen per process.
     GpuTimestampSession timestamp_session{Core::Policy::Session().native_gpu_nanoseconds};
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap); the policy is frozen per process.
+    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
     u64 last_sync_fence{};
     std::mutex sync_request_mutex;
     /// PD2-E4-B2: the one thread that serves the sync requests at a time.

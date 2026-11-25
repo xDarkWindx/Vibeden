@@ -40,6 +40,7 @@
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
+#include "video_core/buffer_cache/read_traps.h"
 #include "video_core/buffer_cache/storage_buffer_size.h"
 #include "video_core/buffer_cache/storage_range_groups.h"
 #include "video_core/buffer_cache/table_entry.h"
@@ -340,6 +341,24 @@ public:
 
     /// Returns the bytes copied back from the GPU (0: nothing there was GPU-modified and still to download).
     u64 DownloadMemory(DAddr device_addr, u64 size);
+
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap): DownloadMemory for a guest read that took a trap, and with it
+    /// the GPU writes over the pages read before (cpu_read_ranges) when a trapped read asked for them since the last one:
+    /// the reads that usually follow find nothing left to flush. Port of DownloadMemoryForRead of xLichx 1d471c6 without
+    /// its asynchronous submission (still a synchronous download, as DownloadMemory). Returns the bytes copied back.
+    u64 DownloadMemoryForRead(DAddr device_addr, u64 size);
+
+    /// docs/draw-path-plan.md 32.182: whether the read traps act for the current channel (the policy at trap and a native
+    /// channel). Under the cache's lock.
+    [[nodiscard]] bool ReadTrapsActive() const {
+        return VideoCommon::ReadTraps::Active(read_traps_policy, AsyncBufferDownloads());
+    }
+
+    /// docs/draw-path-plan.md 32.182: a guest read of [device_addr, device_addr + size) with the traps active, the texture
+    /// cache's area (if any) in hand: the read consumes the traps of the area it gets, flushes when the buffer cache holds
+    /// GPU writes there (the old path waited for the fence), and its pages join cpu_read_ranges. Under the cache's lock.
+    [[nodiscard]] VideoCore::RasterizerDownloadArea ReadTrapFlushArea(
+        DAddr device_addr, u64 size, const std::optional<VideoCore::RasterizerDownloadArea>& texture_area);
 
     /// docs/gpu-produced-data-plan.md 15.44 (CL-D18): the pages of a positive entry become list pages, before the held CPU
     /// writes are applied, so that their application retires on a first read as on a known page. Returns the new pages.
@@ -832,6 +851,12 @@ private:
     /// Queues the parts of a GPU write to [addr, addr + size) that are copied back at the next
     /// fence.
     void QueueDownload(DAddr addr, u64 size) {
+        if (read_traps_policy && ReadTrapsActive()) [[unlikely]] {
+            // docs/draw-path-plan.md 32.182 (native_read_back=trap): no copy at the next fence; the guest's next read of
+            // these pages takes a trap and flushes them (GetFlushArea, ReadTrapFlushArea).
+            ArmReadTraps(addr, size);
+            return;
+        }
         if (AsyncBufferDownloads()) {
             uncommitted_gpu_modified_ranges.Add(addr, size);
             if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium storage line (docs/back-thread-split-plan.md 3.38)
@@ -847,6 +872,27 @@ private:
         });
     }
     std::deque<Common::RangeSet<DAddr>> committed_gpu_modified_ranges;
+
+    /// docs/draw-path-plan.md 32.182 (native_read_back=trap, read once; the policy is frozen per process).
+    const bool read_traps_policy{Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Trap};
+    /// The pages armed and not read since (VideoCommon::ReadTraps::Tracker).
+    VideoCommon::ReadTraps::Tracker read_trapped_ranges;
+    /// A trapped read flushed since the last DownloadMemoryForRead: that one also takes the pages read before.
+    bool download_cpu_read_ranges{};
+    /// Arms the pages of a GPU write not copied back at fences: only the parts not armed yet go to the core.
+    void ArmReadTraps(DAddr addr, u64 size) {
+        const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
+                                                          VideoCommon::BackStatsSelection::Level::Medium);
+        const u64 armed = read_trapped_ranges.Arm(addr, size, [this, stats](DAddr part, u64 part_size) {
+            device_memory.ArmReadTraps(part, part_size);
+            if (stats) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_parts_armed, 1);
+            }
+        });
+        if (stats && armed != 0) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_trap_bytes_armed, armed);
+        }
+    }
 
     // Async Buffers
     Common::OverlapRangeSet<DAddr> async_downloads;

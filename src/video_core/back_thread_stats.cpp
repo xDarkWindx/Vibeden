@@ -1321,6 +1321,39 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        per_s(on_back), per_s(posted), flush_idle, flush_drain, flush_cap, per_s(empty));
         }
     }
+    // docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): printed only with the policy off its default;
+    // taken every window. The fence downloads count in any mode, for the control arm too (printed with the policy).
+    {
+        const auto mib = [seconds](u64 bytes) { return static_cast<double>(bytes) / (1024.0 * 1024.0) / seconds; };
+        const u64 parts = Take(shared.read_trap_parts_armed);
+        const u64 armed_bytes = Take(shared.read_trap_bytes_armed);
+        const u64 core_arms = Take(shared.read_trap_core_arms);
+        const u64 protected_pages = Take(shared.read_trap_pages_protected);
+        const u64 disarmed = Take(shared.read_trap_pages_disarmed);
+        const u64 area_drops = Take(shared.read_trap_area_drops);
+        const u64 outside = Take(shared.read_trap_arm_outside);
+        const u64 reads = Take(shared.read_back_reads);
+        const u64 wait_ticks = Take(shared.read_back_wait_ticks);
+        const u64 downloads = Take(shared.read_back_downloads);
+        const u64 read_bytes = Take(shared.read_back_bytes);
+        const u64 batch_bytes = Take(shared.read_back_batch_bytes);
+        const u64 fence_batches = Take(shared.fence_download_batches);
+        const u64 fence_bytes = Take(shared.fence_download_bytes);
+        if (const auto read_back = Core::Policy::Session().native_read_back;
+            read_back != Core::Policy::NativeReadBack::Fence) {
+            STATS_LINE(Storage, Medium, false,
+                       "Read back (native_read_back={}): traps armed {:.0f}/s ({:.2f} MiB/s of pages), core arms {:.0f}/s "
+                       "(read areas dropped {:.0f}/s, outside the address space {:.0f}/s), pages protected {:.0f}/s and "
+                       "disarmed {:.0f}/s; guest reads that flushed {:.0f}/s, waiting {:.0f} us each on average ({:.1f} "
+                       "ms/s); downloads for reads {:.0f}/s, {:.2f} MiB/s, with the pages read before {:.2f} MiB/s; "
+                       "downloads at fences {:.0f}/s, {:.2f} MiB/s",
+                       Core::Policy::NativeReadBackName(read_back), per_s(parts), mib(armed_bytes), per_s(core_arms),
+                       per_s(area_drops), per_s(outside), per_s(protected_pages), per_s(disarmed), per_s(reads),
+                       reads != 0 ? static_cast<double>(wait_ticks) / ticks_per_us / static_cast<double>(reads) : 0.0,
+                       static_cast<double>(wait_ticks) / ticks_per_us / 1000.0 / seconds, per_s(downloads),
+                       mib(read_bytes), mib(batch_bytes), per_s(fence_batches), mib(fence_bytes));
+        }
+    }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.
     STATS_LINE(Split, Medium, false,
                "Acquire equal (SL-3, acquire_equal={}): polls resumed by the latch {:.0f}/s, polls that waited {:.0f}/s, "
