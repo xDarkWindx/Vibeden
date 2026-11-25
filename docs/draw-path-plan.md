@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | Base nova `base-nova`: 34,1 a 34,7 ms no Ocarina; a regra do `idle` confere no Windows (32.203: sem armadilhas cai para `quiet` e o brilho fica certo). **Falta para virar padrão:** a revisão do diff. **`render_catch_ups=cut` (32.204) `entregue`, desligado, falta Windows** | 32.193 a 32.204; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | Base nova `base-nova`: 34,1 a 34,7 ms; regra do `idle` confere (32.203); falta revisão do diff e uma `nrtec` com 0 diferenças. `render_catch_ups` (32.204) falta Windows. **Próximo bloco: o lado de buffers do draw** (~20% da trás, 32.205): `uniform_stream_reuse=keep` sem código, e (a) a (c) no codador | 32.196 a 32.205; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -181,144 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.193 Relato: a entrega do draw à render sem a varredura dos bindings (`draw_handoff=lean`) (codador, 2026-11-25; `1b1a8a81..41016782`)
-
-Experimento (`AGENTS.md` 4.1), **entregue, desligado por padrão** (`walk`); pedido de 32.192. Política, modos e linha:
-`env-switches.md`; perfis `dhl` e `dhv`.
-
-```text
-Item: 32.192, primeiro experimento. Commits: `1b1a8a81..41016782` (5 commits) e o deste relato. Relato: `draw-path-plan.md` 32.193.
-Harnesses: policy-harness: 131 casos / 2.608 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos
-  isolados; frame-stats-harness: 530 casos / 1.349.511 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos /
-  1.273 asserções; pipeline-key-harness: 2 casos / 3.753 asserções; cq-harness: 7 casos / 48.055 e 3 casos / 54 asserções.
-Mutações: 32 de 32 derrubadas por asserção (`draw-handoff-mutants.py`: 24 em `draw_handoff.h`, 8 em `HandleCapture::SameAs`);
-  controle 0 de 9 casos `[draw-handoff]`.
-msvc-check: `1b1a8a81`, 11 arquivos: 11 conferidos, 0 parciais, 0 achados.
-Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`/`.h`, `maxwell_3d.cpp`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
-Só o Windows confirma: o mecanismo inteiro, `verify` com 0 diferenças no Ocarina, a imagem e o ganho na trás.
-Custo esperado: desligado, um teste de bool por pacote e por draw postado e um por `ProcessCBBind`; ligado, ver abaixo.
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **O que a trás deixa de fazer por pacote (`lean`):** `RenderViewState::FillStages` não compara mais os **160**
-  bindings (5 estágios × 32 bancos, não 90 como dizia 32.192) com os do último pacote; compara só os que
-  `Maxwell3D::ProcessCBBind` escreveu desde o último (`Maxwell3D::cbuf_bind_notes`, `DrawHandoff::NotedChanges`), na
-  mesma ordem, com o mesmo resultado. No XP-3 de 32.190 mudam ~2,5 bindings por pacote. E por draw postado,
-  `GraphicsPipeline::CaptureHandles` pula os estágios sem descritor de textura ou imagem (`CaptureStages`, calculado no
-  construtor), sem tocar o `Shader::Info` deles.
-- **Fica igual (não é deste corte):** `Pack` (0,30 ms), o resto de `Fill` (`draw_state`, `engine_state`, flags), o
-  próprio `TryPostDraw` (0,72) e a busca do pipeline (0,6, já com atalho em `PipelineCache::CurrentGraphicsPipeline`).
-- **Estimativa, hipótese por leitura (perfil de 32.171, ~85 mil pacotes/s):** a varredura toca ~5 KiB por pacote; tirá-la
-  deve render **0,4 a 0,8 ms por quadro** dos 1,32 de `Fill`; o pulo de estágios, **0,05 a 0,15** dos 1,35 de
-  `CaptureHandles`. Total **~0,5 a 0,9 ms dos 3,4**, abaixo do alvo de −2 ms de 32.192. O resto dos 3,4 parece ser
-  outra coisa (hipótese, a confirmar com a captura nova do `nrte`): o pacote mora num anel de 64 `PostedSlot` de
-  >17 KiB cada (o `ViewUpdate` leva `words` de 14 KiB e `stages`), o anel anda cheio (marca d'água 63 de 64) e os campos
-  escritos em todo pacote ficam espalhados por ele: cada pacote escreve linhas frias que a render leu da última vez.
-  O pacote compacto da referência (spans de tamanho variável num anel de bytes, `one_follower.h`) é o próximo corte se a
-  captura mostrar `Fill` e o próprio `TryPostDraw` em falta de cache.
-- **`verify`:** os bindings são montados do jeito `lean` sobre uma cópia do que foi enviado e do jeito `walk` no pacote;
-  compara a lista (contagem, ordem, estágio, banco e binding) e o estado enviado depois dos dois
-  (`DrawHandoff::SameChanges`, `SameBindings`). A captura é feita do jeito `lean` num rascunho e do jeito `walk` no
-  pacote; compara a resposta e o conteúdo (`HandleCapture::SameAs`: selo, palavras na ordem, blocos com bytes, registros).
-  O pacote postado é sempre o de `walk`. Diferença: contador, alarme da linha e `LOG_ERROR` `[DrawHandoff]` (16 primeiras).
-  **Interferência declarada:** a captura lê a memória duas vezes; escrita do jogo num constant buffer entre as leituras
-  aparece como diferença.
-- **Contadores** (linha `Draw hand-off (draw_handoff=...)`, `split`, `medium`, só fora de `walk`; os de `verify` contam
-  em qualquer nível): draws postados pelo caminho novo/s, atualizações de view/s, bindings comparados por atualização (a
-  varredura compara 160), bytes de estado de view carregados por atualização (pares ou palavras, flags movidos, bindings
-  inteiros ou mudados, `draw_state` com os índices inline, hint e condição), estágios pulados por draw, quedas para a
-  varredura por motivo (`stages whole`, `bound engine changed`, `not noted yet`, `bind outside the table`), pacotes
-  comparados/s e diferenças (deve ser 0). Sem sítio novo de `BackStats::Enabled()`: `stats_sites.py` sem linha nova.
-- **Lacunas decididas (desenho da promoção):** dono das notas: o motor ligado; escreve `ProcessCBBind` e lê e limpa
-  `RenderViewState::Fill`, os dois na trás (o executor do motor; a varredura já lia `bound.state` ali sem trava).
-  Verificado: `ProcessCBBind` é o único escritor de `Maxwell3D::state` (`maxwell_3d.cpp`, `ProcessCBBind`; o HLE de
-  `macro.cpp` passa por ele). As notas só começam depois do primeiro pacote `lean` de cada motor (`note_cbuf_binds`);
-  até lá, outro motor ligado, semente ou bind fora da tabela, o pacote vai pela varredura e a queda é contada.
-  Lifetime: as notas vivem no motor; o motor de view não anota (nunca executa métodos).
-- **O que derrubaria a regra:** um escritor de `state.shader_stages` fora de `ProcessCBBind` (o `verify` acusa) ou a
-  execução de `ProcessCBBind` fora da trás com a render ligada.
-- **Surpresa:** `render-view-mutants.py` já tem, na base `1b1a8a81`, 10 padrões que não acham o texto do
-  `render_view.h` (`block-bytes-kept`, `compare-block-prefix`, `sites-line-wrong-name` e outros): a bateria inteira
-  para no primeiro. Não mexi (fora do pedido); o `SameAs` não acrescenta nenhum.
-
-**Rodada do Windows:** uma `medio` por braço, mesma sessão: `pin combo ind sl134 qmdi idle nrte` (controle) e
-`pin combo ind sl134 qmdi idle nrte dhl`; mais uma `pin combo ind sl134 qmdi idle nrte dhv` (diferenças 0; o tempo dela não
-conta). Ler: quadro, `Back thread` (trabalho e giro), a linha `Draw hand-off` (quedas, bindings por atualização), o brilho
-e a imagem; e, se houver captura de CPU, `Fill`, `CaptureHandles` e o próprio `TryPostDraw` nos dois braços.
-
-### 32.194 Rodada do Windows de 32.190: `nrte` contra o controle em quatro jogos, e a captura de CPU (testador, 2026-11-25; build `d08ba6e2`, `Release`; logs `5d6f0b5`)
-
-Pelo DS-2. Ocarina embaixo da sacada, duas partidas por braço, alternadas; FE na praça, Bananza na caverna (File 2) e
-Pokopia no começo do save, uma por braço. Janela de 30 s: no Ocarina, de 5 a 35 s depois do `wait_stable` (do `quit`
-menos 56 ao `quit` menos 26); nos outros, do `quit` menos 45 ao `quit` menos 15. Linhas de leitura: média das 7 ou 8 da
-janela. Imagem a olho no print da cena: igual entre os braços nos quatro jogos (sem print no relato).
-
-| Jogo, braço | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `Finish` da trás |
-| --- | --- | --- | --- | --- | --- |
-| Ocarina, controle (1) | 42,4 ms | 19,6 | 1222 | 25 | 0,6/s |
-| Ocarina, `nrte` (1) | 33,9 ms | 22,1 | 76 | 21 | 0/s |
-| Ocarina, controle (2) | 40,7 ms | 20,3 | 868 | 22 | 1,6/s |
-| Ocarina, `nrte` (2) | 34,2 ms | 23,8 | 34 | 19 | 0/s |
-| FE, controle | 44,2 ms | 15,4 | 886 | 13 | 22,6/s |
-| FE, `nrte` | 39,2 ms | 20,8 | 696 | 10 | 25,4/s |
-| Bananza, controle | 34,1 ms | 25,5 | 4 | 29 | 464/s |
-| Bananza, `nrte` | 35,6 ms | 25,4 | 6 | 30 | 533/s |
-| Pokopia, controle | 16,7 ms | 46,5 | 0 | 55 | 0/s |
-| Pokopia, `nrte` | 16,7 ms | 47,2 | 0 | 47 | 0/s |
-
-- **Ruído do Ocarina, entre as duas partidas do mesmo braço:** controle 1,7 ms (42,4 e 40,7), `nrte` 0,3 ms (33,9 e
-  34,2). Médias: controle 41,5 ms, `nrte` 34,1.
-- **`Read back` (`outside the address space`):** 0/s em todas as partidas `nrte`. Leituras que esperaram: Ocarina 75 e
-  89/s, 3,4 ms cada; FE 23,6/s, 2,9 ms; Bananza 0,1/s; Pokopia 0/s.
-- **`Read back wait`, por leitura que esperou:** Ocarina fila 2,54 e 2,57 ms, operação 0,06, GPU do host 0,83 e 0,78,
-  0 `Finish`; FE fila 0,03 ms, operação 0,09, GPU do host 2,82, 0 `Finish`, 2,3 cópias cada.
-- **`Read back early`:** Ocarina 1.880 e 1.650 cópias/s, 119 e 117 MiB/s, 0 caídas pelo teto, servidas por bytes
-  pousados antes 1.740/s, por cópia em voo 49 e 57/s, perdidas 0,25 e 0,38/s, pico de staging 4,1 MiB em 56 e 50
-  entradas. **FE: 1.630 cópias/s, 3,5 MiB/s, 124/s caídas pelo teto (0,58 MiB/s), pico de 64 entradas (o teto de
-  entradas), perdidas 23,6/s** contra 15,8/s servidas por bytes pousados antes e 9,9/s na leitura. Bananza: 322/s,
-  18,1 MiB/s, 0 caídas, 304/s pousadas antes. Pokopia: 60/s, 0 MiB/s.
-- **Captura de CPU do `nrte` no Ocarina:** `20261125-oot-nrte-cpu-d08ba6e.json` nos logs (Visual Studio CPU Usage,
-  `CpuUsageHigh`, 3,9 s, 111.901 amostras, PDB deste build, sem avisos). Ela vem de uma quinta partida `nrte` só para
-  ela (log `135236`), feita ~5 s depois do `wait_stable`; essa partida não entra na tabela.
-- **Ressalvas:** uma partida por braço fora do Ocarina. Os controles do FE, do Bananza e do Pokopia foram dirigidos à
-  mão (status e prints antes da janela; no do Bananza, um arquivo foi escrito no começo da janela); os `nrte`, pelas
-  rotas novas. Draws por quadro diferem entre braços. Logs fora da tabela: `132650` (FE, caiu na apresentação do
-  título), `133309` (Bananza pelo `.nsp` base: `IGraphicsSupervisor command 4` não implementado e `Userspace PANIC` aos
-  2,2 s), `134005` (Bananza `nrte`, rota parada no título). `Userspace PANIC` também aparece em todas as partidas do
-  Ocarina aos ~57 s, durante o load do save (já nas rodadas de 32.186 e 32.189; o jogo segue), e nas outras no `quit`.
-
-### 32.195 Rodada do Windows de 32.193: `dhl` 35,0 ms contra `nrte` 36,0; o `dhv` acusa 31 diferenças (testador, 2026-11-25; build `b926b3c6`, `Release`; logs `3c2c160`)
-
-Ocarina embaixo da sacada, uma `medio` por braço, mesma sessão, pelo DS-2 (rota de `9c55eaac`: 28 s e 60 s parado).
-Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 56 ao `quit` menos 26); linhas de leitura, média
-das 7 ou 8 da janela. Imagem a olho no print da cena: igual nos três braços.
-
-| Braço (`pin combo ind sl134 qmdi idle nrte` +) | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Trás ocupada | `Threads:` trás / render / frente (+giro) |
-| --- | --- | --- | --- | --- | --- | --- |
-| nada (controle) | 36,0 ms | 22,8 | 54 | 26 | 92,1% | 80,0 (+9,2) / 36,0 (+32,5) / 43,0 (+17,4) |
-| `dhl` | 35,0 ms | 23,5 | 28 | 23 | 90,6% | 77,9 (+9,5) / 36,0 (+32,5) / 44,1 (+17,7) |
-| `dhv` (o tempo não conta) | 37,5 ms | 21,2 | 128 | 22 | 93,6% | 81,9 (+8,3) / 33,1 (+35,2) / 40,7 (+18,1) |
-
-- **`dhv`: as diferenças não ficaram em 0.** A linha `Draw hand-off` chega a `31 so far` no `quit`: 1 no load (63 s
-  do log), 14 entre 63 e 67 s (o começo da cena) e depois 1 a cada 4 a 8 s com a cena parada (0,125/s na janela). Pacotes
-  comparados 223 mil/s. O log não diz quais campos diferem.
-- **`Draw hand-off` do `dhl`, na janela:** atualizações de view 162 mil/s; por atualização, 1,5 bindings comparados (a
-  varredura compara 160) e 274 B de estado; estágios pulados na captura 4,2 por draw; estágios varridos inteiros 405/s;
-  `bound engine changed`, `not noted yet` e `bind outside the table` em 0/s.
-- **Leitura de volta (`nrte` em todos):** `outside the address space` 0/s nos três; leituras que esperaram 95, 115 e
-  66/s, de 3,5, 2,8 e 3,1 ms; `Finish` da trás 0, 0 e 0,15/s; cópias adiantadas sem queda pelo teto.
-- **Captura de CPU, `nrte` e `dhl`** (`20261125-oot-nrte-cpu-b926b3c.json` e `...-dhl-...` nos logs; VS CPU Usage
-  `CpuUsageHigh`, 3,9 s cada, sem avisos, partidas à parte, ~5 s depois do `wait_stable`). Na árvore da thread `GPUBack`:
-  `TryPostDraw` inclusivo 37,7% e 37,0%; `CaptureHandles` 4,6% e 4,4%; `RenderViewState::Fill` 3,4% + 1,2% (dois
-  caminhos) e 2,4% (um). `TryPostDraw` inclusivo no processo: 4,66% e 4,57%. Thread `GPUBack` a 89,0% e 88,5% de um núcleo.
-- **Ressalvas:** uma partida por braço; draws por quadro diferem (26, 23, 22). **A partida do `nrte` travou ao fechar:**
-  o `quit` chegou (`Force stopping EmuThread` duas vezes, a primeira antes da linha do `quit`), o FrameStats fechou aos
-  128,5 s e o processo parou de responder (encerrado à força; a janela medida vem antes). Nas 7 partidas `nrte` de
-  `d08ba6e2` isso não aconteceu. A primeira tentativa de `dhl` e `dhv` rodou com o `nrte` ainda aberto e foi descartada
-  (sem log). O log da partida de captura do `nrte` se perdeu numa interrupção; o da `dhl` é o `143602`. O `144041` é um
-  teste da rota encurtada que parou na lista de saves.
-
 ### 32.196 Leitura de 32.194 e 32.195: a base nova se sustenta no Ocarina e no FE, falta o par do Bananza; `dhl` sem ganho demonstrado e o `verify` acusa a captura lida duas vezes (planejador, 2026-11-25; logs `5d6f0b5` e `3c2c160`; guardados em `docs/logs/2026-11-25-promocao-d08ba6e/` e `docs/logs/2026-11-25-dhl-b926b3c/`)
 
 - **Promoção da base nova, `pin combo ind sl134 qmdi idle nrte` (32.194):**
@@ -621,3 +483,20 @@ Parei por: fim da entrega.
   `base-nova rccv`. Ver: quadro e `1% low`; `E caught R up by entry` e `E park sleep` (query e memory flush); linha
   `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; `[RenderCatchUps]` com `LOG_ERROR` (0) e a
   linha do `rccv` com diferenças 0; imagem a olho no print.
+
+### 32.205 Parecer sobre a revisão de rota da Carbon: o próximo bloco é o lado de buffers do draw (planejador, 2026-11-25; captura `anexo-perfil-cpu-nrte-b926b3c.json.gz`, log `160243`)
+
+- **Concordo com o rumo:** com a trás saturada, o maior bloco dela é `GraphicsPipeline::ConfigureSplitImpl` (~20% da trás,
+  ~6 ms; conferido na captura), e ninguém o atacava; o pedido de query e flush (32.204) vale pouco (~3,6%).
+- **Ressalva:** no lado de buffers estamos perto da referência (`MemStage::FillDrawHere` 5,3 ms no Fritchii v6.2, 32.168);
+  o ganho vem de custo nosso que ela não tem, não de igualar a forma. Os cortes propostos são desse tipo.
+- **Teste sem código, na rodada seguinte:** `uniform_stream_reuse=keep` sobre `base-nova` (julgado em 32.148 sem a trás
+  saturada) e `keep-verify`.
+- **Pedido ao codador (experimentos desligados, exatos por construção):** (a) `PrepareGroupedStorage` só quando algum
+  storage binding do draw não é contíguo (hoje roda em todo draw e dispatch nativo; `no contiguous run` 0 no log);
+  (b) memo de tradução por página e reaproveitamento do `BufferId` do slot quando a faixa nova cai no mesmo buffer
+  (`uniform binds hits 73,6, misses 478,8` no log), validado por geração do mapa e por `binding_epoch`; (c) modo de
+  controle do `verify` de `draw_handoff` que compara `walk` com `walk`, para decidir as 31 diferenças de 32.195.
+- **Antes da promoção:** uma partida `trap-early-check` (`nrtec`) no Ocarina com 0 diferenças.
+- **Previsões da Carbon (28,5 a 30 ms com este bloco, 21 a 24 depois):** hipótese; a soma de cortes por perfil já errou
+  antes (P-4, 32.164) quando a espera escondia o trabalho, mas hoje a trás está saturada e os cortes têm virado quadro.

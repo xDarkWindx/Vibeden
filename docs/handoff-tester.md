@@ -10,6 +10,9 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - Relatar: quadro, `1% low`, `>40 ms/min`; da linha `Render thread`, `E caught R up by entry` e `E park sleep by site`
   (query, memory flush); a linha `Render catch-ups` (cortes, `R behind`, motivos); `run on E for samples room`; no
   `rccv`, as diferenças (têm de ser 0) e qualquer `[RenderCatchUps]` com `LOG_ERROR`; imagem a olho.
+- **Na mesma sessão, sem código novo (32.205):** dois pares `base-nova` contra `base-nova` com
+  `uniform_stream_reuse=keep` (digitado como em 32.203, a política inteira com o `keep` a mais); uma com `keep-verify`;
+  uma com `native_read_back=trap-early-check` no lugar de `trap-early` (diferenças da linha `Read back early` = 0).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
