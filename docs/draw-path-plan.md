@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | SL, BAL, P-4, QR-1 e o par sem o SL-2 medidos: a espera só mudou de lugar (32.156, 32.170, 32.173). **Ordem aprovada (32.174): tirar trabalho da trás em três passos (queries e fences; escritas; preparo do draw), a espera por último**; base `combo-sl` com `qmd_read=inline`. Passo 1 `aguarda pedido` | 32.156 a 32.174; `critical-path-study.md` 8 |
+| SP | pipeline sem parada global e Trás mais leve | SL, BAL, P-4, QR-1 e o par sem o SL-2 medidos: a espera só mudou de lugar (32.156, 32.170, 32.173). **Ordem aprovada (32.174): tirar trabalho da trás em três passos (queries e fences; escritas; preparo do draw), a espera por último**; base `combo-sl` com `qmd_read=inline`. Passo 1 (`report_fences`, experimento desligado) `entregue` | 32.156 a 32.175; `critical-path-study.md` 8 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -569,3 +569,48 @@ trás de ~24 para 15 a 16 ms de trabalho e de ~8,6 para ~2 ms parada.
 - **Da referência, a forma:** o código por título dela não entra (`AGENTS.md` 4).
 - **Classe:** cada passo entra como experimento atrás de política, desligado (`AGENTS.md` 4.1); promoção com desenho e
   revisão depois da medida.
+
+### 32.175 Relato: passo 1 de 32.174, fences dos releases do SL-2 em lote e reports com fence para a render (`report_fences`) (codador, 2026-11-25; `704a6a19..a562eefd`)
+
+```text
+Item: SP passo 1 (32.174). Commits: `704a6a19..a562eefd` (2 commits). Relato: `draw-path-plan.md` 32.175.
+Harnesses: query-publication `fence.sh`: 19 casos / 200 asserções, -O2, ASan+UBSan e TSan, ordem declarada e sementes 11 e 12;
+  policy-harness: 113 casos / 2.413 asserções, -O2 e ASan+UBSan, ordem declarada e sementes, mais os processos isolados;
+  frame-stats-harness: 521 casos / 1.347.450 asserções, -O2, TSan e ASan+UBSan; back-stats-harness: 47 casos / 1.273
+  asserções, -O2 e ASan+UBSan, ordem declarada e sementes 11 e 12.
+Mutações: 7 de 7 derrubadas por asserção (fence_manager.h 5, PostsQuery 1, projeção da política 1); controle 0 de 3 casos
+  `[batched]`, 0 de 69 `[render-view]`.
+msvc-check: `704a6a19`, 10 arquivos: 9 conferidos com 0 achados; 31 no `fence_manager_deferred.cpp` (parcial, só do harness com stubs).
+Não compilou na nuvem: `vk_rasterizer.cpp`/`.h`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o mecanismo inteiro (fence por lote, posto na render, espera da Frente), a imagem e o ganho na trás.
+Custo esperado: com `own`, um teste de bool por fence da trás e `CarriedOp` de 32 para 48 bytes.
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Política `report_fences`** (`own` padrão, `batched`, `posted`): só age com `release_landing=fenced` e `render_thread=on`;
+  fora disso `[ReportFences] ... is inactive`. Linha `Release fences (report_fences=...)` (split, `medium`): releases no lote
+  por segundo, fences que cobriram lote e releases por fence, os que a trás pôs no lote ela mesma, reports com fence postos na
+  render, e os flushes da trás por motivo (anel seco, dreno da Frente, teto de 32, já coberto). Perfis `rfb` e `rfp`.
+- **O que saiu da trás:** com `batched`, o fence próprio de cada release (`SignalFenceBehind` -> `SignalFenceBatched`); com
+  `posted`, também o `CatchUpRender` e o `CounterReportAt` do report payload ou samples com fence (`TryPostQuery`, carregado no
+  próximo pacote): 3D (`Query`), compute (`NativeQmdScheduler` -> `QueryAtDevice`), puller (`PublishRelease`). A render só
+  junta a operação ao lote; **o fence continua só na trás**, com a render alcançada (`FlushBatchedFences`): fence na render
+  faria `CommitAsyncFlushes` gravar downloads de draws que a trás já preparou e a render ainda não gravou.
+- **Ficou na trás (fora desta entrega):** `TryPostQuery` dos samples (`TryReserveQuery` 0,48 ms, `WfiSyncPages::Note`
+  0,13); `ResetCounter` de tipo que não é samples e o recusado pelo orçamento (`CatchUpRender`); `SignalSyncPoint` (fence
+  próprio, cobre o lote); `WaitForIdle`; o payload sem fence (`PublishEarly`, escrito na hora). O balde de query da trás
+  não chega a 0,5 ms só com isto (hipótese: sobra ~0,7 ms dos samples).
+- **Lacuna decidida, thread:** a Frente espera `fence_batch.pending` (como os carregados) em `WaitRenderAtFrontDrain`; a
+  trás o limpa ao fazer o fence no anel seco ou quando a Frente pede (`FlushCarriedOnBack`). Invariante: a trás nunca dorme
+  com lote sem fence.
+- **Lacuna decidida, publicação:** o report posto leva o escopo de `AcquireAnswer::publishing` da trás no aceite e a render o
+  restaura em `RunCarried`; por isso `CarriedOp` foi de 32 para 48 bytes (o teste de tamanho BC1-D5 mudou para 392).
+- **Riscos para a rodada:** (1) o pouso de um release espera os downloads até o fim do lote, não só até ele (mais
+  conservador, mais tarde); (2) menos `Flush` do scheduler por fence: a GPU pode começar depois; (3) leitura de macro de
+  palavra de semáforo posta: `macro_query_reads=stale` a responde sem alcançar a render (valor velho declarado), `exact`
+  alcança; (4) WFI: o report posto passa pela render antes do WFI posto, na ordem do anel; (5) ordem do SL-2: as operações
+  entram no lote na ordem do fluxo (a render toca na ordem, a trás só depois de alcançá-la) e rodam na ordem depois do fence.
+- **Rodada do Windows:** `combo-sl qmdi rfb` e `rfp` contra `combo-sl qmdi` (roteiro de 32.172); releases por fence e
+  flushes por motivo; `E caught R up by entry` (`query`, `signal fence`); o tempo até o pouso em `Release landing (SL-2)`;
+  engasgo ou canal suspenso preso (lote sem fence); a imagem; no perfil, `FenceManager` e `Query` na trás.
