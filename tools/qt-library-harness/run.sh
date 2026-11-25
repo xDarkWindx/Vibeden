@@ -56,7 +56,7 @@ for header in src/yuzu/theme/commands.h src/yuzu/theme/controller_router.h src/y
 done
 
 # shellcheck disable=SC2086
-"${CXX:-c++}" -std=c++23 -O0 -g0 -fPIC -pthread -DFMT_HEADER_ONLY -DCANNOT_EXPLICITLY_INSTANTIATE -ffunction-sections \
+"${CXX:-c++}" -std=c++23 -O0 -g0 -fPIC -pthread -DFMT_HEADER_ONLY -DCANNOT_EXPLICITLY_INSTANTIATE -DQT_NO_CAST_FROM_ASCII -DQT_NO_CAST_TO_ASCII -ffunction-sections \
     -fdata-sections -Wl,--gc-sections -Isrc -Isrc/yuzu -I"$out" -I"${JSON_INCLUDE:-/usr/include}" $QT_CFLAGS \
     src/yuzu/game/game_list.cpp src/yuzu/game/game_tree.cpp src/yuzu/game/game_grid.cpp \
     src/yuzu/game/game_card.cpp src/yuzu/game/game_list_projection.cpp \

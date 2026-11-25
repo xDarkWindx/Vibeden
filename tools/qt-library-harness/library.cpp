@@ -228,9 +228,9 @@ void ExerciseLibrary() {
     const auto add_games = [&] {
         auto* folder = new GameListDir(UISettings::values.game_dirs[0]);
         source->AddDirEntry(folder);
-        source->AddEntry(Game("Sample Alpha", path, first_program), folder);
-        source->AddEntry(Game("Sample Beta", path, second_program), folder);
-        source->AddEntry(Game("Unrelated", path + ".missing", 0), folder);
+        source->AddEntry(Game(QStringLiteral("Sample Alpha"), path, first_program), folder);
+        source->AddEntry(Game(QStringLiteral("Sample Beta"), path, second_program), folder);
+        source->AddEntry(Game(QStringLiteral("Unrelated"), path + QStringLiteral(".missing"), 0), folder);
         source->DonePopulating({});
         QApplication::processEvents();
         return folder;
@@ -250,10 +250,10 @@ void ExerciseLibrary() {
     Switch(list, Settings::GameListMode::TreeView);
     CHECK(tree->currentIndex().parent() == favorite);
 
-    filter->setText("sample");
+    filter->setText(QStringLiteral("sample"));
     tree->setCurrentIndex(Find(source, first_program, folder->index()));
     Switch(list, Settings::GameListMode::GridView);
-    CHECK(filter->text() == "sample" && projection->rowCount() == 2 && scans == 1);
+    CHECK(filter->text() == QLatin1String("sample") && projection->rowCount() == 2 && scans == 1);
     const auto first = [&] { return Find(projection, first_program); };
     const auto second = [&] { return Find(projection, second_program); };
     const auto second_pos = [&] { return grid->visualRect(second()).center(); };
@@ -262,7 +262,7 @@ void ExerciseLibrary() {
     QTest::mouseClick(grid->viewport(), Qt::LeftButton, {}, second_pos());
     QTest::mouseDClick(grid->viewport(), Qt::LeftButton, {}, second_pos());
     CheckBoot(boot, 1, path, second_program, StartGameType::Normal);
-    CHECK(Program(grid->currentIndex()) == second_program && filter->text() == "sample");
+    CHECK(Program(grid->currentIndex()) == second_program && filter->text() == QLatin1String("sample"));
 
     grid->setCurrentIndex(first());
     SelectContextAction(*grid, second_pos(), QStringLiteral("Start Game"));
@@ -282,39 +282,39 @@ void ExerciseLibrary() {
     SelectContextAction(*grid, second_pos(), QStringLiteral("Configure Game"));
     CHECK(properties_path == path && properties_id == second_program);
 
-    filter->setText("beta");
+    filter->setText(QStringLiteral("beta"));
     boot.emulation_running = true;
     QTest::keyClick(filter, Qt::Key_Return);
     CheckBoot(boot, 4, path, second_program, StartGameType::Normal);
     CHECK(filter->text().isEmpty());
     boot.emulation_running = false;
     list.RestoreAfterLaunch();
-    CHECK(filter->text() == "beta" && Program(grid->currentIndex()) == second_program);
+    CHECK(filter->text() == QLatin1String("beta") && Program(grid->currentIndex()) == second_program);
     Switch(list, Settings::GameListMode::TreeView);
-    CHECK(filter->text() == "beta" && Program(tree->currentIndex()) == second_program && scans == 1);
+    CHECK(filter->text() == QLatin1String("beta") && Program(tree->currentIndex()) == second_program && scans == 1);
 
     start_scan();
     Switch(list, Settings::GameListMode::GridView);
     Switch(list, Settings::GameListMode::TreeView);
     folder = add_games();
-    CHECK(scans == 2 && filter->text() == "beta" && Program(tree->currentIndex()) == second_program);
-    filter->setText("sample");
+    CHECK(scans == 2 && filter->text() == QLatin1String("beta") && Program(tree->currentIndex()) == second_program);
+    filter->setText(QStringLiteral("sample"));
     Switch(list, Settings::GameListMode::GridView);
     folder->removeRow(Find(source, second_program, folder->index()).row());
     CHECK(projection->rowCount() == 1 && Program(grid->currentIndex()) == first_program);
 
-    filter->setText("unrelated");
+    filter->setText(QStringLiteral("unrelated"));
     QTest::keyClick(filter, Qt::Key_Return);
     CHECK(boot.calls.size() == 4);
 
-    source->AddEntry(Game("Zero", path, 0), folder);
-    filter->setText("zero");
+    source->AddEntry(Game(QStringLiteral("Zero"), path, 0), folder);
+    filter->setText(QStringLiteral("zero"));
     QTest::keyClick(filter, Qt::Key_Return);
     CheckBoot(boot, 5, path, 0, StartGameType::Normal);
 
-    const auto copy_path = path + ".copy";
-    source->AddEntry(Game("Sample Alpha", copy_path, first_program), folder);
-    filter->setText("alpha");
+    const auto copy_path = path + QStringLiteral(".copy");
+    source->AddEntry(Game(QStringLiteral("Sample Alpha"), copy_path, first_program), folder);
+    filter->setText(QStringLiteral("alpha"));
     CHECK(projection->rowCount() == 2);
     const auto copy = projection->index(1, 0);
     CHECK(Program(copy) == first_program && copy.data(GameListItemPath::FullPathRole) == copy_path);
@@ -328,7 +328,7 @@ void ExerciseLibrary() {
     source->DonePopulating({});
     CHECK(list.IsEmpty() && projection->rowCount() == 0 && scans == 3);
     Switch(list, Settings::GameListMode::TreeView);
-    CHECK(list.IsEmpty() && scans == 3 && filter->text() == "alpha");
+    CHECK(list.IsEmpty() && scans == 3 && filter->text() == QLatin1String("alpha"));
 }
 
 void ExerciseEmptyFolder() {
@@ -377,9 +377,9 @@ void ExerciseEmptyFolder() {
     Switch(list, Settings::GameListMode::GridView);
     CHECK(placeholder.isVisible() && !list.isVisible() && scans == 1);
 
-    source->AddEntry(Game("Alpha", directory.filePath("alpha.nsp"), first_program), folder);
+    source->AddEntry(Game(QStringLiteral("Alpha"), directory.filePath(QStringLiteral("alpha.nsp")), first_program), folder);
     CHECK(list.isVisible() && !placeholder.isVisible());
-    list.findChild<QLineEdit*>()->setText("no matching title");
+    list.findChild<QLineEdit*>()->setText(QStringLiteral("no matching title"));
     CHECK(list.isVisible() && !placeholder.isVisible());
     folder->removeRow(0);
     CHECK(placeholder.isVisible() && !list.isVisible() && scans == 1);

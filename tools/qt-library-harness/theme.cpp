@@ -941,10 +941,10 @@ void ExerciseThemeStatusChips() {
     // The window's own indicator keeps its object name (the file QSS selects on it) and gets the tag.
     QPushButton renderer(QStringLiteral("VULKAN"));
     renderer.setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    renderer.setProperty(DesktopTheme::StatusChipProperty, "renderer");
+    renderer.setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("renderer"));
     QPushButton aa(QStringLiteral("NO AA"));
     aa.setObjectName(QStringLiteral("TogglableStatusBarButton"));
-    aa.setProperty(DesktopTheme::StatusChipProperty, "aa");
+    aa.setProperty(DesktopTheme::StatusChipProperty, QStringLiteral("aa"));
     renderer.resize(80, 30);
     aa.resize(80, 30);
     const auto edge = [](QPushButton& b) { return b.grab().toImage().pixelColor(0, 15).name(); };

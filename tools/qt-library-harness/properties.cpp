@@ -154,12 +154,12 @@ void ExerciseProperties() {
             };
             CHECK(find_text("display_title_id") ==
                   QStringLiteral("%1").arg(id, 16, 16, QLatin1Char{'0'}).toUpper());
-            CHECK(find_text("display_filename") == "entry.nsp");
-            CHECK(find_text("display_format") == "unknown");
-            CHECK(find_text("display_size") == "128");
-            auto* icon = dialog->findChild<QGraphicsView*>("icon_view");
+            CHECK(find_text("display_filename") == QLatin1String("entry.nsp"));
+            CHECK(find_text("display_format") == QLatin1String("unknown"));
+            CHECK(find_text("display_size") == QLatin1String("128"));
+            auto* icon = dialog->findChild<QGraphicsView*>(QStringLiteral("icon_view"));
             CHECK(icon && icon->scene()->items().empty());
-            auto* box = dialog->findChild<QDialogButtonBox*>("buttonBox");
+            auto* box = dialog->findChild<QDialogButtonBox*>(QStringLiteral("buttonBox"));
             CHECK(box && box->button(QDialogButtonBox::Ok)->isEnabled());
             QTest::mouseClick(box->button(QDialogButtonBox::Ok), Qt::LeftButton);
         });
