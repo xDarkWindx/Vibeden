@@ -19,6 +19,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/draw_handoff.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
@@ -1390,6 +1391,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(capture_hits), per_s(capture_sorts),
                per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
                per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
+    // docs/draw-path-plan.md 32.193 (draw_handoff): only with the policy off walk; its alarm is a verify difference.
+    if (const auto handoff = static_cast<VideoCommon::DrawHandoff::Mode>(Core::Policy::Session().draw_handoff);
+        handoff != VideoCommon::DrawHandoff::Mode::Walk) {
+        const auto totals = VideoCommon::DrawHandoff::Take(VideoCommon::DrawHandoff::counters);
+        STATS_LINE(Split, Medium, totals.verify_mismatches != 0, "{}",
+                   VideoCommon::DrawHandoff::Line(handoff, totals, seconds));
+    }
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
         // NAF-M (docs/draw-path-plan.md 32.131): where the time of a forced wait goes, from the front and the fence thread:

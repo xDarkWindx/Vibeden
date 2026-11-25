@@ -612,8 +612,8 @@ inline constexpr std::array<Machine::Mode, 5> kNativeReadBackModes{{
      "default"},
 }};
 // draw_handoff (experiment, docs/draw-path-plan.md 32.193): how the back thread hands a posted draw to the render thread
-// (render_thread=on). "walk" (the default) as before: the packet's constant buffer bindings are found by comparing all 90
-// of them with the last packet's, and the handle capture walks the five stages. "lean" (experiment): the engine notes
+// (render_thread=on). "walk" (the default) as before: the packet's constant buffer bindings are found by comparing all
+// 160 of them with the last packet's, and the handle capture walks the five stages. "lean" (experiment): the engine notes
 // the bindings ProcessCBBind writes and only those are compared, and the capture skips the stages without texture or
 // image descriptors; the packet R plays is the same. "verify": builds both ways, counts and logs the differences, posts
 // the walk's packet. Read once per process. No alias. Destination: promotion or retirement after the measure.

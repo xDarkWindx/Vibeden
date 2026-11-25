@@ -170,7 +170,7 @@ inline constexpr std::uint64_t kLoggedDifferences = 16;
 struct Counters {
     std::atomic<std::uint64_t> draws{};            ///< draws posted with lean or verify
     std::atomic<std::uint64_t> updates{};          ///< view updates filled (draws and other packets, syncs)
-    std::atomic<std::uint64_t> bindings_looked{};  ///< bindings compared by the lean way (the walk compares 90)
+    std::atomic<std::uint64_t> bindings_looked{};  ///< bindings compared by the lean way (the walk compares kWalkBindings)
     std::atomic<std::uint64_t> view_bytes{};       ///< bytes of view state the updates carry (see the line)
     std::atomic<std::uint64_t> capture_stages_skipped{};
     std::array<std::atomic<std::uint64_t>, kFallbacks> fallbacks{};
