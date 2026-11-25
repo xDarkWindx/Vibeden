@@ -500,3 +500,45 @@ Parei por: fim da entrega.
 - **Antes da promoção:** uma partida `trap-early-check` (`nrtec`) no Ocarina com 0 diferenças.
 - **Previsões da Carbon (28,5 a 30 ms com este bloco, 21 a 24 depois):** hipótese; a soma de cortes por perfil já errou
   antes (P-4, 32.164) quando a espera escondia o trabalho, mas hoje a trás está saturada e os cortes têm virado quadro.
+
+### 32.206 Rodada do Windows de 32.204 e 32.205: `rcc` empata com o `base-nova`, `keep` fica 1,6 ms mais lento, as conferências dão 0 (testador, 2026-11-25; build `74e394fc`, `Release`; logs `db5a540`)
+
+Ocarina embaixo da sacada, onze `medio` na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da janela.
+Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6); linhas, média da janela.
+Imagem a olho no print da cena: igual em todas. `keep`, `keep-verify` e `trap-early-check` foram digitados como
+`custom` (o `keep` somado ao `base-nova`; o check com a política inteira, trocando `trap-early`).
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| `base-nova` (1) | `171146` | 34,1 ms | 23,0 | 18 | 25 |
+| `base-nova rcc` (1) | `171330` | 34,5 ms | 22,3 | 32 | 18 |
+| `base-nova` (2) | `171513` | 34,2 ms | 16,3 | 22 | 22 |
+| `base-nova rcc` (2) | `171657` | 33,8 ms | 23,8 | 14 | 24 |
+| `base-nova rccv` (não conta) | `171841` | 34,1 ms | 24,3 | 14 | 22 |
+| `base-nova` (3) | `172120` | 33,7 ms | 18,3 | 8 | 20 |
+| `base-nova` + `keep` (1) | `172304` | 35,8 ms | 23,0 | 32 | 24 |
+| `base-nova` (4) | `172447` | 34,7 ms | 23,6 | 18 | 19 |
+| `base-nova` + `keep` (2) | `172631` | 35,8 ms | 22,4 | 40 | 20 |
+| `base-nova` + `keep-verify` (não conta) | `172823` | 37,3 ms | 22,2 | 108 | 21 |
+| `trap-early-check` (não conta) | `173422` | ~56 ms (~18 FPS) | | | |
+
+- **`rcc` (32.204):** médias `base-nova` 34,15 ms (1 e 2) e `rcc` 34,15 ms; ruído entre as duas de cada braço 0,1 e
+  0,7 ms.
+- **Linha `Render thread`, `base-nova` (1 e 2) contra `rcc` (1 e 2):** `E caught R up` 3.440 e 3.400/s contra ~2.400 e
+  2.540/s; por entrada, `query` 1.490 e 1.510/s contra ~810 e 783/s, `memory flush` 606 e 604/s contra ~312 e 313/s.
+  `E park sleep by site` (ms/s): `query` 10,2 e 10,0 contra 1,7 e 1,76; `memory flush` 7,6 e 5,5 contra ~0,1 e 0,02;
+  **`wait for idle` 0,75 e 0,6 contra 10,4 a 11,9 e 10,6**. `E slept` 20,7 e 18,2 ms/s contra ~15 e 15,7 ms/s.
+  `run on E for samples room` 1.710 e 1.680/s contra ~1.500 e 1.690/s.
+- **Linha `Render catch-ups` (`rcc` 1 e 2):** liberações cortadas 2.940 e 2.990/s (`R behind` 1.010 e 1.040/s); flushes
+  cortados 2.270 e 2.300/s (`R behind` 302 e 315/s); alcançadas por motivo: `no address` 290 e 296/s, `marking
+  uncertain` 1,5 e 1,6/s, os outros 0/s. **`rccv`:** comparados 5.240/s, diferenças 0 na janela e 0 no total; a única
+  linha `[RenderCatchUps]` é o anúncio do modo, em `Info`.
+- **`uniform_stream_reuse=keep` (32.205):** médias `base-nova` 34,2 ms (3 e 4) e `keep` 35,8 ms (as duas iguais): 1,6
+  ms mais lento. Na linha `Uniform stream reuse` do `keep`: mantidos 90 e 89 mil/s, desviados 273 e 271 mil/s, faltas
+  `untracked` 35 e 34 mil/s. **`keep-verify`:** `verify mismatches` 0 nas 19 linhas da sessão.
+- **`trap-early-check`:** `checked reads` ~1.250/s na cena (4,3 MiB/s), `differing 0 reads, 0 bytes` nas 51 linhas da
+  sessão. A cena roda a ~18 FPS, fora da faixa do `wait_stable` (25 a 50 ms): a rota parou ali, e o `quit` foi dado à
+  mão depois de mais de 40 s na cena (sem janela de quadro).
+- **Travamento ao fechar, no `trap-early-check`:** a mesma assinatura de 32.195 (`Force stopping EmuThread` duas vezes,
+  o `quit`, o fim do FrameStats aos 226,1 s, o processo sem responder); encerrado à força, log salvo. As outras dez fecharam.
+- **Ressalvas:** uma partida de cada braço de conferência; draws por quadro diferem (18 a 25).
