@@ -84,7 +84,7 @@ headers or sources named in its `run.sh` header against small stand-ins, with Ca
   (`python3 -I tools/docs-check/docs_check.py --check`); `archive` moves sections to the doc's record, text unchanged;
   `--commits <base>..<head>` checks the commit message limits of AGENTS.md 3. Tests:
   `python3 -I tools/docs-check/test_docs_check.py`.
-- `common`: shared pieces of the harnesses (the mutation executor).
+- `common`: shared pieces of the harnesses (the mutation executor). A test case that runs past `MUTANT_CASE_TIMEOUT_S` (default 120 s) is killed and reported as hung, an executor error: a mutation that turns a wait into an endless one no longer hangs the round.
 - [Windows build, deploy and profiles](./windows/README.md) (`vibeden.ps1`).
 
 ### Cloud environment (from AGENTS.md 6)

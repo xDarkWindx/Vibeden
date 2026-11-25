@@ -55,11 +55,31 @@ def classify(returncode, stdout, protocol):
                         f"{len(failed)} failed assertions, assertions passed {totals.get('successes')}")
 
 
+def case_timeout(env=None):
+    """Seconds one test case may run before it counts as hung (MUTANT_CASE_TIMEOUT_S in the case's environment, else
+    the process's, default 120). A mutation can turn a wait into an endless one; without a limit the whole round hangs
+    with no result."""
+    value = (env if env is not None else os.environ).get("MUTANT_CASE_TIMEOUT_S", os.environ.get("MUTANT_CASE_TIMEOUT_S", "120"))
+    try:
+        seconds = float(value)
+    except ValueError as error:
+        raise ExecutorError(f"MUTANT_CASE_TIMEOUT_S={value!r} is not a number") from error
+    if seconds <= 0:
+        raise ExecutorError(f"MUTANT_CASE_TIMEOUT_S={value!r} must be positive")
+    return seconds
+
+
 def run_case(binary, spec, env, log, protocol):
-    """Run one Catch2 selection (it must select exactly one test case) and classify it."""
+    """Run one Catch2 selection (it must select exactly one test case) and classify it. A case still running after
+    case_timeout() is killed and reported as an ExecutorError ("hung"): never a kill, never a pass."""
+    timeout = case_timeout(env)
     try:
         result = subprocess.run([str(binary), spec, "--reporter", "xml"], env=env, text=True,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        partial = error.stdout.decode(errors="replace") if isinstance(error.stdout, bytes) else (error.stdout or "")
+        Path(log).write_text(partial + f"\n--- hung: no result within {timeout:g} s ---\n")
+        raise ExecutorError(f"hung: no result within {timeout:g} s (MUTANT_CASE_TIMEOUT_S)") from error
     except OSError as error:
         raise ExecutorError(f"cannot run {binary}: {error}") from error
     Path(log).write_text(result.stdout + "\n--- stderr ---\n" + result.stderr)
@@ -93,6 +113,7 @@ CONTROLS = [
     ("control unexpected exception", "error"),
     ("control no assertions", "error"),
     ("control matching nothing", "error"),
+    ("control hang", "error"),
 ]
 
 
@@ -140,7 +161,9 @@ def run_controls(directory, env):
     print("== protocol controls: fixed42, count, Windows fatal status: passed", flush=True)
     for index, (name, expected) in enumerate(CONTROLS):
         try:
-            got = run_case(binary, case_spec(name), env, directory / f"case-{index:02d}.log", protocol)
+            # The hang control must end by the timeout, kept short so the controls stay fast.
+            case_env = dict(env, MUTANT_CASE_TIMEOUT_S="2") if name == "control hang" else env
+            got = run_case(binary, case_spec(name), case_env, directory / f"case-{index:02d}.log", protocol)
         except ExecutorError:
             got = "error"
         print(f"== control {name!r}: {got}", flush=True)
