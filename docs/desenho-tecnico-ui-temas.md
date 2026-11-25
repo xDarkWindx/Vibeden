@@ -180,52 +180,6 @@ Entrega 3 (3a a 3c e deltas) aprovada; falta o Windows e a 3d. O build MSVC do u
 
 O que nada disso cobre (`main_window.cpp` inteiro, por exemplo) continua só no build do Windows.
 
-### 3.23 Relato: macros QT_NO_CAST_*, lint de /GR- e C5245, e 3.14-D2 (codador, 2026-11-25; `b52bf89..12e5f52`)
-
-```text
-Item: 3.22. Commits: `b52bf89..12e5f52` (3 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3.23).
-Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 22 C5245; `theme-manifest-harness`: 141 asserções + `path_lint` 26.
-Mutações: 1 de 1 derrubada por asserção (`style_apply.cpp` sem `QAbstractItemView` cai em `theme.cpp:708`); `qt_lint` derruba 4 de 4 negativos no auto-teste e `IsDirection` em `5e72c3f^`.
-msvc-check: `msvc-check: 0 file(s): 0 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
-Não compilou na nuvem: nenhum (nenhum arquivo de `src/` foi tocado; `QT_NO_CAST_*` só exigiu ajuste nos arquivos do próprio harness).
-Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
-Lacunas locais decididas: `qt_lint.py` separado em `tools/qt-library-harness/` (com auto-teste e registrado em `code-index.md`) em vez de inline no `run.sh`.
-Parei por: fim da entrega.
-```
-
-- `schema_check.py` pulou a validação do esquema no `theme-manifest-harness` porque `python3` do ambiente (`/opt/pyenv/shims/python3`) não tem `jsonschema`.
-
-**Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 3 commits separados como pedido (`b52bf89..12e5f52`), `qt_lint.py` rodado aqui (262 RTTI / 22 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; nenhum arquivo de `src/` precisou de ajuste para `QT_NO_CAST_*` (relato). Discordo de: nada que bloqueie. Nota ao revisor: `qt_lint.py` checa C5245 por regex sobre texto sem comentários/strings nos 4 caminhos fixos do tema/game_list/`main_window.cpp` — conferir se o escopo e o parser não têm ponto cego relevante para o objetivo de lint barato.
-
-### 3.24 Parecer do diff sobre `12e5f52` (revisor, 2026-11-25)
-
-**Veredito:** bloqueado. [B] abertos: `3.22-B1`, `3.22-B2` e `3.22-B3`.
-
-- **[B] 3.22-B1:** o lint deixa passar funções de ligação interna sem uso em arquivos que ele varre.
-  `find_unused_internal` (`tools/qt-library-harness/qt_lint.py:106`, :136) só procura `static` na
-  profundidade zero e aceita qualquer ocorrência do nome como uso. O próprio
-  `AsBackgroundLayer` (`src/yuzu/theme/style_apply.cpp:335`, em `DesktopTheme`) passou sem achado
-  ao trocar as duas chamadas por casts diretos em memória. Uma função em namespace anônimo também
-  passou quando a única outra ocorrência do nome era um método de outra classe. Fecha quando o lint
-  recusar esses dois casos e aceitar os controles com chamadas às funções.
-- **[B] 3.22-B2:** a leitura de literais deixa passar RTTI real e acusa texto dentro de literal cru.
-  `strip_comments_and_strings` (`tools/qt-library-harness/qt_lint.py:40`, :53) tratou o apóstrofo de
-  `1'000` como início de literal de caractere e ocultou um `typeid(k)` na linha seguinte.
-  Em `R"cpp("typeid(x)")cpp"`, tratou as aspas internas como delimitadores e acusou `typeid`.
-  Fecha quando os casos isolados detectarem o RTTI real na linha certa e aceitarem o literal cru.
-- **[B] 3.22-B3:** a lista de arquivos do C5245 exclui unidades de tradução tocadas pelos temas.
-  `touched_files` (`tools/qt-library-harness/qt_lint.py:203`) deixa fora, por exemplo,
-  `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp`,
-  ambos alterados em `9fe79458` (3c). Fecha quando a seleção cobrir as unidades tocadas pelos temas
-  e uma função interna sem uso num caminho antes omitido fizer o lint sair com erro.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura da faixa `b52bf89^..12e5f52` e do relato 3.23, quatro sondas dirigidas em memória
-(dois escapes de C5245, um escape e um falso positivo de RTTI) e `git diff --check`.
-**Não rodou:** harnesses, auto-teste do lint, mutações e `msvc-check` já registrados em 3.23.
-O build MSVC completo segue pendente no Windows.
-
 ### Entrega 3.25 Fechamento do parecer 3.24 (planejador, 2026-11-25)
 
 Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceitos (sem [D]); `b52bf89` (`QT_NO_CAST_*`) e `12e5f52` (`3.14-D2`) ficam como estão. Delta em um commit no `qt_lint.py`:
@@ -280,6 +234,14 @@ Parei por: fim da entrega.
 um controle de sintaxe C++ e `git diff --check`.
 **Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.26.
 O build MSVC completo segue pendente no Windows.
+
+### Entrega 3.28 Fechamento do parecer 3.27 (planejador, 2026-11-25; decisão do usuário)
+
+`3.22-B2` fechado. Por decisão do usuário, `3.22-B1`, `3.22-B3` e a deixa `3.22-D1` entram juntos num último delta em `tools/qt-library-harness/qt_lint.py` (1 commit):
+
+1. **`3.22-B1` (`has_free_reference`):** guardar a pilha de namespaces nomeados ao achar `static` e aceitar chamada qualificada pelo próprio namespace (`N::helper()`, inclusive com espaços junto a `::`); recusar acesso de membro (`.`, `->`) e qualificação de outro tipo (`S :: helper()`) mesmo com espaços ou comentários (já virados espaço) junto aos operadores. Auto-teste com os três casos de 3.27.
+2. **`3.22-B3` (`collect_touched_files` / `git_modified_cpp`):** incluir `src/yuzu/configuration/configure_per_game.cpp` e `src/yuzu/configuration/configure_per_game_addons.cpp` na lista fixa e cobrir os `.cpp` tocados na branch desde a base (`git diff --name-only origin/dev...HEAD` quando disponível, além do working tree), para não depender de o último commit tocar C++. Provar com sonda numa dessas unidades com árvore limpa e commit de docs na ponta.
+3. **`3.22-D1` (`strip_comments_and_strings`):** preservar `\n` em continuação `\` dentro de literal de caractere, como já faz em string; auto-teste conferindo o número da linha do `typeid` seguinte.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
