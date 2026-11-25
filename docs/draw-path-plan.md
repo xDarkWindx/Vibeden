@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | `base-nova` 32 a 34 ms. Travamento ao fechar, crash ao parar e travamento na abertura corrigidos (32.210, 32.213), falta Windows. `gsn`, `upm` e `rcc` retirados. **Base nova padrão no `dev`:** `entregue` (32.215); faltam revisão e rodada final | 32.205 a 32.215; `critical-path-study.md` 9 |
+| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada: aprovado com [D] (32.216).** Falta a rodada final do testador e os [D] D1, D6, D7, D8 com a retirada de `draw_handoff` (codador). Antes do `main`: um jogo de Switch 1 e os fechamentos (D2) | 32.209 a 32.216; `critical-path-study.md` 9 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -181,169 +181,6 @@ codador estão no registro, rótulos 13 e 13.1; a leitura dos perfis sem estatí
 - **Pare se:** algum dos 4 chamadores (`Clear`, `WaitForIdle`, `SignalFenceCoalesced*`, `Query`) tiver dependência oculta em `buffer_cache.mutex` ou na fila de `CoreTiming`/`memory_manager` em E que exija execução síncrona — nesse caso, mantenha `CatchUpRender(site)` para aquele caso, registre o porquê e siga com os demais.
 
 ## 34. Colocação das threads da GPU (`gpu_thread_placement`) e relógio inline no JIT (`CNTPCT`) (planejador, 2026-11-19; sobre `71204fc`)
-### 32.201 Leitura de 32.200 e o desenho curto da promoção da base nova (planejador, 2026-11-25; logs `699e1a2`, guardados em `docs/logs/2026-11-25-iur-a437a98/`)
-
-- **`inline_upload_runs=run`: −2,2 ms, medido.** Dois pares alternados: 36,3 contra 34,1 ms, ruído 0,3 e 0,2 ms; o upload
-  inline cai de 9,8% para 3,5% da trás; sequências de ~40 palavras; os dois contadores de erro em 0; imagem igual.
-- **O que sobra de alcance da render pela trás** (`E caught R up by entry`, igual nos dois braços, ~3.400/s): query 1.535/s
-  (9,7 ms/s parada), espera de ocioso 834/s, flush de memória 607/s (4,1 ms/s), cópia 132/s, draw emprestado 123/s.
-- **Base nova para promoção, onze políticas** (as dez de 32.198 e `inline_upload_runs=run`). Por política, o que é e o
-  que a derrubaria:
-
-| Política | Natureza | Medida que a sustenta | Derruba |
-| --- | --- | --- | --- |
-| `gpu_thread_placement=pin` | afinidade, só Windows | Base `pin` (34) | quadro pior em CPU com menos núcleos físicos |
-| `render_thread=on` | mitigação declarada (PD-2) | Combo (29 a 32) | imagem errada ou dono violado (`owner checks` ≠ 0) |
-| `macro_query_reads=stale` | **relaxado declarado** | PD2-E5-M1 (32.20) | macro que lê contador e decide imagem |
-| `gpu_written_lists=indirect` | exato por construção (SL-5) | 32.158 | `verify` com diferença |
-| `front_wake=event`, `acquire_equal=latched`, `front_release_notes=all` | SL-1, 3, 4; leitura sem trava declarada no 3 | 32.156, 32.173 | travamento de canal (alarme de 1 s) |
-| `qmd_read=inline` | exato por construção | 32.169 (`verify` 0) | `verify` com diferença no escopo inline |
-| `native_acquire_fences=idle` | **só com as armadilhas ativas no canal** | 32.194, 32.197 | imagem errada em título sem armadilhas |
-| `native_read_back=trap-early` | resíduo declarado (escrita da CPU segurada sobrescrita no pouso) | 32.189, 32.194, 32.197 | `trap-early-check` com diferença; brilho errado |
-| `inline_upload_runs=run` | exato (mesmos bytes, mesma ordem) | 32.200 | os dois contadores ≠ 0 |
-
-- **Regra que a promoção acrescenta:** `idle` vira efetivo só num canal em que `native_read_back` arma (canal nativo);
-  fora dele vale `quiet`, com o log dizendo qual valeu. Sem isso, um título de Switch 1 perderia o dado que a espera
-  entregava (V1.5). Precisa de código (pedido ao codador) e de um jogo de Switch 1 medido antes do `main`.
-- **Revisão do diff:** das armadilhas de leitura (32.182, 32.186, 32.188), do `inline_upload_runs` (32.199) e das SL-1,
-  3, 4 e 5, que nunca passaram pelo revisor (`inbox/reviewer.md`, depois do DS-1).
-- **Até a revisão:** a base fica como perfil (`play` não muda); o testador mede sempre com ela como controle.
-
-### 32.205 Parecer sobre a revisão de rota da Carbon: o próximo bloco é o lado de buffers do draw (planejador, 2026-11-25; captura `anexo-perfil-cpu-nrte-b926b3c.json.gz`, log `160243`)
-
-- **Concordo com o rumo:** com a trás saturada, o maior bloco dela é `GraphicsPipeline::ConfigureSplitImpl` (~20% da trás,
-  ~6 ms; conferido na captura), e ninguém o atacava; o pedido de query e flush (32.204) vale pouco (~3,6%).
-- **Ressalva:** no lado de buffers estamos perto da referência (`MemStage::FillDrawHere` 5,3 ms no Fritchii v6.2, 32.168);
-  o ganho vem de custo nosso que ela não tem, não de igualar a forma. Os cortes propostos são desse tipo.
-- **Teste sem código, na rodada seguinte:** `uniform_stream_reuse=keep` sobre `base-nova` (julgado em 32.148 sem a trás
-  saturada) e `keep-verify`.
-- **Pedido ao codador (experimentos desligados, exatos por construção):** (a) `PrepareGroupedStorage` só quando algum
-  storage binding do draw não é contíguo (hoje roda em todo draw e dispatch nativo; `no contiguous run` 0 no log);
-  (b) memo de tradução por página e reaproveitamento do `BufferId` do slot quando a faixa nova cai no mesmo buffer
-  (`uniform binds hits 73,6, misses 478,8` no log), validado por geração do mapa e por `binding_epoch`; (c) modo de
-  controle do `verify` de `draw_handoff` que compara `walk` com `walk`, para decidir as 31 diferenças de 32.195.
-- **Antes da promoção:** uma partida `trap-early-check` (`nrtec`) no Ocarina com 0 diferenças.
-- **Previsões da Carbon (28,5 a 30 ms com este bloco, 21 a 24 depois):** hipótese; a soma de cortes por perfil já errou
-  antes (P-4, 32.164) quando a espera escondia o trabalho, mas hoje a trás está saturada e os cortes têm virado quadro.
-
-### 32.206 Rodada do Windows de 32.204 e 32.205: `rcc` empata com o `base-nova`, `keep` fica 1,6 ms mais lento, as conferências dão 0 (testador, 2026-11-25; build `74e394fc`, `Release`; logs `db5a540`)
-
-Ocarina embaixo da sacada, onze `medio` na mesma sessão, pela rota (`7fa73bf5`), nenhum comando dentro da janela.
-Janela de 30 s, de 5 a 35 s depois do `wait_stable` (do `quit` menos 36 ao `quit` menos 6); linhas, média da janela.
-Imagem a olho no print da cena: igual em todas. `keep`, `keep-verify` e `trap-early-check` foram digitados como
-`custom` (o `keep` somado ao `base-nova`; o check com a política inteira, trocando `trap-early`).
-
-| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
-| --- | --- | --- | --- | --- | --- |
-| `base-nova` (1) | `171146` | 34,1 ms | 23,0 | 18 | 25 |
-| `base-nova rcc` (1) | `171330` | 34,5 ms | 22,3 | 32 | 18 |
-| `base-nova` (2) | `171513` | 34,2 ms | 16,3 | 22 | 22 |
-| `base-nova rcc` (2) | `171657` | 33,8 ms | 23,8 | 14 | 24 |
-| `base-nova rccv` (não conta) | `171841` | 34,1 ms | 24,3 | 14 | 22 |
-| `base-nova` (3) | `172120` | 33,7 ms | 18,3 | 8 | 20 |
-| `base-nova` + `keep` (1) | `172304` | 35,8 ms | 23,0 | 32 | 24 |
-| `base-nova` (4) | `172447` | 34,7 ms | 23,6 | 18 | 19 |
-| `base-nova` + `keep` (2) | `172631` | 35,8 ms | 22,4 | 40 | 20 |
-| `base-nova` + `keep-verify` (não conta) | `172823` | 37,3 ms | 22,2 | 108 | 21 |
-| `trap-early-check` (não conta) | `173422` | ~56 ms (~18 FPS) | | | |
-
-- **`rcc` (32.204):** médias `base-nova` 34,15 ms (1 e 2) e `rcc` 34,15 ms; ruído entre as duas de cada braço 0,1 e
-  0,7 ms.
-- **Linha `Render thread`, `base-nova` (1 e 2) contra `rcc` (1 e 2):** `E caught R up` 3.440 e 3.400/s contra ~2.400 e
-  2.540/s; por entrada, `query` 1.490 e 1.510/s contra ~810 e 783/s, `memory flush` 606 e 604/s contra ~312 e 313/s.
-  `E park sleep by site` (ms/s): `query` 10,2 e 10,0 contra 1,7 e 1,76; `memory flush` 7,6 e 5,5 contra ~0,1 e 0,02;
-  **`wait for idle` 0,75 e 0,6 contra 10,4 a 11,9 e 10,6**. `E slept` 20,7 e 18,2 ms/s contra ~15 e 15,7 ms/s.
-  `run on E for samples room` 1.710 e 1.680/s contra ~1.500 e 1.690/s.
-- **Linha `Render catch-ups` (`rcc` 1 e 2):** liberações cortadas 2.940 e 2.990/s (`R behind` 1.010 e 1.040/s); flushes
-  cortados 2.270 e 2.300/s (`R behind` 302 e 315/s); alcançadas por motivo: `no address` 290 e 296/s, `marking
-  uncertain` 1,5 e 1,6/s, os outros 0/s. **`rccv`:** comparados 5.240/s, diferenças 0 na janela e 0 no total; a única
-  linha `[RenderCatchUps]` é o anúncio do modo, em `Info`.
-- **`uniform_stream_reuse=keep` (32.205):** médias `base-nova` 34,2 ms (3 e 4) e `keep` 35,8 ms (as duas iguais): 1,6
-  ms mais lento. Na linha `Uniform stream reuse` do `keep`: mantidos 90 e 89 mil/s, desviados 273 e 271 mil/s, faltas
-  `untracked` 35 e 34 mil/s. **`keep-verify`:** `verify mismatches` 0 nas 19 linhas da sessão.
-- **`trap-early-check`:** `checked reads` ~1.250/s na cena (4,3 MiB/s), `differing 0 reads, 0 bytes` nas 51 linhas da
-  sessão. A cena roda a ~18 FPS, fora da faixa do `wait_stable` (25 a 50 ms): a rota parou ali, e o `quit` foi dado à
-  mão depois de mais de 40 s na cena (sem janela de quadro).
-- **Travamento ao fechar, no `trap-early-check`:** a mesma assinatura de 32.195 (`Force stopping EmuThread` duas vezes,
-  o `quit`, o fim do FrameStats aos 226,1 s, o processo sem responder); encerrado à força, log salvo. As outras dez fecharam.
-- **Ressalvas:** uma partida de cada braço de conferência; draws por quadro diferem (18 a 25).
-### 32.207 Relato: o lado de buffers do draw sem a preparação agrupada desnecessária, com memo de página no bind de uniforme e o controle `verify-self` (codador, 2026-11-25; `ddfea7a3..fa218668`)
-
-Três experimentos do pedido de 32.205, **entregues, desligados por padrão**. Políticas, modos e linhas: `env-switches.md`
-(`grouped_storage`, `uniform_page_memo`, `draw_handoff=verify-self`); perfis `gsn`, `gsv`, `upm`, `upmv`, `dhs`.
-
-```text
-Item: lado de buffers do draw (32.205), (a), (b) e (c). Commits: `ddfea7a3..fa218668` (7 commits) e o deste relato.
-Harnesses: policy-harness: 136 casos / 2.771 asserções, -O2 e ASan+UBSan, três ordens, mais os isolados;
-  frame-stats-harness: 554 casos / 1.357.054 asserções, -O2, TSan, ASan+UBSan ([grouped-storage] 5 casos / 60,
-  [uniform-page-memo] 4 / 47, [draw-handoff] 9 / 2.074); back-stats-harness: 48 casos / 1.279 asserções.
-Mutações: 25 de 25 (grouped-storage-gate-mutants.py), 18 de 18 (uniform-page-memo-mutants.py), 29 de 29 e 8 de 8
-  (draw-handoff-mutants.py, 5 novas), todas por asserção; controles 0 de 5, 0 de 4, 0 de 9.
-msvc-check: base `a3d9d4e5`: 14 arquivos, 0 achados; `--all-lines` em `vk_buffer_cache_base.cpp` (instancia o cache): limpo.
-Não compilou na nuvem: os corpos novos de `buffer_cache.h` e `vk_rasterizer.cpp` (só a sintaxe do msvc-check). O
-  storage-cache-harness não compila desde a base `a3d9d4e5` (14 erros das leituras de volta: `read_traps_policy`,
-  `early_pending`, `NoteGuestWrite`); não rodou.
-Só o Windows confirma: o mecanismo, `gsv` e `upmv` com 0 diferenças, a contagem do `dhs`, a imagem e o ganho na trás.
-Custo esperado: desligados, um teste de modo por `DoUpdate*Buffers`, um por bind de uniforme que erra o memo exato e um por
-  `FindBuffer` de uniforme; ligados, ver abaixo.
-Lacunas locais decididas: abaixo.
-Parei por: fim da entrega.
-```
-
-- **(a) `grouped_storage=needed`, o que a trás deixa de fazer por draw e dispatch nativo:** `PrepareGroupedStorage`
-  (`buffer_cache.h`: montar a lista, ordenar faixas, `VirtualRangeCache::Query` por grupo, conferir alias, `FindBuffer`
-  por binding) quando `GroupedStorageGate::Decide` acha cada binding nulo ou uma faixa contígua no device, sem sobreposição
-  em GPU ou device salvo a mesma faixa. Aí `UpdateStorageBuffers` resolve cada um por `ResolveStorageBinding`, com o memo de
-  7.9.37 (na base, sob storage agrupado, o memo nunca rodava: `storage resolution hits 0, misses 0` no log `160243`). Mesmo
-  resultado: com grupos de uma faixa a preparação chama o mesmo `FindBuffer(device_addr, size)` por membro.
-- **Por que `UpdateStorageBuffers` zerava o `buffer_id`:** a preparação é quem resolve sob storage agrupado; o caminho
-  normal só precisa do binding com endereços (postos no bind) e do `ResolveStorageBinding`, que o `needed` volta a chamar.
-- **(b) `uniform_page_memo=on`, por bind que erra o memo exato:** o `GpuToCpuAddress` vira a base da última página do
-  slot mais o deslocamento (`UniformPageMemo::Slot::Translate`, grão `MemoryManager::TranslationGrainBits`, 4 KiB), e o
-  `FindBuffer` do `UpdateUniformBuffers` some quando a faixa nova cabe no buffer que o slot já tinha
-  (`KeepUniformBuffer`: canal, `binding_epoch` desde a resolução, binding anterior ainda nele). A referência
-  (`fritchii-v6` `c36d853a`, `TranslateBind`) só tem a tradução; o buffer guardado é nosso. O `origin/main` dela
-  (`dbd3d091`) não foi lido: o isolamento do worktree recusa git fora dele; li o checkout.
-- **(c) `draw_handoff=verify-self`:** `Capture` e `SelfStages` (`vk_rasterizer.cpp`) fazem a varredura dos dois lados, sem
-  notas (`DrawHandoff::UsesNotes`); a linha separa as diferenças da captura (`verify_capture_mismatches`) em `verify` e em
-  `verify-self`. Leitura do resultado: `dhs` com diferenças na captura parecidas com as 31 do `dhv` põe a culpa na leitura
-  dupla; `dhs` em 0 e `dhv` acima põe no `lean`.
-- **Estimativa por leitura (hipótese; captura `nrte-b926b3c`, trás ~32 ms por quadro, 1% ≈ 0,35 ms):**
-  `PrepareGroupedStorage` aparece com 1,34% inclusivo num só ramo (os outros ficam abaixo do corte de 0,5% da árvore); o
-  `needed` tira ~0,4 a 0,7 ms e devolve ~0,1 a 0,2 (portão e memo). `BindGraphicsUniformBuffer` tem 0,9% inclusivo e o
-  `FindBuffer` do update não aparece; o `upm` deve render 0,1 a 0,3 ms. Os dois juntos, **~0,4 a 0,8 ms dos ~6**; o resto
-  de `ConfigureSplitImpl` é `BindHostGraphicsUniformBuffer` (4,5%: cópia do stream, `ReadBlockUnsafe`), o bind de storage
-  e de geometria, que estes cortes não tocam.
-- **Lacunas decididas:** (a) a contiguidade vem do `DeviceContiguousSize` (mesmo critério do `Query`: mapeado e device em
-  sequência), guardada por posição com a geração; o alias usa o `device_addr` do bind (o da preparação vem do `Query`
-  agora; igual na mesma geração, o `gsv` confere); sobreposição parcial em GPU, mais de 32 bindings ou alias de device
-  sempre preparam (conservador). (b) o registro do buffer é gravado no `UpdateUniformBuffers` só com a política ligada; o
-  slot vive no cache (não por canal), por isso o canal entra na decisão. Dono e thread: os mesmos do memo exato (trás, sob a
-  trava do cache).
-- **Riscos:** (a) um `buffer_id` errado de storage se o critério de contiguidade divergir do `Query` (`gsv` acusa); (b)
-  constante lida de buffer apagado se algum caminho apagar buffer sem mover o `binding_epoch` (hoje `CreateBuffer` e
-  `DeleteBuffer` movem; `upmv` acusa); (c) nenhum para a imagem (só controle).
-- **Rodada do Windows:** Ocarina, duas `medio` por braço alternadas: `base-nova` (controle), `base-nova gsn`, `base-nova
-  upm`; mais uma `base-nova gsv`, uma `base-nova upmv` e uma `base-nova dhs` (tempos não contam). Ver: quadro, `1% low`,
-  `Back thread`; as linhas `Grouped storage` (pulados por draw e dispatch, motivos, diferenças 0) e `Uniform page memo`
-  (traduções guardadas, buffers guardados, motivos, diferenças 0); `storage resolution hits` e `uniform binds` na linha
-  `Native storage bindings`; no `dhs`, `Draw hand-off` (diferenças e as da captura) contra as 31 do `dhv`; imagem a olho.
-
-### 32.208 Leitura de 32.206: `render_catch_ups` empata e sai, `keep` piora, `trap-early-check` dá 0, e o travamento ao fechar vira defeito a corrigir antes da promoção (planejador, 2026-11-25; logs `db5a540`, guardados em `docs/logs/2026-11-25-rcc-74e394f/`)
-
-- **`render_catch_ups=cut`: empate** (34,15 contra 34,15 ms, dois pares, ruído 0,1 a 0,7). Os alcances em query e flush
-  caem pela metade e a parada neles some, mas **a espera foi para a espera de ocioso** (0,6 → 10,5 ms/s): a trás
-  espera a render no ponto de sincronia seguinte. **Retirar** (`AGENTS.md` 4.1), junto com a limpeza seguinte.
-- **`uniform_stream_reuse=keep`: +1,6 ms** (35,8 contra 34,2, dois pares); `keep-verify` 0 diferenças. Continua fora.
-- **`trap-early-check`: 0 leituras e 0 bytes diferentes** em 51 relatórios (~1.250 leituras conferidas/s). A
-  conferência da promoção que faltava está feita.
-- **Travamento ao fechar: duas vezes, ambas com armadilhas de leitura** (`nrte` em 32.195, `nrtec` aqui), entre ~20
-  partidas com elas. No log, depois do `quit` e do fim do FrameStats, não sai mais nada (numa partida normal o relatório
-  `[Health]` vem 1,2 s depois). **Hipótese:** uma thread do jogo presa esperando o tick de uma leitura de volta
-  (`trap-async`/`trap-early`) que o desligamento nunca submete. Defeito a corrigir antes da promoção.
-- **Próximo:** o codador corrige o travamento (achar quem espera no desligamento) e retira `render_catch_ups`; o
-  testador roda os experimentos de 32.207 (`gsn`, `upm`, `dhs`).
-
 ### 32.209 Travamento ao fechar com `trap-early`: dois núcleos presos na espera da leitura de volta depois que a GPU saiu (testador, 2026-11-25; build `74e394fc`; log `175130`, dump no PC)
 
 Reproduzido à mão pelo usuário (`trap-early-check`, fechado pelo menu, sem o servidor de depuração): o log para em
@@ -615,3 +452,19 @@ Parei por: fim da entrega.
 - **Rodada final do testador:** Ocarina, FE, Bananza e Pokopia, `play` contra `base-nova` (mesmo quadro, mesma imagem,
   as duas linhas `[Policy] effective` iguais salvo a origem) e `antigo` contra o controle antigo (o `play` de antes de
   `233d9af0`); conferir no log as linhas acima e o painel vazio no `play`.
+
+### 32.216 Parecer do diff da promoção da base nova (`5d901d0d`): aprovado com [D] (revisor, subagente, 2026-11-25; registrado pelo planejador)
+
+Leitura de código das armadilhas e da leitura de volta, da regra do `idle`, do `inline_upload_runs` e da virada do padrão
+(`233d9af0`). **Nenhum [B].** SL-1, 3, 4, 5 e `qmd_read=inline` não revistos a fundo (cobertos por rodadas e `verify` 0).
+
+| [D] | O quê | Encaminhamento |
+| --- | --- | --- |
+| D1 | O resíduo declarado é real: escrita da CPU segurada sobre bytes GPU-modificados pode ser sobrescrita por um pouso fora da operação de sincronia e voltar à GPU com o valor velho (`buffer_cache.h` `OnCPUWrite`, `TickFrame`, `CachedWriteMemory`); mesma classe do `PopAsyncBuffers` do padrão antigo, sem contador | contador no pouso (codador, agora); vira [B] com caso em jogo |
+| D2 | 5 fechamentos limpos de 30 (32.214) | pendência do Windows antes do `main` |
+| D3 | Área de leitura contra a arma ordenada só pelo TSO do x86; em ARM a leitura é comum | hipótese, sem caso; anotado |
+| D4 | Com proteção seletiva (`use_reactive_flushing` desligado), `Read<T>` de página em cache não armada não pergunta mais ao rasterizador, também em canal de Switch 1 | declarado; nenhum jogo de referência roda assim |
+| D5 | Sessão mista (canais nativo e de Switch 1): `idle` pode valer sem armadilha que entregue | hipótese; o log já avisa `mixed_abis` |
+| D6 | No OpenGL as armadilhas armam mas a leitura não as consome, e `idle` passa a valer sem a espera | `native_read_back` efetivo `fence` fora do Vulkan, com aviso (codador, agora) |
+| D7 | Mutantes `rdl-land-ignores-clean` (regex casa duas vezes) e `nrb-async-named-fence` não aplicam | consertar e rodar (codador, agora) |
+| D8 | **Preexistente, do upstream:** `HandleRasterizerDownload` indexa arrays por núcleo sem limitar o índice; thread de serviço (≥ 4) escreve fora do array | limitar como na escrita (codador, agora) |
