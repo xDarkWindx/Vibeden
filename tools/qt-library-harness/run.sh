@@ -4,6 +4,7 @@
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 cd "$here/../.."
+python3 tools/qt-library-harness/qt_lint.py
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 python3 - "$out" <<'PY'
