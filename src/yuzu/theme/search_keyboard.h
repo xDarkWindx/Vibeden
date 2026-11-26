@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include <vector>
 
 #include <QDialog>
@@ -23,7 +24,8 @@ class SearchKeyboard : public QDialog {
 
 public:
     SearchKeyboard(QLineEdit* target, QPointer<QWidget> return_focus,
-                   QPointer<QWidget> fallback_focus, QWidget* parent = nullptr);
+                   std::function<QWidget*()> fallback_provider,
+                   std::function<void()> on_closed = {}, QWidget* parent = nullptr);
 
     void done(int result) override;
 
@@ -44,7 +46,8 @@ private:
 
     QPointer<QLineEdit> target_edit;
     QPointer<QWidget> return_focus_widget;
-    QPointer<QWidget> fallback_focus_widget;
+    std::function<QWidget*()> fallback_provider;
+    std::function<void()> on_closed_cb;
     QLabel* preview_label = nullptr;
     QPushButton* space_button = nullptr;
     QPushButton* backspace_button = nullptr;

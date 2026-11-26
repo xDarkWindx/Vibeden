@@ -970,15 +970,22 @@ void MainWindow::InitializeTheme() {
             return;
         }
         QPointer<QWidget> return_focus = QApplication::focusWidget();
-        if (!search->isVisible()) {
-            game_list->SetFilterVisible(true);
-        }
+        const bool opened_transient = game_list->ShowTransientSearch();
         auto* edit = search->findChild<QLineEdit*>();
         if (edit == nullptr) {
+            if (opened_transient) {
+                game_list->HideTransientSearch();
+            }
             return;
         }
-        auto* keyboard =
-            new DesktopTheme::SearchKeyboard(edit, return_focus, game_list->CurrentView(), this);
+        auto* keyboard = new DesktopTheme::SearchKeyboard(
+            edit, return_focus, [this] { return game_list->CurrentView(); },
+            [this, opened_transient] {
+                if (opened_transient) {
+                    game_list->HideTransientSearch();
+                }
+            },
+            this);
         keyboard->setAttribute(Qt::WA_DeleteOnClose);
         keyboard->open();
     };

@@ -15,9 +15,10 @@
 namespace DesktopTheme {
 
 SearchKeyboard::SearchKeyboard(QLineEdit* target, QPointer<QWidget> return_focus,
-                               QPointer<QWidget> fallback_focus, QWidget* parent)
+                               std::function<QWidget*()> fallback_provider_,
+                               std::function<void()> on_closed, QWidget* parent)
     : QDialog(parent), target_edit(target), return_focus_widget(std::move(return_focus)),
-      fallback_focus_widget(std::move(fallback_focus)) {
+      fallback_provider(std::move(fallback_provider_)), on_closed_cb(std::move(on_closed)) {
     setModal(true);
     setObjectName(QStringLiteral("searchKeyboard"));
 
@@ -79,12 +80,15 @@ SearchKeyboard::SearchKeyboard(QLineEdit* target, QPointer<QWidget> return_focus
 
 void SearchKeyboard::done(int result) {
     QDialog::done(result);
+    if (on_closed_cb) {
+        on_closed_cb();
+    }
+    QWidget* fallback = fallback_provider ? fallback_provider() : nullptr;
     if (return_focus_widget && return_focus_widget->isVisible() &&
         return_focus_widget->isEnabled()) {
         return_focus_widget->setFocus(Qt::OtherFocusReason);
-    } else if (fallback_focus_widget && fallback_focus_widget->isVisible() &&
-               fallback_focus_widget->isEnabled()) {
-        fallback_focus_widget->setFocus(Qt::OtherFocusReason);
+    } else if (fallback != nullptr && fallback->isVisible() && fallback->isEnabled()) {
+        fallback->setFocus(Qt::OtherFocusReason);
     }
 }
 

@@ -186,11 +186,26 @@ void GameList::SetFilterFocus() {
 
 void GameList::SetFilterVisible(bool visibility) {
     filter_bar_visible = visibility;
-    if (visibility && !search_placed && search_field->parentWidget() == this &&
+    search_field->setVisible(filter_bar_visible && search_placed);
+}
+
+bool GameList::ShowTransientSearch() {
+    if (search_field->isVisible()) {
+        return false;
+    }
+    if (!search_placed && search_field->parentWidget() == this &&
         layout->indexOf(search_field) == -1) {
         layout->insertWidget(0, search_field);
     }
-    search_field->setVisible(filter_bar_visible);
+    search_field->setVisible(true);
+    return true;
+}
+
+void GameList::HideTransientSearch() {
+    search_field->setVisible(filter_bar_visible && search_placed);
+    if (!search_placed && layout->indexOf(search_field) != -1) {
+        layout->removeWidget(search_field);
+    }
 }
 
 QWidget* GameList::SearchPart() const {

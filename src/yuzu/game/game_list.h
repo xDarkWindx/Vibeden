@@ -78,6 +78,8 @@ public:
     void ClearFilter();
     void SetFilterFocus();
     void SetFilterVisible(bool visibility);
+    bool ShowTransientSearch();
+    void HideTransientSearch();
     bool IsEmpty() const;
 
     void PopulateAsync(QVector<UISettings::GameDir>& game_dirs);
