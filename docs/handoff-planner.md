@@ -23,7 +23,7 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 modo; FE `acquire_answer=verify`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Para codador: nada (`inbox/coder.md`).
+- Para codador: sondas de teto `diag_ceiling` (`inbox/coder.md`).
 - Para revisor: DS-1 (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa

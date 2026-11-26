@@ -85,6 +85,14 @@ base; o que difere dela está dito em cada linha.
 - **Régua das fases de fundação (E5, E3, E4):** até E2 a trás é o muro do Ocarina, então o quadro dele pouco muda.
   Cada uma se julga pela grandeza direta que diz mover, pelo quadro do FE na praça e pelo Ocarina não piorar; o quadro
   do Ocarina decide em E2. É a regra de fundação de `AGENTS.md` 4.2: ninguém se apaga pelo quadro do Ocarina.
+- **Proteção contra obra sem resultado** (usuário, 2026-11-26; `roles/planner.md` 2): (1) **teto antes da obra:**
+  cada fase mede antes do código a sonda que tira o gargalo dela; quando o muro da trás esconde o teto, mede-se também
+  com ele tirado (`diag_skip=draws`: o que sobra do quadro quando a trás não desenha); teto abaixo de 1 ms em todos os
+  jogos de referência, a fase não começa, salvo se a seguinte depender dela. (2) **Sondas:** E3, `gpu_written_lists=off`
+  no FE da praça (lá não há página de lista; chave que já existe); E4 e E5, `diag_ceiling=early-no-flush` e
+  `cpu-write-unmarked` (pedido ao codador, `inbox/coder.md`); E2, `diag_skip=draws` no Ocarina. (3) **Ponto de parada
+  antes de E2:** com E5, E3 e E4 no `dev`, o FE na praça tem de ter descido o que os tetos disseram; se não desceu,
+  para e se replaneja antes de E2.
 - **Cada fase sai com:** a grandeza que diz mover, medida antes e depois na mesma sessão; "previsto X, medido Y" na
   linha da fase; as políticas que ela torna velhas fora no commit seguinte à promoção; o código novo no arquivo do
   seu assunto, não nos três grandes (`vk_rasterizer.cpp` 5.980 linhas, `buffer_cache.h` 4.662,

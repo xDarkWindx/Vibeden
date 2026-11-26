@@ -8,7 +8,7 @@ Lugar único das pendências de Windows (`AGENTS.md` 10). A linha do `history/va
 
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
-| **E0: capturas do estudo 3** (`critical-path-study.md` 9.1; testador) | Ocarina embaixo da sacada no padrão do `dev`, Fritchii v6.2 e Lichii no mesmo ponto: perfil de CPU com pilhas e ETL do kernel com trocas de contexto, mais uma `medio` nossa. Como mandar: `handoff-tester.md` 1. | `critical-path-study.md` 9.4 (nova) |
+| **E0: capturas do estudo 3** (`critical-path-study.md` 9.1; testador) | Ocarina embaixo da sacada no padrão do `dev`, Fritchii v6.2 e Lichii no mesmo ponto: perfil de CPU com pilhas e ETL do kernel com trocas de contexto, mais uma `medio` nossa; os tetos do FE com `gpu_written_lists=off` e do Ocarina com `diag_skip=draws`. Como mandar: `handoff-tester.md` 1. | `critical-path-study.md` 9.4 (nova) |
 | **Contador do D1** (`draw-path-plan.md` 32.218, 32.221) | Na `medio` de E0 (ou na próxima de qualquer rodada): o fim da linha `Read back wait`, `landings over held CPU writes N (B bytes)`, tem de dar 0. | `draw-path-plan.md` 32.221 |
 | **Custo novo do `stats=1`** (`back-thread-split-plan.md` 3.39) | Um par `play` e `base`, 60 s na sacada, save carregado, overlay aberto: a diferença de quadro deve ficar bem abaixo de 1 FPS. Pode ir junto de qualquer outra rodada. | `back-thread-split-plan.md` 3.38, 3.39 |
 | **VM-1 por modo** (`gpu-contract-inventory.md` 7.10.47) | VM-1-D2 já no `dev` (7.10.48): uma partida andando por modo para o custo da passada do coletor (até 0,3 ms) e a imagem igual em `skip-free` e `legacy`. | `gpu-contract-inventory.md` 7.10.47 e 7.10.48 |

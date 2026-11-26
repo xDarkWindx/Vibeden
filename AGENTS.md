@@ -120,8 +120,8 @@ Sem ganho, apaga-se no commit seguinte, com a retirada, salvo fundação (4.2).
 
 ### 4.2 Fundação
 
-Mudança de forma que só rende ao habilitar outra (o plano diz qual) é **fundação** (usuário, 2026-11-26):
-desenho antes do código, política com o caminho antigo intacto; julga-se pela grandeza direta e pelo orçamento (4),
+Mudança de forma que só rende ao habilitar outra (o plano diz qual) é **fundação**: teto medido
+antes e desenho antes do código, política com o caminho antigo intacto; julga-se pela grandeza direta e pelo orçamento (4),
 não pelo quadro. Sai se a grandeza não mover, a imagem piorar ou o plano largar o que habilita.
 
 ## 5. Contra erros difíceis de rastrear

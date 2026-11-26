@@ -30,6 +30,8 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **E0:** o testador roda 9.1 na próxima sessão; a leitura (9.2) é do planejador e fecha a linha de corte de E2.
+- **Tetos:** as sondas `diag_ceiling` com o codador; os tetos de E3 (FE com `gpu_written_lists=off`) e de E2 (Ocarina
+  com `diag_skip=draws`) saem já na sessão de E0 (`critical-path-study.md` 10.3).
 - **E1:** o planejador escreve o contrato de parada (dono, fases, o que cada uma drena, o que os quatro ganchos globais
   viram) e a lista da poda, e manda ao revisor numa rodada só.
 
@@ -37,7 +39,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador | Nada em aberto | `inbox/coder.md` |
+| Codador | Sondas de teto `diag_ceiling` (E4 e E5), diagnóstico localizado | `inbox/coder.md` |
 | Revisor | DS-1 (servidor de depuração), revisão do diff | `inbox/reviewer.md` |
 | Testador | E0 e o contador do D1 na próxima `medio` | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115` (divergência do `verify`, sem defeito visto em jogo), lote A de estabilidade em outros jogos, jogos secundários | `windows-pending.md` |

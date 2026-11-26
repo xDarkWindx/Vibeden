@@ -25,6 +25,11 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
   separadas depois. Com ganho e imagem certa: desenho
   curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada (fundação: se julga pela grandeza direta, `AGENTS.md` 4.2).
   Diagnóstico novo só quando o experimento não responde mais barato.
+- **Fundação** (`AGENTS.md` 4.2): antes do código, o teto pela sonda, uma chave de diagnóstico insegura, desligada e
+  só para medir, que tira o gargalo que a fase ataca; quando outro gargalo esconde o teto, mede-se também com ele
+  tirado. Teto abaixo de 1 ms em todos os jogos de referência: não começa, salvo se a fase seguinte depender dela (os
+  tetos se somam). O plano marca um ponto de parada em que as fundações juntas têm de aparecer num jogo; se não
+  apareceram, replaneja-se antes de seguir.
 - **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a
   investigação pede código; (2) uma revisão, [B] e [D] juntos; (3) fechamento: o planejador confere as deixas no código,
   decide cada uma com motivo e grau e escreve o "desenho fechado", que **substitui** o rascunho; (4) pedido curto com o
