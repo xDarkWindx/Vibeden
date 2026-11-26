@@ -71,6 +71,7 @@
 #include "video_core/host1x/host1x.h"
 #include "video_core/health.h"
 #include "video_core/list_diag.h"
+#include "video_core/memory_manager.h"
 #include "video_core/renderer_base.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/video_core.h"
@@ -517,6 +518,9 @@ struct System::Impl {
             [&] {
                 // Phase 1 (StoppingProducers): the guest's producers stop while the GPU, back and Vulkan worker threads still
                 // consume (DmaPusher, PushCommand and WaitForHostRead keep making progress): is_powered_on stays true.
+                // 10.19 (E1-A-B2): first, so that every device or GPU VA unmap from here on (a session closed by IPC while
+                // its server stops, a GpuMemoryRelease timer, vi's OnTerminate) is held until the drain after phase 4.
+                lifecycle.BeginUnmapDeferral();
                 debug_service.reset();
                 SetShuttingDown(true);
                 exit_locked = false;
@@ -593,6 +597,16 @@ struct System::Impl {
                 // channels, Maxwell3D, shader_notify and the caches alive.
                 if (gpu_core) {
                     gpu_core->DrainWorker();
+                }
+                // 10.19 (E1-A-B2): no GPU thread is left; the unmaps held since phase 1 run now, in order and once: the
+                // GPU VA ones first (their rasterizer invalidations read the device translation), then the SMMU's
+                // Unmap -> Free -> UnregisterProcess. Before CloseServices, whose unmaps run at once.
+                lifecycle.EndUnmapDeferral();
+                const std::size_t gpu_va_unmaps = Tegra::MemoryManager::DrainDeferredUnmaps();
+                const std::size_t device_unmaps = host1x_core ? host1x_core->MemoryManager().DrainDeferredUnmaps() : 0;
+                if (gpu_va_unmaps + device_unmaps != 0) {
+                    LOG_INFO(Core, "[SessionLifecycle] unmaps held since phase 1 ran after phase 4: gpu_va={} device={}",
+                             gpu_va_unmaps, device_unmaps);
                 }
             });
         if (!ran) {
