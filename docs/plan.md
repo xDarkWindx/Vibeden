@@ -17,7 +17,7 @@ na saída) e por último o meio (E2). O que cada fase move, a previsão, a régu
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (Ocarina embaixo da sacada; nós, Fritchii v6.2 e Lichii; pilhas e trocas de contexto) | `aberto`; pedido ao testador neste commit; dá o peso de cada fase, a base de medida e a linha de corte de E2 | testador | `critical-path-study.md` 9.1; `handoff-tester.md` 1 |
-| 2 | **E1: ciclo de vida com um dono e quatro fases, e a poda das políticas decididas** | `aberto`; desenho do planejador em seguida, junto de E0 | planejador, depois revisor e codador | `critical-path-study.md` 10.2 |
+| 2 | **E1: ciclo de vida com um dono e quatro fases, e a poda das políticas decididas** | `em revisão`; rascunho escrito em `critical-path-study.md` 10.5 e enviado ao revisor (`inbox/reviewer.md`, rodada única) | revisor, depois planejador e codador | `critical-path-study.md` 10.2, 10.5 |
 | 3 | **E5: coerência de páginas fora da trava do cache de buffers**, a fundação (mapa plano por página lido sem trava, `OnCPUWrite` e `GetFlushArea` sem a trava, proteção seletiva) | `aberto`; desenho do planejador depois de E1 (contrato: rodada única de revisão) | planejador | `critical-path-study.md` 10.2 |
 | 4 | **E3: frente e trás sem fila no corte de lista** (espera só com escrita da GPU em voo, mesh indireto) | `aberto`; depois de E5 (os bits de página sem trava) | planejador | `critical-path-study.md` 10.2 |
 | 5 | **E4: leitura de volta em lote e com idade** (a idade no mapa de E5) | `aberto`; depois de E3 | planejador | `critical-path-study.md` 10.2 |
@@ -33,15 +33,15 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 - **Tetos:** sonda limpa `diag_ceiling=early-no-flush` (E4) com o codador; teto de E5 direto pelo ETL de E0 (sem sonda
   suja que desliga upload); os tetos de E3 (FE com `gpu_written_lists=off`) e de E2 (Ocarina com `diag_skip=draws`)
   saem já na sessão de E0 (`critical-path-study.md` 10.3).
-- **E1:** o planejador escreve o contrato de parada (dono, fases, o que cada uma drena, o que os quatro ganchos globais
-  viram) e a lista da poda, e manda ao revisor numa rodada só.
+- **E1:** rascunho em `critical-path-study.md` 10.5 (dono `SessionLifecycle` em 4 fases, registro dos 4 ganchos e poda
+  de 45 → 23 políticas) enviado ao revisor em rodada única (`inbox/reviewer.md`).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Codador | Sonda de teto limpa `diag_ceiling=early-no-flush` (E4), diagnóstico localizado | `inbox/coder.md` |
-| Revisor | DS-1 (servidor de depuração), revisão do diff | `inbox/reviewer.md` |
+| Revisor | Desenho de E1 (`critical-path-study.md` 10.5), rodada única (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
 | Testador | E0 e o contador do D1 na próxima `medio` | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115` (divergência do `verify`, sem defeito visto em jogo), lote A de estabilidade em outros jogos, jogos secundários | `windows-pending.md` |
 

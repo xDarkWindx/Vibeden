@@ -24,7 +24,7 @@ modo; FE `acquire_answer=verify`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
 - Para codador: sonda de teto limpa `diag_ceiling=early-no-flush` (`inbox/coder.md`).
-- Para revisor: DS-1 (`inbox/reviewer.md`).
+- Para revisor: desenho de E1 (`critical-path-study.md` 10.5, `inbox/reviewer.md`; parecer de DS-1 já em `f88febe`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
