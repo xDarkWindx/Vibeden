@@ -54,8 +54,8 @@ assunto novo, com a linha aqui (`AGENTS.md` 10; `tools/docs-check` confere).
 
 | Área | Doc | O que mora nele |
 | --- | --- | --- |
-| Desempenho | `performance-roadmap.md` | o que não muda no desempenho: objetivo (~60 FPS no Ocarina), armadilhas, dívidas e regras para não andar em círculo; o estado e o rumo estão no handoff e em `critical-path-study.md` 8 |
-| Desempenho | `critical-path-study.md` | **comece por aqui** no desempenho: estudo 2 do caminho crítico do Ocarina (seção 8, `99a68c06`): conta do quadro, caminho quente, paradas da Frente contra o Lichii, plano SL e o que caiu; o estudo 1 (`824fb44e`) está no registro |
+| Desempenho | `performance-roadmap.md` | o que não muda no desempenho: objetivo (~60 FPS no Ocarina embaixo da sacada), armadilhas, dívidas e regras para não andar em círculo; o estado e o rumo estão no handoff e em `critical-path-study.md` 10 |
+| Desempenho | `critical-path-study.md` | **comece por aqui** no desempenho: o programa estrutural para o Ocarina a ~60 FPS (seção 10: fases E0 a E5, o que cada uma move e o que a derruba) e o estudo 3 (seção 9: capturas e hipóteses); os estudos 1 e 2 estão no registro |
 | Desempenho | `draw-path-plan.md` | plano vivo da cadeia frente/trás e do draw: PD-2 (`render_thread` E1–E5), `acquire_answer`, `gpu_thread_placement` e `JIT-CLOCK` |
 | Desempenho | `perf-ledger.md` | âncoras e saldo do orçamento por jogo (2), método das métricas (0), o que falta medir (4), candidatos de porte (6); o mapa de 2026-11-12 está no registro |
 | Desempenho | `unified-memory-plan.md` | memória unificada (UM): ligar a memória do jogo direto como buffer, sem cópia nem rastreio de página |

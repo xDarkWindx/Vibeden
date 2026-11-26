@@ -4,34 +4,33 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 
 ## 1. Agora
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
-- **Rumo (`critical-path-study.md` 8):** o trabalho do E (23,3 ms) já é o quadro das referências de uma thread de trás;
-  a distância é tempo morto. Hoje: Base `pin` 36 a 38 ms, Combo 37,4 ms, sem stats.
-- **Plano SL medido, sem ganho de quadro (32.156):** cada política faz o que devia, mas a espera mudou de lugar duas
-  vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
-- **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
-  (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Base nova `encerrado` (32.221):** padrão no `dev` e no `main` (2026-11-26, a pedido do usuário). Pendente só ler o
-  contador do D1 na próxima `medio`. **Próxima ação: esperar o usuário pedir o novo planejamento** (estudo 3,
-  `critical-path-study.md` 9, H1 a H5). Rodadas: o testador, `medio` sempre, print só se preciso.
-- **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
-  `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
+- **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~31 ms com a base nova no `dev` e no `main` (32.221).
+- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1): E0 capturas, E1 ciclo de vida e poda,
+  E2 trás e render equilibradas, E3 corte de lista, E4 leitura de volta, E5 coerência fora da trava. Cortes de 1 a
+  2 ms e PGO `parado` até o fim dele.
+- **E0** pedido ao testador (`handoff-tester.md` 1). **Próxima ação: escrever o desenho de E1** (contrato de parada
+  com um dono e quatro fases; os quatro ganchos globais; lista da poda pelo critério de 10.2) e mandá-lo ao revisor.
+- Quando E0 chegar: ler pelo 9.2, fechar a linha de corte de E2 e decidir se E5 sobe.
+- **D1:** o contador sai na `medio` de E0 (`windows-pending.md`).
+- **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`. Bloqueio: nenhum.
 
 ## 2. Leia antes de agir
-- `plan.md` 2 (integral); `critical-path-study.md` 8; `draw-path-plan.md` 32.156, 32.157, 32.176 a 32.184; `debug-server.md`.
+- `critical-path-study.md` 9 e 10; `draw-path-plan.md` 32.209 a 32.221 (ciclo de vida e base nova); `debug-server.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: custo do `stats=1`; Etapa 1 do `32.115`; VM-1 por modo; FE `acquire_answer=verify`; Bananza; Nsight
-`capture_compat=on`; por último, SL-0 (PGO; `plan.md` 4).
+`windows-pending.md`: E0 e o D1 (testador); imagem do Ocarina com `capture_compat=on`; Etapa 1 do `32.115`; VM-1 por
+modo; FE `acquire_answer=verify`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
 - Para codador: nada (`inbox/coder.md`).
-- Para revisor: nada (`inbox/reviewer.md`).
+- Para revisor: DS-1 (`inbox/reviewer.md`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
   `tools/qt-library-harness/`).
 - Preservar CRLF em `src/video_core/texture_cache/texture_cache.h`.
+- Ocarina: só se compara embaixo da sacada com embaixo da sacada (desde `191f87a1`). Conferir `BuildType` no `.info`.
 - Não ligar `EDEN_TEXTURE_TABLE_STATS=1` em medidas de `render_thread=on` (aciona `LendReason::Diagnostic`).
-- O perfil `095547` está arquivado como `base-pin-keep`, mas rodou com `uniform_stream_reuse=off`.
-- `diag_skip` zera as queries e corta ~27% dos draws: é teto, não previsão. Combo com `gpu_written_lists=off` piora.
+- `diag_skip` zera as queries e corta ~27% dos draws: é teto, não previsão.
 - As referências (`xFritchx` `fritchii-v6`, `xLichx` `nx2`) pedem `add_repo` e um clone raso por sessão.
+- Script de edição que pode falhar não se encadeia com `;` antes do commit: um passo por vez.

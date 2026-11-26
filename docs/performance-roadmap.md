@@ -2,15 +2,15 @@
 
 O que não muda de rodada para rodada: o objetivo (1), as armadilhas (4), as dívidas (7) e as regras para não andar em
 círculo (8). **O estado de hoje não mora aqui:** `handoff-planner.md` 1 e `plan.md` 1; o rumo é `critical-path-study.md`
-8; os itens e as medidas, `draw-path-plan.md` 32.153 em diante. O roteiro de 2026-11-16 e 17 (estado, onde o tempo
+10 (o programa estrutural); os itens e as medidas, `draw-path-plan.md` 32 em diante. O roteiro de 2026-11-16 e 17 (estado, onde o tempo
 estava num quadro de ~46 ms, o caminho em passos, o que pedir ao usuário, pareceres do overlay) está no registro
 `history/performance-roadmap-record.md`, rótulos 0, 2, 3, 5, 6 e 7.1 a 7.6.
 
 | Item | Estado | Onde |
 | --- | --- | --- |
-| alvo | ~60 FPS (~16,7 ms) na sacada do Ocarina, 20% sobre o Fritchii `v6.0`, sem caminho por jogo | 1 |
-| hoje (2026-11-23) | Base `pin` 36 a 38 ms; Combo 37,4 ms; sem estatísticas | `draw-path-plan.md` 32.156 |
-| rumo | a distância para as referências é tempo morto, não trabalho; plano SL medido sem ganho de quadro; BAL em experimento | `critical-path-study.md` 8; `draw-path-plan.md` 32.157, 32.160, 32.161 |
+| alvo | ~60 FPS (~16,7 ms) no Ocarina **embaixo da sacada** (marco de 2026-11-26), sem caminho por jogo | `plan.md` 1; 1 |
+| hoje (2026-11-26) | base nova no `dev` e no `main`: ~31 ms embaixo da sacada (41,5 no padrão antigo); FE −5 ms, Bananza −3 | `draw-path-plan.md` 32.221 |
+| rumo | programa estrutural E0 a E5: capturas, ciclo de vida, trás e render equilibradas, corte de lista, leitura de volta, coerência fora da trava | `critical-path-study.md` 10 |
 
 ## 1. O objetivo, em uma frase
 

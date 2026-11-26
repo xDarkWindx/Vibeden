@@ -1,28 +1,26 @@
 # Caminho do draw: plano
 
-Plano do trabalho grande de desempenho na thread de trás: o draw guardado, as escritas de registrador em bloco e os
-custos fixos por draw. A ordem entre este e os outros itens está em `plan.md`; a medida que o motiva, em
-`speed-round.md` V10.1 a V10.6. Estado: **rascunho para o usuário e para o revisor**; nada daqui foi ao codador além
-da medida (DP0). Revisão arquitetural de 2026-11-14: separação de responsabilidades, Regra da Dependência e camadas
-concêntricas (3.1 a 3.3). São requisitos propostos para o desenho fechado; não há ganho nem integração demonstrados.
-As versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenho), 12 (DT) e 29 (desenho inicial de PD-2),
-estão em `history/draw-path-plan-record.md`.
+Plano do trabalho de desempenho na thread de trás e no caminho do draw: o estado de cada item no quadro abaixo, os
+relatos e as rodadas de 32 em diante. Desde 2026-11-26 o rumo é o programa estrutural (`critical-path-study.md` 10;
+a ordem em `plan.md` 1). O plano DP de 2026-11-14 (seções 1, 4 e 7: problema na sacada, draw guardado, etapas e
+portões), as versões anteriores das seções 2 a 7, 9 e 10, e as seções 11 (E2a, desenho), 12 (DT) e 29 (desenho
+inicial de PD-2) estão em `history/draw-path-plan-record.md`.
 
 | Item | O quê | Estado | Onde |
 | --- | --- | --- | --- |
 | DP0 | medida: contadores do caminho do draw e simulação das formas de guardar | `encerrado`: rodada e recorte por tabela lidos (7.3) | 7.3 |
-| DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `em desenho` | 4.2, 7 |
-| DP2 | draw guardado, seção de texturas | `em desenho`, adiado: o recorte por tabela só passa o portão no Ocarina (7.3) | 4, 7.3 |
-| DP3 | draw guardado, seções de storage e de buffers | `em desenho`; espera DP2 no Windows | 4.4, 7 |
-| DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `aberto`; espera DP0 | 6, 7 |
-| DP5 | escritas de macro em bloco | `em desenho` (pré-desenho em `ocarina-walk-design.md` 5); espera DP0 | 5, 7 |
-| DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `aberto`; espera DP0 | 6, 7 |
+| DP1 | geração por slot nos caches (view, imagem, sampler, buffer) | `parado`; retoma se E2 pedir identidade estável por slot | registro 4.2, 7 |
+| DP2 | draw guardado, seção de texturas | `retirado`: 0,0% dos draws repetem entre quadros (32.148) | registro 4, 7.3 |
+| DP3 | draw guardado, seções de storage e de buffers | `retirado`: o mesmo teto de DP2 (32.148) | registro 4.4, 7 |
+| DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `retirado`: `uniform_stream_reuse=keep` sem ganho (32.148) | registro 6, 7 |
+| DP5 | escritas de macro em bloco | `retirado`: medido sem ganho, 42,2 contra 43,9 ms no mesmo build (32.164, 32.165) | registro 5, 7 |
+| DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `parado`; corte pequeno, depois do programa estrutural | registro 6, 7 |
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); diff `aprovado`; A/B devido | 11, 15, 28 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `parado` (rascunho no registro, 12) | registro 12 |
 | GW | medida: esperas de GPU fora da trás por origem | `encerrado`: são fences da frente (15) | 13, 15 |
 | MD | leituras de memória de macro sem o dreno (desenho próprio) | padrão `snapshot` no `dev`; medido (19): 93% sem dreno, ~1 FPS no Ocarina, FE 25 → 28 junto com `mirror`; resíduos como deixa MD-D2; promoção usa `drain` | 14, 14.4, 29.5 |
-| ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `aberto`; primeira versão: a tabela do relato de MD-0 (registro, 14.2) e as classes de 14 | 3.4 |
-| FA | arena por quadro para os temporários por draw da trás | `aberto`; localizada, depois dos protótipos | 3.4 |
+| ED | declaração do que cada entrada do anel escreve, como tabela única para MD, UM e barreiras | `parado`; retoma se E2 ou E3 precisarem dela | 3.4 |
+| FA | arena por quadro para os temporários por draw da trás | `parado`; retoma em E2 (a arena do pacote E→R) | 3.4; `critical-path-study.md` 10.2 |
 | CL1 | cortes locais 1 (`draw_shortcuts`) | medido (19): 0 diferenças; o preparo do draw é caminho crítico (21), ganho em quadro a medir no A/B | registro 18.2, 18.4; 19, 21 |
 | GC | leitura de relógio do jogo sem as barreiras (`guest_counter_read`) e contadores dos callbacks por núcleo | medido (21): o núcleo 0 gira em espera, 8 milhões de leituras/s; A/B de `plain` contra `fenced` devido | 19.1, 21 |
 | ID | invalidação que não muda nada sem as duas travas (`quiet_invalidations`) | medido (22): 0 divergências; trás −2,7 ms por quadro entre builds; A/B no mesmo build devido | 20.1, 20.4, 22 |
@@ -32,21 +30,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | **Base nova `encerrado`: padrão no `dev` e no `main` (32.221).** Próximo: o estudo 3 (`critical-path-study.md` 9), quando o usuário pedir | 32.215 a 32.221; `critical-path-study.md` 9 |
-
-## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
-
-- A trás trabalha ~42 ms num quadro de 51 ms: **preparar o draw 19,9 ms** (7,96 µs × 2.521 draws) e **aplicar
-  escritas de registrador 10,3 ms** (~45 escritas de macro por draw); clear 4,4, compute 3,6, upload inline 2,7.
-- No draw, em µs: ler handles 1,50; resolver views 1,13; ligar uniformes 1,12; localizar buffers 0,89; storage 0,80;
-  descritores de imagem 0,56; invalidações acumuladas 0,55; o resto 1,41.
-- A cadeia frente/trás é quase serial (`perf-ledger.md` 8.5): cada microssegundo da trás entra no quadro. A referência
-  faz o mesmo trabalho com ~10,4 µs por draw contra 15 a 17 aqui (`perf-ledger.md` 2, "Noite de 2026-11-12").
-- **Varia com a cena e com o jogo:** as tabelas de handle repetem os bytes em 100% dos downloads na sacada e em 0% na
-  cabana (`findings.md`); o FE liga bancos de ~2.950 entradas. Nenhuma decisão daqui se apoia num jogo só.
-
-O levantamento "o que existe e o que falta" (rótulo 2) e os rascunhos de DP5 e de DP4/DP6 (rótulos 5 e 6) estão no
-registro; os itens seguem no quadro acima.
+| SP | pipeline sem parada global e Trás mais leve | Base nova `encerrado`: padrão no `dev` e no `main` (32.221); o que vem é o programa estrutural | 32.215 a 32.221; `critical-path-study.md` 10 |
 
 ## 3. Princípios, e o mecanismo que cada um vira
 
@@ -116,45 +100,6 @@ A política efetiva chega como valor ao caso de uso; os círculos internos não 
   e custo desligado. Falta de testemunha torna a seção não guardável e executa o caminho atual com motivo contado.
 - A compilação dos casos reais do núcleo sem backend e o exame dos includes/assinaturas conferem a direção das
   dependências. Stubs de Vulkan ou réplicas da validação não provam essa separação.
-
-## 4. O draw guardado
-
-Adiado em 7.5 (o custo está nos draws com tabela e na cadeia, não na falta de memória do draw). O rascunho do
-mecanismo (três operações, testemunhas, onde mora, seções, conferência e política) está no registro, rótulos 4.1 a
-4.6; volta para cá se DP2 for retomado.
-
-## 7. Etapas, portões e o que cada rodada decide
-
-| Etapa | Classe | Portão (o que precisa estar medido) | Teto de ganho (hipótese; por draw, vezes a taxa de acerto) |
-| --- | --- | --- | --- |
-| DP0: contadores (V10.3) e **simulação** | localizada, só estatística | build MSVC do `dev` | nenhum; decide o resto |
-| DP1: geração por slot | contrato (dono: os caches) | desenho revisto de identidade, descarte e wrap; comportamento de draw preservado | nenhum; habilita |
-| DP2: seção de texturas | contrato | recorrência simulada ≥ ~50% em pelo menos dois jogos; contrato de leitura e efeitos fechado | ~2,7 µs |
-| DP3: storage e buffers | contrato | DP2 limpo no `verify`; acerto simulado das seções | ~1,3 µs |
-| DP4: uniformes | contrato (toca T4.3) | bytes iguais ≥ ~30%, ou falta por endereço dominante | ~1 µs |
-| DP5: macro em bloco | contrato (comandos exatos) | parcela fora da máscara e corridas que paguem o bloco | (ns por entrada − ns no bloco) × escritas; até ~5 ms por quadro |
-| DP6: custos fixos | classe por efeito; LRU/chave podem ser contrato; um commit por item | a linha de cada um e prova da semântica preservada | ~0,5 a 1 µs |
-
-- **Simulação (o que falta em DP0):** com as estatísticas ligadas, por pipeline e por seção, uma lista dos últimos 8
-  hashes distintos; a cada draw conta em que posição o hash atual estava (1, até 2, até 4, até 8, fora). Dá a taxa de
-  recorrência estimada para 1, 2, 4 ou 8 resultados por pipeline. Mais a recorrência entre quadros (o hash apareceu no
-  quadro anterior). É estimativa: colisão, testemunhas ausentes e recurso invalidado podem reduzir o acerto real;
-  hashes iguais não autorizam reutilizar nada. Uma linha de log; o custo é da partida de medida.
-- **Rodada de DP0:** Ocarina na sacada (a cabana saiu: usuário, 2026-11-14), FE na praça, Bananza na caverna, uma partida de cada com
-  `EDEN_BACK_THREAD_STATS=3` e `EDEN_TEXTURE_TABLE_STATS=1`. Não valem como medida de velocidade.
-- **Ordem:** DP0 agora; DP1 prepara-se em paralelo à medida, após revisão do seu contrato; depois o maior entre DP2
-  e DP5 pela medida; DP3, DP4 e DP6 conforme portões. DP2/DP3 usam `verify`; demais etapas usam seu teste diferencial.
-  Cada mudança de comportamento/custo pede build do usuário e A/B pertinente, no mesmo dia.
-- **Portão arquitetural comum:** cada fechamento traz a matriz de fronteiras de 3.2 aplicada à seção, lista de efeitos
-  em ordem, limites numéricos, erro, custo desligado e prova de que o núcleo compila sem backend. O plano continua em
-  desenho até a revisão; DP0 já especificado abaixo continua somente estatística, sem implantar a arquitetura inteira.
-- **Conta de teto, não previsão:** DP2 e DP3 a 80% de acerto, DP5 e DP6 no meio da faixa: ~12 a 15 ms dos 51 da sacada.
-
-**DP0, resumo (leitura completa no registro, rótulo 7.3):** texturas e storage repetem em 75 a 98% dos draws contra o
-último draw do mesmo pipeline, uniformes em 6 a 44% e o draw inteiro em 5 a 28%: seções sim, draw inteiro não. O tempo
-de texturas está nos draws com tabela compacta (80% no Ocarina, 83% no FE; o Bananza não tem); só neles, o acerto é
-54 a 70% no Ocarina e 23 a 45% no FE. Corridas de escrita de macro de ~2,2. O filtro do `FlushCaching` não se aplica
-(100% dos lotes tocam buffer registrado).
 
 ## 13. Esperas de GPU por origem (GW)
 
