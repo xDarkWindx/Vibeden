@@ -11,7 +11,9 @@
 
 #include <filesystem>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QTimer>
 #include <QTranslator>
@@ -25,6 +27,7 @@
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
 #include "yuzu/hotkeys.h"
+#include "yuzu/theme/frontend_return.h"
 #include "yuzu/user_data_migration.h"
 
 #ifdef __unix__
@@ -513,6 +516,12 @@ private:
     DesktopTheme::ThemeHost* theme_host = nullptr;
     std::unique_ptr<DesktopTheme::StyleApplier> style_applier;
     DesktopTheme::ControllerRouter* controller_router = nullptr;
+    DesktopTheme::FrontendReturnMachine frontend_return;
+    QPointer<QMenu> frontend_return_menu;
+    void ConfigureReturnToFrontendFilters();
+    void EnterFrontendMenu(u64 session_gen);
+    void LeaveFrontendMenu(bool resume);
+    void ShowFrontendReturnMenu();
     LoadingScreen* loading_screen = nullptr;
     QTimer shutdown_timer;
     OverlayDialog* shutdown_dialog{};

@@ -51,11 +51,11 @@ public:
     [[nodiscard]] bool Repeating() const {
         return repeat_timer.isActive();
     }
+    void StopRepeat();
 
 private:
     void Send(QWidget* target, int key);
     void Step(PadButton direction);
-    void StopRepeat();
     void OnRepeat();
     void Confirm();
     void Back();

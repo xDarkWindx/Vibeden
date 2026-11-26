@@ -1458,6 +1458,17 @@ void MainWindow::InitializeHotkeys() {
         SetFPSSuffix();
     });
 
+    const auto* return_hotkey =
+        hotkey_registry.GetHotkey(main_window.toStdString(), "Return to Frontend", this);
+    connect(return_hotkey, &QShortcut::activated, this, [this] {
+        if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            LeaveFrontendMenu(true);
+        } else {
+            EnterFrontendMenu(frontend_return.SessionGen());
+        }
+    });
+    ConfigureReturnToFrontendFilters();
+
     connect_shortcut(QStringLiteral("Toggle Turbo Speed"), [this] {
         Settings::ToggleTurboMode();
         SetFPSSuffix();
@@ -2122,6 +2133,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
 
     // Update the GUI
     UpdateStatusButtons();
+    frontend_return.BeginSession();
+    ConfigureReturnToFrontendFilters();
     if (ui->action_Single_Window_Mode->isChecked()) {
         LibrarySurface()->hide();
         game_list_placeholder->hide();
@@ -2271,6 +2284,17 @@ void MainWindow::OnEmulationStopped() {
     }
 
     emulation_running = false;
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
+    frontend_return.EndSession();
+    const u64 next_gen = frontend_return.SessionGen();
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+            ctrl->ReturnFilter().SetSessionGeneration(next_gen);
+        }
+    }
 
     discord_rpc->Update();
     Common::FeralGamemode::Stop();
@@ -3157,12 +3181,141 @@ void MainWindow::OnPauseGame() {
 }
 
 void MainWindow::OnPauseContinueGame() {
+    if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+        LeaveFrontendMenu(true);
+        return;
+    }
     if (emulation_running) {
         if (QtCommon::emu_thread->IsRunning()) {
             OnPauseGame();
         } else {
             OnStartGame();
         }
+    }
+}
+
+void MainWindow::ConfigureReturnToFrontendFilters() {
+    if (!QtCommon::system) {
+        return;
+    }
+    const u64 gen = frontend_return.SessionGen();
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        auto* controller = QtCommon::system->HIDCore().GetEmulatedController(id);
+        if (controller == nullptr) {
+            continue;
+        }
+        const auto* shortcut =
+            hotkey_registry.GetControllerHotkey("Main Window", "Return to Frontend", controller);
+        const auto seq = shortcut != nullptr ? shortcut->ButtonSequence() : ControllerButtonSequence{};
+        controller->ReturnFilter().Configure(
+            {.npad = seq.npad.raw, .home = seq.home.raw, .capture = seq.capture.raw}, gen,
+            [this](u64 event_gen) {
+                QMetaObject::invokeMethod(
+                    this, [this, event_gen] { EnterFrontendMenu(event_gen); },
+                    Qt::QueuedConnection);
+            });
+    }
+}
+
+void MainWindow::EnterFrontendMenu(u64 session_gen) {
+    if (!emulation_running || !QtCommon::emu_thread) {
+        return;
+    }
+    if (!frontend_return.TryEnterMenu(session_gen, QtCommon::emu_thread->IsRunning(),
+                                      ui->action_Fullscreen->isChecked(),
+                                      ui->action_Single_Window_Mode->isChecked())) {
+        return;
+    }
+    if (controller_router != nullptr) {
+        controller_router->StopRepeat();
+    }
+    if (frontend_return.PausedByReturn()) {
+        OnPauseGame();
+    }
+    if (frontend_return.WasFullscreen()) {
+        ui->action_Fullscreen->setChecked(false);
+        ToggleFullscreen();
+    }
+    if (!frontend_return.SingleWindow()) {
+        show();
+        raise();
+    }
+    activateWindow();
+    ShowFrontendReturnMenu();
+}
+
+void MainWindow::ShowFrontendReturnMenu() {
+    if (frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu) {
+        return;
+    }
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+    }
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->setObjectName(QStringLiteral("frontendReturnMenu"));
+    frontend_return_menu = menu;
+
+    auto* reopen_after_action = new bool(false);
+    connect(menu, &QObject::destroyed, this, [reopen_after_action] { delete reopen_after_action; });
+
+    menu->addAction(tr("Continue"), this, [this, reopen_after_action] {
+        *reopen_after_action = true;
+        LeaveFrontendMenu(true);
+    });
+    menu->addAction(tr("Settings"), this, [this, reopen_after_action] {
+        *reopen_after_action = true;
+        OnConfigure();
+        if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            ShowFrontendReturnMenu();
+        }
+    });
+    menu->addAction(tr("Stop Game"), this, [this, reopen_after_action] {
+        *reopen_after_action = true;
+        OnStopGame();
+        if (emulation_running &&
+            frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            ShowFrontendReturnMenu();
+        }
+    });
+    connect(menu, &QMenu::aboutToHide, this, [this, reopen_after_action] {
+        if (!*reopen_after_action &&
+            frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
+            QTimer::singleShot(0, this, [this] { LeaveFrontendMenu(true); });
+        }
+    });
+
+    menu->popup(mapToGlobal(rect().center()));
+    menu->setFocus();
+}
+
+void MainWindow::LeaveFrontendMenu(bool resume) {
+    const auto leave = frontend_return.LeaveMenu(resume);
+    if (!leave.transitioned) {
+        return;
+    }
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
+    if (leave.restore_fullscreen && emulation_running && !ui->action_Fullscreen->isChecked()) {
+        ui->action_Fullscreen->setChecked(true);
+        ToggleFullscreen();
+    }
+    if (render_window != nullptr) {
+        render_window->activateWindow();
+        render_window->setFocus();
+    }
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().ArmReleaseGuard();
+            }
+        }
+    }
+    if (leave.should_resume && emulation_running && QtCommon::emu_thread &&
+        !QtCommon::emu_thread->IsRunning()) {
+        OnStartGame();
     }
 }
 
@@ -3557,6 +3710,7 @@ void MainWindow::OnConfigure() {
         // This is here to avoid applying changes if the user hit Apply, made some changes, then hit
         // Cancel
         configure_dialog.ApplyConfiguration();
+        ConfigureReturnToFrontendFilters();
     } else if (UISettings::values.reset_to_defaults) {
         LOG_INFO(Frontend, "Resetting all settings to defaults");
         if (!Common::FS::RemoveFile(config->GetConfigFilePath())) {
