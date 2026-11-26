@@ -661,3 +661,27 @@ Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceit
 1. **`3.22-B1` (`has_free_reference`):** guardar a pilha de namespaces nomeados ao achar `static` e aceitar chamada qualificada pelo próprio namespace (`N::helper()`, inclusive com espaços junto a `::`); recusar acesso de membro (`.`, `->`) e qualificação de outro tipo (`S :: helper()`) mesmo com espaços ou comentários (já virados espaço) junto aos operadores. Auto-teste com os três casos de 3.27.
 2. **`3.22-B3` (`collect_touched_files` / `git_modified_cpp`):** incluir `src/yuzu/configuration/configure_per_game.cpp` e `src/yuzu/configuration/configure_per_game_addons.cpp` na lista fixa e cobrir os `.cpp` tocados na branch desde a base (`git diff --name-only origin/dev...HEAD` quando disponível, além do working tree), para não depender de o último commit tocar C++. Provar com sonda numa dessas unidades com árvore limpa e commit de docs na ponta.
 3. **`3.22-D1` (`strip_comments_and_strings`):** preservar `\n` em continuação `\` dentro de literal de caractere, como já faz em string; auto-teste conferindo o número da linha do `typeid` seguinte.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md: entregas encerradas e rascunho adiado para 1.1 -->
+
+### Entrega 2.1 Leitor do manifesto e nomes de catálogo
+
+O leitor tipado resolve variantes e faixas de largura. O esquema em `docs/config/theme-v1.schema.json` documenta a forma do manifesto. O leitor também verifica invariantes que dependem da árvore resolvida, como unicidade de IDs e a presença de uma coleção ou host por camada. As três amostras do harness exercitam o formato. A integração com widgets, a descoberta de pacotes e a verificação dos recursos no sistema de arquivos são trabalhos seguintes. O leitor recebe dados em memória e trata referências a imagens como dados.
+
+Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader, o ID real do programa em 16 dígitos hexadecimais quando disponível e, por último, o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
+
+### Entrega 3.31 Encerramento de 3.22 (planejador, 2026-11-25; decisão do usuário)
+
+Entrega **3.22 encerrada** (`b52bf89..12e5f52`, `bda1c61`, `1b19fa7`): `QT_NO_CAST_FROM_ASCII`/`QT_NO_CAST_TO_ASCII` ativos no `qt-library-harness`, `3.14-D2` verificada na vista filha, `3.22-B2`, `3.22-B3` e `3.22-D1` fechados. O resíduo de `3.22-B1` (chamada qualificada com `::N::` logo após `return` e comentário acima de 120 caracteres entre `.`/`->` e o nome) fica como **limitação declarada** do lint barato em regex em `tools/qt-library-harness/qt_lint.py` (regra das duas rodadas, `plan.md` 4; o build MSVC segue como conferência definitiva de C5245). Desenhos, relatos e pareceres 3.22 a 3.30 arquivados no registro.
+
+### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
+
+Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
+
+- **Folha `video`** (biblioteca): `source` só `package:<caminho>`, validado como os ícones (contido, com teto de bytes, de duração e de resolução); `loop`, `fit`, sem áudio na v1.1. O retângulo é o do nó: para não cobrir o fundo todo, basta pôr a folha num contêiner ou num `stack` com o tamanho desejado, sem gramática nova de posição.
+- **`effects`** em `image` e `video`, lista ordenada e fechada: `fade` (máscara em gradiente nas bordas: lados e largura em px lógicos), `fog` (cor com alfa em gradiente, generalizando o `scrim` da seção 10), `dim` e `desaturate` (0 a 1), `tint` (cor e força), `blur` (raio limitado). Valor fora da faixa é erro com caminho JSON.
+- **Custo:** quadro limitado a 30 por segundo e à resolução física do retângulo; `blur` por redução e ampliação, não por filtro de pixel; nada de `QGraphicsEffect` por quadro. Com a biblioteca oculta ou o jogo aberto, o decodificador para e libera memória (seção 6); movimento reduzido mostra o primeiro quadro parado. Medida na entrega 6: idle e memória contra o mesmo tema sem vídeo.
+- **Fallback:** vídeo ausente, inválido ou sem decodificador cai na imagem seguinte da cadeia ou na cor, com uma linha de log.
+- **A decidir antes do desenho fechado:** a dependência nova (`Qt6Multimedia` e o backend de vídeo no Windows), o formato aceito e o teto de duração.
+- **Pacote de exemplo:** o tema da casa, no tom do README, com um loop **original** feito para o projeto (vai na release, então sem conteúdo de terceiros nem rosto de pessoa real). Clipes de terceiros ficam na pasta `themes/` do usuário.
+- **Aceite:** o vídeo do Will Smith comendo macarrão, em loop, mudo, num retângulo à direita da grade, com `fade` nas bordas e `fog` atrás do título; pausado e liberado durante o jogo; a mesma tela com o arquivo apagado mostra a imagem de fallback.

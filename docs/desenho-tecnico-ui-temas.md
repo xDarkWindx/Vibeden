@@ -137,21 +137,17 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
-| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.30, `3.22-B1`). |
+| 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
+| 3d | Teclado na tela e retorno ao frontend | bloqueado (3d.2). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
+| 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
 O primeiro diff pode ser revisado e revertido isoladamente. Só avançar da projeção para o host quando os comandos existentes atuarem no jogo correto em todas as vistas. A validação do documento é de desenho; os números de desempenho e os testes de runtime pertencem à implementação.
 
-Os relatos e pareceres das entregas 1 (1.1 a 1.3, aprovada em `e3ef794`) e 2 (2.2, 2.3, 2.5, 2.6 e 2.8, aprovada em 2.6) estão em `history/desenho-tecnico-ui-temas-record.md`; os fechamentos 2.4 e 2.7 também, depois de usados na 3a; e o relato 3.1 e o parecer 3.2 da 3a, aprovada.
-
-### Entrega 2.1 Leitor do manifesto e nomes de catálogo
-
-O leitor tipado resolve variantes e faixas de largura. O esquema em `docs/config/theme-v1.schema.json` documenta a forma do manifesto. O leitor também verifica invariantes que dependem da árvore resolvida, como unicidade de IDs e a presença de uma coleção ou host por camada. As três amostras do harness exercitam o formato. A integração com widgets, a descoberta de pacotes e a verificação dos recursos no sistema de arquivos são trabalhos seguintes. O leitor recebe dados em memória e trata referências a imagens como dados.
-
-Para jogos extraídos em pasta, o catálogo usa o título válido retornado pelo loader, o ID real do programa em 16 dígitos hexadecimais quando disponível e, por último, o nome da pasta do `main`. Para um arquivo avulso sem título, usa o nome do arquivo. Preservar o ícone local quando disponível e recorrer ao ícone padrão se ausente. A convenção de mídia local da seção 10 permite complementar a arte pelo ID quando ele estiver disponível.
+O [registro](history/desenho-tecnico-ui-temas-record.md) reúne as entregas 1 (aprovada em `e3ef794`), 2 (aprovada em 2.6), 3a (aprovada em 3.2) e 3.22 (encerrada em 3.31).
 
 ### Metadados locais da biblioteca
 
@@ -170,10 +166,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.31 Encerramento de 3.22 (planejador, 2026-11-25; decisão do usuário)
-
-Entrega **3.22 encerrada** (`b52bf89..12e5f52`, `bda1c61`, `1b19fa7`): `QT_NO_CAST_FROM_ASCII`/`QT_NO_CAST_TO_ASCII` ativos no `qt-library-harness`, `3.14-D2` verificada na vista filha, `3.22-B2`, `3.22-B3` e `3.22-D1` fechados. O resíduo de `3.22-B1` (chamada qualificada com `::N::` logo após `return` e comentário acima de 120 caracteres entre `.`/`->` e o nome) fica como **limitação declarada** do lint barato em regex em `tools/qt-library-harness/qt_lint.py` (regra das duas rodadas, `plan.md` 4; o build MSVC segue como conferência definitiva de C5245). Desenhos, relatos e pareceres 3.22 a 3.30 arquivados no registro.
-
 ### 3d.1 Rascunho de desenho: teclado na tela e retorno ao frontend (planejador, 2026-11-25)
 
 Classe: **contrato** (fronteira de foco/entrada entre jogo e frontend em `ControllerRouter` e `MainWindow`; fecha "Entrada e movimento" da seção 10). Base conferida: `src/yuzu/theme/controller_router.{h,cpp}`, `src/yuzu/game/search_field.h`, `src/yuzu/main_window.cpp:959-969, 1430-1448`.
@@ -190,6 +182,32 @@ Classe: **contrato** (fronteira de foco/entrada entre jogo e frontend em `Contro
    - `X` abre `SearchKeyboard`; setas navegam na grade; `A` insere letras e filtra `GameList`; `Apagar`, `Limpar` e `Concluir` agem; `B` fecha e devolve foco; roda a 100% e 150%; mutações em tecla/foco caem.
    - Transição `game_owns_input` `true → false → true`: botão com `true` não age no router; ao abrir menu (`false`), router navega e inicia repetição; ao retomar (`true`), repetição para e o botão de saída não dispara ação extra; mutação que não limpa repetição ou vaza comando cai.
    - **Só Windows confirma:** `ControllerShortcut` real durante jogo em tela cheia e janela separada (sem vazar botão ao jogo).
+
+### 3d.2 Parecer do desenho sobre `ae2a7596` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` a `3d-B3`.
+
+- **[B] 3d-B1:** o atalho observa botões já publicados ao jogo. `ControllerShortcut::ControllerUpdateEvent`
+  (`hotkeys.cpp:189`) lê o mesmo `GetNpadButtons` de `npad.cpp:443` e aciona a UI por fila
+  (`main_window.cpp:1439`). Pausar depois ou bloquear só o router deixa escapar a entrada inicial.
+  Fecha com ponto de consumo antes da entrega ao jogo, identidade de dispositivo e regra para todos
+  os botões retidos, inclusive combinações parciais, desconexão e retomada. O teste deve observar o
+  estado entregue ao jogo na abertura e na saída, em controle completo e handheld.
+- **[B] 3d-B2:** falta uma transição única de pausa, foco e saída. A janela única esconde
+  `LibrarySurface` no boot (:2126), `ShowMainMenu` só oferece Configurações (`theme_host.cpp:133`)
+  e `OnPauseContinueGame` (:3159) pode retomar por fora. Fecha com estados de janela única/separada e
+  fullscreen, motivo de pausa preservado, saída explícita do menu e limpeza no término real da
+  sessão (:2260), inclusive parada cancelada e eventos enfileirados da sessão anterior.
+- **[B] 3d-B3:** o modal muda o alvo de setas, A e B, mas `ControllerRouter::Press`
+  (`controller_router.cpp:151`) ainda chama comandos globais como X e Y. O campo pode estar oculto
+  (`game_list.cpp:210`). Fecha com roteamento exclusivo do modal, política para campo ausente/oculto e
+  retorno ao acionador vivo ou à coleção tanto no B quanto em Concluir. Testar X repetido,
+  cancelamento, troca de foco e teclado físico sem lançamento acidental.
+- **[D] 3d-D1:** a lista persistida de atalhos vem de `UISettings::default_hotkeys`
+  (`qt_config.cpp:252`). Incluir ida e volta por Configurar atalhos, inclusive atalho vazio e conflito.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura do desenho e dos caminhos citados. **Não rodou:** harness ou Windows, desenho sem implementação.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
@@ -289,6 +307,47 @@ Classe: **contrato** (estende `Manifest`/`ThemeChoice`, política de carga `4.0e
    - `4.0e`: casos de faixa (`neighborScale` 0, `overlap` 1, `minSize > maxSize`) conferem valor ajustado + `Warning` com caminho JSON; estruturais seguem recusados.
    - `MediaProvider`: cadeia `sources` (inclusive ID zero pulando pasta), `description` (cópia > ID), `effects` alterando pixels esperados, `accentFrom: "cover"` extraindo cor dominante, resposta atrasada de geração antiga descartada (zero publicação após `CancelAll`/troca de geração); mutação em cada regra cai.
 
+### 4a.2 Parecer do desenho sobre `ae2a7596` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
+
+- **[B] 4a-B1:** o mapa de opções carece de representação com ordem e padrão explícitos.
+  `manifest.cpp:17` usa `nlohmann::json`. Uma variante pode substituir a árvore (:450) e remover
+  um alvo válido na base. Fecha com ordem persistente, regra para escolha salva ausente/obsoleta,
+  conflito inclusive em `style` e validação da composição efetiva antes da troca. Cobrir alvo
+  ausente na variante e recurso usado só por escolha fora do padrão.
+- **[B] 4a-B2:** dois breakpoints de mesma largura podem casar por proporção, e resize só por
+  altura tem de mudar a escolha. Hoje `ResolveLayout` usa `lower_bound(width)` (`manifest.cpp:493`)
+  e `ThemeHost::OnWidthChanged` compara ponteiros. Fecha com dimensões por camada, regra de fronteira
+  e desempate e identidade estável da resolução. Testar cruzamento por altura e arraste dentro da faixa.
+- **[B] 4a-B3:** o limite mais próximo pode ser inválido. `neighborScale > 0` e `overlap < 1`
+  (`manifest.cpp:155–160`) excluem os extremos, e zero em `maxSize` significa ilimitado.
+  Fecha com valores seguros e representáveis, regra por eixo e aviso com campo lido/usado.
+  Conferir os valores efetivamente consumidos e coerência entre esquema de entrada e leitor.
+- **[B] 4a-B4:** em 4.0e, mídia opcional cai na cadeia, pacote inválido é recusado e abertura
+  recupera a camada afetada. 4a.1 diz que arquivo inválido avança, inclusive `package:`; hoje
+  `LoadPackage` rejeita o pacote inteiro e `MainWindow::ApplyTheme` só avisa (:1018). Fecha com regra por origem,
+  recuperação por camada sem perder a camada válida e avisos ligados a arquivo, log e contador
+  em Aparência. Testar troca, abertura e Clássico inválido.
+- **[B] 4a-B5:** `entry_key` e geração podem permanecer iguais em resize, mudança de DPR ou
+  troca do arquivo. Fecha com identidade da origem/revisão, tamanho físico, enquadramento e
+  efeitos para cache, pedido mais recente por receptor vivo e invalidação no cancelamento.
+  Testar mesma entrada com duas respostas invertidas, receptor destruído e suspender/retomar.
+- **[B] 4a-B6:** o teto LRU limita só imagens prontas. A leitura original, o intermediário de
+  `cover` e a fila podem excedê-lo. `ReadPackageImage` já limita dimensão e `package.cpp:348`
+  valida origem contida. Fecha com limites de entrada, saída, pico simultâneo e fila, além
+  de ler `package:` pelo índice validado. Testar arte gigante/extrema e caminho fora da raiz.
+- **[B] 4a-B7:** a seção 10 exige origem codificada sem miniatura prematura. `worker.cpp:219`
+  e `GameListItemPath` (`game_list_p.h:117`) ainda criam a miniatura no caminho de varredura. Fecha com
+  transporte da origem e sinopse pelo modelo, precedência por cópia e migração dos consumidores
+  antes de retirar `DecorationRole`. Testar zero decodificações na coleção textual e arte acima
+  de 64 px a 150%, com cache desligado e duas cópias ou ID zero.
+- **[D] 4a-D1:** a seção 10 define luminância da superfície, mas falta o limiar de contraste para
+  `accentFrom`. Fixar o par texto/fundo e conferir o fallback para `accent` sem capa ou contraste.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura de 4.0–4.0e, seção 10 e caminhos citados. **Não rodou:** harness ou Windows, desenho sem implementação.
+
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
 Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
@@ -321,17 +380,7 @@ Rascunho do planejador, sem revisão. Três fontes, e o jogador decide a ordem; 
 
 Muda a precedência de "Metadados locais" (cópia > ID > loader): ela vira o padrão de textos, `manual → package`, com o `scraper` acrescentado no fim.
 
-### Futuro: vídeo e efeitos sobre mídia (aberto, sem pedido; usuário, 2026-11-19)
-
-Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como formato 1.1. Rascunho do planejador, ainda sem revisão.
-
-- **Folha `video`** (biblioteca): `source` só `package:<caminho>`, validado como os ícones (contido, com teto de bytes, de duração e de resolução); `loop`, `fit`, sem áudio na v1.1. O retângulo é o do nó: para não cobrir o fundo todo, basta pôr a folha num contêiner ou num `stack` com o tamanho desejado, sem gramática nova de posição.
-- **`effects`** em `image` e `video`, lista ordenada e fechada: `fade` (máscara em gradiente nas bordas: lados e largura em px lógicos), `fog` (cor com alfa em gradiente, generalizando o `scrim` da seção 10), `dim` e `desaturate` (0 a 1), `tint` (cor e força), `blur` (raio limitado). Valor fora da faixa é erro com caminho JSON.
-- **Custo:** quadro limitado a 30 por segundo e à resolução física do retângulo; `blur` por redução e ampliação, não por filtro de pixel; nada de `QGraphicsEffect` por quadro. Com a biblioteca oculta ou o jogo aberto, o decodificador para e libera memória (seção 6); movimento reduzido mostra o primeiro quadro parado. Medida na entrega 6: idle e memória contra o mesmo tema sem vídeo.
-- **Fallback:** vídeo ausente, inválido ou sem decodificador cai na imagem seguinte da cadeia ou na cor, com uma linha de log.
-- **A decidir antes do desenho fechado:** a dependência nova (`Qt6Multimedia` e o backend de vídeo no Windows), o formato aceito e o teto de duração.
-- **Pacote de exemplo:** o tema da casa, no tom do README, com um loop **original** feito para o projeto (vai na release, então sem conteúdo de terceiros nem rosto de pessoa real). Clipes de terceiros ficam na pasta `themes/` do usuário.
-- **Aceite:** o vídeo do Will Smith comendo macarrão, em loop, mudo, num retângulo à direita da grade, com `fade` nas bordas e `fog` atrás do título; pausado e liberado durante o jogo; a mesma tela com o arquivo apagado mostra a imagem de fallback.
+O rascunho de vídeo e efeitos da v1.1 está no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 ## 9. Telas personalizadas e menus de ajustes na barra de status
 
