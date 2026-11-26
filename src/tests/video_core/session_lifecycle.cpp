@@ -1603,7 +1603,10 @@ TEST_CASE("session lifecycle: a heap mapper's Unmap in phase 1 keeps the range m
             [] {}, [] {},
             [&] {
                 lifecycle.EndUnmapDeferral();
-                CHECK(ModelHeapMapper::DrainDeferredUnmaps(heap_owners) == 0);
+                // A dangling owner (failed above) is not followed: the case fails by assertion, not by a crash.
+                if (heap_owners.Size() == 0) {
+                    CHECK(ModelHeapMapper::DrainDeferredUnmaps(heap_owners) == 0);
+                }
                 CHECK(list.smmu.DrainDeferredUnmaps() == 2);
             }));
         CHECK(list.ledger.Ran() == std::vector<std::string>{"unmap " + std::to_string(device),
