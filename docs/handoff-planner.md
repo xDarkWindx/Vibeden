@@ -3,14 +3,18 @@
 Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
+- **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
+  para codificar (`AGENTS.md` 2), pré-reviso a entrega lendo o código e rodando sondas, e passo ao revisor final.
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
 - **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~31 ms com a base nova no `dev` e no `main` (32.221).
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
   E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
   último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
-- **E0** pedido ao testador (`handoff-tester.md` 1). **Próxima ação:** fechar o desenho de **E1** assim que o parecer
-  do revisor voltar (rascunho em `critical-path-study.md` 10.5, pedido em `inbox/reviewer.md`) e despachar ao codador;
-  depois, desenhar **E5**.
+- **E1 `bloqueado`** (E1-B1 a E1-B5, `critical-path-study.md` 10.6): delta do Neon; o E1-B4 (braço `antigo`) pede
+  decisão do usuário. Fechado o desenho, despacho o código a subagentes e pré-reviso.
+- **Em curso:** subagente Sonnet na sonda `diag_ceiling=early-no-flush` (worktree próprio); **próxima ação:**
+  pré-revisar a entrega (diff, harnesses, `msvc-check`) e passar ao revisor final.
+- **E0:** capturas de CPU e ETL precisam de admin, ficam com o usuário; o testador faz só a `medio` e os tetos.
 - Quando E0 chegar: ler pelo 9.2, anotar o peso de cada fase e a base de medida, e a linha de corte de E2.
 - **D1:** o contador sai na `medio` de E0 (`windows-pending.md`).
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`. Bloqueio: nenhum.
