@@ -25,6 +25,7 @@
 #include "video_core/list_diag/cmd.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/renderer_base.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/texture_cache/util.h"
 
 namespace Tegra {
@@ -540,6 +541,14 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
             rasterizer->FlushRegion(dev_addr_base, copy_amount, which);
         }
         u8* physical = memory.GetPointer<u8>(dev_addr_base);
+        // docs/critical-path-study.md 10.23 item 3: a device page unmapped just before the shutdown's window opened
+        // reads as zeros while the window is open (counted); outside it the copy is what it always was.
+        if (physical == nullptr) [[unlikely]] {
+            if (VideoCommon::SessionLifecycle::Current().AbsorbNullRead(dest_buffer, copy_amount)) {
+                dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
+                return;
+            }
+        }
         std::memcpy(dest_buffer, physical, copy_amount);
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
@@ -552,7 +561,11 @@ void MemoryManager::ReadBlockImpl(GPUVAddr gpu_src_addr, void* dest_buffer, std:
             memory.ReadBlockUnsafe(dev_addr_base, dest_buffer, copy_amount);
         } else {
             u8* physical = memory.GetPointer<u8>(dev_addr_base);
-            std::memcpy(dest_buffer, physical, copy_amount);
+            // 10.23 item 3, as in mapped_normal: zeros only inside the window.
+            if (physical != nullptr ||
+                !VideoCommon::SessionLifecycle::Current().AbsorbNullRead(dest_buffer, copy_amount)) [[likely]] {
+                std::memcpy(dest_buffer, physical, copy_amount);
+            }
         }
         dest_buffer = static_cast<u8*>(dest_buffer) + copy_amount;
     };
@@ -583,6 +596,14 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             rasterizer->InvalidateRegion(dev_addr_base, copy_amount, which);
         }
         u8* physical = memory.GetPointer<u8>(dev_addr_base);
+        // 10.23 item 3: inside the shutdown's window a write to an unmapped device page is skipped (counted); outside
+        // it the copy is what it always was.
+        if (physical == nullptr) [[unlikely]] {
+            if (VideoCommon::SessionLifecycle::Current().AbsorbNullWrite()) {
+                src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
+                return;
+            }
+        }
         std::memcpy(physical, src_buffer, copy_amount);
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
@@ -595,7 +616,10 @@ void MemoryManager::WriteBlockImpl(GPUVAddr gpu_dest_addr, const void* src_buffe
             memory.WriteBlockUnsafe(dev_addr_base, src_buffer, copy_amount);
         } else {
             u8* physical = memory.GetPointer<u8>(dev_addr_base);
-        std::memcpy(physical, src_buffer, copy_amount);
+            // 10.23 item 3, as in mapped_normal: skipped only inside the window.
+            if (physical != nullptr || !VideoCommon::SessionLifecycle::Current().AbsorbNullWrite()) [[likely]] {
+                std::memcpy(physical, src_buffer, copy_amount);
+            }
         }
         src_buffer = static_cast<const u8*>(src_buffer) + copy_amount;
     };
