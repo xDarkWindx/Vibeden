@@ -10,6 +10,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-7 | estudo 2: passo travado entre Frente e Trás e o plano SL; resolvido em outra forma pela base nova (`draw-path-plan.md` 32.190 a 32.201) | registro, 8 |
 | CP-8 | estudo 3: as capturas (E0 do programa); `aberto`; pedido ao testador | 9 |
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
+| E1 | `bloqueado` (E1-B1 a E1-B5); delta do planejador | 10.6 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -173,4 +174,81 @@ Regra (`10.2`): sai todo modo que não é padrão vigente, nem exato de padrão 
 - **Harnesses e checks (`AGENTS.md` 6):** `frame-stats-harness`, `policy-harness` (contagem para 23 políticas + mutantes das políticas mantidas), `back-stats-harness`, `command-list-harness`, `gpu-written-lists-harness`, `sh tools/msvc-check/run.sh <base>` com 0 achados.
 - **Windows:** partidas de abrir e fechar (`quit` e menu) nos 4 jogos + 2ª partida no mesmo processo (`Stats-B1`) sem travamento nem crash `0xC0000005` (`[Health]` presente, 0 erros `[SessionLifecycle]`); quadro do Ocarina e do FE igual dentro do ruído (orçamento `AGENTS.md` 4).
 - **O que derruba:** travamento ou crash ao fechar/abrir que a ordem de 4 fases não explique, regressão > 3% em qualquer jogo de referência, ou quebra de `capture_compat=on` / `antigo` / Switch 1.
+
+### 10.6 Parecer do desenho E1 sobre `8084f228` (revisor, 2026-11-25)
+
+**Veredito: bloqueado.** [B] abertos: E1-B1 a E1-B5.
+
+- **[B] E1-B1 — Fechar a entrada sem cortar o progresso das esperas.** Na Fase 1, `is_powered_on=false` impede
+  `DmaPusher::DispatchCalls` de avançar listas já aceitas (`src/video_core/dma_pusher.cpp:104–109`). Se uma lista
+  ainda contém o incremento que libera um serviço, `NvHostCtrl` pode ficar preso em `WaitHost` depois de
+  `StallApplication`. O predicado só aceita que o syncpoint avance, e `CloseServices` espera o servidor sair
+  (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:148–154`, `src/video_core/host1x/syncpoint_manager.cpp:72–100`,
+  `src/core/hle/service/server_manager.cpp:97–104`). `SyncRequests::Stop` acorda a própria fila, que também serve
+  `WaitForComposite` (`src/video_core/gpu.cpp:325–339,629–639`). A `sync_cv` da GPU tem um aviso e nenhum leitor
+  (`gpu.cpp:418,680`). Um readback já submetido ainda espera o tick do dispositivo (`gpu.cpp:491–506`,
+  `src/video_core/renderer_vulkan/vk_buffer_cache.cpp:946–968`). A junta real dos núcleos hoje está em
+  `CpuManager::Shutdown` (`src/core/cpu_manager.cpp:37–43`), que o desenho põe na Fase 4.
+  **Fecha quando** a Fase 1 fechar a admissão e especificar, para cada espera, quem ainda garante progresso ou como
+  ocorre o cancelamento e a devolução da memória. Incluir a entrada cheia de `PushCommand`
+  (`src/video_core/gpu_thread.cpp:232–249`) e a barreira efetiva dos produtores antes da Fase 2. O teste deve
+  fechar com um syncpoint pendente de lista, um readback já submetido e um produtor parado na entrada, em casos
+  controlados que falhem se a fonte de progresso for cortada cedo.
+
+- **[B] E1-B2 — Manter os ganchos e o registro ativos até o último chamador.** A Fase 2 desarma
+  `RenderPages::session` antes de `GPURender` aposentar seus pacotes. O registro de imagem em R chama
+  `ImageRegistered`, que passa a retornar antes de marcar a imagem ou contar `read_ahead` quando a sessão está
+  nula (`src/video_core/texture_cache/texture_cache.h:3073`, `src/video_core/render_pages.h:311–322`,
+  `src/video_core/render_thread.h:287–299`). Além disso, a cerca de `SyncRequests` pode aposentar o registro
+  de um `Composite` antes de o callback rodar, e o worker de tradução ainda pode publicar recusas após
+  `FrameStats.End` (`src/video_core/gpu.cpp:573–595`, `src/video_core/renderer_vulkan/renderer_vulkan.cpp:276–283`,
+  `src/video_core/renderer_vulkan/vk_pipeline_cache.cpp:1599–1602,1642–1648`,
+  `src/video_core/frame_stats_session.cpp:162–175`). **Fecha quando** o desenho capturar título e ID com o loader
+  vivo, acertar o término ou cancelamento dos callbacks de syncpoint que capturam `this`, manter cada gancho
+  até seu último leitor e fechar o CSV após seus últimos produtores. O teste precisa reter um pacote de R, uma
+  ação de composição e uma recusa de pipeline até a transição de fase, com asserções sobre seus efeitos.
+
+- **[B] E1-B3 — A apresentação Vulkan e os descartes precisam de destino explícito.** `Present` deixa no
+  scheduler um callback que ainda pode enfileirar um frame. Ao fechar depois de um `Composite` com apresentação
+  assíncrona, esse último frame pode chegar à fila durante `WaitWorker`. `VulkanPresent` consome a fila e
+  submete à GPU em outra thread. `WaitWorker` e `Finish` do scheduler não esperam essa apresentação. A ordem
+  proposta admite submissão concorrente com o `WaitIdle` que já está no destrutor do renderer
+  (`src/video_core/renderer_vulkan/vk_present_manager.cpp:190–203,318–358,585–602`,
+  `src/video_core/renderer_vulkan/vk_scheduler.cpp:81–109`,
+  `src/video_core/renderer_vulkan/renderer_vulkan.cpp:210–213`). Já `StopFenceThread` sai antes de consumir
+  o restante da fila, inclusive callbacks de syncpoint, e `split.Stop(true)` apaga o anel depois da junta
+  (`src/video_core/fence_manager.h:194–198,343–371`, `src/video_core/gpu_split.cpp:186–226`).
+  **Fecha quando** o dono publicar a ordem terminal de quem ainda enfileira, de quem apresenta e de quem espera o
+  dispositivo, e definir quais itens da frente, trás e cercas terminam ou são cancelados, com contagem e liberação
+  dos recursos associados. Drenar o enfileiramento do scheduler antes de usar `WaitPresent`, ou cancelar com
+  garantia equivalente. Reter em teste o enqueue da última apresentação e uma cerca ainda na fila. A falha de
+  ordem ou uma segunda chamada de shutdown deve ser detectável pelas asserções de fila, recursos e estado.
+
+- **[B] E1-B4 — A poda muda o braço `antigo`.** `docs/plan.md:63` mantém o conjunto anterior selecionável.
+  Dos 11 valores de `antigo`, o rascunho fixa quatro nos da base nova: `front_wake=sleep→event`,
+  `front_release_notes=inline→all`, `qmd_read=flush→inline` e `inline_upload_runs=word→run`
+  (`tools/windows/vibeden.profiles.psd1:65–69`). O perfil resultante mistura configurações e perde o braço de
+  comparação prometido. **Fecha quando** o teste comparar os 11 valores efetivos com o perfil anterior ou
+  houver decisão explícita de aposentar esse braço com uma referência reproduzível e critérios de aceite atualizados.
+
+- **[B] E1-B5 — E5 ainda precisa do caminho com trava para comparar coerência.** `held_write_answer=mirror`
+  pode decidir pela leitura do espelho antes da consulta com trava (`src/core/memory.cpp:963–984`,
+  `src/core/policy_registry.h:209–221`). A decisão registrada preserva `lock` para voltar em caso de defeito
+  de imagem ou irregularidade e para o A/B do FE (`docs/history/draw-path-plan-record.md:904–914,1500–1502`).
+  A poda fixa `mirror` já no E1, antes da fase que substitui o mapa e cuja medida é justamente a espera de
+  `OnCPUWrite` (H2 e 10.2). **Fecha quando** a poda mantiver `lock` selecionável até E5 demonstrar um caminho
+  exato equivalente e fechar a comparação, ou trouxer o fechamento anterior dessa obrigação com evidência.
+
+- **[D] E1-D1 — Fechar a conta do caminho crítico por fase.** Uma ordem que mantém workers e dados vivos até a
+  quiescência resolve a causa dos fechamentos, desde que cubra as dependências acima. Para E1, registrar a fase em
+  que cada encerramento concluiu e o tempo de espera de produtor, R e worker. Usar quadro e cauda como orçamento
+  de regressão. E0 continua precisando atribuir as esperas do Ocarina e do FE às threads que as causam (H2–H6).
+  Rodar as cargas de jogo com os fallbacks de captura preservados e conferir valores efetivos, inclusive Vulkan
+  com captura e caminho de apresentação síncrona (`src/core/policy_registry.h:929–957`,
+  `src/video_core/renderer_vulkan/vk_present_manager.cpp:134`). As pendências explícitas da lista de Windows,
+  `gpu_list_reads=entry/verify` e `acquire_answer=verify`, estão cobertas na enumeração da poda.
+
+**Rodou:** sonda C++ com `SyncRequests` e `SyncpointManager` reais, quatro asserções sobre a cerca aposentada,
+o callback posterior e a espera de host. Conferência das 45 chaves da tabela e dos 11 valores de cada perfil.
+**Validação pendente:** implementação, integração Vulkan e rodadas Windows, pois a entrega é um desenho.
 
