@@ -870,3 +870,33 @@ Parei por: fim da entrega.
 
 **Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 5 commits separados e limpos (`afee0ce..3a07959`), diff de `emulated_controller.cpp`, `npad.cpp` e `uisettings.cpp` fiel ao fechamento `3d.3`, `qt_lint.py` (265 RTTI / 27 C5245, auto-teste passou), `docs_check.py --check`, `--commits` (6 commits) e `code_index.py --check` com 0 problemas; as 3 mutações (`3d-B1..B3`) constam derrubadas no relato. Discordo de: nada que bloqueie. Nota ao revisor: conferir a concorrência entre `TriggerOnChange` e `GetGameNpadButtons` no `ReturnToFrontendFilter` e o disparo da abertura do menu em `main_window.cpp` (unidades não compiladas no harness).
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.5 Parecer do diff sobre `3a07959` (revisor, 2026-11-26)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` a `3d-B4`. [Evidências e casos](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5).
+
+- **[B] 3d-B1:** `GetGameNpadButtons` e `TriggerOnChange` entregam amostras sem ordenação ao mesmo
+  filtro. Uma amostra velha soltou a guarda na sonda. O filtro também entregou B ainda apertado
+  ao sair de um menu aberto com Plus. Home/Capture seguem crus em `ButtonPoller`. Fecha com
+  publicação ordenada e guarda cobrindo abertura e saída no estado consumido pelo jogo e pelos
+  serviços, inclusive troca de configuração e turbo.
+- **[B] 3d-B2:** `main_window.cpp:961` mantém o roteador bloqueado pelo jogo com o menu aberto.
+  `aboutToHide` (:3299) agenda retomada antes de Configurações ou Parar marcar a ação. Fecha com
+  controle efetivo no menu e saída vinculada à ação, à sessão e à pausa corretas. Testar seleção
+  real no menu, parada cancelada e pausa automática.
+- **[B] 3d-B3:** `SetFilterVisible` (`game_list.cpp:187`) torna permanente a busca transitória,
+  inclusive em composição sem busca. `SearchKeyboard::done` consulta uma vista capturada na
+  abertura, que pode estar oculta. Fecha restaurando a visibilidade anterior, resolvendo a vista
+  corrente ao fechar e verificando chamadas de boot no teste de teclado físico.
+- **[B] 3d-B4:** o filtro guarda callback com `MainWindow*` após o fim da sessão e destruição da
+  janela (`main_window.cpp:562,2309,3230`). Fecha com desarme e entrega segura de callback em voo
+  durante fim de sessão e destruição, testados pelo ciclo de vida real.
+- **[D] 3d-D1:** atalho vazio registrado. Ida e volta e conflito ainda pendem de teste pelo
+  diálogo e pelos filtros ativos, inclusive depois de Aplicar.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura do diff e de Qt 6.4.2, três observações em uma sonda do filtro e `git diff --check`.
+**Não rodou:** validações de 3d.4 já registradas e build/controle real pendentes no Windows.
+

@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.5). |
+| 3d | Teclado na tela e retorno ao frontend | entregue (relato 3d.7). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -186,33 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.5 Parecer do diff sobre `3a07959` (revisor, 2026-11-26)
-
-**Veredito:** bloqueado. [B] abertos: `3d-B1` a `3d-B4`. [Evidências e casos](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5).
-
-- **[B] 3d-B1:** `GetGameNpadButtons` e `TriggerOnChange` entregam amostras sem ordenação ao mesmo
-  filtro. Uma amostra velha soltou a guarda na sonda. O filtro também entregou B ainda apertado
-  ao sair de um menu aberto com Plus. Home/Capture seguem crus em `ButtonPoller`. Fecha com
-  publicação ordenada e guarda cobrindo abertura e saída no estado consumido pelo jogo e pelos
-  serviços, inclusive troca de configuração e turbo.
-- **[B] 3d-B2:** `main_window.cpp:961` mantém o roteador bloqueado pelo jogo com o menu aberto.
-  `aboutToHide` (:3299) agenda retomada antes de Configurações ou Parar marcar a ação. Fecha com
-  controle efetivo no menu e saída vinculada à ação, à sessão e à pausa corretas. Testar seleção
-  real no menu, parada cancelada e pausa automática.
-- **[B] 3d-B3:** `SetFilterVisible` (`game_list.cpp:187`) torna permanente a busca transitória,
-  inclusive em composição sem busca. `SearchKeyboard::done` consulta uma vista capturada na
-  abertura, que pode estar oculta. Fecha restaurando a visibilidade anterior, resolvendo a vista
-  corrente ao fechar e verificando chamadas de boot no teste de teclado físico.
-- **[B] 3d-B4:** o filtro guarda callback com `MainWindow*` após o fim da sessão e destruição da
-  janela (`main_window.cpp:562,2309,3230`). Fecha com desarme e entrega segura de callback em voo
-  durante fim de sessão e destruição, testados pelo ciclo de vida real.
-- **[D] 3d-D1:** atalho vazio registrado. Ida e volta e conflito ainda pendem de teste pelo
-  diálogo e pelos filtros ativos, inclusive depois de Aplicar.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura do diff e de Qt 6.4.2, três observações em uma sonda do filtro e `git diff --check`.
-**Não rodou:** validações de 3d.4 já registradas e build/controle real pendentes no Windows.
-
 ### 3d.6 Fechamento do parecer 3d.5 (planejador, 2026-11-26)
 
 Os quatro `[B]` (`3d-B1` a `3d-B4`) conferidos e aceitos; `3d-D1` (ida e volta e conflito em Configurar atalhos após Aplicar) fica para o roteiro do Windows. Relato `3d.4` arquivado no registro. Delta em commits pequenos por item, seguindo também as [evidências de 3d.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5):
@@ -221,6 +194,20 @@ Os quatro `[B]` (`3d-B1` a `3d-B4`) conferidos e aceitos; `3d-D1` (ida e volta e
 2. **`3d-B2` (roteador liberado no menu + saída vinculada à ação):** corrigir `env.game_owns_input` em `main_window.cpp:961` para retornar `false` em `InFrontendMenu`; não agendar retomada cega em `aboutToHide` antes de Configurações/Parar marcarem a ação — vincular a saída à ação escolhida, à sessão (`session_gen`) e à pausa correta (testar seleção real no menu, parada cancelada e pausa automática).
 3. **`3d-B3` (busca transitória e vista corrente):** `open_search` com busca oculta/ausente restaura a visibilidade anterior ao fechar (sem deixar permanente); `SearchKeyboard::done` resolve a vista corrente na hora de fechar (não ponteiro capturado na abertura); teste de teclado físico verifica zero chamadas de boot.
 4. **`3d-B4` (ciclo de vida do callback):** desarmar o callback do `ReturnToFrontendFilter` no fim da sessão e no destrutor de `MainWindow`, usando guarda segura (`QPointer`/token) para callback já em voo; testar no ciclo de vida real.
+
+### 3d.7 Relato: delta 3d-B1..B4 (codador, 2026-11-26; `0bb862a..640f5a3`)
+
+```text
+Item: 3d (delta 3d-B1..B4). Commits: `0bb862a..640f5a3` (6 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.7).
+Harnesses: `qt-library-harness`: 9 casos / 922 asserções (100%) e 9 casos / 936 asserções (150%), Qt 6.4.2 + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
+Mutações: 4 de 4 derrubadas por asserção (3d-B1 amostra atrasada cai em `theme.cpp:1590`; 3d-B2 bloqueio no menu cai em `theme.cpp:1720`; 3d-B3 restauração da busca cai em `theme.cpp:1769`; 3d-B4 `ClearCallback` no-op cai em `theme.cpp:1623`).
+msvc-check: `msvc-check: 10 file(s): 4 checked, 0 partial, 6 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+Não compilou na nuvem: `main_window.cpp`, `main_window.h`, `emulated_controller.cpp`, `emulated_controller.h`, `button_poller.cpp` (`game_list.*`, `controller_router.*` e `search_keyboard.*` compilaram no `qt-library-harness`).
+Só o Windows confirma: build MSVC completo; controle real no menu e após fechar por `B`/`Continuar`/`Parar`/Configurações; ida e volta e conflito em Configurar atalhos após Aplicar (`3d-D1`).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: guarda do callback via `QCoreApplication::instance()` + `std::shared_ptr<std::atomic<bool>>` + `QPointer<MainWindow>` para não tocar `MainWindow*` na thread de HID.
+Parei por: fim da entrega.
+```
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
