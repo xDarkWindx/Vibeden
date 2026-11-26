@@ -103,6 +103,7 @@ add_executable(tests
     video_core/gpu_written_pages.cpp
     video_core/gpu_written_registry.cpp
     video_core/diag_skip.cpp
+    video_core/diag_ceiling.cpp
     video_core/gpu_thread_placement.cpp
     video_core/draw_shortcuts.cpp
     video_core/ring_shortcuts.cpp

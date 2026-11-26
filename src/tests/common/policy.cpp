@@ -72,13 +72,15 @@ const std::string held_answer_default = ", held_write_answer=mirror (origin: def
 // The eighteenth (docs/draw-path-plan.md 14 and 14.4, macro_memory_reads) at its default (snapshot) comes before the last.
 // The thirty-first (docs/draw-path-plan.md 27, C-3 relaxed, acquire_answer) at its default (noted, flipped by 30.7) comes
 // before the last on every line.
-// The forty-fifth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (run since 32.215, word before) is the
-// last (draw_handoff, the forty-fifth before it, is gone: 32.214).
+// The forty-fifth (docs/draw-path-plan.md 32.199, inline_upload_runs) at its default (run since 32.215, word before) comes
+// before the last (draw_handoff, the forty-fifth before it, is gone: 32.214).
 const std::string inline_upload_runs_run_text =
     "experimental: default since draw-path-plan.md 32.215: a compute macro's upload words that follow each other in the "
     "ring are written as one inline upload per 4 KiB page; boundary: process)";
+// The forty-sixth (docs/critical-path-study.md 10.3, diag_ceiling) at its default (off) is the last on every line.
+const std::string diag_ceiling_default = ", diag_ceiling=off (origin: default; compat; boundary: process)";
 const std::string inline_upload_runs_default =
-    ", inline_upload_runs=run (origin: default; " + inline_upload_runs_run_text;
+    ", inline_upload_runs=run (origin: default; " + inline_upload_runs_run_text + diag_ceiling_default;
 // The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (trap-early since 32.215, fence
 // before) comes before it.
 const std::string native_read_back_early_text =
@@ -1462,7 +1464,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[16].default_mode == 1);
     CHECK(P::kEntries[16].alias.empty());
     CHECK(P::kEntries[16].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 45);
+    CHECK(P::kEntries.size() == 46);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -3097,9 +3099,9 @@ TEST_CASE("policy inline_upload_runs: run by default (32.215), word selectable, 
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}).inline_upload_runs == P::InlineUploadRuns::Word);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).resolution.problems.empty());
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}), {}, settings)[0].text.ends_with(
-        ", inline_upload_runs=run (origin: EDEN_POLICY; " + inline_upload_runs_run_text));
+        ", inline_upload_runs=run (origin: EDEN_POLICY; " + inline_upload_runs_run_text + diag_ceiling_default));
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}), {}, settings)[0].text.ends_with(
-        ", inline_upload_runs=word (origin: EDEN_POLICY; compat; boundary: process)"));
+        ", inline_upload_runs=word (origin: EDEN_POLICY; compat; boundary: process)" + diag_ceiling_default));
     // The policies of its measuring arm do not move it, and it moves none of them.
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,native_read_back=fence"}}).inline_upload_runs ==
           P::InlineUploadRuns::Run);
@@ -3120,4 +3122,47 @@ TEST_CASE("policy inline_upload_runs: run by default (32.215), word selectable, 
     CHECK(P::kEntries[44].default_mode == 1);
     CHECK(P::kEntries[44].alias.empty());
     CHECK(P::kEntries[44].parse_alias == nullptr);
+}
+
+TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.3: a diagnostic whose default changes nothing and says nothing.
+    CHECK(Resolve().diag_ceiling == P::DiagCeiling::Off);
+    CHECK(Resolve().resolution.selected[45].origin == M::Origin::Default);
+    CHECK(Resolve().resolution.selected[45].mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=early-no-flush"}});
+        CHECK(s.diag_ceiling == P::DiagCeiling::EarlyNoFlush);
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.resolution.selected[45].origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.native_read_back == P::NativeReadBack::TrapEarly);
+        CHECK(s.inline_upload_runs == P::InlineUploadRuns::Run);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", diag_ceiling=early-no-flush (origin: EDEN_POLICY; experimental: experiment: diagnostic only; the early "
+            "read-back copies do not force a submit, they ride the next one; read waits may grow; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=off"}});
+        CHECK(s.diag_ceiling == P::DiagCeiling::Off);
+        CHECK(s.resolution.selected[45].origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", diag_ceiling=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"diag_ceiling=Early-No-Flush", "diag_ceiling=", "diag_ceiling=on", "diag_ceiling=early_no_flush",
+                            "diag_ceiling=early-no-flush,diag_ceiling=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.diag_ceiling == P::DiagCeiling::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    CHECK(P::kEntries[45].name == "diag_ceiling");
+    CHECK(P::kEntries[45].modes.size() == 2);
+    CHECK(P::kEntries[45].modes[0].name == "off");
+    CHECK(P::kEntries[45].modes[1].name == "early-no-flush");
+    CHECK(P::kEntries[45].default_mode == 0);
+    CHECK(P::kEntries[45].alias.empty());
+    CHECK(P::kEntries[45].parse_alias == nullptr);
 }

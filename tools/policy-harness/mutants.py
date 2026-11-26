@@ -27,6 +27,7 @@ PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
 GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 DSK = "video_core/diag_skip.h"
+DCE = "video_core/diag_ceiling.h"
 GTP = "video_core/gpu_thread_placement.h"
 GCI = "core/guest_counter_inline.h"
 RTB = "video_core/buffer_cache/read_traps.h"
@@ -192,6 +193,20 @@ MUTATIONS = [
     ("gmi-import-accepts-non-power-of-two", GMI, r'\|\| \(alignment & \(alignment - 1\)\) != 0', ''),
     ("gmi-diff-off-by-one", GMI, r'while \(i < size && a\[i\] == b\[i\]\)', 'while (i + 1 < size && a[i] == b[i])'),
     ("gmi-block-sizes-64-is-32", GMI, r'std::uint64_t\{64\} << 20', 'std::uint64_t{32} << 20'),
+    # diag_ceiling (docs/critical-path-study.md 10.3), the registry entry and the pure decisions.
+    ("dce-default-early-no-flush", REGISTRY, r'kDiagCeilingModes, 0,', 'kDiagCeilingModes, 1,'),
+    ("dce-mode-classified-compat", REGISTRY, r'\{"early-no-flush", "experimental",', '{"early-no-flush", "compat",'),
+    ("dce-mode-named-underscore", REGISTRY, r'\{"early-no-flush", "experimental",', '{"early_no_flush", "experimental",'),
+    ("dce-projection-reads-neighbour", REGISTRY, r'static_cast<DiagCeiling>\(resolution\.selected\[45\]\.mode\)', 'static_cast<DiagCeiling>(resolution.selected[44].mode)'),
+    ("dce-off-skips-flush", DCE, r'return mode == Mode::EarlyNoFlush;\n\}\n\n/// Whether the site', 'return mode != Mode::EarlyNoFlush;\n}\n\n/// Whether the site'),
+    ("dce-skips-list-flush-too", DCE, r'return other_flush \|\| \(early_wants_flush && !SkipsEarlyCopyFlush\(mode\)\);', 'return (other_flush || true) && early_wants_flush && !SkipsEarlyCopyFlush(mode);'),
+    ("dce-early-flush-never-skipped", DCE, r'return other_flush \|\| \(early_wants_flush && !SkipsEarlyCopyFlush\(mode\)\);', 'return other_flush || (early_wants_flush && static_cast<int>(mode) < 100);'),
+    ("dce-flush-ignores-early", DCE, r'return other_flush \|\| \(early_wants_flush && !SkipsEarlyCopyFlush\(mode\)\);', 'return other_flush || ((early_wants_flush || true) && !SkipsEarlyCopyFlush(mode));'),
+    ("dce-counts-when-list-flushes", DCE, r'return early_wants_flush && !other_flush && SkipsEarlyCopyFlush\(mode\);', 'return early_wants_flush && SkipsEarlyCopyFlush(mode) && (other_flush || true);'),
+    ("dce-counts-without-ask", DCE, r'return early_wants_flush && !other_flush && SkipsEarlyCopyFlush\(mode\);', 'return (early_wants_flush || true) && !other_flush && SkipsEarlyCopyFlush(mode);'),
+    ("dce-counts-in-off", DCE, r'return early_wants_flush && !other_flush && SkipsEarlyCopyFlush\(mode\);', 'return early_wants_flush && !other_flush && static_cast<int>(mode) < 100;'),
+    ("dce-name-wrong", DCE, r'return "early-no-flush";', 'return "early-flush";'),
+    ("dce-enum-order-swapped", DCE, r'Off = 0, EarlyNoFlush = 1', 'Off = 1, EarlyNoFlush = 0'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),
@@ -502,6 +517,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
                str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
                str(ROOT / "src/tests/video_core/diag_skip.cpp"),
+               str(ROOT / "src/tests/video_core/diag_ceiling.cpp"),
                str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
                str(ROOT / "src/tests/core/guest_counter_inline.cpp"),
                str(ROOT / "src/tests/video_core/read_traps.cpp"),

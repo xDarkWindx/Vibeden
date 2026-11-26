@@ -635,12 +635,23 @@ inline constexpr std::array<Machine::Mode, 2> kInlineUploadRunsModes{{
      "default since draw-path-plan.md 32.215: a compute macro's upload words that follow each other in the ring are "
      "written as one inline upload per 4 KiB page"},
 }};
+// diag_ceiling (docs/critical-path-study.md 10.3), a declared experiment, diagnostic only: "early-no-flush" records the early
+// read-back copies (native_read_back=trap-early) as before but does not make the submit they ask for (after a dispatch, at
+// frame end); they ride the next natural submit, to read the ceiling the forced submits cost. The image is unchanged (the
+// traps still serve every read); read waits may grow. "off" changes nothing and logs nothing. Read once when the Vulkan
+// rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
+    {"off", "compat", ""},
+    {"early-no-flush", "experimental",
+     "experiment: diagnostic only; the early read-back copies do not force a submit, they ride the next one; read waits may "
+     "grow"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 45> kEntries{{
+inline constexpr std::array<Machine::Entry, 46> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -700,6 +711,7 @@ inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"qmd_read", kQmdReadModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 3, Machine::Boundary::Process, "", nullptr, "", {}},
     {"inline_upload_runs", kInlineUploadRunsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -766,6 +778,9 @@ enum class RenderThread : std::uint8_t { Off = 0, Lent = 1, Verify = 2, On = 3 }
 
 /// Projection of diag_skip, in the order of its modes (docs/draw-path-plan.md 16.1).
 enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispatches = 3 };
+
+/// Projection of diag_ceiling, in the order of its modes (docs/critical-path-study.md 10.3).
+enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
 
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
 enum class GpuListReads : std::uint8_t { Entry = 0, Cut = 1, Verify = 2, Auto = 3 };
@@ -867,6 +882,8 @@ struct Snapshot {
     NativeReadBack native_read_back;
     /// inline_upload_runs (docs/draw-path-plan.md 32.199): the mode (InlineUploadRuns).
     InlineUploadRuns inline_upload_runs;
+    /// diag_ceiling (docs/critical-path-study.md 10.3): the mode (DiagCeiling).
+    DiagCeiling diag_ceiling;
 };
 
 template <class Reader>
@@ -968,6 +985,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
     const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
     const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[44].mode);
+    const auto diag_ceiling = static_cast<DiagCeiling>(resolution.selected[45].mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
@@ -977,7 +995,7 @@ Snapshot Resolve(Reader&& reader) {
             guest_counter_inline, capture_compat, macro_query_reads_stale, uniform_stream_reuse,
             geometry_bind_memo, collector_reach_skip_free, front_wake_event, release_landing_fenced, acquire_equal_latched,
             front_release_notes_all, gpu_written_lists_indirect, qmd_read, native_read_back,
-            inline_upload_runs};
+            inline_upload_runs, diag_ceiling};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
