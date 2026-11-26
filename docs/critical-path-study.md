@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `aprovado`; teto ainda por medir | 10.10 |
 | E1 Parte B | `aprovado`; falta conferência nos logs das partidas normais | 10.11 |
-| E1 Parte A | `bloqueado` (E1-A-B2); os deltas de E1-A-B1 (IDs estáveis, 10.20) e de E1-A-B2 (adiamento dos desmapeamentos, 10.21) esperam revisão do diff | 10.19, 10.20, 10.21 |
+| E1 Parte A | `bloqueado` pela liberação de memória gráfica durante o fechamento (E1-A-B2) | 10.22 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -603,3 +603,14 @@ Parei por: fim da entrega.
 - **Conferência 3, verificado por leitura:** o dreno roda na thread de controle depois do `DrainWorker`. `MemoryManager::UnmapNow` → `RasterizerVulkan::UnmapMemory`: `CatchUpRender` volta na hora fora do emprestador (`vk_rasterizer.cpp:1488–1500`); depois vêm as travas dos caches e `ShaderCache::OnCacheInvalidation` (`shader_cache.cpp:138–142`). `DeviceMemoryManager::UnmapNow` → `InvalidateRegion` (`vk_rasterizer.cpp:3826`). Nenhum precisa de thread da GPU viva; é o estado de 10.13.
 - **Conferência 4, verificado por leitura:** `Defer` só toma a trava da própria fila e nada embaixo dela; o contador é atômico. Os chamadores seguram a trava do handle e `unmap_queue_lock` (`nvmap.cpp:280,291`), `session_guard` (`container.cpp:118`), `m_guard` (`heap_mapper.cpp:62`) ou a trava de `nvhost_as_gpu` (`:409`); nenhuma é tomada sob a trava da fila. No dreno, a lista de donos vem antes da fila (só a troca). Os corpos não tomam a lista; só o construtor e o destrutor de `MemoryManager` a tomam.
 - **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.22 Parecer das correções de E1 Parte A sobre `0c57bf6f` (revisor, 2026-11-26)
+
+A correção da perda de notificações está aprovada. A espera que deveria continuar ativa recebeu seu aviso nas duas versões da sonda.
+
+A correção da memória gráfica ainda está incompleta. A entrega adiou as liberações mais comuns até a GPU terminar. Restam dois casos:
+
+- Uma liberação que já estava em andamento quando o fechamento começou ainda pode concluir cedo. A sonda confirmou que abrir a proteção não espera nem retém essa operação.
+- Liberar uma região esparsa ainda pode deixar uma parte dela sem memória antes da hora. Se a GPU ler essa parte, poderá receber zeros em vez dos dados do jogo. Também é possível reaproveitar um endereço enquanto sua liberação anterior está pendente e trocar a memória que o trabalho já aceito deveria ler.
+
+Para fechar, o trabalho já aceito precisa continuar acessando a memória que lhe foi atribuída até a GPU terminar, inclusive quando a liberação começou antes do fechamento ou quando o endereço pode ser reutilizado. A verificação em jogo segue pelos logs das partidas normais.
