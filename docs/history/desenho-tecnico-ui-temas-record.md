@@ -798,3 +798,56 @@ Classe: **contrato** (estende `Manifest`/`ThemeChoice`, política de carga `4.0e
 
 **Rodou:** só leitura de 4.0–4.0e, seção 10 e caminhos citados. **Não rodou:** harness ou Windows, desenho sem implementação.
 
+### Evidências do parecer 3d.5
+
+Base de código `3a07959`. Os casos a seguir complementam o parecer em `desenho-tecnico-ui-temas.md`.
+
+- **3d-B1, ordem das amostras:** `GetGameNpadButtons` e `TriggerOnChange`
+  (`src/hid_core/frontend/emulated_controller.cpp:1813,1873`) capturam NPad, Home, Capture e
+  conexão antes do mutex de `FilterNpad`. Uma leitura antiga sem Plus pode ficar suspensa
+  enquanto chega a leitura nova com Plus, que fecha a combinação. Após armar a guarda, a
+  amostra antiga pode entrar no filtro e liberar a entrega embora Plus nunca tenha soltado.
+  A sonda C++23 com o cabeçalho real reproduziu o desarme e um segundo disparo ao ler Plus
+  novamente. Ela controla a ordem das chamadas e não executa as threads do emulador. A máscara
+  de turbo também chega antes da guarda, portanto um intervalo desligado pode valer como
+  soltura física. Cobrir amostra atrasada e turbo nos dois pontos de entrada.
+- **3d-B1, entrada compartilhada:** `FilterNpad` mantém apenas os botões do atalho
+  (`return_to_frontend_filter.h:90–115`). A sonda abriu com Plus e confirmou que B ainda
+  apertado passa no primeiro estado devolvido ao jogo quando Plus está solto. Pelo teclado o
+  menu pode abrir sem travar filtro algum, e `ArmReleaseGuard` só age se já houver trava (:62).
+  `Configure` (:31) zera a trava ao voltar de Configurações
+  (`src/yuzu/main_window.cpp:3731,3764`). Home e Capture participam da combinação, mas
+  `ButtonPoller::OnButtonStateChanged` (`src/core/hle/service/am/button_poller.cpp:61`) ainda
+  recebe os valores crus de ambos os dispositivos. Conferir o estado entregue a cada consumidor
+  ao fechar a combinação e ao retomar, inclusive quando outro botão fecha o menu e após aplicar
+  configurações.
+- **3d-B2, menu e janela:** `ControllerRouter::Blocked`
+  (`src/yuzu/theme/controller_router.cpp:52`) recusa os eventos enquanto o predicado instalado
+  na janela (:961) retorna `emulation_running`. Pausar não limpa esse flag, então D-pad, A e B
+  não interagem com o menu. O fixture de busca usa `game_owns_input = false` e o teste da
+  máquina pura não passa pelo menu da janela. No Qt 6.4.2, `QMenuPrivate::activateAction`
+  fecha o popup antes de ativar a ação, e `QMenu::hideEvent` emite `aboutToHide`
+  ([`qmenu.cpp`](https://github.com/qt/qtbase/blob/v6.4.2/src/widgets/widgets/qmenu.cpp#L1419)).
+  Em `ShowFrontendReturnMenu` (:3277–3303), a ação só marca o flag depois de a retomada ter
+  sido agendada. O timer sem identidade de menu/sessão pode executar dentro do diálogo de
+  Configurações ou confirmação de parada, ambos modais, e alterar estado mesmo se a parada
+  for cancelada. `OnAppFocusStateChanged` (:1567) também chama `OnStartGame` sem consultar
+  o menu. Cobrir A/B, Configurações, cancelar/confirmar parada, perda/retorno de foco e descarte
+  de saída enfileirada, passando pelo fluxo de produção.
+- **3d-B3, restauração:** `InitializeTheme` (:964–980) chama `SetFilterVisible(true)`, que
+  altera a preferência em `GameList` e pode inserir o campo no layout de tema que o omite
+  (`src/yuzu/game/game_list.cpp:187`). Nenhum dos fechamentos restaura esse estado temporário.
+  Se o acionador e a vista armazenada ficarem ocultos, `SearchKeyboard::done`
+  (`src/yuzu/theme/search_keyboard.cpp:80`) não consulta o `CurrentView` novo. O caso físico
+  de `theme.cpp:1714` confere texto e modal, sem contar `BootGame`. Em uma lista já populada
+  com resultado único, a soltura de Return chega a `ActivateSingleFilterResult`
+  (`src/yuzu/game/search_field.cpp:26`). Exercitar a confirmação explícita existente e contar
+  zero chamadas para as teclas usadas apenas para editar ou fechar o modal.
+- **3d-B4, vida do receptor:** `ConfigureReturnToFrontendFilters` (:3215) registra um
+  callback com `this` nos dois controladores globais e o filtro pode copiá-lo para fora
+  do mutex (:116–123). `EndSession` só troca a geração, sem remover o callback, e
+  `MainWindow::~MainWindow` (:562) não revoga o registro. `src/yuzu/main.cpp:203` cria a
+  janela local e `src/qt_common/qt_common.cpp:53` mantém o sistema global. A geração
+  protege o slot de sessão antiga após o enfileiramento. Ela não protege o ponteiro usado
+  para enfileirar. Exercitar fechamento com callback já copiado e entrada quando o menu
+  ainda não tem sessão.
