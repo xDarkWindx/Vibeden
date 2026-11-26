@@ -157,6 +157,8 @@ MUTATIONS = {
     "owners-remove-noop": (D, "        owners.erase(std::remove(owners.begin(), owners.end(), owner), owners.end());\n",
                            "        (void)owner;\n"),
     "owners-drain-first-only": (D, "            total += drain_one(*owner);\n", "            total += drain_one(*owner);\n            break;\n"),
+    # 10.23 item 2: a heap mapper destroyed in the window drops its held requests (its destructor unmaps the ranges).
+    "discard-noop": (D, "        requests.clear();\n", ""),
     # 10.23 item 3: the in-flight barrier at phase 1's entry.
     "begin-no-wait": (H, "            in_flight_unmaps.wait(running, std::memory_order_seq_cst);\n", "            break;\n"),
     "enter-not-counted": (H, "        in_flight_unmaps.fetch_add(1, std::memory_order_seq_cst);\n",

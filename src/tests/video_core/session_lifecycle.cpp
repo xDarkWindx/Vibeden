@@ -797,6 +797,7 @@ struct ModelSmmu {
         return allocated[page];
     }
     void Map(std::size_t address, std::size_t size, std::uint8_t* backing) {
+        map_calls.fetch_add(1, std::memory_order_relaxed);
         for (std::size_t i = 0; i < size; ++i) {
             pages[address + i].store(backing + i * kPageBytes, std::memory_order_release);
         }
@@ -875,6 +876,7 @@ struct ModelSmmu {
 
     Ledger& ledger;
     std::function<void()> inside_unmap_body;
+    std::atomic<std::size_t> map_calls{0};
     std::array<std::atomic<std::uint8_t*>, kPages> pages{};
     std::mutex allocator_mutex;
     std::array<bool, kPages> allocated{};
@@ -1453,6 +1455,164 @@ TEST_CASE("session lifecycle: a VA range freed in phase 1 is not handed out agai
     CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 0);
     CHECK(va.Allocate(PinnedList::kSize) == old_va);
     CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 2);
+    CHECK(lifecycle.Violations() == 0);
+}
+
+namespace {
+
+/// NvCore::HeapMapper (heap_mapper.cpp) over the SMMU model: a session's preallocated heap mapped at a fixed device
+/// address (VAddr page p -> device page base + p), each page counted as m_mapped_ranges counts overlaps. Unmap goes
+/// through the gate under the mapper's guard and leaves the count as it is while held; the destructor drops the held
+/// requests and unmaps every page still counted.
+struct ModelHeapMapper {
+    struct Request {
+        std::size_t page;
+        std::size_t count;
+    };
+    using Owners = Core::DeferredUnmapOwners<ModelHeapMapper>;
+    static constexpr std::size_t kPages = 8;
+
+    ModelHeapMapper(SessionLifecycle& lifecycle, Owners& owners_, ModelSmmu& smmu_, std::size_t base_,
+                    std::uint8_t* backing_)
+        : owners{owners_}, smmu{smmu_}, base{base_}, backing{backing_}, deferred{lifecycle} {
+        owners.Add(this);
+    }
+    ~ModelHeapMapper() {
+        owners.Remove(this);
+        deferred.Discard();
+        for (std::size_t page = 0; page < kPages; ++page) {
+            if (mapped[page] != 0) {
+                smmu.Unmap(base + page, 1);
+            }
+        }
+    }
+    ModelHeapMapper(const ModelHeapMapper&) = delete;
+    ModelHeapMapper& operator=(const ModelHeapMapper&) = delete;
+
+    std::size_t Map(std::size_t page, std::size_t count) {
+        std::scoped_lock lock{guard};
+        for (std::size_t i = page; i < page + count; ++i) {
+            if (mapped[i]++ == 0) {
+                smmu.Map(base + i, 1, backing + i * kPageBytes);
+            }
+        }
+        return base + page;
+    }
+    void Unmap(std::size_t page, std::size_t count) {
+        std::scoped_lock lock{guard};
+        const auto body = deferred.DeferOrEnter({page, count});
+        if (!body) {
+            return;
+        }
+        UnmapLocked(page, count);
+    }
+    /// As HeapMapper::DrainDeferredUnmaps.
+    static std::size_t DrainDeferredUnmaps(Owners& owners) {
+        return owners.DrainAll([](ModelHeapMapper& mapper) {
+            std::scoped_lock lock{mapper.guard};
+            return mapper.deferred.Drain(
+                [&mapper](const Request& request) { mapper.UnmapLocked(request.page, request.count); });
+        });
+    }
+    void UnmapLocked(std::size_t page, std::size_t count) {
+        for (std::size_t i = page; i < page + count; ++i) {
+            if (--mapped[i] == 0) {
+                smmu.Unmap(base + i, 1);
+            }
+        }
+    }
+    [[nodiscard]] int Count(std::size_t page) {
+        std::scoped_lock lock{guard};
+        return mapped[page];
+    }
+
+    Owners& owners;
+    ModelSmmu& smmu;
+    std::size_t base;
+    std::uint8_t* backing;
+    std::mutex guard;
+    std::array<int, kPages> mapped{};
+    Core::DeferredUnmapQueue<Request> deferred;
+};
+
+} // namespace
+
+TEST_CASE("session lifecycle: a heap mapper's Unmap in phase 1 keeps the range mapped and counted; a Map of the same "
+          "VAddr does not map the fixed DAddr again (10.23 b)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    std::vector<std::uint8_t> heap(ModelHeapMapper::kPages * kPageBytes, 0);
+    heap[2 * kPageBytes] = 0x66;
+    heap[3 * kPageBytes] = 0x66;
+    const std::size_t base = list.smmu.Allocate(ModelHeapMapper::kPages);
+    REQUIRE(base != 0);
+    ModelHeapMapper::Owners heap_owners;
+    auto mapper = std::make_unique<ModelHeapMapper>(lifecycle, heap_owners, list.smmu, base, heap.data());
+    // nvmap's PinHandle of a handle in the heap, mapped by the GPU at VA 50.
+    const std::size_t device = mapper->Map(2, 2);
+    constexpr std::size_t kHeapVa = 50;
+    list.gpu.Map(kHeapVa, device, 2);
+    REQUIRE(list.Read(kHeapVa) == 0x66);
+    const std::size_t maps_before = list.smmu.map_calls.load();
+    REQUIRE(lifecycle.Begin());
+    SECTION("the mapper lives on: the held Unmap runs at the drain, over the count the new Map added") {
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                // UnmapHandle (in_heap): held, the range stays mapped and counted.
+                mapper->Unmap(2, 2);
+                CHECK(mapper->Count(2) == 1);
+                CHECK(list.Read(kHeapVa) == 0x66);
+                // A new handle pinned at the same VAddr: the range is mapped, so no SMMU Map over it.
+                CHECK(mapper->Map(2, 2) == device);
+                CHECK(mapper->Count(2) == 2);
+                CHECK(list.smmu.map_calls.load() == maps_before);
+            },
+            [&] { CHECK(list.Read(kHeapVa) == 0x66); }, [] {},
+            [&] {
+                lifecycle.EndUnmapDeferral();
+                // core.cpp's order: GPU VA, VA allocators, heap mappers, then the SMMU.
+                CHECK(ModelGpuVa::DrainDeferredUnmaps(list.owners) == 0);
+                CHECK(ModelHeapMapper::DrainDeferredUnmaps(heap_owners) == 1);
+                CHECK(list.smmu.DrainDeferredUnmaps() == 0);
+            }));
+        // The new handle's mapping is the one left: nothing was unmapped.
+        CHECK(mapper->Count(2) == 1);
+        CHECK(list.Read(kHeapVa) == 0x66);
+        CHECK(list.ledger.Ran().empty());
+        CHECK(ModelHeapMapper::DrainDeferredUnmaps(heap_owners) == 0);
+        // Its own Unmap, after the shutdown, runs at once: once.
+        mapper->Unmap(2, 2);
+        CHECK(list.ledger.Ran() == std::vector<std::string>{"unmap " + std::to_string(device),
+                                                            "unmap " + std::to_string(device + 1)});
+        CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 1);
+    }
+    SECTION("the session closes in phase 1: the destructor unmaps the held range once, through the SMMU's queue") {
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                mapper->Unmap(2, 2);
+                // Container::CloseSession: mapper.reset().
+                mapper.reset();
+                CHECK(heap_owners.Size() == 0);
+                CHECK(list.smmu.deferred.Pending() == 2);
+                CHECK(list.Read(kHeapVa) == 0x66);
+            },
+            [] {}, [] {},
+            [&] {
+                lifecycle.EndUnmapDeferral();
+                CHECK(ModelHeapMapper::DrainDeferredUnmaps(heap_owners) == 0);
+                CHECK(list.smmu.DrainDeferredUnmaps() == 2);
+            }));
+        CHECK(list.ledger.Ran() == std::vector<std::string>{"unmap " + std::to_string(device),
+                                                            "unmap " + std::to_string(device + 1)});
+        CHECK(list.Read(kHeapVa) == -1);
+        // The held heap request went with the mapper without being lost: not a dropped unmap.
+        CHECK(lifecycle.Discards(SessionDiscard::DroppedUnmaps) == 0);
+        CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 3);
+    }
     CHECK(lifecycle.Violations() == 0);
 }
 
