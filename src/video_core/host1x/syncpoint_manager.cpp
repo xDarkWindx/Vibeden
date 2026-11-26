@@ -89,9 +89,39 @@ void SyncpointManager::Increment(std::atomic<u32>& syncpoint, std::condition_var
     wait_cv.notify_all();
 }
 
+void SyncpointManager::CancelWaits() {
+    {
+        // Under the guard: a waiter that tested the predicate holds it until it sleeps, so the store cannot fall
+        // between its test and its wait (the notification below would be lost).
+        std::scoped_lock lk(guard);
+        waits_cancelled.store(true, std::memory_order_release);
+    }
+    wait_guest_cv.notify_all();
+    wait_host_cv.notify_all();
+}
+
+u64 SyncpointManager::ClearPendingActions() {
+    std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> dropped_guest;
+    std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> dropped_host;
+    u64 dropped = 0;
+    {
+        std::scoped_lock lk(guard);
+        for (size_t i = 0; i < NUM_MAX_SYNCPOINTS; ++i) {
+            dropped += guest_action_storage[i].size() + host_action_storage[i].size();
+            dropped_guest[i].swap(guest_action_storage[i]);
+            dropped_host[i].swap(host_action_storage[i]);
+        }
+    }
+    // The callables (and what they captured) are destroyed here, outside the guard.
+    return dropped;
+}
+
 void SyncpointManager::Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv,
                             u32 expected_value) {
-    const auto pred = [&]() { return syncpoint.load(std::memory_order_acquire) >= expected_value; };
+    const auto pred = [&]() {
+        return syncpoint.load(std::memory_order_acquire) >= expected_value ||
+               waits_cancelled.load(std::memory_order_acquire);
+    };
     if (pred()) {
         return;
     }

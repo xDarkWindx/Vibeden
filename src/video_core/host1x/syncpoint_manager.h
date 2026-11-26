@@ -58,6 +58,19 @@ public:
 
     void WaitHost(u32 syncpoint_id, u32 expected_value);
 
+    /// Session shutdown, phase 1 (docs/critical-path-study.md 10.7.2): every WaitHost/WaitGuest returns, now and from
+    /// here on, whether or not its value was reached, so that a service thread parked in one (NvHostCtrl's wait under
+    /// StallApplication) lets CloseServices finish. The manager belongs to the session (Host1x is rebuilt per game).
+    void CancelWaits();
+
+    /// Session shutdown, phase 2: destroys the guest and host actions still registered (Composite's syncpoint action
+    /// captures GPU::Impl*) without running them. Returns how many were dropped.
+    [[nodiscard]] u64 ClearPendingActions();
+
+    [[nodiscard]] bool WaitsCancelled() const {
+        return waits_cancelled.load(std::memory_order_acquire);
+    }
+
     bool IsReadyGuest(u32 syncpoint_id, u32 expected_value) const {
         return syncpoints_guest[syncpoint_id].load(std::memory_order_acquire) >= expected_value;
     }
@@ -85,6 +98,8 @@ private:
 
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> guest_action_storage;
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> host_action_storage;
+
+    std::atomic<bool> waits_cancelled{false};
 
     std::mutex guard;
     std::condition_variable wait_guest_cv;
