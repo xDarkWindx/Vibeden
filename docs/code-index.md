@@ -259,6 +259,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/back_stats_selection.h` | Which lines of the statistics report print (docs/back-thread-split-plan.md 3.29 and 3.30): the parser of `EDEN_BACK_THREAD_STATS` (levels, groups, `verify`; unknown parts kept for the error line), `Mode` and `Prints` (level, group or alarm); on or off stays `Core::StatsEnvEnabled`; pure |
 | `src/video_core/composite_owner.h`, `src/tests/video_core/composite_owner.cpp` | 7.8: Composite contra o dono do TickWork; token emprestado no E2 |
 | `src/video_core/diag_skip.h`, `src/tests/video_core/diag_skip.cpp` | 16.1: o que cada modo de `diag_skip` tira; puro (`policy-harness`) |
+| `src/video_core/diag_ceiling.h`, `src/tests/video_core/diag_ceiling.cpp` | `critical-path-study.md` 10.4: qual envio `diag_ceiling=early-no-flush` deixa de fazer e conta; puro (`policy-harness`) |
 | `src/core/guest_counter_inline.h`, `src/tests/core/guest_counter_inline.cpp` | 34: conta do `guest_counter_read=inline` (puro), contra o `plain` (`policy-harness`) |
 | `src/core/read_trap_pages.h`, `src/tests/core/read_trap_pages.cpp` | `draw-path-plan.md` 32.182: páginas armadas do núcleo no `native_read_back=trap` e quando ele as protege (puro; `policy-harness`) |
 | `src/video_core/buffer_cache/read_downloads.h`, `src/tests/video_core/read_downloads.cpp` | `draw-path-plan.md` 32.186: as baixas de leitura em voo do `native_read_back=trap-async` (fila, reescrita da GPU, bytes substituídos, pouso; puro; `policy-harness`) |

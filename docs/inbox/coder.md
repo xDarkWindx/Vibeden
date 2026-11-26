@@ -1,28 +1,8 @@
 # Pedido em aberto ao codador
 
-**Sonda de teto do programa estrutural (`diag_ceiling`)** (2026-11-26; `critical-path-study.md` 10.3,
-"Proteção contra obra sem resultado"). Classe: diagnóstico localizado, uma revisão do diff. Modelo Sonnet basta.
+A sonda `diag_ceiling` entrou (`critical-path-study.md` 10.4); o teto medido depende do Windows. Em aberto, só o item abaixo.
 
-**Por quê.** Antes de construir E4 (fundação, `AGENTS.md` 4.2) mede-se o teto limpo de tirar o `Flush()` imediato por
-dispatch nas cópias adiantadas. A sonda `cpu-write-unmarked` (E5) saiu do pedido: desligar `OnCPUWrite` cancela uploads
-e infla o teto; o teto limpo de E5 vem do ETL (`CSwitch`/`ReadyThread`) de E0.
-
-**O que entra.** Uma política `diag_ceiling=off|early-no-flush`, no molde de `diag_skip`
-(`video_core/diag_skip.h`, `core/policy_registry.h` `kDiagSkipModes`, linha 677; casos puros no `policy-harness`):
-- `early-no-flush`: nos dois sítios em que as cópias adiantadas forçam envio (`vk_rasterizer.cpp` ~3284, depois do
-  dispatch, e ~4579, no `TickFrame`), `RecordEarlyDownloads` continua gravando, mas o `scheduler.Flush()` imediato que
-  ele pede não é feito; as cópias seguem no próximo envio natural. Contador: envios pulados/s, no fim da linha
-  `Read back early`. A correção não muda (as armadilhas seguem); o que pode subir é a espera de leitura.
-- Linha `[DiagCeiling]` uma vez na criação do rasterizador, dizendo o modo; linha em
-  `env-switches.md` com o destino (remover depois da leitura dos tetos). Só Vulkan.
-
-**Verificação (`AGENTS.md` 6):** `policy-harness` com a contagem de casos; mutantes só dos casos novos; `back-stats-harness`
-se a linha `Read back early` mudar; `msvc-check` com 0 achados. Relato em `critical-path-study.md` 10.4 (seção nova),
-linha no `validation-log.md`. Não toque em `src/yuzu/` (frente de UI de outra sessão).
-
----
-
-## 2. E1 — Ciclo de vida em 4 fases + poda de políticas (desenho fechado em `critical-path-study.md` 10.7)
+## E1 — Ciclo de vida em 4 fases + poda de políticas (desenho fechado em `critical-path-study.md` 10.7)
 
 Classe: **contrato** (`AGENTS.md` 2 e 4.2; revisão do desenho em `10.6`, fechamento em `10.7`). Fazer logo após
 `diag_ceiling` (ou Parte A em paralelo, pois Parte B toca `policy_registry.h`). Dividir em commits pequenos,

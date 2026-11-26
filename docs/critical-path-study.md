@@ -113,6 +113,23 @@ base; o que difere dela está dito em cada linha.
   em bloco ficam fora por custo, não por medida fechada (E3).
 - **Parado até o fim do programa:** cortes de 1 a 2 ms escolhidos por perfil de uma thread; PGO (SL-0) por último.
 
+### 10.4 Relato: sonda diag_ceiling=early-no-flush (codador, 2026-11-26; sobre `4a071d1`)
+
+```text
+Item: sonda `diag_ceiling` (teto do `Flush()` das cópias adiantadas, 10.3). Commits: `4a071d1..HEAD` (3 commits). Relato: `critical-path-study.md` 10.4.
+Harnesses: policy-harness: 138 casos / 2823 asserções [policy-pure] (g++ e asan), 4 casos / 58 asserções os de `diag_ceiling`; 7 execuções reais (e2e/capture) passaram. back-stats-harness: 48 casos / 1289 asserções (bsh-asan).
+Mutações: 13 de 13 derrubadas por asserção dos casos novos (`dce-*` em `mutants.py`); controles do executor passaram.
+msvc-check: 8 arquivos, 8 verificados, 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `back_thread_stats.cpp` (só `msvc-check`; o build completo é do Windows).
+Só o Windows confirma: o teto medido (Ocarina) e que a linha `[DiagCeiling]` e o contador aparecem num log real.
+Custo esperado: com `off`, um teste de modo (constante lida uma vez) nos dois sítios, sem contador; nenhum caminho por draw tocado.
+Lacunas locais decididas: política no fim do registro (índice 45, a linha efetiva dos testes ganhou o sufixo `diag_ceiling=off`); decisão pura em `diag_ceiling.h` (`Flushes`, `CountsSkippedFlush`) usada pelos dois sítios; nova linha em `enabled-sites.tsv` para o `Enabled()` do contador.
+Parei por: fim da entrega.
+```
+
+- Interação com `flush_list_copies` (dispatch): o `Flush` das cópias listadas (`RecordListedPageCopies`) nunca é suprimido; só a parte que `RecordEarlyDownloads` acrescentava. O contador só conta quando as cópias adiantadas pediram e as listadas não (verificado, `diag_ceiling.h` `CountsSkippedFlush`; `diag_ceiling.cpp`).
+- Dúvida: sem `scheduler.Flush()` no `TickFrame`, o envio das cópias fica para o próximo natural (fim do quadro seguinte no pior caso); a espera de leitura que isso cria é justamente o que a sonda mede (hipótese).
+
 ### 10.6 Parecer do desenho E1 sobre `8084f228` (revisor, 2026-11-25)
 
 **Veredito: bloqueado.** [B] abertos: E1-B1 a E1-B5.
