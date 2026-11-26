@@ -36,4 +36,5 @@ secundários; por último, SL-0 (PGO).
 - Não ligar `EDEN_TEXTURE_TABLE_STATS=1` em medidas de `render_thread=on` (aciona `LendReason::Diagnostic`).
 - `diag_skip` zera as queries e corta ~27% dos draws: é teto, não previsão.
 - As referências (`xFritchx` `fritchii-v6`, `xLichx` `nx2`) pedem `add_repo` e um clone raso por sessão.
+- Não pedir bateria de abrir e fechar jogos (usuário, 2026-11-26): confere-se no log das partidas normais.
 - Script de edição que pode falhar não se encadeia com `;` antes do commit: um passo por vez.
