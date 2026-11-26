@@ -5,12 +5,13 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 ## 1. Agora
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
 - **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~31 ms com a base nova no `dev` e no `main` (32.221).
-- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1): E0 capturas, E1 ciclo de vida e poda,
-  E2 trás e render equilibradas, E3 corte de lista, E4 leitura de volta, E5 coerência fora da trava. Cortes de 1 a
-  2 ms e PGO `parado` até o fim dele.
+- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
+  E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
+  último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
 - **E0** pedido ao testador (`handoff-tester.md` 1). **Próxima ação: escrever o desenho de E1** (contrato de parada
-  com um dono e quatro fases; os quatro ganchos globais; lista da poda pelo critério de 10.2) e mandá-lo ao revisor.
-- Quando E0 chegar: ler pelo 9.2, fechar a linha de corte de E2 e decidir se E5 sobe.
+  com um dono e quatro fases; os quatro ganchos globais; lista da poda pelo critério de 10.2) e mandá-lo ao revisor;
+  depois, o de E5.
+- Quando E0 chegar: ler pelo 9.2, anotar o peso de cada fase e a base de medida, e a linha de corte de E2.
 - **D1:** o contador sai na `medio` de E0 (`windows-pending.md`).
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`. Bloqueio: nenhum.
 

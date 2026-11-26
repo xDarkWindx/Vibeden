@@ -9,17 +9,19 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 **Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~31 ms (`draw-path-plan.md`
 32.221). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **Programa estrutural primeiro** (usuário,
-2026-11-26): forma das threads, travas, memória e ciclo de vida; os cortes de 1 a 2 ms ficam para depois dele. O que
-cada fase move, a previsão e o que a derruba: `critical-path-study.md` 10.2.
+2026-11-26): forma das threads, travas, memória e ciclo de vida; os cortes de 1 a 2 ms ficam para depois dele. **Ordem por causa e
+consequência:** primeiro o chão (E0, E1), depois a fundação de memória (E5), as pontas do pipe (E3 na entrada, E4
+na saída) e por último o meio (E2). O que cada fase move, a previsão, a régua e o que a derruba:
+`critical-path-study.md` 10.2 e 10.3.
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **E0: capturas do estudo 3** (Ocarina embaixo da sacada; nós, Fritchii v6.2 e Lichii; pilhas e trocas de contexto) | `aberto`; pedido ao testador neste commit; dá a linha de corte de E2 e a posição de E5 | testador | `critical-path-study.md` 9.1; `handoff-tester.md` 1 |
+| 1 | **E0: capturas do estudo 3** (Ocarina embaixo da sacada; nós, Fritchii v6.2 e Lichii; pilhas e trocas de contexto) | `aberto`; pedido ao testador neste commit; dá o peso de cada fase, a base de medida e a linha de corte de E2 | testador | `critical-path-study.md` 9.1; `handoff-tester.md` 1 |
 | 2 | **E1: ciclo de vida com um dono e quatro fases, e a poda das políticas decididas** | `aberto`; desenho do planejador em seguida, junto de E0 | planejador, depois revisor e codador | `critical-path-study.md` 10.2 |
-| 3 | **E2: trás e render equilibradas**, o eixo do programa (pacote imutável por draw; descritores, parâmetros e gravação na render sem ela tocar no cache de buffers; uma tomada da trava; sem o espelho do `Maxwell3D`; catch-ups postados) | `aberto`; desenho curto depois de E0, experimento desligado por padrão | planejador, depois codador | `critical-path-study.md` 10.2 |
-| 4 | **E3: frente e trás sem fila no corte de lista** (espera só com escrita da GPU em voo, mesh indireto) | `aberto` | planejador | `critical-path-study.md` 10.2 |
-| 5 | **E4: leitura de volta em lote e com idade** | `aberto` | planejador | `critical-path-study.md` 10.2 |
-| 6 | **E5: coerência de páginas fora da trava do cache de buffers**; sobe para logo depois de E2 se E0 mostrar a trava na cadeia | `aberto` | planejador | `critical-path-study.md` 10.2 |
+| 3 | **E5: coerência de páginas fora da trava do cache de buffers**, a fundação (mapa plano por página lido sem trava, `OnCPUWrite` e `GetFlushArea` sem a trava, proteção seletiva) | `aberto`; desenho do planejador depois de E1 (contrato: rodada única de revisão) | planejador | `critical-path-study.md` 10.2 |
+| 4 | **E3: frente e trás sem fila no corte de lista** (espera só com escrita da GPU em voo, mesh indireto) | `aberto`; depois de E5 (os bits de página sem trava) | planejador | `critical-path-study.md` 10.2 |
+| 5 | **E4: leitura de volta em lote e com idade** (a idade no mapa de E5) | `aberto`; depois de E3 | planejador | `critical-path-study.md` 10.2 |
+| 6 | **E2: trás e render equilibradas**, o eixo do programa (pacote imutável por draw; descritores, parâmetros e gravação na render sem ela tocar no cache de buffers; uma tomada da trava; sem o espelho do `Maxwell3D`; catch-ups postados) | `aberto`; por último, no terreno limpo: desenho curto depois de E4, experimento desligado por padrão | planejador, depois codador | `critical-path-study.md` 10.2 |
 | 7 | Cortes de 1 a 2 ms pelo perfil; por último, PGO (SL-0) | `parado`; retoma ao fim do programa | — | seção 4; `windows-pending.md` |
 
 ## 2. Em foco
@@ -52,6 +54,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2 |
 | **Programa estrutural antes dos cortes pequenos** (usuário, 2026-11-26): fases E0 a E5; nenhum corte de 1 a 2 ms escolhido por perfil de uma thread entra antes do fim delas | `critical-path-study.md` 10 |
+| **Ordem do programa por causa e consequência** (usuário e Neon, 2026-11-26): E0 e E1, E5, E3, E4, E2; as fases de fundação se julgam pela grandeza direta, pelo FE e pelo Ocarina não piorar, e o quadro do Ocarina decide em E2 | `critical-path-study.md` 10.3 |
 | **Marco: Ocarina a ~60 FPS (16,7 ms) embaixo da sacada** (usuário, 2026-11-26; a praça do FE foi cogitada e trocada pelo Ocarina, que tem mais espaço) | `critical-path-study.md` 10 |
 | **Base nova é o padrão no `dev` e no `main`** (usuário, 2026-11-26): as 11 políticas de 32.215, mais as que já eram padrão no `dev` (`acquire_answer=noted`, `front_publish=back-idle`, `macro_memory_reads=snapshot`, `collector_reach=skip-free`); o exato de cada uma segue selecionável e o perfil `antigo` volta o conjunto anterior | `draw-path-plan.md` 32.215, 32.221; `env-switches.md` |
 | **Rodadas pelo testador, sempre `medio`, print só quando preciso**; o Ocarina se mede embaixo da sacada desde `191f87a1` (não se compara em absoluto com a sacada) | `handoff-tester.md`; `measurement.md` |
@@ -75,4 +78,5 @@ Conclusões que caíram e ainda enganam quem chega no trabalho de hoje. As demai
 | "O plano de Carbon leva o Ocarina de 40 a ~18 ms em quatro gargalos" (32.184) | o gargalo 1 saiu em outra forma (armadilhas com cópia adiantada, base nova, ~31 ms); os outros três viraram as fases E2 a E5 com o tamanho medido de hoje (`critical-path-study.md` 10) |
 | "A divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato de contabilidade" (32.160) | leitura de código sem medida por thread; no ETL o Fritchii v6.2 tem trás 15,3 e render 16,0 ms na CPU, nós 28,2 e 19,9 (32.167) |
 | "Reaproveitar o draw do quadro anterior" e "cache de command lists decodificadas" como alavancas | tetos medidos: 0,0% dos draws e 33,7% das palavras de lista repetem (`draw-path-plan.md` 32.148) |
+| "E2 logo depois de E0" (ordem por ganho esperado, `37fd9b32`) | medir e desenhar o meio do pipe com a entrada (cortes) e a saída (descarga por dispatch) entupidas repete o SL-2, que escondeu o BAL (32.156 a 32.166); a ordem passou a ser por causa e consequência (`critical-path-study.md` 10.3) |
 | "A camada 2 leva o quadro a 18 a 22 ms" | o teto de 10,6 ms supunha tirar do E toda a gravação de draw; a metade de buffers, a busca de pipeline e os handles ficaram no E; rendeu 1,3 a 2,5 ms (`draw-path-plan.md` 32.136, 32.145) |
