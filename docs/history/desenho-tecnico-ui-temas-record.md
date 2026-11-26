@@ -900,3 +900,54 @@ Parei por: fim da entrega.
 **Rodou:** leitura do diff e de Qt 6.4.2, três observações em uma sonda do filtro e `git diff --check`.
 **Não rodou:** validações de 3d.4 já registradas e build/controle real pendentes no Windows.
 
+### Evidências do parecer 3d.8
+
+Base de código `640f5a3`. Resultado das sondas com o cabeçalho real, sem executar as threads
+do emulador. A integração dos caminhos descritos abaixo foi conferida por leitura.
+
+- **3d-B1, versão e conteúdo:** `EmulatedController::SetButton`
+  (`src/hid_core/frontend/emulated_controller.cpp:829–923`) modifica os campos crus antes do
+  `fetch_add`. `GetGameNpadButtons` (:1815) carrega a sequência e lê os campos separadamente,
+  e `TriggerOnChange` (:1889) faz outra captura. Um leitor pode guardar a máscara antiga com
+  sequência N, e outro ler a máscara já modificada com a mesma sequência N antes do incremento.
+  O acquire/release no contador não torna essas leituras e escritas um snapshot nem sincroniza o
+  acesso ao conteúdo durante a atualização. No filtro (:105), duas máscaras com a mesma sequência
+  passam. A sonda entregou Plus, armou a guarda, entregou a amostra mais antiga sem Plus com
+  a mesma sequência, e confirmou desarme e novo disparo com Plus. O teste de 3d.7 só usa
+  sequência estritamente menor para a amostra atrasada. Fecha quando cada versão corresponder a um
+  estado coerente, incluindo conexão e os caminhos que atualizam bits NPad além de `SetButton`.
+  `GetGameHomeButtons` e `GetGameCaptureButtons` (:1825–1836) ainda conferem `IsLocked`
+  e leem os valores crus em operações separadas. A entrega a `ButtonPoller` deve observar a
+  mesma política e publicação que NPad. Cobrir amostras concorrentes e retomada sem falso
+  disparo ou fuga em NPad, Home e Capture.
+- **3d-B2, parada e pausa:** `ShowFrontendReturnMenu` (`src/yuzu/main_window.cpp:3341`)
+  reabre o popup depois de `OnStopGame` sempre que a sessão ainda existe e o estado é
+  `InFrontendMenu`. Isso vale tanto para cancelamento quanto para confirmação: em
+  `OnShutdownBegin` (:2263–2271) a sessão entra em encerramento assíncrono e volta a rodar
+  para atender a saída. O estado do menu continua até `OnEmulationStopped` (:2319–2324),
+  então o popup é reaberto durante o diálogo de encerramento. A proteção de pausa automática
+  só foi aplicada a `OnAppFocusStateChanged`: `OnPrepareForSleep(false)` (:1863–1877) ainda
+  pode chamar `OnStartGame` com `auto_paused` pendente e o menu aberto. Fecha com menu e
+  ações de retomada indisponíveis após a confirmação, menu intacto no cancelamento e pausa
+  preservada durante foco e suspensão. O caso de 3d.7 usa um `QMenu` próprio
+  (`tools/qt-library-harness/theme.cpp:1710`) e confirma navegação, sem exercitar
+  `ShowFrontendReturnMenu`, o encerramento ou a retomada automática.
+- **3d-B3, fechado:** `ShowTransientSearch` e `HideTransientSearch`
+  (`src/yuzu/game/game_list.cpp:192–207`) preservam a preferência da barra. O fechamento
+  de `SearchKeyboard` (`src/yuzu/theme/search_keyboard.cpp:81`) consulta a vista corrente
+  depois de restaurar a visibilidade. O teste de 3d.7 verifica B, Concluir, troca de vista
+  e zero boot durante digitação, com um boot apenas na confirmação física explícita.
+- **3d-B4, desarme entre sessões:** `ClearCallback` (`return_to_frontend_filter.h:49`)
+  retira o callback, mas a combinação ainda ativa `locked` (:144–158). `OnEmulationStopped`
+  instala nos filtros a geração seguinte (`main_window.cpp:2324–2331`). Se a combinação
+  pressionada entre jogos entrar por `TriggerOnChange`, o filtro trava sem enfileirar menu.
+  `BeginSession` mantém essa geração e `Configure` preserva a trava por considerá-la da
+  mesma sessão, mesmo se a combinação já soltou. A sonda fez essa sequência e observou A
+  suprimido após o boot simulado, com zero pedidos de menu. `InitializeHotkeys` também
+  pode registrar de novo o callback em Idle (:1502). A entrega ao `MainWindow` agora tem
+  guarda do receptor na UI. O teste de 3d.7 confirma que um callback removido não é chamado,
+  mas aciona o filtro depois de remover o receptor, sem um callback realmente enfileirado
+  antes do encerramento (`theme.cpp:1610–1636`). Fecha com interceptação inerte em Idle e
+  teste pelo ciclo real de parar, apertar o atalho, abrir a sessão seguinte e destruir
+  a janela com entrega em voo.
+

@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | entregue (relato 3d.7). |
+| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.8). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -210,6 +210,19 @@ Parei por: fim da entrega.
 ```
 
 **Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 6 commits limpos (`0bb862a..640f5a3`), `qt_lint.py` (265 RTTI / 27 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (7 commits) e `code_index.py --check` com 0 problemas; 4 mutações (`3d-B1..B4`) derrubadas no relato e guarda do callback fora do lock (`640f5a3`) + `QCoreApplication::instance()`/`QPointer<MainWindow>` (`d9dfec4`). Discordo de: nada que bloqueie.
+
+### 3d.8 Parecer do delta sobre `640f5a3` (revisor, 2026-11-26)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1`, `3d-B2` e `3d-B4`. `3d-B3` fechado.
+
+- **[B] 3d-B1:** `GetGameNpadButtons` permite duas máscaras com a mesma versão. Fecha com publicação coerente e guarda testada nos consumidores.
+- **[B] 3d-B2:** `ShowFrontendReturnMenu` reabre o menu após Parar confirmado. Fecha distinguindo confirmação de cancelamento e preservando a pausa, inclusive em `OnPrepareForSleep`.
+- **[B] 3d-B4:** após `ClearCallback`, combinação entre sessões trava o NPad no boot seguinte, sem abrir menu. Fecha com filtro inerte fora da sessão e teste por dois boots.
+- **Fora do diff:** nada.
+
+[Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8).
+
+**Rodou:** leitura, duas sondas C++23 do filtro e `git diff --check`. **Não rodou:** validações de 3d.7, build MSVC e controle real (Windows).
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
