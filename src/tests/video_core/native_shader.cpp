@@ -5857,7 +5857,7 @@ TEST_CASE("Native IPA centroid preserves the varying and reciprocal W sampling l
                 REQUIRE(inst.Flags<IR::AttributeSample>() == (centroid ? IR::AttributeSample::Centroid : IR::AttributeSample::Default));
                 ++reads;
             }
-            REQUIRE(reads == (attribute == 84 && imap == Shader::PixelImap::Perspective ? 2 : 1));
+            REQUIRE(reads == (attribute == 84 && imap == Shader::PixelImap::Perspective ? 2u : 1u));
         }
 }
 
@@ -17666,7 +17666,7 @@ TEST_CASE("Resolution scaling preserves repeated shuffles of shared and independ
     }
     REQUIRE(shuffles == 2);
     REQUIRE(up_scales == 2);
-    REQUIRE(marked == (shared ? 1 : 2));
+    REQUIRE(marked == (shared ? 1u : 2u));
 }
 
 TEST_CASE("Native compact HMMA is bit equal to inline expansion for both depths and accumulators", "[native-shader]") {

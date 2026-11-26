@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <spirv/unified1/GLSL.std.450.h>
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
+#include "shader_recompiler/degradation.h"
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/frontend/ir/ir_emitter.h"
 
@@ -127,8 +128,8 @@ TEST_CASE("Native centroid SPIRV interpolates only the generic and loads the fra
         }
         REQUIRE(module.builtins.at(ctx.input_position.value) == static_cast<u32>(spv::BuiltIn::FragCoord));
         REQUIRE(module.LoadsOf(ctx.input_position.value) == 2);
-        REQUIRE(ctx.centroid_position_w_loads == (centroid ? 1u : 0u));
-        REQUIRE(ctx.centroid_builtin_loads == (centroid ? 1u : 0u));
+        REQUIRE(Shader::DegradationCount(program.info, Shader::Degradation::CentroidPositionWAtCenter) == (centroid ? 1u : 0u));
+        REQUIRE(Shader::DegradationCount(program.info, Shader::Degradation::CentroidBuiltinAtCenter) == (centroid ? 1u : 0u));
         WriteModule(binary, std::string(centroid ? "centroid" : "center") + (flat ? "-flat.spv" : "-smooth.spv"));
     }
 }
@@ -163,8 +164,8 @@ TEST_CASE("Native centroid SPIRV loads PointCoord without an interpolation funct
         REQUIRE_FALSE(module.interpolation_capability);
         REQUIRE(module.interpolants.empty());
         REQUIRE(module.LoadsOfBuiltin(spv::BuiltIn::PointCoord) == 2);
-        REQUIRE(ctx.centroid_builtin_loads == (centroid ? 2u : 0u));
-        REQUIRE(ctx.centroid_position_w_loads == 0);
+        REQUIRE(Shader::DegradationCount(program.info, Shader::Degradation::CentroidBuiltinAtCenter) == (centroid ? 2u : 0u));
+        REQUIRE(Shader::DegradationCount(program.info, Shader::Degradation::CentroidPositionWAtCenter) == 0);
         WriteModule(binary, centroid ? "centroid-pointcoord.spv" : "center-pointcoord.spv");
     }
 }
@@ -190,7 +191,7 @@ TEST_CASE("Native centroid SPIRV still refuses a centroid position read outside 
         auto centroid_w = ir.GetAttribute(IR::Attribute::PositionW, ir.Imm32(0), IR::AttributeSample::Centroid);
         REQUIRE_THROWS_AS(SPV::EmitGetAttribute(ctx, centroid_w.Inst(), IR::Attribute::PositionW, ctx.u32_zero_value),
                           Shader::NotImplementedException);
-        REQUIRE(ctx.centroid_position_w_loads == 0);
+        REQUIRE(Shader::DegradationCount(program.info, Shader::Degradation::CentroidPositionWAtCenter) == 0);
         auto center_w = ir.GetAttribute(IR::Attribute::PositionW, ir.Imm32(0), IR::AttributeSample::Default);
         REQUIRE_NOTHROW(SPV::EmitGetAttribute(ctx, center_w.Inst(), IR::Attribute::PositionW, ctx.u32_zero_value));
     }
