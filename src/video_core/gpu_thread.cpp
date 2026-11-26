@@ -25,6 +25,7 @@
 #include "video_core/render_thread.h"
 #include "video_core/host1x/host1x.h"
 #include "video_core/renderer_base.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/accuracy_parts.h"
 
 namespace VideoCommon::GPUThread {
@@ -64,7 +65,11 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         constexpr auto PendingPollSlice = std::chrono::microseconds{20};
         constexpr auto PendingSleep = std::chrono::microseconds{500};
         auto last_progress = std::chrono::steady_clock::now();
+        // E1-A-B4: whether the loop ends with `next` popped and not run (counted with what the queue still holds).
+        bool taken_not_run = false;
         while (!stop_token.stop_requested()) {
+            // Every path below reaches the stop check with `next` popped, except a PopWait the stop request ended.
+            bool taken = true;
             split.MaybeStart(system);
             if (scheduler.HasPendingNativeChannels()) {
                 const std::size_t pending_before = scheduler.PendingNativeCount();
@@ -122,9 +127,10 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                 if (BackStats::Enabled()) {
                     BackStats::Add(BackStats::shared.front_guest_waits, 1);
                 }
-                state.queue.PopWait(next, stop_token);
+                taken = state.queue.PopWait(next, stop_token);
             }
             if (stop_token.stop_requested()) {
+                taken_not_run = taken;
                 break;
             }
             if (split.Active()) {
@@ -174,7 +180,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
             SignalCommand(state, next.fence, next.block);
         }
         // Shutdown phase 2 (docs/critical-path-study.md 10.7.2): the session ends here; the back is joined without
-        // handing the methods back to this thread.
+        // handing the methods back to this thread. The commands accepted and not run are dropped, counted (E1-A-B4).
+        VideoCommon::SessionLifecycle::Current().NoteDiscards(
+            VideoCommon::SessionDiscard::FrontQueue, VideoCommon::DropUnrunCommands(state.queue, next, taken_not_run));
         split.Stop(/*session_end=*/true);
     });
 }

@@ -12,10 +12,12 @@
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
+#include "common/bounded_threadsafe_queue.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
@@ -138,6 +140,7 @@ TEST_CASE("session lifecycle: the four phases run in order, each timed, and the 
                                    phase(3, 3'000'000)();
                                    lifecycle.NoteDiscards(SessionDiscard::Fences, 3);
                                    lifecycle.NoteDiscards(SessionDiscard::PipelineTasks, 4);
+                                   lifecycle.NoteDiscards(SessionDiscard::FrontQueue, 5);
                                },
                                phase(4, 4'000'000)));
     CHECK(recorder.order == std::vector<int>{1, 2, 3, 4});
@@ -155,11 +158,12 @@ TEST_CASE("session lifecycle: the four phases run in order, each timed, and the 
     CHECK(lifecycle.Discards(SessionDiscard::Syncpoints) == 2);
     CHECK(lifecycle.Discards(SessionDiscard::Fences) == 3);
     CHECK(lifecycle.Discards(SessionDiscard::PipelineTasks) == 4);
+    CHECK(lifecycle.Discards(SessionDiscard::FrontQueue) == 5);
     CHECK(lifecycle.Violations() == 0);
     CHECK(sink.Errors() == 0);
     CHECK(lifecycle.Summary() ==
           "[SessionLifecycle] state=Stopped from=Running phase_ms=1.000/2.500/3.000/4.000 discards syncpoints=2 "
-          "fences=3 ring=7 pipeline_tasks=4 owner_fallbacks=0 violations=0");
+          "fences=3 ring=7 pipeline_tasks=4 front_queue=5 owner_fallbacks=0 violations=0");
     // The next session starts with the counts cleared.
     REQUIRE(lifecycle.Reset());
     CHECK(lifecycle.State() == SessionState::Idle);
@@ -464,6 +468,36 @@ TEST_CASE("session lifecycle: a WaitHost or WaitGuest that starts after CancelWa
     REQUIRE(host_done.wait_for(kBound) == std::future_status::ready);
     REQUIRE(guest_done.wait_for(kBound) == std::future_status::ready);
     CHECK(state->manager.GetHostSyncpointValue(9) == 0);
+}
+
+TEST_CASE("session lifecycle: the GPU thread's unrun commands are counted, the taken one included (E1-A-B4)",
+          "[session-lifecycle]") {
+    // The GPU thread's queue type: an empty queue and one with abandoned work must not read the same.
+    Common::SPSCQueue<int, 8> queue;
+    int scratch = -1;
+    CHECK(VideoCommon::DropUnrunCommands(queue, scratch, false) == 0);
+    // Popped and left before it ran, with nothing behind it.
+    CHECK(VideoCommon::DropUnrunCommands(queue, scratch, true) == 1);
+    for (int i = 1; i <= 3; ++i) {
+        queue.EmplaceWait(i);
+    }
+    CHECK(VideoCommon::DropUnrunCommands(queue, scratch, false) == 3);
+    CHECK_FALSE(queue.TryPop(scratch)); // dropped: the queue is empty
+    queue.EmplaceWait(4);
+    queue.EmplaceWait(5);
+    CHECK(VideoCommon::DropUnrunCommands(queue, scratch, true) == 3);
+    // The GPU thread learns from PopWait whether `next` was taken: a stop request ends it without a pop, even with a
+    // command waiting (that one is counted from the queue, not twice).
+    std::stop_source stop;
+    queue.EmplaceWait(6);
+    CHECK(queue.PopWait(scratch, stop.get_token()));
+    CHECK(scratch == 6);
+    queue.EmplaceWait(7);
+    stop.request_stop();
+    scratch = -1;
+    CHECK_FALSE(queue.PopWait(scratch, stop.get_token()));
+    CHECK(scratch == -1);
+    CHECK(VideoCommon::DropUnrunCommands(queue, scratch, false) == 1);
 }
 
 TEST_CASE("session lifecycle: SyncpointManager::ClearPendingActions drops the actions without running them",

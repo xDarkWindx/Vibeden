@@ -77,8 +77,22 @@ enum class SessionDiscard : std::uint8_t {
     Fences,        ///< fences still queued when the fence thread was joined (FenceManager::Stop)
     Ring,          ///< ring words the back thread had not run when it was joined (GpuSplit::Stop)
     PipelineTasks, ///< pipeline worker tasks queued but not started when the workers stopped
+    FrontQueue,    ///< commands the GPU thread accepted and never ran when its loop ended (DropUnrunCommands)
     Count,
 };
+
+/// Phase 2 (E1-A-B4, docs/critical-path-study.md 10.12): what the GPU thread leaves when its loop ends on the stop request:
+/// every command still in its queue, plus the one it took (`taken_not_run`) and left before running it. Pops the queue
+/// empty through `scratch`; the commands are dropped (a blocked pusher's wait ends on the same stop token). Runs once, at
+/// the end of the loop: nothing on the command path.
+template <class Queue, class Item>
+[[nodiscard]] std::uint64_t DropUnrunCommands(Queue& queue, Item& scratch, bool taken_not_run) {
+    std::uint64_t dropped = taken_not_run ? 1 : 0;
+    while (queue.TryPop(scratch)) {
+        ++dropped;
+    }
+    return dropped;
+}
 
 inline constexpr std::size_t kSessionPhases = 4;
 
@@ -297,13 +311,14 @@ public:
         char text[384];
         std::snprintf(text, sizeof(text),
                       "[SessionLifecycle] state=%s from=%s phase_ms=%.3f/%.3f/%.3f/%.3f discards syncpoints=%llu "
-                      "fences=%llu ring=%llu pipeline_tasks=%llu owner_fallbacks=%llu violations=%llu",
+                      "fences=%llu ring=%llu pipeline_tasks=%llu front_queue=%llu owner_fallbacks=%llu violations=%llu",
                       SessionStateName(State()), SessionStateName(started_from), Ms(phase_ns[0]), Ms(phase_ns[1]),
                       Ms(phase_ns[2]), Ms(phase_ns[3]),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Syncpoints)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Fences)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::PipelineTasks)),
+                      static_cast<unsigned long long>(Discards(SessionDiscard::FrontQueue)),
                       static_cast<unsigned long long>(OwnerFallbacks()),
                       static_cast<unsigned long long>(Violations()));
         return text;

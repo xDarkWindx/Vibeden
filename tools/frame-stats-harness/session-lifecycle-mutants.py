@@ -97,6 +97,14 @@ MUTATIONS = {
                                        "                      static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),",
                                     "static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),\n"
                                     "                      static_cast<unsigned long long>(Discards(SessionDiscard::Fences)),"),
+    # E1-A-B4: the GPU thread's commands left unrun.
+    "unrun-ignores-taken": (H, "    std::uint64_t dropped = taken_not_run ? 1 : 0;", "    std::uint64_t dropped = 0;\n    (void)taken_not_run;"),
+    "unrun-ignores-queue": (H, "    while (queue.TryPop(scratch)) {\n        ++dropped;\n    }",
+                            "    while (queue.TryPop(scratch)) {\n    }"),
+    "unrun-keeps-queue": (H, "    while (queue.TryPop(scratch)) {\n        ++dropped;\n    }",
+                          "    if (queue.TryPop(scratch)) {\n        ++dropped;\n    }"),
+    "summary-front-queue-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::FrontQueue)),\n",
+                                    "                      0ULL,\n"),
     # SyncpointManager's shutdown steps.
     "cancel-no-flag": (C, "        waits_cancelled.store(true, std::memory_order_release);\n", ""),
     "cancel-no-host-notify": (C, "    wait_host_cv.notify_all();\n}\n\nvoid SyncpointManager::FlushHostActions",
