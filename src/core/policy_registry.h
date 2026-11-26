@@ -886,13 +886,27 @@ struct Snapshot {
     DiagCeiling diag_ceiling;
 };
 
+/// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
+[[nodiscard]] constexpr size_t IndexOf(std::string_view name) {
+    for (size_t i = 0; i < kEntries.size(); ++i) {
+        if (kEntries[i].name == name) {
+            return i;
+        }
+    }
+    throw std::logic_error("policy_registry: no entry with that name");
+}
+
+[[nodiscard]] inline const Machine::Selection& Sel(const Machine::Resolution& resolution, std::string_view name) {
+    return resolution.selected[IndexOf(name)];
+}
+
 template <class Reader>
 Snapshot Resolve(Reader&& reader) {
     auto resolution = Machine::Resolve(kEntries, std::forward<Reader>(reader));
     if (!resolution.registry_errors.empty()) {
         throw std::logic_error(Machine::JoinErrors(resolution.registry_errors));
     }
-    const auto& grain = resolution.selected[0];
+    const auto& grain = Sel(resolution, "held_write_grain");
     HeldWriteGrain typed;
     typed.grain = grain.mode == 0 ? DirtyGrain::B4 : DirtyGrain::B64;
     switch (grain.origin) {
@@ -910,82 +924,82 @@ Snapshot Resolve(Reader&& reader) {
         typed.origin = HeldWriteGrainOrigin::Policy;
         break;
     }
-    const bool merge = resolution.selected[1].mode == 0;
-    const bool discard_contained = resolution.selected[2].mode == 0;
-    const bool native_nanoseconds = resolution.selected[3].mode == 0;
-    const bool depth_on_color_bind = resolution.selected[4].mode == 1;
-    const bool barrier_noop = resolution.selected[5].mode == 0;
-    const bool float_arm_accept = resolution.selected[6].mode == 0;
-    const NativeTablePointers table_pointers = resolution.selected[7].mode == 0   ? NativeTablePointers::Bind
-                                               : resolution.selected[7].mode == 1 ? NativeTablePointers::Direct
+    const bool merge = Sel(resolution, "held_write_merge").mode == 0;
+    const bool discard_contained = Sel(resolution, "contained_images").mode == 0;
+    const bool native_nanoseconds = Sel(resolution, "native_gpu_time").mode == 0;
+    const bool depth_on_color_bind = Sel(resolution, "buffer_table_depth_on_color").mode == 1;
+    const bool barrier_noop = Sel(resolution, "barrier_noop_fallback").mode == 0;
+    const bool float_arm_accept = Sel(resolution, "texture_handle_float_arm").mode == 0;
+    const NativeTablePointers table_pointers = Sel(resolution, "native_table_pointers").mode == 0   ? NativeTablePointers::Bind
+                                               : Sel(resolution, "native_table_pointers").mode == 1 ? NativeTablePointers::Direct
                                                                                   : NativeTablePointers::Off;
-    const bool form_bits_warn = resolution.selected[8].mode == 0;
-    const bool alias_copy_skip = resolution.selected[9].mode == 0;
-    const bool instance_loop_skip = resolution.selected[10].mode == 0;
-    const bool depth_compare_null = resolution.selected[11].mode == 1;
-    const bool compute_order_barrier = resolution.selected[12].mode == 0;
-    const NativeAcquireFences acquire_fences = resolution.selected[13].mode == 0   ? NativeAcquireFences::Idle
-                                               : resolution.selected[13].mode == 1 ? NativeAcquireFences::Force
+    const bool form_bits_warn = Sel(resolution, "native_form_bits").mode == 0;
+    const bool alias_copy_skip = Sel(resolution, "alias_copy_upload").mode == 0;
+    const bool instance_loop_skip = Sel(resolution, "front_instance_loop").mode == 0;
+    const bool depth_compare_null = Sel(resolution, "buffer_table_depth_compare").mode == 1;
+    const bool compute_order_barrier = Sel(resolution, "compute_write_order").mode == 0;
+    const NativeAcquireFences acquire_fences = Sel(resolution, "native_acquire_fences").mode == 0   ? NativeAcquireFences::Idle
+                                               : Sel(resolution, "native_acquire_fences").mode == 1 ? NativeAcquireFences::Force
                                                                                    : NativeAcquireFences::Quiet;
-    const VkPipelineCacheOwner pipeline_cache = resolution.selected[14].mode == 0   ? VkPipelineCacheOwner::Auto
-                                                : resolution.selected[14].mode == 1 ? VkPipelineCacheOwner::Driver
+    const VkPipelineCacheOwner pipeline_cache = Sel(resolution, "vk_pipeline_cache").mode == 0   ? VkPipelineCacheOwner::Auto
+                                                : Sel(resolution, "vk_pipeline_cache").mode == 1 ? VkPipelineCacheOwner::Driver
                                                                                     : VkPipelineCacheOwner::App;
-    const bool gpu_written_lists_cut = resolution.selected[15].mode != 1;
-    const bool gpu_written_lists_indirect = resolution.selected[15].mode == 2;
-    const bool held_write_answer_mirror = resolution.selected[16].mode == 1;
-    const MacroMemoryReads macro_memory_reads = resolution.selected[17].mode == 0   ? MacroMemoryReads::Drain
-                                                : resolution.selected[17].mode == 1 ? MacroMemoryReads::Verify
+    const bool gpu_written_lists_cut = Sel(resolution, "gpu_written_lists").mode != 1;
+    const bool gpu_written_lists_indirect = Sel(resolution, "gpu_written_lists").mode == 2;
+    const bool held_write_answer_mirror = Sel(resolution, "held_write_answer").mode == 1;
+    const MacroMemoryReads macro_memory_reads = Sel(resolution, "macro_memory_reads").mode == 0   ? MacroMemoryReads::Drain
+                                                : Sel(resolution, "macro_memory_reads").mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
-    const bool guest_memory_import_probe = resolution.selected[18].mode == 1;
-    const DiagSkip diag_skip = static_cast<DiagSkip>(resolution.selected[19].mode);
-    const bool draw_shortcuts_on = resolution.selected[20].mode == 0;
-    const bool guest_counter_plain = resolution.selected[21].mode != 1;
-    const bool guest_counter_inline = resolution.selected[21].mode == 2;
-    const bool quiet_invalidations_on = resolution.selected[22].mode == 0;
-    const bool ring_shortcuts_on = resolution.selected[23].mode == 0;
-    const bool capture_compat = resolution.selected[33].mode == 1;
+    const bool guest_memory_import_probe = Sel(resolution, "guest_memory_import").mode == 1;
+    const DiagSkip diag_skip = static_cast<DiagSkip>(Sel(resolution, "diag_skip").mode);
+    const bool draw_shortcuts_on = Sel(resolution, "draw_shortcuts").mode == 0;
+    const bool guest_counter_plain = Sel(resolution, "guest_counter_read").mode != 1;
+    const bool guest_counter_inline = Sel(resolution, "guest_counter_read").mode == 2;
+    const bool quiet_invalidations_on = Sel(resolution, "quiet_invalidations").mode == 0;
+    const bool ring_shortcuts_on = Sel(resolution, "ring_shortcuts").mode == 0;
+    const bool capture_compat = Sel(resolution, "capture_compat").mode == 1;
     // render_thread=on (E4) needs the split draw and the staged buffer side; it is refused with parallel (rasterizer).
     // capture_compat=on forces render_thread=Off, draw_sides_parallel=false and gpu_thread_placement_pin=false.
-    const bool render_thread_on = !capture_compat && resolution.selected[29].mode == 3;
+    const bool render_thread_on = !capture_compat && Sel(resolution, "render_thread").mode == 3;
     const bool draw_sides_split =
-        resolution.selected[24].mode == 1 || resolution.selected[24].mode == 2 || render_thread_on;
-    const bool draw_sides_parallel = !capture_compat && resolution.selected[24].mode == 2;
-    const GpuListReads gpu_list_reads = resolution.selected[25].mode == 0   ? GpuListReads::Entry
-                                        : resolution.selected[25].mode == 1 ? GpuListReads::Cut
-                                        : resolution.selected[25].mode == 2 ? GpuListReads::Verify
+        Sel(resolution, "draw_sides").mode == 1 || Sel(resolution, "draw_sides").mode == 2 || render_thread_on;
+    const bool draw_sides_parallel = !capture_compat && Sel(resolution, "draw_sides").mode == 2;
+    const GpuListReads gpu_list_reads = Sel(resolution, "gpu_list_reads").mode == 0   ? GpuListReads::Entry
+                                        : Sel(resolution, "gpu_list_reads").mode == 1 ? GpuListReads::Cut
+                                        : Sel(resolution, "gpu_list_reads").mode == 2 ? GpuListReads::Verify
                                                                             : GpuListReads::Auto;
-    const bool superseded_targets_sweep = resolution.selected[26].mode == 0;
-    const MacroOnBack macro_on_back = resolution.selected[27].mode == 1   ? MacroOnBack::On
-                                      : resolution.selected[27].mode == 2 ? MacroOnBack::Verify
+    const bool superseded_targets_sweep = Sel(resolution, "superseded_targets").mode == 0;
+    const MacroOnBack macro_on_back = Sel(resolution, "macro_on_back").mode == 1   ? MacroOnBack::On
+                                      : Sel(resolution, "macro_on_back").mode == 2 ? MacroOnBack::Verify
                                                                           : MacroOnBack::Off;
-    const BufferCommands buffer_commands = resolution.selected[28].mode == 1   ? BufferCommands::Staged
-                                           : resolution.selected[28].mode == 2 ? BufferCommands::Verify
+    const BufferCommands buffer_commands = Sel(resolution, "buffer_commands").mode == 1   ? BufferCommands::Staged
+                                           : Sel(resolution, "buffer_commands").mode == 2 ? BufferCommands::Verify
                                            : render_thread_on                  ? BufferCommands::Staged
                                                                                : BufferCommands::Direct;
     const RenderThread render_thread = capture_compat                       ? RenderThread::Off
-                                       : resolution.selected[29].mode == 1  ? RenderThread::Lent
-                                       : resolution.selected[29].mode == 2  ? RenderThread::Verify
-                                       : resolution.selected[29].mode == 3  ? RenderThread::On
+                                       : Sel(resolution, "render_thread").mode == 1  ? RenderThread::Lent
+                                       : Sel(resolution, "render_thread").mode == 2  ? RenderThread::Verify
+                                       : Sel(resolution, "render_thread").mode == 3  ? RenderThread::On
                                                                             : RenderThread::Off;
-    const AcquireAnswer acquire_answer = resolution.selected[30].mode == 1   ? AcquireAnswer::Noted
-                                         : resolution.selected[30].mode == 2 ? AcquireAnswer::Verify
+    const AcquireAnswer acquire_answer = Sel(resolution, "acquire_answer").mode == 1   ? AcquireAnswer::Noted
+                                         : Sel(resolution, "acquire_answer").mode == 2 ? AcquireAnswer::Verify
                                                                              : AcquireAnswer::Drain;
-    const FrontPublish front_publish = resolution.selected[31].mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
-    const bool gpu_thread_placement_pin = !capture_compat && resolution.selected[32].mode == 1;
-    const bool macro_query_reads_stale = resolution.selected[34].mode == 1;
-    const auto uniform_stream_reuse = static_cast<UniformStreamReuse>(resolution.selected[35].mode);
-    const GeometryBindMemo geometry_bind_memo = resolution.selected[36].mode == 1   ? GeometryBindMemo::On
-                                                : resolution.selected[36].mode == 2 ? GeometryBindMemo::Verify
+    const FrontPublish front_publish = Sel(resolution, "front_publish").mode == 1 ? FrontPublish::BackIdle : FrontPublish::Batch;
+    const bool gpu_thread_placement_pin = !capture_compat && Sel(resolution, "gpu_thread_placement").mode == 1;
+    const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1;
+    const auto uniform_stream_reuse = static_cast<UniformStreamReuse>(Sel(resolution, "uniform_stream_reuse").mode);
+    const GeometryBindMemo geometry_bind_memo = Sel(resolution, "geometry_bind_memo").mode == 1   ? GeometryBindMemo::On
+                                                : Sel(resolution, "geometry_bind_memo").mode == 2 ? GeometryBindMemo::Verify
                                                                                     : GeometryBindMemo::Off;
-    const bool collector_reach_skip_free = resolution.selected[37].mode == 0;
-    const bool front_wake_event = resolution.selected[38].mode == 1;
-    const bool release_landing_fenced = resolution.selected[39].mode == 1;
-    const bool acquire_equal_latched = resolution.selected[40].mode == 1;
-    const bool front_release_notes_all = resolution.selected[41].mode == 1;
-    const auto qmd_read = static_cast<QmdRead>(resolution.selected[42].mode);
-    const auto native_read_back = static_cast<NativeReadBack>(resolution.selected[43].mode);
-    const auto inline_upload_runs = static_cast<InlineUploadRuns>(resolution.selected[44].mode);
-    const auto diag_ceiling = static_cast<DiagCeiling>(resolution.selected[45].mode);
+    const bool collector_reach_skip_free = Sel(resolution, "collector_reach").mode == 0;
+    const bool front_wake_event = Sel(resolution, "front_wake").mode == 1;
+    const bool release_landing_fenced = Sel(resolution, "release_landing").mode == 1;
+    const bool acquire_equal_latched = Sel(resolution, "acquire_equal").mode == 1;
+    const bool front_release_notes_all = Sel(resolution, "front_release_notes").mode == 1;
+    const auto qmd_read = static_cast<QmdRead>(Sel(resolution, "qmd_read").mode);
+    const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
+    const auto inline_upload_runs = static_cast<InlineUploadRuns>(Sel(resolution, "inline_upload_runs").mode);
+    const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
     return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,

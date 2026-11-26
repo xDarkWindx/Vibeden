@@ -344,7 +344,7 @@ TEST_CASE("policy: merge aliases are exact 0 and 1", "[policy-pure]") {
     for (const auto* raw : {"0", "1"}) {
         const auto s = Resolve({{"EDEN_HELD_WRITE_MERGE", raw}});
         CHECK(s.held_write_merge == (raw[0] == '1'));
-        CHECK(s.resolution.selected[1].origin == M::Origin::Alias);
+        CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Alias);
         CHECK(s.resolution.problems.empty());
     }
 }
@@ -354,7 +354,7 @@ TEST_CASE("policy: transaction selects typed grain and merge", "[policy-pure]") 
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
     CHECK_FALSE(s.held_write_merge);
-    CHECK(s.resolution.selected[1].origin == M::Origin::Policy);
+    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Policy);
     CHECK(s.resolution.problems.empty());
 }
 
@@ -437,9 +437,9 @@ TEST_CASE("policy: transaction reports every rejected item", "[policy-pure]") {
 TEST_CASE("policy: invalid grain alias preserves valid merge alias", "[policy-pure]") {
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-    CHECK(s.resolution.selected[0].origin == M::Origin::Default);
+    CHECK(P::Sel(s.resolution, "held_write_grain").origin == M::Origin::Default);
     CHECK_FALSE(s.held_write_merge);
-    CHECK(s.resolution.selected[1].origin == M::Origin::Alias);
+    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Alias);
     REQUIRE(s.resolution.problems.size() == 1);
     CHECK(s.resolution.problems[0].level == M::Level::Error);
 }
@@ -449,7 +449,7 @@ TEST_CASE("policy: invalid merge alias preserves valid grain alias", "[policy-pu
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
     CHECK(s.held_write_merge);
-    CHECK(s.resolution.selected[1].origin == M::Origin::Default);
+    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Default);
     REQUIRE(s.resolution.problems.size() == 1);
     CHECK(s.resolution.problems[0].level == M::Level::Error);
 }
@@ -476,7 +476,7 @@ TEST_CASE("policy: invalid merge alias and valid Policy have separate provenance
     const auto s =
         Resolve({{"EDEN_HELD_WRITE_MERGE", "00"}, {"EDEN_POLICY", "held_write_merge=off"}});
     CHECK_FALSE(s.held_write_merge);
-    CHECK(s.resolution.selected[1].origin == M::Origin::Policy);
+    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Policy);
     REQUIRE(s.resolution.problems.size() == 1);
     CHECK(s.resolution.problems[0] ==
           M::Message{M::Level::Error, "[Policy] EDEN_HELD_WRITE_MERGE='00': invalid value "
@@ -487,7 +487,7 @@ TEST_CASE("policy: snapshot owns reader values and errors", "[policy-pure]") {
     Env env{{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "held_write_merge=oops"}};
     const auto s = Resolve(env);
     env.clear();
-    CHECK(s.resolution.selected[0].alias_raw == "8");
+    CHECK(P::Sel(s.resolution, "held_write_grain").alias_raw == "8");
     CHECK(s.resolution.policy_raw == "held_write_merge=oops");
     CHECK(s.held_write_grain.rejected == "8");
     REQUIRE(s.resolution.problems.size() == 2);
@@ -551,8 +551,8 @@ TEST_CASE("policy requires: complete candidate accepts both textual orders", "[p
         CHECK(r.registry_errors.empty());
         CHECK(r.problems.empty());
         REQUIRE(r.selected.size() == 2);
-        CHECK(r.selected[0].mode == 1);
-        CHECK(r.selected[1].mode == 1);
+        CHECK(P::Sel(r, "held_write_grain").mode == 1);
+        CHECK(P::Sel(r, "held_write_merge").mode == 1);
     }
 }
 
@@ -560,8 +560,8 @@ TEST_CASE("policy requires: violation rolls back entire transaction", "[policy-p
     const Env env{{"EDEN_POLICY", "a=on,b=off"}};
     const auto r = M::Resolve(synthetic, Reader(env));
     REQUIRE(r.selected.size() == 2);
-    CHECK(r.selected[0].mode == 0);
-    CHECK(r.selected[1].mode == 0);
+    CHECK(P::Sel(r, "held_write_grain").mode == 0);
+    CHECK(P::Sel(r, "held_write_merge").mode == 0);
     REQUIRE(r.problems.size() == 1);
     CHECK(r.problems[0] == M::Message{M::Level::Error,
                                       "[Policy] EDEN_POLICY='a=on,b=off': a=on requires b "
@@ -671,9 +671,9 @@ TEST_CASE("policy contained_images: an unknown mode is an error and the default 
 }
 
 TEST_CASE("policy contained_images: it has no alias, and the old aliases do not move it", "[policy-pure]") {
-    CHECK(P::kEntries[2].name == "contained_images");
-    CHECK(P::kEntries[2].alias.empty());
-    CHECK(P::kEntries[2].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("contained_images")].name == "contained_images");
+    CHECK(P::kEntries[P::IndexOf("contained_images")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("contained_images")].parse_alias == nullptr);
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
     CHECK(s.discard_contained_images);
 }
@@ -727,9 +727,9 @@ TEST_CASE("policy native_gpu_time: an unknown mode is an error and the default s
 }
 
 TEST_CASE("policy native_gpu_time: it has no alias, and the old aliases do not move it", "[policy-pure]") {
-    CHECK(P::kEntries[3].name == "native_gpu_time");
-    CHECK(P::kEntries[3].alias.empty());
-    CHECK(P::kEntries[3].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("native_gpu_time")].name == "native_gpu_time");
+    CHECK(P::kEntries[P::IndexOf("native_gpu_time")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("native_gpu_time")].parse_alias == nullptr);
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
     CHECK(s.native_gpu_nanoseconds);
 }
@@ -781,9 +781,9 @@ TEST_CASE("policy buffer_table_depth_on_color: an unknown mode is an error and t
     }
     const auto s = Resolve({{"EDEN_POLICY", "buffer_table_depth_on_color=bind,native_gpu_time=oops"}});
     CHECK_FALSE(s.buffer_table_depth_on_color_bind);
-    CHECK(P::kEntries[4].name == "buffer_table_depth_on_color");
-    CHECK(P::kEntries[4].alias.empty());
-    CHECK(P::kEntries[4].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_on_color")].name == "buffer_table_depth_on_color");
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_on_color")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_on_color")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in the effective line; no alias",
@@ -825,9 +825,9 @@ TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[5].name == "barrier_noop_fallback");
-    CHECK(P::kEntries[5].alias.empty());
-    CHECK(P::kEntries[5].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("barrier_noop_fallback")].name == "barrier_noop_fallback");
+    CHECK(P::kEntries[P::IndexOf("barrier_noop_fallback")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("barrier_noop_fallback")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable, said in the effective line; no alias",
@@ -870,9 +870,9 @@ TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[6].name == "texture_handle_float_arm");
-    CHECK(P::kEntries[6].alias.empty());
-    CHECK(P::kEntries[6].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("texture_handle_float_arm")].name == "texture_handle_float_arm");
+    CHECK(P::kEntries[P::IndexOf("texture_handle_float_arm")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("texture_handle_float_arm")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy native_table_pointers: bind by default, direct and off selectable, said in the effective line; no alias",
@@ -931,9 +931,9 @@ TEST_CASE("policy native_table_pointers: bind by default, direct and off selecta
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[7].name == "native_table_pointers");
-    CHECK(P::kEntries[7].alias.empty());
-    CHECK(P::kEntries[7].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("native_table_pointers")].name == "native_table_pointers");
+    CHECK(P::kEntries[P::IndexOf("native_table_pointers")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("native_table_pointers")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in the effective line; no alias",
@@ -978,9 +978,9 @@ TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[8].name == "native_form_bits");
-    CHECK(P::kEntries[8].alias.empty());
-    CHECK(P::kEntries[8].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("native_form_bits")].name == "native_form_bits");
+    CHECK(P::kEntries[P::IndexOf("native_form_bits")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("native_form_bits")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in the effective line; no alias",
@@ -1027,9 +1027,9 @@ TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[9].name == "alias_copy_upload");
-    CHECK(P::kEntries[9].alias.empty());
-    CHECK(P::kEntries[9].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("alias_copy_upload")].name == "alias_copy_upload");
+    CHECK(P::kEntries[P::IndexOf("alias_copy_upload")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("alias_copy_upload")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy front_instance_loop: on by default, off selectable, said in the effective line; no alias",
@@ -1077,9 +1077,9 @@ TEST_CASE("policy front_instance_loop: on by default, off selectable, said in th
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[10].name == "front_instance_loop");
-    CHECK(P::kEntries[10].alias.empty());
-    CHECK(P::kEntries[10].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("front_instance_loop")].name == "front_instance_loop");
+    CHECK(P::kEntries[P::IndexOf("front_instance_loop")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("front_instance_loop")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, said in the effective line; no alias",
@@ -1129,16 +1129,16 @@ TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[11].name == "buffer_table_depth_compare");
-    CHECK(P::kEntries[11].alias.empty());
-    CHECK(P::kEntries[11].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_compare")].name == "buffer_table_depth_compare");
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_compare")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("buffer_table_depth_compare")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/native-shader-gaps.md S16.44: the order of compute writes on the Vulkan backend.
     CHECK(Resolve().compute_write_order_barrier);
-    CHECK(Resolve().resolution.selected[12].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "compute_write_order").origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy"}});
         CHECK_FALSE(s.compute_write_order_barrier);
@@ -1183,9 +1183,9 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[12].name == "compute_write_order");
-    CHECK(P::kEntries[12].alias.empty());
-    CHECK(P::kEntries[12].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("compute_write_order")].name == "compute_write_order");
+    CHECK(P::kEntries[P::IndexOf("compute_write_order")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("compute_write_order")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and force selectable, said in the effective line; "
@@ -1194,7 +1194,7 @@ TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and for
     // docs/speed-round.md V1.2: when the front waits for the host GPU on an unmet native semaphore acquire. Idle is the
     // default since draw-path-plan.md 32.215 (quiet from 30.7); the puller makes it quiet where read traps do not arm.
     CHECK(Resolve().native_acquire_fences == P::NativeAcquireFences::Idle);
-    CHECK(Resolve().resolution.selected[13].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "native_acquire_fences").origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=idle"}});
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
@@ -1232,8 +1232,8 @@ TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and for
         const auto s = Resolve({{"EDEN_POLICY", "native_acquire_fences=quiet"}});
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Quiet);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[13].mode == 2);
-        CHECK(s.resolution.selected[13].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "native_acquire_fences").mode == 2);
+        CHECK(P::Sel(s.resolution, "native_acquire_fences").origin == M::Origin::Policy);
         CHECK(s.compute_write_order_barrier);
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
         const auto lines = P::Describe(s, {}, settings);
@@ -1242,11 +1242,11 @@ TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and for
                                       acquire_fences_quiet_text + pipeline_cache_default));
     }
     {
-        CHECK(P::kEntries[13].modes.size() == 3);
-        CHECK(P::kEntries[13].modes[0].name == "idle");
-        CHECK(P::kEntries[13].modes[1].name == "force");
-        CHECK(P::kEntries[13].modes[2].name == "quiet");
-        CHECK(P::kEntries[13].default_mode == 0);
+        CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].modes.size() == 3);
+        CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].modes[0].name == "idle");
+        CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].modes[1].name == "force");
+        CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].modes[2].name == "quiet");
+        CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].default_mode == 0);
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "compute_write_order=legacy,native_acquire_fences=quiet"}});
@@ -1267,16 +1267,16 @@ TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and for
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[13].name == "native_acquire_fences");
-    CHECK(P::kEntries[13].alias.empty());
-    CHECK(P::kEntries[13].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].name == "native_acquire_fences");
+    CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("native_acquire_fences")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/speed-round.md V3.1 item 4: who keeps the cache of built pipelines on Vulkan.
     CHECK(Resolve().vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
-    CHECK(Resolve().resolution.selected[14].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "vk_pipeline_cache").origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "vk_pipeline_cache=app"}});
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::App);
@@ -1332,9 +1332,9 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[14].name == "vk_pipeline_cache");
-    CHECK(P::kEntries[14].alias.empty());
-    CHECK(P::kEntries[14].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("vk_pipeline_cache")].name == "vk_pipeline_cache");
+    CHECK(P::kEntries[P::IndexOf("vk_pipeline_cache")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("vk_pipeline_cache")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off selectable, said in the effective line; no "
@@ -1344,14 +1344,14 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
     // default from 15.58 (user, 2026-11-16) to draw-path-plan.md 32.215, indirect (cut with the carried kinds) since;
     // off stays selectable.
     CHECK(Resolve().gpu_written_lists_cut);
-    CHECK(Resolve().resolution.selected[15].mode == 2);
-    CHECK(Resolve().resolution.selected[15].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "gpu_written_lists").mode == 2);
+    CHECK(P::Sel(Resolve().resolution, "gpu_written_lists").origin == M::Origin::Default);
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=off"}});
         CHECK_FALSE(s.gpu_written_lists_cut);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[15].mode == 1);
-        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_written_lists").mode == 1);
+        CHECK(P::Sel(s.resolution, "gpu_written_lists").origin == M::Origin::Policy);
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
         CHECK(s.held_write_merge);
@@ -1366,7 +1366,7 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_written_lists=cut"}});
         CHECK(s.gpu_written_lists_cut);
-        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_written_lists").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", gpu_written_lists=cut (origin: EDEN_POLICY; " + gpu_lists_text +
@@ -1386,8 +1386,8 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
         CHECK(s.gpu_written_lists_cut);
         CHECK(s.gpu_written_lists_indirect);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[15].mode == 2);
-        CHECK(s.resolution.selected[15].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_written_lists").mode == 2);
+        CHECK(P::Sel(s.resolution, "gpu_written_lists").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.find(", gpu_written_lists=indirect (origin: EDEN_POLICY; " + gpu_lists_indirect_text) !=
@@ -1404,28 +1404,28 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[15].name == "gpu_written_lists");
-    CHECK(P::kEntries[15].modes.size() == 3);
-    CHECK(P::kEntries[15].modes[0].name == "cut");
-    CHECK(P::kEntries[15].modes[1].name == "off");
-    CHECK(P::kEntries[15].modes[2].name == "indirect");
-    CHECK(P::kEntries[15].default_mode == 2);
-    CHECK(P::kEntries[15].alias.empty());
-    CHECK(P::kEntries[15].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].name == "gpu_written_lists");
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].modes[0].name == "cut");
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].modes[1].name == "off");
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].modes[2].name == "indirect");
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].default_mode == 2);
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("gpu_written_lists")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/draw-path-plan.md 11 (E2a) and 15: mirror is the default; lock is the behaviour before.
     CHECK(Resolve().held_write_answer_mirror);
-    CHECK(Resolve().resolution.selected[16].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[16].mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "held_write_answer").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "held_write_answer").mode == 1);
     {
         const auto s = Resolve({{"EDEN_POLICY", "held_write_answer=mirror"}});
         CHECK(s.held_write_answer_mirror);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[16].mode == 1);
-        CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "held_write_answer").mode == 1);
+        CHECK(P::Sel(s.resolution, "held_write_answer").origin == M::Origin::Policy);
         // The others keep their defaults.
         CHECK(s.gpu_written_lists_cut);
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
@@ -1437,7 +1437,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     {
         const auto s = Resolve({{"EDEN_POLICY", "held_write_answer=lock"}});
         CHECK_FALSE(s.held_write_answer_mirror);
-        CHECK(s.resolution.selected[16].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "held_write_answer").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", held_write_answer=lock (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1457,13 +1457,13 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[16].name == "held_write_answer");
-    CHECK(P::kEntries[16].modes.size() == 2);
-    CHECK(P::kEntries[16].modes[0].name == "lock");
-    CHECK(P::kEntries[16].modes[1].name == "mirror");
-    CHECK(P::kEntries[16].default_mode == 1);
-    CHECK(P::kEntries[16].alias.empty());
-    CHECK(P::kEntries[16].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].name == "held_write_answer");
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[0].name == "lock");
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[1].name == "mirror");
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
     CHECK(P::kEntries.size() == 46);
 }
 
@@ -1471,13 +1471,13 @@ TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify sele
           "[policy-pure]") {
     // docs/draw-path-plan.md 14.4: snapshot is the default; drain is the behaviour before.
     CHECK(Resolve().macro_memory_reads == P::MacroMemoryReads::Snapshot);
-    CHECK(Resolve().resolution.selected[17].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[17].mode == 2);
+    CHECK(P::Sel(Resolve().resolution, "macro_memory_reads").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "macro_memory_reads").mode == 2);
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=verify"}});
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Verify);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[17].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_memory_reads").origin == M::Origin::Policy);
         CHECK(s.held_write_answer_mirror);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1494,7 +1494,7 @@ TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify sele
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_memory_reads=drain"}});
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Drain);
-        CHECK(s.resolution.selected[17].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_memory_reads").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         CHECK(lines[0].text.ends_with(", macro_memory_reads=drain (origin: EDEN_POLICY; compat; boundary: process)" + guest_import_default));
     }
@@ -1507,27 +1507,27 @@ TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify sele
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[17].name == "macro_memory_reads");
-    CHECK(P::kEntries[17].modes.size() == 3);
-    CHECK(P::kEntries[17].modes[0].name == "drain");
-    CHECK(P::kEntries[17].modes[1].name == "verify");
-    CHECK(P::kEntries[17].modes[2].name == "snapshot");
-    CHECK(P::kEntries[17].default_mode == 2);
-    CHECK(P::kEntries[17].alias.empty());
-    CHECK(P::kEntries[17].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].name == "macro_memory_reads");
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].modes[0].name == "drain");
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].modes[1].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].modes[2].name == "snapshot");
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].default_mode == 2);
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("macro_memory_reads")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/unified-memory-plan.md 4 (UM-0): a diagnostic experiment whose default changes nothing.
     CHECK_FALSE(Resolve().guest_memory_import_probe);
-    CHECK(Resolve().resolution.selected[18].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[18].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "guest_memory_import").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "guest_memory_import").mode == 0);
     {
         const auto s = Resolve({{"EDEN_POLICY", "guest_memory_import=probe"}});
         CHECK(s.guest_memory_import_probe);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[18].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "guest_memory_import").origin == M::Origin::Policy);
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1538,7 +1538,7 @@ TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in
         const auto s = Resolve({{"EDEN_POLICY", "guest_memory_import=off,macro_memory_reads=verify"}});
         CHECK_FALSE(s.guest_memory_import_probe);
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Verify);
-        CHECK(s.resolution.selected[18].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "guest_memory_import").origin == M::Origin::Policy);
     }
     for (const char* raw : {"guest_memory_import=Probe", "guest_memory_import=", "guest_memory_import=on",
                             "guest_memory_import=probe,guest_memory_import=off"}) {
@@ -1549,21 +1549,21 @@ TEST_CASE("policy guest_memory_import: off by default, probe selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[18].name == "guest_memory_import");
-    CHECK(P::kEntries[18].modes.size() == 2);
-    CHECK(P::kEntries[18].modes[0].name == "off");
-    CHECK(P::kEntries[18].modes[1].name == "probe");
-    CHECK(P::kEntries[18].default_mode == 0);
-    CHECK(P::kEntries[18].alias.empty());
-    CHECK(P::kEntries[18].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].name == "guest_memory_import");
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].modes[1].name == "probe");
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("guest_memory_import")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy diag_skip: off by default, the three skips selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/draw-path-plan.md 16.1: a diagnostic whose default changes nothing and says nothing.
     CHECK(Resolve().diag_skip == P::DiagSkip::Off);
-    CHECK(Resolve().resolution.selected[19].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[19].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "diag_skip").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "diag_skip").mode == 0);
     const std::pair<const char*, P::DiagSkip> skip_modes[] = {{"draw-calls", P::DiagSkip::DrawCalls},
                                                          {"draws", P::DiagSkip::Draws},
                                                          {"draws-dispatches", P::DiagSkip::DrawsDispatches}};
@@ -1572,7 +1572,7 @@ TEST_CASE("policy diag_skip: off by default, the three skips selectable, said in
         const auto s = Resolve({{"EDEN_POLICY", std::string{"diag_skip="} + name}});
         CHECK(s.diag_skip == expected);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[19].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "diag_skip").origin == M::Origin::Policy);
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1590,7 +1590,7 @@ TEST_CASE("policy diag_skip: off by default, the three skips selectable, said in
     {
         const auto s = Resolve({{"EDEN_POLICY", "diag_skip=off"}});
         CHECK(s.diag_skip == P::DiagSkip::Off);
-        CHECK(s.resolution.selected[19].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "diag_skip").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", diag_skip=off (origin: EDEN_POLICY; compat; boundary: process)" +
                                                              draw_shortcuts_default));
     }
@@ -1603,28 +1603,28 @@ TEST_CASE("policy diag_skip: off by default, the three skips selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[19].name == "diag_skip");
-    CHECK(P::kEntries[19].modes.size() == 4);
-    CHECK(P::kEntries[19].modes[0].name == "off");
-    CHECK(P::kEntries[19].modes[1].name == "draw-calls");
-    CHECK(P::kEntries[19].modes[2].name == "draws");
-    CHECK(P::kEntries[19].modes[3].name == "draws-dispatches");
-    CHECK(P::kEntries[19].default_mode == 0);
-    CHECK(P::kEntries[19].alias.empty());
-    CHECK(P::kEntries[19].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].name == "diag_skip");
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].modes.size() == 4);
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].modes[1].name == "draw-calls");
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].modes[2].name == "draws");
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].modes[3].name == "draws-dispatches");
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("diag_skip")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy draw_shortcuts: on by default, off selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 18.2: "off" does every cut of the draw path as before.
     CHECK(Resolve().draw_shortcuts_on);
-    CHECK(Resolve().resolution.selected[20].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[20].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "draw_shortcuts").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "draw_shortcuts").mode == 0);
     CHECK(Resolve().diag_skip == P::DiagSkip::Off);
     {
         const auto s = Resolve({{"EDEN_POLICY", "draw_shortcuts=off"}});
         CHECK_FALSE(s.draw_shortcuts_on);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[20].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "draw_shortcuts").origin == M::Origin::Policy);
         CHECK(s.diag_skip == P::DiagSkip::Off);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -1634,7 +1634,7 @@ TEST_CASE("policy draw_shortcuts: on by default, off selectable, said in the eff
     {
         const auto s = Resolve({{"EDEN_POLICY", "draw_shortcuts=on"}});
         CHECK(s.draw_shortcuts_on);
-        CHECK(s.resolution.selected[20].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "draw_shortcuts").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", draw_shortcuts=on (origin: EDEN_POLICY; " +
                                                              draw_shortcuts_text + guest_counter_default));
     }
@@ -1647,28 +1647,28 @@ TEST_CASE("policy draw_shortcuts: on by default, off selectable, said in the eff
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[20].name == "draw_shortcuts");
-    CHECK(P::kEntries[20].modes.size() == 2);
-    CHECK(P::kEntries[20].modes[0].name == "on");
-    CHECK(P::kEntries[20].modes[1].name == "off");
-    CHECK(P::kEntries[20].default_mode == 0);
-    CHECK(P::kEntries[20].alias.empty());
-    CHECK(P::kEntries[20].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].name == "draw_shortcuts");
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].modes[0].name == "on");
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].modes[1].name == "off");
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("draw_shortcuts")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/draw-path-plan.md 19.1: "fenced" is the read of before (two lfence around rdtsc).
     CHECK(Resolve().guest_counter_plain);
-    CHECK(Resolve().resolution.selected[21].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[21].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "guest_counter_read").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "guest_counter_read").mode == 0);
     CHECK(Resolve().draw_shortcuts_on);
     {
         const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=fenced"}});
         CHECK_FALSE(s.guest_counter_plain);
         CHECK(s.draw_shortcuts_on);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[21].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "guest_counter_read").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", guest_counter_read=fenced (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1680,7 +1680,7 @@ TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said 
         CHECK(s.guest_counter_plain);
         CHECK(s.guest_counter_inline);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[21].mode == 2);
+        CHECK(P::Sel(s.resolution, "guest_counter_read").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", guest_counter_read=inline (origin: EDEN_POLICY; experimental: experiment: the 64-bit JIT reads the "
             "counter inline (x86-64); A/B against plain owed; boundary: process)" + quiet_invalidations_default));
@@ -1691,7 +1691,7 @@ TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said 
     {
         const auto s = Resolve({{"EDEN_POLICY", "guest_counter_read=plain"}});
         CHECK(s.guest_counter_plain);
-        CHECK(s.resolution.selected[21].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "guest_counter_read").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", guest_counter_read=plain (origin: EDEN_POLICY; " +
                                                              guest_counter_text + quiet_invalidations_default));
     }
@@ -1704,29 +1704,29 @@ TEST_CASE("policy guest_counter_read: plain by default, fenced selectable, said 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[21].name == "guest_counter_read");
-    CHECK(P::kEntries[21].modes.size() == 3);
-    CHECK(P::kEntries[21].modes[0].name == "plain");
-    CHECK(P::kEntries[21].modes[1].name == "fenced");
-    CHECK(P::kEntries[21].modes[2].name == "inline");
-    CHECK(P::kEntries[21].modes[2].classification == "experimental");
-    CHECK(P::kEntries[21].default_mode == 0);
-    CHECK(P::kEntries[21].alias.empty());
-    CHECK(P::kEntries[21].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].name == "guest_counter_read");
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].modes[0].name == "plain");
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].modes[1].name == "fenced");
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].modes[2].name == "inline");
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].modes[2].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("guest_counter_read")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy quiet_invalidations: on by default, off selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 20.1: "off" allocates no map and every invalidation takes the cache locks as before.
     CHECK(Resolve().quiet_invalidations_on);
-    CHECK(Resolve().resolution.selected[22].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[22].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "quiet_invalidations").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "quiet_invalidations").mode == 0);
     CHECK(Resolve().guest_counter_plain);
     {
         const auto s = Resolve({{"EDEN_POLICY", "quiet_invalidations=off"}});
         CHECK_FALSE(s.quiet_invalidations_on);
         CHECK(s.guest_counter_plain);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[22].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "quiet_invalidations").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", quiet_invalidations=off (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1735,7 +1735,7 @@ TEST_CASE("policy quiet_invalidations: on by default, off selectable, said in th
     {
         const auto s = Resolve({{"EDEN_POLICY", "quiet_invalidations=on"}});
         CHECK(s.quiet_invalidations_on);
-        CHECK(s.resolution.selected[22].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "quiet_invalidations").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", quiet_invalidations=on (origin: EDEN_POLICY; " +
                                                              quiet_invalidations_text + ring_shortcuts_default));
     }
@@ -1748,27 +1748,27 @@ TEST_CASE("policy quiet_invalidations: on by default, off selectable, said in th
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[22].name == "quiet_invalidations");
-    CHECK(P::kEntries[22].modes.size() == 2);
-    CHECK(P::kEntries[22].modes[0].name == "on");
-    CHECK(P::kEntries[22].modes[1].name == "off");
-    CHECK(P::kEntries[22].default_mode == 0);
-    CHECK(P::kEntries[22].alias.empty());
-    CHECK(P::kEntries[22].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].name == "quiet_invalidations");
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].modes[0].name == "on");
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].modes[1].name == "off");
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("quiet_invalidations")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 23 (RR1): "off" does the three register-write cuts of the back thread as before.
     CHECK(Resolve().ring_shortcuts_on);
-    CHECK(Resolve().resolution.selected[23].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[23].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "ring_shortcuts").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "ring_shortcuts").mode == 0);
     CHECK(Resolve().quiet_invalidations_on);
     {
         const auto s = Resolve({{"EDEN_POLICY", "ring_shortcuts=off"}});
         CHECK_FALSE(s.ring_shortcuts_on);
         CHECK(s.quiet_invalidations_on);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "ring_shortcuts").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", ring_shortcuts=off (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -1777,7 +1777,7 @@ TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the eff
     {
         const auto s = Resolve({{"EDEN_POLICY", "ring_shortcuts=on"}});
         CHECK(s.ring_shortcuts_on);
-        CHECK(s.resolution.selected[23].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "ring_shortcuts").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", ring_shortcuts=on (origin: EDEN_POLICY; " +
                                                              ring_shortcuts_text + draw_sides_default));
     }
@@ -1790,29 +1790,29 @@ TEST_CASE("policy ring_shortcuts: on by default, off selectable, said in the eff
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[23].name == "ring_shortcuts");
-    CHECK(P::kEntries[23].modes.size() == 2);
-    CHECK(P::kEntries[23].modes[0].name == "on");
-    CHECK(P::kEntries[23].modes[1].name == "off");
-    CHECK(P::kEntries[23].default_mode == 0);
-    CHECK(P::kEntries[23].alias.empty());
-    CHECK(P::kEntries[23].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].name == "ring_shortcuts");
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].modes[0].name == "on");
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].modes[1].name == "off");
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("ring_shortcuts")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, said in the effective line; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 24.3 (PD-1a): "split" prepares a draw as pre-step, texture side, buffer side, join; the
     // default since 25.1.
     CHECK(Resolve().draw_sides_split);
-    CHECK(Resolve().resolution.selected[24].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[24].mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "draw_sides").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "draw_sides").mode == 1);
     CHECK(Resolve().ring_shortcuts_on);
     {
         const auto s = Resolve({{"EDEN_POLICY", "draw_sides=split"}});
         CHECK(s.draw_sides_split);
         CHECK(s.ring_shortcuts_on);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[24].mode == 1);
+        CHECK(P::Sel(s.resolution, "draw_sides").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "draw_sides").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", draw_sides=split (origin: EDEN_POLICY; " + draw_sides_split_text +
@@ -1823,7 +1823,7 @@ TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, 
         CHECK(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}).draw_sides_split);
         const auto s = Resolve({{"EDEN_POLICY", "draw_sides=legacy,render_thread=off"}});
         CHECK_FALSE(s.draw_sides_split);
-        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "draw_sides").origin == M::Origin::Policy);
         CHECK(P::Describe(Resolve({{"EDEN_POLICY", "draw_sides=legacy"}}), {}, settings)[0].text.ends_with(
             ", draw_sides=legacy (origin: EDEN_POLICY; compat; boundary: process)" + gpu_list_reads_default));
         CHECK_FALSE(s.draw_sides_parallel);
@@ -1837,8 +1837,8 @@ TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, 
         CHECK(s.draw_sides_parallel);
         CHECK(s.ring_shortcuts_on);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[24].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[24].mode == 2);
+        CHECK(P::Sel(s.resolution, "draw_sides").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "draw_sides").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", draw_sides=parallel (origin: EDEN_POLICY; experimental: opt-in experiment, A/B against split; boundary: process)" +
             gpu_list_reads_default));
@@ -1853,14 +1853,14 @@ TEST_CASE("policy draw_sides: split by default, legacy and parallel selectable, 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[24].name == "draw_sides");
-    CHECK(P::kEntries[24].modes.size() == 3);
-    CHECK(P::kEntries[24].modes[0].name == "legacy");
-    CHECK(P::kEntries[24].modes[1].name == "split");
-    CHECK(P::kEntries[24].modes[2].name == "parallel");
-    CHECK(P::kEntries[24].default_mode == 1);
-    CHECK(P::kEntries[24].alias.empty());
-    CHECK(P::kEntries[24].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].name == "draw_sides");
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].modes[0].name == "legacy");
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].modes[1].name == "split");
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].modes[2].name == "parallel");
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("draw_sides")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selectable, said in the effective line; no alias",
@@ -1868,8 +1868,8 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
     // docs/gpu-produced-data-plan.md 15.59 (LW-1): cut drains once per cut; entry is the behaviour before. 15.65 (LW-1c):
     // auto rents or buys per cut, the default.
     CHECK(Resolve().gpu_list_reads == P::GpuListReads::Auto);
-    CHECK(Resolve().resolution.selected[25].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[25].mode == 3);
+    CHECK(P::Sel(Resolve().resolution, "gpu_list_reads").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "gpu_list_reads").mode == 3);
     CHECK(Resolve().draw_sides_split);
     CHECK_FALSE(Resolve().draw_sides_parallel);
     {
@@ -1877,7 +1877,7 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         CHECK(s.gpu_list_reads == P::GpuListReads::Entry);
         CHECK(s.draw_sides_split);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_list_reads").origin == M::Origin::Policy);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(draw_sides_split_text +
@@ -1887,7 +1887,7 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=cut"}});
         CHECK(s.gpu_list_reads == P::GpuListReads::Cut);
-        CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_list_reads").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", gpu_list_reads=cut (origin: EDEN_POLICY; " +
                                                              gpu_list_reads_cut_text + superseded_default));
     }
@@ -1896,7 +1896,7 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         CHECK(s.gpu_list_reads == P::GpuListReads::Verify);
         CHECK(s.draw_sides_split);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[25].mode == 2);
+        CHECK(P::Sel(s.resolution, "gpu_list_reads").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", gpu_list_reads=verify (origin: EDEN_POLICY; experimental: experiment: decides as cut, reads as entry, counts "
             "the entries that differ; boundary: process)" +
@@ -1906,8 +1906,8 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         const auto s = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
         CHECK(s.gpu_list_reads == P::GpuListReads::Auto);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[25].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[25].mode == 3);
+        CHECK(P::Sel(s.resolution, "gpu_list_reads").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_list_reads").mode == 3);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", gpu_list_reads=auto (origin: EDEN_POLICY; " +
                                                              gpu_list_reads_auto_text + superseded_default));
     }
@@ -1923,15 +1923,15 @@ TEST_CASE("policy gpu_list_reads: auto by default, entry, cut and verify selecta
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[25].name == "gpu_list_reads");
-    CHECK(P::kEntries[25].modes.size() == 4);
-    CHECK(P::kEntries[25].modes[0].name == "entry");
-    CHECK(P::kEntries[25].modes[1].name == "cut");
-    CHECK(P::kEntries[25].modes[2].name == "verify");
-    CHECK(P::kEntries[25].modes[3].name == "auto");
-    CHECK(P::kEntries[25].default_mode == 3);
-    CHECK(P::kEntries[25].alias.empty());
-    CHECK(P::kEntries[25].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].name == "gpu_list_reads");
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].modes.size() == 4);
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].modes[0].name == "entry");
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].modes[1].name == "cut");
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].modes[3].name == "auto");
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].default_mode == 3);
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("gpu_list_reads")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy native_acquire_answer: removed (draw-path-plan.md 28.2, C3-B1); naming it is an error, never a default",
@@ -1947,7 +1947,7 @@ TEST_CASE("policy native_acquire_answer: removed (draw-path-plan.md 28.2, C3-B1)
         CHECK(s.resolution.problems.front().text.find("unknown policy 'native_acquire_answer'") != std::string::npos);
         CHECK(s.resolution.problems.front().text.ends_with("; EDEN_POLICY NOT applied"));
         CHECK(s.superseded_targets_sweep);
-        CHECK(s.resolution.selected[26].origin == M::Origin::Default);
+        CHECK(P::Sel(s.resolution, "superseded_targets").origin == M::Origin::Default);
     }
     for (const auto& entry : P::kEntries) {
         CHECK(entry.name != "native_acquire_answer");
@@ -1959,15 +1959,15 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
           "[policy-pure]") {
     // docs/gpu-contract-inventory.md 7.10.37: sweep is a declared mitigation (no download); keep is the exact behaviour.
     CHECK(Resolve().superseded_targets_sweep);
-    CHECK(Resolve().resolution.selected[26].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[26].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "superseded_targets").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "superseded_targets").mode == 0);
     {
         const auto s = Resolve({{"EDEN_POLICY", "superseded_targets=keep"}});
         CHECK_FALSE(s.superseded_targets_sweep);
         CHECK(s.discard_contained_images);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[26].mode == 1);
+        CHECK(P::Sel(s.resolution, "superseded_targets").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "superseded_targets").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(gpu_list_reads_auto_text +
@@ -1977,7 +1977,7 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
     {
         const auto s = Resolve({{"EDEN_POLICY", "superseded_targets=sweep"}});
         CHECK(s.superseded_targets_sweep);
-        CHECK(s.resolution.selected[26].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "superseded_targets").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             gpu_list_reads_auto_text + ", superseded_targets=sweep (origin: EDEN_POLICY; " + superseded_sweep_text +
             macro_on_back_default));
@@ -1995,15 +1995,15 @@ TEST_CASE("policy superseded_targets: sweep by default, keep selectable, said in
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[26].name == "superseded_targets");
-    CHECK(P::kEntries[26].modes.size() == 2);
-    CHECK(P::kEntries[26].modes[0].name == "sweep");
-    CHECK(P::kEntries[26].modes[1].name == "keep");
-    CHECK(P::kEntries[26].modes[0].classification == "experimental");
-    CHECK(P::kEntries[26].modes[1].classification == "compat");
-    CHECK(P::kEntries[26].default_mode == 0);
-    CHECK(P::kEntries[26].alias.empty());
-    CHECK(P::kEntries[26].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].name == "superseded_targets");
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].modes[0].name == "sweep");
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].modes[1].name == "keep");
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].modes[0].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].modes[1].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("superseded_targets")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said in the effective line; no alias",
@@ -2011,8 +2011,8 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
     // video_core/macro_on_back.h: the new default (docs/performance-roadmap.md 0); off is the path of before (the front
     // runs every macro and drains for its reads).
     CHECK(Resolve().macro_on_back == P::MacroOnBack::On);
-    CHECK(Resolve().resolution.selected[27].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[27].mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "macro_on_back").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "macro_on_back").mode == 1);
     const std::string& on_text = macro_on_back_on_text;
     const std::string verify_text = "experimental: experiment: as on, and one call in four is checked against a dry run "
                                     "on the front between two drains; differences are counted and logged; boundary: "
@@ -2023,8 +2023,8 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
         CHECK(s.superseded_targets_sweep);
         CHECK(s.macro_memory_reads == P::MacroMemoryReads::Snapshot);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[27].mode == 1);
+        CHECK(P::Sel(s.resolution, "macro_on_back").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_on_back").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(", superseded_targets=sweep (origin: default; " + superseded_sweep_text +
@@ -2033,7 +2033,7 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_on_back=verify"}});
         CHECK(s.macro_on_back == P::MacroOnBack::Verify);
-        CHECK(s.resolution.selected[27].mode == 2);
+        CHECK(P::Sel(s.resolution, "macro_on_back").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(superseded_sweep_text +
                                                              ", macro_on_back=verify (origin: EDEN_POLICY; " + verify_text +
                                                              buffer_commands_default));
@@ -2041,7 +2041,7 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_on_back=off"}});
         CHECK(s.macro_on_back == P::MacroOnBack::Off);
-        CHECK(s.resolution.selected[27].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_on_back").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             superseded_sweep_text + ", macro_on_back=off (origin: EDEN_POLICY; compat; boundary: process)" +
             buffer_commands_default));
@@ -2060,17 +2060,17 @@ TEST_CASE("policy macro_on_back: on by default, off and verify selectable, said 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[27].name == "macro_on_back");
-    CHECK(P::kEntries[27].modes.size() == 3);
-    CHECK(P::kEntries[27].modes[0].name == "off");
-    CHECK(P::kEntries[27].modes[1].name == "on");
-    CHECK(P::kEntries[27].modes[2].name == "verify");
-    CHECK(P::kEntries[27].modes[0].classification == "compat");
-    CHECK(P::kEntries[27].modes[1].classification == "experimental");
-    CHECK(P::kEntries[27].modes[2].classification == "experimental");
-    CHECK(P::kEntries[27].default_mode == 1);
-    CHECK(P::kEntries[27].alias.empty());
-    CHECK(P::kEntries[27].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].name == "macro_on_back");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[1].name == "on");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].modes[2].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("macro_on_back")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy buffer_commands: direct by default, staged and verify selectable, said in the effective line; no alias",
@@ -2080,8 +2080,8 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     // staged (the rasterizer says so); with render_thread=off the selection is what runs.
     CHECK(Resolve().buffer_commands == P::BufferCommands::Staged);
     CHECK(Resolve({{"EDEN_POLICY", "render_thread=off"}}).buffer_commands == P::BufferCommands::Direct);
-    CHECK(Resolve().resolution.selected[28].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[28].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "buffer_commands").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "buffer_commands").mode == 0);
     const std::string staged_text = "experimental: experiment: the buffer side of a draw is recorded from a packet replayed "
                                     "in order; A/B against direct owed; boundary: process)";
     const std::string verify_text = "experimental: experiment: as staged, and every replayed packet is compared with the "
@@ -2095,8 +2095,8 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
         CHECK(s.draw_sides_split);
         CHECK_FALSE(s.draw_sides_parallel);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[28].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[28].mode == 1);
+        CHECK(P::Sel(s.resolution, "buffer_commands").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "buffer_commands").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(before + ", buffer_commands=staged (origin: EDEN_POLICY; " + staged_text +
@@ -2105,7 +2105,7 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
     {
         const auto s = Resolve({{"EDEN_POLICY", "buffer_commands=verify"}});
         CHECK(s.buffer_commands == P::BufferCommands::Verify);
-        CHECK(s.resolution.selected[28].mode == 2);
+        CHECK(P::Sel(s.resolution, "buffer_commands").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", buffer_commands=verify (origin: EDEN_POLICY; " +
                                                              verify_text + render_thread_default));
     }
@@ -2114,7 +2114,7 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
         CHECK(s.buffer_commands == P::BufferCommands::Staged);
         CHECK(Resolve({{"EDEN_POLICY", "buffer_commands=direct,render_thread=off"}}).buffer_commands ==
               P::BufferCommands::Direct);
-        CHECK(s.resolution.selected[28].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "buffer_commands").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", buffer_commands=direct (origin: EDEN_POLICY; compat; boundary: process)" + render_thread_default));
     }
@@ -2135,22 +2135,22 @@ TEST_CASE("policy buffer_commands: direct by default, staged and verify selectab
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         // An invalid value keeps the default (direct, run staged by the default render_thread=on), with an error.
-        CHECK(s.resolution.selected[28].mode == 0);
+        CHECK(P::Sel(s.resolution, "buffer_commands").mode == 0);
         CHECK(s.buffer_commands == P::BufferCommands::Staged);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[28].name == "buffer_commands");
-    CHECK(P::kEntries[28].modes.size() == 3);
-    CHECK(P::kEntries[28].modes[0].name == "direct");
-    CHECK(P::kEntries[28].modes[1].name == "staged");
-    CHECK(P::kEntries[28].modes[2].name == "verify");
-    CHECK(P::kEntries[28].modes[0].classification == "compat");
-    CHECK(P::kEntries[28].modes[1].classification == "experimental");
-    CHECK(P::kEntries[28].modes[2].classification == "experimental");
-    CHECK(P::kEntries[28].default_mode == 0);
-    CHECK(P::kEntries[28].alias.empty());
-    CHECK(P::kEntries[28].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].name == "buffer_commands");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[0].name == "direct");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[1].name == "staged");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].modes[2].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("buffer_commands")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify selectable, said in the effective line; no "
@@ -2159,8 +2159,8 @@ TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify se
     // docs/draw-path-plan.md 29 (PD-2 E2): on is the default since draw-path-plan.md 32.215; off is the path before (the
     // thread that prepares draws runs them).
     CHECK(Resolve().render_thread == P::RenderThread::On);
-    CHECK(Resolve().resolution.selected[29].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[29].mode == 3);
+    CHECK(P::Sel(Resolve().resolution, "render_thread").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "render_thread").mode == 3);
     const std::string lent_text = "experimental: experiment: every draw runs on the render thread while the preparing "
                                   "thread is parked; A/B against off owed; boundary: process)";
     const std::string verify_text = "experimental: experiment: as lent, and the owner checks of the hand-off run; "
@@ -2172,8 +2172,8 @@ TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify se
         CHECK(s.buffer_commands == P::BufferCommands::Direct);
         CHECK(s.draw_sides_split);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[29].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[29].mode == 1);
+        CHECK(P::Sel(s.resolution, "render_thread").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "render_thread").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(before + ", render_thread=lent (origin: EDEN_POLICY; " + lent_text +
@@ -2182,14 +2182,14 @@ TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify se
     {
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=verify"}});
         CHECK(s.render_thread == P::RenderThread::Verify);
-        CHECK(s.resolution.selected[29].mode == 2);
+        CHECK(P::Sel(s.resolution, "render_thread").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", render_thread=verify (origin: EDEN_POLICY; " +
                                                              verify_text + acquire_answer_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=off"}});
         CHECK(s.render_thread == P::RenderThread::Off);
-        CHECK(s.resolution.selected[29].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "render_thread").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", render_thread=off (origin: EDEN_POLICY; compat; boundary: process)" + acquire_answer_default));
     }
@@ -2214,7 +2214,7 @@ TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify se
         // verify stays verify.
         const auto s = Resolve({{"EDEN_POLICY", "render_thread=on,draw_sides=legacy"}});
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.resolution.selected[29].mode == 3);
+        CHECK(P::Sel(s.resolution, "render_thread").mode == 3);
         CHECK(s.buffer_commands == P::BufferCommands::Staged);
         CHECK(s.draw_sides_split);
         CHECK_FALSE(s.draw_sides_parallel);
@@ -2233,19 +2233,19 @@ TEST_CASE("policy render_thread: on by default (32.215), off, lent and verify se
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[29].name == "render_thread");
-    CHECK(P::kEntries[29].modes.size() == 4);
-    CHECK(P::kEntries[29].modes[0].name == "off");
-    CHECK(P::kEntries[29].modes[1].name == "lent");
-    CHECK(P::kEntries[29].modes[2].name == "verify");
-    CHECK(P::kEntries[29].modes[3].name == "on");
-    CHECK(P::kEntries[29].modes[0].classification == "compat");
-    CHECK(P::kEntries[29].modes[1].classification == "experimental");
-    CHECK(P::kEntries[29].modes[2].classification == "experimental");
-    CHECK(P::kEntries[29].modes[3].classification == "experimental");
-    CHECK(P::kEntries[29].default_mode == 3);
-    CHECK(P::kEntries[29].alias.empty());
-    CHECK(P::kEntries[29].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("render_thread")].name == "render_thread");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes.size() == 4);
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[1].name == "lent");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[3].name == "on");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[2].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].modes[3].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("render_thread")].default_mode == 3);
+    CHECK(P::kEntries[P::IndexOf("render_thread")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("render_thread")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify selectable, said in the effective line; no alias",
@@ -2254,8 +2254,8 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
     // drain is the exact answer (the back drained before the word is read), selectable; verify behaves as drain and
     // counts what noted would have answered.
     CHECK(Resolve().acquire_answer == P::AcquireAnswer::Noted);
-    CHECK(Resolve().resolution.selected[30].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[30].mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "acquire_answer").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "acquire_answer").mode == 1);
     const std::string& noted_text = acquire_answer_noted_text;
     const std::string verify_text =
         "experimental: experiment: as drain, and what noted would answer is checked against the drained word; late, "
@@ -2265,8 +2265,8 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=noted"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Noted);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[30].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[30].mode == 1);
+        CHECK(P::Sel(s.resolution, "acquire_answer").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "acquire_answer").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(before + ", acquire_answer=noted (origin: EDEN_POLICY; " + noted_text +
@@ -2275,14 +2275,14 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=verify"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Verify);
-        CHECK(s.resolution.selected[30].mode == 2);
+        CHECK(P::Sel(s.resolution, "acquire_answer").mode == 2);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(before + ", acquire_answer=verify (origin: EDEN_POLICY; " +
                                                              verify_text + front_publish_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "acquire_answer=drain"}});
         CHECK(s.acquire_answer == P::AcquireAnswer::Drain);
-        CHECK(s.resolution.selected[30].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "acquire_answer").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", acquire_answer=drain (origin: EDEN_POLICY; compat; boundary: process)" + front_publish_default));
     }
@@ -2306,17 +2306,17 @@ TEST_CASE("policy acquire_answer: noted by default (30.7), drain and verify sele
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[30].name == "acquire_answer");
-    CHECK(P::kEntries[30].modes.size() == 3);
-    CHECK(P::kEntries[30].modes[0].name == "drain");
-    CHECK(P::kEntries[30].modes[1].name == "noted");
-    CHECK(P::kEntries[30].modes[2].name == "verify");
-    CHECK(P::kEntries[30].modes[0].classification == "compat");
-    CHECK(P::kEntries[30].modes[1].classification == "experimental");
-    CHECK(P::kEntries[30].modes[2].classification == "experimental");
-    CHECK(P::kEntries[30].default_mode == 1);
-    CHECK(P::kEntries[30].alias.empty());
-    CHECK(P::kEntries[30].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].name == "acquire_answer");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[0].name == "drain");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[1].name == "noted");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].modes[2].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("acquire_answer")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, said in the effective line; no alias",
@@ -2324,16 +2324,16 @@ TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, 
     // video_core/ring_publish.h and 30.7: back-idle (the default on the dev) also publishes 8 words to a back that
     // waits; batch is the former behaviour, selectable.
     CHECK(Resolve().front_publish == P::FrontPublish::BackIdle);
-    CHECK(Resolve().resolution.selected[31].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[31].mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "front_publish").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "front_publish").mode == 1);
     const std::string& idle_text = front_publish_idle_text;
     const std::string before = ", acquire_answer=noted (origin: default; " + acquire_answer_noted_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "front_publish=back-idle"}});
         CHECK(s.front_publish == P::FrontPublish::BackIdle);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[31].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[31].mode == 1);
+        CHECK(P::Sel(s.resolution, "front_publish").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "front_publish").mode == 1);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text.ends_with(before + ", front_publish=back-idle (origin: EDEN_POLICY; " + idle_text +
@@ -2342,7 +2342,7 @@ TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, 
     {
         const auto s = Resolve({{"EDEN_POLICY", "front_publish=batch"}});
         CHECK(s.front_publish == P::FrontPublish::Batch);
-        CHECK(s.resolution.selected[31].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "front_publish").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", front_publish=batch (origin: EDEN_POLICY; compat; boundary: process)" + gpu_thread_placement_default));
     }
@@ -2358,15 +2358,15 @@ TEST_CASE("policy front_publish: back-idle by default (30.7), batch selectable, 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[31].name == "front_publish");
-    CHECK(P::kEntries[31].modes.size() == 2);
-    CHECK(P::kEntries[31].modes[0].name == "batch");
-    CHECK(P::kEntries[31].modes[1].name == "back-idle");
-    CHECK(P::kEntries[31].modes[0].classification == "compat");
-    CHECK(P::kEntries[31].modes[1].classification == "experimental");
-    CHECK(P::kEntries[31].default_mode == 1);
-    CHECK(P::kEntries[31].alias.empty());
-    CHECK(P::kEntries[31].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("front_publish")].name == "front_publish");
+    CHECK(P::kEntries[P::IndexOf("front_publish")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("front_publish")].modes[0].name == "batch");
+    CHECK(P::kEntries[P::IndexOf("front_publish")].modes[1].name == "back-idle");
+    CHECK(P::kEntries[P::IndexOf("front_publish")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("front_publish")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("front_publish")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("front_publish")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("front_publish")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy gpu_thread_placement: pin by default (32.215), off selectable, said in the effective line; no alias",
@@ -2374,15 +2374,15 @@ TEST_CASE("policy gpu_thread_placement: pin by default (32.215), off selectable,
     // docs/draw-path-plan.md 34: off leaves the threads to the system; pin is the default since draw-path-plan.md 32.215
     // (Windows only: elsewhere the placement says once that nothing is placed).
     CHECK(Resolve().gpu_thread_placement_pin);
-    CHECK(Resolve().resolution.selected[32].mode == 1);
-    CHECK(Resolve().resolution.selected[32].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "gpu_thread_placement").mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "gpu_thread_placement").origin == M::Origin::Default);
     const std::string before = ", front_publish=back-idle (origin: default; " + front_publish_idle_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_thread_placement=pin"}});
         CHECK(s.gpu_thread_placement_pin);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[32].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[32].mode == 1);
+        CHECK(P::Sel(s.resolution, "gpu_thread_placement").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_thread_placement").mode == 1);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", gpu_thread_placement=pin (origin: EDEN_POLICY; " + gpu_thread_placement_pin_text +
             capture_compat_default));
@@ -2390,7 +2390,7 @@ TEST_CASE("policy gpu_thread_placement: pin by default (32.215), off selectable,
     {
         const auto s = Resolve({{"EDEN_POLICY", "gpu_thread_placement=off"}});
         CHECK_FALSE(s.gpu_thread_placement_pin);
-        CHECK(s.resolution.selected[32].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "gpu_thread_placement").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", gpu_thread_placement=off (origin: EDEN_POLICY; compat; boundary: process)" +
             capture_compat_default));
@@ -2407,28 +2407,28 @@ TEST_CASE("policy gpu_thread_placement: pin by default (32.215), off selectable,
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[32].name == "gpu_thread_placement");
-    CHECK(P::kEntries[32].modes.size() == 2);
-    CHECK(P::kEntries[32].modes[0].name == "off");
-    CHECK(P::kEntries[32].modes[1].name == "pin");
-    CHECK(P::kEntries[32].modes[0].classification == "compat");
-    CHECK(P::kEntries[32].modes[1].classification == "experimental");
-    CHECK(P::kEntries[32].default_mode == 1);
-    CHECK(P::kEntries[32].alias.empty());
-    CHECK(P::kEntries[32].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].name == "gpu_thread_placement");
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].modes[1].name == "pin");
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("gpu_thread_placement")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy capture_compat: off by default, on overrides multi-thread policies; no alias", "[policy-pure]") {
     // docs/measurement.md 5: off changes nothing; on disables capture-conflicting features and multi-thread modes.
     CHECK_FALSE(Resolve().capture_compat);
-    CHECK(Resolve().resolution.selected[33].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "capture_compat").origin == M::Origin::Default);
     const std::string before = ", gpu_thread_placement=pin (origin: default; " + gpu_thread_placement_pin_text;
     {
         const auto s = Resolve({{"EDEN_POLICY", "capture_compat=on"}});
         CHECK(s.capture_compat);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[33].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[33].mode == 1);
+        CHECK(P::Sel(s.resolution, "capture_compat").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "capture_compat").mode == 1);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", capture_compat=on (origin: EDEN_POLICY; experimental: diagnostic: disables fastmem, "
                      "descriptor_buffer, aftermath, validation, async_presentation, async_shaders, vk_pipeline_cache, "
@@ -2438,7 +2438,7 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
     {
         const auto s = Resolve({{"EDEN_POLICY", "capture_compat=off"}});
         CHECK_FALSE(s.capture_compat);
-        CHECK(s.resolution.selected[33].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "capture_compat").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", capture_compat=off (origin: EDEN_POLICY; compat; boundary: process)" + macro_query_reads_default));
     }
@@ -2469,30 +2469,30 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[33].name == "capture_compat");
-    CHECK(P::kEntries[33].modes.size() == 2);
-    CHECK(P::kEntries[33].modes[0].name == "off");
-    CHECK(P::kEntries[33].modes[1].name == "on");
-    CHECK(P::kEntries[33].modes[0].classification == "compat");
-    CHECK(P::kEntries[33].modes[1].classification == "experimental");
-    CHECK(P::kEntries[33].default_mode == 0);
-    CHECK(P::kEntries[33].alias.empty());
-    CHECK(P::kEntries[33].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].name == "capture_compat");
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].modes[1].name == "on");
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("capture_compat")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 32.20 item 3 (PD2-E5-M1): stale is the relaxed read of a counter report by a macro, the
     // default since draw-path-plan.md 32.215 (with render_thread=on, the only mode it acts with).
     CHECK(Resolve().macro_query_reads_stale);
-    CHECK(Resolve().resolution.selected[34].mode == 1);
-    CHECK(Resolve().resolution.selected[34].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "macro_query_reads").mode == 1);
+    CHECK(P::Sel(Resolve().resolution, "macro_query_reads").origin == M::Origin::Default);
     const std::string before = ", capture_compat=off (origin: default; compat; boundary: process)";
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_query_reads=stale"}});
         CHECK(s.macro_query_reads_stale);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[34].origin == M::Origin::Policy);
-        CHECK(s.resolution.selected[34].mode == 1);
+        CHECK(P::Sel(s.resolution, "macro_query_reads").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_query_reads").mode == 1);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", macro_query_reads=stale (origin: EDEN_POLICY; " + macro_query_reads_stale_text +
             uniform_stream_reuse_default));
@@ -2500,7 +2500,7 @@ TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable
     {
         const auto s = Resolve({{"EDEN_POLICY", "macro_query_reads=exact"}});
         CHECK_FALSE(s.macro_query_reads_stale);
-        CHECK(s.resolution.selected[34].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_query_reads").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", macro_query_reads=exact (origin: EDEN_POLICY; compat; boundary: process)" +
             uniform_stream_reuse_default));
@@ -2519,15 +2519,15 @@ TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[34].name == "macro_query_reads");
-    CHECK(P::kEntries[34].modes.size() == 2);
-    CHECK(P::kEntries[34].modes[0].name == "exact");
-    CHECK(P::kEntries[34].modes[1].name == "stale");
-    CHECK(P::kEntries[34].modes[0].classification == "compat");
-    CHECK(P::kEntries[34].modes[1].classification == "experimental");
-    CHECK(P::kEntries[34].default_mode == 1);
-    CHECK(P::kEntries[34].alias.empty());
-    CHECK(P::kEntries[34].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].name == "macro_query_reads");
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[0].name == "exact");
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[1].name == "stale");
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy uniform_stream_reuse: off by default, four selectable modes; no alias", "[policy-pure]") {
@@ -2536,14 +2536,14 @@ TEST_CASE("policy uniform_stream_reuse: off by default, four selectable modes; n
           P::UniformStreamReuse::Keep);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=keep-verify"}}).uniform_stream_reuse ==
           P::UniformStreamReuse::KeepVerify);
-    CHECK(Resolve().resolution.selected[35].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "uniform_stream_reuse").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}}).uniform_stream_reuse == P::UniformStreamReuse::On);
     CHECK(Resolve({{"EDEN_POLICY", "uniform_stream_reuse=verify"}}).uniform_stream_reuse ==
           P::UniformStreamReuse::Verify);
     {
         const auto s = Resolve({{"EDEN_POLICY", "uniform_stream_reuse=on"}});
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[35].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "uniform_stream_reuse").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", uniform_stream_reuse=on (origin: EDEN_POLICY; " +
                                                              uniform_stream_reuse_on_text + geometry_bind_memo_default));
     }
@@ -2561,23 +2561,23 @@ TEST_CASE("policy uniform_stream_reuse: off by default, four selectable modes; n
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[35].name == "uniform_stream_reuse");
-    CHECK(P::kEntries[35].modes.size() == 5);
-    CHECK(P::kEntries[35].modes[0].name == "off");
-    CHECK(P::kEntries[35].modes[1].name == "on");
-    CHECK(P::kEntries[35].modes[2].name == "verify");
-    CHECK(P::kEntries[35].modes[3].name == "keep");
-    CHECK(P::kEntries[35].modes[4].name == "keep-verify");
-    CHECK(P::kEntries[35].modes[0].classification == "compat");
-    CHECK(P::kEntries[35].modes[1].classification == "experimental");
-    CHECK(P::kEntries[35].default_mode == 0);
-    CHECK(P::kEntries[35].alias.empty());
-    CHECK(P::kEntries[35].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].name == "uniform_stream_reuse");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes.size() == 5);
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[1].name == "on");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[3].name == "keep");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[4].name == "keep-verify");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[0].classification == "compat");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("uniform_stream_reuse")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy geometry_bind_memo: on by default, off and verify selectable; no alias", "[policy-pure]") {
     CHECK(Resolve().geometry_bind_memo == P::GeometryBindMemo::On);
-    CHECK(Resolve().resolution.selected[36].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "geometry_bind_memo").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}).geometry_bind_memo == P::GeometryBindMemo::Off);
     CHECK(Resolve({{"EDEN_POLICY", "geometry_bind_memo=verify"}}).geometry_bind_memo == P::GeometryBindMemo::Verify);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "geometry_bind_memo=off"}}), {}, settings)[0].text.ends_with(
@@ -2595,18 +2595,18 @@ TEST_CASE("policy geometry_bind_memo: on by default, off and verify selectable; 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[36].name == "geometry_bind_memo");
-    CHECK(P::kEntries[36].modes.size() == 3);
-    CHECK(P::kEntries[36].modes[2].name == "verify");
-    CHECK(P::kEntries[36].modes[1].classification == "experimental");
-    CHECK(P::kEntries[36].default_mode == 1);
-    CHECK(P::kEntries[36].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].name == "geometry_bind_memo");
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].modes.size() == 3);
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].modes[2].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].modes[1].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("geometry_bind_memo")].alias.empty());
 }
 
 TEST_CASE("policy collector_reach: skip-free by default, legacy selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().collector_reach_skip_free);
-    CHECK(Resolve().resolution.selected[37].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "collector_reach").origin == M::Origin::Default);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}).collector_reach_skip_free);
     CHECK(Resolve({{"EDEN_POLICY", "collector_reach=skip-free"}}).collector_reach_skip_free);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "collector_reach=legacy"}}), {}, settings)[0].text.ends_with(
@@ -2624,13 +2624,13 @@ TEST_CASE("policy collector_reach: skip-free by default, legacy selectable, said
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[37].name == "collector_reach");
-    CHECK(P::kEntries[37].modes.size() == 2);
-    CHECK(P::kEntries[37].modes[0].name == "skip-free");
-    CHECK(P::kEntries[37].modes[1].name == "legacy");
-    CHECK(P::kEntries[37].modes[0].classification == "experimental");
-    CHECK(P::kEntries[37].default_mode == 0);
-    CHECK(P::kEntries[37].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].name == "collector_reach");
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].modes[0].name == "skip-free");
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].modes[1].name == "legacy");
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].modes[0].classification == "experimental");
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("collector_reach")].alias.empty());
 }
 
 TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
@@ -2835,7 +2835,7 @@ TEST_CASE("policy: NonDefault lists only the policies off their default mode", "
 TEST_CASE("policy front_wake: event by default (32.215), sleep selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().front_wake_event);
-    CHECK(Resolve().resolution.selected[38].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "front_wake").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "front_wake=event"}}).front_wake_event);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "front_wake=sleep"}}).front_wake_event);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_wake=event"}}), {}, settings)[0].text.ends_with(
@@ -2850,16 +2850,16 @@ TEST_CASE("policy front_wake: event by default (32.215), sleep selectable, said 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[38].name == "front_wake");
-    CHECK(P::kEntries[38].modes.size() == 2);
-    CHECK(P::kEntries[38].default_mode == 1);
-    CHECK(P::kEntries[38].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("front_wake")].name == "front_wake");
+    CHECK(P::kEntries[P::IndexOf("front_wake")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("front_wake")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("front_wake")].alias.empty());
 }
 
 TEST_CASE("policy release_landing: at-once by default, fenced selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK_FALSE(Resolve().release_landing_fenced);
-    CHECK(Resolve().resolution.selected[39].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "release_landing").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}).release_landing_fenced);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "release_landing=fenced"}}), {}, settings)[0].text.ends_with(
         ", release_landing=fenced (origin: EDEN_POLICY; experimental: experiment SL-2: a release marked as a fence lands "
@@ -2875,15 +2875,15 @@ TEST_CASE("policy release_landing: at-once by default, fenced selectable, said i
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[39].name == "release_landing");
-    CHECK(P::kEntries[39].default_mode == 0);
-    CHECK(P::kEntries[39].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("release_landing")].name == "release_landing");
+    CHECK(P::kEntries[P::IndexOf("release_landing")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("release_landing")].alias.empty());
 }
 
 TEST_CASE("policy acquire_equal: latched by default (32.215), drain selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().acquire_equal_latched);
-    CHECK(Resolve().resolution.selected[40].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "acquire_equal").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "acquire_equal=latched"}}).acquire_equal_latched);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "acquire_equal=latched"}}), {}, settings)[0].text.ends_with(
         ", acquire_equal=latched (origin: EDEN_POLICY; " + acquire_equal_latched_text + front_release_notes_default));
@@ -2899,15 +2899,15 @@ TEST_CASE("policy acquire_equal: latched by default (32.215), drain selectable, 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[40].name == "acquire_equal");
-    CHECK(P::kEntries[40].default_mode == 1);
-    CHECK(P::kEntries[40].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("acquire_equal")].name == "acquire_equal");
+    CHECK(P::kEntries[P::IndexOf("acquire_equal")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("acquire_equal")].alias.empty());
 }
 
 TEST_CASE("policy front_release_notes: all by default (32.215), inline selectable, said in the effective line; no alias",
           "[policy-pure]") {
     CHECK(Resolve().front_release_notes_all);
-    CHECK(Resolve().resolution.selected[41].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "front_release_notes").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}).front_release_notes_all);
     CHECK(P::Describe(Resolve({{"EDEN_POLICY", "front_release_notes=all"}}), {}, settings)[0].text.ends_with(
         ", front_release_notes=all (origin: EDEN_POLICY; " + front_release_notes_all_text + qmd_read_default));
@@ -2923,16 +2923,16 @@ TEST_CASE("policy front_release_notes: all by default (32.215), inline selectabl
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[41].name == "front_release_notes");
-    CHECK(P::kEntries[41].default_mode == 1);
-    CHECK(P::kEntries[41].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("front_release_notes")].name == "front_release_notes");
+    CHECK(P::kEntries[P::IndexOf("front_release_notes")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("front_release_notes")].alias.empty());
 }
 
 TEST_CASE("policy qmd_read: inline by default (32.215), flush, direct and verify selectable, said in the effective line; "
           "no alias",
           "[policy-pure]") {
     CHECK(Resolve().qmd_read == P::QmdRead::Inline);
-    CHECK(Resolve().resolution.selected[42].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "qmd_read").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=inline"}}).qmd_read == P::QmdRead::Inline);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=direct"}}).qmd_read == P::QmdRead::Direct);
     CHECK(Resolve({{"EDEN_POLICY", "qmd_read=verify"}}).qmd_read == P::QmdRead::Verify);
@@ -2960,15 +2960,15 @@ TEST_CASE("policy qmd_read: inline by default (32.215), flush, direct and verify
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[42].name == "qmd_read");
-    CHECK(P::kEntries[42].modes.size() == 4);
-    CHECK(P::kEntries[42].modes[0].name == "flush");
-    CHECK(P::kEntries[42].modes[1].name == "inline");
-    CHECK(P::kEntries[42].modes[2].name == "direct");
-    CHECK(P::kEntries[42].modes[3].name == "verify");
-    CHECK(P::kEntries[42].default_mode == 1);
-    CHECK(P::kEntries[42].alias.empty());
-    CHECK(P::kEntries[42].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].name == "qmd_read");
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].modes.size() == 4);
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].modes[0].name == "flush");
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].modes[1].name == "inline");
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].modes[2].name == "direct");
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].modes[3].name == "verify");
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("qmd_read")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy native_read_back: trap-early by default (32.215), fence and trap selectable, said in the effective "
@@ -2997,21 +2997,21 @@ TEST_CASE("policy native_read_back: trap-early by default (32.215), fence and tr
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[43].name == "native_read_back");
-    CHECK(P::kEntries[43].modes.size() == 5);
-    CHECK(P::kEntries[43].modes[0].name == "fence");
-    CHECK(P::kEntries[43].modes[1].name == "trap");
-    CHECK(P::kEntries[43].modes[2].name == "trap-async");
-    CHECK(P::kEntries[43].modes[3].name == "trap-early");
-    CHECK(P::kEntries[43].modes[4].name == "trap-early-check");
-    CHECK(P::kEntries[43].default_mode == 3);
-    CHECK(P::kEntries[43].alias.empty());
-    CHECK(P::kEntries[43].parse_alias == nullptr);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[43].modes[0].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[43].modes[1].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[43].modes[2].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[43].modes[3].name);
-    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[43].modes[4].name);
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].name == "native_read_back");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes.size() == 5);
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes[0].name == "fence");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes[1].name == "trap");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes[2].name == "trap-async");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes[3].name == "trap-early");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].modes[4].name == "trap-early-check");
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].default_mode == 3);
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("native_read_back")].parse_alias == nullptr);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Fence)} == P::kEntries[P::IndexOf("native_read_back")].modes[0].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::Trap)} == P::kEntries[P::IndexOf("native_read_back")].modes[1].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapAsync)} == P::kEntries[P::IndexOf("native_read_back")].modes[2].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarly)} == P::kEntries[P::IndexOf("native_read_back")].modes[3].name);
+    CHECK(std::string_view{P::NativeReadBackName(P::NativeReadBack::TrapEarlyCheck)} == P::kEntries[P::IndexOf("native_read_back")].modes[4].name);
 }
 
 TEST_CASE("policy native_read_back: runs as fence outside Vulkan, as selected on it", "[policy-pure]") {
@@ -3082,7 +3082,7 @@ TEST_CASE("policy draw_handoff: removed (draw-path-plan.md 32.214); naming it is
         CHECK(s.resolution.problems.front().text.find("unknown policy 'draw_handoff'") != std::string::npos);
         CHECK(s.resolution.problems.front().text.ends_with("; EDEN_POLICY NOT applied"));
         CHECK(s.inline_upload_runs == P::InlineUploadRuns::Run);
-        CHECK(s.resolution.selected[44].origin == M::Origin::Default);
+        CHECK(P::Sel(s.resolution, "inline_upload_runs").origin == M::Origin::Default);
     }
     for (const auto& entry : P::kEntries) {
         CHECK(entry.name != "draw_handoff");
@@ -3094,7 +3094,7 @@ TEST_CASE("policy inline_upload_runs: run by default (32.215), word selectable, 
           "[policy-pure]") {
     // docs/draw-path-plan.md 32.199; the default since 32.215.
     CHECK(Resolve().inline_upload_runs == P::InlineUploadRuns::Run);
-    CHECK(Resolve().resolution.selected[44].origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "inline_upload_runs").origin == M::Origin::Default);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).inline_upload_runs == P::InlineUploadRuns::Run);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=word"}}).inline_upload_runs == P::InlineUploadRuns::Word);
     CHECK(Resolve({{"EDEN_POLICY", "inline_upload_runs=run"}}).resolution.problems.empty());
@@ -3115,26 +3115,26 @@ TEST_CASE("policy inline_upload_runs: run by default (32.215), word selectable, 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[44].name == "inline_upload_runs");
-    CHECK(P::kEntries[44].modes.size() == 2);
-    CHECK(P::kEntries[44].modes[0].name == "word");
-    CHECK(P::kEntries[44].modes[1].name == "run");
-    CHECK(P::kEntries[44].default_mode == 1);
-    CHECK(P::kEntries[44].alias.empty());
-    CHECK(P::kEntries[44].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].name == "inline_upload_runs");
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].modes[0].name == "word");
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].modes[1].name == "run");
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("inline_upload_runs")].parse_alias == nullptr);
 }
 
 TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.3: a diagnostic whose default changes nothing and says nothing.
     CHECK(Resolve().diag_ceiling == P::DiagCeiling::Off);
-    CHECK(Resolve().resolution.selected[45].origin == M::Origin::Default);
-    CHECK(Resolve().resolution.selected[45].mode == 0);
+    CHECK(P::Sel(Resolve().resolution, "diag_ceiling").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "diag_ceiling").mode == 0);
     {
         const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=early-no-flush"}});
         CHECK(s.diag_ceiling == P::DiagCeiling::EarlyNoFlush);
         CHECK(s.resolution.problems.empty());
-        CHECK(s.resolution.selected[45].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "diag_ceiling").origin == M::Origin::Policy);
         // It moves no other policy.
         CHECK(s.native_read_back == P::NativeReadBack::TrapEarly);
         CHECK(s.inline_upload_runs == P::InlineUploadRuns::Run);
@@ -3145,7 +3145,7 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
     {
         const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=off"}});
         CHECK(s.diag_ceiling == P::DiagCeiling::Off);
-        CHECK(s.resolution.selected[45].origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "diag_ceiling").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", diag_ceiling=off (origin: EDEN_POLICY; compat; boundary: process)"));
     }
@@ -3158,11 +3158,11 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
-    CHECK(P::kEntries[45].name == "diag_ceiling");
-    CHECK(P::kEntries[45].modes.size() == 2);
-    CHECK(P::kEntries[45].modes[0].name == "off");
-    CHECK(P::kEntries[45].modes[1].name == "early-no-flush");
-    CHECK(P::kEntries[45].default_mode == 0);
-    CHECK(P::kEntries[45].alias.empty());
-    CHECK(P::kEntries[45].parse_alias == nullptr);
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].name == "diag_ceiling");
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes.size() == 2);
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes[0].name == "off");
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].modes[1].name == "early-no-flush");
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].default_mode == 0);
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].alias.empty());
+    CHECK(P::kEntries[P::IndexOf("diag_ceiling")].parse_alias == nullptr);
 }

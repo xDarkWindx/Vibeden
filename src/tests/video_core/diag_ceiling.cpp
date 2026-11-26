@@ -43,7 +43,7 @@ TEST_CASE("policy diag_ceiling: the mode order and the names follow the registry
     namespace P = Core::Policy;
     CHECK(static_cast<unsigned>(P::DiagCeiling::Off) == static_cast<unsigned>(DC::Mode::Off));
     CHECK(static_cast<unsigned>(P::DiagCeiling::EarlyNoFlush) == static_cast<unsigned>(DC::Mode::EarlyNoFlush));
-    const auto& entry = P::kEntries[45];
+    const auto& entry = P::kEntries[P::IndexOf("diag_ceiling")];
     REQUIRE(entry.modes.size() == 2);
     for (unsigned mode = 0; mode < 2; ++mode) {
         INFO(mode);

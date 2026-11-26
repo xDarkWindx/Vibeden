@@ -35,7 +35,7 @@ TEST_CASE("policy diag_skip: the mode order, the names and the warning text foll
     CHECK(static_cast<unsigned>(P::DiagSkip::DrawCalls) == static_cast<unsigned>(DS::Mode::DrawCalls));
     CHECK(static_cast<unsigned>(P::DiagSkip::Draws) == static_cast<unsigned>(DS::Mode::Draws));
     CHECK(static_cast<unsigned>(P::DiagSkip::DrawsDispatches) == static_cast<unsigned>(DS::Mode::DrawsDispatches));
-    const auto& entry = P::kEntries[19];
+    const auto& entry = P::kEntries[P::IndexOf("diag_skip")];
     REQUIRE(entry.modes.size() == 4);
     for (unsigned mode = 0; mode < 4; ++mode) {
         INFO(mode);
