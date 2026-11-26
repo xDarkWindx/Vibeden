@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
-src/video_core/session_lifecycle.h and the two shutdown steps of src/video_core/host1x/syncpoint_manager.cpp
-(CancelWaits, ClearPendingActions). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
+src/video_core/session_lifecycle.h and the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
+ClearPendingActions, FlushHostActions). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
 include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
-(tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions and
-hangs are executor errors (exit 2), a mutant nobody kills is a survivor (exit 1).
+(tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
+and hangs are executor errors (exit 2), a mutant nobody kills is a survivor (exit 1).
 
 Usage: python3 -I tools/frame-stats-harness/session-lifecycle-mutants.py [mutant ...] [--controls]
 Env:   SESSION_LIFECYCLE_MUTANTS_OUT  output directory (default ${TMPDIR:-/tmp}/session-lifecycle-mutants)"""
@@ -99,7 +99,8 @@ MUTATIONS = {
                                     "                      static_cast<unsigned long long>(Discards(SessionDiscard::Fences)),"),
     # SyncpointManager's shutdown steps.
     "cancel-no-flag": (C, "        waits_cancelled.store(true, std::memory_order_release);\n", ""),
-    "cancel-no-host-notify": (C, "    wait_host_cv.notify_all();\n}\n\nu64", "}\n\nu64"),
+    "cancel-no-host-notify": (C, "    wait_host_cv.notify_all();\n}\n\nvoid SyncpointManager::FlushHostActions",
+                              "}\n\nvoid SyncpointManager::FlushHostActions"),
     "cancel-no-guest-notify": (C, "    wait_guest_cv.notify_all();\n    wait_host_cv", "    wait_host_cv"),
     "wait-ignores-cancel": (C, " ||\n               waits_cancelled.load(std::memory_order_acquire);", ";"),
     "clear-uncounted": (C, "            dropped += guest_action_storage[i].size() + host_action_storage[i].size();\n", ""),
@@ -107,6 +108,8 @@ MUTATIONS = {
                                 "dropped += guest_action_storage[i].size();"),
     "clear-keeps-host": (C, "            dropped_host[i].swap(host_action_storage[i]);\n", ""),
     "clear-keeps-guest": (C, "            dropped_guest[i].swap(guest_action_storage[i]);\n", ""),
+    # E1-A-B1: the barrier nvhost_ctrl takes before its events go.
+    "flush-no-guard": (C, "    std::scoped_lock lk(guard);\n}\n\nu64", "}\n\nu64"),
 }
 
 

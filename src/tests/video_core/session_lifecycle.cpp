@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // docs/critical-path-study.md 10.7.4 (E1 part A): video_core/session_lifecycle.h (the four shutdown phases, the hooks'
-// registry and its violations) and the two SyncpointManager steps of the shutdown (CancelWaits, ClearPendingActions),
-// with the real manager (video_core/host1x/syncpoint_manager.cpp). Run by tools/frame-stats-harness (-O2, TSan,
-// ASan+UBSan) and its session-lifecycle-mutants.py. A wait that does not end fails by assertion after a bound; its thread
-// is detached with its state on the heap, never destroyed under it.
+// registry and its violations) and the SyncpointManager steps of the shutdown (CancelWaits, ClearPendingActions,
+// FlushHostActions), with the real manager (video_core/host1x/syncpoint_manager.cpp). Run by tools/frame-stats-harness
+// (-O2, TSan, ASan+UBSan) and its session-lifecycle-mutants.py. A wait that does not end fails by assertion after a
+// bound; its thread is detached with its state on the heap, never destroyed under it.
 
 #include <atomic>
 #include <chrono>
@@ -403,6 +403,43 @@ TEST_CASE("session lifecycle: SyncpointManager::CancelWaits wakes WaitHost and W
     state->manager.WaitGuest(5, 100);
     CHECK(state->manager.GetHostSyncpointValue(3) == 1);
     CHECK(state->manager.GetHostSyncpointValue(5) == 0);
+}
+
+TEST_CASE("session lifecycle: SyncpointManager::FlushHostActions returns only after a running action (E1-A-B1)",
+          "[session-lifecycle]") {
+    // nvhost_ctrl frees its events after this barrier: an action already out of the list (Signalling) must have returned.
+    struct State {
+        Tegra::Host1x::SyncpointManager manager;
+        std::promise<void> action_started;
+        std::promise<void> release_action;
+        std::shared_future<void> release{release_action.get_future().share()};
+        std::atomic<bool> action_returned{false};
+        std::atomic<bool> returned_before_flush{false};
+        std::promise<void> flushed;
+    };
+    auto state = std::make_shared<State>();
+    auto started = state->action_started.get_future();
+    auto flushed = state->flushed.get_future();
+    state->manager.RegisterHostAction(6, 1, [state] {
+        state->action_started.set_value();
+        (void)state->release.wait_for(kBound);
+        state->action_returned.store(true, std::memory_order_release);
+    });
+    std::thread([state] { state->manager.IncrementHost(6); }).detach();
+    REQUIRE(started.wait_for(kBound) == std::future_status::ready);
+    std::thread([state] {
+        state->manager.FlushHostActions();
+        state->returned_before_flush.store(state->action_returned.load(std::memory_order_acquire),
+                                           std::memory_order_release);
+        state->flushed.set_value();
+    }).detach();
+    // The action is still running: the barrier waits.
+    CHECK(flushed.wait_for(50ms) == std::future_status::timeout);
+    state->release_action.set_value();
+    REQUIRE(flushed.wait_for(kBound) == std::future_status::ready);
+    CHECK(state->returned_before_flush.load(std::memory_order_acquire));
+    // With no action running it returns at once.
+    state->manager.FlushHostActions();
 }
 
 TEST_CASE("session lifecycle: SyncpointManager::ClearPendingActions drops the actions without running them",

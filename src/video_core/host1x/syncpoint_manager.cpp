@@ -100,6 +100,11 @@ void SyncpointManager::CancelWaits() {
     wait_host_cv.notify_all();
 }
 
+void SyncpointManager::FlushHostActions() {
+    // An action in flight holds the guard (Increment): acquiring it waits for that action to return.
+    std::scoped_lock lk(guard);
+}
+
 u64 SyncpointManager::ClearPendingActions() {
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> dropped_guest;
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> dropped_host;

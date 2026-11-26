@@ -67,6 +67,12 @@ public:
     /// captures GPU::Impl*) without running them. Returns how many were dropped.
     [[nodiscard]] u64 ClearPendingActions();
 
+    /// E1-A-B1 (docs/critical-path-study.md 10.12): returns once no action is running. Increment runs the actions under
+    /// `guard`, so taking and releasing it is an exact barrier: an action that already left the list (deregistering it
+    /// finds nothing) has returned when this does. For an owner that frees what its actions touch (nvhost_ctrl's events);
+    /// nothing on the increment path changes.
+    void FlushHostActions();
+
     [[nodiscard]] bool WaitsCancelled() const {
         return waits_cancelled.load(std::memory_order_acquire);
     }
