@@ -186,31 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.6 Fechamento do parecer 3d.5 (planejador, 2026-11-26)
-
-Os quatro `[B]` (`3d-B1` a `3d-B4`) conferidos e aceitos; `3d-D1` (ida e volta e conflito em Configurar atalhos após Aplicar) fica para o roteiro do Windows. Relato `3d.4` arquivado no registro. Delta em commits pequenos por item, seguindo também as [evidências de 3d.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5):
-
-1. **`3d-B1` (publicação ordenada e guarda completa no filtro):** alimentar `ReturnToFrontendFilter` a partir de um único ponto ordenado (ou número de sequência/amostra monotônica), cobrindo também `Home`/`Capture` consumidos por `ButtonPoller` e garantindo que a guarda de soltura na retomada segure **todos** os botões ainda pressionados na saída (ex.: `B` ao sair de menu aberto com `Plus`), além de troca de configuração e turbo.
-2. **`3d-B2` (roteador liberado no menu + saída vinculada à ação):** corrigir `env.game_owns_input` em `main_window.cpp:961` para retornar `false` em `InFrontendMenu`; não agendar retomada cega em `aboutToHide` antes de Configurações/Parar marcarem a ação — vincular a saída à ação escolhida, à sessão (`session_gen`) e à pausa correta (testar seleção real no menu, parada cancelada e pausa automática).
-3. **`3d-B3` (busca transitória e vista corrente):** `open_search` com busca oculta/ausente restaura a visibilidade anterior ao fechar (sem deixar permanente); `SearchKeyboard::done` resolve a vista corrente na hora de fechar (não ponteiro capturado na abertura); teste de teclado físico verifica zero chamadas de boot.
-4. **`3d-B4` (ciclo de vida do callback):** desarmar o callback do `ReturnToFrontendFilter` no fim da sessão e no destrutor de `MainWindow`, usando guarda segura (`QPointer`/token) para callback já em voo; testar no ciclo de vida real.
-
-### 3d.7 Relato: delta 3d-B1..B4 (codador, 2026-11-26; `0bb862a..640f5a3`)
-
-```text
-Item: 3d (delta 3d-B1..B4). Commits: `0bb862a..640f5a3` (6 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.7).
-Harnesses: `qt-library-harness`: 9 casos / 922 asserções (100%) e 9 casos / 936 asserções (150%), Qt 6.4.2 + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
-Mutações: 4 de 4 derrubadas por asserção (3d-B1 amostra atrasada cai em `theme.cpp:1590`; 3d-B2 bloqueio no menu cai em `theme.cpp:1720`; 3d-B3 restauração da busca cai em `theme.cpp:1769`; 3d-B4 `ClearCallback` no-op cai em `theme.cpp:1623`).
-msvc-check: `msvc-check: 10 file(s): 4 checked, 0 partial, 6 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
-Não compilou na nuvem: `main_window.cpp`, `main_window.h`, `emulated_controller.cpp`, `emulated_controller.h`, `button_poller.cpp` (`game_list.*`, `controller_router.*` e `search_keyboard.*` compilaram no `qt-library-harness`).
-Só o Windows confirma: build MSVC completo; controle real no menu e após fechar por `B`/`Continuar`/`Parar`/Configurações; ida e volta e conflito em Configurar atalhos após Aplicar (`3d-D1`).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
-Lacunas locais decididas: guarda do callback via `QCoreApplication::instance()` + `std::shared_ptr<std::atomic<bool>>` + `QPointer<MainWindow>` para não tocar `MainWindow*` na thread de HID.
-Parei por: fim da entrega.
-```
-
-**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 6 commits limpos (`0bb862a..640f5a3`), `qt_lint.py` (265 RTTI / 27 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (7 commits) e `code_index.py --check` com 0 problemas; 4 mutações (`3d-B1..B4`) derrubadas no relato e guarda do callback fora do lock (`640f5a3`) + `QCoreApplication::instance()`/`QPointer<MainWindow>` (`d9dfec4`). Discordo de: nada que bloqueie.
-
 ### 3d.8 Parecer do delta sobre `640f5a3` (revisor, 2026-11-26)
 
 **Veredito:** bloqueado. [B] abertos: `3d-B1`, `3d-B2` e `3d-B4`. `3d-B3` fechado.
@@ -223,6 +198,14 @@ Parei por: fim da entrega.
 [Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8).
 
 **Rodou:** leitura, duas sondas C++23 do filtro e `git diff --check`. **Não rodou:** validações de 3d.7, build MSVC e controle real (Windows).
+
+### 3d.9 Fechamento do parecer 3d.8 (planejador, 2026-11-26; decisão do usuário)
+
+`3d-B3` fechado. Por decisão do usuário, `3d-B1`, `3d-B2` e `3d-B4` entram num delta final curto (commits pequenos por item; [evidências de 3d.8](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8); `3d.6` e `3d.7` arquivadas):
+
+1. **`3d-B1` (publicação coerente única):** em `EmulatedController`, publicar um snapshot atômico/sob mutex `{npad, home, capture, connected}` a cada atualização de bits (incluindo `SetButton`, desconexão e demais caminhos que alteram bits NPad/Home/Capture); `GetGameNpadButtons`, `GetGameHomeButtons` e `GetGameCaptureButtons` leem o mesmo snapshot filtrado (não mais campos crus + sequência solta), garantindo que duas máscaras diferentes nunca partilhem a mesma versão. Testar amostras concorrentes e retomada sem falso disparo ou fuga em NPad, Home e Capture.
+2. **`3d-B2` (encerramento confirmado e suspensão):** marcar encerramento em andamento (`Stopping` / `stopping_session`) em `OnShutdownBegin` para que `ShowFrontendReturnMenu` **não** reabra o popup durante o encerramento confirmado (mantendo intacto no cancelamento) e bloqueie ações de retomada; proteger `OnPrepareForSleep(false)` contra chamar `OnStartGame` enquanto o menu estiver aberto. Cobrir no teste de `FrontendReturnMachine` (encerramento confirmado vs. cancelado e suspensão).
+3. **`3d-B4` (filtro inerte fora de sessão + entrega em voo):** quando desarmado (`Idle` / após `ClearCallback`, e sem rearmar em `InitializeHotkeys` fora de sessão), `ReturnToFrontendFilter` é completamente inerte (nunca trava `locked` nem suprime botões), e `BeginSession` sempre limpa qualquer trava anterior. Testar ciclo completo de dois boots (parar → apertar atalho em Idle → iniciar 2ª sessão → botões funcionam) e destruição da janela com callback já enfileirado em voo.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
