@@ -519,13 +519,12 @@ struct System::Impl {
                 SetShuttingDown(true);
                 exit_locked = false;
                 exit_requested = false;
-                stop_event.request_stop();
-                Common::ADPF::Shutdown();
-                // Reset per-game flags
-                Settings::values.use_squashed_iterated_blend = false;
                 // The frame statistics end in phase 3; the title and ID are read now, with the loader and process alive.
                 stats_program_id = kernel.ApplicationProcess() != nullptr ? kernel.ApplicationProcess()->GetProgramId() : 0;
                 stats_title_known = app_loader && app_loader->ReadTitle(stats_title) == Loader::ResultStatus::Success;
+                // docs/critical-path-study.md 10.14: the waits end before the stop request below, whose callback
+                // (VI::LoopProcess -> Container::OnTerminate) joins the VSyncThread: a WaitForComposite or a syncpoint
+                // wait it is parked in returns, and the GPU thread still consumes what it queued.
                 if (gpu_core) {
                     gpu_core->BeginShutdown();
                 }
@@ -534,9 +533,13 @@ struct System::Impl {
                 terminal_suspend.store(true, std::memory_order_release);
                 if (host1x_core) {
                     // A service thread parked in WaitHost/WaitGuest (NvHostCtrl under StallApplication) returns, so that
-                    // CloseServices finishes (E1-B1).
+                    // StopServiceThreads finishes (E1-B1).
                     host1x_core->GetSyncpointManager().CancelWaits();
                 }
+                stop_event.request_stop();
+                Common::ADPF::Shutdown();
+                // Reset per-game flags
+                Settings::values.use_squashed_iterated_blend = false;
                 core_timing.SyncPause(false);
                 Network::CancelPendingSocketOperations();
                 {
@@ -545,6 +548,10 @@ struct System::Impl {
                     std::scoped_lock lk{suspend_guard};
                     kernel.SuspendEmulation(true);
                 }
+                // 10.14: every service thread joins here and no new server runs. The servers' sessions (NVDRV, nvdrv:gsv,
+                // vi) are still destroyed right below, in phase 1: the audio sessions own renderer threads that use
+                // audio_core, which goes at the end of this phase (docs/critical-path-study.md 10.15; E1-A-B2 open).
+                kernel.StopServiceThreads();
                 kernel.CloseServices();
                 kernel.ShutdownCores();
                 // The guest cores' host threads are joined here, before phase 2 (E1-B1), not after the GPU is reset.
