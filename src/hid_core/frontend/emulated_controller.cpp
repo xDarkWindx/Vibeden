@@ -1810,6 +1810,15 @@ NpadButtonState EmulatedController::GetNpadButtons() const {
     return {controller.npad_button_state.raw & GetTurboButtonMask()};
 }
 
+NpadButtonState EmulatedController::GetGameNpadButtons() {
+    if (is_configuring) {
+        return {};
+    }
+    const auto npad_raw = controller.npad_button_state.raw & GetTurboButtonMask();
+    return return_filter.FilterNpad(npad_raw, controller.home_button_state.raw,
+                                    controller.capture_button_state.raw, IsConnected());
+}
+
 DebugPadButton EmulatedController::GetDebugPadButtons() const {
     if (is_configuring)
         return {};
@@ -1862,6 +1871,13 @@ NpadColor EmulatedController::GetNpadColor(u32 color) {
 }
 
 void EmulatedController::TriggerOnChange(ControllerTriggerType type, bool is_npad_service_update) {
+    if (type == ControllerTriggerType::Disconnected) {
+        return_filter.OnDisconnected();
+    } else if (type == ControllerTriggerType::Button && !is_configuring) {
+        const auto npad_raw = controller.npad_button_state.raw & GetTurboButtonMask();
+        (void)return_filter.FilterNpad(npad_raw, controller.home_button_state.raw,
+                                       controller.capture_button_state.raw, IsConnected());
+    }
     std::unique_lock lock{callback_mutex};
     for (auto const& p : callback_list) {
         auto const& poller = p.second;

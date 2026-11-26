@@ -22,6 +22,7 @@
 #include "common/settings.h"
 #include "common/vector_math.h"
 #include "hid_core/frontend/motion_input.h"
+#include "hid_core/frontend/return_to_frontend_filter.h"
 #include "hid_core/hid_types.h"
 #include "hid_core/irsensor/irs_types.h"
 
@@ -334,6 +335,16 @@ public:
     /// Returns the latest status of button input for the hid::Npad service
     NpadButtonState GetNpadButtons() const;
 
+    /// Returns Npad buttons filtered by the synchronous Return to Frontend interceptor (3d-B1)
+    NpadButtonState GetGameNpadButtons();
+
+    ReturnToFrontendFilter& ReturnFilter() {
+        return return_filter;
+    }
+    const ReturnToFrontendFilter& ReturnFilter() const {
+        return return_filter;
+    }
+
     /// Returns the latest status of button input for the debug pad service
     DebugPadButton GetDebugPadButtons() const;
 
@@ -639,6 +650,7 @@ private:
 
     // Stores the current status of all controller input
     ControllerStatus controller;
+    ReturnToFrontendFilter return_filter;
 };
 
 } // namespace Core::HID

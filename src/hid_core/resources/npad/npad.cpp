@@ -425,6 +425,7 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
     const auto controller_type = controller.device->GetNpadStyleIndex();
 
     if (!controller.device->IsConnected() && controller.is_connected) {
+        controller.device->ReturnFilter().OnDisconnected();
         DisconnectNpad(kernel, aruid, npad_id);
         return;
     }
@@ -440,7 +441,7 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
 
     auto& pad_entry = controller.npad_pad_state;
     auto& trigger_entry = controller.npad_trigger_state;
-    const auto button_state = controller.device->GetNpadButtons();
+    const auto button_state = controller.device->GetGameNpadButtons();
     const auto stick_state = controller.device->GetSticks();
 
     using btn = Core::HID::NpadButton;
