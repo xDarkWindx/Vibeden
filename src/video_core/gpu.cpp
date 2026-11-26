@@ -114,17 +114,8 @@ struct GPU::Impl {
                                 "reads (OnCPURead) that went on with guest memory as it was",
                         dropped, sync_dropped_reads.load(std::memory_order_relaxed));
         }
-        // The renderer goes first, while everything it points into is alive: ~RasterizerVulkan submits its last
-        // command buffer (Scheduler::Finish), and InvalidateState writes the dirty flags of the bound channel's
-        // Maxwell3D, which `channels` owns; its pipeline workers notify `shader_notify`. Both are declared after
-        // `renderer` and, left to member order, were freed before it (the write-after-free at stop of
-        // docs/draw-path-plan.md 32.209). The GPU threads were joined by NotifyShutdown. Deleted in place and released
-        // after, as the member's own destructor did: reset() would null `renderer` before ~RendererVulkan runs, and
-        // anything reaching it through the GPU during that teardown would now find null.
-        if (renderer) {
-            renderer.get_deleter()(renderer.get());
-            (void)renderer.release();
-        }
+        // `renderer` is the last member, so it is destroyed first, while channels, shader_notify and the scheduler it
+        // points into are alive (docs/draw-path-plan.md 32.209); the shutdown phases stopped and drained its threads.
     }
 
     std::shared_ptr<Control::ChannelState> CreateChannel(s32 channel_id) {
@@ -684,7 +675,6 @@ struct GPU::Impl {
     // previous members has been destroyed
     VideoCommon::GPUThread::ThreadManager gpu_thread;
 
-    std::unique_ptr<VideoCore::RendererBase> renderer;
     const bool use_nvdec;
 
     s32 new_channel_id{1};
@@ -728,6 +718,11 @@ struct GPU::Impl {
     std::deque<size_t> request_swap_counters;
     std::mutex request_swap_mutex;
     u64 pending_composite_fence{};
+
+    // Last on purpose: members are destroyed in reverse order of declaration, so the renderer goes first, while channels
+    // (Maxwell3D's dirty flags), shader_notify (its pipeline workers) and the scheduler are alive
+    // (docs/draw-path-plan.md 32.209, docs/critical-path-study.md 10.7.2).
+    std::unique_ptr<VideoCore::RendererBase> renderer;
 };
 
 GPU::GPU(Core::System& system, bool is_async, bool use_nvdec)
