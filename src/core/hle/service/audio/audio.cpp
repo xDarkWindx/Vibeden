@@ -236,7 +236,7 @@ public:
     }
 };
 
-void LoopProcess(Core::System& system) {
+void LoopProcess(Core::System& system, std::stop_token token) {
     auto server_manager = std::make_unique<ServerManager>(system);
 
     server_manager->RegisterNamedService("aud:a", std::make_shared<IAudioSystemManagerForApplet>(system), 30);
@@ -269,6 +269,10 @@ void LoopProcess(Core::System& system) {
     auto sysmix_streams = std::make_shared<Nx2SysmixStreams>();
     server_manager->RegisterNamedService("auddmg:u", std::make_shared<INx2AudioDeviceManagerService>(system, sysmix_streams), 30);
     server_manager->RegisterNamedService("audsmx:u", std::make_shared<INx2AudioSoundMixerService>(system, sysmix_streams), 30);
+    // docs/critical-path-study.md 10.16: the shutdown's stop request (phase 1) stops the render manager's thread and the
+    // ADSP renderer, which write guest memory (and so reach the GPU front) and use audio_core; the sessions stay alive
+    // until after phase 4. audren:u and aud:u share this one manager; ForApplet and ForDebugger are stubs.
+    std::stop_callback cb(token, [audio_renderer] { audio_renderer->Stop(); });
     ServerManager::RunServer(std::move(server_manager));
 }
 

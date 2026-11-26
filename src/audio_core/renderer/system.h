@@ -19,6 +19,7 @@
 #include "audio_core/renderer/voice/voice_context.h"
 #include "common/thread.h"
 #include "core/hle/service/audio/errors.h"
+#include "core/service_stop.h"
 
 namespace Core {
 namespace Memory {
@@ -98,6 +99,12 @@ public:
      * Stop the system.
      */
     void Stop();
+
+    /**
+     * The manager's thread is joined for good (SystemManager::Stop, shutdown phase 1): wake a Stop that waits for it,
+     * now and from now on (docs/critical-path-study.md 10.16).
+     */
+    void NotifyTerminated();
 
     /**
      * Update the system.
@@ -273,8 +280,8 @@ private:
     s32 voice_channels{};
     /// Event to be called when the AudioRenderer processes a command list
     Kernel::KEvent* adsp_rendered_event{};
-    /// Event signalled on system terminate
-    Common::Event terminate_event{};
+    /// Event signalled on system terminate; sticky once the manager thread is gone (NotifyTerminated).
+    Core::TerminateLatch terminate_event{};
     /// Does what locks do
     std::mutex lock{};
     /// Process this audio render is operating within, used for memory reads/writes.

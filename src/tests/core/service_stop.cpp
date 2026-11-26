@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // docs/critical-path-study.md 10.14: the stop of service threads and of the VSyncThread runs once, and a service server
-// that arrives after phase 1 closed the admission is refused and counted (core/service_stop.h).
+// that arrives after phase 1 closed the admission is refused and counted (core/service_stop.h). 10.16: the audio render
+// manager's stop runs once, refuses later registrations, and leaves no System::Stop waiting for its joined thread.
 
 #include <atomic>
 #include <chrono>
 #include <future>
 #include <thread>
+#include <utility>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -112,4 +114,101 @@ TEST_CASE("ServiceAdmission refuses and counts servers after it closes", "[servi
     CHECK_FALSE(admission.Closed());
     CHECK(admission.Admit());
     CHECK(admission.Rejected() == 0);
+}
+
+namespace {
+
+// Starts `wait` on its own thread and reports whether it returned within `limit`. A wait that did not return is
+// released with `release` before the result is read, so a broken latch fails the case by assertion, never by a hang.
+template <typename Wait, typename Release>
+bool ReturnsWithin(std::chrono::milliseconds limit, Wait&& wait, Release&& release) {
+    auto waiter = std::async(std::launch::async, std::forward<Wait>(wait));
+    const bool returned = waiter.wait_for(limit) == std::future_status::ready;
+    if (!returned) {
+        release();
+    }
+    waiter.get();
+    return returned;
+}
+
+} // namespace
+
+TEST_CASE("TerminateLatch: Set wakes one Wait and is consumed by it", "[service-stop]") {
+    Core::TerminateLatch latch;
+    latch.Set();
+    CHECK(ReturnsWithin(2s, [&] { latch.Wait(); }, [&] { latch.Set(); }));
+    // Consumed: the next Wait parks until the next Set (the AudioRenderSystemManager cycle), as Common::Event does.
+    CHECK_FALSE(ReturnsWithin(50ms, [&] { latch.Wait(); }, [&] { latch.Set(); }));
+    latch.Set();
+    latch.Reset();
+    CHECK_FALSE(ReturnsWithin(50ms, [&] { latch.Wait(); }, [&] { latch.Set(); }));
+    CHECK_FALSE(latch.Terminated());
+}
+
+TEST_CASE("TerminateLatch: Terminate wakes a parked Wait and every later one, and Reset does not undo it",
+          "[service-stop]") {
+    Core::TerminateLatch latch;
+    std::promise<void> parked;
+    auto parked_future = parked.get_future();
+    auto waiter = std::async(std::launch::async, [&] {
+        parked.set_value();
+        latch.Wait();
+    });
+    parked_future.wait();
+    // The waiter is parked (or about to be): no Set will come, as from a manager thread already joined.
+    CHECK(waiter.wait_for(50ms) == std::future_status::timeout);
+    latch.Terminate();
+    const bool woken = waiter.wait_for(2s) == std::future_status::ready;
+    if (!woken) {
+        latch.Set();
+    }
+    waiter.get();
+    CHECK(woken);
+    CHECK(latch.Terminated());
+
+    // A Stop after a Start (a second wait), and the destructor's Stop after phase 4: both return at once.
+    CHECK(ReturnsWithin(2s, [&] { latch.Wait(); }, [&] { latch.Set(); }));
+    latch.Reset();
+    CHECK(ReturnsWithin(2s, [&] { latch.Wait(); }, [&] { latch.Set(); }));
+    CHECK(latch.Terminated());
+}
+
+TEST_CASE("StopRegistry: stops once, terminates the registered waiters after the threads, refuses later registrations",
+          "[service-stop]") {
+    // A model of AudioCore::Renderer::SystemManager (which needs Core::System and does not build here): the admission
+    // and the order are the real ones, the thread is a stand-in that is joined by stop_threads.
+    Core::ServiceAdmission admission;
+    Core::TerminateLatch registered_waiter;
+    int thread_stops = 0;
+    int terminations = 0;
+    bool threads_stopped_before_terminate = false;
+    const auto stop = [&] {
+        return Core::StopRegistry(
+            admission, [&] { ++thread_stops; },
+            [&] {
+                threads_stopped_before_terminate = thread_stops == 1;
+                ++terminations;
+                registered_waiter.Terminate();
+            });
+    };
+
+    CHECK(admission.Admit());
+    CHECK(stop());
+    CHECK(thread_stops == 1);
+    CHECK(terminations == 1);
+    CHECK(threads_stopped_before_terminate);
+    CHECK(registered_waiter.Terminated());
+
+    // The destructor's Stop (and any later one) does nothing.
+    CHECK_FALSE(stop());
+    CHECK(thread_stops == 1);
+    CHECK(terminations == 1);
+
+    // An Add after the stop is refused and counted.
+    CHECK_FALSE(admission.Admit());
+    CHECK_FALSE(admission.Admit());
+    CHECK(admission.Rejected() == 2);
+
+    // The session destroyed after phase 4 stops its system: the wait returns at once.
+    CHECK(ReturnsWithin(2s, [&] { registered_waiter.Wait(); }, [&] { registered_waiter.Set(); }));
 }

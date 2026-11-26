@@ -43,6 +43,26 @@ void SystemManager::InitializeUnsafe() {
 }
 
 void SystemManager::Stop() {
+    // The thread takes mutex1 only, never mutex2: joining it under mutex2 cannot deadlock. An Add or Remove from a
+    // service thread waits for the stop, then finds the admission closed or the thread already gone.
+    std::scoped_lock l2{mutex2};
+    const bool stopped = Core::StopRegistry(
+        admission, [this] { StopThreadsUnsafe(); },
+        [this] {
+            // A System::Stop parked on a service thread (Remove path), or one run by a session destroyed after
+            // shutdown phase 4, would wait for a SendCommandToDsp that no thread will run again.
+            std::scoped_lock l{mutex1};
+            for (auto system : systems) {
+                system->NotifyTerminated();
+            }
+        });
+    if (stopped) {
+        LOG_INFO(Service_Audio, "[SessionLifecycle] audio renderer manager stopped, {} render system(s) still registered",
+                 systems.size());
+    }
+}
+
+void SystemManager::StopThreadsUnsafe() {
     if (active) {
         active = false;
         thread.request_stop();
@@ -53,6 +73,14 @@ void SystemManager::Stop() {
 
 bool SystemManager::Add(System& system_) {
     std::scoped_lock l2{mutex2};
+    if (!admission.Admit()) {
+        // Never silent (AGENTS.md 5.1): the renderer stopped for good in shutdown phase 1; the session gets
+        // ResultOutOfSessions from Renderer::Initialize.
+        LOG_WARNING(Service_Audio,
+                    "[SessionLifecycle] audio render system refused: the manager stopped for shutdown ({} refused)",
+                    admission.Rejected());
+        return false;
+    }
     if (systems.size() + 1 > MaxRendererSessions) {
         LOG_ERROR(Service_Audio, "Maximum AudioRenderer Systems active, cannot add more!");
         return false;
@@ -77,7 +105,7 @@ bool SystemManager::Remove(System& system_) {
     }
 
     if (systems.empty())
-        Stop();
+        StopThreadsUnsafe();
     return true;
 }
 

@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "audio_core/renderer/system.h"
+#include "core/service_stop.h"
 
 namespace Core {
 namespace Timing {
@@ -47,7 +48,9 @@ public:
     void InitializeUnsafe();
 
     /**
-     * Stop the system manager.
+     * Stop the system manager for good (shutdown phase 1, docs/critical-path-study.md 10.16): once only, under mutex2.
+     * Later Adds are refused and counted; the thread and the ADSP renderer are joined; every system still registered
+     * is told the thread is gone, so its Stop (in a session destroyed after phase 4) does not wait for it.
      */
     void Stop();
 
@@ -69,6 +72,12 @@ public:
     bool Remove(System& system);
 
 private:
+    /**
+     * Join the thread and stop the ADSP renderer if active. Caller holds mutex2. Also the stop of Remove when the last
+     * system goes, after which an Add starts them again (Stop closes that for good).
+     */
+    void StopThreadsUnsafe();
+
     /// Core system
     Core::System& core;
     /// List of pointers to managed systems
@@ -81,6 +90,8 @@ private:
     std::mutex mutex2{};
     /// Is the system manager thread active?
     std::atomic<bool> active{};
+    /// Closed by Stop: a later Add is refused and counted (AGENTS.md 5.1). Guarded by mutex2.
+    Core::ServiceAdmission admission{};
     /// Reference to the ADSP's AudioRenderer for communication
     ::AudioCore::ADSP::AudioRenderer::AudioRenderer& audio_renderer;
 };
