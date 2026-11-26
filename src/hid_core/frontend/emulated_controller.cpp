@@ -919,7 +919,6 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
         Connect();
     }
 
-    button_sample_seq.fetch_add(1, std::memory_order_release);
     TriggerOnChange(ControllerTriggerType::Button, true);
 }
 
@@ -1815,25 +1814,21 @@ NpadButtonState EmulatedController::GetGameNpadButtons() {
     if (is_configuring) {
         return {};
     }
-    const u64 seq = button_sample_seq.load(std::memory_order_acquire);
-    return return_filter.FilterNpad(controller.npad_button_state.raw,
-                                    controller.home_button_state.raw,
-                                    controller.capture_button_state.raw, IsConnected(), seq,
-                                    GetTurboButtonMask());
+    return return_filter.ReadFiltered(GetTurboButtonMask()).npad;
 }
 
 HomeButtonState EmulatedController::GetGameHomeButtons() const {
-    if (is_configuring || return_filter.IsLocked()) {
+    if (is_configuring) {
         return {};
     }
-    return controller.home_button_state;
+    return return_filter.ReadFiltered().home;
 }
 
 CaptureButtonState EmulatedController::GetGameCaptureButtons() const {
-    if (is_configuring || return_filter.IsLocked()) {
+    if (is_configuring) {
         return {};
     }
-    return controller.capture_button_state;
+    return return_filter.ReadFiltered().capture;
 }
 
 DebugPadButton EmulatedController::GetDebugPadButtons() const {
@@ -1890,11 +1885,13 @@ NpadColor EmulatedController::GetNpadColor(u32 color) {
 void EmulatedController::TriggerOnChange(ControllerTriggerType type, bool is_npad_service_update) {
     if (type == ControllerTriggerType::Disconnected) {
         return_filter.OnDisconnected();
-    } else if (type == ControllerTriggerType::Button && !is_configuring) {
-        const u64 seq = button_sample_seq.load(std::memory_order_acquire);
-        (void)return_filter.FilterButtons(seq, controller.npad_button_state.raw,
-                                          controller.home_button_state.raw,
-                                          controller.capture_button_state.raw, IsConnected());
+    } else if (!is_configuring &&
+               (type == ControllerTriggerType::Button || type == ControllerTriggerType::Stick ||
+                type == ControllerTriggerType::Trigger ||
+                type == ControllerTriggerType::Connected)) {
+        (void)return_filter.PublishSample(controller.npad_button_state.raw,
+                                            controller.home_button_state.raw,
+                                            controller.capture_button_state.raw, IsConnected());
     }
     std::unique_lock lock{callback_mutex};
     for (auto const& p : callback_list) {

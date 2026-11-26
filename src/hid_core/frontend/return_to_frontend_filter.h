@@ -12,9 +12,9 @@
 namespace Core::HID {
 
 // Synchronous per-device filter before NPad and ButtonPoller read EmulatedController buttons (3d-B1).
-// Uses monotonic sample sequence numbers so out-of-order samples cannot unlock the guard, ignores
-// turbo duty-cycle masking when tracking physical button release, covers Home/Capture, and holds
-// all buttons still pressed when leaving the frontend menu until released.
+// Publishes one coherent filtered snapshot per state update under a single mutex, rejects stale or
+// duplicate sequence numbers, separates turbo duty-cycle masking from physical button release, and
+// holds all buttons still pressed when leaving the frontend menu until released.
 class ReturnToFrontendFilter {
 public:
     using TriggerCallback = std::function<void(u64 session_gen)>;
@@ -63,6 +63,7 @@ public:
         last_npad_raw = NpadButton::None;
         last_home_raw = 0;
         last_capture_raw = 0;
+        last_filtered = {};
     }
 
     void LockForMenu() {
@@ -91,9 +92,31 @@ public:
         return locked;
     }
 
-    // Processes raw physical device buttons synchronously before delivery to NPad / ButtonPoller.
-    // `sample_seq` must be monotonic per device; stale samples (< last_sample_seq) are ignored.
-    // `turbo_mask` is applied only to the returned Npad mask for the game, never to release checks.
+    // Publishes a coherent snapshot from EmulatedController under the filter mutex with an
+    // internally assigned strictly monotonic version.
+    FilteredButtons PublishSample(NpadButton npad_raw, u64 home_raw, u64 capture_raw,
+                                  bool connected,
+                                  NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
+        u64 seq = 0;
+        {
+            std::scoped_lock lock{mutex};
+            seq = ++next_published_seq;
+        }
+        return FilterButtons(seq, npad_raw, home_raw, capture_raw, connected, turbo_mask);
+    }
+
+    // Reads the latest coherently published filtered snapshot (used by NPad and ButtonPoller).
+    [[nodiscard]] FilteredButtons ReadFiltered(
+        NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) const {
+        std::scoped_lock lock{mutex};
+        FilteredButtons out = last_filtered;
+        out.npad.raw = out.npad.raw & turbo_mask;
+        return out;
+    }
+
+    // Processes raw physical device buttons synchronously.
+    // `sample_seq` must be strictly increasing per device; stale or duplicate samples
+    // (`sample_seq <= last_sample_seq`) are ignored.
     FilteredButtons FilterButtons(u64 sample_seq, NpadButton npad_raw, u64 home_raw,
                                   u64 capture_raw, bool connected,
                                   NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
@@ -102,13 +125,16 @@ public:
         FilteredButtons result{};
         {
             std::scoped_lock lock{mutex};
-            if (sample_seq != 0 && sample_seq < last_sample_seq) {
+            if (sample_seq != 0 && sample_seq <= last_sample_seq) {
                 FilteredButtons stale = last_filtered;
                 stale.npad.raw = stale.npad.raw & turbo_mask;
                 return stale;
             }
             if (sample_seq != 0) {
                 last_sample_seq = sample_seq;
+                if (sample_seq > next_published_seq) {
+                    next_published_seq = sample_seq;
+                }
             }
             last_npad_raw = npad_raw;
             last_home_raw = home_raw;
@@ -198,6 +224,7 @@ private:
     u64 held_home{0};
     u64 held_capture{0};
     u64 last_sample_seq{0};
+    u64 next_published_seq{0};
     NpadButton last_npad_raw{NpadButton::None};
     u64 last_home_raw{0};
     u64 last_capture_raw{0};

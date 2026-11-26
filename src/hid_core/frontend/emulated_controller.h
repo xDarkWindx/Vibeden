@@ -653,7 +653,6 @@ private:
     // Stores the current status of all controller input
     ControllerStatus controller;
     ReturnToFrontendFilter return_filter;
-    std::atomic<u64> button_sample_seq{1};
 };
 
 } // namespace Core::HID
