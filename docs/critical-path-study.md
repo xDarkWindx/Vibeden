@@ -788,6 +788,10 @@ menos 6. Imagem preta de propósito nos braços da sonda. Todas fecharam sem tra
   `ring_shortcuts.cpp(39)` `C4388` e `native_shader.cpp` `C1128` (`/bigobj`), corrigidos em `c7b0df61`; **em `566aff5d`,
   o primeiro e único erro: `src/tests/video_core/render_view.cpp(2835): error C4388` ("==" com e sem sinal).** Nenhuma
   tag rodou.
+  **Em `d5195159` (com `a28113f7`) compila tudo e para no link:** `native_interpolation.cpp.obj : error LNK2019`
+  `Shader::Backend::GLSL::EmitContext::EmitContext` (e `GLSL::EmitGetAttribute`), em `CATCH2_INTERNAL_TEST_6`; o teste
+  usa o backend GLSL, e o `vibeden.ps1` configura com `ENABLE_OPENGL=OFF` (hipótese: o GLSL não entra no link). Nenhuma
+  tag rodou.
 
 ### 10.29 Desenho curto de E2: equilibrar `GPUBack` e `GPURender` em quatro degraus (Neon, 2026-11-26; sobre `a28113f`)
 
