@@ -307,7 +307,11 @@ struct System::Impl {
     void UnstallApplication() {
         if (!IsPaused()) {
             core_timing.SyncPause(false);
-            kernel.SuspendEmulation(false);
+            // E1-A-B3 (docs/critical-path-study.md 10.12): a wait that shutdown phase 1 cancelled must not resume the guest
+            // under the terminal SuspendEmulation. The caller still releases the guard StallApplication returned.
+            if (!terminal_suspend.load(std::memory_order_acquire)) {
+                kernel.SuspendEmulation(false);
+            }
         }
     }
 
@@ -392,6 +396,7 @@ struct System::Impl {
         auto& lifecycle = VideoCommon::SessionLifecycle::Current();
         lifecycle.SetSink(&LogSessionLifecycle);
         lifecycle.Reset();
+        terminal_suspend.store(false, std::memory_order_release);
         if (params.launch_type == Service::AM::LaunchType::FrontendInitiated) {
             fs_controller.InitTempStorage();
         }
@@ -524,6 +529,9 @@ struct System::Impl {
                 if (gpu_core) {
                     gpu_core->BeginShutdown();
                 }
+                // E1-A-B3: published before the cancel below, so that the wait it ends does not resume the guest
+                // (UnstallApplication); the cancel is sticky, so an ioctl on its way to WaitHost returns too.
+                terminal_suspend.store(true, std::memory_order_release);
                 if (host1x_core) {
                     // A service thread parked in WaitHost/WaitGuest (NvHostCtrl under StallApplication) returns, so that
                     // CloseServices finishes (E1-B1).
@@ -531,7 +539,12 @@ struct System::Impl {
                 }
                 core_timing.SyncPause(false);
                 Network::CancelPendingSocketOperations();
-                kernel.SuspendEmulation(true);
+                {
+                    // E1-A-B3: serialized with StallApplication/UnstallApplication (SuspendEmulation needs it). Only the
+                    // suspension: an ioctl that enters StallApplication during CloseServices must not wait on this lock.
+                    std::scoped_lock lk{suspend_guard};
+                    kernel.SuspendEmulation(true);
+                }
                 kernel.CloseServices();
                 kernel.ShutdownCores();
                 // The guest cores' host threads are joined here, before phase 2 (E1-B1), not after the GPU is reset.
@@ -692,6 +705,9 @@ struct System::Impl {
     std::unordered_map<u64, u32> nvdec_active_channels;
     std::atomic_bool is_paused{};
     std::atomic_bool is_shutting_down{};
+    /// E1-A-B3: set by shutdown phase 1 before it cancels the syncpoint waits, cleared by Load. Not is_shutting_down: the
+    /// frontend sets that one before it asks the game to exit, while the guest must still run.
+    std::atomic_bool terminal_suspend{};
     std::atomic_bool is_powered_on{};
     bool is_multicore : 1 = false;
     bool extended_memory_layout : 1 = false;

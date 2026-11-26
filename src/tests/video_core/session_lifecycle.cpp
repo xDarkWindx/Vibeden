@@ -398,9 +398,7 @@ TEST_CASE("session lifecycle: SyncpointManager::CancelWaits wakes WaitHost and W
     REQUIRE(host_done.wait_for(kBound) == std::future_status::ready);
     REQUIRE(guest_done.wait_for(kBound) == std::future_status::ready);
     CHECK(state->manager.WaitsCancelled());
-    // From here on a wait returns at once; the values are what they were.
-    state->manager.WaitHost(5, 100);
-    state->manager.WaitGuest(5, 100);
+    // The values are what they were. A wait that starts from here on returns at once: the next case, with a bound.
     CHECK(state->manager.GetHostSyncpointValue(3) == 1);
     CHECK(state->manager.GetHostSyncpointValue(5) == 0);
 }
@@ -440,6 +438,32 @@ TEST_CASE("session lifecycle: SyncpointManager::FlushHostActions returns only af
     CHECK(state->returned_before_flush.load(std::memory_order_acquire));
     // With no action running it returns at once.
     state->manager.FlushHostActions();
+}
+
+TEST_CASE("session lifecycle: a WaitHost or WaitGuest that starts after CancelWaits returns at once (E1-A-B3)",
+          "[session-lifecycle]") {
+    // The cancel is sticky: an NvHostCtrl ioctl on its way to StallApplication/WaitHost when phase 1 cancels does not
+    // sleep past it.
+    struct State {
+        Tegra::Host1x::SyncpointManager manager;
+        std::promise<void> host_done;
+        std::promise<void> guest_done;
+    };
+    auto state = std::make_shared<State>();
+    auto host_done = state->host_done.get_future();
+    auto guest_done = state->guest_done.get_future();
+    state->manager.CancelWaits();
+    std::thread([state] {
+        state->manager.WaitHost(9, 10);
+        state->host_done.set_value();
+    }).detach();
+    std::thread([state] {
+        state->manager.WaitGuest(9, 10);
+        state->guest_done.set_value();
+    }).detach();
+    REQUIRE(host_done.wait_for(kBound) == std::future_status::ready);
+    REQUIRE(guest_done.wait_for(kBound) == std::future_status::ready);
+    CHECK(state->manager.GetHostSyncpointValue(9) == 0);
 }
 
 TEST_CASE("session lifecycle: SyncpointManager::ClearPendingActions drops the actions without running them",

@@ -108,6 +108,10 @@ MUTATIONS = {
                                 "dropped += guest_action_storage[i].size();"),
     "clear-keeps-host": (C, "            dropped_host[i].swap(host_action_storage[i]);\n", ""),
     "clear-keeps-guest": (C, "            dropped_guest[i].swap(guest_action_storage[i]);\n", ""),
+    # E1-A-B3: the cancel stays (an ioctl on its way to WaitHost after phase 1 cancelled).
+    "cancel-not-sticky": (C, "    wait_host_cv.notify_all();\n}\n\nvoid SyncpointManager::FlushHostActions",
+                          "    wait_host_cv.notify_all();\n    waits_cancelled.store(false, std::memory_order_release);\n}\n\n"
+                          "void SyncpointManager::FlushHostActions"),
     # E1-A-B1: the barrier nvhost_ctrl takes before its events go.
     "flush-no-guard": (C, "    std::scoped_lock lk(guard);\n}\n\nu64", "}\n\nu64"),
 }
