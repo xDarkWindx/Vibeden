@@ -134,8 +134,8 @@ MUTATIONS = [
     # front_publish (video_core/ring_publish.h): the publishes by cause on the split handoffs line.
     ('rpu-not-taken', 'const u64 publishes_idle = Take(shared.ring_publish.back_idle);',
      'const u64 publishes_idle = shared.ring_publish.back_idle.load();', [RPU_LINE]),
-    ('rpu-idle-as-batch', 'per_s(publishes_batch), per_s(publishes_idle), per_s(publishes_explicit));',
-     'per_s(publishes_batch), per_s(publishes_batch), per_s(publishes_explicit));', [RPU_LINE]),
+    ('rpu-idle-as-batch', 'per_s(publishes_batch), per_s(publishes_idle), per_s(publishes_explicit), per_s(drains),',
+     'per_s(publishes_batch), per_s(publishes_batch), per_s(publishes_explicit), per_s(drains),', [RPU_LINE]),
     ('rpu-words-per-publish', 'static_cast<double>(publish_words) /', 'static_cast<double>(publish_words) / 2.0 /', [RPU_LINE]),
     # acquire_answer (video_core/engines/acquire_answer.h): the line printed under drain, at a level the default selection
     # does not print, or its window not taken.
