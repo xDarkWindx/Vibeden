@@ -717,3 +717,40 @@ O rótulo 10.26 já era do parecer do revisor; este usa o seguinte. Com `render_
 - `draw-calls` prepara todo draw e segue o caminho normal (posta ou empresta como no padrão): `facts.diagnostic` recusa o post, então cada draw é emprestado. É o mesmo custo de empréstimo, mas aí ele faz parte do que o modo mede (preparar sem gravar); ler com isso em mente.
 - `DrawTexture` não é pulado por nenhum modo (nem antes, nem agora), e é emprestado.
 - Só um jogo mostra o efeito: o teste puro cobre a decisão, não a ordem das chamadas no rasterizador.
+
+### 10.28 Relato: o teto do E2 medido de novo, com o `diag_skip` de 10.27, e a suíte `tests.exe` (testador, 2026-11-26; build `6a8528a2`, `Release`; logs `4d0860f`, num zip: `2026-11-26/vibeden-logs-20261126-164202.zip`)
+
+Ocarina embaixo da sacada, `medio`, pela rota (40 s parado); os braços com a sonda usaram uma cópia da rota com o piso
+do `wait_stable` em 18 ms (a cena com a sonda roda a ~21 ms, fora da faixa de 25 a 50 ms; na primeira, `160101`, a rota
+parou ali e a janela foi tomada à mão, 40 s parado antes do `quit`). Janela de 30 s, do `quit` menos 36 ao `quit`
+menos 6. Imagem preta de propósito nos braços da sonda. Todas fecharam sem travar.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| padrão (1) | `155622` | 29,9 ms | 21,1 | 2 | 19 |
+| `diag_skip=draws` (1) | `160101` | 21,6 ms | 36,4 | 0 | 1.972 |
+| `diag_skip=draws` (2) | `163446` | 21,6 ms | 34,7 | 0 | 1.977 |
+| padrão (2) | `164020` | 30,6 ms | 20,4 | 4 | 19 |
+| padrão (3) | `163630` | 30,3 ms | 27,0 | 0 | 23 |
+| `diag_skip=draws-dispatches` | `163812` | 18,6 ms | 35,5 | 2 | 1.945 |
+
+| Partida | `Back thread` (ocupada; `prepare draw`; `other busy`) | `Threads:` front / back / render / worker / game (giro) |
+| --- | --- | --- |
+| padrão (1) | 90,4%; 0,9%; 76,4% | 47,9 (+16,8) / 81,0 (+8,1) / 35,3 (+38,9) / 45,4 / 89,1 |
+| `draws` (1) | 75,3%; 0,0%; 53,6% | 72,0 (+18,4) / 69,1 (+18,3) / 9,3 (+36,0) / 22,5 / 92,4 |
+| `draws` (2) | 74,3%; 0,0%; 53,1% | 71,5 (+18,3) / 68,0 (+18,3) / 9,5 (+35,1) / 22,1 / 91,1 |
+| padrão (2) | 91,6%; 0,9%; 76,1% | 46,5 (+16,5) / 80,4 (+8,5) / 37,5 (+37,3) / 45,8 / 89,7 |
+| padrão (3) | 91,3%; 1,1%; 75,3% | 46,5 (+16,6) / 79,8 (+9,0) / 36,5 (+37,5) / 46,2 / 89,3 |
+| `draws-dispatches` | 70,6%; 0,0%; 61,0% | 82,3 (+9,9) / 66,5 (+22,3) / 10,7 (+41,0) / 11,5 / 94,8 |
+
+- **Médias:** padrão 30,3 ms (29,9, 30,6 e 30,3), `draws` 21,6 ms nas duas, `draws-dispatches` 18,6 ms (uma).
+- **A conferência do handoff:** `prepare draw` 0,0% nos três braços da sonda; o trabalho da render cai de 35 a 37,5% para
+  9,3 a 10,7%, mas o giro dela fica em +35 a +41%, como no padrão (+37 a +39%). Pelo critério de `566aff5d` (o trabalho,
+  não o giro) passa; o agente parou depois da primeira partida pelo critério antigo e seguiu com o aval do usuário.
+- **Uma partida perdida:** a primeira tentativa do padrão (2) (`163243`) fechou sozinha aos 8,6 s do boot, com o
+  `[Health]` e a gravação da configuração (fechamento normal, sem `quit` do servidor nem crash); refeita (`164020`).
+- **Suíte `tests.exe` (`vibeden.ps1 tests` com as 13 tags de `windows-pending.md`): ainda não compila.** Três tentativas
+  na sessão, cada uma parando num arquivo: em `6a8528a2`, `opus.h` (corrigido em `1cdc8f1d`); em `a88e24d0`,
+  `ring_shortcuts.cpp(39)` `C4388` e `native_shader.cpp` `C1128` (`/bigobj`), corrigidos em `c7b0df61`; **em `566aff5d`,
+  o primeiro e único erro: `src/tests/video_core/render_view.cpp(2835): error C4388` ("==" com e sem sinal).** Nenhuma
+  tag rodou.
