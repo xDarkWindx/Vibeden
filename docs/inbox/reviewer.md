@@ -1,16 +1,10 @@
 # Pedido em aberto ao revisor
 
-**E1, revisão do desenho (rodada única, classe: contrato / fundação `AGENTS.md` 4.2):** `docs/critical-path-study.md`
-10.5 (sobre `f88febe`). DS-1 já foi revisado em `f88febe` (fechamento com o planejador).
+Sem pedido em aberto no momento (2026-11-26).
 
-- **Parte A:** dono único `VideoCommon::SessionLifecycle` + `SessionHooks` (`video_core/session_lifecycle.h`), shutdown
-  em 4 fases (produtores com `BeginShutdown` antes de `SuspendEmulation` → frente/trás com `split.Stop(true)` + desarme
-  dos 4 ganchos e `RenderPages::session` → `GPURender` + `GPUFencingThread` + workers de pipeline → `WaitWorker`/`Finish`
-  antes da destruição de `renderer`/`channels`/`shader_notify`).
-- **Parte B:** poda completa de 45 → 23 políticas em `core/policy_registry.h` (22 removidas, incluindo `draw_sides` /
-  `DrawSideWorker` / `DRAW_SIDE_BACK_ONLY`, `uniform_stream_reuse`, `release_landing`, `buffer_commands`; 6 enxugadas;
-  17 mantidas) + ajuste de `vibeden.profiles.psd1` (`antigo`/`base-nova`).
-- **Pontos de atenção:** ausência de deadlock na Fase 1 (`WaitForSyncOperation`, `WaitForComposite`, `WaitForHostRead`),
-  ordem de `app_loader` / `frame_stats.End()`, ausência de chamador vivo no `Hooks().Clear()` da Fase 2, e nenhuma
-  política com A/B aberto em `windows-pending.md` ou exigida por `capture_compat=on` podada por engano.
+- **E1:** parecer `10.6` (`39e7d12`) fechado em `docs/critical-path-study.md` `10.7` (incorporados `E1-B1` a `E1-B3`,
+  `E1-B5` e `E1-D1`; `E1-B4` fechado pela aposentadoria do perfil `antigo` decidida pelo usuário; parcela sintética de
+  testes rebaixada para testes puros na nuvem + bateria Windows conforme `docs/roles/planner.md` 4). Próxima passagem
+  do revisor sobre E1 será a **revisão do diff** após a entrega do codador (junto ou após `diag_ceiling`).
+- **DS-1:** revisado em `f88febe` (`docs/debug-server.md` §5).
 

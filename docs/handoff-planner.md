@@ -10,10 +10,10 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
   E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
   último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
-- **E1 `bloqueado`** (E1-B1 a E1-B5, `critical-path-study.md` 10.6): delta do Neon; o E1-B4 (braço `antigo`) pede
-  decisão do usuário. Fechado o desenho, despacho o código a subagentes e pré-reviso.
+- **E1 `desenho fechado`** (`critical-path-study.md` 10.7, fecha 10.6 e aposenta `antigo`): pronto para despachar
+  subagentes (Parte A + Parte B, `inbox/coder.md`) e pré-revisar. Próximo desenho do Neon: **E5**.
 - **Em curso:** subagente Sonnet na sonda `diag_ceiling=early-no-flush` (worktree próprio); **próxima ação:**
-  pré-revisar a entrega (diff, harnesses, `msvc-check`) e passar ao revisor final.
+  pré-revisar a entrega (diff, harnesses, `msvc-check`), despachar E1 e passar ao revisor final.
 - **E0:** capturas de CPU e ETL precisam de admin, ficam com o usuário; o testador faz só a `medio` e os tetos.
 - Quando E0 chegar: ler pelo 9.2, anotar o peso de cada fase e a base de medida, e a linha de corte de E2.
 - **D1:** o contador sai na `medio` de E0 (`windows-pending.md`).
@@ -27,8 +27,8 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 modo; FE `acquire_answer=verify`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Para codador: sonda de teto limpa `diag_ceiling=early-no-flush` (`inbox/coder.md`).
-- Para revisor: desenho de E1 (`critical-path-study.md` 10.5, `inbox/reviewer.md`; parecer de DS-1 já em `f88febe`).
+- Para codador: (1) sonda de teto limpa `diag_ceiling=early-no-flush`; (2) **E1** (Parte A + Parte B, `10.7`) em `inbox/coder.md`.
+- Para revisor: sem desenho aberto (`inbox/reviewer.md`; próximas revisões: diffs de `diag_ceiling` e E1; DS-1 em `f88febe`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
