@@ -10,6 +10,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
   `EDEN_POLICY=diag_skip=draws`; depois um par padrão contra `diag_skip=draws-dispatches`. Imagem preta de propósito.
 - Na linha `Back thread` do braço com a sonda, `prepare draw` tem de dar 0, e na `Threads:` a render perto de ociosa
   (sem os +63% de giro de 9.4); se não der, pare e diga.
+- Na mesma sessão: `vibeden.ps1 tests` (a suíte, `windows-pending.md`); se não compilar, mande o primeiro erro.
 - **Mande:** os logs pelo `logs -Push`; o relato numa subseção nova de `critical-path-study.md`, no rótulo 10.x livre
   seguinte do `origin/dev`: quadro, `1% low`, `Threads:`, `Back thread`, por braço. Sem leitura: ela é do planejador.
 
