@@ -7,26 +7,25 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
   para codificar (`AGENTS.md` 2), pré-reviso a entrega lendo o código e rodando sondas, e passo ao revisor final.
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
 - **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~31 ms com a base nova no `dev` e no `main` (32.221).
-- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
-  E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
-  último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
-- **E1:** sonda `diag_ceiling` (10.4), Parte B poda 45 → 25 (10.8) e Parte A ciclo de vida (10.9) no `dev`, com
-  pré-revisão e na caixa do revisor final. Falta: parecer e a bateria de Windows (`windows-pending.md`). Os mutantes
-  velhos de 10.8 foram consertados (as quatro baterias rodam inteiras); lacuna de cobertura conhecida: os laços 0x107 e
-  0xae a 0xb0 de `KeplerCompute::FrontCallMultiMethod` não têm caso que os derrube.
-- **Próximo desenho do Neon:** E5. **E0:** perfil de CPU e ETL com o usuário (admin); `medio` e tetos com o testador.
-- Quando E0 chegar: ler pelo 9.2 (peso de cada fase, base de medida, linha de corte de E2). D1 na `medio` de E0.
+- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), reordenado pelos tetos (`9.4`, `9.5`,
+  `10.24`, `10.28`): **E2** (`30,3 → 21,6 ms` teto; `~192–194 ms/s` de imposto `E↔R` nos dois jogos) em #1; **E5
+  enxuto** (`36,6`/`44,2 ms/s` no ETL) em #2; **E3** e **E4** `parado` (`0,0 ms`). Cortes de 1 a 2 ms e PGO `parado`.
+- **E1:** `diag_ceiling` (`10.10`) e Parte B (`10.11`) aprovadas e conferidas em jogo (`10.24`); Parte A bloqueada só
+  no último resíduo de endereço fixo reutilizado (`E1-A-B2`, `10.26`).
+- **E2 (`10.29`):** desenho curto em 4 degraus (`e2_draw_path=off|e2-1|e2-2|e2-3`, experimento desligado por padrão,
+  `AGENTS.md` 4.1) pronto para despachar **`E2-1`** (trava única, `cbuf_dirty_mask`, cache/memo em `CaptureHandles`).
+- **D1:** `landings over held CPU writes` deu 45–110/relatório (`9.4`, `10.24`); checar antes de promover E5.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 9 e 10; `draw-path-plan.md` 32.209 a 32.221 (ciclo de vida e base nova); `debug-server.md`.
+- `critical-path-study.md` 9.5, 10.26, 10.28, 10.29; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: E0 e o D1 (testador); imagem do Ocarina com `capture_compat=on`; Etapa 1 do `32.115`; jogos
-secundários; por último, SL-0 (PGO).
+`windows-pending.md`: `tests.exe` (após `a28113f`); A/B de `E2-1` (Ocarina e FE); imagem do Ocarina (`capture_compat=on`);
+Etapa 1 do `32.115`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Para codador: (1) sonda de teto limpa `diag_ceiling=early-no-flush`; (2) **E1** (Parte A + Parte B, `10.7`) em `inbox/coder.md`.
-- Para revisor: sem desenho aberto (`inbox/reviewer.md`; próximas revisões: diffs de `diag_ceiling` e E1; DS-1 em `f88febe`).
+- Planejador (subagentes): fechar último resíduo `E1-A-B2` (`10.26`) e despachar experimento `E2-1` (`10.29.1`).
+- Revisor: sem desenho aberto (`inbox/reviewer.md`; próximo: delta final `E1-A-B2`; DS-1 em `f88febe`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,

@@ -8,11 +8,12 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | --- | --- | --- |
 | CP-0 a CP-5 | estudo 1: `encerrado`; os Blocos Críticos 1 a 4 saíram dele e foram medidos (`draw-path-plan.md` 32.115) | registro, 1 a 7 |
 | CP-7 | estudo 2: passo travado entre Frente e Trás e o plano SL; resolvido em outra forma pela base nova (`draw-path-plan.md` 32.190 a 32.201) | registro, 8 |
-| CP-8 | estudo 3: as capturas (E0 do programa); `aberto`; pedido ao testador | 9 |
-| CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
-| Sonda de E4 (`diag_ceiling`) | `aprovado`; teto ainda por medir | 10.10 |
-| E1 Parte B | `aprovado`; falta conferência nos logs das partidas normais | 10.11 |
-| E1 Parte A | `bloqueado` pelo reaproveitamento de endereços durante o fechamento (E1-A-B2) | 10.26 |
+| CP-8 | estudo 3: capturas de E0 (Ocarina e FE em `a8e735fa`); `encerrado` para decisão de ordem | 9.4, 9.5 |
+| CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
+| Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
+| E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
+| E1 Parte A | `bloqueado` pelo reaproveitamento de endereços fixos durante o fechamento (E1-A-B2) | 10.26 |
+| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `desenho` curto pronto em quatro degraus (`E2-1` a `E2-4`, experimento atrás de `e2_draw_path`); teto corrigido `−8,7 ms` no Ocarina (`10.28`) | 10.28, 10.29 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -83,26 +84,38 @@ menos 1; linhas, média das 15 da janela. Nenhum comando dentro da janela; todas
   perderam; as partidas valem as refeitas, que esperaram o título pelo print (tela deixa de ser preta) e seguiram a rota.
   A rota do FE precisa desse passo (`debug-server.md`).
 
-### 9.5 Leitura das capturas com admin de E0 (planejador, 2026-11-26; `a8e735fa`, padrão, `play`; `docs/logs/2026-11-26-e0-a8e735f/`)
+### 9.5 Leitura das capturas com admin de E0 (planejador + Neon, 2026-11-26; `a8e735fa`, padrão, `play`; `docs/logs/2026-11-26-e0-a8e735f/`)
 
-Uma captura de cada (perfil de CPU de 10,7 s e ETL de ~2 s), Ocarina embaixo da sacada e FE na praça, nosso build;
-Fritchii e Lichii não foram refeitos (o ETL do Fritchii v6.2 já dá a divisão dele, `findings.md`). **O que pesa nos
-dois jogos é o mesmo:**
+Uma captura de cada (perfil de CPU de 10,67 s / 10,47 s e ETL de 2,32 s / 2,04 s), Ocarina embaixo da sacada e FE na
+praça, nosso build; Fritchii e Lichii não foram refeitos (o ETL do Fritchii v6.2 já dá a divisão dele, `findings.md`).
+**O que pesa nos dois jogos é o mesmo problema estrutural (medido, `ms/s` de 1 núcleo):**
 
-| Trás, % da CPU dela (perfil) | Ocarina | FE |
+| Componente (`GPUBack` / `GPURender` / ETL, `ms/s`) | Ocarina | FE |
 | --- | --- | --- |
-| `Draw` → `TryPostDraw` (preparo do draw) | 44 | 46 |
-| dentro dele, `ConfigureSplitImpl` (metade de buffers) | 21 | 21 |
-| giro e espera (`BackLoopImpl` próprio, `Channel::Park`) | 18 | 25 |
-| `KeplerCompute::CallMethod` (compute) | 12 | 10 |
+| `GPUBack` na CPU / em espera (ETL) | `852` / `143` | `776` / `214` |
+| `GPU` (frente) esperando `GPUBack` (ETL) | `365` | `431` |
+| `GPURender` trabalho útil / ociosa (`Channel::Loop` + espera) | `305` / `~676` (~68%) | `260` / `~668` (~67%) |
+| `GPUBack` → `Draw` → `TryPostDraw` (total) | `369,6` (44%) | `307,0` (40%) |
+| ↳ `ConfigureSplitImpl` (`EHalf`, metade de buffers) | `204,5` (`BindHostStageBuffers` `60,7`, `BindHostGraphicsUniformBuffer` `43,0`) | `161,1` (`BindHostStageBuffers` `31,5`, `UpdateGraphicsBuffers` `26,5`) |
+| ↳ imposto puro da ponte `E → R` (`Fill` + `CaptureHandles` + `TryPostDraw` self) | `111,0` (`45,9` + `45,8` + `19,3`) | `83,1` (`44,8` + `20,5` + `17,8`) |
+| `GPUBack` parada por `GPURender` (`Channel<64>::Park` giro + sono ETL) | `82,6` (`62,2` + `20,4`; 73% `CatchUpRender`, 23% `LendDraw`) | `109,3` (`76,3` + `33,0`; 77% `CatchUpRender`, `40,2` só em `Draw → LendDraw`) |
+| `GPUBack` → `KeplerCompute::CallMethod` (`DispatchCompute`) | `105,9` (`61,5`) | `72,2` (`48,4`) |
+| `GPUBack` → `BackLoopImpl` self + `Execute` + `ProcessDirtyRegisters` (inclui ~80 ms/s de giro ocioso de `9.4`) | `154,1` | `185,5` |
+| **Teto limpo de E5 (ETL):** `GPUBack` acordada por `CPUCore_0..5` (contenção de trava) | `36,6` (`910/s`) | `44,2` (`1.470/s`) |
+| Contenção de processo (`RtlpAcquireSRWLockExclusiveContended`) / `OnCPUWrite` (núcleos CPU) | `62,2` / — | `88,2` / `205,0` (`GPU` espera `CPUCore_3`/`0` `120,4 ms/s`) |
 
-- **A trás é o muro nos dois** (medido, ETL): na CPU 85,2% no Ocarina e 77,6% no FE; a frente espera a trás 365 e 431
-  ms/s (acordada por ela); a render só espera a trás e gira em `Channel::Loop` 51 a 57% do tempo próprio.
-- **Isto casa com o teto de E2 de 10.28** (30,3 → 21,6 ms sem desenhar na trás): o preparo do draw na trás é a maior
-  alavanca, e o que pesa nele nos dois jogos é a metade de buffers e a passagem entre threads (giro e espera), não uma
-  função isolada. E2 volta a ser o eixo (hipótese de tamanho: os ~9 ms do teto).
-- **Núcleo 0 do jogo:** 76 a 79% do tempo próprio em código do JIT, sem nome; não dá para separar trabalho de laço
-  de espera do jogo por aqui.
+- **A trás (`GPUBack`) é o muro nos dois jogos, com `GPURender` ~67% ociosa** (medido, perfil + ETL): `TryPostDraw` +
+  paradas por `GPURender` consomem **`452 ms/s` no Ocarina e `416 ms/s` no FE** (>50% da thread gargalo). Isso casa
+  com o teto corrigido de E2 em `10.28` (`30,3 → 21,6 ms`, `−8,7 ms` só em draws; `18,6 ms` draws+dispatches): **E2 é
+  a maior alavanca comum aos dois jogos** (desenho em `10.29`).
+- **Teto limpo de E5 (travas CPU↔GPU):** no ETL, o tempo em que `GPUBack` fica bloqueada esperando núcleos da CPU é
+  `36,6 ms/s` no Ocarina e `44,2 ms/s` no FE (~1–1,5 ms/quadro direto na trás), mais `205 ms/s` de `OnCPUWrite` nos
+  núcleos do FE e `120,4 ms/s` da frente esperando `CPUCore_3`/`0` — justifica um **E5 enxuto** (focado em contenção
+  real de `buffer_cache.mutex` / `OnCPUWrite`), **depois de E2**.
+- **Núcleo 0 do jogo:** 76 a 79% do tempo próprio em código do JIT, sem nome; não dá para separar trabalho de laço de
+  espera do jogo por aqui.
+- **Sinal lateral (`9.4` e `10.24`):** o contador `landings over held CPU writes` (hipótese D1) **não é zero**
+  (`45–110`/relato no Ocarina, `50–70` no FE); fica no radar antes de qualquer mudança em E4/E5.
 
 ## 10. Programa estrutural (2026-11-26, CP-9): o Ocarina a ~60 FPS embaixo da sacada
 
@@ -775,3 +788,60 @@ menos 6. Imagem preta de propósito nos braços da sonda. Todas fecharam sem tra
   `ring_shortcuts.cpp(39)` `C4388` e `native_shader.cpp` `C1128` (`/bigobj`), corrigidos em `c7b0df61`; **em `566aff5d`,
   o primeiro e único erro: `src/tests/video_core/render_view.cpp(2835): error C4388` ("==" com e sem sinal).** Nenhuma
   tag rodou.
+
+### 10.29 Desenho curto de E2: equilibrar `GPUBack` e `GPURender` em quatro degraus (Neon, 2026-11-26; sobre `a28113f`)
+
+Classe: **desempenho — experimento por degraus atrás de política, desligado por padrão** (`AGENTS.md` 4.1). Baseado nos
+perfis e ETL de **Ocarina e FE** (`9.5`, `a8e735fa`) e no teto corrigido de `10.28` (`30,3 → 21,6 ms`, `−8,7 ms`).
+
+**Por quê (o mesmo gargalo estrutural nos dois jogos):** `GPUBack` satura em `852 ms/s` (Ocarina) e `776 ms/s` (FE),
+enquanto `GPURender` fica ~67% ociosa (`305` e `260 ms/s` de trabalho útil). Dentro da `GPUBack`, `TryPostDraw` +
+paradas por `GPURender` somam **`452 ms/s` no Ocarina e `416 ms/s` no FE** (>50% da thread gargalo!). Cada degrau entra
+atrás de política (`e2_draw_path=off|e2-1|e2-2|e2-3`, padrão `off`, caminho antigo intacto quando `off`, modo no log e
+contadores), mede-se no Ocarina e no FE, e só se promove com ganho real e imagem certa (`AGENTS.md` 4.1).
+
+#### 10.29.1 Degrau `E2-1` — Cortar o imposto puro da ponte `E → R` e reduzir de 3 para 1 tomada de `buffer_cache.mutex` por draw
+- **Alvo medido nos dois jogos (`9.5`):** `111,0 ms/s` no Ocarina (`Fill` `45,9`, `CaptureHandles` `45,8`, `TryPostDraw` self `19,3`) e `83,1 ms/s` no FE (`Fill` `44,8`, `CaptureHandles` `20,5`, `TryPostDraw` self `17,8`), além de 2 tomadas extras de `buffer_cache.mutex` por draw.
+- **Mudanças localizadas:**
+  1. **Trava única de `buffer_cache.mutex` em `TryPostDraw` (`vk_rasterizer.cpp:1892, 1976, 2030`):**
+     - `GraphicsPipeline::CaptureHandles` (`vk_graphics_pipeline.cpp:548–561`) aceita `caller_holds_buffer_mutex=true`, consultando `buffer_cache.IsRegionGpuModified` direto sem re-travar o mutex a cada tabela/registro; a tomada única abre antes de `CaptureHandles` (após checagens sem trava e `DescriptorRoom`/`samples_budget`) e cobre `CaptureHandles` + `pipeline->Configure(is_indexed)` (`EHalf`) + a checagem `!HasStorageScatter()` → `FlushStorageWrites()` (quando `!scatter`, `FlushStorageWrites()` só limpa o batch sem gravar no scheduler, `vk_rasterizer.cpp:2034`). Só no caso raro `scatter == true` solta o lock, chama `CatchUpRender(StorageScatter)` e dá flush.
+  2. **Eliminar a varredura de 4,3 KB de `RenderViewState::FillStages` (`vk_rasterizer.cpp:260–289`) e cópia integral de `draw_state` (`:306`):**
+     - `Maxwell3D` passa a manter `std::array<u32, Maxwell::MaxShaderStage> cbuf_dirty_mask{}` (20 bytes), marcando o bit `(1u << index)` nos funis de bind de cbuf (`ProcessCBBind`, bind de canal, reset e `NoteHleMacroFields`). `FillStages` itera só os bits setados (`std::countr_zero`) e zera a máscara — 0 iterações quando nada mudou, sem comparar `90 × 24 B` por draw.
+     - Em `TryPostDraw`, `Fill` pula a cópia de `update.draw_state = bound.draw_manager.draw_state` (`:306`) para draws postados (em `PlayDraw`, `slot.params` e `slot.mesh_groups` já carregam o draw; `LendDraw` continua sincronizando completo em `SyncViewEngine`).
+  3. **Acelerar `CaptureHandles` (`vk_graphics_pipeline.cpp:536–734`):**
+     - Cache de ponteiro de página de 4 KiB (`handle_page` / `handle_page_pointer`, no molde de `ConfigureSplitImpl:1924–1946`) no lugar de `memory.Read<u32>` por palavra.
+     - Memo por `(base, size, CommandMapGeneration, buffer_cache.binding_epoch)` para tabelas de textura em buffer (`:694–733`): quando a tabela limpa não mudou desde a captura anterior (e nenhuma escrita de stream tocou a faixa), reutiliza o bloco imutável já capturado em vez de repetir `ReadBlockUnsafe(base, dst, span)` por draw.
+- **Previsto (hipótese):** `GPUBack` −50 a −75 ms/s nos dois jogos (~1,5–2,5 ms/quadro no Ocarina e no FE), sem tocar em `TextureCache` nem no formato de `PlayDraw`. **O que derruba:** `GPUBack` cair < 25 ms/s nos dois jogos, erro de imagem, ou `e_wait_holding_lock > 0`.
+
+#### 10.29.2 Degrau `E2-2` — Derrubar `CatchUpRender` e `LendDraw` (`82,6 ms/s` Ocarina, `109,3 ms/s` FE)
+- **Alvo medido nos dois jogos (`9.5`):** `GPUBack` perde `82,6 ms/s` no Ocarina (`62,2` giro `Park` + `20,4` sono ETL; 73% `CatchUpRender`, 23% `LendDraw`) e `109,3 ms/s` no FE (`76,3` giro + `33,0` sono; **`40,2 ms/s` só em `Draw → LendDraw → CatchUpRender`**).
+- **Pré-requisito de medida (zero chute, `AGENTS.md` 5.4):** ler na linha `Render thread` de uma `medio` (Ocarina e FE) o ranking exato dos `LendReason` e `CatchUpSite` que disparam hoje, e atacar os 2–3 primeiros.
+- **Alvos já verificados no código:**
+  1. **Postar `DrawCarried` e `DrawIndirect` (`vk_rasterizer.cpp:2754, 2820`):** hoje 100% emprestados (`LendReason::Indirect`). Passar `{VkBuffer indirect_buf, u64 offset, u32 draw_count, u32 stride, bool is_indexed}` no pacote `E → R` elimina o empréstimo síncrono (retendo o `VkBuffer` até `R` passar do pacote, contrato de `10.29.3`).
+  2. **Eliminar `CatchUpSite::DescriptorRoom` (`vk_rasterizer.cpp:1926`):** morre automaticamente quando `guest_descriptor_queue` passa a ter dono único em `GPURender` (`E2-3`), ou ampliando o anel de slots (64 → 128) se `slot_wait` aparecer no FE (`8,9 ms/s` em `9.5`).
+  3. **Postar o top `CatchUpSite` fora de draw** que aparecer no ranking da `medio` (ex.: `BlitCopy` / `SignalFence` / `DispatchCompute` sem retorno síncrono para `E`), mantendo o restante em `CatchUpRender`.
+- **Previsto (hipótese):** `GPUBack` −45 a −70 ms/s (~1,5–2,5 ms/quadro, com destaque no FE). **O que derruba:** `Park` + sono em `GPURender` não cair ≥ 30% ou quebra de sincronia/imagem.
+
+#### 10.29.3 Degrau `E2-3` — Mover escrita de descritores de buffer e binds de geometria para `GPURender` (dona única de `guest_descriptor_queue`)
+- **Alvo medido nos dois jogos (`9.5`):** `ConfigureSplitImpl` (`EHalf`) custa **`204,5 ms/s` no Ocarina** (`BindHostStageBuffers` `60,7`, `BindHostGraphicsUniformBuffer` `43,0`) e **`161,1 ms/s` no FE** (`BindHostStageBuffers` `31,5`, `UpdateGraphicsBuffers` `26,5`), enquanto `GPURender` tem **~670 ms/s livres**.
+- **Linha de corte exata (zero `buffer_cache.mutex` em `GPURender`):**
+  - **Fica na `GPUBack` (dentro da trava única de `E2-1`):** coerência, `UpdateGraphicsBuffers`, `TouchBuffer`, `memcpy` de uniformes rápidos / root tables para o stream buffer (ordem contra escritas da CPU do jogo), e emissão de um **registro plano imutável `BufferDrawRecord`** (em arena linear por slot, zero alocação de heap):
+    - `index_binding` (`VkBuffer`, `offset`, `VkIndexType`, `valid`) + `vertex_bindings` (`first`, `count`, arrays inline de `VkBuffer`/`offset`/`size`/`stride` só para os bindings ativos);
+    - `buffer_descriptors`: array compacto de `{u16 descriptor_index, VkBuffer handle, u32 offset, u32 size}` para UBOs e SSBOs na ordem de `descriptor_ranges`.
+    - `BufferCommands` do pacote só recebe comandos reais de cópia/upload/barreira (`CopyBuffer`, `PostCopyBarrier`) quando `any_buffer_uploaded == true` (~5% dos draws), eliminando `DrawCommandsScope` + `Detach` + `ReplayDetached` para binds de geometria nos ~95% restantes.
+  - **Vai para `GPURender` (sem `buffer_cache.mutex`):**
+    - **Dona única de `guest_descriptor_queue`:** `Acquire(...)`, gravação dos descritores de buffer a partir de `BufferDrawRecord` + descritores de textura (já em `R`) + `EndDrawRanges` — elimina `SeekInDraw`, `RangeWriter` dividido entre threads, `continuation->draw_start` e `CatchUpSite::DescriptorRoom`.
+    - Gravação direta no `scheduler` de `BindIndexBuffer`, `BindVertexBuffers(2EXT)`, `MakeDrawParams`, `ConfigureDraw`, `UpdateDynamicStates` e `Draw`/`DrawIndexed`/`DrawMeshTasksEXT`.
+- **Contrato de vida de `VkBuffer` (obrigatório):** todo `VkBuffer` citado em `BufferDrawRecord` vive até `GPURender` aposentar o pacote (`render_thread->Played() >= retired_at`). Em `BufferCache::DeleteBuffer` (`src/video_core/buffer_cache/buffer_cache.h:4013–4020`, estendendo `RetainCommandBuffer`), quando `!render_thread->CaughtUp()`, o `Vulkan::Buffer` movido entra em `retired_for_render` carimbado com `render_thread->Posted()`; quando `Played()` ultrapassa o carimbo (varredura barata no `TickFrame` e no início de `UpdateGraphicsBuffers`), `E` empurra o buffer para o `delayed_destruction_ring` normal da GPU (que espera o tick Vulkan). Em shutdown (Fase 3 de E1, após `render_thread->Stop()`), `retired_for_render` esvazia no `delayed_destruction_ring` antes do `WaitIdle` da Fase 4.
+- **Previsto (hipótese):** `GPUBack` −55 a −90 ms/s e `GPURender` +50 a +80 ms/s (equilibrando ambas em ~17–19 ms/quadro no Ocarina; **quadro do Ocarina ~22–24 ms** somando `E2-1..E2-3`, e **FE travado no teto de 30 FPS / 33,3 ms**). **O que derruba:** `GPURender` subir sem `GPUBack` cair pelo menos metade, UAF/validação Vulkan em `VkBuffer`, ou quadro total não cair ≥ 3 ms no Ocarina.
+
+#### 10.29.4 Degrau `E2-4` (condicional, só se `E2-1..E2-3` ainda deixarem `GPUBack > 16 ms` no Ocarina)
+- Memo de `PipelineCache::CurrentGraphicsPipeline()` por geração de shaders/estado fixo (`24,0 ms/s` Ocarina, `21,4 ms/s` FE) e compactação do anel `PostedSlot` em arena linear de bytes.
+
+#### 10.29.5 O que NÃO muda, verificação e promoção (`AGENTS.md` 4.1 e 6)
+- **Não muda:** semântica de coerência de `BufferCache`/`TextureCache`, `SessionLifecycle` (E1), `src/yuzu/`, nem o caminho `e2_draw_path=off` (intacto quando desligado).
+- **Verificação na nuvem por degrau:**
+  - `E2-1`: casos puros para `cbuf_dirty_mask` e memo de tabela limpa em `frame-stats-harness` + mutantes dedicados + `policy-harness` + `msvc-check` (0 achados).
+  - `E2-2`/`E2-3`: casos puros em `frame-stats-harness` (`-O2`, TSan, ASan+UBSan) para `BufferDrawRecord` + fila `retired_for_render` (provando que nenhum buffer sai antes de `Played() >= stamp` e todos drenam em `Stop()`), com mutantes dedicados + `msvc-check` (0 achados).
+- **Medição no Windows (cada degrau como experimento):** `medio` + print no Ocarina embaixo da sacada e no FE na praça (`off` vs degrau ativo na mesma sessão), checando: `GPUBack` cai, `GPURender` absorve sem saturar, `CatchUpRender`/`e_wait_holding_lock=0`, imagem certa; antes da promoção ao padrão, conferir Bananza e Pokopia (`perf-ledger.md`) e passar pelo revisor final.
+

@@ -7,48 +7,41 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 
 ## 1. Ordem agora
 
-**Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~31 ms (`draw-path-plan.md`
-32.221). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **Programa estrutural primeiro** (usuário,
-2026-11-26): forma das threads, travas, memória e ciclo de vida; os cortes de 1 a 2 ms ficam para depois dele. **Ordem por causa e
-consequência:** primeiro o chão (E0, E1), depois a fundação de memória (E5), as pontas do pipe (E3 na entrada, E4
-na saída) e por último o meio (E2). O que cada fase move, a previsão, a régua e o que a derruba:
-`critical-path-study.md` 10.2 e 10.3.
+**Marco: o Ocarina a ~60 FPS (16,7 ms) embaixo da sacada**, sem caminho por jogo; hoje ~30 ms (`critical-path-study.md`
+10.28). FE, Bananza e Pokopia não podem piorar (`perf-ledger.md`). **Programa estrutural primeiro** (usuário,
+2026-11-26): forma das threads, travas, memória e ciclo de vida; os cortes de 1 a 2 ms ficam para depois dele.
+**Reordenação pelos tetos limpos e capturas de E0 (`9.4`, `9.5`, `10.24`, `10.28`):** E3 (`0,0 ms` no FE) e E4
+(`0,0 ms` Ocarina / `−0,4 ms` FE) ficaram fora do caminho crítico; o que pesa igual nos dois jogos é **E2** (`30,3 →
+21,6 ms` de teto; imposto `E↔R` ~192–194 ms/s e `GPURender` ~67% ociosa) seguido de **E5 enxuto** (teto ETL `36,6` /
+`44,2 ms/s` direto na `GPUBack`).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **E0: capturas do estudo 3** (Ocarina embaixo da sacada; nós, Fritchii v6.2 e Lichii; pilhas e trocas de contexto) | `aberto`; ETL e perfil de CPU com o usuário (pedem admin), `medio` e tetos com o testador; dá o peso de cada fase, a base de medida e a linha de corte de E2 | usuário e testador | `critical-path-study.md` 9.1; `handoff-tester.md` 1 |
-| 2 | **E1: ciclo de vida com um dono e quatro fases, e a poda das políticas decididas** | `desenho fechado` (`critical-path-study.md` 10.7, fecha 10.6 e aposenta `antigo`); pronto para subagentes de código e pré-revisão (`inbox/coder.md`) | planejador (subagentes + pré-revisão), depois revisor | `critical-path-study.md` 10.2, 10.7 |
-| 3 | **E5: coerência de páginas fora da trava do cache de buffers**, a fundação (mapa plano por página lido sem trava, `OnCPUWrite` e `GetFlushArea` sem a trava, proteção seletiva) | `aberto`; desenho do Neon depois de E1 (contrato: rodada única de revisão) | Neon | `critical-path-study.md` 10.2 |
-| 4 | **E3: frente e trás sem fila no corte de lista** (espera só com escrita da GPU em voo, mesh indireto) | `aberto`; depois de E5 (os bits de página sem trava) | Neon | `critical-path-study.md` 10.2 |
-| 5 | **E4: leitura de volta em lote e com idade** (a idade no mapa de E5) | `aberto`; depois de E3 | Neon | `critical-path-study.md` 10.2 |
-| 6 | **E2: trás e render equilibradas**, o eixo do programa (pacote imutável por draw; descritores, parâmetros e gravação na render sem ela tocar no cache de buffers; uma tomada da trava; sem o espelho do `Maxwell3D`; catch-ups postados) | `aberto`; por último, no terreno limpo: desenho curto depois de E4, experimento desligado por padrão | Neon, depois planejador (subagentes) | `critical-path-study.md` 10.2 |
-| 7 | Cortes de 1 a 2 ms pelo perfil; por último, PGO (SL-0) | `parado`; retoma ao fim do programa | — | seção 4; `windows-pending.md` |
+| 1 | **E0: capturas do estudo 3** (nosso build com admin no Ocarina e no FE + tetos limpos) | `encerrado` para o nosso build (`9.4`, `9.5`, `10.24`, `10.28`); fechou o peso real de E2, E3, E4 e E5 | — | `critical-path-study.md` 9.4, 9.5, 10.28 |
+| 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `em curso`; Parte B (`10.11`) e `diag_ceiling` (`10.10`) aprovadas e conferidas em jogo (`10.24`); Parte A bloqueada só no último resíduo de endereço fixo reutilizado (`E1-A-B2`, `10.26`) | planejador (subagentes) e revisor | `critical-path-study.md` 10.7, 10.26 |
+| 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` `LendDraw`/`CatchUpRender`, `E2-3` descritores de buffer e geometria na `GPURender` com `retired_for_render`) | `desenho curto` escrito em `critical-path-study.md` 10.29; experimento desligado por padrão (`AGENTS.md` 4.1), pronto para o planejador despachar `E2-1` | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 9.5, 10.28, 10.29 |
+| 4 | **E5 enxuto: coerência de páginas fora de `buffer_cache.mutex`** (`OnCPUWrite` e `GetFlushArea` com mapa plano atômico, sem peso de E3/E4) | `aberto`; teto limpo confirmado no ETL (`36,6` / `44,2 ms/s` na `GPUBack` + `205 ms/s` `OnCPUWrite` no FE); desenho do Neon após `E2-1`/`E2-2` | Neon | `critical-path-study.md` 9.5, 10.2 |
+| 5 | **E3 (corte de lista)** e **E4 (envio em lote de cópias adiantadas)** | `parado`; tetos limpos medidos `0,0 ms` no FE (`9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`); só retomam se a frente ou os submits voltarem a limitar após E2 | — | `critical-path-study.md` 9.4, 10.24 |
+| 6 | Cortes de 1 a 2 ms pelo perfil (`KeplerCompute`, `BackLoopImpl`); por último, PGO (SL-0) | `parado`; retoma ao fim de E2 + E5 | — | seção 4; `windows-pending.md` |
 
 ## 2. Em foco
 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E0:** perfil de CPU e ETL com o usuário (pedem admin); `medio` e tetos com o testador; a leitura (9.2) fecha a
-  linha de corte de E2.
-- **Tetos:** sonda limpa `diag_ceiling=early-no-flush` (E4) em curso com subagente; teto de E5 direto pelo ETL de E0
-  (sem sonda suja que desliga upload); os tetos de E3 (FE com `gpu_written_lists=off`) e de E2 (Ocarina com
-  `diag_skip=draws`) saem já na sessão de E0 (`critical-path-study.md` 10.3).
-- **E1:** desenho fechado em `critical-path-study.md` 10.7 (4 fases com `CpuManager::Shutdown` na Fase 1,
-  `SyncpointManager::CancelWaits`/`ClearPendingActions`, `ClearFrontBack`/`ClearRender`, `PresentManager::WaitPresent`
-  + `Stop` na Fase 4; poda 45 → 24 políticas mantendo `held_write_answer` até E5 e aposentando `antigo`); pronto para o
-  planejador despachar subagentes (`inbox/coder.md`).
+- **E1 Parte A (fechamento final):** resolver o último resíduo de endereço fixo reutilizado (`10.26`) e aprovar no revisor final.
+- **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
+- **D1 (`landings over held CPU writes` != 0):** deu 45–110/relatório no Ocarina e 50–70 no FE (`9.4`, `10.24`); investigar se descarta certo ou se há risco de corrupção antes de promover E5.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Codador (subagente) | (1) Sonda de teto limpa `diag_ceiling=early-no-flush` (em curso); (2) **E1** (Parte A + Parte B, desenho fechado `critical-path-study.md` 10.7); pré-revisão do planejador | `inbox/coder.md` |
-| Neon | Desenho de **E5** (mapa plano por página fora da trava de `BufferCache`) | `critical-path-study.md` 10.2 |
-| Revisor | Sem desenho aberto; próximas revisões serão os diffs de `diag_ceiling` e E1 (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
-| Testador | `medio` de E0, tetos do FE e do Ocarina, contador do D1 (sem admin: sem perfil de CPU nem ETL) | `handoff-tester.md`; `windows-pending.md` |
-| Usuário (no PC, com admin) | Perfil de CPU e ETL de E0: Ocarina, Fritchii, Lichii; ETL curto do FE na praça | `windows-pending.md` |
-| Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115` (divergência do `verify`, sem defeito visto em jogo), jogos secundários | `windows-pending.md` |
+| Planejador (subagentes) | (1) Fechar último resíduo `E1-A-B2` (`10.26`); (2) despachar experimento **`E2-1`** (`critical-path-study.md` 10.29.1) e conferir ranking de `LendReason`/`CatchUpSite` para `E2-2` | `critical-path-study.md` 10.26, 10.29 |
+| Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
+| Revisor | Sem desenho aberto; próxima revisão será o delta final de `E1-A-B2` (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
+| Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
+| Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -62,9 +55,9 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2 |
 | **[B] pede gatilho alcançável na prática; [B] teórico pode ser rebaixado pelo planejador** (usuário, 2026-11-26): sem exigir trava/custo no caminho quente por corrida teórica nem travar ferramenta desligada por borda fora do uso real; o planejador rebaixa para `[D]` aceito com motivo e risco residual e passa adiante, salvo crash/UAF/deadlock alcançável, corrupção de dado do jogador, imagem errada, orçamento ou 5.1/5.6/6 | `roles/planner.md` 4; `roles/reviewer.md` 1 e 2 |
-| **Programa estrutural antes dos cortes pequenos** (usuário, 2026-11-26): fases E0 a E5; nenhum corte de 1 a 2 ms escolhido por perfil de uma thread entra antes do fim delas | `critical-path-study.md` 10 |
+| **Programa estrutural antes dos cortes pequenos** (usuário, 2026-11-26): foco no que pesa nos dois jogos (Ocarina e FE); nenhum corte de 1 a 2 ms entra antes de E2 e E5 | `critical-path-study.md` 9.5, 10 |
 | **Papéis por ora** (usuário, 2026-11-26): o Neon desenha; o planejador orquestra subagentes de código e pré-revisa a entrega; o revisor dá o parecer final; o testador só roda quando o usuário não está no PC, sem admin | `handoff-planner.md` 1 |
-| **Ordem do programa por causa e consequência** (usuário e Neon, 2026-11-26): E0 e E1, E5, E3, E4, E2; as fases de fundação se julgam pela grandeza direta, pelo FE e pelo Ocarina não piorar, e o quadro do Ocarina decide em E2 | `AGENTS.md` 4.2; `critical-path-study.md` 10.3 |
+| **Reordenação pelos tetos medidos** (2026-11-26): **E2** passa à frente (`30,3 → 21,6 ms` teto, `~192–194 ms/s` de imposto `E↔R` nos dois jogos), seguido de **E5 enxuto** (`36,6`/`44,2 ms/s` no ETL); **E3** e **E4** pausados pelos tetos `0,0 ms` | `critical-path-study.md` 9.4, 9.5, 10.24, 10.28, 10.29 |
 | **Marco: Ocarina a ~60 FPS (16,7 ms) embaixo da sacada** (usuário, 2026-11-26; a praça do FE foi cogitada e trocada pelo Ocarina, que tem mais espaço) | `critical-path-study.md` 10 |
 | **Base nova é o padrão no `dev` e no `main`** (usuário, 2026-11-26): promovida em `76f1eb3b`; perfil `antigo` aposentado em E1 (usuário, 2026-11-26), mantendo o exato selecionável nas mitigações relaxadas e `76f1eb3b`/ancestrais como âncora reproduzível (`AGENTS.md` 4) | `draw-path-plan.md` 32.215, 32.221; `critical-path-study.md` 10.7; `env-switches.md` |
 | **Rodadas pelo testador, sempre `medio`, print só quando preciso**; o Ocarina se mede embaixo da sacada desde `191f87a1` (não se compara em absoluto com a sacada) | `handoff-tester.md`; `measurement.md` |
@@ -74,7 +67,6 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | `gpu_written_lists=indirect` padrão (o corte com as listas indiretas de SL-5); com `off` o Bananza e o Ocarina perdem imagem | `gpu-produced-data-plan.md` 15.25, 15.58; `draw-path-plan.md` 32.215 |
 | Grão segurado 4 B (`grain-4`), D1/T4.0/T4.1 ligados; janela de storage nativo 8 MiB (`MARK`/`SYNC`) | `t4-coherence-fix-plan.md` 4.1, 9; `gpu-contract-inventory.md` 7.9.22 |
 | `contained_images=discard` (mitigação com alarme `[ContainedImages]`), `native_gpu_time=nanoseconds`, `native_form_bits=warn`, HMMA compacto padrão, releitura de macro Switch 2 opt-in | `gpu-contract-inventory.md` 7.10.27; `ocarina-walk-design.md` 9.1; `native-shader-gaps.md` S16; `hmma-design.md` |
-| `uniform_stream_reuse=keep` (`BC-U2`): mitigação relaxada, padrão `off`, **sem ganho medido**; sai na poda de E1 | `draw-path-plan.md` 32.92, 32.148 |
 | Item de desempenho diz qual grandeza move, a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide, salvo na fundação (`AGENTS.md` 4.2), onde decide a grandeza direta | `draw-path-plan.md` 32.116; `critical-path-study.md` 10.3 |
 
 ## 5. Retirado
@@ -84,9 +76,10 @@ Conclusões que caíram e ainda enganam quem chega no trabalho de hoje. As demai
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "Teto de E2 é pequeno (`29,2 ms`, −1,3 ms) na base nova" (`9.4`) | artefato de `diag_skip=draws` com `render_thread=on`: `facts.diagnostic` recusava todo post e mandava todos os draws por `LendDraw` síncrono. Corrigido em `10.27`, o teto real é **30,3 → 21,6 ms (−8,7 ms)** e `18,6 ms` com dispatches (`10.28`) |
+| "Fazer E3 e E4 antes de E2 para desentupir as pontas do pipe" (`3de4744`) | tetos limpos medidos deram `0,0 ms` em E3 (FE, `9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE em E4 (`10.24`); no ETL (`9.5`), a frente passa `365–431 ms/s` esperando a trás. E2 vai primeiro; E5 enxuto vem em #2 |
 | "As cópias adiantadas são 98% desperdício" como regra geral (leitura do Neon, 2026-11-26) | vale no FE (1.601 cópias/s para 25 leituras); no Ocarina elas servem (`nrte` 35,0 contra `nrta` 37,9 ms, 32.189). E4 agrupa envios e esquece páginas frias, não corta cópias. O `landed before` do Ocarina (1.746/s) é teto, não leituras servidas (`critical-path-study.md` 9.3, H3) |
 | "O plano de Carbon leva o Ocarina de 40 a ~18 ms em quatro gargalos" (32.184) | o gargalo 1 saiu em outra forma (armadilhas com cópia adiantada, base nova, ~31 ms); os outros três viraram as fases E2 a E5 com o tamanho medido de hoje (`critical-path-study.md` 10) |
 | "A divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato de contabilidade" (32.160) | leitura de código sem medida por thread; no ETL o Fritchii v6.2 tem trás 15,3 e render 16,0 ms na CPU, nós 28,2 e 19,9 (32.167) |
 | "Reaproveitar o draw do quadro anterior" e "cache de command lists decodificadas" como alavancas | tetos medidos: 0,0% dos draws e 33,7% das palavras de lista repetem (`draw-path-plan.md` 32.148) |
-| "E2 logo depois de E0" (ordem por ganho esperado, `37fd9b32`) | medir e desenhar o meio do pipe com a entrada (cortes) e a saída (descarga por dispatch) entupidas repete o SL-2, que escondeu o BAL (32.156 a 32.166); a ordem passou a ser por causa e consequência (`critical-path-study.md` 10.3) |
 | "A camada 2 leva o quadro a 18 a 22 ms" | o teto de 10,6 ms supunha tirar do E toda a gravação de draw; a metade de buffers, a busca de pipeline e os handles ficaram no E; rendeu 1,3 a 2,5 ms (`draw-path-plan.md` 32.136, 32.145) |
