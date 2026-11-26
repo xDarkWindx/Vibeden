@@ -94,6 +94,11 @@ public:
                               StateTracker& state_tracker_, Scheduler& scheduler_);
     ~RasterizerVulkan() override;
 
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), after the GPU and back threads are joined: joins the
+    /// render thread, disarms the render hook, joins the fence thread, stops the pipeline workers and retires a command
+    /// capture. Idempotent; the destructor runs it as a fallback, with a warning, when the phases did not.
+    void StopThreads();
+
     void Draw(bool is_indexed, u32 instance_count) override;
     void DrawIndirect() override;
     void DrawTexture() override;
@@ -428,6 +433,8 @@ private:
     std::unique_ptr<RenderViewState> render_view;
     /// render_thread=on (E4): posted draws and the view engine.
     bool render_thread_on{};
+    /// StopThreads ran (phase 3, or the destructor's fallback).
+    bool threads_stopped{};
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};

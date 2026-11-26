@@ -266,6 +266,27 @@ public:
         return stats;
     }
 
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2), with no producer of fences left: joins the fence thread
+    /// (it leaves without running what is still queued) and drops the fences still queued without running their
+    /// operations. Returns how many were dropped. Idempotent; the destructor only joins.
+    u64 Stop() {
+        if constexpr (can_async_check) {
+            if (fence_thread.joinable()) {
+                StopFenceThread(fence_thread, guard, cv);
+            }
+        }
+        std::queue<TFence> dropped_fences;
+        std::deque<OperationList> dropped_operations;
+        {
+            std::scoped_lock lock{guard};
+            dropped_fences.swap(fences);
+            dropped_operations.swap(pending_operations);
+            fences_in_flight.store(0, std::memory_order_release);
+        }
+        // The fences and the callables die here, outside `guard`.
+        return static_cast<u64>(dropped_fences.size());
+    }
+
     FenceWaitStats::FenceWork PendingFenceWork() const {
         return {
             .fences_in_flight = fences_in_flight.load(std::memory_order_acquire) != 0,
@@ -290,7 +311,10 @@ protected:
 
     virtual ~FenceManager() {
         if constexpr (can_async_check) {
-            StopFenceThread(fence_thread, guard, cv);
+            // Joined already when Stop ran (shutdown phase 3).
+            if (fence_thread.joinable()) {
+                StopFenceThread(fence_thread, guard, cv);
+            }
         }
     }
 

@@ -203,6 +203,31 @@ try
 }
 
 RendererVulkan::~RendererVulkan() {
+    // The shutdown phases drained everything before the GPU is reset (docs/critical-path-study.md 10.7.2). Without them
+    // the destructor does it here, said, before any member (rasterizer, present manager, scheduler) goes.
+    if (!worker_drained) {
+        LOG_WARNING(Render_Vulkan, "[SessionLifecycle] the renderer is destroyed before shutdown phase 4: its "
+                                   "destructor stops and drains its threads");
+        StopThreads();
+        DrainWorker();
+    }
+}
+
+void RendererVulkan::StopThreads() {
+    rasterizer.StopThreads();
+}
+
+void RendererVulkan::DrainWorker() {
+    if (std::exchange(worker_drained, true)) {
+        return;
+    }
+    // E1-B3: the last Composite may have left in the worker the callback that queues its frame for presentation; the
+    // worker runs it first, then the present thread presents what is queued and goes, then the last submission completes
+    // and the device idles, while channels, Maxwell3D, shader_notify and the caches are all alive.
+    scheduler.WaitWorker();
+    present_manager.WaitPresent();
+    present_manager.Stop();
+    scheduler.Finish();
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
 }

@@ -123,6 +123,10 @@ public:
                            TextureCache& texture_cache, VideoCore::ShaderNotify& shader_notify_);
     ~PipelineCache();
 
+    /// Shutdown phase 3 (docs/critical-path-study.md 10.7.2): stops the build, translation and serialization workers
+    /// (each finishes its running task; the queued ones are dropped, as the destructor did). Returns the tasks dropped.
+    size_t StopWorkers();
+
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipeline();
 
     [[nodiscard]] ComputePipeline* CurrentComputePipeline();

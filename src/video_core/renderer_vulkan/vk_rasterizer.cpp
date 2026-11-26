@@ -1079,33 +1079,54 @@ void RasterizerVulkan::CaptureCommandList(
     Capture(*session, request, env);
 }
 
-RasterizerVulkan::~RasterizerVulkan() {
-    // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
-    // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
+void RasterizerVulkan::StopThreads() {
+    if (threads_stopped) {
+        return;
+    }
+    threads_stopped = true;
+    auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+    // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point (the GPU and back threads are joined); Stop
+    // plays what was posted and joins the render thread before any cache goes.
     if (render_thread) {
-        auto& hooks = VideoCommon::SessionLifecycle::Current().Hooks();
-        hooks.draw_thread.function.store(nullptr, std::memory_order_release);
-        if (render_thread_on) {
-            // No stream write or front drain reaches this rasterizer from here on.
-            hooks.stream_write.function.store(nullptr, std::memory_order_release);
-            hooks.front_drain.function.store(nullptr, std::memory_order_release);
-            hooks.flush_carried.function.store(nullptr, std::memory_order_release);
-        }
         render_thread->Stop();
-        hooks.render_pages.store(nullptr, std::memory_order_release);
         if (render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }
     }
     VideoCommon::RenderThread::fatal_halt.store(false, std::memory_order_relaxed);
-    scheduler.WaitWorker();
-    scheduler.Finish();
+    // R is joined: no image registration reads the marks from here on (E1-B2). The destructor's fallback disarmed every
+    // hook already (ClearIfOwner).
+    if (lifecycle.State() == VideoCommon::SessionState::StoppingRenderFences) {
+        lifecycle.ClearRender();
+    }
+    // The fence thread runs its last fence and goes; what is still queued is dropped, counted (E1-B3).
+    lifecycle.NoteDiscards(VideoCommon::SessionDiscard::Fences, fence_manager.Stop());
+    // No pipeline worker publishes a build or a refusal after the session's statistics end (E1-B2).
+    lifecycle.NoteDiscards(VideoCommon::SessionDiscard::PipelineTasks, pipeline_cache.StopWorkers());
     if (command_capture) {
         if (command_capture->staging) buffer_cache_runtime.FreeDeferredStagingBuffer(*command_capture->staging);
         buffer_cache.ReleaseCommandReference();
         command_capture->session->Retire(command_capture->request);
         command_capture.reset();
     }
+}
+
+RasterizerVulkan::~RasterizerVulkan() {
+    // The shutdown phases stop everything before the renderer goes (docs/critical-path-study.md 10.7.2). Without them (a
+    // renderer whose construction failed, or one destroyed outside System's shutdown) the destructor does it in the old
+    // order, said.
+    auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+    if (!threads_stopped) {
+        LOG_WARNING(Render_Vulkan, "[SessionLifecycle] the rasterizer is destroyed before shutdown phase 3: its "
+                                   "destructor stops its threads");
+        lifecycle.ClearIfOwner(this);
+        StopThreads();
+        scheduler.WaitWorker();
+        scheduler.Finish();
+        return;
+    }
+    // Phases 2 and 3 disarmed the hooks: nothing to do here unless one is still armed by this rasterizer (counted).
+    lifecycle.ClearIfOwner(this);
 }
 
 // Donkey Kong Bananza draws its destructible terrain indirectly, and before that a vertex

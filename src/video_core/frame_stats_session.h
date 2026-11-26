@@ -31,8 +31,8 @@ public:
     /// GPU::Start: builds the session and logs the effective configuration.
     void Begin();
 
-    /// GPU::NotifyShutdown, after the GPU thread was joined: logs the partial window, writes the
-    /// CSV and logs the summary line. `title_known` false: the file name says "semtitulo".
+    /// GPU::StopRenderAndFences (shutdown phase 3), after its last producers stopped: logs the partial window,
+    /// writes the CSV and logs the summary line. `title_known` false: the file name says "semtitulo".
     void End(u64 title_id, const std::string& title, bool title_known);
 
     /// The end of Composite: one real host frame completed.

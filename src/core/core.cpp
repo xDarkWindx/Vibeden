@@ -72,6 +72,7 @@
 #include "video_core/health.h"
 #include "video_core/list_diag.h"
 #include "video_core/renderer_base.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/video_core.h"
 
 namespace Core {
@@ -139,6 +140,17 @@ FileSys::VirtualFile GetGameFileFromPath(const FileSys::VirtualFilesystem& vfs,
 
     return vfs->OpenFile(path, FileSys::OpenMode::Read);
 }
+
+namespace {
+/// The session lifecycle's errors and warnings (video_core/session_lifecycle.h is pure: it calls this).
+void LogSessionLifecycle(VideoCommon::SessionLifecycle::Level level, const char* text) {
+    if (level == VideoCommon::SessionLifecycle::Level::Error) {
+        LOG_ERROR(Core, "{}", text);
+    } else {
+        LOG_WARNING(Core, "{}", text);
+    }
+}
+} // Anonymous namespace
 
 struct System::Impl {
     explicit Impl(System& system)
@@ -375,6 +387,11 @@ struct System::Impl {
     }
 
     SystemResultStatus Load(System& system, Frontend::EmuWindow& emu_window, const std::string& filepath, Service::AM::FrontendAppletParameters& params) {
+        // docs/critical-path-study.md 10.7.2: a new session (Stopped or Idle -> Idle); the renderer built below arms its
+        // hooks in Idle. A Load over a running session is a counted violation, said in the log.
+        auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+        lifecycle.SetSink(&LogSessionLifecycle);
+        lifecycle.Reset();
         if (params.launch_type == Service::AM::LaunchType::FrontendInitiated) {
             fs_controller.InitTempStorage();
         }
@@ -478,40 +495,99 @@ struct System::Impl {
         // a half-built or half-destroyed system (docs/debug-server.md).
         ResetGuestPresentSource();
         debug_service = Nx2Debug::MaybeStartService(system, name, params.program_id);
+        lifecycle.Begin();
         return SystemResultStatus::Success;
     }
 
     void ShutdownMainProcess() {
-        debug_service.reset();
-        SetShuttingDown(true);
-        Common::ADPF::Shutdown();
+        // docs/critical-path-study.md 10.7.2 (E1 part A): one owner, four phases, in this order. Each phase stops a set of
+        // threads only after everything that feeds them has stopped, and nothing they point into goes before phase 4.
+        auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+        u64 stats_program_id = 0;
+        std::string stats_title;
+        bool stats_title_known = false;
+        const bool ran = lifecycle.Shutdown(
+            [&] {
+                // Phase 1 (StoppingProducers): the guest's producers stop while the GPU, back and Vulkan worker threads still
+                // consume (DmaPusher, PushCommand and WaitForHostRead keep making progress): is_powered_on stays true.
+                debug_service.reset();
+                SetShuttingDown(true);
+                exit_locked = false;
+                exit_requested = false;
+                stop_event.request_stop();
+                Common::ADPF::Shutdown();
+                // Reset per-game flags
+                Settings::values.use_squashed_iterated_blend = false;
+                // The frame statistics end in phase 3; the title and ID are read now, with the loader and process alive.
+                stats_program_id = kernel.ApplicationProcess() != nullptr ? kernel.ApplicationProcess()->GetProgramId() : 0;
+                stats_title_known = app_loader && app_loader->ReadTitle(stats_title) == Loader::ResultStatus::Success;
+                if (gpu_core) {
+                    gpu_core->BeginShutdown();
+                }
+                if (host1x_core) {
+                    // A service thread parked in WaitHost/WaitGuest (NvHostCtrl under StallApplication) returns, so that
+                    // CloseServices finishes (E1-B1).
+                    host1x_core->GetSyncpointManager().CancelWaits();
+                }
+                core_timing.SyncPause(false);
+                Network::CancelPendingSocketOperations();
+                kernel.SuspendEmulation(true);
+                kernel.CloseServices();
+                kernel.ShutdownCores();
+                // The guest cores' host threads are joined here, before phase 2 (E1-B1), not after the GPU is reset.
+                cpu_manager.Shutdown();
+                services.reset();
+                service_manager.reset();
+                fs_controller.Reset();
+                cheat_engine.reset();
+                core_timing.ClearPendingEvents();
+                audio_core.reset();
+                // No producer is alive from here on.
+                is_powered_on = false;
+            },
+            [&] {
+                // Phase 2 (StoppingFrontBack): the GPU thread and the split's back are joined; then nothing calls the
+                // front/back hooks, and the syncpoint actions left (Composite's capture GPU::Impl*) are dropped.
+                if (gpu_core) {
+                    gpu_core->StopFrontAndBack();
+                }
+                if (host1x_core) {
+                    lifecycle.NoteDiscards(VideoCommon::SessionDiscard::Syncpoints,
+                                           host1x_core->GetSyncpointManager().ClearPendingActions());
+                }
+                lifecycle.ClearFrontBack();
+            },
+            [&] {
+                // Phase 3 (StoppingRenderFences): the render thread, the fence thread and the pipeline workers, then the
+                // frame statistics, after their last producers.
+                if (gpu_core) {
+                    gpu_core->StopRenderAndFences(stats_program_id, stats_title, stats_title_known);
+                }
+            },
+            [&] {
+                // Phase 4 (DrainingWorker): the Vulkan worker and the present thread drain and the device idles, with
+                // channels, Maxwell3D, shader_notify and the caches alive.
+                if (gpu_core) {
+                    gpu_core->DrainWorker();
+                }
+            });
+        if (!ran) {
+            if (lifecycle.State() == VideoCommon::SessionState::Stopped) {
+                LOG_INFO(Core, "[SessionLifecycle] shutdown requested again: the session is already stopped");
+            }
+            return;
+        }
+        if (lifecycle.Violations() != 0) {
+            LOG_ERROR(Core, "{}", lifecycle.Summary());
+        } else {
+            LOG_INFO(Core, "{}", lifecycle.Summary());
+        }
 
-        // Reset per-game flags
-        Settings::values.use_squashed_iterated_blend = false;
-
-        is_powered_on = false;
-        exit_locked = false;
-        exit_requested = false;
-        if (gpu_core)
-            gpu_core->NotifyShutdown();
-
-        stop_event.request_stop();
-        core_timing.SyncPause(false);
-        Network::CancelPendingSocketOperations();
-        kernel.SuspendEmulation(true);
-        kernel.CloseServices();
-        kernel.ShutdownCores();
-        services.reset();
-        service_manager.reset();
-        fs_controller.Reset();
-        cheat_engine.reset();
-        core_timing.ClearPendingEvents();
         app_loader.reset();
-        audio_core.reset();
+        // GPU::Impl declares the renderer last: it is destroyed before channels and shader_notify.
         gpu_core.reset();
         host1x_core.reset();
         perf_stats.reset();
-        cpu_manager.Shutdown();
         debugger.reset();
         {
             // The channel's event and context hold kernel objects: they go before kernel.Shutdown(). The queued data stays and

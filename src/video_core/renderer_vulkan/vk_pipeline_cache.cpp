@@ -650,6 +650,10 @@ PipelineCache::~PipelineCache() {
     }
 }
 
+size_t PipelineCache::StopWorkers() {
+    return workers.StopAndJoin() + translation_workers.StopAndJoin() + serialization_thread.StopAndJoin();
+}
+
 GraphicsPipeline* PipelineCache::CurrentGraphicsPipeline() {
     if (num_translated.load(std::memory_order_acquire) != 0) {
         AdoptTranslatedGraphicsPipelines();

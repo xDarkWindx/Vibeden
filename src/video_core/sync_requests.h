@@ -3,11 +3,11 @@
 #pragma once
 
 // docs/draw-path-plan.md 32.210: the queue of GPU::Impl's sync operations (RequestSyncOperation, TickWork,
-// WaitForSyncOperation) and its end at shutdown. The threads that serve it (the GPU thread, the back thread under the
-// split, the render thread for a lent draw) are joined by GPU::Impl::NotifyShutdown, while the guest cores still run
-// until Kernel::ShutdownCores joins them. A guest read (GPU::Impl::OnCPURead) that queued its operation after the
-// last serve waited forever and ShutdownCores waited for it: the emulator hung on close (32.206, with read traps,
-// which make those reads frequent). After Stop, a request is dropped without running and its waiter goes on; the
+// WaitForSyncOperation) and its end at shutdown. GPU::Impl::BeginShutdown stops it (shutdown phase 1) while the threads
+// that serve it (the GPU thread, the back thread under the split, the render thread for a lent draw) and the guest cores
+// still run, until Kernel::ShutdownCores joins the cores. A guest read (GPU::Impl::OnCPURead) that queued its
+// operation after the last serve waited forever and ShutdownCores waited for it: the emulator hung on close (32.206,
+// with read traps, which make those reads frequent). After Stop, a request is dropped without running and its waiter goes on; the
 // waiter serves the drop itself, through the same one-at-a-time server, so completions keep the queue's order and a
 // request still running on another server is never left behind by a waiter that returned. Pure (std only).
 

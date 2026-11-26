@@ -173,7 +173,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
             }
             SignalCommand(state, next.fence, next.block);
         }
-        split.Stop();
+        // Shutdown phase 2 (docs/critical-path-study.md 10.7.2): the session ends here; the back is joined without
+        // handing the methods back to this thread.
+        split.Stop(/*session_end=*/true);
     });
 }
 

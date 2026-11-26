@@ -28,6 +28,7 @@
 #include "video_core/macro_turing.h"
 #include "video_core/list_diag/cmd.h"
 #include "video_core/list_diag/thread_mark.h"
+#include "video_core/session_lifecycle.h"
 
 namespace VideoCommon {
 
@@ -194,6 +195,13 @@ void GpuSplit::Stop(bool session_end) {
     wake.fetch_add(1, std::memory_order_seq_cst);
     wake.notify_one();
     back_thread.join();
+    if (session_end) {
+        // E1-B3 (docs/critical-path-study.md 10.7.2, phase 2): the words the front wrote and the back did not run are
+        // dropped with the ring below; counted for the session's [SessionLifecycle] line. A Stop that is not the session's
+        // end drains first, so nothing is left.
+        SessionLifecycle::Current().NoteDiscards(SessionDiscard::Ring,
+                                                 write_position - consumed.load(std::memory_order_acquire));
+    }
     Tegra::Engines::AcquireAnswer::publishing_enabled.store(false, std::memory_order_relaxed);
     CmdDiag::AfterSplitJoin();
     active = false;

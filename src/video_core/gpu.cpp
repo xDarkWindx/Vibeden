@@ -45,6 +45,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/frame_stats_session.h"
+#include "video_core/front_wake.h"
 #include "video_core/gpu.h"
 #include "video_core/render_thread.h"
 #include "video_core/gpu_thread.h"
@@ -307,7 +308,7 @@ struct GPU::Impl {
                                     [this] { return sync_ops.Pending(); });
     }
 
-    /// docs/draw-path-plan.md 32.210: requests dropped because no thread serves them any more (after NotifyShutdown).
+    /// docs/draw-path-plan.md 32.210: requests dropped because no thread serves them any more (after BeginShutdown).
     /// Never silent: the first drop is logged at once, the total when the GPU goes (~Impl).
     void NoteDroppedSyncRequests(u64 dropped) {
         if (dropped != 0 && !sync_drop_logged.exchange(true, std::memory_order_relaxed)) {
@@ -321,7 +322,7 @@ struct GPU::Impl {
 
     void WaitForSyncOperation(const u64 fence) {
         const VideoCommon::BackStats::SyncWaitTimer sync_timer; // GW: by guest core and caller, only with its line
-        // docs/draw-path-plan.md 32.210: after NotifyShutdown the waiter drops the queue itself (no thread serves it);
+        // docs/draw-path-plan.md 32.210: after BeginShutdown the waiter drops the queue itself (no thread serves it);
         // a wait that passes 2 s says who waits on what, once per wait (the diagnostic of a hang this does not cover).
         sync_ops.Wait(
             fence, [this] { ServeSyncRequests(); },
@@ -397,22 +398,47 @@ struct GPU::Impl {
         gpu_thread.StartThread(*renderer, renderer->Context(), scheduler);
     }
 
-    void NotifyShutdown() {
-        gpu_thread.NotifyShutdown();
-        // docs/draw-path-plan.md 32.210: the GPU thread (and the back and render threads with it) is joined, and the guest
-        // cores still run until Kernel::ShutdownCores joins them: a sync operation queued from here on (or queued after
-        // the last serve) would never run, its guest thread would never return and ShutdownCores would wait for it.
+    void BeginShutdown() {
+        shutting_down.store(true, std::memory_order::relaxed);
+        // docs/draw-path-plan.md 32.210 and E1-B1 (docs/critical-path-study.md 10.7.1): the guest cores still run until
+        // Kernel::ShutdownCores joins them, and their waits on a sync operation (OnCPURead, WaitForComposite,
+        // WaitForSyncOperation) must return: from here on a request is dropped without running and its waiter goes on.
+        // The GPU thread stays alive and keeps consuming command lists (DmaPusher, PushCommand).
         sync_ops.Stop();
         ServeSyncRequests();
-        if (VideoCommon::BackStats::Enabled()) {
-            // The GPU thread is joined; the application process and its loader are still alive here.
-            std::string title;
-            const bool title_known = system.GetGameName(title) == Loader::ResultStatus::Success;
-            frame_stats.End(system.GetApplicationProcessProgramID(), title, title_known);
+        VideoCommon::CmdDiag::Cancel(true);
+        WakeFront();
+    }
+
+    void StopFrontAndBack() {
+        WakeFront();
+        // Joins the GPU thread; the end of its loop joins the split's back (GpuSplit::Stop with session_end).
+        gpu_thread.NotifyShutdown();
+        // What was queued after the GPU thread's last serve is dropped here (its waiters are gone or went on).
+        ServeSyncRequests();
+    }
+
+    void StopRenderAndFences(u64 program_id, const std::string& title, bool title_known) {
+        if (renderer) {
+            renderer->StopThreads();
         }
-        std::unique_lock lk{sync_mutex};
-        shutting_down.store(true, std::memory_order::relaxed);
-        sync_cv.notify_all();
+        if (VideoCommon::BackStats::Enabled()) {
+            // E1-B2: after the last producers of statistics and pipeline refusals (render thread, pipeline workers).
+            frame_stats.End(program_id, title, title_known);
+        }
+    }
+
+    void DrainWorker() {
+        if (renderer) {
+            renderer->DrainWorker();
+        }
+    }
+
+    /// A front waiting with a channel suspended looks at its stop request at once.
+    static void WakeFront() {
+        if (VideoCommon::FrontWake::enabled.load(std::memory_order_relaxed)) {
+            VideoCommon::FrontWake::SessionEvent().Notify(VideoCommon::FrontWake::Origin::Command);
+        }
     }
 
     /// Obtain the CPU Context
@@ -671,10 +697,7 @@ struct GPU::Impl {
 
     std::array<std::list<u32>, Service::Nvidia::MaxSyncPoints> syncpt_interrupts;
 
-    std::mutex sync_mutex;
     std::mutex device_mutex;
-
-    std::condition_variable sync_cv;
 
     /// The sync operations' queue, its fences and its end at shutdown (docs/draw-path-plan.md 32.210).
     VideoCommon::SyncRequests sync_ops;
@@ -862,8 +885,20 @@ void GPU::Start() {
     impl->Start();
 }
 
-void GPU::NotifyShutdown() {
-    impl->NotifyShutdown();
+void GPU::BeginShutdown() {
+    impl->BeginShutdown();
+}
+
+void GPU::StopFrontAndBack() {
+    impl->StopFrontAndBack();
+}
+
+void GPU::StopRenderAndFences(u64 program_id, const std::string& title, bool title_known) {
+    impl->StopRenderAndFences(program_id, title, title_known);
+}
+
+void GPU::DrainWorker() {
+    impl->DrainWorker();
 }
 
 void GPU::WaitForIdle() {
