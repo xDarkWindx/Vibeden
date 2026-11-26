@@ -14,6 +14,7 @@
 #include "common/thread.h"
 
 #include "core/hle/service/vi/vsync_manager.h"
+#include "core/service_stop.h"
 
 namespace Core {
 class System;
@@ -37,6 +38,11 @@ public:
     explicit Conductor(Core::System& system, Container& container, DisplayList& displays);
     ~Conductor();
 
+    /// Unschedules the composition event and joins the VSyncThread, once (docs/critical-path-study.md 10.14).
+    /// Container::OnTerminate calls it in shutdown phase 1, while the GPU thread still consumes; the destructor calls it
+    /// again as a no-op. The caller must not hold the Container's lock: the VSyncThread takes it to compose.
+    void Stop();
+
     void LinkVsyncEvent(u64 display_id, Event* event);
     void UnlinkVsyncEvent(u64 display_id, Event* event);
 
@@ -53,6 +59,7 @@ private:
     std::shared_ptr<Core::Timing::EventType> m_event;
     Common::Event m_signal;
     std::jthread m_thread;
+    Core::StopOnce m_stop_once;
 
 private:
     s32 m_swap_interval = 1;
