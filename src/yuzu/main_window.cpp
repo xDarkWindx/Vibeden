@@ -1872,7 +1872,8 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
             OnPauseGame();
         }
     } else {
-        if (!QtCommon::emu_thread->IsRunning() && auto_paused) {
+        if (!QtCommon::emu_thread->IsRunning() && auto_paused &&
+            frontend_return.State() == DesktopTheme::FrontendReturnState::InGame) {
             auto_paused = false;
             OnStartGame();
         }
@@ -2263,6 +2264,12 @@ bool MainWindow::OnShutdownBegin() {
         perf_overlay = nullptr;
     }
 
+    frontend_return.BeginStopping();
+    ++frontend_return_menu_gen;
+    if (frontend_return_menu) {
+        frontend_return_menu->close();
+        frontend_return_menu.clear();
+    }
     QtCommon::system->SetShuttingDown(true);
     discord_rpc->Pause();
 

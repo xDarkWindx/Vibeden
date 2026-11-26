@@ -11,6 +11,7 @@ enum class FrontendReturnState {
     Idle,
     InGame,
     InFrontendMenu,
+    Stopping,
 };
 
 // Pure state machine for returning to the frontend menu during gameplay (3d-B2).
@@ -74,6 +75,16 @@ public:
         was_fullscreen = false;
         single_window = false;
         return result;
+    }
+
+    void BeginStopping() {
+        if (state == FrontendReturnState::InGame ||
+            state == FrontendReturnState::InFrontendMenu) {
+            state = FrontendReturnState::Stopping;
+            paused_by_return = false;
+            was_fullscreen = false;
+            single_window = false;
+        }
     }
 
     void EndSession() {
