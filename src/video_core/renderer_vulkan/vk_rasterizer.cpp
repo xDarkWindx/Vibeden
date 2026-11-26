@@ -2633,6 +2633,13 @@ void RasterizerVulkan::ForecastDraw(bool indirect, bool texture, const GraphicsP
 }
 
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
+    // diag_skip=draws|draws-dispatches: before the carried words, the post and the lend. With render_thread=on TryPostDraw
+    // refuses a diagnostic draw and the lend would hand every skipped draw to R synchronously, which measured the lend and
+    // not the back without draws (docs/critical-path-study.md 10.27). DrawDirect and DrawCarriedDirect keep their own test.
+    if (VideoCommon::DiagSkip::SkipsDrawAtEntry(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(true);
+        return;
+    }
     // SL-5 (gpu_written_lists=indirect, the slots exist only then): an array draw may take carried words.
     if (list_slots && !is_indexed) [[unlikely]] {
         if (DrawCarried(instance_count)) {
@@ -2813,6 +2820,11 @@ void RasterizerVulkan::ReadCarriedDraw(VideoCommon::ListIndirect::DrawReadBack r
 }
 
 void RasterizerVulkan::DrawIndirect() {
+    // As Draw: a skipped indirect draw is not lent to R (docs/critical-path-study.md 10.27).
+    if (VideoCommon::DiagSkip::SkipsDrawAtEntry(diag_skip)) [[unlikely]] {
+        NoteDiagSkipped(true);
+        return;
+    }
     if (render_thread && !render_thread->OnRender()) [[unlikely]] {
         if (render_thread_on) {
             NoteLend(VideoCommon::RenderView::LendReason::Indirect);

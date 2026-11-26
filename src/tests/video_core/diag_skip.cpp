@@ -28,6 +28,15 @@ TEST_CASE("policy diag_skip: each mode removes exactly its part of the rasterize
     CHECK(DS::SkipsDispatch(DS::Mode::DrawsDispatches));
 }
 
+TEST_CASE("policy diag_skip: a skipped draw is decided at entry, before it is posted or lent", "[policy-pure]") {
+    // docs/critical-path-study.md 10.27: the entries (Draw, DrawIndirect) skip at entry only in the modes without draws;
+    // draw-calls prepares every draw and goes the normal way, and a dispatch is not a draw.
+    CHECK_FALSE(DS::SkipsDrawAtEntry(DS::Mode::Off));
+    CHECK_FALSE(DS::SkipsDrawAtEntry(DS::Mode::DrawCalls));
+    CHECK(DS::SkipsDrawAtEntry(DS::Mode::Draws));
+    CHECK(DS::SkipsDrawAtEntry(DS::Mode::DrawsDispatches));
+}
+
 TEST_CASE("policy diag_skip: the mode order, the names and the warning text follow the registry", "[policy-pure]") {
     namespace P = Core::Policy;
     // The rasterizer casts the projection of the policy to the mode: both enumerations keep the registry's order.

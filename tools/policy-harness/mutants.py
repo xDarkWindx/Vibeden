@@ -163,6 +163,8 @@ MUTATIONS = [
     ("dsk-call-not-skipped", DSK, r'return mode == Mode::DrawCalls;', 'return mode == Mode::DrawCalls && false;'),
     ("dsk-draw-skipped-in-calls", DSK, r'return mode == Mode::Draws \|\| mode == Mode::DrawsDispatches;', 'return mode != Mode::Off;'),
     ("dsk-draw-not-skipped-with-dispatches", DSK, r'return mode == Mode::Draws \|\| mode == Mode::DrawsDispatches;', 'return mode == Mode::Draws;'),
+    ("dsk-entry-lends-skipped-draws", DSK, r'return SkipsDraw\(mode\);', 'return SkipsDraw(mode) && false;'),
+    ("dsk-entry-skips-draw-calls", DSK, r'return SkipsDraw\(mode\);', 'return mode != Mode::Off;'),
     ("dsk-dispatch-skipped-in-draws", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::Draws || mode == Mode::DrawsDispatches;'),
     ("dsk-dispatch-not-skipped", DSK, r'return mode == Mode::DrawsDispatches;', 'return mode == Mode::DrawsDispatches && false;'),
     ("dsk-enum-order-swapped", DSK, r'DrawCalls = 1, Draws = 2,', 'DrawCalls = 2, Draws = 1,'),

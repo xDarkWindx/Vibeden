@@ -19,6 +19,11 @@ enum class Mode : unsigned char { Off = 0, DrawCalls = 1, Draws = 2, DrawsDispat
 [[nodiscard]] constexpr bool SkipsDraw(Mode mode) noexcept {
     return mode == Mode::Draws || mode == Mode::DrawsDispatches;
 }
+/// The entries test this before they carry words, post or lend the draw: with render_thread=on a draw lent to the render
+/// thread only to be skipped there measures the lend, not the back without draws (docs/critical-path-study.md 10.27).
+[[nodiscard]] constexpr bool SkipsDrawAtEntry(Mode mode) noexcept {
+    return SkipsDraw(mode);
+}
 /// DispatchCompute returns at entry.
 [[nodiscard]] constexpr bool SkipsDispatch(Mode mode) noexcept {
     return mode == Mode::DrawsDispatches;

@@ -706,3 +706,14 @@ O E1 ainda fica aberto. O delta passou a esperar liberações já em andamento e
 Para fechar, toda mudança que reaproveite uma faixa ainda em uso precisa aguardar o fim do trabalho que depende dela. A confirmação deve cobrir tanto uma nova reserva no mesmo endereço quanto a troca da memória por trás de um endereço que já estava reservado.
 
 A sonda confirmou o comportamento do alocador e da fila de liberações. O efeito em jogo segue pendente. O custo da proteção adicional nas leituras e escritas também ainda não foi medido.
+
+### 10.27 Relato: diag_skip pula antes de emprestar o draw (codador, 2026-11-26; sobre `0d1c192d`)
+
+O rótulo 10.26 já era do parecer do revisor; este usa o seguinte. Com `render_thread=on` (o padrão), `diag_skip=draws|draws-dispatches` não media o back sem desenhar: `Draw` chamava `TryPostDraw`, que recusa todo draw com `facts.diagnostic`, e então emprestava o draw (`LendDraw`, síncrono E para R); só `DrawDirect` pulava, na R. A sonda medeu um empréstimo por draw. **O teto de E2 em 9.4 (29,2 ms, `diag_skip=draws`) está retirado por esse artefato e precisa ser medido de novo** (a linha `Back thread` deve mostrar `prepare draw` 0 e a R perto de ociosa, sem o giro +63%).
+
+- Correção: `SkipsDrawAtEntry(diag_skip)` (`diag_skip.h`) testado no topo de `Draw` e de `DrawIndirect`, antes do post e do empréstimo. `DrawCarried` só é chamado por `Draw`, então fica coberto pelo teste dele (os testes internos de `DrawDirect` e `DrawCarriedDirect` ficam). Com `diag_skip=off` é um desvio `[[unlikely]]` num membro lido no construtor.
+- `DispatchCompute` não é emprestado nem postado: roda na E, depois de `CatchUpRender`, que sem draws postados não espera. Sem problema.
+- Entrada de malha: não é entrada própria, é o lançamento dentro de `PrepareDraw`; `draw-calls` o pula como a chamada do draw.
+- `draw-calls` prepara todo draw e segue o caminho normal (posta ou empresta como no padrão): `facts.diagnostic` recusa o post, então cada draw é emprestado. É o mesmo custo de empréstimo, mas aí ele faz parte do que o modo mede (preparar sem gravar); ler com isso em mente.
+- `DrawTexture` não é pulado por nenhum modo (nem antes, nem agora), e é emprestado.
+- Só um jogo mostra o efeito: o teste puro cobre a decisão, não a ordem das chamadas no rasterizador.
