@@ -16,7 +16,8 @@ CXX=os.environ.get('CXX','g++')
 # Include flags (the fmt 10+ headers on a cloud image with fmt 9) come from CMD_DIAG_INCLUDES, as in run.sh.
 MUTANTS={
  'maxwell-early-run':('engines/maxwell_3d.cpp','if (amount == methods_pending) {','if (amount != 0) {'),
- 'kepler-early-run':('engines/kepler_compute.cpp','methods_pending - i <= 1, segment','true, segment'),
+ # Three loops in KeplerCompute::FrontCallMultiMethod pass this flag; the case of this name reaches the first (registers 0xe00 and up).
+ 'kepler-early-run':('engines/kepler_compute.cpp','method >= 0xe00 && method < fs.registers.size()) {\n        for (u32 i = 0; i < amount; ++i) {\n            FrontCallMethod(system, split, method, base_start[i], methods_pending - i <= 1, segment','method >= 0xe00 && method < fs.registers.size()) {\n        for (u32 i = 0; i < amount; ++i) {\n            FrontCallMethod(system, split, method, base_start[i], true, segment'),
  'maxwell-drop-continuation':('engines/maxwell_3d.cpp','fs.parameters.insert(fs.parameters.end(), base_start, base_start + amount);','fs.parameters.assign(base_start, base_start + amount);'),
  'kepler-drop-continuation':('engines/kepler_compute.cpp','fs.parameters.push_back(argument);','fs.parameters.assign(1, argument);'),
  'compute-front-as-observed':('dma_pusher.cpp','''if constexpr (Observe) if (command_observation) command_observation->Missing(VideoCommon::CmdDiag::Route::FrontConsumed, num_methods);
