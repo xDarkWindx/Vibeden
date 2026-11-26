@@ -138,7 +138,7 @@ FSN = {
     "fsn-md-value-of-the-wrong-word": ("values != nullptr ? values[word] : 0", "values != nullptr ? values[words - 1 - word] : 0"),
     "fsn-md-value-lost": ("mechanism.NoteUpload(env, address, value, position);", "mechanism.NoteUpload(env, address, 0, position);"),
     "fsn-md-wait-for-idle-not-noted": ("    } else if (method == MAXWELL3D_REG_INDEX(wait_for_idle)) {\n        sink.HostWait(position);\n    }", "    }"),
-    "fsn-md-host-wait-ignored": ("void HostWait(std::uint64_t) { mechanism.NoteHostWait(); }", "void HostWait(std::uint64_t) {}"),
+    "fsn-md-host-wait-ignored": ("void HostWait(std::uint64_t) { mechanism.NoteHostWait(VideoCommon::MacroReadSim::Source::HostWait3DIdle); }", "void HostWait(std::uint64_t) {}"),
     "fsn-md-draw-drops-the-snapshots": ("void Draw(std::uint64_t) {} // draws do not drop", "void Draw(std::uint64_t position) { mechanism.NoteUnranged(position); } // draws do not drop"),
     "fsn-md-report-of-four-bytes": ("mechanism.NoteWrite(env, address, 16, position);", "mechanism.NoteWrite(env, address, 4, position);"),
     "fsn-md-unranged-ignored": ("void Unranged(std::uint64_t position) { mechanism.NoteUnranged(position); }", "void Unranged(std::uint64_t) {}"),
