@@ -1561,31 +1561,79 @@ void ExerciseReturnToFrontendFilter() {
     const ReturnToFrontendFilter::Sequence seq{
         .npad = NpadButton::Plus,
         .home = 1,
-        .capture = 0,
+        .capture = 1,
     };
     p1.Configure(seq, 10, [&](u64 gen) { p1_events.push_back(gen); });
     hh.Configure(seq, 10, [&](u64 gen) { hh_events.push_back(gen); });
 
-    // Partial chord passes through to the game unchanged and does not trigger.
-    CHECK(p1.FilterNpad(NpadButton::A, 1, 0, true).raw == NpadButton::A);
-    CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true).raw == NpadButton::A);
+    // Partial chord passes through to the game (including Home/Capture) and does not trigger.
+    const auto partial = p1.FilterButtons(1, NpadButton::A, 1, 0, true);
+    CHECK(partial.npad.raw == NpadButton::A && partial.home.raw == 1 && partial.capture.raw == 0);
+    CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true, 2).raw == NpadButton::A);
     CHECK(p1_events.empty() && !p1.IsLocked());
 
-    // Completing the chord on Player1 suppresses bits, locks Player1, and leaves Handheld open.
-    CHECK(p1.FilterNpad(NpadButton::Plus | NpadButton::B, 1, 0, true).raw == NpadButton::None);
+    // Completing the chord on Player1 suppresses Npad, Home and Capture, locks Player1, leaves Handheld open.
+    const auto fired = p1.FilterButtons(3, NpadButton::Plus | NpadButton::B, 1, 1, true);
+    CHECK(fired.npad.raw == NpadButton::None && fired.home.raw == 0 && fired.capture.raw == 0);
     CHECK(p1.IsLocked() && p1_events.size() == 1 && p1_events[0] == 10);
-    CHECK(hh.FilterNpad(NpadButton::B, 0, 0, true).raw == NpadButton::B);
+    CHECK(hh.FilterNpad(NpadButton::B, 0, 0, true, 1).raw == NpadButton::B);
     CHECK(!hh.IsLocked() && hh_events.empty());
 
-    // Arming the release guard keeps Player1 locked while any chord button stays held, then reopens.
+    // 3d-B1: same-session Configure keeps the lock intact.
+    p1.Configure(seq, 10, [&](u64 gen) { p1_events.push_back(gen); });
+    CHECK(p1.IsLocked());
+
+    // 3d-B1: ArmReleaseGuard holds ALL buttons still pressed on exit (including B) and ignores
+    // stale out-of-order samples and turbo off-cycles until physical release.
     p1.ArmReleaseGuard();
-    CHECK(p1.FilterNpad(NpadButton::Plus, 0, 0, true).raw == NpadButton::None && p1.IsLocked());
-    CHECK(p1.FilterNpad(NpadButton::None, 1, 0, true).raw == NpadButton::None && p1.IsLocked());
-    CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true).raw == NpadButton::A && !p1.IsLocked());
+    // Stale sample_seq (2 < 3) cannot unlock or re-trigger.
+    CHECK(p1.FilterNpad(NpadButton::None, 0, 0, true, 2).raw == NpadButton::None && p1.IsLocked());
+    // Turbo off-cycle (mask = None) while Plus is physically down does not unlock.
+    CHECK(p1.FilterNpad(NpadButton::Plus, 0, 0, true, 4, NpadButton::None).raw == NpadButton::None &&
+          p1.IsLocked());
+    // Chord released, but B (held on menu exit) is still down -> stays locked.
+    CHECK(p1.FilterNpad(NpadButton::B, 0, 0, true, 5).raw == NpadButton::None && p1.IsLocked());
+    // Releasing everything reopens delivery.
+    CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true, 6).raw == NpadButton::A && !p1.IsLocked());
+
+    // 3d-B1: LockForMenu (e.g. keyboard open) also retains B held on exit.
+    CHECK(hh.FilterNpad(NpadButton::B, 0, 0, true, 2).raw == NpadButton::B);
+    hh.LockForMenu();
+    hh.ArmReleaseGuard();
+    CHECK(hh.FilterNpad(NpadButton::B, 0, 0, true, 3).raw == NpadButton::None && hh.IsLocked());
+    CHECK(hh.FilterNpad(NpadButton::None, 0, 0, true, 4).raw == NpadButton::None && !hh.IsLocked());
 
     // Disconnection clears retained lock state on that device.
-    CHECK(hh.FilterNpad(NpadButton::Plus, 1, 0, true).raw == NpadButton::None && hh.IsLocked());
-    CHECK(hh.FilterNpad(NpadButton::None, 0, 0, false).raw == NpadButton::None && !hh.IsLocked());
+    CHECK(hh.FilterNpad(NpadButton::Plus, 1, 1, true, 5).raw == NpadButton::None && hh.IsLocked());
+    CHECK(hh.FilterNpad(NpadButton::None, 0, 0, false, 6).raw == NpadButton::None && !hh.IsLocked());
+
+    // 3d-B4: ClearCallback + alive token + QPointer prevent invocation after session end / destruction.
+    auto alive = std::make_shared<std::atomic<bool>>(true);
+    int delivered = 0;
+    {
+        QPointer<QWidget> receiver = new QWidget();
+        p1.Configure(seq, 11, [receiver, alive, &delivered](u64) {
+            if (!alive->load() || !receiver) {
+                return;
+            }
+            ++delivered;
+        });
+        p1.ClearCallback();
+        CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 7).raw == NpadButton::None);
+        CHECK(delivered == 0);
+        // Simulate in-flight callback copied before ClearCallback, executed after destruction.
+        p1.SetSessionGeneration(12);
+        p1.Configure(seq, 12, [receiver, alive, &delivered](u64) {
+            if (!alive->load() || !receiver) {
+                return;
+            }
+            ++delivered;
+        });
+        alive->store(false);
+        delete receiver.data();
+        CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 8).raw == NpadButton::None);
+        CHECK(delivered == 0);
+    }
 
     // FrontendReturnMachine state transitions, prior pause preservation, and session generation.
     DesktopTheme::FrontendReturnMachine machine;
@@ -1623,21 +1671,29 @@ void ExerciseSearchKeyboard() {
     int open_y = 0;
     int open_filter = 0;
     int open_main = 0;
+    DesktopTheme::FrontendReturnMachine ret_machine;
+    ret_machine.BeginSession();
     QPointer<DesktopTheme::SearchKeyboard> modal;
     DesktopTheme::ControllerRouter::Env env;
-    env.game_owns_input = [] { return false; };
+    env.game_owns_input = [&] {
+        return ret_machine.State() == DesktopTheme::FrontendReturnState::InGame;
+    };
     env.fallback = [&]() -> QWidget* { return f.base.list->CurrentView(); };
     env.regions = [&] { return f.host->FocusRegions(); };
     env.open_search = [&] {
         auto* search = f.base.list->SearchPart();
         QPointer<QWidget> ret = QApplication::focusWidget();
-        if (!search->isVisible()) {
-            f.base.list->SetFilterVisible(true);
-        }
+        const bool opened_transient = f.base.list->ShowTransientSearch();
         auto* edit = search->findChild<QLineEdit*>();
         CHECK(edit != nullptr);
-        modal = new DesktopTheme::SearchKeyboard(edit, ret, f.base.list->CurrentView(),
-                                                  &f.base.window);
+        modal = new DesktopTheme::SearchKeyboard(
+            edit, ret, [&] { return f.base.list->CurrentView(); },
+            [&, opened_transient] {
+                if (opened_transient) {
+                    f.base.list->HideTransientSearch();
+                }
+            },
+            &f.base.window);
         modal->setAttribute(Qt::WA_DeleteOnClose);
         modal->open();
     };
@@ -1648,12 +1704,31 @@ void ExerciseSearchKeyboard() {
     DesktopTheme::ControllerRouter router(&f.base.window, std::move(env));
     f.base.window.activateWindow();
     CHECK(QTest::qWaitForWindowActive(&f.base.window));
+
+    // 3d-B2: ControllerRouter is unblocked in InFrontendMenu and navigates an open QMenu.
+    CHECK(ret_machine.TryEnterMenu(ret_machine.SessionGen(), true, false, true));
+    {
+        QMenu menu(&f.base.window);
+        int clicked = 0;
+        menu.addAction(QStringLiteral("Continue"), &menu, [&] { ++clicked; });
+        menu.addAction(QStringLiteral("Stop"), &menu, [&] {});
+        menu.popup(f.base.window.mapToGlobal(QPoint(20, 20)));
+        QApplication::processEvents();
+        router.Press(DesktopTheme::PadButton::Down, true);
+        router.Press(DesktopTheme::PadButton::A, true);
+        QApplication::processEvents();
+        CHECK(clicked == 1);
+    }
+    (void)ret_machine.LeaveMenu(true);
+    ret_machine.EndSession();
+
     auto* view = f.base.list->CurrentView();
     view->setFocus(Qt::OtherFocusReason);
     QApplication::processEvents();
     CHECK(QApplication::focusWidget() == view);
 
     // X opens the transient search field and the modal SearchKeyboard.
+    const auto boots_before = f.base.boots.size();
     router.Press(DesktopTheme::PadButton::X, true);
     QApplication::processEvents();
     CHECK(f.base.list->SearchPart()->isVisible());
@@ -1677,7 +1752,7 @@ void ExerciseSearchKeyboard() {
         CHECK(btn->isVisible() && modal->rect().contains(btn->geometry()));
     }
 
-    // Arrows + A type into the search field and filter GameList.
+    // Arrows + A type into the search field and filter GameList without booting.
     router.Press(DesktopTheme::PadButton::Right, true); // 'A' -> 'B'
     router.Press(DesktopTheme::PadButton::A, true);
     QApplication::processEvents();
@@ -1685,20 +1760,29 @@ void ExerciseSearchKeyboard() {
     CHECK(edit && edit->text() == QStringLiteral("B"));
     auto* item_view = f.base.list->CollectionPart()->findChild<QAbstractItemView*>();
     CHECK(item_view && item_view->model()->rowCount() == 1);
+    CHECK(f.base.boots.size() == boots_before);
 
-    // B closes the modal and returns focus to the live trigger (view).
+    // 3d-B3: B closes the modal, hides the transient search bar again, and returns focus to view.
     router.Press(DesktopTheme::PadButton::B, true);
     QApplication::processEvents();
     CHECK(!modal && QApplication::activeModalWidget() == nullptr);
+    CHECK(!f.base.list->SearchPart()->isVisible());
     f.base.window.activateWindow();
     CHECK(QTest::qWaitForWindowActive(&f.base.window));
     CHECK(QApplication::focusWidget() == view);
+    CHECK(f.base.boots.size() == boots_before);
 
-    // Done button also closes and restores focus; physical typing in SearchField does not open modal.
+    // 3d-B3: If the active collection view changes while the modal is open, Done focuses the new CurrentView.
     router.Press(DesktopTheme::PadButton::X, true);
     QApplication::processEvents();
     CHECK(modal && QApplication::activeModalWidget() == modal);
     CHECK(QTest::qWaitForWindowActive(modal));
+    f.base.list->SetCollectionView(Settings::GameListMode::TreeView);
+    QApplication::processEvents();
+    auto* new_view = f.base.list->CurrentView();
+    CHECK(new_view != view);
+    CHECK(!view->isVisible());
+    CHECK(new_view->isVisible());
     auto* clear_btn = modal->findChild<QPushButton*>(QStringLiteral("key_clear"));
     auto* done_btn = modal->findChild<QPushButton*>(QStringLiteral("key_done"));
     CHECK(clear_btn && done_btn);
@@ -1707,16 +1791,24 @@ void ExerciseSearchKeyboard() {
     done_btn->click();
     QApplication::processEvents();
     CHECK(!modal && QApplication::activeModalWidget() == nullptr);
+    CHECK(!f.base.list->SearchPart()->isVisible());
     f.base.window.activateWindow();
     CHECK(QTest::qWaitForWindowActive(&f.base.window));
-    CHECK(QApplication::focusWidget() == view);
+    CHECK(QApplication::focusWidget() == new_view);
+    CHECK(f.base.boots.size() == boots_before);
 
+    // Physical typing in SearchField does not open the modal; explicit Return on a single match boots once.
+    f.base.list->SetCollectionView(Settings::GameListMode::GridView);
+    CHECK(f.base.list->ShowTransientSearch());
     edit->setFocus(Qt::OtherFocusReason);
-    QTest::keyClicks(edit, QStringLiteral("Alpha"));
+    QTest::keyClicks(edit, QStringLiteral("B"));
+    CHECK(QApplication::activeModalWidget() == nullptr);
+    CHECK(edit->text() == QStringLiteral("B"));
+    CHECK(f.base.boots.size() == boots_before);
     QTest::keyClick(edit, Qt::Key_Return);
     QApplication::processEvents();
-    CHECK(QApplication::activeModalWidget() == nullptr);
-    CHECK(edit->text() == QStringLiteral("Alpha"));
+    CHECK(f.base.boots.size() == boots_before + 1);
+    f.base.list->HideTransientSearch();
 }
 
 } // namespace
