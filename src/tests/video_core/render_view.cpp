@@ -2832,7 +2832,7 @@ TEST_CASE("PD2-WFI: a report followed by four WFIs charges only the real seal", 
     const auto reserved = budget.Room();
     for (int i = 0; i < 4; ++i) {
         REQUIRE(budget.TryReserveWfi());
-        CHECK(budget.Room().packets == (i == 0 ? 4 : 3));
+        CHECK(budget.Room().packets == (i == 0 ? std::size_t{4} : std::size_t{3}));
         budget.CommitWfi();
         CHECK(budget.Room().packets == 3);
         CHECK(budget.Room().slices == reserved.slices);
