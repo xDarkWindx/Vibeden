@@ -54,7 +54,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
 | **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2 |
 | **Programa estrutural antes dos cortes pequenos** (usuário, 2026-11-26): fases E0 a E5; nenhum corte de 1 a 2 ms escolhido por perfil de uma thread entra antes do fim delas | `critical-path-study.md` 10 |
-| **Ordem do programa por causa e consequência** (usuário e Neon, 2026-11-26): E0 e E1, E5, E3, E4, E2; as fases de fundação se julgam pela grandeza direta, pelo FE e pelo Ocarina não piorar, e o quadro do Ocarina decide em E2 | `critical-path-study.md` 10.3 |
+| **Ordem do programa por causa e consequência** (usuário e Neon, 2026-11-26): E0 e E1, E5, E3, E4, E2; as fases de fundação se julgam pela grandeza direta, pelo FE e pelo Ocarina não piorar, e o quadro do Ocarina decide em E2 | `AGENTS.md` 4.2; `critical-path-study.md` 10.3 |
 | **Marco: Ocarina a ~60 FPS (16,7 ms) embaixo da sacada** (usuário, 2026-11-26; a praça do FE foi cogitada e trocada pelo Ocarina, que tem mais espaço) | `critical-path-study.md` 10 |
 | **Base nova é o padrão no `dev` e no `main`** (usuário, 2026-11-26): as 11 políticas de 32.215, mais as que já eram padrão no `dev` (`acquire_answer=noted`, `front_publish=back-idle`, `macro_memory_reads=snapshot`, `collector_reach=skip-free`); o exato de cada uma segue selecionável e o perfil `antigo` volta o conjunto anterior | `draw-path-plan.md` 32.215, 32.221; `env-switches.md` |
 | **Rodadas pelo testador, sempre `medio`, print só quando preciso**; o Ocarina se mede embaixo da sacada desde `191f87a1` (não se compara em absoluto com a sacada) | `handoff-tester.md`; `measurement.md` |
@@ -65,7 +65,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | Grão segurado 4 B (`grain-4`), D1/T4.0/T4.1 ligados; janela de storage nativo 8 MiB (`MARK`/`SYNC`) | `t4-coherence-fix-plan.md` 4.1, 9; `gpu-contract-inventory.md` 7.9.22 |
 | `contained_images=discard` (mitigação com alarme `[ContainedImages]`), `native_gpu_time=nanoseconds`, `native_form_bits=warn`, HMMA compacto padrão, releitura de macro Switch 2 opt-in | `gpu-contract-inventory.md` 7.10.27; `ocarina-walk-design.md` 9.1; `native-shader-gaps.md` S16; `hmma-design.md` |
 | `uniform_stream_reuse=keep` (`BC-U2`): mitigação relaxada, padrão `off`, **sem ganho medido**; sai na poda de E1 | `draw-path-plan.md` 32.92, 32.148 |
-| Item de desempenho diz qual grandeza move, a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide | `draw-path-plan.md` 32.116; `critical-path-study.md` 10.3 |
+| Item de desempenho diz qual grandeza move, a faixa prevista e o que o derruba, e ganha "previsto X, medido Y" depois da build; contador por sítio não decide, salvo na fundação (`AGENTS.md` 4.2), onde decide a grandeza direta | `draw-path-plan.md` 32.116; `critical-path-study.md` 10.3 |
 
 ## 5. Retirado
 

@@ -16,6 +16,7 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
   medida, por um caminho que a peça abre e que o parecer mostra com `arquivo:linha`; ou uma obrigação que falta
   (`AGENTS.md` 4.1, 5.1, 5.6, a seção 6, teste que passa com e sem a correção). Invariante violada só em teoria,
   corrida sem efeito mostrado, hipótese, forma e arquitetura são **[D]**, com o que transformaria a deixa em [B].
+  Em fundação (`AGENTS.md` 4.2) a forma é a entrega: faltar o que a fase seguinte precisa, dito no plano, é [B].
 - **Não faz:** escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo;
   repetir teste já rodado e relatado; commitar código (só documentos).
 

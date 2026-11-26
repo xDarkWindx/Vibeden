@@ -18,11 +18,12 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
 ## 2. Desenho, pedido e lote
 
 - **Desempenho começa por experimento** (`AGENTS.md` 4.1; usuário, 2026-11-22): o planejador não abre rodada de
-  desenho nem de revisão para item de desempenho sem medida de ganho. O pedido é curto: o que a referência faz (arquivo
+  desenho nem de revisão para item de desempenho sem medida de ganho, salvo fundação (`AGENTS.md` 4.2), que tem
+  desenho antes do código. O pedido é curto: o que a referência faz (arquivo
   e símbolo), a política e o padrão desligado, a grandeza que move e a faixa prevista, o que o derruba, a partida que o
   usuário roda. Experimentos vão juntos num build, uma política cada; peças que só rendem juntas medem-se juntas primeiro e
   separadas depois. Com ganho e imagem certa: desenho
-  curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada.
+  curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada (fundação: se julga pela grandeza direta, `AGENTS.md` 4.2).
   Diagnóstico novo só quando o experimento não responde mais barato.
 - **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a
   investigação pede código; (2) uma revisão, [B] e [D] juntos; (3) fechamento: o planejador confere as deixas no código,

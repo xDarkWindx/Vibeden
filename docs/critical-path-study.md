@@ -84,7 +84,7 @@ base; o que difere dela está dito em cada linha.
   E3 passa à frente enquanto ele se resolve; E4 espera E5 de qualquer forma, e E2 fica por último.
 - **Régua das fases de fundação (E5, E3, E4):** até E2 a trás é o muro do Ocarina, então o quadro dele pouco muda.
   Cada uma se julga pela grandeza direta que diz mover, pelo quadro do FE na praça e pelo Ocarina não piorar; o quadro
-  do Ocarina decide em E2. "Sem ganho apaga-se" (`AGENTS.md` 4.1) lê essa régua, não o quadro do Ocarina.
+  do Ocarina decide em E2. É a regra de fundação de `AGENTS.md` 4.2: ninguém se apaga pelo quadro do Ocarina.
 - **Cada fase sai com:** a grandeza que diz mover, medida antes e depois na mesma sessão; "previsto X, medido Y" na
   linha da fase; as políticas que ela torna velhas fora no commit seguinte à promoção; o código novo no arquivo do
   seu assunto, não nos três grandes (`vk_rasterizer.cpp` 5.980 linhas, `buffer_cache.h` 4.662,

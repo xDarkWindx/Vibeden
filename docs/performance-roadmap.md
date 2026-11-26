@@ -89,9 +89,12 @@ Ocarina com o mesmo código (`AGENTS.md` 4).
 
 - Antes de pesquisar ou propor, procure em `findings.md`: quase tudo o que parece ideia nova já foi medido.
 - Uma hipótese, uma medida, uma decisão escrita. Conclusão que cai vira linha de **retirada** no doc, com o motivo.
-- Não comece item com teto abaixo de 3 ms por quadro. Dois itens seguidos abaixo de 1 ms: pare e peça o perfil.
-- Não reabra: opções do menu, leitura direta de memória importada, `use_reactive_flushing`, cortes por escrita de
+- Não comece item com teto abaixo de 3 ms por quadro. Dois itens seguidos abaixo de 1 ms: pare e peça o perfil. A
+  fundação (`AGENTS.md` 4.2) não entra nessa conta: o teto dela é o da fase que habilita.
+- Não reabra (a proteção seletiva de E5 sob armadilhas de leitura é outro mecanismo, não reabre a opção): opções
+  do menu, leitura direta de memória importada, `use_reactive_flushing`, cortes por escrita de
   registrador, cortes no preparo do draw que não sejam paralelismo.
-- O que decide é o quadro do CSV no jogo. Tempo da trás por draw e contadores explicam, não decidem.
+- O que decide é o quadro do CSV no jogo. Tempo da trás por draw e contadores explicam, não decidem; na fundação
+  (`AGENTS.md` 4.2) decide a grandeza direta que ela diz mover.
 - Diga ao usuário o que é hipótese e o que foi medido, e admita o erro na mesma mensagem em que o encontrar.
 

@@ -1,8 +1,8 @@
 # AGENTS.md: regras para agentes no Vibeden
 
-Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/roles/<seu papel>.md`** (`planner.md`,
-`reviewer.md`, `coder.md`), `docs/plan.md` (a ordem) e o handoff do papel; do resto, só a linha da tarefa em
-`docs/README.md`. O porquê de cada regra: `docs/history/agents-record.md`. Os números de seção daqui não mudam.
+Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/roles/<seu papel>.md`**, `docs/plan.md`
+(a ordem) e o handoff do papel; do resto, só a linha da tarefa em `docs/README.md`. O porquê de cada regra:
+`docs/history/agents-record.md`. Os números de seção daqui não mudam.
 
 ## 1. Projeto
 
@@ -13,7 +13,7 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   (Ocarina, `0400486024DEC000`, nativo do Switch 2, cena 3D depois do save).
 - **Prioridade: velocidade e compatibilidade vencem arquitetura rígida.** Mede-se por jogo que abre, mostra a imagem
   certa e roda rápido. No choque, nesta ordem (4.1): imagem certa, velocidade, exatidão e forma; só a
-  imagem certa se paga com velocidade.
+  imagem certa e a fundação (4.2) se pagam com velocidade.
 - **O rigor técnico não é a medida principal.** Serve para o código não sair de controle e para não criar bug que
   depois não se acha, nem efeito que só aparece lá na frente, no jogo. Quando deixa sem saída ou patinando, cede ao
   relaxado sob política.
@@ -21,10 +21,12 @@ Só o que vale para todo agente em toda tarefa. **Antes de agir, leia `docs/role
   `1% low` ≥ 25 FPS; média ≥ 30 FPS como ideal, e ela sozinha não decide; jogo por turnos (FE) tolera mais
   (`docs/perf-ledger.md`, "Meta de jogabilidade").
 - **Ordem do trabalho:** (1) jogo de referência que não abre ou não chega ao jogo; (2) imagem ou som errados;
-  (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza, diagnóstico, estrutura.
-  Item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual.
-- **Estrutura** (`docs/architecture-plan.md` 0 e 5.1): jogo novo ou correção portada entra com mudança localizada,
-  efeito conhecido e testes, de preferência como **política** ou **consumidor** de estrutura existente.
+  (3) velocidade abaixo da meta; (4) defeito deduzido, sem ocorrência em jogo; (5) limpeza e diagnóstico.
+  Item de baixo só passa à frente quando destrava um de cima, e o planejador diz qual; a fundação conta como o
+  item que habilita (4.2).
+- **Estrutura** (`docs/architecture-plan.md` 0 e 5.1): jogo novo ou correção portada entra localizada, com efeito
+  conhecido e testes, de preferência como **política** ou **consumidor** de estrutura existente; mudança de forma
+  entra como fundação (4.2).
 - **Base:** correção não verificada não entra; regressão pequena e medida é aceitável; nada falha em silêncio (5).
 
 ## 2. Papéis e fluxo
@@ -37,7 +39,7 @@ um: `docs/roles/`.
 - O usuário leva as mensagens e decide divergências. O pedido em aberto de cada papel fica em `docs/inbox/`. Dois
   papéis não editam os mesmos arquivos ao mesmo tempo. Quem implementa também verifica.
 - **Todo desenho e todo código passam pelo revisor pelo menos uma vez**; nada vai ao `main` sem isso. Só [B] volta, e
-  como delta. Desempenho começa por experimento (4.1): a revisão vem na promoção, depois da medida.
+  como delta. Desempenho: 4.1 e 4.2.
 - **Classe pelo efeito, não pelo tamanho; na dúvida, a de cima.** Mecânica (comportamento já definido): implementar e
   verificar, revisão por lote. Localizada (decisão técnica simples): uma revisão do diff. Contrato (contrato,
   sincronização, coerência, kernel, mudança de padrão): desenho em rodada única, revisão do diff, A/B ou validação
@@ -83,9 +85,8 @@ um: `docs/roles/`.
 - **Padrão muda com A/B medido**; no `dev` pode mudar antes, quando faz um jogo rodar ou cumprir a meta, com o A/B
   devido antes do `main`.
 - **Orçamento** (`docs/perf-ledger.md`): até 3% por item e 10% de saldo, em tempo de quadro, em cada jogo de
-  referência que passa pelo caminho, cumulativo contra uma **âncora fixa** por jogo; item com custo medido lança a
-  linha no ledger no commit da análise. Saldo acima de 10% num jogo: nada que custe nele vai ao `main`. A âncora só
-  sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
+  referência que passa pelo caminho, cumulativo contra uma **âncora fixa** por jogo. Saldo acima de 10% num jogo:
+  nada que custe nele vai ao `main`. A âncora só sobe; só o usuário a rebaixa. Exato acima do orçamento não é padrão.
 - **Cobra-se o saldo, não o pai exato:** o braço antigo é qualquer ancestral já medido, de preferência a âncora
   (árvore pai); uma partida de cada, no mesmo dia. A/B de um item só em bissecção ou quando ele muda um padrão.
 - **Relaxado e rápido sob política ou chave, inclusive em comandos** (listas, macros, indiretos,
@@ -100,8 +101,8 @@ um: `docs/roles/`.
   primeiro e vence em conflito. Fritchii: referência de imagem do Ocarina; o que só existe nele é conferido antes
   (pode ser ajuste por título). **Referência não é teto:** remendo por título, fora da arquitetura, acima do orçamento
   ou inexistente, desenha-se aqui e o doc diz o que a referência faz e por que não foi seguida.
-- Chave nova só como experimento declarado, com destino. Escolha de comportamento é política registrada, não
-  variável solta; `docs/env-switches.md` tem a lista e muda no commit que lê a chave.
+- Escolha de comportamento é política registrada, não variável solta (chave temporária: 5.7); `docs/env-switches.md`
+  tem a lista e muda no commit que lê a chave.
 - Diagnóstico desligado por padrão; nada no caminho quente sem um teste barato de "ligado", e ainda medido.
 
 ### 4.1 Mitigações declaradas
@@ -115,7 +116,13 @@ regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5**; a mitigação g
 padrão**, sem rodada de desenho nem revisão prévia; pode seguir a referência mesmo onde toca thread, dono ou contrato.
 Cobra-se só o que evita bug escondido: desligado, o caminho antigo fica intacto; modo no log; contador; a seção 6.
 Mede-se. Com ganho e imagem certa, **promove-se**: desenho curto do que ficou, testes (5.3), revisão do diff, A/B.
-Sem ganho, apaga-se no commit seguinte, com a retirada. O rigor entra na promoção, não antes da medida.
+Sem ganho, apaga-se no commit seguinte, com a retirada, salvo fundação (4.2).
+
+### 4.2 Fundação
+
+Mudança de forma que só rende ao habilitar outra (o plano diz qual) é **fundação** (usuário, 2026-11-26):
+desenho antes do código, política com o caminho antigo intacto; julga-se pela grandeza direta e pelo orçamento (4),
+não pelo quadro. Sai se a grandeza não mover, a imagem piorar ou o plano largar o que habilita.
 
 ## 5. Contra erros difíceis de rastrear
 

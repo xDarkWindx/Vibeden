@@ -347,6 +347,19 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 - **Casos:** as janelas do binding de storage nativo (`docs/gpu-contract-inventory.md` 7.9.22), padrão de 8 MiB
   confirmado pelo usuário em 2026-11-10.
 
+### 4.2 Fundação (usuário, 2026-11-26)
+
+O usuário pediu tirar do `AGENTS.md` as regras que sabotavam o programa estrutural (`docs/critical-path-study.md` 10):
+mudança que não rende agora pode ser a base de outra que sem ela não seria possível. Cinco regras matavam essas fases
+pelo motivo errado: "sem ganho, apaga-se" (4.1 e `roles/planner.md` 2), "estrutura" em último na ordem do trabalho
+(1), "só a imagem certa se paga com velocidade" (1), "o quadro decide, contador não" e "não comece item com teto abaixo
+de 3 ms" (`performance-roadmap.md` 8). Com o Ocarina limitado pela trás até E2, E5, E3 e E4 mudariam pouco o quadro e
+seriam apagados. A 4.2 diz o que vale para elas: desenho antes do código, política com o caminho antigo intacto,
+julgamento pela grandeza direta e pelo orçamento, e quando saem. O revisor ganhou o [B] de fundação que não entrega o
+que a fase seguinte precisa. Para caber no teto de 16 KiB saíram repetições: a frase de desempenho do §2 (está em
+4.1), "chave nova com destino" (é o 5.7), "o rigor entra na promoção" (está em 4.1), o lançamento no ledger (é o
+`perf-ledger.md` 6) e a lista dos papéis (está em `docs/roles/`).
+
 ## 5. Contra erros difíceis de rastrear
 
 1. **Nada falha em silêncio.** Opção inválida, estado desconhecido, entrada não achada e descarte viram erro, contador ou
