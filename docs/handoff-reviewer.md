@@ -1,11 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-25. Promoção da base nova aprovada em 32.216, com complemento em 32.217.
+Atualizado em 2026-11-26. DS-1 revisto sobre `e267b99d` (debug-server.md §5).
 
 ## 1. Agora
 
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- DS-1 segue aberto na caixa do revisor.
+- DS-1 bloqueado por DS-1-B1 a B3 (debug-server.md §5). Próxima passagem: delta de contagem, captura e anel do log.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
   VM-0-B2 fechado. A rodada aponta crescimento de `BadOverlap`.

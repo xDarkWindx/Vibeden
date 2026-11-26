@@ -6,7 +6,7 @@ quadro**. Serve para o agente chegar sozinho à cena de medida e repetir o mesmo
 
 | Item | Estado | Onde |
 | --- | --- | --- |
-| DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `entregue` | seção 2 |
+| DS-1: porte do servidor do Lichii (transporte, ferramentas, injetor de entrada, anel do log, contador de quadros, adaptador MCP) | `bloqueado` (DS-1-B1 a B3) | seções 2 e 5 |
 | DS-2: o que faltou numa rodada sem o usuário (overlay, fechar, espera da cena, roteiro, nome do log) | `entregue`; `overlay` e print da janela não feitos (precisam de `src/yuzu/`, 4.5) | seções 3 e 4 |
 
 ## 1. Como usar
@@ -227,3 +227,53 @@ Parei por: fim da entrega.
   Stop`, mas não alcança os botões da confirmação que ele abre, e as teclas enviadas não chegam nela; o `Invoke` fica
   preso até o diálogo fechar. Uma ferramenta do servidor que siga o mesmo caminho do menu (`OnStopGame` sem
   `ConfirmShutdownGame`) daria a metade "pelo menu" das contagens de fechamento sem a mão do usuário (hipótese).
+
+## 5. Parecer do diff DS-1 sobre `52a8d3af` no `dev` `e267b99d` (revisor, 2026-11-26)
+
+**Veredito:** bloqueado. [B] abertos: DS-1-B1 a DS-1-B3.
+
+- **[B] DS-1-B1 — O primeiro buffer do vi2 pode ser contado duas vezes.** `QueueBuffer` torna o item
+  visível ao compositor antes de retornar (`buffer_queue_producer.cpp:533–574`). O vi2 só registra o
+  present depois desse retorno e de `ReportedAvailability` (`graphics_supervisor.cpp:976–979,1001–1016`).
+  Nesse intervalo, o compositor pode adquirir o mesmo buffer visível, compô-lo e contar o quadro
+  (`hardware_composer.cpp:114–121,167–176`), ainda com `g_vi2_presents_seen=false`.
+  O vi2 então também incrementa o contador (`core.cpp:87–102`). Uma sonda com o corpo real do contador
+  deu dois incrementos para essa ordem, modelando os dois registros do mesmo buffer. Isso avança
+  `input_sequence` um quadro extra e cria um intervalo espúrio em `frame_times` na transição.
+  O teste atual chama o compositor depois de o vi2 já registrar. **Fecha quando** o compositor
+  sabe, antes de poder adquirir o buffer, que ele será contado pelo vi2. Preservar o fallback do
+  compositor se o envio ao vi2 falhar. Testar compositor entre a publicação do primeiro buffer
+  e o retorno do vi2, envio recusado e novo boot.
+
+- **[B] DS-1-B2 — O servidor e o atalho do frontend podem aceitar capturas ao mesmo tempo.** Os dois
+  passam pelo teste de `screenshot_requested` e preenchem separadamente ponteiro, callback e layout
+  antes de publicar a flag (`nx2_debug_tools.cpp:302–316`, `bootmanager.cpp:794–818`,
+  `renderer_base.cpp:34–53`). Se ambos passam antes da primeira publicação, o segundo pode substituir
+  a solicitação aceita pelo primeiro. O renderer então chama apenas o callback que ficou no slot
+  (`renderer_vulkan.cpp:334–349`). A primeira captura fica sem resposta e o servidor pode acusar falta de
+  quadro mesmo com a composição rodando. **Fecha quando** a admissão do slot é indivisível para os dois
+  produtores, o renderer recebe ponteiro, callback e layout da mesma solicitação, e quem perdeu recebe
+  erro de ocupado imediatamente. Testar duas solicitações concorrendo pelo slot, em alturas diferentes.
+
+- **[B] DS-1-B3 — O anel de log atravessa as sessões.** `Service` liga a capacidade antes de tentar
+  abrir a porta e seu destrutor só para o servidor (`nx2_debug_tools.cpp:804–840`). `SetRingCapacity`
+  com o mesmo limite preserva as entradas (`logging.cpp:460–482`).
+  Depois de sair do jogo A e iniciar B no mesmo processo, `log_tail` de B com cursor inicial pode devolver
+  linhas de A. A tentativa de abrir uma porta ocupada também pode deixar o anel coletando com o servidor
+  indisponível, contrariando o custo declarado. **Fecha quando** abertura bem-sucedida, falha de abertura
+  e encerramento têm dono para limpar e desligar o anel, com uma fronteira de sessão no cursor. Testar
+  A → B no mesmo processo e a falha de abertura, conferindo os dados devolvidos e a capacidade.
+
+- **[D] DS-1-D1 — O filtro ao vivo altera o estado global.** `LogFilter` instala um `Filter` enquanto
+  as threads de emulação consultam a tabela simples (`nx2_debug_tools.cpp:393–400`,
+  `logging.cpp:450–453,485–486`, `logging.h:100–131`). O porte adiciona um escritor em execução.
+  Publicar a configuração de forma sincronizada e definir se a alteração dura só a sessão.
+  Sem falha observada no log da rodada.
+
+- **[D] DS-1-D2 — O custo desligado ficou descrito, sem medida.** As duas fontes continuam chamando
+  `RecordGuestPresent` mesmo com o servidor desligado: há relógio e atômicos por quadro. Na cena estável
+  do Ocarina, contar pelo vi2 resolve a quantização observada no compositor. Medir o custo em modo
+  normal se aparecer diferença repetível no tempo de quadro ou na cauda.
+
+**Rodou:** leitura do diff e de seus consumidores no topo do `dev`, mais sonda C++ da transição do contador.
+**Não rodou:** a suíte do porte nem nova sessão Windows. Os casos e a sessão já relatados estão na seção 2.
