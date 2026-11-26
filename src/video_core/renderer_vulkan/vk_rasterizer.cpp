@@ -49,6 +49,7 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/engines/kepler_compute.h"
 #include "video_core/engines/maxwell_3d.h"
+#include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
 #include "video_core/draw_shortcuts.h"
 #include "video_core/draw_side_worker.h"
@@ -841,6 +842,15 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip),
                     VideoCommon::DiagSkip::PresentationNote(diag_skip));
     }
+    // docs/critical-path-study.md 10.3: a diagnostic that leaves out the submit the early read-back copies force. Read once.
+    diag_ceiling = static_cast<VideoCommon::DiagCeiling::Mode>(Core::Policy::Session().diag_ceiling);
+    if (diag_ceiling != VideoCommon::DiagCeiling::Mode::Off) {
+        LOG_WARNING(Render_Vulkan,
+                    "[DiagCeiling] diag_ceiling={}: the early read-back copies do not force a submit after a dispatch or "
+                    "at frame end, they ride the next one; read waits may grow, correctness is unchanged (the traps "
+                    "still serve every read) (docs/critical-path-study.md 10.3)",
+                    VideoCommon::DiagCeiling::Name(diag_ceiling));
+    }
     // docs/draw-path-plan.md 29 (PD-2 E2): the render thread. Off: no thread, and a draw entry tests one null pointer.
     namespace RT = VideoCommon::RenderThread;
     RT::fatal_halt.store(false, std::memory_order_relaxed);
@@ -955,6 +965,13 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[RenderThread] macro_query_reads=stale is inactive: it acts only with render_thread=on (here "
                         "render_thread is not running posted draws); macro reads stay exact");
         }
+    }
+}
+
+void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {
+    // Only the policy's own mode makes `skipped` true; then the statistics' gate, as the neighbouring counters.
+    if (skipped && VideoCommon::BackStats::Enabled()) {
+        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_flush_skipped, 1);
     }
 }
 
@@ -3278,11 +3295,15 @@ void RasterizerVulkan::DispatchCompute() {
         // Not while an exception unwinds: the pages stay queued and the next producer copies them (a copy taken later
         // still stands for its producer's mutation count, so a write in between makes it stale).
         if (std::uncaught_exceptions() == 0) {
-            flush_list_copies = buffer_cache.RecordListedPageCopies();
+            const bool list_flush = buffer_cache.RecordListedPageCopies();
+            flush_list_copies = list_flush;
             // docs/draw-path-plan.md 32.188 (native_read_back=trap-early): the copies of what the dispatch wrote over the
             // pages read before, right behind it (R caught up at the entry: nothing posted to it is left unrecorded).
-            if (dispatched && buffer_cache.RecordEarlyDownloads()) {
-                flush_list_copies = true;
+            // diag_ceiling=early-no-flush (critical-path-study.md 10.3) leaves out only the flush the early copies add.
+            if (dispatched) {
+                const bool early_flush = buffer_cache.RecordEarlyDownloads();
+                flush_list_copies = VideoCommon::DiagCeiling::Flushes(diag_ceiling, early_flush, list_flush);
+                NoteDiagCeilingSkipped(VideoCommon::DiagCeiling::CountsSkippedFlush(diag_ceiling, early_flush, list_flush));
             }
         }
     };
@@ -4580,7 +4601,9 @@ void RasterizerVulkan::TickFrame() {
         buffer_cache.TickFrame();
     }
     // Outside the cache's lock (PD2-E4-B2): the early copies go to the device now, not behind the next frame's work.
-    if (flush_early) {
+    // diag_ceiling=early-no-flush (critical-path-study.md 10.3): recorded, not submitted here.
+    NoteDiagCeilingSkipped(VideoCommon::DiagCeiling::CountsSkippedFlush(diag_ceiling, flush_early, false));
+    if (VideoCommon::DiagCeiling::Flushes(diag_ceiling, flush_early, false)) {
         scheduler.Flush();
     }
 }

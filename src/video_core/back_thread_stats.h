@@ -524,6 +524,8 @@ struct Shared {
         read_early_served_read_entry{}, read_early_missed{}, read_early_late_submits{}, read_early_landed_bytes{},
         read_back_staging_max{}, read_back_entries_max{}, read_early_checked{}, read_early_checked_bytes{},
         read_early_check_differ_bytes{}, read_early_check_differ_reads{};
+    /// docs/critical-path-study.md 10.3 (diag_ceiling=early-no-flush): the submits the early copies asked for and did not get.
+    std::atomic<u64> read_early_flush_skipped{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

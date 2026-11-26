@@ -52,6 +52,7 @@ src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_b
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {	render thread checks
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (skipped && VideoCommon::BackStats::Enabled()) {	diag_ceiling=early-no-flush: counts the early-copy flushes not made (only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	alarm	if (BackStats::Enabled() && !outcome_noted) {	Work outcomes: exceptions
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	8	basic-line+alarm+policy-line+verify	if (BackStats::Enabled()) {	draws of skipped diagnostics; Work outcomes and mesh refusals (alarm); render thread checks; held mirror verify
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	9	basic-line+policy-line	if (VideoCommon::BackStats::Enabled()) {	Vulkan worker: empty flushes skipped; render thread checks (carried packets, WFI, conditional rendering, macro reads)

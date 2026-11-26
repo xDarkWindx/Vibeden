@@ -16,6 +16,7 @@
 #include "common/common_types.h"
 #include "core/policy_registry.h"
 #include "video_core/control/channel_state_cache.h"
+#include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
@@ -216,6 +217,8 @@ private:
     /// docs/draw-path-plan.md 16.1 (policy diag_skip): the bookkeeping a skipped Draw, DrawIndirect or DispatchCompute
     /// still does, so that the statistics report and the work ticks go on without the draw.
     void NoteDiagSkipped(bool is_draw);
+    /// docs/critical-path-study.md 10.3 (policy diag_ceiling): counts an early-copy flush that was not made.
+    void NoteDiagCeilingSkipped(bool skipped);
 
     /// docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): runs `draw` (the entry that called it, called again) on
     /// the render thread with this thread's identity while this thread is parked; returns when it ran, rethrows what it
@@ -412,6 +415,8 @@ private:
     u32 draw_counter = 0;
     /// Policy diag_skip, read once by the constructor (docs/draw-path-plan.md 16.1). Off: nothing below changes.
     VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
+    /// Policy diag_ceiling, read once by the constructor (docs/critical-path-study.md 10.3). Off: nothing below changes.
+    VideoCommon::DiagCeiling::Mode diag_ceiling{VideoCommon::DiagCeiling::Mode::Off};
     std::chrono::steady_clock::time_point last_list_flush{};
     u32 last_written_color_targets = 0xff;
 
