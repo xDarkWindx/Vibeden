@@ -38,6 +38,7 @@ public:
     void Configure(Sequence seq, u64 session_generation, TriggerCallback on_trigger) {
         std::scoped_lock lock{mutex};
         const bool same_session = (session_gen == session_generation);
+        armed = true;
         sequence = seq;
         session_gen = session_generation;
         callback = std::move(on_trigger);
@@ -48,11 +49,15 @@ public:
 
     void ClearCallback() {
         std::scoped_lock lock{mutex};
+        armed = false;
         callback = {};
+        ClearLockStateLocked();
     }
 
     void SetSessionGeneration(u64 session_generation) {
         std::scoped_lock lock{mutex};
+        armed = false;
+        callback = {};
         session_gen = session_generation;
         ClearLockStateLocked();
     }
@@ -149,6 +154,16 @@ public:
                 return {};
             }
 
+            if (!armed) {
+                ClearLockStateLocked();
+                result.npad.raw = npad_raw;
+                result.home.raw = home_raw;
+                result.capture.raw = capture_raw;
+                last_filtered = result;
+                result.npad.raw = result.npad.raw & turbo_mask;
+                return result;
+            }
+
             if (locked) {
                 const bool held_still_down =
                     (npad_raw & held_npad) != NpadButton::None ||
@@ -218,6 +233,7 @@ private:
     Sequence sequence{};
     u64 session_gen{0};
     TriggerCallback callback;
+    bool armed{false};
     bool locked{false};
     bool reopen_on_release{false};
     NpadButton held_npad{NpadButton::None};

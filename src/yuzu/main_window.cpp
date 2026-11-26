@@ -1499,7 +1499,9 @@ void MainWindow::InitializeHotkeys() {
             EnterFrontendMenu(frontend_return.SessionGen());
         }
     });
-    ConfigureReturnToFrontendFilters();
+    if (emulation_running) {
+        ConfigureReturnToFrontendFilters();
+    }
 
     connect_shortcut(QStringLiteral("Toggle Turbo Speed"), [this] {
         Settings::ToggleTurboMode();
@@ -2167,6 +2169,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     // Update the GUI
     UpdateStatusButtons();
     frontend_return.BeginSession();
+    ClearReturnToFrontendFilters();
     ConfigureReturnToFrontendFilters();
     if (ui->action_Single_Window_Mode->isChecked()) {
         LibrarySurface()->hide();
@@ -3784,7 +3787,9 @@ void MainWindow::OnConfigure() {
         // This is here to avoid applying changes if the user hit Apply, made some changes, then hit
         // Cancel
         configure_dialog.ApplyConfiguration();
-        ConfigureReturnToFrontendFilters();
+        if (emulation_running) {
+            ConfigureReturnToFrontendFilters();
+        }
     } else if (UISettings::values.reset_to_defaults) {
         LOG_INFO(Frontend, "Resetting all settings to defaults");
         if (!Common::FS::RemoveFile(config->GetConfigFilePath())) {
