@@ -137,7 +137,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 1 | Árvore canônica, projeção, cursor e ações por índice fonte | Alternar árvore → grade → árvore durante e depois da varredura; contador de PopulateAsync sem incremento pela troca. Testar favoritos, duas cópias do mesmo título, coleção vazia, arquivo removido, busca com resultado único e menu sobre o jogo correto. |
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
-| 3.22 | Reforço do harness Qt | entregue (relato 3.29). |
+| 3.22 | Reforço do harness Qt | bloqueado (parecer 3.30, `3.22-B1`). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
@@ -258,6 +258,32 @@ Parei por: fim da entrega.
 ```
 
 **Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 1 commit limpo em `tools/qt-library-harness/qt_lint.py` (`1b19fa7`), `qt_lint.py` rodado aqui (262 RTTI / 26 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; os três itens (`3.22-B1`, `3.22-B3` e `3.22-D1`) cobertos no diff, no auto-teste e nas sondas do relato. Discordo de: nada que bloqueie.
+
+### 3.30 Parecer do delta de 3.22-B1, 3.22-B3 e 3.22-D1 sobre `1b19fa7` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] aberto: `3.22-B1`.
+
+- **[B] 3.22-B1:** `is_valid_free_occurrence` (`tools/qt-library-harness/qt_lint.py:143`) trata
+  `return ::N::helper();` como se `return` fizesse parte do qualificador. A sonda marcou
+  `N::helper` como sem uso apesar da chamada válida. Em `s./*…*/helper()`, um comentário de
+  121 caracteres entre o ponto e o nome esconde o operador da janela de 120 caracteres e faz
+  o lint aceitar uma função livre homônima sem uso. Os casos originais de 3.27 passaram segundo
+  3.29. Fecha quando as sondas aceitarem a chamada com `::N::` após `return` e recusarem o
+  homônimo livre com o comentário longo, preservando os controles de 3.27.
+- **3.22-B3 fechado.** Em `3afcfcaa`, com árvore limpa e commit de documentação na ponta,
+  `collect_touched_files` (`tools/qt-library-harness/qt_lint.py:338`) selecionou as 25 unidades
+  C++ tocadas pelos temas desde `4341aa6c`, inclusive os dois arquivos de propriedades por jogo.
+  A recusa da função sem uso em `configure_per_game.cpp` consta em 3.29.
+- **3.22-D1 incorporado.** A continuação no literal de caractere preserva a quebra de linha
+  (`tools/qt-library-harness/qt_lint.py:113`), com a linha de `typeid` conferida no auto-teste
+  registrado em 3.29.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `1b19fa7^..1b19fa7` e do relato 3.29, três sondas de C5245 em memória
+(dois casos que falham e um controle com `->` e comentário), um controle de sintaxe C++, conferência
+da seleção de 25 unidades na ponta limpa e `git diff --check`.
+**Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.29.
+O build MSVC completo segue pendente no Windows.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
