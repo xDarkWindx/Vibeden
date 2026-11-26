@@ -21,6 +21,7 @@
 #include "common/common_types.h"
 #include "common/scratch_buffer.h"
 #include "common/swap.h"
+#include "core/deferred_unmaps.h"
 #include "core/hle/service/nvdrv/core/nvmap.h"
 #include "core/hle/service/nvdrv/devices/nvdevice.h"
 #include "core/hle/service/nvdrv/devices/native_sparse_remap.h"
@@ -82,6 +83,10 @@ public:
         u64 pages;
     };
     static_assert(sizeof(VaRegion) == 0x18);
+
+    /// docs/critical-path-study.md 10.23 (E1-A-B2): runs, in order and once, the VA allocator frees every live address
+    /// space held since phase 1. Called after phase 4 and the GMMU's drain, before CloseServices; returns how many ran.
+    static std::size_t DrainDeferredVaFrees();
 
 private:
     struct IoctlAllocAsEx {
@@ -259,6 +264,17 @@ private:
         bool initialised{};
     } vm;
     std::shared_ptr<Tegra::MemoryManager> gmmu;
+
+    /// 10.23: frees a range of the small or big page allocator (with `mutex` held). From phase 1 to the drain the range
+    /// is held, so that no Map takes it while the GMMU unmap of its old mapping is held too.
+    void FreeVaLocked(bool big_page, u32 page_offset, u32 page_count);
+    void FreeVaNow(bool big_page, u32 page_offset, u32 page_count);
+    struct VaFreeRequest {
+        bool is_big_page;
+        u32 page_offset;
+        u32 page_count;
+    };
+    Core::DeferredUnmapQueue<VaFreeRequest> deferred_va_frees;
 };
 
 } // namespace Service::Nvidia::Devices

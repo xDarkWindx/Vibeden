@@ -48,6 +48,7 @@
 #include "core/hle/service/filesystem/filesystem.h"
 #include "core/hle/service/glue/glue_manager.h"
 #include "core/hle/service/glue/time/static.h"
+#include "core/hle/service/nvdrv/devices/nvhost_as_gpu.h"
 #include "core/hle/service/psc/time/static.h"
 #include "core/hle/service/psc/time/steady_clock.h"
 #include "core/hle/service/psc/time/system_clock.h"
@@ -598,15 +599,21 @@ struct System::Impl {
                 if (gpu_core) {
                     gpu_core->DrainWorker();
                 }
-                // 10.19 (E1-A-B2): no GPU thread is left; the unmaps held since phase 1 run now, in order and once: the
-                // GPU VA ones first (their rasterizer invalidations read the device translation), then the SMMU's
-                // Unmap -> Free -> UnregisterProcess. Before CloseServices, whose unmaps run at once.
+                // 10.19 and 10.23 (E1-A-B2): no GPU thread is left; the requests held since phase 1 run now, in order
+                // and once: the GPU VA unmaps and sparse releases first (their rasterizer invalidations read the device
+                // translation), then the VA ranges go back to their allocators (each address space's and Host1x's pin
+                // allocator), then the SMMU's Unmap -> Free -> UnregisterProcess. Before CloseServices, whose unmaps
+                // run at once.
                 lifecycle.EndUnmapDeferral();
                 const std::size_t gpu_va_unmaps = Tegra::MemoryManager::DrainDeferredUnmaps();
+                const std::size_t va_frees = Service::Nvidia::Devices::nvhost_as_gpu::DrainDeferredVaFrees() +
+                                             (host1x_core ? host1x_core->DrainDeferredPinFrees() : 0);
                 const std::size_t device_unmaps = host1x_core ? host1x_core->MemoryManager().DrainDeferredUnmaps() : 0;
-                if (gpu_va_unmaps + device_unmaps != 0) {
-                    LOG_INFO(Core, "[SessionLifecycle] unmaps held since phase 1 ran after phase 4: gpu_va={} device={}",
-                             gpu_va_unmaps, device_unmaps);
+                if (gpu_va_unmaps + va_frees + device_unmaps != 0) {
+                    LOG_INFO(Core,
+                             "[SessionLifecycle] unmaps held since phase 1 ran after phase 4: gpu_va={} va_frees={} "
+                             "device={}",
+                             gpu_va_unmaps, va_frees, device_unmaps);
                 }
             });
         if (!ran) {

@@ -30,11 +30,24 @@
 
 namespace Service::Nvidia::Devices {
 
+namespace {
+/// docs/critical-path-study.md 10.23: every live address space device, so that the drain reaches the VA frees each one
+/// held. Never destroyed: a device may outlive the static destructors' order (it is owned by the services).
+Core::DeferredUnmapOwners<nvhost_as_gpu>& DeferredVaOwners() {
+    static auto* const owners = new Core::DeferredUnmapOwners<nvhost_as_gpu>();
+    return *owners;
+}
+} // namespace
+
 nvhost_as_gpu::nvhost_as_gpu(Core::System& system_, Module& module_, NvCore::Container& core)
     : nvdevice{system_, Type::GpuAddressSpace}, module{module_}, container{core}, nvmap{core.GetNvMapFile()}, vm{},
-      gmmu{} {}
+      gmmu{} {
+    DeferredVaOwners().Add(this);
+}
 
 nvhost_as_gpu::~nvhost_as_gpu() {
+    // A device destroyed before the drain takes its held frees with its allocators (counted by the queue).
+    DeferredVaOwners().Remove(this);
     for (const auto& [handle, address] : native_sparse_pins) nvmap.UnpinHandle(handle);
     if (m_owner_process) { m_owner_process->Close(system.Kernel()); }
 }
@@ -381,15 +394,37 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     return NvResult::Success;
 }
 
+void nvhost_as_gpu::FreeVaLocked(bool big_page, u32 page_offset, u32 page_count) {
+    // 10.23 (E1-A-B2): held from phase 1 to the drain; counted in flight while it runs, so phase 1's entry waits for it.
+    const auto body = deferred_va_frees.DeferOrEnter({big_page, page_offset, page_count});
+    if (!body) {
+        return;
+    }
+    FreeVaNow(big_page, page_offset, page_count);
+}
+
+void nvhost_as_gpu::FreeVaNow(bool big_page, u32 page_offset, u32 page_count) {
+    auto& allocator{big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
+    allocator.Free(page_offset, page_count);
+}
+
+std::size_t nvhost_as_gpu::DrainDeferredVaFrees() {
+    return DeferredVaOwners().DrainAll([](nvhost_as_gpu& device) {
+        std::scoped_lock lock{device.mutex};
+        return device.deferred_va_frees.Drain([&device](const VaFreeRequest& request) {
+            device.FreeVaNow(request.is_big_page, request.page_offset, request.page_count);
+        });
+    });
+}
+
 bool nvhost_as_gpu::FreeMappingLocked(u64 offset) noexcept {
     if (auto const it = mapping_map.find(offset); it != mapping_map.end()) {
         auto const mapping = it->second;
         if (!mapping.fixed) {
-            auto& allocator{mapping.big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
             u32 page_size_bits{mapping.big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
             u32 page_size{mapping.big_page ? vm.big_page_size : VM::YUZU_PAGESIZE};
             u64 aligned_size{Common::AlignUp(mapping.size, page_size)};
-            allocator.Free(u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
+            FreeVaLocked(mapping.big_page, u32(mapping.offset >> page_size_bits), u32(aligned_size >> page_size_bits));
         }
         nvmap.UnpinHandle(mapping.handle);
         // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state
@@ -434,10 +469,10 @@ NvResult nvhost_as_gpu::FreeSpace(IoctlFreeSpace& params) {
             }
         }
 
-        auto& allocator{params.page_size == VM::YUZU_PAGESIZE ? *vm.small_page_allocator : *vm.big_page_allocator};
         u32 page_size_bits{params.page_size == VM::YUZU_PAGESIZE ? VM::PAGE_SIZE_BITS : vm.big_page_size_bits};
 
-        allocator.Free(u32(params.offset >> page_size_bits), u32(allocation.size >> page_size_bits));
+        FreeVaLocked(params.page_size != VM::YUZU_PAGESIZE, u32(params.offset >> page_size_bits),
+                     u32(allocation.size >> page_size_bits));
         allocation_map.erase(params.offset);
         return NvResult::Success;
     }
@@ -730,9 +765,8 @@ NvResult nvhost_as_gpu::UnmapBuffer(IoctlUnmapBuffer& params) {
         auto const it = mapping_map.find(params.offset);
         auto const mapping = it->second;
         if (!mapping.fixed) {
-            auto& allocator{mapping.big_page ? *vm.big_page_allocator : *vm.small_page_allocator};
             u32 page_size_bits{mapping.big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
-            allocator.Free(u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
+            FreeVaLocked(mapping.big_page, u32(mapping.offset >> page_size_bits), u32(mapping.size >> page_size_bits));
         }
 
         // Sparse mappings shouldn't be fully unmapped, just returned to their sparse state

@@ -1331,7 +1331,130 @@ bool WaitUntil(Done&& done, std::chrono::steady_clock::duration bound = kBound) 
     return done();
 }
 
+/// A GPU VA allocator whose Free goes through the gate, as nvhost_as_gpu::FreeVaLocked (each address space's small and
+/// big page allocators) and Host1x::FreePinRange (the GMMU pin allocator). First fit from page 1, as FlatAllocator.
+struct ModelVaAllocator {
+    struct Request {
+        std::size_t page;
+        std::size_t count;
+    };
+    using Owners = Core::DeferredUnmapOwners<ModelVaAllocator>;
+    static constexpr std::size_t kPages = 64;
+
+    ModelVaAllocator(SessionLifecycle& lifecycle, Owners& owners_, Ledger& ledger_)
+        : owners{owners_}, ledger{ledger_}, deferred{lifecycle} {
+        owners.Add(this);
+    }
+    ~ModelVaAllocator() {
+        owners.Remove(this);
+    }
+    ModelVaAllocator(const ModelVaAllocator&) = delete;
+    ModelVaAllocator& operator=(const ModelVaAllocator&) = delete;
+
+    std::size_t Allocate(std::size_t count) {
+        std::scoped_lock lock{mutex};
+        for (std::size_t start = 1; start + count <= kPages; ++start) {
+            bool free = true;
+            for (std::size_t i = 0; i < count && free; ++i) {
+                free = !allocated[start + i];
+            }
+            if (free) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    allocated[start + i] = true;
+                }
+                return start;
+            }
+        }
+        return 0;
+    }
+    [[nodiscard]] bool Allocated(std::size_t page) {
+        std::scoped_lock lock{mutex};
+        return allocated[page];
+    }
+    // The entry point, as nvhost_as_gpu::FreeVaLocked and Host1x::FreePinRange.
+    void Free(std::size_t page, std::size_t count) {
+        const auto body = deferred.DeferOrEnter({page, count});
+        if (!body) {
+            return;
+        }
+        FreeNow(page, count);
+    }
+    /// As nvhost_as_gpu::DrainDeferredVaFrees (each live device, under its mutex).
+    static std::size_t DrainDeferredFrees(Owners& owners) {
+        return owners.DrainAll([](ModelVaAllocator& allocator) {
+            return allocator.deferred.Drain(
+                [&allocator](const Request& request) { allocator.FreeNow(request.page, request.count); });
+        });
+    }
+    void FreeNow(std::size_t page, std::size_t count) {
+        ledger.Note("va-free", page);
+        std::scoped_lock lock{mutex};
+        for (std::size_t i = 0; i < count; ++i) {
+            allocated[page + i] = false;
+        }
+    }
+
+    Owners& owners;
+    Ledger& ledger;
+    std::mutex mutex;
+    std::array<bool, kPages> allocated{};
+    Core::DeferredUnmapQueue<Request> deferred;
+};
+
 } // namespace
+
+TEST_CASE("session lifecycle: a VA range freed in phase 1 is not handed out again until the drain (10.23 b)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    ModelVaAllocator::Owners va_owners;
+    ModelVaAllocator va{lifecycle, va_owners, list.ledger};
+    // MapBufferEx (not fixed): a VA range from the allocator, mapped to the list's device pages.
+    const std::size_t old_va = va.Allocate(PinnedList::kSize);
+    REQUIRE(old_va != 0);
+    list.gpu.Map(old_va, list.device, PinnedList::kSize);
+    // Another buffer, already in the SMMU, that a MapBufferEx in phase 1 places.
+    std::vector<std::uint8_t> other(PinnedList::kSize * kPageBytes, 0);
+    other[0] = 0x77;
+    const std::size_t other_device = list.smmu.Allocate(PinnedList::kSize);
+    list.smmu.Map(other_device, PinnedList::kSize, other.data());
+    std::size_t new_va = 0;
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // UnmapBuffer: the allocator's Free, then the GMMU's Unmap; both held.
+            va.Free(old_va, PinnedList::kSize);
+            list.gpu.Unmap(old_va, PinnedList::kSize);
+            CHECK(va.Allocated(old_va));
+            // MapBufferEx of the other buffer: it cannot take the held range, so the list keeps its translation.
+            new_va = va.Allocate(PinnedList::kSize);
+            CHECK(new_va != 0);
+            CHECK(new_va != old_va);
+            list.gpu.Map(new_va, other_device, PinnedList::kSize);
+            CHECK(list.Read(old_va) == PinnedList::kMarker);
+            CHECK(list.Read(new_va) == 0x77);
+        },
+        [&] { CHECK(list.Read(old_va) == PinnedList::kMarker); }, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            // core.cpp's order: the GPU VA, then the VA allocators, then the SMMU.
+            CHECK(ModelGpuVa::DrainDeferredUnmaps(list.owners) == 1);
+            CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 1);
+            CHECK(list.smmu.DrainDeferredUnmaps() == 0);
+        }));
+    const std::string old_name = std::to_string(old_va);
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap " + old_name, "va-free " + old_name});
+    CHECK_FALSE(va.Allocated(old_va));
+    CHECK(list.Read(old_va) == -1);
+    CHECK(list.Read(new_va) == 0x77);
+    // Once and only once: a second drain finds nothing, and the range is free for the next session.
+    CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 0);
+    CHECK(va.Allocate(PinnedList::kSize) == old_va);
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 2);
+    CHECK(lifecycle.Violations() == 0);
+}
 
 TEST_CASE("session lifecycle: a sparse mapping released in phase 1 keeps its Mapped entries until the drain, in FIFO "
           "with the Unmap (10.23 a)",
