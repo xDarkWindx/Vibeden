@@ -1586,8 +1586,9 @@ void ExerciseReturnToFrontendFilter() {
     // 3d-B1: ArmReleaseGuard holds ALL buttons still pressed on exit (including B) and ignores
     // stale out-of-order samples and turbo off-cycles until physical release.
     p1.ArmReleaseGuard();
-    // Stale sample_seq (2 < 3) cannot unlock or re-trigger.
+    // Stale or duplicate sample_seq (<= 3) cannot unlock or re-trigger.
     CHECK(p1.FilterNpad(NpadButton::None, 0, 0, true, 2).raw == NpadButton::None && p1.IsLocked());
+    CHECK(p1.FilterNpad(NpadButton::None, 0, 0, true, 3).raw == NpadButton::None && p1.IsLocked());
     // Turbo off-cycle (mask = None) while Plus is physically down does not unlock.
     CHECK(p1.FilterNpad(NpadButton::Plus, 0, 0, true, 4, NpadButton::None).raw == NpadButton::None &&
           p1.IsLocked());
@@ -1595,6 +1596,11 @@ void ExerciseReturnToFrontendFilter() {
     CHECK(p1.FilterNpad(NpadButton::B, 0, 0, true, 5).raw == NpadButton::None && p1.IsLocked());
     // Releasing everything reopens delivery.
     CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true, 6).raw == NpadButton::A && !p1.IsLocked());
+    // Coherent snapshot under mutex: PublishSample + ReadFiltered preserves Npad, Home, Capture.
+    const auto snap = p1.PublishSample(NpadButton::X, 1, 0, true);
+    CHECK(snap.npad.raw == NpadButton::X && snap.home.raw == 1 && snap.capture.raw == 0);
+    const auto reread = p1.ReadFiltered();
+    CHECK(reread.npad.raw == NpadButton::X && reread.home.raw == 1 && reread.capture.raw == 0);
 
     // 3d-B1: LockForMenu (e.g. keyboard open) also retains B held on exit.
     CHECK(hh.FilterNpad(NpadButton::B, 0, 0, true, 2).raw == NpadButton::B);
@@ -1607,35 +1613,47 @@ void ExerciseReturnToFrontendFilter() {
     CHECK(hh.FilterNpad(NpadButton::Plus, 1, 1, true, 5).raw == NpadButton::None && hh.IsLocked());
     CHECK(hh.FilterNpad(NpadButton::None, 0, 0, false, 6).raw == NpadButton::None && !hh.IsLocked());
 
-    // 3d-B4: ClearCallback + alive token + QPointer prevent invocation after session end / destruction.
+    // 3d-B4: Disarmed filter (Idle / ClearCallback) is inert, two-boot re-arm works, and
+    // queued callbacks do not fire after alive token / QPointer invalidation.
     auto alive = std::make_shared<std::atomic<bool>>(true);
     int delivered = 0;
     {
         QPointer<QWidget> receiver = new QWidget();
-        p1.Configure(seq, 11, [receiver, alive, &delivered](u64) {
-            if (!alive->load() || !receiver) {
-                return;
-            }
-            ++delivered;
-        });
+        auto make_cb = [&](int& out) {
+            return [receiver, alive, &out](u64) {
+                QMetaObject::invokeMethod(
+                    QCoreApplication::instance(),
+                    [receiver, alive, &out]() {
+                        if (!alive->load() || !receiver) {
+                            return;
+                        }
+                        ++out;
+                    },
+                    Qt::QueuedConnection);
+            };
+        };
+        p1.Configure(seq, 11, make_cb(delivered));
         p1.ClearCallback();
-        CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 7).raw == NpadButton::None);
+        const auto idle_out = p1.FilterButtons(8, NpadButton::Plus | NpadButton::A, 1, 1, true);
+        CHECK(idle_out.npad.raw == (NpadButton::Plus | NpadButton::A) && idle_out.home.raw == 1 &&
+              idle_out.capture.raw == 1 && !p1.IsLocked());
+        QApplication::processEvents();
         CHECK(delivered == 0);
-        // Simulate in-flight callback copied before ClearCallback, executed after destruction.
+
+        // Second session re-arms filter and delivers normal inputs.
         p1.SetSessionGeneration(12);
-        p1.Configure(seq, 12, [receiver, alive, &delivered](u64) {
-            if (!alive->load() || !receiver) {
-                return;
-            }
-            ++delivered;
-        });
+        p1.Configure(seq, 12, make_cb(delivered));
+        CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true, 9).raw == NpadButton::A);
+        // Simulate in-flight queued callback posted before receiver destruction.
+        CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 10).raw == NpadButton::None);
         alive->store(false);
         delete receiver.data();
-        CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 8).raw == NpadButton::None);
+        QApplication::processEvents();
         CHECK(delivered == 0);
+        p1.ClearCallback();
     }
 
-    // FrontendReturnMachine state transitions, prior pause preservation, and session generation.
+    // FrontendReturnMachine state transitions, prior pause preservation, Stopping, and session gen.
     DesktopTheme::FrontendReturnMachine machine;
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::Idle);
     machine.BeginSession();
@@ -1643,14 +1661,20 @@ void ExerciseReturnToFrontendFilter() {
     // Already paused by user: entering menu must not mark paused_by_return.
     CHECK(machine.TryEnterMenu(gen1, false, true, true));
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::InFrontendMenu);
+    CHECK(machine.State() != DesktopTheme::FrontendReturnState::InGame);
     CHECK(!machine.PausedByReturn() && machine.WasFullscreen() && machine.SingleWindow());
     const auto leave1 = machine.LeaveMenu(true);
     CHECK(leave1.transitioned && leave1.restore_fullscreen && !leave1.should_resume);
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::InGame);
 
-    // Running game: entering menu pauses, and stopping cancels/ends cleanly.
+    // 3d-B2: Running game enters menu, then BeginStopping blocks menu entry/leave and sleep resume.
     CHECK(machine.TryEnterMenu(gen1, true, false, false));
     CHECK(machine.PausedByReturn() && !machine.WasFullscreen());
+    machine.BeginStopping();
+    CHECK(machine.State() == DesktopTheme::FrontendReturnState::Stopping);
+    CHECK(machine.State() != DesktopTheme::FrontendReturnState::InGame);
+    CHECK(!machine.TryEnterMenu(gen1, true, false, false));
+    CHECK(!machine.LeaveMenu(true).transitioned);
     machine.EndSession();
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::Idle);
     CHECK(machine.SessionGen() == gen1 + 1);
