@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | bloqueado (3d.2). |
+| 3d | Teclado na tela e retorno ao frontend | entregue (relato 3d.4). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -185,6 +185,20 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
 5. **Testes (`qt-library-harness` + teste do filtro de entrada):**
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
+
+### 3d.4 Relato: teclado na tela e retorno ao frontend (codador, 2026-11-25; `afee0ce..3a07959`)
+
+```text
+Item: 3d. Commits: `afee0ce..3a07959` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.4).
+Harnesses: `qt-library-harness`: 9 casos / 900 asserções (100%) e 9 casos / 914 asserções (150%), Qt 6.4.2 + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
+Mutações: 3 de 3 derrubadas por asserção (3d-B1 guarda de soltura cai em `theme.cpp:1582`; 3d-B2 `session_gen` cai em `theme.cpp:1611`; 3d-B3 porta modal `Y` cai em `theme.cpp:1671`).
+msvc-check: `msvc-check: 14 file(s): 5 checked, 0 partial, 9 not checked, 0 failed; 0 finding(s); 2 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+Não compilou na nuvem: `uisettings.cpp`, `uisettings.h`, `main_window.cpp`, `main_window.h`, `emulated_controller.cpp`, `emulated_controller.h`, `npad.cpp` (os 4 últimos não linkados no harness; `game_list.cpp`, `controller_router.*` e `search_keyboard.*` compilaram no `qt-library-harness`).
+Só o Windows confirma: build MSVC completo; `ControllerShortcut` real para `"Return to Frontend"` em fullscreen e janela separada; ida e volta em Configurar atalhos (vazio e conflito).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (`ReturnToFrontendFilter` roda 1 vez por leitura de NPad e por evento de botão).
+Lacunas locais decididas: lógica pura extraída para `ReturnToFrontendFilter` (`src/hid_core/frontend/return_to_frontend_filter.h`) e `FrontendReturnMachine` (`src/yuzu/theme/frontend_return.h`); `ControllerRouter::StopRepeat()` tornado público; `SearchKeyboard::done` restaura foco de forma síncrona após `QDialog::done`.
+Parei por: fim da entrega.
+```
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
