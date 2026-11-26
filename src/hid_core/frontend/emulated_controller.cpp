@@ -919,6 +919,7 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
         Connect();
     }
 
+    button_sample_seq.fetch_add(1, std::memory_order_release);
     TriggerOnChange(ControllerTriggerType::Button, true);
 }
 
@@ -1814,9 +1815,25 @@ NpadButtonState EmulatedController::GetGameNpadButtons() {
     if (is_configuring) {
         return {};
     }
-    const auto npad_raw = controller.npad_button_state.raw & GetTurboButtonMask();
-    return return_filter.FilterNpad(npad_raw, controller.home_button_state.raw,
-                                    controller.capture_button_state.raw, IsConnected());
+    const u64 seq = button_sample_seq.load(std::memory_order_acquire);
+    return return_filter.FilterNpad(controller.npad_button_state.raw,
+                                    controller.home_button_state.raw,
+                                    controller.capture_button_state.raw, IsConnected(), seq,
+                                    GetTurboButtonMask());
+}
+
+HomeButtonState EmulatedController::GetGameHomeButtons() const {
+    if (is_configuring || return_filter.IsLocked()) {
+        return {};
+    }
+    return controller.home_button_state;
+}
+
+CaptureButtonState EmulatedController::GetGameCaptureButtons() const {
+    if (is_configuring || return_filter.IsLocked()) {
+        return {};
+    }
+    return controller.capture_button_state;
 }
 
 DebugPadButton EmulatedController::GetDebugPadButtons() const {
@@ -1874,9 +1891,10 @@ void EmulatedController::TriggerOnChange(ControllerTriggerType type, bool is_npa
     if (type == ControllerTriggerType::Disconnected) {
         return_filter.OnDisconnected();
     } else if (type == ControllerTriggerType::Button && !is_configuring) {
-        const auto npad_raw = controller.npad_button_state.raw & GetTurboButtonMask();
-        (void)return_filter.FilterNpad(npad_raw, controller.home_button_state.raw,
-                                       controller.capture_button_state.raw, IsConnected());
+        const u64 seq = button_sample_seq.load(std::memory_order_acquire);
+        (void)return_filter.FilterButtons(seq, controller.npad_button_state.raw,
+                                          controller.home_button_state.raw,
+                                          controller.capture_button_state.raw, IsConnected());
     }
     std::unique_lock lock{callback_mutex};
     for (auto const& p : callback_list) {

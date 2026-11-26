@@ -337,6 +337,8 @@ public:
 
     /// Returns Npad buttons filtered by the synchronous Return to Frontend interceptor (3d-B1)
     NpadButtonState GetGameNpadButtons();
+    HomeButtonState GetGameHomeButtons() const;
+    CaptureButtonState GetGameCaptureButtons() const;
 
     ReturnToFrontendFilter& ReturnFilter() {
         return return_filter;
@@ -651,6 +653,7 @@ private:
     // Stores the current status of all controller input
     ControllerStatus controller;
     ReturnToFrontendFilter return_filter;
+    std::atomic<u64> button_sample_seq{1};
 };
 
 } // namespace Core::HID

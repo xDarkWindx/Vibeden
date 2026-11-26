@@ -11,9 +11,10 @@
 
 namespace Core::HID {
 
-// Synchronous per-device filter before NPad reads EmulatedController buttons (3d-B1).
-// Suppresses the configured "Return to Frontend" chord for the game, locks game delivery on that
-// device while the frontend menu is open, and only reopens after all held chord buttons release.
+// Synchronous per-device filter before NPad and ButtonPoller read EmulatedController buttons (3d-B1).
+// Uses monotonic sample sequence numbers so out-of-order samples cannot unlock the guard, ignores
+// turbo duty-cycle masking when tracking physical button release, covers Home/Capture, and holds
+// all buttons still pressed when leaving the frontend menu until released.
 class ReturnToFrontendFilter {
 public:
     using TriggerCallback = std::function<void(u64 session_gen)>;
@@ -28,40 +29,59 @@ public:
         }
     };
 
+    struct FilteredButtons {
+        NpadButtonState npad{NpadButton::None};
+        HomeButtonState home{};
+        CaptureButtonState capture{};
+    };
+
     void Configure(Sequence seq, u64 session_generation, TriggerCallback on_trigger) {
         std::scoped_lock lock{mutex};
+        const bool same_session = (session_gen == session_generation);
         sequence = seq;
         session_gen = session_generation;
         callback = std::move(on_trigger);
-        locked = false;
-        reopen_on_release = false;
-        held_npad = NpadButton::None;
-        held_home = 0;
-        held_capture = 0;
+        if (!same_session) {
+            ClearLockStateLocked();
+        }
+    }
+
+    void ClearCallback() {
+        std::scoped_lock lock{mutex};
+        callback = {};
     }
 
     void SetSessionGeneration(u64 session_generation) {
         std::scoped_lock lock{mutex};
         session_gen = session_generation;
-        locked = false;
-        reopen_on_release = false;
-        held_npad = NpadButton::None;
-        held_home = 0;
-        held_capture = 0;
+        ClearLockStateLocked();
     }
 
     void OnDisconnected() {
         std::scoped_lock lock{mutex};
-        locked = false;
+        ClearLockStateLocked();
+        last_npad_raw = NpadButton::None;
+        last_home_raw = 0;
+        last_capture_raw = 0;
+    }
+
+    void LockForMenu() {
+        std::scoped_lock lock{mutex};
+        locked = true;
         reopen_on_release = false;
-        held_npad = NpadButton::None;
-        held_home = 0;
-        held_capture = 0;
+        held_npad |= last_npad_raw;
+        held_home |= last_home_raw;
+        held_capture |= last_capture_raw;
+        last_filtered = {};
     }
 
     void ArmReleaseGuard() {
         std::scoped_lock lock{mutex};
-        if (locked) {
+        held_npad |= last_npad_raw;
+        held_home |= last_home_raw;
+        held_capture |= last_capture_raw;
+        if (locked || held_npad != NpadButton::None || held_home != 0 || held_capture != 0) {
+            locked = true;
             reopen_on_release = true;
         }
     }
@@ -71,37 +91,56 @@ public:
         return locked;
     }
 
-    // Processes raw device buttons synchronously before delivery to NPad.
-    // Returns the button mask visible to the game.
-    NpadButtonState FilterNpad(NpadButton npad_raw, u64 home_raw, u64 capture_raw, bool connected) {
+    // Processes raw physical device buttons synchronously before delivery to NPad / ButtonPoller.
+    // `sample_seq` must be monotonic per device; stale samples (< last_sample_seq) are ignored.
+    // `turbo_mask` is applied only to the returned Npad mask for the game, never to release checks.
+    FilteredButtons FilterButtons(u64 sample_seq, NpadButton npad_raw, u64 home_raw,
+                                  u64 capture_raw, bool connected,
+                                  NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
         TriggerCallback fire;
         u64 fire_gen = 0;
-        NpadButtonState result{npad_raw};
+        FilteredButtons result{};
         {
             std::scoped_lock lock{mutex};
-            if (!connected) {
-                locked = false;
-                reopen_on_release = false;
-                held_npad = NpadButton::None;
-                held_home = 0;
-                held_capture = 0;
-                return {NpadButton::None};
+            if (sample_seq != 0 && sample_seq < last_sample_seq) {
+                FilteredButtons stale = last_filtered;
+                stale.npad.raw = stale.npad.raw & turbo_mask;
+                return stale;
             }
+            if (sample_seq != 0) {
+                last_sample_seq = sample_seq;
+            }
+            last_npad_raw = npad_raw;
+            last_home_raw = home_raw;
+            last_capture_raw = capture_raw;
+
+            if (!connected) {
+                ClearLockStateLocked();
+                last_npad_raw = NpadButton::None;
+                last_home_raw = 0;
+                last_capture_raw = 0;
+                last_filtered = {};
+                return {};
+            }
+
             if (locked) {
                 const bool held_still_down =
                     (npad_raw & held_npad) != NpadButton::None ||
                     (home_raw & held_home) != 0 ||
                     (capture_raw & held_capture) != 0;
                 if (reopen_on_release && !held_still_down) {
-                    locked = false;
-                    reopen_on_release = false;
-                    held_npad = NpadButton::None;
-                    held_home = 0;
-                    held_capture = 0;
-                    return {npad_raw};
+                    ClearLockStateLocked();
+                    result.npad.raw = npad_raw;
+                    result.home.raw = home_raw;
+                    result.capture.raw = capture_raw;
+                    last_filtered = result;
+                    result.npad.raw = result.npad.raw & turbo_mask;
+                    return result;
                 }
-                return {NpadButton::None};
+                last_filtered = {};
+                return {};
             }
+
             if (!sequence.Empty()) {
                 const bool chord_complete =
                     (npad_raw & sequence.npad) == sequence.npad &&
@@ -110,14 +149,21 @@ public:
                 if (chord_complete) {
                     locked = true;
                     reopen_on_release = false;
-                    held_npad = sequence.npad;
-                    held_home = sequence.home;
-                    held_capture = sequence.capture;
+                    held_npad = npad_raw;
+                    held_home = home_raw;
+                    held_capture = capture_raw;
                     fire = callback;
                     fire_gen = session_gen;
-                    result = {NpadButton::None};
+                    last_filtered = {};
+                    return {};
                 }
             }
+
+            result.npad.raw = npad_raw;
+            result.home.raw = home_raw;
+            result.capture.raw = capture_raw;
+            last_filtered = result;
+            result.npad.raw = result.npad.raw & turbo_mask;
         }
         if (fire) {
             fire(fire_gen);
@@ -125,7 +171,22 @@ public:
         return result;
     }
 
+    NpadButtonState FilterNpad(NpadButton npad_raw, u64 home_raw, u64 capture_raw, bool connected,
+                               u64 sample_seq = 0,
+                               NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
+        return FilterButtons(sample_seq, npad_raw, home_raw, capture_raw, connected, turbo_mask)
+            .npad;
+    }
+
 private:
+    void ClearLockStateLocked() {
+        locked = false;
+        reopen_on_release = false;
+        held_npad = NpadButton::None;
+        held_home = 0;
+        held_capture = 0;
+    }
+
     mutable std::mutex mutex;
     Sequence sequence{};
     u64 session_gen{0};
@@ -135,6 +196,11 @@ private:
     NpadButton held_npad{NpadButton::None};
     u64 held_home{0};
     u64 held_capture{0};
+    u64 last_sample_seq{0};
+    NpadButton last_npad_raw{NpadButton::None};
+    u64 last_home_raw{0};
+    u64 last_capture_raw{0};
+    FilteredButtons last_filtered{};
 };
 
 } // namespace Core::HID
