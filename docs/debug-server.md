@@ -277,3 +277,7 @@ Parei por: fim da entrega.
 
 **Rodou:** leitura do diff e de seus consumidores no topo do `dev`, mais sonda C++ da transição do contador.
 **Não rodou:** a suíte do porte nem nova sessão Windows. Os casos e a sessão já relatados estão na seção 2.
+- **A rota do FE e a tela preta do boot (`critical-path-study.md` 9.4):** em `580cb899` o boot do FE passa uma tela preta
+  a ~30 FPS antes do título; o primeiro `wait_stable` da rota a aceita e os A se perdem. O agente contornou esperando o
+  título pelo print (brilho médio acima de 40) e rodando a rota do passo 1. Uma ferramenta `wait_screen` (esperar o
+  print mudar ou passar de um brilho) resolveria isso dentro da rota.

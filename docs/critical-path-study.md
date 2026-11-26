@@ -48,6 +48,41 @@ capturas dão o peso de cada fase, a base de medida e a linha de corte de E2.
 | H5 | Ciclo de vida implícito: os três defeitos de 32.209 a 32.213 têm a mesma raiz (sem fases ordenadas de parada) | os três vistos em dump; quatro ganchos globais (`draw_thread_hook`, `stream_write_hook`, `front_drain_hook`, `flush_carried_hook`) (verificado) | as correções pontuais seguram hoje; o contrato em fases é desenho próprio |
 | H6 | O núcleo 0 do jogo (87%) vira o muro quando a trás cair | 87% no Ocarina; 1,39 milhão de leituras lentas/s em páginas em cache que a GPU não escreveu (15/s escritas), uma para cada leitura de relógio (1,35 milhão/s); nos núcleos 1 a 5, ~192 mil/s (medido, `171146`). No perfil, o relógio é 3,4% e a leitura lenta 8,3% do núcleo 0 (medido, captura `b926b3c`, leitura do revisor) | o par 1 para 1 sugere um laço de espera, que não encurta o quadro se ficar mais rápido (hipótese); a proteção seletiva de E5 tira as leituras lentas do caminho de callback de qualquer forma |
 
+### 9.4 Relato: a parte sem admin de E0 (testador, 2026-11-26; build `580cb899`, `Release`; logs `67ee718`, num zip: `2026-11-26/vibeden-logs-20261126-072717.zip`)
+
+Só o Vibeden (as capturas e as referências são da parte do usuário, 9.1). Uma `medio` de 60 s por braço, na mesma
+sessão, pela rota (`ocarina-under-balcony`, `fe-plaza`, com 65 s parado); janela de 60 s, do `quit` menos 61 ao `quit`
+menos 1; linhas, média das 15 da janela. Nenhum comando dentro da janela; todas fecharam sem travar.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | Imagem |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão | `070648` | 30,5 ms (32,8 FPS) | 26,1 | 3 | 21 | certa |
+| Ocarina, `diag_skip=draws` | `071306` | 29,2 ms (34,3 FPS) | 29,4 | 1 | 1.986 | preta (de propósito) |
+| FE na praça, padrão | `071550` | 36,9 ms (27,1 FPS) | 22,8 | 379 | 9 | certa |
+| FE na praça, `gpu_written_lists=off` | `071748` | 36,9 ms (27,1 FPS) | 22,9 | 335 | 9 | certa, igual |
+
+**Linha `Threads:`** (a thread mais ocupada de cada grupo, % da janela; trabalho, e o giro entre parênteses):
+
+| Partida | front | back | render | worker | fence | game |
+| --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão | 46,7 (+16,4) | 80,2 (+8,6) | 38,6 (+36,0) | 45,6 | 3,3 | 88,6 |
+| Ocarina, `diag_skip=draws` | 54,9 (+12,6) | 78,1 (+12,7) | 5,5 (+63,2) | 15,5 | 2,8 | 96,6 |
+| FE, padrão | 41,7 (+5,4) | 70,6 (+7,8) | 28,0 (+39,1) | 31,8 | 0,3 | 66,4 |
+| FE, `gpu_written_lists=off` | 41,6 (+6,7) | 69,0 (+8,6) | 28,5 (+37,6) | 31,6 | 0,3 | 65,2 |
+
+- **Linha `Back thread`:** Ocarina padrão 690 draws/s, ocupada 91,2%, `other busy` 75,9%, `inline upload` 3,5%; com
+  `diag_skip=draws`, ocupada 84,9%, `prepare draw` 0%, `other busy` 70,0%; FE 254 e 255 draws/s, ocupada 81,0% e 79,6%,
+  `prepare draw` 92 e 90 us/draw. `Finish` da trás: Ocarina 0,04/s, com `diag_skip` 0,95/s, FE 27,1/s nos dois (14,8 e
+  14,9 ms/s, todo dentro da trava do draw).
+- **Contador do D1 (`windows-pending.md`), `landings over held CPU writes` no fim da linha `Read back wait`: não deu 0.**
+  No Ocarina padrão, 0 nos 6 primeiros relatórios (antes da cena) e depois de 21 a 88 por relatório (7 a 67 KB); 45
+  (82.936 bytes) no último da janela. Com `diag_skip=draws`, 46 (676.508 bytes); no FE, 53 (13.592 bytes) e 50 (5.656
+  bytes) com `gpu_written_lists=off`.
+- **Ressalvas:** uma partida por braço. Duas tentativas do FE não chegaram à praça (logs `070901` e `071052`): neste
+  build o boot passa uma tela preta a ~30 FPS antes do título, o `wait_stable` da rota a tomou pelo título e os A se
+  perderam; as partidas valem as refeitas, que esperaram o título pelo print (tela deixa de ser preta) e seguiram a rota.
+  A rota do FE precisa desse passo (`debug-server.md`).
+
 ## 10. Programa estrutural (2026-11-26, CP-9): o Ocarina a ~60 FPS embaixo da sacada
 
 **Por quê.** O usuário fechou a base nova (~31 ms embaixo da sacada, `draw-path-plan.md` 32.221) e pediu mudanças de forma
