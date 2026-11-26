@@ -10,9 +10,9 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
   E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
   último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
-- **E1:** desenho fechado (10.7). Sonda `diag_ceiling` (10.4) e Parte B, poda 45 → 25 (10.8), no `dev` com
-  pré-revisão e na caixa do revisor final. **Em curso:** Parte A (ciclo de vida) com subagente Opus, sozinho; depois,
-  pré-revisar e passar ao revisor. Mutantes velhos que param 4 scripts (10.8): pedir conserto depois da Parte A.
+- **E1:** sonda `diag_ceiling` (10.4), Parte B poda 45 → 25 (10.8) e Parte A ciclo de vida (10.9) no `dev`, com
+  pré-revisão e na caixa do revisor final. Falta: parecer, a bateria de Windows (`windows-pending.md`) e o conserto dos
+  mutantes velhos que param 4 scripts (10.8), a pedir a um subagente Sonnet.
 - **Próximo desenho do Neon:** E5. **E0:** perfil de CPU e ETL com o usuário (admin); `medio` e tetos com o testador.
 - Quando E0 chegar: ler pelo 9.2 (peso de cada fase, base de medida, linha de corte de E2). D1 na `medio` de E0.
 
