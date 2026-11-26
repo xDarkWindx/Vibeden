@@ -186,7 +186,11 @@ void GameList::SetFilterFocus() {
 
 void GameList::SetFilterVisible(bool visibility) {
     filter_bar_visible = visibility;
-    search_field->setVisible(filter_bar_visible && search_placed);
+    if (visibility && !search_placed && search_field->parentWidget() == this &&
+        layout->indexOf(search_field) == -1) {
+        layout->insertWidget(0, search_field);
+    }
+    search_field->setVisible(filter_bar_visible);
 }
 
 QWidget* GameList::SearchPart() const {

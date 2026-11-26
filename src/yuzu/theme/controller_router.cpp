@@ -131,6 +131,7 @@ void ControllerRouter::Press(PadButton button, bool pressed) {
         StopRepeat();
         return;
     }
+    const bool modal_active = QApplication::activeModalWidget() != nullptr;
     switch (button) {
     case PadButton::Up:
     case PadButton::Down:
@@ -149,28 +150,32 @@ void ControllerRouter::Press(PadButton button, bool pressed) {
         Back();
         break;
     case PadButton::X:
-        if (env.open_search && QApplication::activePopupWidget() == nullptr) {
+        if (!modal_active && env.open_search && QApplication::activePopupWidget() == nullptr) {
             env.open_search();
         }
         break;
     case PadButton::Y:
-        if (env.open_context_menu && QApplication::activePopupWidget() == nullptr) {
+        if (!modal_active && env.open_context_menu && QApplication::activePopupWidget() == nullptr) {
             env.open_context_menu();
         }
         break;
     case PadButton::L:
-        MoveRegion(-1);
+        if (!modal_active) {
+            MoveRegion(-1);
+        }
         break;
     case PadButton::R:
-        MoveRegion(+1);
+        if (!modal_active) {
+            MoveRegion(+1);
+        }
         break;
     case PadButton::Minus:
-        if (env.open_filter_menu && QApplication::activePopupWidget() == nullptr) {
+        if (!modal_active && env.open_filter_menu && QApplication::activePopupWidget() == nullptr) {
             env.open_filter_menu();
         }
         break;
     case PadButton::Plus:
-        if (env.open_main_menu && QApplication::activePopupWidget() == nullptr) {
+        if (!modal_active && env.open_main_menu && QApplication::activePopupWidget() == nullptr) {
             env.open_main_menu();
         }
         break;
@@ -194,8 +199,12 @@ void ControllerRouter::Confirm() {
 }
 
 void ControllerRouter::Back() {
+    const bool modal_active = QApplication::activeModalWidget() != nullptr;
     QWidget* target = Target();
     Send(target, Qt::Key_Escape);
+    if (modal_active) {
+        return;
+    }
     // After the menu or dialog is gone the focus goes back to the control that opened it.
     QTimer::singleShot(0, this, [this] {
         if (trigger && trigger->isVisible() && trigger->isEnabled() &&

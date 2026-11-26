@@ -46,6 +46,7 @@
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
+#include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
 #include "yuzu/theme/theme_host.h"
@@ -960,7 +961,24 @@ void MainWindow::InitializeTheme() {
     env.game_owns_input = [this] { return emulation_running; };
     env.fallback = [this]() -> QWidget* { return game_list->CurrentView(); };
     env.regions = [this] { return theme_host->FocusRegions(); };
-    env.open_search = [this] { game_list->SearchPart()->setFocus(Qt::OtherFocusReason); };
+    env.open_search = [this] {
+        auto* search = game_list->SearchPart();
+        if (search == nullptr) {
+            return;
+        }
+        QPointer<QWidget> return_focus = QApplication::focusWidget();
+        if (!search->isVisible()) {
+            game_list->SetFilterVisible(true);
+        }
+        auto* edit = search->findChild<QLineEdit*>();
+        if (edit == nullptr) {
+            return;
+        }
+        auto* keyboard =
+            new DesktopTheme::SearchKeyboard(edit, return_focus, game_list->CurrentView(), this);
+        keyboard->setAttribute(Qt::WA_DeleteOnClose);
+        keyboard->open();
+    };
     env.open_context_menu = [this] { game_list->OpenCurrentContextMenu(); };
     env.open_filter_menu = [this] { theme_host->ShowFilterMenu(); };
     env.open_main_menu = [this] { theme_host->ShowMainMenu(); };
