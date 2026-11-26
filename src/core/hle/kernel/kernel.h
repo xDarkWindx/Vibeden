@@ -115,7 +115,8 @@ public:
     /// CloseServices (docs/critical-path-study.md 10.14). Shutdown phase 1.
     void StopServiceThreads();
 
-    /// Close all active services in use by the kernel instance.
+    /// Close all active services in use by the kernel instance: destroys the servers, their ports and sessions. After
+    /// shutdown phase 4, with the service threads already joined (docs/critical-path-study.md 10.16).
     void CloseServices();
 
     /// Retrieves a shared pointer to the system resource limit instance.

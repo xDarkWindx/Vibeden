@@ -507,6 +507,8 @@ struct System::Impl {
     void ShutdownMainProcess() {
         // docs/critical-path-study.md 10.7.2 (E1 part A): one owner, four phases, in this order. Each phase stops a set of
         // threads only after everything that feeds them has stopped, and nothing they point into goes before phase 4.
+        // 10.16 (E1-A-B2): phase 1 stops every producer thread (services, VSyncThread, guest cores, audio) but destroys
+        // no session; the sessions (NVDRV, nvdrv:gsv, vi, audio) and audio_core go after phase 4, with no GPU thread left.
         auto& lifecycle = VideoCommon::SessionLifecycle::Current();
         u64 stats_program_id = 0;
         std::string stats_title;
@@ -548,16 +550,13 @@ struct System::Impl {
                     std::scoped_lock lk{suspend_guard};
                     kernel.SuspendEmulation(true);
                 }
-                // 10.14: every service thread joins here and no new server runs. The servers' sessions (NVDRV, nvdrv:gsv,
-                // vi) are still destroyed right below, in phase 1: the audio sessions own renderer threads that use
-                // audio_core, which goes at the end of this phase (docs/critical-path-study.md 10.15; E1-A-B2 open).
+                // 10.14: every service thread joins here and no new server runs; the servers and their sessions stay
+                // (destroyed after phase 4). The audio render manager and the ADSP renderer already stopped on the stop
+                // request above (Audio::LoopProcess, 10.16).
                 kernel.StopServiceThreads();
-                kernel.CloseServices();
                 kernel.ShutdownCores();
                 // The guest cores' host threads are joined here, before phase 2 (E1-B1), not after the GPU is reset.
                 cpu_manager.Shutdown();
-                services.reset();
-                service_manager.reset();
                 fs_controller.Reset();
                 cheat_engine.reset();
                 core_timing.ClearPendingEvents();
@@ -567,7 +566,6 @@ struct System::Impl {
                 if (audio_core) {
                     audio_core->Shutdown();
                 }
-                audio_core.reset();
                 // No producer is alive from here on.
                 is_powered_on = false;
             },
@@ -609,6 +607,13 @@ struct System::Impl {
             LOG_INFO(Core, "{}", lifecycle.Summary());
         }
 
+        // 10.16 (E1-A-B2): the sessions go here, after phase 4: no GPU thread is left to race the SMMU/nvmap unmaps of
+        // NVDRV and nvdrv:gsv, while gpu_core, host1x_core, the kernel and audio_core (sinks, OpusDecoder) are still
+        // alive for their destructors. The servers' threads were joined in phase 1 (StopServiceThreads).
+        kernel.CloseServices();
+        services.reset();
+        service_manager.reset();
+        audio_core.reset();
         app_loader.reset();
         // GPU::Impl declares the renderer last: it is destroyed before channels and shader_notify.
         gpu_core.reset();

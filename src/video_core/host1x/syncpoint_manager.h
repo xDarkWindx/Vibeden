@@ -60,7 +60,7 @@ public:
 
     /// Session shutdown, phase 1 (docs/critical-path-study.md 10.7.2): every WaitHost/WaitGuest returns, now and from
     /// here on, whether or not its value was reached, so that a service thread parked in one (NvHostCtrl's wait under
-    /// StallApplication) lets CloseServices finish. The manager belongs to the session (Host1x is rebuilt per game).
+    /// StallApplication) lets StopServiceThreads finish. The manager belongs to the session (Host1x is rebuilt per game).
     void CancelWaits();
 
     /// Session shutdown, phase 2: destroys the guest and host actions still registered (Composite's syncpoint action

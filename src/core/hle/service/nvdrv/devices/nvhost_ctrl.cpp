@@ -30,9 +30,10 @@ nvhost_ctrl::nvhost_ctrl(Core::System& system_, EventInterface& events_interface
       syncpoint_manager{core_.GetSyncpointManager()} {}
 
 nvhost_ctrl::~nvhost_ctrl() {
-    // Shutdown phase 1 (docs/critical-path-study.md 10.7.2) destroys the services while the GPU threads still run, and
-    // their fences increment host syncpoints: an event still waiting has a host action registered that captures `this`.
-    // It is deregistered here, as IocCtrlClearEventWait does, before `this` goes.
+    // An event still waiting has a host action registered that captures `this`: it is deregistered here, as
+    // IocCtrlClearEventWait does, before `this` goes, for a session closed while the GPU threads run. At the end of a
+    // game the services are destroyed after shutdown phase 4 (docs/critical-path-study.md 10.16): phase 2 already dropped
+    // every action (ClearPendingActions), so the lists are empty and nothing is compared.
     {
         auto lock = NvEventsLock();
         auto& host1x_syncpoint_manager = system.Host1x().GetSyncpointManager();
