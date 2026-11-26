@@ -560,6 +560,10 @@ MainWindow::MainWindow(bool has_broken_vulkan)
 }
 
 MainWindow::~MainWindow() {
+    if (return_filter_alive) {
+        return_filter_alive->store(false, std::memory_order_release);
+    }
+    ClearReturnToFrontendFilters();
     // will get automatically deleted otherwise
     if (render_window->parent() == nullptr) {
         delete render_window;
@@ -2319,9 +2323,12 @@ void MainWindow::OnEmulationStopped() {
     }
     frontend_return.EndSession();
     const u64 next_gen = frontend_return.SessionGen();
-    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
-        if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
-            ctrl->ReturnFilter().SetSessionGeneration(next_gen);
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().ClearCallback();
+                ctrl->ReturnFilter().SetSessionGeneration(next_gen);
+            }
         }
     }
 
@@ -3228,6 +3235,8 @@ void MainWindow::ConfigureReturnToFrontendFilters() {
         return;
     }
     const u64 gen = frontend_return.SessionGen();
+    const auto alive = return_filter_alive;
+    const QPointer<MainWindow> self(this);
     for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
         auto* controller = QtCommon::system->HIDCore().GetEmulatedController(id);
         if (controller == nullptr) {
@@ -3238,11 +3247,32 @@ void MainWindow::ConfigureReturnToFrontendFilters() {
         const auto seq = shortcut != nullptr ? shortcut->ButtonSequence() : ControllerButtonSequence{};
         controller->ReturnFilter().Configure(
             {.npad = seq.npad.raw, .home = seq.home.raw, .capture = seq.capture.raw}, gen,
-            [this](u64 event_gen) {
-                QMetaObject::invokeMethod(
-                    this, [this, event_gen] { EnterFrontendMenu(event_gen); },
-                    Qt::QueuedConnection);
+            [self, alive](u64 event_gen) {
+                if (!alive || !alive->load(std::memory_order_acquire)) {
+                    return;
+                }
+                if (auto* app = QCoreApplication::instance()) {
+                    QMetaObject::invokeMethod(
+                        app,
+                        [self, alive, event_gen] {
+                            if (alive->load(std::memory_order_acquire) && self) {
+                                self->EnterFrontendMenu(event_gen);
+                            }
+                        },
+                        Qt::QueuedConnection);
+                }
             });
+    }
+}
+
+void MainWindow::ClearReturnToFrontendFilters() {
+    if (!QtCommon::system) {
+        return;
+    }
+    for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+        if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+            ctrl->ReturnFilter().ClearCallback();
+        }
     }
 }
 

@@ -519,7 +519,9 @@ private:
     DesktopTheme::FrontendReturnMachine frontend_return;
     QPointer<QMenu> frontend_return_menu;
     u64 frontend_return_menu_gen{0};
+    std::shared_ptr<std::atomic<bool>> return_filter_alive = std::make_shared<std::atomic<bool>>(true);
     void ConfigureReturnToFrontendFilters();
+    void ClearReturnToFrontendFilters();
     void EnterFrontendMenu(u64 session_gen);
     void LeaveFrontendMenu(bool resume);
     void ShowFrontendReturnMenu();
