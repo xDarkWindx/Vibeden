@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace VideoCommon {
@@ -80,6 +81,7 @@ enum class SessionDiscard : std::uint8_t {
     FrontQueue,    ///< commands the GPU thread accepted and never ran when its loop ended (DropUnrunCommands)
     DeferredUnmaps, ///< unmap/free requests held from phase 1 to the drain after phase 4 (10.19; run then, not dropped)
     DroppedUnmaps,  ///< held requests whose owner was destroyed before the drain (they go with its tables)
+    NullAccesses,   ///< GPU VA reads/writes that found no host page while the window was open (10.23; zeroed/skipped)
     Count,
 };
 
@@ -120,6 +122,31 @@ struct SessionHooks {
     SessionHook<void(void*, RenderThread::CarriedFlush)> flush_carried;
     /// Render (cleared in phase 3, after R is joined): the marks R's image registrations read (RenderPages::ImageRegistered).
     std::atomic<RenderPages::Marks*> render_pages{};
+};
+
+class SessionLifecycle;
+
+/// docs/critical-path-study.md 10.23 item 3: an unmap body running at once (SessionLifecycle::EnterUnmapBody). While it
+/// is engaged the body counts as in flight and BeginUnmapDeferral waits for it; it leaves when destroyed. Disengaged:
+/// the window was open and the caller holds the request instead.
+class UnmapBody {
+public:
+    UnmapBody() noexcept = default;
+    explicit UnmapBody(SessionLifecycle* lifecycle_) noexcept : lifecycle{lifecycle_} {}
+    UnmapBody(UnmapBody&& other) noexcept : lifecycle{other.lifecycle} {
+        other.lifecycle = nullptr;
+    }
+    UnmapBody& operator=(UnmapBody&&) = delete;
+    UnmapBody(const UnmapBody&) = delete;
+    UnmapBody& operator=(const UnmapBody&) = delete;
+    inline ~UnmapBody();
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return lifecycle != nullptr;
+    }
+
+private:
+    SessionLifecycle* lifecycle{};
 };
 
 class SessionLifecycle {
@@ -284,20 +311,77 @@ public:
         return true;
     }
 
-    // ---- Unmap deferral (docs/critical-path-study.md 10.19, E1-A-B2) ---------------------------------------------
+    // ---- Unmap deferral (docs/critical-path-study.md 10.19 and 10.23, E1-A-B2) -----------------------------------
     //
-    // From phase 1's entry to the drain after phase 4, the two points where device and GPU VA mappings go
-    // (Core::DeviceMemoryManager Unmap/Free/UnregisterProcess, Tegra::MemoryManager::Unmap) queue the request instead of
-    // running it: a session closed by IPC, a GpuMemoryRelease timer or vi's OnTerminate may drop a mapping that a
-    // GPFIFO still being fetched reads until phase 2. The requests run, in order, once every GPU thread is gone.
+    // From phase 1's entry to the drain after phase 4, the points where device and GPU VA mappings and their address
+    // ranges go (Core::DeviceMemoryManager Unmap/Free/UnregisterProcess, Tegra::MemoryManager Unmap/MapSparse, the heap
+    // mapper's Unmap, the GPU VA allocators' Free) queue the request instead of running it: a session closed by IPC, a
+    // GpuMemoryRelease timer or vi's OnTerminate may drop a mapping, or free a range a later Map takes, that a GPFIFO
+    // still being fetched reads until phase 2. The requests run, in order, once every GPU thread is gone.
+    //
+    // 10.23: a body that began before the window opened is waited for. Each entry point counts itself in flight before
+    // it reads the window (EnterUnmapBody), and BeginUnmapDeferral publishes the window before it reads the count, all
+    // sequentially consistent: either the entry sees the window and holds its request, or the beginning sees the entry
+    // and waits until its body ends. No lost wake: the last body out notifies after the count reached zero, and the wait
+    // compares the count itself (std::atomic wait: a condition variable has no constexpr constructor, and this object
+    // is a constinit global).
 
-    /// Phase 1's entry (control thread). Elsewhere: a violation, and the window stays as it was.
+    /// Phase 1's entry (control thread), before anything else of phase 1. Returns once no unmap body runs; from then on
+    /// none starts until EndUnmapDeferral. Elsewhere: a violation, and the window stays as it was.
     bool BeginUnmapDeferral() {
         if (State() != SessionState::StoppingProducers) {
             Violation("BeginUnmapDeferral during %s (only at phase 1's entry): refused", SessionStateName(State()));
             return false;
         }
-        defer_unmaps.store(true, std::memory_order_release);
+        defer_unmaps.store(true, std::memory_order_seq_cst);
+        for (std::uint32_t running = in_flight_unmaps.load(std::memory_order_seq_cst); running != 0;
+             running = in_flight_unmaps.load(std::memory_order_seq_cst)) {
+            in_flight_unmaps.wait(running, std::memory_order_seq_cst);
+        }
+        return true;
+    }
+
+    /// At an unmap entry point (any thread): engaged when the caller runs the body now (counted in flight until the
+    /// result is destroyed); disengaged when the window is open and the caller must hold the request.
+    [[nodiscard]] UnmapBody EnterUnmapBody() noexcept {
+        in_flight_unmaps.fetch_add(1, std::memory_order_seq_cst);
+        if (defer_unmaps.load(std::memory_order_seq_cst)) {
+            LeaveUnmapBody();
+            return UnmapBody{};
+        }
+        return UnmapBody{this};
+    }
+
+    /// An unmap body's end (UnmapBody's destructor): wakes BeginUnmapDeferral when it was the last one in flight.
+    void LeaveUnmapBody() noexcept {
+        if (in_flight_unmaps.fetch_sub(1, std::memory_order_seq_cst) == 1 &&
+            defer_unmaps.load(std::memory_order_seq_cst)) {
+            in_flight_unmaps.notify_all();
+        }
+    }
+
+    [[nodiscard]] std::uint32_t UnmapBodiesInFlight() const noexcept {
+        return in_flight_unmaps.load(std::memory_order_acquire);
+    }
+
+    /// 10.23 item 3, the second guard: a GPU VA read (Tegra::MemoryManager::ReadBlockImpl) whose device page has no host
+    /// pointer, called on that [[unlikely]] null branch only. With the window open (an unmap that ran just before it
+    /// opened), the bytes read as zero and the access is counted. Outside it, false: the caller does what it did before.
+    [[nodiscard]] bool AbsorbNullRead(void* dest, std::size_t size) noexcept {
+        if (!IsDeferringUnmaps()) {
+            return false;
+        }
+        std::memset(dest, 0, size);
+        NoteDiscards(SessionDiscard::NullAccesses, 1);
+        return true;
+    }
+
+    /// The same for a write (WriteBlockImpl): the caller skips the bytes; counted. False outside the window.
+    [[nodiscard]] bool AbsorbNullWrite() noexcept {
+        if (!IsDeferringUnmaps()) {
+            return false;
+        }
+        NoteDiscards(SessionDiscard::NullAccesses, 1);
         return true;
     }
 
@@ -345,11 +429,11 @@ public:
 
     /// The line logged at the end of a shutdown.
     [[nodiscard]] std::string Summary() const {
-        char text[448];
+        char text[512];
         std::snprintf(text, sizeof(text),
                       "[SessionLifecycle] state=%s from=%s phase_ms=%.3f/%.3f/%.3f/%.3f discards syncpoints=%llu "
                       "fences=%llu ring=%llu pipeline_tasks=%llu front_queue=%llu deferred_unmaps=%llu dropped_unmaps=%llu "
-                      "owner_fallbacks=%llu violations=%llu",
+                      "null_accesses=%llu owner_fallbacks=%llu violations=%llu",
                       SessionStateName(State()), SessionStateName(started_from), Ms(phase_ns[0]), Ms(phase_ns[1]),
                       Ms(phase_ns[2]), Ms(phase_ns[3]),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Syncpoints)),
@@ -359,6 +443,7 @@ public:
                       static_cast<unsigned long long>(Discards(SessionDiscard::FrontQueue)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::DeferredUnmaps)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::DroppedUnmaps)),
+                      static_cast<unsigned long long>(Discards(SessionDiscard::NullAccesses)),
                       static_cast<unsigned long long>(OwnerFallbacks()),
                       static_cast<unsigned long long>(Violations()));
         return text;
@@ -456,6 +541,7 @@ private:
     std::atomic<std::uint64_t> violations{};
     std::atomic<std::uint64_t> owner_fallbacks{};
     std::atomic<bool> defer_unmaps{};
+    std::atomic<std::uint32_t> in_flight_unmaps{};
     // Control thread only.
     std::array<std::uint64_t, kSessionPhases> phase_ns{};
     std::uint64_t repeated_shutdowns{};
@@ -467,6 +553,12 @@ inline constinit SessionLifecycle session_lifecycle{};
 
 inline SessionLifecycle& SessionLifecycle::Current() noexcept {
     return session_lifecycle;
+}
+
+inline UnmapBody::~UnmapBody() {
+    if (lifecycle != nullptr) {
+        lifecycle->LeaveUnmapBody();
+    }
 }
 
 } // namespace VideoCommon

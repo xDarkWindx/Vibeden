@@ -202,7 +202,9 @@ void DeviceMemoryManager<Traits>::AllocateFixed(DAddr start, size_t size) {
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Free(DAddr start, size_t size) {
     // 10.19: held during the shutdown, so the allocator never hands this range out again before the drain.
-    if (deferred_unmaps.Defer({DeferredRequest::Kind::Free, start, size, Asid{}})) {
+    // 10.23: counted in flight until the body ends, so that phase 1's entry waits for it.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::Free, start, size, Asid{}});
+    if (!body) {
         return;
     }
     FreeNow(start, size);
@@ -275,7 +277,8 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
     // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
-    if (deferred_unmaps.Defer({DeferredRequest::Kind::Unmap, address, size, Asid{}})) {
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::Unmap, address, size, Asid{}});
+    if (!body) {
         return;
     }
     UnmapNow(address, size);
@@ -597,7 +600,8 @@ Asid DeviceMemoryManager<Traits>::RegisterProcess(Memory::Memory* memory_device_
 template <typename Traits>
 void DeviceMemoryManager<Traits>::UnregisterProcess(Asid asid) {
     // 10.19: after the session's held Unmap/Free (one FIFO); the ID is not reused before the drain either.
-    if (deferred_unmaps.Defer({DeferredRequest::Kind::UnregisterProcess, 0, 0, asid})) {
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredRequest::Kind::UnregisterProcess, 0, 0, asid});
+    if (!body) {
         return;
     }
     UnregisterProcessNow(asid);

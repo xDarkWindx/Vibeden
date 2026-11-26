@@ -301,7 +301,9 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
         return;
     }
     // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
-    if (deferred_unmaps.Defer({gpu_addr, size})) {
+    // 10.23: counted in flight until the body ends, so that phase 1's entry waits for it.
+    const auto body = deferred_unmaps.DeferOrEnter({gpu_addr, size});
+    if (!body) {
         return;
     }
     UnmapNow(gpu_addr, size);

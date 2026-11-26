@@ -10,9 +10,15 @@
 // timer that fires before ClearPendingEvents and vi's OnTerminate all reach those points while a GPFIFO already accepted
 // may still be fetched (phases 1 and 2). Drain runs the requests in the order they came, once, with every GPU thread gone.
 //
-// Outside the window, Defer costs one acquire load of the lifecycle's flag (no lock, no allocation); unmap is not on the
-// draw path (ioctls, session teardown, timers). The queue's mutex is a leaf: Defer takes nothing else under it, so a
-// caller may hold its own locks (nvmap's handle and queue locks, the container's session guard, the heap mapper's guard).
+// 10.23 widens the same gate: Tegra::MemoryManager::MapSparse (a sparse mapping's release), the GPU VA allocators' Free
+// (nvhost_as_gpu and Host1x's pin allocator) and the heap mapper's Unmap queue too, so that no range is handed out again
+// before the drain; and each entry counts itself in flight (DeferOrEnter), so that the window's opening waits for a body
+// that began before it.
+//
+// Outside the window, DeferOrEnter costs two sequentially consistent read-modify-writes of the lifecycle's in-flight
+// count and one load of its flag (no lock, no allocation); unmap is not on the draw path (ioctls, session teardown,
+// timers). The queue's mutex is a leaf: DeferOrEnter takes nothing else under it, so a caller may hold its own locks
+// (nvmap's handle and queue locks, the container's session guard, the heap mapper's guard, nvhost_as_gpu's mutex).
 //
 // Pure (standard library and the pure lifecycle header); tests: src/tests/video_core/session_lifecycle.cpp
 // (tools/frame-stats-harness, -O2, TSan, ASan+UBSan, and session-lifecycle-mutants.py).
@@ -42,20 +48,32 @@ public:
     DeferredUnmapQueue(const DeferredUnmapQueue&) = delete;
     DeferredUnmapQueue& operator=(const DeferredUnmapQueue&) = delete;
 
-    /// At the entry point: true when the request was queued (the caller returns without touching its tables).
-    [[nodiscard]] bool Defer(const Request& request) {
-        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {
-            return false;
+    /// At the entry point (10.23 item 3), before the body touches anything: engaged when the caller runs the body now,
+    /// counted in flight until the result is destroyed (keep it for the whole body); disengaged when the request was
+    /// queued, and the caller returns without touching its tables.
+    [[nodiscard]] VideoCommon::UnmapBody DeferOrEnter(const Request& request) {
+        for (;;) {
+            if (VideoCommon::UnmapBody body = lifecycle->EnterUnmapBody()) [[likely]] {
+                return body;
+            }
+            std::scoped_lock lock{mutex};
+            // Again under the lock: the window closes before the drain takes this lock, so a request that raced the close
+            // either enters again (and runs at once) or is taken by that drain, never left behind it.
+            if (lifecycle->IsDeferringUnmaps()) {
+                requests.push_back(request);
+                lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DeferredUnmaps, 1);
+                return {};
+            }
         }
+    }
+
+    /// Drops the held requests without running them or counting them as dropped: for an owner whose destructor already
+    /// does what they would (the heap mapper unmaps every range it still holds). Returns how many there were.
+    std::size_t Discard() {
         std::scoped_lock lock{mutex};
-        // Again under the lock: the window closes before the drain takes this lock, so a request that raced the close
-        // either runs at once here or is taken by that drain, never left behind it.
-        if (!lifecycle->IsDeferringUnmaps()) {
-            return false;
-        }
-        requests.push_back(request);
-        lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DeferredUnmaps, 1);
-        return true;
+        const std::size_t count = requests.size();
+        requests.clear();
+        return count;
     }
 
     /// Runs the held requests in arrival order, outside the lock, and returns how many ran. A second call finds the

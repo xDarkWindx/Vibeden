@@ -3,7 +3,7 @@
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
 src/video_core/session_lifecycle.h, the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
 ClearPendingActions, FlushHostActions, the action IDs) and the queue of unmaps held during the shutdown,
-src/core/deferred_unmaps.h (10.19). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
+src/core/deferred_unmaps.h (10.19, 10.23). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
 include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
 (tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
@@ -135,7 +135,7 @@ MUTATIONS = {
                                         "    }\n    return true;\n}\n\nbool SyncpointManager::DeregisterGuestAction"),
     # E1-A-B2 (10.19): the unmap window and the held requests.
     "unmap-window-any-state": (H, "        if (State() != SessionState::StoppingProducers) {", "        if (false) {"),
-    "unmap-window-not-opened": (H, "        defer_unmaps.store(true, std::memory_order_release);\n", ""),
+    "unmap-window-not-opened": (H, "        defer_unmaps.store(true, std::memory_order_seq_cst);\n", ""),
     "unmap-window-not-closed": (H, "        defer_unmaps.store(false, std::memory_order_release);\n    }\n\n    /// Read",
                                 "    }\n\n    /// Read"),
     "unmap-window-end-silent": (H, "        if (State() != SessionState::DrainingWorker) {\n            Violation(\"EndUnmapDeferral",
@@ -144,9 +144,11 @@ MUTATIONS = {
                                "        if (false) {\n            Violation(\"unmap deferral still on"),
     "summary-deferred-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::DeferredUnmaps)),\n",
                                  "                      0ULL,\n"),
-    "defer-never": (D, "        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {", "        if (true) {"),
-    "defer-uncounted": (D, "        lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DeferredUnmaps, 1);\n", ""),
-    "defer-held-but-run": (D, "        requests.push_back(request);\n", "        requests.push_back(request);\n        return false;\n"),
+    # 10.23: the entry ignores the open window (the old "never defer").
+    "defer-never": (H, "        if (defer_unmaps.load(std::memory_order_seq_cst)) {\n            LeaveUnmapBody();",
+                    "        if (false) {\n            LeaveUnmapBody();"),
+    "defer-uncounted": (D, "                lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DeferredUnmaps, 1);\n", ""),
+    "defer-held-but-run": (D, "                return {};\n", "                return VideoCommon::UnmapBody{lifecycle};\n"),
     "drain-keeps-queue": (D, "            taken.swap(requests);", "            taken = requests;"),
     "drain-reversed": (D, "        for (const Request& request : taken) {\n            run(request);",
                        "        for (auto it = taken.rbegin(); it != taken.rend(); ++it) {\n            run(*it);"),
@@ -155,6 +157,24 @@ MUTATIONS = {
     "owners-remove-noop": (D, "        owners.erase(std::remove(owners.begin(), owners.end(), owner), owners.end());\n",
                            "        (void)owner;\n"),
     "owners-drain-first-only": (D, "            total += drain_one(*owner);\n", "            total += drain_one(*owner);\n            break;\n"),
+    # 10.23 item 3: the in-flight barrier at phase 1's entry.
+    "begin-no-wait": (H, "            in_flight_unmaps.wait(running, std::memory_order_seq_cst);\n", "            break;\n"),
+    "enter-not-counted": (H, "        in_flight_unmaps.fetch_add(1, std::memory_order_seq_cst);\n",
+                          "        (void)in_flight_unmaps.load(std::memory_order_seq_cst);\n"),
+    "held-entry-stays-counted": (H, "            LeaveUnmapBody();\n            return UnmapBody{};", "            return UnmapBody{};"),
+    "leave-no-decrement": (H, "        if (in_flight_unmaps.fetch_sub(1, std::memory_order_seq_cst) == 1 &&",
+                           "        if (in_flight_unmaps.load(std::memory_order_seq_cst) == 1 &&"),
+    "leave-no-notify": (H, "            in_flight_unmaps.notify_all();\n", ""),
+    # 10.23 item 3: the shutdown's null-access guard.
+    "null-read-outside-window": (H, "        if (!IsDeferringUnmaps()) {\n            return false;\n        }\n        std::memset",
+                                 "        std::memset"),
+    "null-write-outside-window": (H, "    [[nodiscard]] bool AbsorbNullWrite() noexcept {\n        if (!IsDeferringUnmaps()) {",
+                                  "    [[nodiscard]] bool AbsorbNullWrite() noexcept {\n        if (false) {"),
+    "null-read-not-zeroed": (H, "        std::memset(dest, 0, size);\n", "        (void)dest;\n        (void)size;\n"),
+    "null-read-uncounted": (H, "        std::memset(dest, 0, size);\n        NoteDiscards(SessionDiscard::NullAccesses, 1);",
+                            "        std::memset(dest, 0, size);"),
+    "summary-null-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::NullAccesses)),\n",
+                             "                      0ULL,\n"),
 }
 
 
