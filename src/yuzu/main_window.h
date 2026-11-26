@@ -518,6 +518,7 @@ private:
     DesktopTheme::ControllerRouter* controller_router = nullptr;
     DesktopTheme::FrontendReturnMachine frontend_return;
     QPointer<QMenu> frontend_return_menu;
+    u64 frontend_return_menu_gen{0};
     void ConfigureReturnToFrontendFilters();
     void EnterFrontendMenu(u64 session_gen);
     void LeaveFrontendMenu(bool resume);

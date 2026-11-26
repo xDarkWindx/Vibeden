@@ -958,7 +958,10 @@ void MainWindow::InitializeTheme() {
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).
     DesktopTheme::ControllerRouter::Env env;
-    env.game_owns_input = [this] { return emulation_running; };
+    env.game_owns_input = [this] {
+        return emulation_running &&
+               frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu;
+    };
     env.fallback = [this]() -> QWidget* { return game_list->CurrentView(); };
     env.regions = [this] { return theme_host->FocusRegions(); };
     env.open_search = [this] {
@@ -1564,7 +1567,8 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
     if (!emulation_running) {
         return;
     }
-    if (UISettings::values.pause_when_in_background) {
+    if (UISettings::values.pause_when_in_background &&
+        frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu) {
         if (QtCommon::emu_thread->IsRunning() &&
             (state & (Qt::ApplicationHidden | Qt::ApplicationInactive))) {
             auto_paused = true;
@@ -3244,6 +3248,13 @@ void MainWindow::EnterFrontendMenu(u64 session_gen) {
                                       ui->action_Single_Window_Mode->isChecked())) {
         return;
     }
+    if (QtCommon::system) {
+        for (const auto id : {Core::HID::NpadIdType::Player1, Core::HID::NpadIdType::Handheld}) {
+            if (auto* ctrl = QtCommon::system->HIDCore().GetEmulatedController(id)) {
+                ctrl->ReturnFilter().LockForMenu();
+            }
+        }
+    }
     if (controller_router != nullptr) {
         controller_router->StopRepeat();
     }
@@ -3267,40 +3278,47 @@ void MainWindow::ShowFrontendReturnMenu() {
         return;
     }
     if (frontend_return_menu) {
+        ++frontend_return_menu_gen;
         frontend_return_menu->close();
     }
+    const u64 menu_gen = ++frontend_return_menu_gen;
+    const u64 session_gen = frontend_return.SessionGen();
     auto* menu = new QMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     menu->setObjectName(QStringLiteral("frontendReturnMenu"));
     frontend_return_menu = menu;
 
-    auto* reopen_after_action = new bool(false);
-    connect(menu, &QObject::destroyed, this, [reopen_after_action] { delete reopen_after_action; });
+    auto handled = std::make_shared<bool>(false);
 
-    menu->addAction(tr("Continue"), this, [this, reopen_after_action] {
-        *reopen_after_action = true;
+    menu->addAction(tr("Continue"), this, [this, handled] {
+        *handled = true;
         LeaveFrontendMenu(true);
     });
-    menu->addAction(tr("Settings"), this, [this, reopen_after_action] {
-        *reopen_after_action = true;
+    menu->addAction(tr("Settings"), this, [this, handled] {
+        *handled = true;
         OnConfigure();
         if (frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
             ShowFrontendReturnMenu();
         }
     });
-    menu->addAction(tr("Stop Game"), this, [this, reopen_after_action] {
-        *reopen_after_action = true;
+    menu->addAction(tr("Stop Game"), this, [this, handled] {
+        *handled = true;
         OnStopGame();
         if (emulation_running &&
             frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
             ShowFrontendReturnMenu();
         }
     });
-    connect(menu, &QMenu::aboutToHide, this, [this, reopen_after_action] {
-        if (!*reopen_after_action &&
-            frontend_return.State() == DesktopTheme::FrontendReturnState::InFrontendMenu) {
-            QTimer::singleShot(0, this, [this] { LeaveFrontendMenu(true); });
-        }
+    connect(menu, &QMenu::aboutToHide, this, [this, handled, menu_gen, session_gen] {
+        QTimer::singleShot(0, this, [this, handled, menu_gen, session_gen] {
+            if (*handled || session_gen != frontend_return.SessionGen() ||
+                menu_gen != frontend_return_menu_gen ||
+                frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu ||
+                QApplication::activeModalWidget() != nullptr) {
+                return;
+            }
+            LeaveFrontendMenu(true);
+        });
     });
 
     menu->popup(mapToGlobal(rect().center()));
@@ -3312,6 +3330,7 @@ void MainWindow::LeaveFrontendMenu(bool resume) {
     if (!leave.transitioned) {
         return;
     }
+    ++frontend_return_menu_gen;
     if (frontend_return_menu) {
         frontend_return_menu->close();
         frontend_return_menu.clear();
