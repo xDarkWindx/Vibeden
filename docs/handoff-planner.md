@@ -11,8 +11,9 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
   E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
   último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
 - **E1:** sonda `diag_ceiling` (10.4), Parte B poda 45 → 25 (10.8) e Parte A ciclo de vida (10.9) no `dev`, com
-  pré-revisão e na caixa do revisor final. Falta: parecer, a bateria de Windows (`windows-pending.md`) e o conserto dos
-  mutantes velhos que param 4 scripts (10.8), a pedir a um subagente Sonnet.
+  pré-revisão e na caixa do revisor final. Falta: parecer e a bateria de Windows (`windows-pending.md`). Os mutantes
+  velhos de 10.8 foram consertados (as quatro baterias rodam inteiras); lacuna de cobertura conhecida: os laços 0x107 e
+  0xae a 0xb0 de `KeplerCompute::FrontCallMultiMethod` não têm caso que os derrube.
 - **Próximo desenho do Neon:** E5. **E0:** perfil de CPU e ETL com o usuário (admin); `medio` e tetos com o testador.
 - Quando E0 chegar: ler pelo 9.2 (peso de cada fase, base de medida, linha de corte de E2). D1 na `medio` de E0.
 
