@@ -305,11 +305,16 @@ struct FakeMemoryManager {
     GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages);
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
-    // docs/critical-path-study.md 10.19: the real held-unmap queue; outside a shutdown Unmap runs UnmapNow at once.
+    // docs/critical-path-study.md 10.19 and 10.23: the real held-unmap queue; outside a shutdown Unmap and MapSparse run
+    // their bodies at once.
     void UnmapNow(GPUVAddr gpu_addr, std::size_t size);
+    GPUVAddr MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
     struct DeferredUnmap {
+        enum class Kind : u8 { Unmap, MapSparse };
+        Kind kind;
         GPUVAddr gpu_addr;
         std::size_t size;
+        bool is_big_pages;
     };
     Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 };

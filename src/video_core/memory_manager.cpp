@@ -91,8 +91,16 @@ MemoryManager::~MemoryManager() {
 
 std::size_t MemoryManager::DrainDeferredUnmaps() {
     return DeferredOwners().DrainAll([](MemoryManager& manager) {
-        return manager.deferred_unmaps.Drain(
-            [&manager](const DeferredUnmap& request) { manager.UnmapNow(request.gpu_addr, request.size); });
+        return manager.deferred_unmaps.Drain([&manager](const DeferredUnmap& request) {
+            switch (request.kind) {
+            case DeferredUnmap::Kind::Unmap:
+                manager.UnmapNow(request.gpu_addr, request.size);
+                break;
+            case DeferredUnmap::Kind::MapSparse:
+                manager.MapSparseNow(request.gpu_addr, request.size, request.is_big_pages);
+                break;
+            }
+        });
     });
 }
 
@@ -286,6 +294,16 @@ GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
 }
 
 GPUVAddr MemoryManager::MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
+    // 10.23 (E1-A-B2): a sparse mapping's release (nvhost_as_gpu FreeMappingLocked, UnmapBuffer, Remap, NativeRemap)
+    // turns Mapped entries into Reserved ones; from phase 1 to the drain it is held with Unmap, in one FIFO.
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredUnmap::Kind::MapSparse, gpu_addr, size, is_big_pages});
+    if (!body) {
+        return gpu_addr;
+    }
+    return MapSparseNow(gpu_addr, size, is_big_pages);
+}
+
+GPUVAddr MemoryManager::MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
@@ -302,7 +320,7 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     }
     // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
     // 10.23: counted in flight until the body ends, so that phase 1's entry waits for it.
-    const auto body = deferred_unmaps.DeferOrEnter({gpu_addr, size});
+    const auto body = deferred_unmaps.DeferOrEnter({DeferredUnmap::Kind::Unmap, gpu_addr, size, false});
     if (!body) {
         return;
     }

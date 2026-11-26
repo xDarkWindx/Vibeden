@@ -885,9 +885,13 @@ struct ModelSmmu {
 
 struct ModelGpuVa {
     struct Request {
+        enum class Kind : std::uint8_t { Unmap, MapSparse };
+        Kind kind;
         std::size_t gpu_addr;
         std::size_t size;
     };
+    /// A Reserved entry (MapSparse): no device page behind it, reads as unmapped.
+    static constexpr std::size_t kReserved = ~std::size_t{0};
     using Owners = Core::DeferredUnmapOwners<ModelGpuVa>;
     static constexpr std::size_t kPages = 64;
 
@@ -909,29 +913,55 @@ struct ModelGpuVa {
     /// The device page, or 0 when unmapped.
     [[nodiscard]] std::size_t Translate(std::size_t gpu_addr) const {
         const std::size_t entry = table[gpu_addr].load(std::memory_order_acquire);
-        return entry == 0 ? 0 : entry - 1;
+        return entry == 0 || entry == kReserved ? 0 : entry - 1;
     }
     [[nodiscard]] bool Mapped(std::size_t gpu_addr) const {
-        return table[gpu_addr].load(std::memory_order_acquire) != 0;
+        const std::size_t entry = table[gpu_addr].load(std::memory_order_acquire);
+        return entry != 0 && entry != kReserved;
+    }
+    [[nodiscard]] bool Reserved(std::size_t gpu_addr) const {
+        return table[gpu_addr].load(std::memory_order_acquire) == kReserved;
     }
 
-    // The entry point, as in memory_manager.cpp.
+    // The entry points, as in memory_manager.cpp.
     void Unmap(std::size_t gpu_addr, std::size_t size) {
         if (size == 0) {
             return;
         }
-        const auto body = deferred.DeferOrEnter({gpu_addr, size});
+        const auto body = deferred.DeferOrEnter({Request::Kind::Unmap, gpu_addr, size});
         if (!body) {
             return;
         }
         UnmapNow(gpu_addr, size);
     }
+    void MapSparse(std::size_t gpu_addr, std::size_t size) {
+        const auto body = deferred.DeferOrEnter({Request::Kind::MapSparse, gpu_addr, size});
+        if (!body) {
+            return;
+        }
+        MapSparseNow(gpu_addr, size);
+    }
     /// As Tegra::MemoryManager::DrainDeferredUnmaps.
     static std::size_t DrainDeferredUnmaps(Owners& owners) {
         return owners.DrainAll([](ModelGpuVa& manager) {
-            return manager.deferred.Drain(
-                [&manager](const Request& request) { manager.UnmapNow(request.gpu_addr, request.size); });
+            return manager.deferred.Drain([&manager](const Request& request) {
+                switch (request.kind) {
+                case Request::Kind::Unmap:
+                    manager.UnmapNow(request.gpu_addr, request.size);
+                    break;
+                case Request::Kind::MapSparse:
+                    manager.MapSparseNow(request.gpu_addr, request.size);
+                    break;
+                }
+            });
         });
+    }
+
+    void MapSparseNow(std::size_t gpu_addr, std::size_t size) {
+        ledger.Note("gpu-sparse", gpu_addr);
+        for (std::size_t i = 0; i < size; ++i) {
+            table[gpu_addr + i].store(kReserved, std::memory_order_release);
+        }
     }
 
     void UnmapNow(std::size_t gpu_addr, std::size_t size) {
@@ -1302,6 +1332,45 @@ bool WaitUntil(Done&& done, std::chrono::steady_clock::duration bound = kBound) 
 }
 
 } // namespace
+
+TEST_CASE("session lifecycle: a sparse mapping released in phase 1 keeps its Mapped entries until the drain, in FIFO "
+          "with the Unmap (10.23 a)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    // A buffer mapped into a sparse allocation (MapBufferEx, Fixed, into AllocateSpace(Sparse)).
+    constexpr std::size_t kSparseVa = 24;
+    list.gpu.Map(kSparseVa, list.device, PinnedList::kSize);
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // UnmapBuffer of the sparse mapping (back to Reserved), then FreeSpace of the allocation (Unmap).
+            list.gpu.MapSparse(kSparseVa, PinnedList::kSize);
+            CHECK(list.Read(kSparseVa) == PinnedList::kMarker);
+            list.gpu.Unmap(kSparseVa, PinnedList::kSize);
+            CHECK(list.gpu.deferred.Pending() == 2);
+            CHECK(list.Read(kSparseVa + PinnedList::kSize - 1) == PinnedList::kMarker);
+        },
+        [&] { CHECK(list.Read(kSparseVa) == PinnedList::kMarker); }, [] {},
+        [&] {
+            CHECK(list.gpu.Mapped(kSparseVa));
+            lifecycle.EndUnmapDeferral();
+            CHECK(list.Drain() == 2);
+        }));
+    // FIFO: the sparse release, then the unmap; the range ends free, not reserved.
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-sparse 24", "gpu-unmap 24"});
+    CHECK_FALSE(list.gpu.Mapped(kSparseVa));
+    CHECK_FALSE(list.gpu.Reserved(kSparseVa));
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 2);
+    // Outside the window a sparse release runs at once.
+    list.gpu.Map(kSparseVa, list.device, PinnedList::kSize);
+    list.gpu.MapSparse(kSparseVa, PinnedList::kSize);
+    CHECK(list.gpu.Reserved(kSparseVa));
+    CHECK(list.gpu.deferred.Pending() == 0);
+    CHECK(lifecycle.Violations() == 0);
+}
 
 TEST_CASE("session lifecycle: phase 1's entry waits for an unmap body already running; one after the flag is held "
           "(10.23 c, TSan)",

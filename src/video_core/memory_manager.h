@@ -173,9 +173,9 @@ public:
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
-    /// docs/critical-path-study.md 10.19 (E1-A-B2): runs, in arrival order and once, the Unmap requests every live
-    /// manager (each address space and Host1x's) held since phase 1. Called after phase 4, with every GPU thread gone,
-    /// after the lifecycle's window closed and before the SMMU's drain; returns how many ran.
+    /// docs/critical-path-study.md 10.19 and 10.23 (E1-A-B2): runs, in arrival order and once, the Unmap and MapSparse
+    /// requests every live manager (each address space and Host1x's) held since phase 1. Called after phase 4, with
+    /// every GPU thread gone, after the lifecycle's window closed and before the other drains; returns how many ran.
     static std::size_t DrainDeferredUnmaps();
 
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
@@ -277,16 +277,22 @@ private:
     std::vector<u64> entries;
     std::vector<u64> big_entries;
 
-    /// Unmap's body, run at once or by DrainDeferredUnmaps.
+    /// Unmap's and MapSparse's bodies, run at once or by DrainDeferredUnmaps.
     void UnmapNow(GPUVAddr gpu_addr, std::size_t size);
+    GPUVAddr MapSparseNow(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages);
 
     struct DeferredUnmap {
+        /// 10.23: MapSparse over a Mapped range is how a sparse mapping is released (nvhost_as_gpu), so it is held in the
+        /// same FIFO: the range keeps its Mapped entries until the drain.
+        enum class Kind : u8 { Unmap, MapSparse };
+        Kind kind;
         GPUVAddr gpu_addr;
         std::size_t size;
+        bool is_big_pages;
     };
-    /// 10.19: this manager's held Unmap requests, under the queue's own leaf mutex (the page tables are not touched
-    /// until the drain). A Map of a range whose Unmap is held writes its entry normally; the held Unmap still runs at the
-    /// drain, over it, with no GPU thread left to read it.
+    /// 10.19: this manager's held Unmap and MapSparse requests, under the queue's own leaf mutex (the page tables are
+    /// not touched until the drain). A Map of a range whose Unmap is held writes its entry normally; the held request
+    /// still runs at the drain, over it, with no GPU thread left to read it.
     Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
