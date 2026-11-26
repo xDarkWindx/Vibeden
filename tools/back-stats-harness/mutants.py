@@ -469,8 +469,8 @@ for name, old, new, targets in chosen(MUTATIONS):
         raise RuntimeError(f'{name}: mutation target absent or not unique')
     text = original.replace(old, new, 1)
     if name == 'wrong-function-name':
-        text = text.replace('Report(true, now_time, now_stamp);', 'ReportWindow(true, now_time, now_stamp);')
-        text = text.replace('    Report(false, now_time, now_stamp);', '    ReportWindow(false, now_time, now_stamp);')
+        text = text.replace('        Report(true, now_time, now_stamp, nullptr, nullptr);', '        ReportWindow(true, now_time, now_stamp, nullptr, nullptr);')
+        text = text.replace('    Report(false, now_time, now_stamp, query, context);', '    ReportWindow(false, now_time, now_stamp, query, context);')
     binary = build(name, text)
     for case in targets:
         if run_case(binary, case_spec(case), ENV, OUT / f'{name}.xml', PROTOCOL) != 'kill':
