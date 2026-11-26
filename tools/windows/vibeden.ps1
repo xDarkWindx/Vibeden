@@ -22,7 +22,7 @@
       all        update, build and deploy
       pai        fetch, check out a chosen commit in the Pai tree (-Commit, or asked), build and deploy it
       run        start the deployed executable with a profile; save the log of the run when it closes. -Profile
-                 takes a name, several composed ('medio combo-sl'), NAME=value pairs, or a mix (README, "Profiles");
+                 takes a name, several composed ('medio combo'), NAME=value pairs, or a mix (README, "Profiles");
                  without it, the profile 'play' (no variables)
       logs       list the saved logs, pack them into a zip to send (-Pack), or push them to the logs branch of
                  origin for the planner to fetch (-Push)
@@ -38,9 +38,9 @@
     .\vibeden.ps1 build -Tree Pai
     .\vibeden.ps1 pai -Commit 9657d6d
     .\vibeden.ps1 run
-    .\vibeden.ps1 run -Profile combo-sl
+    .\vibeden.ps1 run -Profile combo
     .\vibeden.ps1 run -Profile base -Tree Pai
-    .\vibeden.ps1 run -Profile 'medio combo-sl'
+    .\vibeden.ps1 run -Profile 'medio combo'
     .\vibeden.ps1 run -Profile 'base EDEN_POLICY=contained_images=keep,native_table_pointers=off'
     .\vibeden.ps1 logs -Pack
     .\vibeden.ps1 logs -Push
@@ -1019,7 +1019,7 @@ function Read-ProfileChoice($cfg) {
         Write-Host 'Recent custom runs:'
         for ($i = 0; $i -lt $recent.Count; $i++) { Write-Host ("  r{0}) {1}" -f ($i + 1), $recent[$i]) }
     }
-    Write-Host "Profile: a number or name; several to compose (medio combo-sl); NAME=value pairs (base EDEN_POLICY=x=y); r<n>. Enter = $DefaultProfile."
+    Write-Host "Profile: a number or name; several to compose (medio combo); NAME=value pairs (base EDEN_POLICY=x=y); r<n>. Enter = $DefaultProfile."
     $answer = "$(Read-Host 'Profile')".Trim()
     if ($answer -match '^r(\d{1,2})$') {
         $n = [int]$Matches[1]

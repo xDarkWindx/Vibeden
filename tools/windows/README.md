@@ -29,7 +29,7 @@ MSVC environment itself (`load-msvc-env.ps1`), and CMake downloads Qt.
 | `vibeden.ps1 build -Fresh` | Removes the CMake cache first |
 | `vibeden.ps1 all -Tree Pai` | Builds the second tree (`ParentSource`) and deploys it as `vibeden-pai.exe`, for A/B |
 | `vibeden.ps1 pai -Commit <hash>` | Fetches every branch of `origin` in the second tree, checks the commit out detached (asks for it when `-Commit` is missing; Enter takes `origin/<Branch>`), then builds and deploys `vibeden-pai.exe`. Refuses a Pai tree with local changes. Menu option 9 does the same |
-| `vibeden.ps1 run -Profile combo-sl` | Runs with exactly the variables of that profile, waits for it to close and saves the log. Without `-Profile` (or Enter at the menu prompt): `play`, no variables |
+| `vibeden.ps1 run -Profile combo` | Runs with exactly the variables of that profile, waits for it to close and saves the log. Without `-Profile` (or Enter at the menu prompt): `play`, no variables |
 | `vibeden.ps1 run -Profile base -Tree Pai` | The same, with the second tree's executable |
 | `vibeden.ps1 logs` / `logs -Pack` | Lists the saved logs / packs them into a zip to send and moves the packed files to `logs\archived`, so the next pack only has new logs |
 | `vibeden.ps1 logs -Push` (menu: `p`) | Sends the saved logs (with their `.info`, frame CSVs and any `.json` of a converted CPU profile dropped in `logs\`) to the `logs` branch of `origin` (`LogsBranch` in the config), one commit per push, under a folder per day, and moves them to `logs\archived`. Nothing to zip or attach: tell the planner the short hash it prints. Built with git plumbing on a temporary index, so the source tree's files, index and branch are not touched. If the push fails the logs stay where they are and `-Pack` still works. The branch is a mailbox, not history: it can be deleted on the remote when it grows |
@@ -84,7 +84,7 @@ The profiles are tracked, in `tools/windows/vibeden.profiles.psd1`. The script r
 (`Source` of the local config; next to the script if the tree has none) on every use, so `update` or a `git pull` brings
 the new profiles and nothing is registered by hand; `status` prints the file it read. A profile is one line:
 ```powershell
-mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'held_write_merge=off' }
+mytest = @{ EDEN_BACK_THREAD_STATS = '1'; EDEN_POLICY = 'contained_images=keep' }
 ```
 What is yours alone goes under `LocalProfiles` in `vibeden.local.psd1`; a local profile with a tracked name is replaced
 by the tracked one. A `Profiles` block left there by an older script is not read any more (a name that is not found says so): delete
@@ -98,22 +98,21 @@ least cost: counters, and stamps only around waits, per frame, per submission an
 `medio`; everything at `full`, which also changes some behaviour, said in the report) or the check of the binding memos
 (`base medio`, `base verify`; `docs/back-thread-split-plan.md` 3.29 and 3.38); and
 the video pieces `eosnow` (the workaround for the Ocarina stopping after the opening video) and `av1ff`. The
-open performance rounds: the pieces `pin`, `combo`, `sl`, `sl134` (SL without the fenced landing), `ind`, `qmdi` (the QMD read of QR-1), `nrt`, `nrta` and `idle` (the read traps of 32.182, the asynchronous read of 32.186 and the acquire without the GPU wait), and whole rounds such as `sl-todas` and `combo-sl`,
-without statistics (`medio combo-sl` adds them). An arm whose A/B is done leaves the file, and so does
+open performance rounds: the pieces `pin`, `combo`, `ind`, `nrte`, `nrtec` and `idle` (the read traps with the early copies of 32.188, with and without the check, and the acquire without the GPU wait),
+without statistics (`medio combo` adds them). An arm whose A/B is done leaves the file, and so does
 a variable that leaves the code; a one-off run is typed at the `Custom:` prompt.
 
-Since `docs/draw-path-plan.md` 32.215 the new base is the default: `play` runs the eleven policies of `base-nova`, which
-stays as the explicit name of that arm. The pieces that only name one of those defaults (`pin`, `combo`, `sl134`, `ind`,
-`qmdi`, `nrte`, `idle`, `iur`, and the parts of `combo-sl` but `release_landing=fenced`) stay for writing the arms of
-before, and alone they run as `play`. `antigo` sets the eleven back to their old defaults: it is the control of an A/B
-against `play` (`antigo` against `play`, or `medio antigo` against `medio`). It conflicts with a piece that sets one of
-the eleven (the run stops and names the key), so compose it only with what it leaves alone (`medio`, `eosnow`).
+Since `docs/draw-path-plan.md` 32.215 the new base is the default: `play` runs the seven policies of `base-nova`, which
+stays as the explicit name of that arm. The pieces name only those defaults (`pin`, `combo`, `ind`, `nrte`, `idle`), so
+they stay for writing the arms of before and alone they run as `play`. The profiles of the policies retired by E1-B
+(`sl`, `sl134`, `sl-todas`, `combo-sl`, `qmdi`, `nrt`, `nrta`, `iur`) and the control `antigo` are gone with the modes they
+named; an old arm is typed at the `Custom:` prompt with the surviving keys.
 
 **Without editing the file.** `-Profile` (and the menu prompt) also takes:
 
 | Spec | Runs with |
 | --- | --- |
-| `medio combo-sl` or `medio+combo-sl` | the variables of both profiles |
+| `medio combo` or `medio+combo` | the variables of both profiles |
 | `base EDEN_POLICY=contained_images=keep` | `base` plus a variable typed on the spot |
 | `EDEN_BACK_THREAD_STATS=1; EDEN_LIST_DIAG=pop,blk` | only the typed variables |
 | `2 9` | profiles by their number in the list |
@@ -129,12 +128,12 @@ the eleven (the run stops and names the key), so compose it only with what it le
 - An empty value (`EDEN_POLICY=""`) stops the run: it would unset the variable.
 - The console and the `.info` show the line as typed and as read (`profile typed:`, `profile read as:`, one canonical
   line, `NAME=value` separated by `; `), then every variable the emulator got. The recent list keeps the line as read.
-- Composing: the same variable with the same value in two parts is fine (`pin` and `combo-sl` both set the placement).
+- Composing: the same variable with the same value in two parts is fine (`pin` and `base-nova` both set the placement).
   `EDEN_POLICY`, `EDEN_LIST_DIAG` and `EDEN_BACK_THREAD_STATS` are comma lists, so their items are joined (`pin combo`
   runs with `EDEN_POLICY=gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale`; `base medio` with
   `EDEN_BACK_THREAD_STATS=1,2`, the medium level, as the emulator takes the highest level of the list). Any other variable with two values, or one policy key
   with two values, stops the run with the two values: the run would not be the one asked for.
-- The log file is named after the composed profiles (`medio+combo-sl`), or `custom` when something was typed; the `.info`
+- The log file is named after the composed profiles (`medio+combo`), or `custom` when something was typed; the `.info`
   has the spec and every variable either way.
 - Every custom spec that ran goes to `vibeden.recent.txt` next to the config (newest first, eight kept); the menu lists
   them as `r1`, `r2`, ... A one-off run does not need a profile in the file any more: keep the file for the profiles
