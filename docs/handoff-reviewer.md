@@ -5,8 +5,8 @@ Atualizado em 2026-11-26. Delta de E1 Parte A revisto sobre `12da0234` (critical
 ## 1. Agora
 
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- E1 Parte A bloqueada por E1-A-B1 (identidade da ação) e E1-A-B2 (desmapeamentos durante a Fase 1).
-  E1-A-B3 e E1-A-B4 fechados. As alternativas para o planejador estão em `critical-path-study.md` 10.18.
+- E1 Parte A aguarda correções na perda de notificações e na liberação de memória gráfica durante o fechamento.
+  Resumo para o planejador em `critical-path-study.md` 10.18.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).

@@ -528,61 +528,11 @@ Parei por: fim da entrega.
 
 ### 10.18 Parecer dos deltas de E1 Parte A sobre `12da0234` (revisor, 2026-11-26)
 
-**Veredito: bloqueado.** [B] abertos: E1-A-B1 e E1-A-B2. E1-A-B3 e E1-A-B4 fechados.
+A revisão confirmou a correção de dois problemas: o fechamento mantém o jogo suspenso e registra os comandos da frente descartados.
 
-- **[B] E1-A-B1 — O cancelamento ainda pode remover outra ação.**
-  O guard de `FlushHostActions` espera o callback em `Signalling`, e a destruição aguarda antes de liberar
-  os eventos. No ramo `Waiting`, o clear ou a destruição marca `Cancelling` antes de adquirir o guard.
-  Nesse intervalo, `IncrementHost` ainda pode executar a ação, ver `Cancelling` e apagar seu nó.
-  Outro pedido de espera pode registrar uma ação no mesmo syncpoint entre a retirada do nó e o cancelamento.
-  `DeregisterAction` compara o iterador antigo contra os nós vivos. Isso pode apagar a ação nova por reúso
-  do nó, perdendo a notificação que permitiria ao convidado prosseguir
-  (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:36–49,214–226,300–313`,
-  `src/video_core/host1x/syncpoint_manager.cpp:13–49,76–89,103–106`). O manager de syncpoint é comum
-  às instâncias, inclusive a atendida pelo AM para `nvdrv:gsv` e as do servidor NVDRV
-  (`src/core/hle/service/am/service/graphics_supervisor.cpp:2239`,
-  `src/core/hle/service/nvdrv/nvdrv.cpp:106–125`). A sonda com as classes reais perdeu a segunda notificação
-  no build normal e abortou na comparação de iterador inválido no build com iteradores verificados.
-  **Fecha quando** cancelar uma ação já retirada for seguro mesmo após outra inscrição no mesmo syncpoint.
-  Eu usaria um ID estável por ação, buscado sob o guard e independente do endereço do nó. Manteria a espera
-  pelo callback em curso e testaria cancelar A depois de sua retirada, com B pendente no mesmo syncpoint.
+Ainda há dois problemas a resolver antes de aprovar o encerramento:
 
-- **[B] E1-A-B2 — A Fase 1 ainda admite desmapeamentos por sessão.** O delta junta VSync, áudio e servidores
-  antes das fases da GPU e conserva os objetos até `CloseServices` (`src/core/core.cpp:541–570,607–617`).
-  Uma sessão marcada como
-  fechada pelo cliente pode já ter sido selecionada por `WaitSignaled`. `Stop` espera o tratamento,
-  e os ramos `ResultSessionClosed` ainda chamam `DestroySession` durante essa espera, antes de
-  `StopFrontAndBack` (`src/core/hle/service/server_manager.cpp:127–139,298–314,368–384,409–416,448–456`).
-  No caminho nativo, a sessão de `nvdrv:gsv` chama `CloseSession` no destrutor. `IGpuWorker` também pode
-  desmapear suas faixas no próprio destrutor (`src/core/hle/service/nvdrv/nvdrv_interface.cpp:305–309`,
-  `src/core/hle/service/am/service/gpu_session.cpp:69–91`,
-  `src/core/hle/service/nvdrv/core/container.cpp:117–134`). Há outra entrada na Fase 1: `GpuMemoryRelease`
-  continua elegível até `ClearPendingEvents`. Quando os últimos pins/dupes internos caem, o timer faz
-  `FinishRelease → FreeHandle` (`gpu_session.cpp:384–425,427–459`). O fechamento de camadas em
-  `VI::OnTerminate` limpa filas que seguram essas referências, com a GPU ainda viva
-  (`src/core/hle/service/vi/container.cpp:44–58,234–242`,
-  `src/core/hle/service/nvnflinger/buffer_queue_consumer.cpp:202–216`,
-  `src/core/hle/service/nvnflinger/ui/graphic_buffer.cpp:33–37`). Com um GPFIFO aceito ainda buscando
-  palavras, tirar seu backing dessa forma mantém o caminho para a leitura de ponteiro nulo de 10.12.
-  **Fecha quando** a barreira preservar os mapeamentos também nas retiradas individuais e nas liberações de
-  temporizador durante o fechamento. Eu fecharia a admissão a liberações na entrada da Fase 1, faria uma
-  barreira com liberações já iniciadas e reteria os donos que as sessões, camadas ou callbacks soltam.
-  Os servidores e VSync podem se desfazer dos pedidos e acordar as esperas na Fase 1. O unmap físico
-  fica pendente até GPU e dispositivo terminarem. O teste deve prender uma lista com backing vivo, fechar
-  a sessão pelo caminho de IPC e tornar elegível uma liberação por timer antes da drenagem, em casos
-  separados. Em ambos, conferir que a tradução permanece válida até a barreira e que a limpeza roda uma vez.
+- **Cancelamento de notificações.** Uma notificação cancelada pode apagar outra espera que ainda está ativa. A revisão confirmou a perda de uma notificação em uma sonda. O jogo pode ficar esperando por um aviso que nunca chega.
+- **Memória gráfica ao fechar.** O fechamento em lote já espera a GPU. Uma sessão que termina sozinha ou uma liberação programada ainda pode devolver memória que a GPU está usando e causar uma falha ao fechar. A memória precisa continuar disponível até a GPU terminar, inclusive nesses dois casos.
 
-- **E1-A-B3 fechado.** `terminal_suspend` é publicado antes do cancelamento permanente de `WaitHost`.
-  `UnstallApplication` testa o estado sob o guard do ioctl, e a suspensão terminal toma o mesmo guard
-  depois do cancelamento. Assim, o ioctl a caminho do stall ou já estacionado pode sair sem retomar o
-  convidado depois da suspensão terminal (`src/core/core.cpp:300–315,530–552`,
-  `src/video_core/host1x/syncpoint_manager.cpp:92–100,124–136`).
-- **E1-A-B4 fechado.** O retorno de `PopWait` distingue o comando retirado de um despertar pelo stop.
-  A frente soma o comando retirado e não executado à fila restante no resumo `front_queue`
-  (`src/video_core/gpu_thread.cpp:118–135,181–186`, `src/common/bounded_threadsafe_queue.h:119–140`,
-  `src/video_core/session_lifecycle.h`, `DropUnrunCommands` e `Summary`).
-
-**Rodou:** sonda C++ de ações de host em dois builds com o `SyncpointManager` real. A segunda ação deixou de
-rodar em `-O2`, e `_GLIBCXX_DEBUG` detectou a comparação inválida. Conferência por leitura de IPC, timer,
-áudio, suspensão, fila da frente e ordem de destruição. **Validação pendente:** integração com kernel,
-Vulkan e áudio em jogo, nos logs das partidas normais.
+A confirmação em jogo segue pelos logs das partidas normais.
