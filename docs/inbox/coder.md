@@ -1,23 +1,19 @@
 # Pedido em aberto ao codador
 
-**Sondas de teto do programa estrutural (`diag_ceiling`)** (planejador, 2026-11-26; `critical-path-study.md` 10.3,
+**Sonda de teto do programa estrutural (`diag_ceiling`)** (2026-11-26; `critical-path-study.md` 10.3,
 "Proteção contra obra sem resultado"). Classe: diagnóstico localizado, uma revisão do diff. Modelo Sonnet basta.
 
-**Por quê.** Antes de construir E4 e E5 (fundações, `AGENTS.md` 4.2) mede-se o teto de cada uma: quanto o quadro e a
-grandeza direta mudam quando o gargalo que ela ataca some. As sondas são inseguras de propósito, desligadas por padrão
-e só para medir; saem depois da leitura dos tetos.
+**Por quê.** Antes de construir E4 (fundação, `AGENTS.md` 4.2) mede-se o teto limpo de tirar o `Flush()` imediato por
+dispatch nas cópias adiantadas. A sonda `cpu-write-unmarked` (E5) saiu do pedido: desligar `OnCPUWrite` cancela uploads
+e infla o teto; o teto limpo de E5 vem do ETL (`CSwitch`/`ReadyThread`) de E0.
 
-**O que entra.** Uma política `diag_ceiling=off|early-no-flush|cpu-write-unmarked`, no molde de `diag_skip`
+**O que entra.** Uma política `diag_ceiling=off|early-no-flush`, no molde de `diag_skip`
 (`video_core/diag_skip.h`, `core/policy_registry.h` `kDiagSkipModes`, linha 677; casos puros no `policy-harness`):
 - `early-no-flush`: nos dois sítios em que as cópias adiantadas forçam envio (`vk_rasterizer.cpp` ~3284, depois do
   dispatch, e ~4579, no `TickFrame`), `RecordEarlyDownloads` continua gravando, mas o `scheduler.Flush()` imediato que
   ele pede não é feito; as cópias seguem no próximo envio natural. Contador: envios pulados/s, no fim da linha
   `Read back early`. A correção não muda (as armadilhas seguem); o que pode subir é a espera de leitura.
-- `cpu-write-unmarked`: `RasterizerVulkan::OnCPUWrite` devolve `false` logo na entrada, sem tomar `buffer_cache.mutex`
-  nem `texture_cache.mutex` (a escrita vai direto à memória do jogo, sem marcar). Mede o custo da marcação e da trava.
-  **Interferência declarada (`AGENTS.md` 5.9):** buffers e texturas que a CPU escreve deixam de subir, a imagem fica
-  errada e a trás faz menos upload, então o teto sai inflado por isso. Contador: escritas não marcadas/s.
-- Linha `[DiagCeiling]` uma vez na criação do rasterizador, dizendo o modo e o que ele quebra; linha em
+- Linha `[DiagCeiling]` uma vez na criação do rasterizador, dizendo o modo; linha em
   `env-switches.md` com o destino (remover depois da leitura dos tetos). Só Vulkan.
 
 **Verificação (`AGENTS.md` 6):** `policy-harness` com a contagem de casos; mutantes só dos casos novos; `back-stats-harness`

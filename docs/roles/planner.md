@@ -25,11 +25,18 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
   separadas depois. Com ganho e imagem certa: desenho
   curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada (fundação: se julga pela grandeza direta, `AGENTS.md` 4.2).
   Diagnóstico novo só quando o experimento não responde mais barato.
-- **Fundação** (`AGENTS.md` 4.2): antes do código, o teto pela sonda, uma chave de diagnóstico insegura, desligada e
-  só para medir, que tira o gargalo que a fase ataca; quando outro gargalo esconde o teto, mede-se também com ele
-  tirado. Teto abaixo de 1 ms em todos os jogos de referência: não começa, salvo se a fase seguinte depender dela (os
-  tetos se somam). O plano marca um ponto de parada em que as fundações juntas têm de aparecer num jogo; se não
-  apareceram, replaneja-se antes de seguir.
+- **Fundação** (`AGENTS.md` 4.2): antes do código, o teto pela sonda ou pelo ETL de trocas de contexto. Sonda de teto
+  só entra quando remove apenas o mecanismo-alvo **sem desligar trabalho útil do quadro** (upload, draw); quando o ETL
+  já mede a espera limpa (como contenção de trava), usa-se o ETL, não sonda suja. Quando outro gargalo esconde o teto,
+  mede-se também com ele tirado. Teto abaixo de 1 ms em todos os jogos de referência: não começa, salvo se a fase
+  seguinte depender dela (os tetos se somam). O plano marca um ponto de parada em que as fundações juntas têm de aparecer
+  num jogo (respeitando o teto de FPS do jogo, como 30 FPS no FE: mede-se a trava no teto e a queda de CPU por thread);
+  se não apareceram, replaneja-se antes de seguir. **Anti-pingue-pongue:** teto de **1 desenho + 1 delta** por fundação;
+  passou disso, fatia-se no menor contrato que destrava a fase seguinte ou passa outra fase à frente.
+- **Checagem de 2 minutos antes de despachar código de desempenho ou fundação:** (1) qual elo da cadeia entre threads
+  isso move (não só `%` de uma função numa thread); (2) conferir no código se algum fallback/recusa anula o caminho no
+  jogo alvo (ex.: mesh recusado, fila nunca vazia); (3) abrir as linhas que incrementam qualquer contador usado em "o
+  que derruba" para conferir se ele mede o que o nome diz.
 - **Desenho de contrato, em rodada única:** (1) rascunho no doc da área, do planejador ou do codador quando a
   investigação pede código; (2) uma revisão, [B] e [D] juntos; (3) fechamento: o planejador confere as deixas no código,
   decide cada uma com motivo e grau e escreve o "desenho fechado", que **substitui** o rascunho; (4) pedido curto com o

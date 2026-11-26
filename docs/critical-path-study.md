@@ -85,14 +85,20 @@ base; o que difere dela está dito em cada linha.
 - **Régua das fases de fundação (E5, E3, E4):** até E2 a trás é o muro do Ocarina, então o quadro dele pouco muda.
   Cada uma se julga pela grandeza direta que diz mover, pelo quadro do FE na praça e pelo Ocarina não piorar; o quadro
   do Ocarina decide em E2. É a regra de fundação de `AGENTS.md` 4.2: ninguém se apaga pelo quadro do Ocarina.
-- **Proteção contra obra sem resultado** (usuário, 2026-11-26; `roles/planner.md` 2): (1) **teto antes da obra:**
-  cada fase mede antes do código a sonda que tira o gargalo dela; quando o muro da trás esconde o teto, mede-se também
-  com ele tirado (`diag_skip=draws`: o que sobra do quadro quando a trás não desenha); teto abaixo de 1 ms em todos os
-  jogos de referência, a fase não começa, salvo se a seguinte depender dela. (2) **Sondas:** E3, `gpu_written_lists=off`
-  no FE da praça (lá não há página de lista; chave que já existe); E4 e E5, `diag_ceiling=early-no-flush` e
-  `cpu-write-unmarked` (pedido ao codador, `inbox/coder.md`); E2, `diag_skip=draws` no Ocarina. (3) **Ponto de parada
-  antes de E2:** com E5, E3 e E4 no `dev`, o FE na praça tem de ter descido o que os tetos disseram; se não desceu,
-  para e se replaneja antes de E2.
+- **Proteção contra obra sem resultado** (usuário, 2026-11-26; `roles/planner.md` 2): (1) **teto limpo antes da obra:**
+  cada fase mede o teto sem desligar trabalho útil do quadro (sonda que desliga upload/draw infla o teto e engana);
+  quando o muro da trás esconde o teto, mede-se também com ele tirado (`diag_skip=draws`: o que sobra do quadro quando a
+  trás não desenha); teto abaixo de 1 ms em todos os jogos de referência, a fase não começa, salvo se a seguinte depender
+  dela. (2) **Medida do teto por fase:** E3, `gpu_written_lists=off` no FE da praça (lá não há página de lista; chave
+  existente); E4, `diag_ceiling=early-no-flush` (pedido ao codador, `inbox/coder.md`, sem desligar cópias nem uploads);
+  **E5, direto pelo ETL (`CSwitch`/`ReadyThread`) de E0** no Ocarina e no FE (em vez de `cpu-write-unmarked`, descartada
+  por desligar uploads e inflar o teto); E2, `diag_skip=draws` no Ocarina. (3) **Ponto de parada antes de E2:** com E5,
+  E3 e E4 no `dev`, o FE na praça (que tem teto próprio de **30 FPS / 33,33 ms**) precisa cravar `~33,3 ms`
+  (`>40 ms/min ≈ 0`) **e** mostrar queda real no tempo de CPU de `front`/`back`/`game` compatível com os tetos (não se
+  exige frametime abaixo do cap de 33,3 ms); se não apareceu, para e se replaneja antes de E2.
+- **Anti-pingue-pongue na fundação (`roles/planner.md` 2):** no máximo 1 desenho + 1 delta em E1 e E5; passou disso,
+  fatia-se no menor contrato que entrega o necessário ou outra fase passa à frente. Antes de qualquer pedido ao codador,
+  conferir no código os fallbacks do caminho alvo e a definição exata de cada contador usado em "o que derruba".
 - **Cada fase sai com:** a grandeza que diz mover, medida antes e depois na mesma sessão; "previsto X, medido Y" na
   linha da fase; as políticas que ela torna velhas fora no commit seguinte à promoção; o código novo no arquivo do
   seu assunto, não nos três grandes (`vk_rasterizer.cpp` 5.980 linhas, `buffer_cache.h` 4.662,
