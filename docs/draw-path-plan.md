@@ -13,7 +13,7 @@ inicial de PD-2) estão em `history/draw-path-plan-record.md`.
 | DP2 | draw guardado, seção de texturas | `retirado`: 0,0% dos draws repetem entre quadros (32.148) | registro 4, 7.3 |
 | DP3 | draw guardado, seções de storage e de buffers | `retirado`: o mesmo teto de DP2 (32.148) | registro 4.4, 7 |
 | DP4 | uniformes: cópia de bytes iguais pulada; tradução do endereço | `retirado`: `uniform_stream_reuse=keep` sem ganho (32.148) | registro 6, 7 |
-| DP5 | escritas de macro em bloco | `retirado`: medido sem ganho, 42,2 contra 43,9 ms no mesmo build (32.164, 32.165) | registro 5, 7 |
+| DP5 | escritas de macro em bloco | `parado`; fora do programa por custo (teto ~1 a 1,5 ms); 32.164 e 32.165 foram uma partida em `RelWithDebInfo` e não fecham | registro 5, 7; `critical-path-study.md` 10.2 |
 | DP6 | custos fixos por draw (filtro do `FlushCaching`, chave do pipeline, LRU) | `parado`; corte pequeno, depois do programa estrutural | registro 6, 7 |
 | E2a | escritas do jogo: a resposta "segurada" sem a trava dos caches | medido no FE (15): ~10% sem estatísticas; padrão `mirror` no `dev` (`35d99b41`); diff `aprovado`; A/B devido | 11, 15, 28 |
 | DT | arrays de tabela de textura em descriptor set próprio, guardado por array | `parado` (rascunho no registro, 12) | registro 12 |

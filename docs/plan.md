@@ -16,7 +16,7 @@ cada fase move, a previsão e o que a derruba: `critical-path-study.md` 10.2.
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (Ocarina embaixo da sacada; nós, Fritchii v6.2 e Lichii; pilhas e trocas de contexto) | `aberto`; pedido ao testador neste commit; dá a linha de corte de E2 e a posição de E5 | testador | `critical-path-study.md` 9.1; `handoff-tester.md` 1 |
 | 2 | **E1: ciclo de vida com um dono e quatro fases, e a poda das políticas decididas** | `aberto`; desenho do planejador em seguida, junto de E0 | planejador, depois revisor e codador | `critical-path-study.md` 10.2 |
-| 3 | **E2: trás e render equilibradas** (pacote imutável por draw, descritores e gravação na render, uma tomada da trava, catch-ups postados) | `aberto`; desenho curto depois de E0, experimento desligado por padrão | planejador, depois codador | `critical-path-study.md` 10.2 |
+| 3 | **E2: trás e render equilibradas**, o eixo do programa (pacote imutável por draw; descritores, parâmetros e gravação na render sem ela tocar no cache de buffers; uma tomada da trava; sem o espelho do `Maxwell3D`; catch-ups postados) | `aberto`; desenho curto depois de E0, experimento desligado por padrão | planejador, depois codador | `critical-path-study.md` 10.2 |
 | 4 | **E3: frente e trás sem fila no corte de lista** (espera só com escrita da GPU em voo, mesh indireto) | `aberto` | planejador | `critical-path-study.md` 10.2 |
 | 5 | **E4: leitura de volta em lote e com idade** | `aberto` | planejador | `critical-path-study.md` 10.2 |
 | 6 | **E5: coerência de páginas fora da trava do cache de buffers**; sobe para logo depois de E2 se E0 mostrar a trava na cadeia | `aberto` | planejador | `critical-path-study.md` 10.2 |
@@ -71,7 +71,7 @@ Conclusões que caíram e ainda enganam quem chega no trabalho de hoje. As demai
 
 | Conclusão | Por que caiu |
 | --- | --- |
-| "As cópias adiantadas são 98% desperdício" como regra geral (leitura do Neon, 2026-11-26) | vale no FE (1.601 cópias/s para 25 leituras); no Ocarina elas servem 1.746 leituras/s (`171146`); E4 agrupa envios e esquece páginas frias, não corta cópias (`critical-path-study.md` 10.3) |
+| "As cópias adiantadas são 98% desperdício" como regra geral (leitura do Neon, 2026-11-26) | vale no FE (1.601 cópias/s para 25 leituras); no Ocarina elas servem (`nrte` 35,0 contra `nrta` 37,9 ms, 32.189). E4 agrupa envios e esquece páginas frias, não corta cópias. O `landed before` do Ocarina (1.746/s) é teto, não leituras servidas (`critical-path-study.md` 9.3, H3) |
 | "O plano de Carbon leva o Ocarina de 40 a ~18 ms em quatro gargalos" (32.184) | o gargalo 1 saiu em outra forma (armadilhas com cópia adiantada, base nova, ~31 ms); os outros três viraram as fases E2 a E5 com o tamanho medido de hoje (`critical-path-study.md` 10) |
 | "A divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato de contabilidade" (32.160) | leitura de código sem medida por thread; no ETL o Fritchii v6.2 tem trás 15,3 e render 16,0 ms na CPU, nós 28,2 e 19,9 (32.167) |
 | "Reaproveitar o draw do quadro anterior" e "cache de command lists decodificadas" como alavancas | tetos medidos: 0,0% dos draws e 33,7% das palavras de lista repetem (`draw-path-plan.md` 32.148) |
