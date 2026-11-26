@@ -27,12 +27,20 @@ public:
     }
 
     struct RegisteredAction {
-        explicit RegisteredAction(u32 expected_value_, std::function<void()>&& action_)
-            : expected_value{expected_value_}, action{std::move(action_)} {}
+        explicit RegisteredAction(u64 id_, u32 expected_value_, std::function<void()>&& action_)
+            : id{id_}, expected_value{expected_value_}, action{std::move(action_)} {}
+        u64 id;
         u32 expected_value;
         std::function<void()> action;
     };
-    using ActionHandle = std::list<RegisteredAction>::iterator;
+
+    /// E1-A-B1 (docs/critical-path-study.md 10.18): a registered action is named by an ID that is never reused, not by
+    /// its list node. An action that already ran left the list, and a later registration on the same syncpoint may get
+    /// the same node address; deregistering the old handle must then find nothing instead of erasing the new action.
+    /// id 0 names no action (it ran at registration, or the handle was reset).
+    struct ActionHandle {
+        u64 id{};
+    };
 
     template <typename Func>
     ActionHandle RegisterGuestAction(u32 syncpoint_id, u32 expected_value, Func&& action) {
@@ -46,9 +54,11 @@ public:
                               expected_value, std::move(action));
     }
 
-    void DeregisterGuestAction(u32 syncpoint_id, const ActionHandle& handle);
+    /// Removes the action without running it, under the guard. Returns false when it is no longer registered (it ran
+    /// or was dropped, or the handle names none): a no-op by design, since a caller racing Increment cannot know.
+    bool DeregisterGuestAction(u32 syncpoint_id, const ActionHandle& handle);
 
-    void DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle);
+    bool DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle);
 
     void IncrementGuest(u32 syncpoint_id);
 
@@ -93,7 +103,7 @@ private:
                                 std::list<RegisteredAction>& action_storage, u32 expected_value,
                                 std::function<void()>&& action);
 
-    void DeregisterAction(std::list<RegisteredAction>& action_storage, const ActionHandle& handle);
+    bool DeregisterAction(std::list<RegisteredAction>& action_storage, const ActionHandle& handle);
 
     void Wait(std::atomic<u32>& syncpoint, std::condition_variable& wait_cv, u32 expected_value);
 
@@ -106,6 +116,9 @@ private:
     std::array<std::list<RegisteredAction>, NUM_MAX_SYNCPOINTS> host_action_storage;
 
     std::atomic<bool> waits_cancelled{false};
+
+    /// The last action ID handed out; under `guard`. 64 bits do not wrap within a session.
+    u64 last_action_id{};
 
     std::mutex guard;
     std::condition_variable wait_guest_cv;

@@ -30,31 +30,32 @@ SyncpointManager::ActionHandle SyncpointManager::RegisterAction(
         }
         ++it;
     }
-    return action_storage.emplace(it, expected_value, std::move(action));
+    const u64 id = ++last_action_id;
+    action_storage.emplace(it, id, expected_value, std::move(action));
+    return ActionHandle{id};
 }
 
-void SyncpointManager::DeregisterAction(std::list<RegisteredAction>& action_storage,
+bool SyncpointManager::DeregisterAction(std::list<RegisteredAction>& action_storage,
                                         const ActionHandle& handle) {
+    // Looked up by ID under the guard (E1-A-B1): the caller races Increment, which may already have run and erased this
+    // action; its node may since hold another action on the same syncpoint, so a stale node is never compared. The guard
+    // is taken even for id 0 (never stored): nvhost_ctrl relies on it as the barrier for an action in flight.
     std::scoped_lock lk(guard);
-
-    // We want to ensure the iterator still exists prior to erasing it
-    // Otherwise, if an invalid iterator was passed in then it could lead to UB
-    // It is important to avoid UB in that case since the deregister isn't called from a locked
-    // context
-    for (auto it = action_storage.begin(); it != action_storage.end(); it++) {
-        if (it == handle) {
+    for (auto it = action_storage.begin(); it != action_storage.end(); ++it) {
+        if (it->id == handle.id) {
             action_storage.erase(it);
-            return;
+            return true;
         }
     }
+    return false;
 }
 
-void SyncpointManager::DeregisterGuestAction(u32 syncpoint_id, const ActionHandle& handle) {
-    DeregisterAction(guest_action_storage[syncpoint_id], handle);
+bool SyncpointManager::DeregisterGuestAction(u32 syncpoint_id, const ActionHandle& handle) {
+    return DeregisterAction(guest_action_storage[syncpoint_id], handle);
 }
 
-void SyncpointManager::DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle) {
-    DeregisterAction(host_action_storage[syncpoint_id], handle);
+bool SyncpointManager::DeregisterHostAction(u32 syncpoint_id, const ActionHandle& handle) {
+    return DeregisterAction(host_action_storage[syncpoint_id], handle);
 }
 
 void SyncpointManager::IncrementGuest(u32 syncpoint_id) {

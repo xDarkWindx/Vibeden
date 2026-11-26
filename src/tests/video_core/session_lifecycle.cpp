@@ -527,6 +527,52 @@ TEST_CASE("session lifecycle: SyncpointManager::ClearPendingActions drops the ac
     CHECK(manager.ClearPendingActions() == 0);
 }
 
+TEST_CASE("session lifecycle: deregistering an action that already ran leaves the next one on its syncpoint (E1-A-B1)",
+          "[session-lifecycle]") {
+    // nvhost_ctrl's clear (or destructor) in the Waiting branch races IncrementHost: the action may have run and left
+    // the list, and another wait may have registered on the same syncpoint, possibly in the same list node. Cancelling
+    // the old handle must not remove the new action (the guest would wait forever for its notification).
+    Tegra::Host1x::SyncpointManager manager;
+    int ran_a = 0;
+    int ran_b = 0;
+    const auto a = manager.RegisterHostAction(4, 1, [&ran_a] { ++ran_a; });
+    manager.IncrementHost(4);
+    REQUIRE(ran_a == 1); // A ran and left the list
+    const auto b = manager.RegisterHostAction(4, 2, [&ran_b] { ++ran_b; });
+    CHECK_FALSE(manager.DeregisterHostAction(4, a)); // already gone: a no-op
+    manager.IncrementHost(4);
+    CHECK(ran_b == 1);
+    CHECK(ran_a == 1);
+    CHECK_FALSE(manager.DeregisterHostAction(4, b));
+
+    // The same on the guest side.
+    const auto ga = manager.RegisterGuestAction(4, 1, [&ran_a] { ++ran_a; });
+    manager.IncrementGuest(4);
+    REQUIRE(ran_a == 2);
+    manager.RegisterGuestAction(4, 2, [&ran_b] { ++ran_b; });
+    CHECK_FALSE(manager.DeregisterGuestAction(4, ga));
+    manager.IncrementGuest(4);
+    CHECK(ran_b == 2);
+}
+
+TEST_CASE("session lifecycle: deregistering a pending action removes exactly that one (E1-A-B1)", "[session-lifecycle]") {
+    Tegra::Host1x::SyncpointManager manager;
+    int ran_first = 0;
+    int ran_second = 0;
+    // Two actions pending on the same syncpoint and value: the handle names one of them, not a position.
+    manager.RegisterHostAction(8, 1, [&ran_first] { ++ran_first; });
+    const auto second = manager.RegisterHostAction(8, 1, [&ran_second] { ++ran_second; });
+    CHECK(manager.DeregisterHostAction(8, second));
+    CHECK_FALSE(manager.DeregisterHostAction(8, second)); // twice: the second call finds nothing
+    // A handle that names no action (default, or one that ran at registration) is a no-op.
+    CHECK_FALSE(manager.DeregisterHostAction(8, {}));
+    const auto at_once = manager.RegisterHostAction(8, 0, [] {});
+    CHECK_FALSE(manager.DeregisterHostAction(8, at_once));
+    manager.IncrementHost(8);
+    CHECK(ran_first == 1);
+    CHECK(ran_second == 0);
+}
+
 TEST_CASE("session lifecycle: producers joined before ClearFrontBack and R before ClearRender (ThreadSanitizer)",
           "[session-lifecycle]") {
     namespace RT = VideoCommon::RenderThread;

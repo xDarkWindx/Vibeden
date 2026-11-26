@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
 src/video_core/session_lifecycle.h and the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
-ClearPendingActions, FlushHostActions). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
+ClearPendingActions, FlushHostActions, the action IDs). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
 include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
 (tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
@@ -122,6 +122,14 @@ MUTATIONS = {
                           "void SyncpointManager::FlushHostActions"),
     # E1-A-B1: the barrier nvhost_ctrl takes before its events go.
     "flush-no-guard": (C, "    std::scoped_lock lk(guard);\n}\n\nu64", "}\n\nu64"),
+    # E1-A-B1 (10.18): actions are named by a stable ID, never by a node a later registration may reuse.
+    "deregister-any-id": (C, "        if (it->id == handle.id) {", "        (void)handle;\n        if (true) {"),
+    "action-id-not-advanced": (C, "    const u64 id = ++last_action_id;", "    const u64 id = last_action_id;"),
+    "handle-without-id": (C, "    return ActionHandle{id};", "    return ActionHandle{};"),
+    "deregister-keeps-action": (C, "            action_storage.erase(it);\n            return true;",
+                                "            return true;"),
+    "deregister-reports-absent-found": (C, "    }\n    return false;\n}\n\nbool SyncpointManager::DeregisterGuestAction",
+                                        "    }\n    return true;\n}\n\nbool SyncpointManager::DeregisterGuestAction"),
 }
 
 
