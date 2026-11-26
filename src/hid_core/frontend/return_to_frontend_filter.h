@@ -155,15 +155,16 @@ public:
                     fire = callback;
                     fire_gen = session_gen;
                     last_filtered = {};
-                    return {};
+                    result = {};
                 }
             }
-
-            result.npad.raw = npad_raw;
-            result.home.raw = home_raw;
-            result.capture.raw = capture_raw;
-            last_filtered = result;
-            result.npad.raw = result.npad.raw & turbo_mask;
+            if (!locked) {
+                result.npad.raw = npad_raw;
+                result.home.raw = home_raw;
+                result.capture.raw = capture_raw;
+                last_filtered = result;
+                result.npad.raw = result.npad.raw & turbo_mask;
+            }
         }
         if (fire) {
             fire(fire_gen);
