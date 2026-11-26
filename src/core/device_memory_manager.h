@@ -19,6 +19,7 @@
 #include "common/range_mutex.h"
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
+#include "core/deferred_unmaps.h"
 
 namespace Core {
 
@@ -60,6 +61,11 @@ public:
     void Map(DAddr address, VAddr virtual_address, size_t size, Asid asid, bool track = false);
 
     void Unmap(DAddr address, size_t size);
+
+    /// docs/critical-path-study.md 10.19 (E1-A-B2): runs, in arrival order, the Unmap, Free and UnregisterProcess
+    /// requests held since phase 1 (Core::DeferredUnmapQueue). Called after phase 4, with every GPU thread gone, and
+    /// after the lifecycle's window closed; returns how many ran (0 on a second call).
+    size_t DrainDeferredUnmaps();
 
     void TrackContinuityImpl(DAddr address, VAddr virtual_address, size_t size, Asid asid);
     void TrackContinuity(DAddr address, VAddr virtual_address, size_t size, Asid asid) {
@@ -159,6 +165,22 @@ private:
 
     // Internal helper that performs the update assuming the caller already holds the necessary lock.
     void UpdatePagesCachedCountNoLock(DAddr addr, size_t size, s32 delta);
+
+    // The bodies of Unmap, Free and UnregisterProcess, run at once or by DrainDeferredUnmaps.
+    void UnmapNow(DAddr address, size_t size);
+    void FreeNow(DAddr start, size_t size);
+    void UnregisterProcessNow(Asid asid);
+
+    /// One held request (10.19). UnregisterProcess shares the queue with Unmap and Free: a session's close issues them
+    /// in that order, and the process must stay registered while the GPU may still read its pages
+    /// (UpdatePagesCachedCount follows registered_processes without a null check inside its walk).
+    struct DeferredRequest {
+        enum class Kind : u8 { Unmap, Free, UnregisterProcess };
+        Kind kind;
+        DAddr address;
+        size_t size;
+        Asid asid;
+    };
 
 private:
     static constexpr size_t device_virtual_bits = Traits::device_virtual_bits;
@@ -262,6 +284,8 @@ private:
     std::unique_ptr<CachedPages> cached_pages;
     Common::RangeMutex counter_guard;
     std::mutex mapping_guard;
+    /// Its own leaf mutex, never taken with mapping_guard held (Defer runs before the bodies take it).
+    DeferredUnmapQueue<DeferredRequest> deferred_unmaps;
 
 
 };

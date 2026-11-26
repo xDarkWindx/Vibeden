@@ -201,7 +201,33 @@ void DeviceMemoryManager<Traits>::AllocateFixed(DAddr start, size_t size) {
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Free(DAddr start, size_t size) {
+    // 10.19: held during the shutdown, so the allocator never hands this range out again before the drain.
+    if (deferred_unmaps.Defer({DeferredRequest::Kind::Free, start, size, Asid{}})) {
+        return;
+    }
+    FreeNow(start, size);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::FreeNow(DAddr start, size_t size) {
     impl->Free(start, size);
+}
+
+template <typename Traits>
+size_t DeviceMemoryManager<Traits>::DrainDeferredUnmaps() {
+    return deferred_unmaps.Drain([this](const DeferredRequest& request) {
+        switch (request.kind) {
+        case DeferredRequest::Kind::Unmap:
+            UnmapNow(request.address, request.size);
+            break;
+        case DeferredRequest::Kind::Free:
+            FreeNow(request.address, request.size);
+            break;
+        case DeferredRequest::Kind::UnregisterProcess:
+            UnregisterProcessNow(request.asid);
+            break;
+        }
+    });
 }
 
 template <typename Traits>
@@ -248,6 +274,15 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Unmap(DAddr address, size_t size) {
+    // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
+    if (deferred_unmaps.Defer({DeferredRequest::Kind::Unmap, address, size, Asid{}})) {
+        return;
+    }
+    UnmapNow(address, size);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::UnmapNow(DAddr address, size_t size) {
     size_t start_page_d = address >> Memory::YUZU_PAGEBITS;
     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
     device_inter->InvalidateRegion(address, size);
@@ -561,6 +596,15 @@ Asid DeviceMemoryManager<Traits>::RegisterProcess(Memory::Memory* memory_device_
 
 template <typename Traits>
 void DeviceMemoryManager<Traits>::UnregisterProcess(Asid asid) {
+    // 10.19: after the session's held Unmap/Free (one FIFO); the ID is not reused before the drain either.
+    if (deferred_unmaps.Defer({DeferredRequest::Kind::UnregisterProcess, 0, 0, asid})) {
+        return;
+    }
+    UnregisterProcessNow(asid);
+}
+
+template <typename Traits>
+void DeviceMemoryManager<Traits>::UnregisterProcessNow(Asid asid) {
     registered_processes[asid.id] = nullptr;
     id_pool.push_front(asid.id);
 }
