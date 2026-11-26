@@ -166,6 +166,11 @@ endif()
 
 add_test(NAME tests COMMAND tests)
 
+# native_shader.cpp holds more sections than the default COFF object allows (C1128 on MSVC).
+if (MSVC)
+    set_source_files_properties(video_core/native_shader.cpp PROPERTIES COMPILE_OPTIONS /bigobj)
+endif()
+
 # needed for vma
 if (NOT MSVC)
     target_compile_options(tests PRIVATE

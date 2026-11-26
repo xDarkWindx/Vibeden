@@ -36,9 +36,9 @@ TEST_CASE("ring shortcuts: the translation memo answers inside its page, with it
     // GPU 0x1234 maps to device 0x9234: the page 0x1000 maps to 0x9000.
     memo.Fill(0x1234, 0x9234, 7);
     CHECK(memo.Valid());
-    CHECK(memo.Lookup(0x1234, 4, 7) == 0x9234);
-    CHECK(memo.Lookup(0x1000, 4, 7) == 0x9000);
-    CHECK(memo.Lookup(0x1ffc, 4, 7) == 0x9ffc);
+    CHECK(memo.Lookup(0x1234, 4, 7) == std::uint64_t{0x9234});
+    CHECK(memo.Lookup(0x1000, 4, 7) == std::uint64_t{0x9000});
+    CHECK(memo.Lookup(0x1ffc, 4, 7) == std::uint64_t{0x9ffc});
     // The last byte of the page is still inside; one more crosses.
     CHECK(memo.Lookup(0x1ffc, 4, 7).has_value());
     CHECK_FALSE(memo.Lookup(0x1ffd, 4, 7).has_value());
@@ -54,13 +54,13 @@ TEST_CASE("ring shortcuts: the translation memo answers inside its page, with it
     CHECK_FALSE(memo.Lookup(~std::uint64_t{0} - 1, 8, 7).has_value());
     // An empty range at address 0 would wrap to the top of the address space: still no answer.
     memo.Fill(0x0, 0x4000, 7);
-    CHECK(memo.Lookup(0x8, 4, 7) == 0x4008);
+    CHECK(memo.Lookup(0x8, 4, 7) == std::uint64_t{0x4008});
     CHECK_FALSE(memo.Lookup(0x0, 0, 7).has_value());
     memo.Fill(0x1234, 0x9234, 7);
     // Refilled for another page: the first is gone.
     memo.Fill(0x5000, 0x20000, 9);
     CHECK_FALSE(memo.Lookup(0x1234, 4, 7).has_value());
-    CHECK(memo.Lookup(0x5008, 8, 9) == 0x20008);
+    CHECK(memo.Lookup(0x5008, 8, 9) == std::uint64_t{0x20008});
     memo.Drop();
     CHECK_FALSE(memo.Valid());
     CHECK_FALSE(memo.Lookup(0x5008, 8, 9).has_value());
