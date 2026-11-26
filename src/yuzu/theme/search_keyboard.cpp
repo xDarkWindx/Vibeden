@@ -79,16 +79,13 @@ SearchKeyboard::SearchKeyboard(QLineEdit* target, QPointer<QWidget> return_focus
 
 void SearchKeyboard::done(int result) {
     QDialog::done(result);
-    const auto ret = return_focus_widget;
-    const auto fb = fallback_focus_widget;
-    QTimer::singleShot(0, parentWidget() ? static_cast<QObject*>(parentWidget()) : this,
-                       [ret, fb] {
-                           if (ret && ret->isVisible() && ret->isEnabled()) {
-                               ret->setFocus(Qt::OtherFocusReason);
-                           } else if (fb && fb->isVisible() && fb->isEnabled()) {
-                               fb->setFocus(Qt::OtherFocusReason);
-                           }
-                       });
+    if (return_focus_widget && return_focus_widget->isVisible() &&
+        return_focus_widget->isEnabled()) {
+        return_focus_widget->setFocus(Qt::OtherFocusReason);
+    } else if (fallback_focus_widget && fallback_focus_widget->isVisible() &&
+               fallback_focus_widget->isEnabled()) {
+        fallback_focus_widget->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void SearchKeyboard::changeEvent(QEvent* event) {
