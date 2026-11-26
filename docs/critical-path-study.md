@@ -636,3 +636,38 @@ Fecha os dois resíduos apontados em `10.22` sobre a base de `10.19` (`deferred_
    - Novos casos em `src/tests/video_core/session_lifecycle.cpp` (`-O2`, TSan, ASan+UBSan + mutantes em `session-lifecycle-mutants.py`): (a) `MapSparse` retido na janela mantendo entrada `Mapped` até o dreno; (b) `Free` de alocador de VA e `HeapMapper::Unmap` retidos impedindo reaproveitamento de faixa e sobrescrita por `Map` até o dreno; (c) corpo de desmapeamento já em andamento (preso em barreira) faz `BeginUnmapDeferral()` esperar até terminar antes de avançar a Fase 1, e uma chamada nova depois da flag vai direto para a fila (TSan); (d) leitura/escrita com ponteiro nulo na janela de fechamento retorna zeros/pula e incrementa `NullAccesses` sem crashar.
    - `sh tools/msvc-check/run.sh <base>` com 0 achados nos arquivos tocados.
 
+
+### 10.24 Relato: o teto da sonda `diag_ceiling=early-no-flush` (E4) e as linhas de E1 em partidas normais (testador, 2026-11-26; build `226a9cf7`, `Release`; logs `36d63f0`, num zip: `2026-11-26/vibeden-logs-20261126-141942.zip`)
+
+Na sessão seguinte à de 9.4, como pedia o `handoff-tester.md`. Ocarina embaixo da sacada, dois pares alternados, e o FE
+na praça, um par; `medio` no padrão contra `medio EDEN_POLICY=diag_ceiling=early-no-flush`, pela rota (40 s parado;
+no FE, o título esperado pelo print, 9.4). Janela de 30 s, de 5 a 35 s depois do `wait_stable`; linhas, média da janela.
+Imagem a olho no print da cena: igual nos dois braços dos dois jogos.
+
+| Partida | Log | Quadro | `1% low` | `>40 ms/min` | Draws/quadro | `flushes skipped` | GPU do host por leitura |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Ocarina, padrão (1) | `140111` | 29,9 ms | 25,9 | 4 | 25 | 0/s | 714 us |
+| Ocarina, `early-no-flush` (1) | `140256` | 30,2 ms | 23,9 | 12 | 23 | 1.810/s | 2.390 us |
+| Ocarina, padrão (2) | `140440` | 30,1 ms | 19,0 | 6 | 20 | 0/s | 963 us |
+| Ocarina, `early-no-flush` (2) | `140624` | 29,9 ms | 25,8 | 2 | 22 | 1.860/s | 2.430 us |
+| FE, padrão | `140806` | 36,8 ms | 22,5 | 368 | 10 | 0/s | 2.700 us |
+| FE, `early-no-flush` | `140940` | 36,4 ms | 22,4 | 322 | 12 | 1.770/s | 2.510 us |
+
+- **Médias no Ocarina:** padrão 30,0 ms (29,9 e 30,1), sonda 30,0 ms (30,2 e 29,9); ruído de 0,2 a 0,3 ms dentro de cada
+  braço. O FE, uma partida por braço: 36,8 contra 36,4 ms.
+- **`Read back wait` no Ocarina:** fila até a operação 1,30 e 1,41 ms no padrão, 1,41 e 1,26 ms com a sonda; leituras que
+  esperaram 121 e 123/s contra 115 e 127/s. **`Read back early`:** cópias adiantadas 2.170/s nos quatro, 135 a 159 MiB/s.
+  `[DiagCeiling]` aparece uma vez em cada log da sonda (`Warning`, na criação do rasterizador).
+- **`Threads:` no Ocarina** (trabalho, giro): trás 79,6 e 79,4% (+9,3 e 8,6) no padrão, 78,9 e 78,5% (+9,0 e 9,1) com a
+  sonda; worker 45,3 e 45,4% contra 40,6 e 41,2%; jogo 89,6 e 88,9% contra 87,5 e 87,0%.
+- **Contador do D1 (`landings over held CPU writes`), outra vez diferente de 0** em todas: 49 a 110 por relatório no
+  Ocarina, 60 e 70 no FE.
+- **E1 nas seis partidas (`windows-pending.md`):** `[SessionLifecycle] ... violations=0` nas seis; a linha `[Policy]` com
+  25 políticas; uma `audio renderer manager stopped` por partida e nenhuma `audio render system refused`;
+  `deferred_unmaps=0 dropped_unmaps=0` no Ocarina e `deferred_unmaps=8400 dropped_unmaps=0` no FE. Fases do
+  fechamento (`phase_ms`): Ocarina 30,9 a 34,8 / 0,8 / 3,6 a 3,9 / 0,3 a 0,8 ms; FE 45,3 e 48,6 / 0,9 / 3,5 e 3,6 /
+  30,6 e 31,1 ms. As seis fecharam sem travar.
+- **Fora do estudo: a suíte `tests.exe` do `windows-pending.md` não compilou** (`vibeden.ps1 tests`, `build-tests`,
+  `226a9cf7`): `src/tests/core/hardware_audio_codec.cpp` (via `audio_core/opus/hardware_opus.h:11`) e
+  `src/tests/core/batch_decoder.cpp:15` dão `C1083` sem `opus.h`; o alvo `tests` não recebe o include do Opus. O ninja
+  parou ali (1.249 passos, o resto não chegou a rodar), nenhuma tag foi executada.
