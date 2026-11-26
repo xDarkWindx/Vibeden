@@ -54,11 +54,10 @@ MUTATIONS = [
     ("ignore-Settings-at-start", REGISTRY, r'settings.gpu_accuracy', 'std::string{"High"}'),
     ("ignore-boundary", MACHINE, r'e.boundary != Boundary::Process', 'false'),
     ("grain-default-64", REGISTRY, r'kGrainModes,\s*0,', 'kGrainModes,\n     1,'),
-    ("merge-default-off", REGISTRY, r'kMergeModes,\s*0,', 'kMergeModes,\n     1,'),
     # contained_images (docs/gpu-contract-inventory.md 7.10.18).
     ("contained-default-keep", REGISTRY, r'kContainedImagesModes, 0,', 'kContainedImagesModes, 1,'),
     ("contained-projection-reversed", REGISTRY, r'Sel\(resolution, "contained_images"\)\.mode == 0;', 'Sel(resolution, "contained_images").mode != 0;'),
-    ("contained-projection-reads-merge", REGISTRY, r'Sel\(resolution, "contained_images"\)\.mode == 0;', 'Sel(resolution, "held_write_merge").mode == 0;'),
+    ("contained-projection-reads-native-time", REGISTRY, r'Sel\(resolution, "contained_images"\)\.mode == 0;', 'Sel(resolution, "native_gpu_time").mode == 0;'),
     ("contained-mitigation-note-missing", REGISTRY, r'"mitigation: bytes of a discarded image that the new target does not cover are not written back; a read of "\s*"them through the GPU caches or as a command logs an error"', '""'),
     ("contained-classified-compat", REGISTRY, r'\{"discard", "experimental",', '{"discard", "compat",'),
     # native_gpu_time (docs/ocarina-walk-design.md 9.1, P-1).
@@ -419,7 +418,6 @@ MUTATIONS = [
     ("pco-log-says-policy-mode", PCO, r'text \+= Name\(decision\.effective\);', 'text += Name(mode);'),
     ("pco-log-no-reason", PCO, r'text \+= DriverKeepsOwnCache\(driver_id\) \? ", which keeps its own disk cache of built pipelines"\n\s*: ", not one of the NVIDIA and AMD proprietary drivers";', 'text += "";'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
-    ("permissive-merge", LEAF, r"if \(\(value\[0\].*?return \{true, true\};", "return {value[0] != '0', false};"),
     ("session-rereads", REGISTRY, r'static const Snapshot snapshot = Resolve\(ReadEnvironment\);', 'thread_local Snapshot snapshot; snapshot = Resolve(ReadEnvironment);'),
     ("session-private-per-TU", REGISTRY, r'\[\[nodiscard\]\] inline const Snapshot& Session\(\)', '[[nodiscard]] [[maybe_unused]] static const Snapshot& Session()'),
     ("wrong-effective-origin", MACHINE, r'Origin::Policy\s*\? "EDEN_POLICY"', 'Origin::Policy ? "default"'),
@@ -427,6 +425,8 @@ MUTATIONS = [
     ("missing-mitigation-note", REGISTRY, r'HeldWriteGrainMitigationNote\(DirtyGrain::B4\)', '""'),
     ("error-as-info", MACHINE, r'\{Level::Error, "\[Policy\] EDEN_POLICY=', '{Level::Info, "[Policy] EDEN_POLICY='),
     ("omit-observed-variable", REGISTRY, r'"EDEN_FLUSH_DRAWS",', '"EDEN_OMITTED_FLUSH_DRAWS",'),
+    ("observed-merge-alias-note-missing", REGISTRY, r'text \+= " \(retired alias: the held-write merge is always on; no effect\)";', '(void)text;'),
+    ("observed-merge-alias-not-listed", REGISTRY, r'"EDEN_HELD_WRITE_MERGE",\n\}\};', '"EDEN_OMITTED_HELD_WRITE_MERGE",\n}};'),
     ("change-legacy-line", LEAF, r'held_write_grain = ', 'held_write_grain: ', 4),
     ("alias-announced-as-policy", MACHINE, r'Origin::Alias \? std::string\{entry.alias\}', 'Origin::Alias ? std::string{"EDEN_POLICY"}'),
     ("hide-rejected-alias-error", REGISTRY, r'lines = snapshot.resolution.problems;', 'lines;'),
@@ -500,7 +500,6 @@ MUTATIONS = [
     ("rdl-budget-ignores-frame", RDL, r'bytes <= kBytesPerFrame - frame_bytes', 'bytes <= kBytesPerFrame'),
     ("rdl-budget-not-reset", RDL, r'void NewFrame\(\) \{\n        frame_bytes = 0;', 'void NewFrame() {\n        frame_bytes = frame_bytes;'),
 
-    ("merge-wrapper-old-getenv", "video_core/held_write_merge.h", r'return Core::Policy::Session\(\).held_write_merge;', 'static const bool old = std::getenv("EDEN_HELD_WRITE_MERGE") == nullptr || std::getenv("EDEN_HELD_WRITE_MERGE")[0] != \'0\'; return old;'),
 
 ]
 
@@ -536,9 +535,9 @@ def targets(binary):
         raise RuntimeError("invalid pure test listing")
     result = [(name, name.replace(",", r"\,"), {}) for name in listing]
     result += [
-        ("real Policy grain64 + merge off", "[policy-e2e]", {
-            "EDEN_POLICY": "held_write_grain=legacy-64,held_write_merge=off",
-            "POLICY_EXPECT_GRAIN": "64", "POLICY_EXPECT_MERGE": "0", "POLICY_EXPECT_ORIGIN": "3", "POLICY_EXPECT_ERRORS": "0"}),
+        ("real Policy grain64 + contained keep", "[policy-e2e]", {
+            "EDEN_POLICY": "held_write_grain=legacy-64,contained_images=keep",
+            "POLICY_EXPECT_GRAIN": "64", "POLICY_EXPECT_ORIGIN": "3", "POLICY_EXPECT_ERRORS": "0"}),
         ("shared capture / D2 / two TUs", "[policy-capture]", {"EDEN_DIRTY_GRAIN": "64"}),
     ]
     return result

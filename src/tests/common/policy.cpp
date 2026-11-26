@@ -10,7 +10,6 @@
 #include "core/policy_registry.h"
 #include "tests/common/policy_legacy_l4.h"
 #include "tests/common/policy_session_peer.h"
-#include "video_core/held_write_merge.h"
 
 namespace P = Core::Policy;
 namespace M = Common::Policy;
@@ -288,8 +287,7 @@ const std::string contained_default =
     ", contained_images=discard (origin: default; " + contained_text + native_time_default;
 const std::string effective_default =
     "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: mitigation: G "
-    "below 4 B or misaligned remains; boundary: process), held_write_merge=on (origin: default; "
-    "compat; boundary: process)" +
+    "below 4 B or misaligned remains; boundary: process)" +
     contained_default;
 const std::string settings_default =
     "[Policy] settings at start: gpu_accuracy=High, dma_accuracy=Default, "
@@ -299,7 +297,6 @@ const std::string settings_default =
 void Reject(std::string raw, std::string_view reason) {
     const auto s = Resolve({{"EDEN_POLICY", raw}});
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-    CHECK(s.held_write_merge);
     REQUIRE(s.resolution.problems.size() == 1);
     const auto& error = s.resolution.problems.front();
     CHECK(error.level == M::Level::Error);
@@ -322,7 +319,6 @@ TEST_CASE("policy: defaults and production metadata", "[policy-pure]") {
     const auto s = Resolve();
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
     CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Default);
-    CHECK(s.held_write_merge);
     CHECK(s.resolution.problems.empty());
     for (const auto& entry : P::kEntries) {
         CHECK(entry.boundary == M::Boundary::Process);
@@ -340,21 +336,12 @@ TEST_CASE("policy: grain aliases select both implemented modes", "[policy-pure]"
     }
 }
 
-TEST_CASE("policy: merge aliases are exact 0 and 1", "[policy-pure]") {
-    for (const auto* raw : {"0", "1"}) {
-        const auto s = Resolve({{"EDEN_HELD_WRITE_MERGE", raw}});
-        CHECK(s.held_write_merge == (raw[0] == '1'));
-        CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Alias);
-        CHECK(s.resolution.problems.empty());
-    }
-}
-
-TEST_CASE("policy: transaction selects typed grain and merge", "[policy-pure]") {
-    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=legacy-64,held_write_merge=off"}});
+TEST_CASE("policy: transaction selects typed grain and a second policy", "[policy-pure]") {
+    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=legacy-64,contained_images=keep"}});
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Policy);
-    CHECK_FALSE(s.held_write_merge);
-    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Policy);
+    CHECK_FALSE(s.discard_contained_images);
+    CHECK(P::Sel(s.resolution, "contained_images").origin == M::Origin::Policy);
     CHECK(s.resolution.problems.empty());
 }
 
@@ -381,13 +368,13 @@ TEST_CASE("policy grammar: empty variable", "[policy-pure]") {
     Reject("", "empty item");
 }
 TEST_CASE("policy grammar: empty middle item", "[policy-pure]") {
-    Reject("held_write_merge=off,,held_write_grain=legacy-64", "empty item");
+    Reject("contained_images=keep,,held_write_grain=legacy-64", "empty item");
 }
 TEST_CASE("policy grammar: trailing comma", "[policy-pure]") {
-    Reject("held_write_merge=off,", "empty item");
+    Reject("contained_images=keep,", "empty item");
 }
 TEST_CASE("policy grammar: missing equal", "[policy-pure]") {
-    Reject("held_write_merge", "lacks '='");
+    Reject("contained_images", "lacks '='");
 }
 TEST_CASE("policy grammar: unknown name", "[policy-pure]") {
     Reject("split=2", "unknown policy 'split'");
@@ -396,62 +383,42 @@ TEST_CASE("policy grammar: unknown mode", "[policy-pure]") {
     Reject("held_write_grain=grain-8", "unknown mode 'grain-8'");
 }
 TEST_CASE("policy grammar: repeated name", "[policy-pure]") {
-    Reject("held_write_merge=off,held_write_merge=on", "repeated policy");
+    Reject("contained_images=keep,contained_images=discard", "repeated policy");
 }
 TEST_CASE("policy grammar: repeated agreeing name", "[policy-pure]") {
-    Reject("held_write_merge=off,held_write_merge=off", "repeated policy");
+    Reject("contained_images=keep,contained_images=keep", "repeated policy");
 }
 TEST_CASE("policy grammar: spaces are rejected", "[policy-pure]") {
-    Reject("held_write_merge= off", "unknown mode");
+    Reject("contained_images= keep", "unknown mode");
 }
 TEST_CASE("policy grammar: case is exact", "[policy-pure]") {
-    Reject("Held_write_merge=off", "unknown policy");
+    Reject("Contained_images=keep", "unknown policy");
 }
 TEST_CASE("policy grammar: obsolete experimental name", "[policy-pure]") {
     Reject("held_write_grain=experimental-4", "unknown mode");
 }
 TEST_CASE("policy grammar: extra equal", "[policy-pure]") {
-    Reject("held_write_merge=off=on", "unknown mode");
+    Reject("contained_images=keep=on", "unknown mode");
 }
 
 TEST_CASE("policy: bad transaction rolls back to aliases", "[policy-pure]") {
     const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"},
-                            {"EDEN_POLICY", "held_write_grain=grain-8,held_write_merge=off"}});
+                            {"EDEN_POLICY", "held_write_grain=grain-8,contained_images=keep"}});
     CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
     CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
-    CHECK(s.held_write_merge);
+    CHECK(s.discard_contained_images);
     REQUIRE(s.resolution.problems.size() == 1);
     CHECK(s.resolution.problems[0].level == M::Level::Error);
 }
 
 TEST_CASE("policy: transaction reports every rejected item", "[policy-pure]") {
     const auto s =
-        Resolve({{"EDEN_POLICY", "split=2,held_write_merge=oops,held_write_merge=off,"}});
+        Resolve({{"EDEN_POLICY", "split=2,contained_images=oops,contained_images=keep,"}});
     REQUIRE(s.resolution.problems.size() == 1);
     const auto& text = s.resolution.problems[0].text;
     for (const auto* reason : {"unknown policy", "unknown mode", "repeated policy", "empty item"}) {
         CHECK(text.find(reason) != text.npos);
     }
-}
-
-TEST_CASE("policy: invalid grain alias preserves valid merge alias", "[policy-pure]") {
-    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
-    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-    CHECK(P::Sel(s.resolution, "held_write_grain").origin == M::Origin::Default);
-    CHECK_FALSE(s.held_write_merge);
-    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Alias);
-    REQUIRE(s.resolution.problems.size() == 1);
-    CHECK(s.resolution.problems[0].level == M::Level::Error);
-}
-
-TEST_CASE("policy: invalid merge alias preserves valid grain alias", "[policy-pure]") {
-    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "00"}});
-    CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
-    CHECK(s.held_write_grain.origin == Core::HeldWriteGrainOrigin::Alias);
-    CHECK(s.held_write_merge);
-    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Default);
-    REQUIRE(s.resolution.problems.size() == 1);
-    CHECK(s.resolution.problems[0].level == M::Level::Error);
 }
 
 TEST_CASE("policy: invalid grain alias and valid Policy have separate provenance",
@@ -471,24 +438,12 @@ TEST_CASE("policy: invalid grain alias and valid Policy have separate provenance
                                       "or 64); EDEN_DIRTY_GRAIN NOT applied"});
 }
 
-TEST_CASE("policy: invalid merge alias and valid Policy have separate provenance",
-          "[policy-pure]") {
-    const auto s =
-        Resolve({{"EDEN_HELD_WRITE_MERGE", "00"}, {"EDEN_POLICY", "held_write_merge=off"}});
-    CHECK_FALSE(s.held_write_merge);
-    CHECK(P::Sel(s.resolution, "held_write_merge").origin == M::Origin::Policy);
-    REQUIRE(s.resolution.problems.size() == 1);
-    CHECK(s.resolution.problems[0] ==
-          M::Message{M::Level::Error, "[Policy] EDEN_HELD_WRITE_MERGE='00': invalid value "
-                                      "(accepted: 0 or 1); EDEN_HELD_WRITE_MERGE NOT applied"});
-}
-
 TEST_CASE("policy: snapshot owns reader values and errors", "[policy-pure]") {
-    Env env{{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "held_write_merge=oops"}};
+    Env env{{"EDEN_DIRTY_GRAIN", "8"}, {"EDEN_POLICY", "contained_images=oops"}};
     const auto s = Resolve(env);
     env.clear();
     CHECK(P::Sel(s.resolution, "held_write_grain").alias_raw == "8");
-    CHECK(s.resolution.policy_raw == "held_write_merge=oops");
+    CHECK(s.resolution.policy_raw == "contained_images=oops");
     CHECK(s.held_write_grain.rejected == "8");
     REQUIRE(s.resolution.problems.size() == 2);
     CHECK(s.resolution.problems[1].text.find("'oops'") != std::string::npos);
@@ -513,27 +468,6 @@ TEST_CASE("policy legacy: grain effect and text are byte identical", "[policy-pu
     }
 }
 
-TEST_CASE("policy legacy: merge D1 class and strict diagnostics", "[policy-pure]") {
-    for (const char* raw : {static_cast<const char*>(nullptr), "0", "1", "00", "0abc", "0 ", "0x0",
-                            "00000", "off", "no", "2", "", " 0", "1x"}) {
-        INFO((raw == nullptr ? "absent" : raw));
-        Env env;
-        if (raw) {
-            env["EDEN_HELD_WRITE_MERGE"] = raw;
-        }
-        const auto s = Resolve(env);
-        const bool d1 = raw && raw[0] == '0' && std::string{raw} != "0";
-        CHECK((s.held_write_merge != PolicyLegacyL4::ResolveHeldWriteMerge(raw)) == d1);
-        const bool invalid = raw && std::string{raw} != "0" && std::string{raw} != "1";
-        CHECK(Core::ResolveHeldWriteMerge(raw).invalid == invalid);
-        // Fatal on purpose: a mutant that drops the problem must fail here, not index an empty vector below.
-        REQUIRE(s.resolution.problems.size() == (invalid ? std::size_t{1} : std::size_t{0}));
-        if (invalid) {
-            CHECK(s.resolution.problems[0].level == M::Level::Error);
-        }
-    }
-}
-
 namespace {
 constexpr std::array<M::Mode, 2> modes{{{"off", "compat", ""}, {"on", "compat", ""}}};
 constexpr std::array<size_t, 1> allowed{{1}};
@@ -551,8 +485,8 @@ TEST_CASE("policy requires: complete candidate accepts both textual orders", "[p
         CHECK(r.registry_errors.empty());
         CHECK(r.problems.empty());
         REQUIRE(r.selected.size() == 2);
-        CHECK(P::Sel(r, "held_write_grain").mode == 1);
-        CHECK(P::Sel(r, "held_write_merge").mode == 1);
+        CHECK(r.selected[0].mode == 1);
+        CHECK(r.selected[1].mode == 1);
     }
 }
 
@@ -560,8 +494,8 @@ TEST_CASE("policy requires: violation rolls back entire transaction", "[policy-p
     const Env env{{"EDEN_POLICY", "a=on,b=off"}};
     const auto r = M::Resolve(synthetic, Reader(env));
     REQUIRE(r.selected.size() == 2);
-    CHECK(P::Sel(r, "held_write_grain").mode == 0);
-    CHECK(P::Sel(r, "held_write_merge").mode == 0);
+    CHECK(r.selected[0].mode == 0);
+    CHECK(r.selected[1].mode == 0);
     REQUIRE(r.problems.size() == 1);
     CHECK(r.problems[0] == M::Message{M::Level::Error,
                                       "[Policy] EDEN_POLICY='a=on,b=off': a=on requires b "
@@ -627,16 +561,14 @@ TEST_CASE("policy contained_images: discard by default, keep selectable, both sa
         const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep"}});
         CHECK_FALSE(s.discard_contained_images);
         CHECK(s.resolution.problems.empty());
-        // The other two keep their defaults.
+        // The other one keeps its default.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
         CHECK(lines[0].text ==
               "[Policy] effective: held_write_grain=grain-4 (origin: default; experimental: "
-              "mitigation: G below 4 B or misaligned remains; boundary: process), held_write_merge=on "
-              "(origin: default; compat; boundary: process), contained_images=keep (origin: "
-              "EDEN_POLICY; compat; boundary: process)" + native_time_default);
+              "mitigation: G below 4 B or misaligned remains; boundary: process), contained_images=keep "
+              "(origin: EDEN_POLICY; compat; boundary: process)" + native_time_default);
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "contained_images=discard"}});
@@ -647,11 +579,9 @@ TEST_CASE("policy contained_images: discard by default, keep selectable, both sa
                                       contained_text + native_time_default));
     }
     {
-        // With the other two in the same input, in another order.
-        const auto s = Resolve(
-            {{"EDEN_POLICY", "contained_images=keep,held_write_merge=off,held_write_grain=legacy-64"}});
+        // With the other in the same input, in another order.
+        const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep,held_write_grain=legacy-64"}});
         CHECK_FALSE(s.discard_contained_images);
-        CHECK_FALSE(s.held_write_merge);
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B64);
     }
 }
@@ -665,16 +595,15 @@ TEST_CASE("policy contained_images: an unknown mode is an error and the default 
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     // One bad item drops the whole input: a valid keep beside it does not apply.
-    const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep,held_write_merge=oops"}});
+    const auto s = Resolve({{"EDEN_POLICY", "contained_images=keep,native_gpu_time=oops"}});
     CHECK(s.discard_contained_images);
-    CHECK(s.held_write_merge);
 }
 
 TEST_CASE("policy contained_images: it has no alias, and the old aliases do not move it", "[policy-pure]") {
     CHECK(P::kEntries[P::IndexOf("contained_images")].name == "contained_images");
     CHECK(P::kEntries[P::IndexOf("contained_images")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("contained_images")].parse_alias == nullptr);
-    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}});
     CHECK(s.discard_contained_images);
 }
 
@@ -687,7 +616,6 @@ TEST_CASE("policy native_gpu_time: nanoseconds by default, legacy-ticks selectab
         CHECK(s.resolution.problems.empty());
         // The other three keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         const auto lines = P::Describe(s, {}, settings);
         REQUIRE(lines.size() == 3);
@@ -704,11 +632,9 @@ TEST_CASE("policy native_gpu_time: nanoseconds by default, legacy-ticks selectab
     }
     {
         // With the others in the same input, in another order.
-        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks,contained_images=keep,"
-                                                "held_write_merge=off"}});
+        const auto s = Resolve({{"EDEN_POLICY", "native_gpu_time=legacy-ticks,contained_images=keep"}});
         CHECK_FALSE(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.discard_contained_images);
-        CHECK_FALSE(s.held_write_merge);
     }
 }
 
@@ -730,7 +656,7 @@ TEST_CASE("policy native_gpu_time: it has no alias, and the old aliases do not m
     CHECK(P::kEntries[P::IndexOf("native_gpu_time")].name == "native_gpu_time");
     CHECK(P::kEntries[P::IndexOf("native_gpu_time")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("native_gpu_time")].parse_alias == nullptr);
-    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}});
+    const auto s = Resolve({{"EDEN_DIRTY_GRAIN", "64"}});
     CHECK(s.native_gpu_nanoseconds);
 }
 
@@ -743,7 +669,6 @@ TEST_CASE("policy buffer_table_depth_on_color: null by default, bind selectable,
         CHECK(s.resolution.problems.empty());
         // The other four keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         const auto lines = P::Describe(s, {}, settings);
@@ -795,7 +720,6 @@ TEST_CASE("policy barrier_noop_fallback: on by default, off selectable, said in 
         CHECK(s.resolution.problems.empty());
         // The other five keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -839,7 +763,6 @@ TEST_CASE("policy texture_handle_float_arm: accept by default, refuse selectable
         CHECK(s.resolution.problems.empty());
         // The other six keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -884,7 +807,6 @@ TEST_CASE("policy native_table_pointers: bind by default, direct and off selecta
         CHECK(s.resolution.problems.empty());
         // The other eight keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -945,7 +867,6 @@ TEST_CASE("policy native_form_bits: warn by default, refuse selectable, said in 
         CHECK(s.resolution.problems.empty());
         // The other eight keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -993,7 +914,6 @@ TEST_CASE("policy alias_copy_upload: skip by default, upload selectable, said in
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1042,7 +962,6 @@ TEST_CASE("policy front_instance_loop: on by default, off selectable, said in th
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1092,7 +1011,6 @@ TEST_CASE("policy buffer_table_depth_compare: bind by default, null selectable, 
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults, buffer_table_depth_on_color among them (a different policy).
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1145,7 +1063,6 @@ TEST_CASE("policy compute_write_order: barrier by default, legacy selectable, sa
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1201,7 +1118,6 @@ TEST_CASE("policy native_acquire_fences: idle by default (32.215), quiet and for
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1283,7 +1199,6 @@ TEST_CASE("policy vk_pipeline_cache: auto by default, driver and app selectable,
         CHECK(s.resolution.problems.empty());
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.discard_contained_images);
         CHECK(s.native_gpu_nanoseconds);
         CHECK_FALSE(s.buffer_table_depth_on_color_bind);
@@ -1354,7 +1269,6 @@ TEST_CASE("policy gpu_written_lists: indirect by default (32.215), cut and off s
         CHECK(P::Sel(s.resolution, "gpu_written_lists").origin == M::Origin::Policy);
         // The others keep their defaults.
         CHECK(s.held_write_grain.grain == Core::DirtyGrain::B4);
-        CHECK(s.held_write_merge);
         CHECK(s.native_acquire_fences == P::NativeAcquireFences::Idle);
         CHECK(s.vk_pipeline_cache == P::VkPipelineCacheOwner::Auto);
         const auto lines = P::Describe(s, {}, settings);
@@ -1464,7 +1378,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 46);
+    CHECK(P::kEntries.size() == 45);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2644,25 +2558,19 @@ TEST_CASE("policy messages: exact default block and levels", "[policy-pure]") {
 
 TEST_CASE("policy messages: alias selection and preference", "[policy-pure]") {
     const auto lines = P::Describe(
-        Resolve({{"EDEN_DIRTY_GRAIN", "64"}, {"EDEN_HELD_WRITE_MERGE", "0"}}), {}, settings);
-    REQUIRE(lines.size() == 5);
+        Resolve({{"EDEN_DIRTY_GRAIN", "64"}}), {}, settings);
+    REQUIRE(lines.size() == 4);
     CHECK(lines[0] ==
           M::Message{M::Level::Info,
                      "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_DIRTY_GRAIN; "
-                     "compat: known neighbour-byte loss; boundary: process), held_write_merge=off "
-                     "(origin: EDEN_HELD_WRITE_MERGE; compat; boundary: process)" +
+                     "compat: known neighbour-byte loss; boundary: process)" +
                          contained_default});
     CHECK(lines[1] == M::Message{M::Level::Info, "[Policy] EDEN_DIRTY_GRAIN is an alias; prefer "
                                                  "EDEN_POLICY=held_write_grain=legacy-64"});
-    CHECK(
-        lines[2] ==
-        M::Message{
-            M::Level::Info,
-            "[Policy] EDEN_HELD_WRITE_MERGE is an alias; prefer EDEN_POLICY=held_write_merge=off"});
 }
 
 TEST_CASE("policy messages: Policy provenance and new grain text", "[policy-pure]") {
-    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=grain-4,held_write_merge=off"}});
+    const auto s = Resolve({{"EDEN_POLICY", "held_write_grain=grain-4,contained_images=keep"}});
     const auto lines = P::Describe(s, {}, settings);
     REQUIRE(lines.size() == 3);
     CHECK(lines[0] ==
@@ -2670,8 +2578,8 @@ TEST_CASE("policy messages: Policy provenance and new grain text", "[policy-pure
               M::Level::Info,
               "[Policy] effective: held_write_grain=grain-4 (origin: EDEN_POLICY; experimental: "
               "mitigation: G below 4 B or misaligned remains; boundary: process), "
-              "held_write_merge=off (origin: EDEN_POLICY; compat; boundary: process)" +
-                  contained_default});
+              "contained_images=keep (origin: EDEN_POLICY; compat; boundary: process)" +
+                  native_time_default});
     CHECK(P::LegacyGrainLine(s) ==
           M::Message{M::Level::Info,
                      "held_write_grain = grain-4 (origin: EDEN_POLICY; grain 4 B, transformation "
@@ -2686,8 +2594,7 @@ TEST_CASE("policy messages: rejected alias stays ERROR with a Policy override", 
     CHECK(lines[0].level == M::Level::Error);
     CHECK(lines[0].text.find("EDEN_DIRTY_GRAIN='8'") != std::string::npos);
     CHECK(lines[1].text == "[Policy] effective: held_write_grain=legacy-64 (origin: EDEN_POLICY; "
-                           "compat: known neighbour-byte loss; boundary: process), "
-                           "held_write_merge=on (origin: default; compat; boundary: process)" +
+                           "compat: known neighbour-byte loss; boundary: process)" +
                                contained_default);
     for (const auto& line : lines) {
         CHECK(line.text.find("default kept") == std::string::npos);
@@ -2699,6 +2606,7 @@ TEST_CASE("policy messages: observed raw flags the removed experiment",
     const Env env{{"EDEN_GPU_SPLIT", "x"},
                   {"EDEN_FLUSH_DRAWS", "256"},
                   {"EDEN_CPU_WRITE_PAGES", "8"},
+                  {"EDEN_HELD_WRITE_MERGE", "0"},
                   {"EDEN_GPU_SPLITT", "2"}};
     const auto lines = P::Describe(Resolve(), P::CollectObserved(Reader(env)), settings);
     REQUIRE(lines.size() == 4);
@@ -2706,7 +2614,8 @@ TEST_CASE("policy messages: observed raw flags the removed experiment",
           M::Message{M::Level::Info,
                      "[Policy] observed (raw values, effect not interpreted; not owned by "
                      "registry): EDEN_GPU_SPLIT=x, EDEN_FLUSH_DRAWS=256, EDEN_CPU_WRITE_PAGES=8 "
-                     "(removed rejected experiment; no effect)"});
+                     "(removed rejected experiment; no effect), EDEN_HELD_WRITE_MERGE=0 "
+                     "(retired alias: the held-write merge is always on; no effect)"});
 }
 
 TEST_CASE("policy messages: raw empty and trailing space keep observation order", "[policy-pure]") {
@@ -2733,18 +2642,13 @@ TEST_CASE("policy messages: second game changes observations and Settings only",
 // Each hidden case runs in its own clean process. No reset/setter exists in production.
 TEST_CASE("policy process: externally expected session values", "[.policy-process][policy-e2e]") {
     const char* grain = std::getenv("POLICY_EXPECT_GRAIN");
-    const char* merge = std::getenv("POLICY_EXPECT_MERGE");
     const char* origin = std::getenv("POLICY_EXPECT_ORIGIN");
     const char* errors = std::getenv("POLICY_EXPECT_ERRORS");
     REQUIRE(grain);
-    REQUIRE(merge);
     REQUIRE(origin);
     REQUIRE(errors);
     const auto& s = P::Session();
     CHECK(Core::DirtyGrainBytes(s.held_write_grain.grain) == std::stoul(grain));
-    CHECK(s.held_write_merge == (std::string{merge} == "1"));
-    CHECK(VideoCommon::SessionHeldWriteMerge() == (std::string{merge} == "1"));
-    CHECK(PolicyPeerMerge() == (std::string{merge} == "1"));
     CHECK(static_cast<int>(s.held_write_grain.origin) == std::stoi(origin));
     size_t count = 0;
     for (const auto& p : s.resolution.problems) {
@@ -2767,18 +2671,13 @@ TEST_CASE("policy process: shared capture D2 across translation units",
             Core::DirtyGrain::B64); // first access via the real grain wrapper
     const auto& s = P::Session();
     REQUIRE(s.held_write_grain.grain == Core::DirtyGrain::B64);
-    REQUIRE(s.held_write_merge);
     const auto lines = P::Describe(s, {}, settings);
     SetEnv("EDEN_DIRTY_GRAIN", "4");
-    SetEnv("EDEN_HELD_WRITE_MERGE", "0");
-    SetEnv("EDEN_POLICY", "held_write_grain=grain-4,held_write_merge=off");
+    SetEnv("EDEN_POLICY", "held_write_grain=grain-4,contained_images=keep");
     CHECK(&P::Session() == &s);
     CHECK(PolicySessionPeer() == &s);
     CHECK(P::Session().held_write_grain.grain == Core::DirtyGrain::B64);
-    CHECK(PolicySessionPeer()->held_write_merge);
-    CHECK(
-        VideoCommon::SessionHeldWriteMerge()); // first merge consumer after the environment changed
-    CHECK(PolicyPeerMerge());
+    CHECK(PolicySessionPeer()->discard_contained_images);
     CHECK(P::Describe(P::Session(), {}, settings) == lines);
     CHECK(Core::SessionDirtyGrain() == Core::DirtyGrain::B64);
     CHECK(PolicyPeerGrainBytes() == 64);

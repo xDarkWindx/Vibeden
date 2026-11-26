@@ -50,7 +50,6 @@
 #include "video_core/gpu_thread.h"
 #include "video_core/gpu_timestamp.h"
 #include "video_core/host1x/host1x.h"
-#include "video_core/held_write_merge.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/memory_manager.h"
@@ -253,10 +252,8 @@ struct GPU::Impl {
         // Fortune's Weave's batches had ~400 ranges that joined to ~38, and each range went through
         // the texture, buffer and shader caches on its own. Joining stays an exact union (the same
         // bytes, copied from guest memory), and within a page, so a range never spans two buffer
-        // cache buffers (created on page boundaries). EDEN_HELD_WRITE_MERGE=0 turns it off.
-        // One function decides it, and the diagnostic's session records the same value (video_core/held_write_merge.h).
-        const bool merge = VideoCommon::SessionHeldWriteMerge();
-        if (merge && cached_writes.size() > 1) {
+        // cache buffers (created on page boundaries). Always on; the diagnostic's session is told so (core.cpp).
+        if (cached_writes.size() > 1) {
             std::ranges::sort(cached_writes);
             size_t out = 0;
             for (size_t in = 1; in < cached_writes.size(); ++in) {

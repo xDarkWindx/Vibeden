@@ -25,21 +25,9 @@ inline std::optional<size_t> GrainAlias(const char* raw) {
     return parsed.grain == DirtyGrain::B4 ? 0 : 1;
 }
 
-inline std::optional<size_t> MergeAlias(const char* raw) {
-    const auto parsed = ResolveHeldWriteMerge(raw);
-    if (parsed.invalid) {
-        return std::nullopt;
-    }
-    return parsed.enabled ? 0 : 1;
-}
-
 inline constexpr std::array<Machine::Mode, 2> kGrainModes{{
     {"grain-4", "experimental", HeldWriteGrainMitigationNote(DirtyGrain::B4)},
     {"legacy-64", "compat", "known neighbour-byte loss"},
-}};
-inline constexpr std::array<Machine::Mode, 2> kMergeModes{{
-    {"on", "compat", ""},
-    {"off", "compat", ""},
 }};
 // docs/gpu-contract-inventory.md 7.10.18: a declared mitigation (AGENTS.md 4.1). "discard" deletes, without a
 // download, the images whose guest range lies inside a render target created by a clear that covers it; "keep" is the
@@ -651,7 +639,7 @@ inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 46> kEntries{{
+inline constexpr std::array<Machine::Entry, 45> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -659,14 +647,6 @@ inline constexpr std::array<Machine::Entry, 46> kEntries{{
      "EDEN_DIRTY_GRAIN",
      GrainAlias,
      "4 or 64",
-     {}},
-    {"held_write_merge",
-     kMergeModes,
-     0,
-     Machine::Boundary::Process,
-     "EDEN_HELD_WRITE_MERGE",
-     MergeAlias,
-     "0 or 1",
      {}},
     {"contained_images", kContainedImagesModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_gpu_time", kNativeGpuTimeModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
@@ -797,7 +777,6 @@ enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 }
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
-    bool held_write_merge;
     bool discard_contained_images;
     bool native_gpu_nanoseconds;
     bool buffer_table_depth_on_color_bind;
@@ -924,7 +903,6 @@ Snapshot Resolve(Reader&& reader) {
         typed.origin = HeldWriteGrainOrigin::Policy;
         break;
     }
-    const bool merge = Sel(resolution, "held_write_merge").mode == 0;
     const bool discard_contained = Sel(resolution, "contained_images").mode == 0;
     const bool native_nanoseconds = Sel(resolution, "native_gpu_time").mode == 0;
     const bool depth_on_color_bind = Sel(resolution, "buffer_table_depth_on_color").mode == 1;
@@ -1000,7 +978,7 @@ Snapshot Resolve(Reader&& reader) {
     const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
     const auto inline_upload_runs = static_cast<InlineUploadRuns>(Sel(resolution, "inline_upload_runs").mode);
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
-    return {std::move(resolution), std::move(typed), merge, discard_contained, native_nanoseconds, depth_on_color_bind,
+    return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, depth_on_color_bind,
             barrier_noop, float_arm_accept, table_pointers, form_bits_warn, alias_copy_skip, instance_loop_skip,
             depth_compare_null, compute_order_barrier, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, guest_memory_import_probe, diag_skip, draw_shortcuts_on, guest_counter_plain, quiet_invalidations_on,
@@ -1031,7 +1009,7 @@ inline std::optional<std::string> ReadEnvironment(std::string_view name) {
     return Machine::NonDefault(kEntries, Session().resolution);
 }
 
-inline constexpr std::array<std::string_view, 16> kObservedNames{{
+inline constexpr std::array<std::string_view, 17> kObservedNames{{
     "EDEN_GPU_SPLIT",
     "EDEN_GPU_HIGH_PARTS",
     "EDEN_NX2_MACRO_REFRESH",
@@ -1051,6 +1029,8 @@ inline constexpr std::array<std::string_view, 16> kObservedNames{{
     // Windows of docs/gpu-contract-inventory.md 7.9.19: on by default, these keys change or turn them off.
     "EDEN_NATIVE_SSBO_MARK_WINDOW_MIB",
     "EDEN_NATIVE_SSBO_SYNC_WINDOW_MIB",
+    // Retired alias (AGENTS.md 5.1): held_write_merge is always on, and a set key must not pass for a switch.
+    "EDEN_HELD_WRITE_MERGE",
 }};
 using Observed = std::vector<std::pair<std::string, std::string>>;
 
@@ -1105,6 +1085,8 @@ inline std::vector<Machine::Message> Describe(const Snapshot& snapshot, const Ob
             text += name + "=" + raw;
             if (name == "EDEN_CPU_WRITE_PAGES") {
                 text += " (removed rejected experiment; no effect)";
+            } else if (name == "EDEN_HELD_WRITE_MERGE") {
+                text += " (retired alias: the held-write merge is always on; no effect)";
             }
         }
         lines.push_back({Machine::Level::Info, std::move(text)});

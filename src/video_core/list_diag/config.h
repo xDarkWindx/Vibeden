@@ -104,7 +104,7 @@ struct Config {
     Field blkcmp_rate{5};
     Field blkcmp_burst{5};
     Field blkcmp_max_bytes{4096};
-    bool merge_on = true;           ///< the value the upload really uses (video_core/held_write_merge.h), handed by the caller
+    bool merge_on = true;           ///< the value the upload really uses (always true in production), handed by the caller
     std::string grain;              ///< held_write_grain name (per process), handed by the caller, printed
     std::vector<std::string> errors;  ///< EVERY problem found; any of them leaves `parts` at 0
     std::vector<std::string> ignored; ///< EDEN_LIST_DIAG_* set while the diagnostic is off
