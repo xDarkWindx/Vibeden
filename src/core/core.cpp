@@ -561,6 +561,12 @@ struct System::Impl {
                 fs_controller.Reset();
                 cheat_engine.reset();
                 core_timing.ClearPendingEvents();
+                // 10.16: the AudioManager thread (buffer release and register of AudioOut/AudioIn: guest memory and
+                // kernel events) joins here, after the timing events that wake it; the object (sinks, OpusDecoder)
+                // stays for the sessions' destructors.
+                if (audio_core) {
+                    audio_core->Shutdown();
+                }
                 audio_core.reset();
                 // No producer is alive from here on.
                 is_powered_on = false;
