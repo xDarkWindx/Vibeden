@@ -1,11 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-25. E1 revisto sobre `8084f228` (critical-path-study.md 10.6).
+Atualizado em 2026-11-25. Fechamento de E1 em `fd9c76fb` (critical-path-study.md 10.7).
 
 ## 1. Agora
 
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- E1 bloqueado por E1-B1 a E1-B5. Planejador fecha em um delta a ordem real de shutdown e a preservação dos controles.
+- A caixa do revisor está sem pedido. As próximas passagens previstas são os diffs de `diag_ceiling` e E1 após
+  entrega e pré-revisão do planejador (`inbox/reviewer.md`, `critical-path-study.md` 10.7).
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
