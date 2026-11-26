@@ -10,14 +10,11 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), por causa e consequência: E0 capturas e
   E1 ciclo de vida e poda; E5 coerência fora da trava; E3 corte de lista; E4 leitura de volta; E2 trás e render por
   último. Régua das fases de fundação: 10.3. Cortes de 1 a 2 ms e PGO `parado` até o fim dele.
-- **E1 `desenho fechado`** (`critical-path-study.md` 10.7, fecha 10.6 e aposenta `antigo`): pronto para despachar
-  subagentes (Parte A + Parte B, `inbox/coder.md`) e pré-revisar. Próximo desenho do Neon: **E5**.
-- **Em curso:** subagente Sonnet na sonda `diag_ceiling=early-no-flush` (worktree próprio); **próxima ação:**
-  pré-revisar a entrega (diff, harnesses, `msvc-check`), despachar E1 e passar ao revisor final.
-- **E0:** capturas de CPU e ETL precisam de admin, ficam com o usuário; o testador faz só a `medio` e os tetos.
-- Quando E0 chegar: ler pelo 9.2, anotar o peso de cada fase e a base de medida, e a linha de corte de E2.
-- **D1:** o contador sai na `medio` de E0 (`windows-pending.md`).
-- **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`. Bloqueio: nenhum.
+- **E1:** desenho fechado (10.7). Sonda `diag_ceiling` (10.4) e Parte B, poda 45 → 25 (10.8), no `dev` com
+  pré-revisão e na caixa do revisor final. **Em curso:** Parte A (ciclo de vida) com subagente Opus, sozinho; depois,
+  pré-revisar e passar ao revisor. Mutantes velhos que param 4 scripts (10.8): pedir conserto depois da Parte A.
+- **Próximo desenho do Neon:** E5. **E0:** perfil de CPU e ETL com o usuário (admin); `medio` e tetos com o testador.
+- Quando E0 chegar: ler pelo 9.2 (peso de cada fase, base de medida, linha de corte de E2). D1 na `medio` de E0.
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 9 e 10; `draw-path-plan.md` 32.209 a 32.221 (ciclo de vida e base nova); `debug-server.md`.
