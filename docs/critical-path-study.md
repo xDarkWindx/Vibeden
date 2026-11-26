@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `aprovado`; teto ainda por medir | 10.10 |
 | E1 Parte B | `aprovado`; falta conferência nos logs das partidas normais | 10.11 |
-| E1 Parte A | `bloqueado` pela liberação de memória gráfica durante o fechamento (E1-A-B2) | 10.22 |
+| E1 Parte A | `bloqueado` pelo reaproveitamento de endereços durante o fechamento (E1-A-B2) | 10.26 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -698,3 +698,11 @@ Parei por: fim da entrega.
 - **Testes:** reais o `SessionLifecycle`, a fila e a lista de donos; modelos da SMMU, do VA da GPU, do alocador de VA (`nvhost_as_gpu`/`Host1x`), do `HeapMapper` e dos ramos mapeados de `ReadBlockImpl`/`WriteBlockImpl` (as classes reais pedem o kernel e o rasterizador). (a), (b) VA e (b) heap falham sem o portão no modelo (mutação temporária, desfeita: 7, 10 e 10 asserções); (c) e (d) pelos mutantes novos: `begin-no-wait`, `enter-not-counted`, `held-entry-stays-counted`, `leave-no-decrement`, `leave-no-notify`, `null-read-outside-window`, `null-write-outside-window`, `null-read-not-zeroed`, `null-read-uncounted`, `summary-null-missing`, `discard-noop`; `defer-never`, `defer-uncounted` e `defer-held-but-run` reescritos para `DeferOrEnter`. Sem mutante: ler a janela antes do `fetch_add` (só uma corrida a derruba). Surpresa: `owners-remove-noop` abortava o caso do heap (double free no dreno) em vez de falhar asserção; corrigido no commit próprio do teste.
 - **msvc-check, `nvhost_as_gpu.cpp`:** o clang 18 cai ("Stack dump") ao instanciar `WrapVariable` de `NativeRemap` (`ioctl_serialization.h:126`), também na base `4452e73d` (verificado com o arquivo da base); `g++ -fsyntax-only` com as mesmas inclusões: sem erro nem aviso.
 - **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.26 Parecer do delta de E1-A-B2 sobre `1cdc8f1d` (revisor, 2026-11-26)
+
+O E1 ainda fica aberto. O delta passou a esperar liberações já em andamento e a adiar a liberação de regiões esparsas. Ainda dá para pedir de novo um endereço fixo que está reservado para a GPU. A revisão confirmou que essa nova reserva é aceita e que a liberação anterior pode apagá-la. Se o endereço passar a apontar para outra memória antes de a GPU terminar, o trabalho pendente pode usar os dados errados.
+
+Para fechar, toda mudança que reaproveite uma faixa ainda em uso precisa aguardar o fim do trabalho que depende dela. A confirmação deve cobrir tanto uma nova reserva no mesmo endereço quanto a troca da memória por trás de um endereço que já estava reservado.
+
+A sonda confirmou o comportamento do alocador e da fila de liberações. O efeito em jogo segue pendente. O custo da proteção adicional nas leituras e escritas também ainda não foi medido.

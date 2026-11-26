@@ -1,12 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-26. Correções de E1 Parte A revistas sobre `0c57bf6f` (critical-path-study.md 10.22).
+Atualizado em 2026-11-26. Delta de E1 Parte A revisto sobre `1cdc8f1d` (critical-path-study.md 10.26).
 
 ## 1. Agora
 
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- E1 Parte A aguarda a correção das liberações de memória gráfica que ainda podem ocorrer antes da GPU terminar.
-  A correção das notificações foi aprovada. Resumo para o planejador em `critical-path-study.md` 10.22.
+- E1 Parte A aguarda proteção contra o reaproveitamento de endereços ainda em uso pela GPU ao fechar.
+  Resumo para o planejador em `critical-path-study.md` 10.26.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
