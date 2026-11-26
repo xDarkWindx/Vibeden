@@ -276,6 +276,8 @@ TEST_CASE("collector budget: the second cap stops a skip-free pass walking only 
     REQUIRE(capped.deleted == MaxExamined);
     REQUIRE(capped.examined == 100 + MaxExamined);
     REQUIRE(capped.cut);
+    // The value is documented and printed by the reach report; the cases above only use the name.
+    CHECK(MaxWalked == 4096);
 }
 
 TEST_CASE("collector budget: giving back a skipped image does not wrap below zero", "[collector-budget]") {
