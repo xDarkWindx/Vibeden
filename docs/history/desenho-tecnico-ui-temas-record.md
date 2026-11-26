@@ -851,3 +851,22 @@ Base de código `3a07959`. Os casos a seguir complementam o parecer em `desenho-
   protege o slot de sessão antiga após o enfileiramento. Ela não protege o ponteiro usado
   para enfileirar. Exercitar fechamento com callback já copiado e entrada quando o menu
   ainda não tem sessão.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.4 Relato: teclado na tela e retorno ao frontend (codador, 2026-11-25; `afee0ce..3a07959`)
+
+```text
+Item: 3d. Commits: `afee0ce..3a07959` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.4).
+Harnesses: `qt-library-harness`: 9 casos / 900 asserções (100%) e 9 casos / 914 asserções (150%), Qt 6.4.2 + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
+Mutações: 3 de 3 derrubadas por asserção (3d-B1 guarda de soltura cai em `theme.cpp:1582`; 3d-B2 `session_gen` cai em `theme.cpp:1611`; 3d-B3 porta modal `Y` cai em `theme.cpp:1671`).
+msvc-check: `msvc-check: 14 file(s): 5 checked, 0 partial, 9 not checked, 0 failed; 0 finding(s); 2 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
+Não compilou na nuvem: `uisettings.cpp`, `uisettings.h`, `main_window.cpp`, `main_window.h`, `emulated_controller.cpp`, `emulated_controller.h`, `npad.cpp` (os 4 últimos não linkados no harness; `game_list.cpp`, `controller_router.*` e `search_keyboard.*` compilaram no `qt-library-harness`).
+Só o Windows confirma: build MSVC completo; `ControllerShortcut` real para `"Return to Frontend"` em fullscreen e janela separada; ida e volta em Configurar atalhos (vazio e conflito).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado (`ReturnToFrontendFilter` roda 1 vez por leitura de NPad e por evento de botão).
+Lacunas locais decididas: lógica pura extraída para `ReturnToFrontendFilter` (`src/hid_core/frontend/return_to_frontend_filter.h`) e `FrontendReturnMachine` (`src/yuzu/theme/frontend_return.h`); `ControllerRouter::StopRepeat()` tornado público; `SearchKeyboard::done` restaura foco de forma síncrona após `QDialog::done`.
+Parei por: fim da entrega.
+```
+
+**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 5 commits separados e limpos (`afee0ce..3a07959`), diff de `emulated_controller.cpp`, `npad.cpp` e `uisettings.cpp` fiel ao fechamento `3d.3`, `qt_lint.py` (265 RTTI / 27 C5245, auto-teste passou), `docs_check.py --check`, `--commits` (6 commits) e `code_index.py --check` com 0 problemas; as 3 mutações (`3d-B1..B3`) constam derrubadas no relato. Discordo de: nada que bloqueie. Nota ao revisor: conferir a concorrência entre `TriggerOnChange` e `GetGameNpadButtons` no `ReturnToFrontendFilter` e o disparo da abertura do menu em `main_window.cpp` (unidades não compiladas no harness).
+

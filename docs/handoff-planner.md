@@ -16,7 +16,7 @@ que a sessão seguinte do planejador precisa para continuar.
 - Seis commits de PD-1b (`509b3cb2..29fa2f23`) passam do limite de corpo de `docs_check.py --commits`: já no
   remoto, ficam; ao trazer trabalho de subagente, encurte a mensagem no cherry-pick.
 - **Temas Qt** (branch `ui/temas-v1`, não é avanço direto do `dev`): entrega 3 (3a–3c) aprovada (3.21); 3.22 encerrada (3.31);
-  `3d` entregue (`afee0ce..3a07959`, relato `3d.4`) e com o revisor (parecer `3d.5`); `4a` (`4a.3`) fechada, próxima na fila.
+  `3d` bloqueada em `3d-B1..B4` (parecer `3d.5`), delta `3d.6` com o codador (relato `3d.7`); `4a` (`4a.3`) fechada, próxima na fila.
   Windows: build liberado (`windows-pending.md`, "Temas Qt").
 - Revisor: os pedidos da caixa dele; nada do desempenho passou por ele (lote no fim).
 

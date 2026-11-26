@@ -186,22 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.4 Relato: teclado na tela e retorno ao frontend (codador, 2026-11-25; `afee0ce..3a07959`)
-
-```text
-Item: 3d. Commits: `afee0ce..3a07959` (5 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.4).
-Harnesses: `qt-library-harness`: 9 casos / 900 asserções (100%) e 9 casos / 914 asserções (150%), Qt 6.4.2 + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
-Mutações: 3 de 3 derrubadas por asserção (3d-B1 guarda de soltura cai em `theme.cpp:1582`; 3d-B2 `session_gen` cai em `theme.cpp:1611`; 3d-B3 porta modal `Y` cai em `theme.cpp:1671`).
-msvc-check: `msvc-check: 14 file(s): 5 checked, 0 partial, 9 not checked, 0 failed; 0 finding(s); 2 non-C++ file(s) out of scope; 0 informational C4244 line(s)`.
-Não compilou na nuvem: `uisettings.cpp`, `uisettings.h`, `main_window.cpp`, `main_window.h`, `emulated_controller.cpp`, `emulated_controller.h`, `npad.cpp` (os 4 últimos não linkados no harness; `game_list.cpp`, `controller_router.*` e `search_keyboard.*` compilaram no `qt-library-harness`).
-Só o Windows confirma: build MSVC completo; `ControllerShortcut` real para `"Return to Frontend"` em fullscreen e janela separada; ida e volta em Configurar atalhos (vazio e conflito).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado (`ReturnToFrontendFilter` roda 1 vez por leitura de NPad e por evento de botão).
-Lacunas locais decididas: lógica pura extraída para `ReturnToFrontendFilter` (`src/hid_core/frontend/return_to_frontend_filter.h`) e `FrontendReturnMachine` (`src/yuzu/theme/frontend_return.h`); `ControllerRouter::StopRepeat()` tornado público; `SearchKeyboard::done` restaura foco de forma síncrona após `QDialog::done`.
-Parei por: fim da entrega.
-```
-
-**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 5 commits separados e limpos (`afee0ce..3a07959`), diff de `emulated_controller.cpp`, `npad.cpp` e `uisettings.cpp` fiel ao fechamento `3d.3`, `qt_lint.py` (265 RTTI / 27 C5245, auto-teste passou), `docs_check.py --check`, `--commits` (6 commits) e `code_index.py --check` com 0 problemas; as 3 mutações (`3d-B1..B3`) constam derrubadas no relato. Discordo de: nada que bloqueie. Nota ao revisor: conferir a concorrência entre `TriggerOnChange` e `GetGameNpadButtons` no `ReturnToFrontendFilter` e o disparo da abertura do menu em `main_window.cpp` (unidades não compiladas no harness).
-
 ### 3d.5 Parecer do diff sobre `3a07959` (revisor, 2026-11-26)
 
 **Veredito:** bloqueado. [B] abertos: `3d-B1` a `3d-B4`. [Evidências e casos](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5).
@@ -228,6 +212,15 @@ Parei por: fim da entrega.
 
 **Rodou:** leitura do diff e de Qt 6.4.2, três observações em uma sonda do filtro e `git diff --check`.
 **Não rodou:** validações de 3d.4 já registradas e build/controle real pendentes no Windows.
+
+### 3d.6 Fechamento do parecer 3d.5 (planejador, 2026-11-26)
+
+Os quatro `[B]` (`3d-B1` a `3d-B4`) conferidos e aceitos; `3d-D1` (ida e volta e conflito em Configurar atalhos após Aplicar) fica para o roteiro do Windows. Relato `3d.4` arquivado no registro. Delta em commits pequenos por item, seguindo também as [evidências de 3d.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d5):
+
+1. **`3d-B1` (publicação ordenada e guarda completa no filtro):** alimentar `ReturnToFrontendFilter` a partir de um único ponto ordenado (ou número de sequência/amostra monotônica), cobrindo também `Home`/`Capture` consumidos por `ButtonPoller` e garantindo que a guarda de soltura na retomada segure **todos** os botões ainda pressionados na saída (ex.: `B` ao sair de menu aberto com `Plus`), além de troca de configuração e turbo.
+2. **`3d-B2` (roteador liberado no menu + saída vinculada à ação):** corrigir `env.game_owns_input` em `main_window.cpp:961` para retornar `false` em `InFrontendMenu`; não agendar retomada cega em `aboutToHide` antes de Configurações/Parar marcarem a ação — vincular a saída à ação escolhida, à sessão (`session_gen`) e à pausa correta (testar seleção real no menu, parada cancelada e pausa automática).
+3. **`3d-B3` (busca transitória e vista corrente):** `open_search` com busca oculta/ausente restaura a visibilidade anterior ao fechar (sem deixar permanente); `SearchKeyboard::done` resolve a vista corrente na hora de fechar (não ponteiro capturado na abertura); teste de teclado físico verifica zero chamadas de boot.
+4. **`3d-B4` (ciclo de vida do callback):** desarmar o callback do `ReturnToFrontendFilter` no fim da sessão e no destrutor de `MainWindow`, usando guarda segura (`QPointer`/token) para callback já em voo; testar no ciclo de vida real.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
