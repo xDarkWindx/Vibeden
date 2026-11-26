@@ -30,6 +30,19 @@ nvhost_ctrl::nvhost_ctrl(Core::System& system_, EventInterface& events_interface
       syncpoint_manager{core_.GetSyncpointManager()} {}
 
 nvhost_ctrl::~nvhost_ctrl() {
+    // Shutdown phase 1 (docs/critical-path-study.md 10.7.2) destroys the services while the GPU threads still run, and
+    // their fences increment host syncpoints: an event still waiting has a host action registered that captures `this`.
+    // It is deregistered here, as IocCtrlClearEventWait does, before `this` goes.
+    {
+        auto lock = NvEventsLock();
+        auto& host1x_syncpoint_manager = system.Host1x().GetSyncpointManager();
+        for (auto& event : events) {
+            if (event.status.exchange(EventState::Cancelling, std::memory_order_acq_rel) == EventState::Waiting) {
+                host1x_syncpoint_manager.DeregisterHostAction(event.assigned_syncpt, event.wait_handle);
+                event.wait_handle = {};
+            }
+        }
+    }
     for (auto& event : events) {
         if (!event.registered) {
             continue;
