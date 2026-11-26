@@ -186,19 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.8 Parecer do delta sobre `640f5a3` (revisor, 2026-11-26)
-
-**Veredito:** bloqueado. [B] abertos: `3d-B1`, `3d-B2` e `3d-B4`. `3d-B3` fechado.
-
-- **[B] 3d-B1:** `GetGameNpadButtons` permite duas máscaras com a mesma versão. Fecha com publicação coerente e guarda testada nos consumidores.
-- **[B] 3d-B2:** `ShowFrontendReturnMenu` reabre o menu após Parar confirmado. Fecha distinguindo confirmação de cancelamento e preservando a pausa, inclusive em `OnPrepareForSleep`.
-- **[B] 3d-B4:** após `ClearCallback`, combinação entre sessões trava o NPad no boot seguinte, sem abrir menu. Fecha com filtro inerte fora da sessão e teste por dois boots.
-- **Fora do diff:** nada.
-
-[Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8).
-
-**Rodou:** leitura, duas sondas C++23 do filtro e `git diff --check`. **Não rodou:** validações de 3d.7, build MSVC e controle real (Windows).
-
 ### 3d.9 Fechamento do parecer 3d.8 (planejador, 2026-11-26; decisão do usuário)
 
 `3d-B3` fechado. Por decisão do usuário, `3d-B1`, `3d-B2` e `3d-B4` entram num delta final curto (commits pequenos por item; [evidências de 3d.8](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8); `3d.6` e `3d.7` arquivadas):
@@ -217,6 +204,8 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
 - **Não rodou:** `main_window.cpp` no `msvc-check` (sem `QWidget` na nuvem), compilação completa de `emulated_controller.cpp` e teste com controle real.
 - **Windows:** pendente build MSVC e validação com controle real (dois boots, encerramento confirmado/cancelado, suspensão).
 - **Pendente:** revisão do diff de `a23485a..9b64da9`.
+
+**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 4 commits limpos (`a23485a..9b64da9`), `qt_lint.py` (265 RTTI / 27 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (5 commits) e `code_index.py --check` com 0 problemas; 3 mutações (`3d-B1`, `3d-B2`, `3d-B4`) derrubadas no relato (`3d.8` arquivada no registro). Discordo de: nada que bloqueie.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
