@@ -685,3 +685,116 @@ Fora da v1. Lugar: depois da entrega 4 (provedor de mídia da seção 10), como 
 - **A decidir antes do desenho fechado:** a dependência nova (`Qt6Multimedia` e o backend de vídeo no Windows), o formato aceito e o teto de duração.
 - **Pacote de exemplo:** o tema da casa, no tom do README, com um loop **original** feito para o projeto (vai na release, então sem conteúdo de terceiros nem rosto de pessoa real). Clipes de terceiros ficam na pasta `themes/` do usuário.
 - **Aceite:** o vídeo do Will Smith comendo macarrão, em loop, mudo, num retângulo à direita da grade, com `fade` nas bordas e `fog` atrás do título; pausado e liberado durante o jogo; a mesma tela com o arquivo apagado mostra a imagem de fallback.
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.1 Rascunho de desenho: teclado na tela e retorno ao frontend (planejador, 2026-11-25)
+
+Classe: **contrato** (fronteira de foco/entrada entre jogo e frontend em `ControllerRouter` e `MainWindow`; fecha "Entrada e movimento" da seção 10). Base conferida: `src/yuzu/theme/controller_router.{h,cpp}`, `src/yuzu/game/search_field.h`, `src/yuzu/main_window.cpp:959-969, 1430-1448`.
+
+1. **Teclado na tela na busca (`src/yuzu/theme/search_keyboard.{h,cpp}`):**
+   - `QDialog` modal leve (sem depender do applet do Switch), com grade de teclas `A`–`Z`, `0`–`9`, `Espaço`, `Apagar`, `Limpar` e `Concluir` (textos via `tr()` e `RetranslateUI`; botões sem tamanho fixo apertado para funcionar a 150%).
+   - Navegação: D-pad/analógico move na grade com wrap nas bordas (via `ControllerRouter` já existente, que envia setas ao `activeModalWidget`); `A` aciona a tecla focada escrevendo no `GameListSearchField` (`SetFilterText`); `B` fecha e devolve o foco ao acionador (`GameListSearchField` ou coleção).
+   - Acionamento: `ControllerRouter::Env::open_search` (`X`) foca `GameListSearchField` e abre `SearchKeyboard`. Digitação pelo teclado físico em `GameListSearchField` não muda e não abre o teclado na tela.
+2. **Retorno ao frontend durante o jogo (`controller_router.{h,cpp}`, `main_window.cpp`, `hotkeys.cpp`):**
+   - Nova ação configurável `"Return to Frontend"` em `Main Window` via `hotkey_registry.GetControllerHotkey` (mesmo mecanismo de `Exit Fullscreen` em `main_window.cpp:1436`, sem botão fixo no código).
+   - Estado explícito `frontend_menu_during_game` (e `paused_by_frontend_return`) na `MainWindow`: ao acionar com `emulation_running`, pausa se estava rodando, marca `frontend_menu_during_game = true`, traz a janela principal/menu (`theme_host->ShowMainMenu()` ou foco da biblioteca em janela separada) e faz `env.game_owns_input` retornar `false` (liberando o `ControllerRouter`).
+   - **Sem vazar botão ao jogo:** enquanto `frontend_menu_during_game` for `true`, a emulação permanece pausada; ao retomar (fechar menu por `B` ou ação "Continuar"), `ControllerRouter::StopRepeat()` limpa qualquer repetição, `ControllerRouter` exige soltura dos botões de menu (ou ignora eventos até `pressed == false` do botão de saída) antes de devolver `game_owns_input = true`, focar `render_window` e chamar `OnStartGame()` se `paused_by_frontend_return`. `OnStopGame()` limpa os dois flags.
+3. **Testes (`qt-library-harness`, sem HID real):**
+   - `X` abre `SearchKeyboard`; setas navegam na grade; `A` insere letras e filtra `GameList`; `Apagar`, `Limpar` e `Concluir` agem; `B` fecha e devolve foco; roda a 100% e 150%; mutações em tecla/foco caem.
+   - Transição `game_owns_input` `true → false → true`: botão com `true` não age no router; ao abrir menu (`false`), router navega e inicia repetição; ao retomar (`true`), repetição para e o botão de saída não dispara ação extra; mutação que não limpa repetição ou vaza comando cai.
+   - **Só Windows confirma:** `ControllerShortcut` real durante jogo em tela cheia e janela separada (sem vazar botão ao jogo).
+
+### 4a.1 Rascunho de desenho: manifesto 4.0, política 4.0e e provedor de mídia (planejador, 2026-11-25)
+
+Classe: **contrato** (estende `Manifest`/`ThemeChoice`, política de carga `4.0e` e cria o provedor de mídia assíncrono da seção 10; primeira fatia da Entrega 4, antes dos widgets de Estúdio/Sala em `4b`). Base conferida: `src/yuzu/theme/manifest.{h,cpp}`, `src/yuzu/theme/choice.{h,cpp}`, `src/yuzu/theme/image.{h,cpp}`, `src/qt_common/game_list/library_metadata.{h,cpp}`.
+
+1. **Manifesto e resolvedor (`manifest.{h,cpp}`, `choice.{h,cpp}`, `docs/config/theme-v1.schema.json`):**
+   - `Node`: `align` (`start`|`center`|`end`, eixo horizontal e vertical) em `image`; `effects` em `image` (`fade` com `sides` e `width`, `fog` com `color`/`sides`/`width`, `dim` com `amount` 0..1); `rowFields` em `collection` (`title`, `programId`, `fileType`, `size`, `playTime`, `icon` com `size` 16..64 padrão 24, `ordinal`, cada um com `line` 1|2 e `align` `start`|`end`); `cardRows` (bool), `tilt` (−45..45) e `tiltStep` em `collection`; `emphasis` (`normal`|`primary`) em `actions`; `minSize` e `maxSize` (`[w, h]`, 0 = sem limite) em qualquer nó; `sources` aceita `"logo"`; `field` aceita `"description"`.
+   - `Style`: `accentGradient` (par `#RRGGBB`), `focusGlow` (px lógicos ≥ 0), `accentFrom` (`"cover"`).
+   - `Layer`: `options` (mapa grupo → escolhas `{target, set, style?}`); valida cada escolha isolada, a combinação dos padrões e recusa conflito entre grupos (mesmo nó e propriedade) com os dois caminhos JSON. Breakpoints aceitam `minAspect` e `maxAspect` opcionais ao lado de `maxWidth`. `ResolveLayout` passa a receber `(layer, variant, selected_options, width, height)` na ordem: `base → variante → grupos de options na ordem declarada → breakpoint → acessibilidade`.
+   - `ThemeChoice`: ganha `std::map<std::string, std::string> ui_options, library_options` em `FormatChoice`/`ParseChoice`, preservando compatibilidade com JSON v1 sem esses campos.
+2. **Política "carregar o que der" (`4.0e`):**
+   - `ParseManifest` retorna `{Manifest, std::vector<Warning>}` (ou `Error`). Cada `Warning` traz `json_path`, `raw_value`, `clamped_value` e `message`. Números fora da faixa (`neighborScale`, `overlap`, `visibleNeighbors`, `tilt`, `tiltStep`, `icon.size`, `radius`, `focusGlow`, `dim`, alfas, `minSize`/`maxSize`) são ajustados ao limite mais próximo com `Warning`; `minSize > maxSize` vale o máximo com `Warning`. Erros estruturais (tipo errado, enum desconhecida, ID repetido, cardinalidade, `order` incompleto, versão futura, conflito de `options`, recurso fora da pasta) seguem recusando com `Error`.
+3. **Metadados `description` e `MediaProvider` (`library_metadata.{h,cpp}`, `src/yuzu/theme/media_provider.{h,cpp}`):**
+   - `LibraryMetadata` acrescenta `QString description` lido de `vibeden-game.json` e `metadata.json` com precedência por campo (cópia > ID).
+   - `DesktopTheme::MediaProvider` (QObject na thread da UI + decodificação fora da thread da UI via `QThreadPool` com concorrência limitada):
+     - Resolve `sources` (`cover`, `screenshot`, `logo`, `icon`, `package:<caminho>`) buscando em `<dados do usuário>/media/<ID 16 hex maiúsculos>/` (`cover.png|jpg`, `screenshot.png|jpg`, `logo.png|jpg`; ID zero pula busca por ID; arquivo ausente ou inválido avança na cadeia).
+     - Carrega da origem em resolução original, escala para `(largura, altura) * DPR` com `contain` ou `cover` (recorte após escalar), aplica `effects` estáticos (`fade`, `fog`, `dim`) e extrai cor dominante (`accentFrom: "cover"`, com luminância/contraste mínimo da seção 10) **uma única vez na decodificação**.
+     - Guarda `QImage` pronto (e a cor dominante) num cache LRU em memória com teto de bytes (64 MiB); cria `QPixmap` só na thread da UI.
+     - Cada pedido carrega `(entry_key, generation, request_id)`; entrega com geração ou chave obsoleta é descartada (contador exposto para teste). `Suspend()`/`CancelAll()` cancela pendentes para `BootGame` (seção 6) e `Resume()` reabilita.
+4. **Testes (`theme-manifest-harness` e `qt-library-harness`):**
+   - Fixture `vitrine` (`4.0`) + `options`, conflito entre grupos (erro com os dois caminhos), `minAspect`/`maxAspect`, `rowFields`/`cardRows`, `tilt`, `minSize`/`maxSize`, `accentGradient`/`focusGlow`, `ThemeChoice` com e sem `options`.
+   - `4.0e`: casos de faixa (`neighborScale` 0, `overlap` 1, `minSize > maxSize`) conferem valor ajustado + `Warning` com caminho JSON; estruturais seguem recusados.
+   - `MediaProvider`: cadeia `sources` (inclusive ID zero pulando pasta), `description` (cópia > ID), `effects` alterando pixels esperados, `accentFrom: "cover"` extraindo cor dominante, resposta atrasada de geração antiga descartada (zero publicação após `CancelAll`/troca de geração); mutação em cada regra cai.
+
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.2 Parecer do desenho sobre `ae2a7596` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` a `3d-B3`.
+
+- **[B] 3d-B1:** o atalho observa botões já publicados ao jogo. `ControllerShortcut::ControllerUpdateEvent`
+  (`hotkeys.cpp:189`) lê o mesmo `GetNpadButtons` de `npad.cpp:443` e aciona a UI por fila
+  (`main_window.cpp:1439`). Pausar depois ou bloquear só o router deixa escapar a entrada inicial.
+  Fecha com ponto de consumo antes da entrega ao jogo, identidade de dispositivo e regra para todos
+  os botões retidos, inclusive combinações parciais, desconexão e retomada. O teste deve observar o
+  estado entregue ao jogo na abertura e na saída, em controle completo e handheld.
+- **[B] 3d-B2:** falta uma transição única de pausa, foco e saída. A janela única esconde
+  `LibrarySurface` no boot (:2126), `ShowMainMenu` só oferece Configurações (`theme_host.cpp:133`)
+  e `OnPauseContinueGame` (:3159) pode retomar por fora. Fecha com estados de janela única/separada e
+  fullscreen, motivo de pausa preservado, saída explícita do menu e limpeza no término real da
+  sessão (:2260), inclusive parada cancelada e eventos enfileirados da sessão anterior.
+- **[B] 3d-B3:** o modal muda o alvo de setas, A e B, mas `ControllerRouter::Press`
+  (`controller_router.cpp:151`) ainda chama comandos globais como X e Y. O campo pode estar oculto
+  (`game_list.cpp:210`). Fecha com roteamento exclusivo do modal, política para campo ausente/oculto e
+  retorno ao acionador vivo ou à coleção tanto no B quanto em Concluir. Testar X repetido,
+  cancelamento, troca de foco e teclado físico sem lançamento acidental.
+- **[D] 3d-D1:** a lista persistida de atalhos vem de `UISettings::default_hotkeys`
+  (`qt_config.cpp:252`). Incluir ida e volta por Configurar atalhos, inclusive atalho vazio e conflito.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura do desenho e dos caminhos citados. **Não rodou:** harness ou Windows, desenho sem implementação.
+
+### 4a.2 Parecer do desenho sobre `ae2a7596` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
+
+- **[B] 4a-B1:** o mapa de opções carece de representação com ordem e padrão explícitos.
+  `manifest.cpp:17` usa `nlohmann::json`. Uma variante pode substituir a árvore (:450) e remover
+  um alvo válido na base. Fecha com ordem persistente, regra para escolha salva ausente/obsoleta,
+  conflito inclusive em `style` e validação da composição efetiva antes da troca. Cobrir alvo
+  ausente na variante e recurso usado só por escolha fora do padrão.
+- **[B] 4a-B2:** dois breakpoints de mesma largura podem casar por proporção, e resize só por
+  altura tem de mudar a escolha. Hoje `ResolveLayout` usa `lower_bound(width)` (`manifest.cpp:493`)
+  e `ThemeHost::OnWidthChanged` compara ponteiros. Fecha com dimensões por camada, regra de fronteira
+  e desempate e identidade estável da resolução. Testar cruzamento por altura e arraste dentro da faixa.
+- **[B] 4a-B3:** o limite mais próximo pode ser inválido. `neighborScale > 0` e `overlap < 1`
+  (`manifest.cpp:155–160`) excluem os extremos, e zero em `maxSize` significa ilimitado.
+  Fecha com valores seguros e representáveis, regra por eixo e aviso com campo lido/usado.
+  Conferir os valores efetivamente consumidos e coerência entre esquema de entrada e leitor.
+- **[B] 4a-B4:** em 4.0e, mídia opcional cai na cadeia, pacote inválido é recusado e abertura
+  recupera a camada afetada. 4a.1 diz que arquivo inválido avança, inclusive `package:`; hoje
+  `LoadPackage` rejeita o pacote inteiro e `MainWindow::ApplyTheme` só avisa (:1018). Fecha com regra por origem,
+  recuperação por camada sem perder a camada válida e avisos ligados a arquivo, log e contador
+  em Aparência. Testar troca, abertura e Clássico inválido.
+- **[B] 4a-B5:** `entry_key` e geração podem permanecer iguais em resize, mudança de DPR ou
+  troca do arquivo. Fecha com identidade da origem/revisão, tamanho físico, enquadramento e
+  efeitos para cache, pedido mais recente por receptor vivo e invalidação no cancelamento.
+  Testar mesma entrada com duas respostas invertidas, receptor destruído e suspender/retomar.
+- **[B] 4a-B6:** o teto LRU limita só imagens prontas. A leitura original, o intermediário de
+  `cover` e a fila podem excedê-lo. `ReadPackageImage` já limita dimensão e `package.cpp:348`
+  valida origem contida. Fecha com limites de entrada, saída, pico simultâneo e fila, além
+  de ler `package:` pelo índice validado. Testar arte gigante/extrema e caminho fora da raiz.
+- **[B] 4a-B7:** a seção 10 exige origem codificada sem miniatura prematura. `worker.cpp:219`
+  e `GameListItemPath` (`game_list_p.h:117`) ainda criam a miniatura no caminho de varredura. Fecha com
+  transporte da origem e sinopse pelo modelo, precedência por cópia e migração dos consumidores
+  antes de retirar `DecorationRole`. Testar zero decodificações na coleção textual e arte acima
+  de 64 px a 150%, com cache desligado e duas cópias ou ID zero.
+- **[D] 4a-D1:** a seção 10 define luminância da superfície, mas falta o limiar de contraste para
+  `accentFrom`. Fixar o par texto/fundo e conferir o fallback para `accent` sem capa ou contraste.
+- **Fora do diff:** nada.
+
+**Rodou:** só leitura de 4.0–4.0e, seção 10 e caminhos citados. **Não rodou:** harness ou Windows, desenho sem implementação.
+
