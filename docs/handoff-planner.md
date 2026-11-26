@@ -23,8 +23,8 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - `critical-path-study.md` 9 e 10; `draw-path-plan.md` 32.209 a 32.221 (ciclo de vida e base nova); `debug-server.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: E0 e o D1 (testador); imagem do Ocarina com `capture_compat=on`; Etapa 1 do `32.115`; VM-1 por
-modo; FE `acquire_answer=verify`; jogos secundários; por último, SL-0 (PGO).
+`windows-pending.md`: E0 e o D1 (testador); imagem do Ocarina com `capture_compat=on`; Etapa 1 do `32.115`; jogos
+secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
 - Para codador: (1) sonda de teto limpa `diag_ceiling=early-no-flush`; (2) **E1** (Parte A + Parte B, `10.7`) em `inbox/coder.md`.

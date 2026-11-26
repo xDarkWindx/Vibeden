@@ -530,3 +530,13 @@ ficou 5 ms mais rápido com a base nova, então o saldo contra a âncora não pe
 | Item | Falta mostrar | Relato |
 | --- | --- | --- |
 | **Portão do `main`: saldo FE contra âncora `c95aa82` e A/Bs devidos** (`perf-ledger.md` 2; `env-switches.md`) | Antes de promover o `dev` ao `main`: **(1) FE na praça**, mesmo dia, `Main` vs árvore `Pai` em `c95aa82`, `base` (imagem igual, draws ±0,2%, saldo ≤10% de tempo de quadro, 0 recusas); **(2) A/Bs pendentes dos padrões virados no `dev`** (`compute_write_order`, `native_table_pointers`, `alias_copy_upload`, `front_instance_loop`, `vk_pipeline_cache`, `gpu_written_lists`, `held_write_answer`, `ring_shortcuts`, `draw_sides`, `draw_shortcuts`, `quiet_invalidations`, `guest_counter_read`, `macro_on_back`, `native_acquire_fences`, `front_publish`, `native_gpu_time`) + `gpu_list_reads=verify` (0 diferenças nos jogos com listas) e `EDEN_BACK_THREAD_STATS=1,verify` (0 `memo mismatches` CQ2). **(3) Opcional AMD:** FE na RX 9070 XT sem `Software HMMA requires`. | `perf-ledger.md` 2; `env-switches.md` |
+
+Tirado de `windows-pending.md` em 2026-11-26 a pedido do usuário (itens velhos que as partidas de hoje já respondem):
+
+| Item tirado | Por quê |
+| --- | --- |
+| **Custo novo do `stats=1`** (`back-thread-split-plan.md` 3.39) | o usuário já vê nas partidas `play` e `medio` da mesma cena que o custo não aparece depois dos primeiros 5 s (2026-11-24 e 26); fechado por observação dele |
+| **VM-1 por modo** (`gpu-contract-inventory.md` 7.10.47) | `collector_reach=skip-free` foi ao `main` com a base nova (32.221) e a memória de vídeo ficou estável nas partidas de 25 e 26/11; a comparação por modo não muda decisão |
+| **Políticas novas no FE e no Bananza** (`draw-path-plan.md` 30.7–34; Ocarina já validado em `824fb44e`, `critical-path-study.md` 1) | coberto pelas rodadas da base nova: FE −5 ms e Bananza −3 ms com imagem certa (`draw-path-plan.md` 32.219, 32.221); `acquire_answer=verify` fica como ferramenta, sem rodada própria |
+| **Lote A de estabilidade (A1–A6, `153f33f`)** (`architecture-plan.md` 14.6) | 0 linhas das cinco vigiadas em 38 partidas de 2026-11-25 guardadas em `docs/logs/` (30 Ocarina, 6 Bananza, 2 FE), todas com o lote A no build |
+| **Stats-B1 (segunda partida no mesmo processo)** (`back-thread-split-plan.md` 3.26) | entra na bateria de abrir e fechar do E1 (`critical-path-study.md` 10.7.4) |

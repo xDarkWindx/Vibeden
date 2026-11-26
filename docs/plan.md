@@ -48,7 +48,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | Revisor | Sem desenho aberto; próximas revisões serão os diffs de `diag_ceiling` e E1 (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
 | Testador | `medio` de E0, tetos do FE e do Ocarina, contador do D1 (sem admin: sem perfil de CPU nem ETL) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (no PC, com admin) | Perfil de CPU e ETL de E0: Ocarina, Fritchii, Lichii; ETL curto do FE na praça | `windows-pending.md` |
-| Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115` (divergência do `verify`, sem defeito visto em jogo), lote A de estabilidade em outros jogos, jogos secundários | `windows-pending.md` |
+| Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115` (divergência do `verify`, sem defeito visto em jogo), jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 
