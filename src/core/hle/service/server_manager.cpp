@@ -95,13 +95,8 @@ ServerManager::ServerManager(Core::System& system)
 }
 
 ServerManager::~ServerManager() {
-    // Signal stop.
-    m_stop_source.request_stop();
-    m_wakeup_event->Signal(m_system.Kernel());
-
-    // Wait for processing to stop.
-    m_stopped.Wait();
-    m_threads.clear();
+    // A no-op when shutdown phase 1 already stopped the threads (docs/critical-path-study.md 10.14).
+    this->Stop();
 
     // Clean up ports.
     auto port_it = m_servers.begin();
@@ -127,6 +122,25 @@ ServerManager::~ServerManager() {
         m_deferral_event->GetReadableEvent().Close(m_system.Kernel());
         // Write event is owned by ServiceManager
     }
+}
+
+void ServerManager::Stop() {
+    m_stop_once.Run([this] {
+        // Signal stop.
+        m_stop_source.request_stop();
+        m_wakeup_event->Signal(m_system.Kernel());
+
+        // Wait for processing to stop. m_stopped is an auto-reset event that LoopProcess sets once: a second wait would
+        // never return, hence the once-only stop. A refused server never ran LoopProcess, so nothing sets it.
+        if (!m_refused) {
+            m_stopped.Wait();
+        }
+        m_threads.clear();
+    });
+}
+
+void ServerManager::MarkRefused() {
+    m_refused = true;
 }
 
 void ServerManager::RunServer(std::unique_ptr<ServerManager>&& server_manager) {

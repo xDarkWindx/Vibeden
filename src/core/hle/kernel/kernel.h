@@ -111,6 +111,10 @@ public:
     /// Clears all resources in use by the kernel instance.
     void Shutdown();
 
+    /// Joins every service thread and refuses new servers, keeping the servers, their ports and sessions alive until
+    /// CloseServices (docs/critical-path-study.md 10.14). Shutdown phase 1.
+    void StopServiceThreads();
+
     /// Close all active services in use by the kernel instance.
     void CloseServices();
 
