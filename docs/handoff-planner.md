@@ -1,6 +1,6 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
@@ -10,10 +10,9 @@ Atualizado: 2026-11-25 · `dev` no commit deste handoff · todas as frentes fora
   vezes e a Base é limitada pelo E (32.157). As cinco seguem no `dev`, desligadas; promover ou apagar depois da BAL-M.
 - **BAL e P-4 `retirado`, código fora:** no mesmo build o BAL empata, 37,6 contra 37,7 ms (32.166); a primeira leitura
   (32.164) comparava `Release` com `RelWithDebInfo` (32.165). **Conferir `BuildType` no `.info` antes de comparar.**
-- **Base nova é o padrão no `dev` (32.215).** Revisão: aprovado com [D] (32.216, 32.217); fecho do
-  codador feito (32.218). Switch 1 abre (32.219); D2 encerrado, D9 legado (OpenGL
-  sem uso). `play` = `base-nova` (32.220). Falta só ler o D1 numa `medio`; depois, pronta para o `main`. Antes do `main`, pelo 32.201, um jogo de Switch 1.
-  **Depois:** o estudo 3 (`critical-path-study.md` 9, hipóteses H1 a H5), começando por H5. Rodadas: `medio` sempre.
+- **Base nova `encerrado` (32.221):** padrão no `dev` e no `main` (2026-11-26, a pedido do usuário). Pendente só ler o
+  contador do D1 na próxima `medio`. **Próxima ação: esperar o usuário pedir o novo planejamento** (estudo 3,
+  `critical-path-study.md` 9, H1 a H5). Rodadas: o testador, `medio` sempre, print só se preciso.
 - **Overlay com tempo por thread** (`measurement.md` 2.1) no `dev`, sem build do Windows. Custo do diagnóstico por camada:
   `plan.md` 4; estatísticas por nível `entregue` (`back-thread-split-plan.md` 3.38, 3.39). Bloqueio: nenhum.
 

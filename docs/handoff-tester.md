@@ -3,10 +3,8 @@
 Atualizado: 2026-11-25 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o contador do D1 (`draw-path-plan.md` 32.220; linha em `windows-pending.md`)
-- Uma partida `medio` do Ocarina embaixo da sacada, pela rota. Relatar o fim da linha `Read back wait`
-  (`landings over held CPU writes N (B bytes)`) e qualquer `[ReadBack] ... over CPU writes still held`: tem de dar 0.
-- `play` e `base-nova` são o mesmo perfil desde 32.215: não comparar um com o outro.
+## 1. Agora: nada pendente
+- A base nova está no `main` (32.221). Na próxima partida `medio`, leia o contador do D1 (`windows-pending.md`).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

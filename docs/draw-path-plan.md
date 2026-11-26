@@ -32,7 +32,7 @@ estão em `history/draw-path-plan-record.md`.
 | AFF/JCLK | afinidade de threads da GPU (`gpu_thread_placement`) e `CNTPCT` inline no Dynarmic | AFF e JCLK `aprovado` (34.5), ambos opt-in; validação Windows e A/B pendentes | 34 |
 | RF | leitura do jogo em página de cache sem o caminho lento | `encerrado`: desligar `use_reactive_flushing` piora e quebra a imagem; as leituras são laço de espera | 20.2, 21 |
 | RR1 | escritas de registrador 1 (`ring_shortcuts`) | medido (25): 0 divergências e nenhum ganho em quadro; fica como economia de travas | 23, registro 23.1, 25 |
-| SP | pipeline sem parada global e Trás mais leve | **A base nova é o padrão no `dev` (32.215), revisada (32.216, 32.217), com o fecho (32.218); Switch 1 abre (32.219); D2 encerrado e D9 legado (OpenGL) pelo usuário.** Falta só a rodada final do testador | 32.214 a 32.219; `critical-path-study.md` 9 |
+| SP | pipeline sem parada global e Trás mais leve | **Base nova `encerrado`: padrão no `dev` e no `main` (32.221).** Próximo: o estudo 3 (`critical-path-study.md` 9), quando o usuário pedir | 32.215 a 32.221; `critical-path-study.md` 9 |
 
 ## 1. Problema (medido; Ocarina parado na sacada, `dev` `3e19b3f`, partida `105948`, uma partida)
 
@@ -545,4 +545,13 @@ Parei por: fim da entrega.
   perfil só repete os padrões, então comparar os dois é comparar a mesma coisa (usuário). O par `antigo` contra `play`
   também sai: o ganho já está medido em vários pares (32.194, 32.197, 32.200).
 - **Falta só ler o contador do D1** numa partida `medio` do Ocarina. Com ele em 0, a base nova está terminada.
+
+### 32.221 A base nova aprovada pelo usuário e levada ao `main` (usuário, 2026-11-26)
+
+- **Aprovada** a pedido do usuário, com a revisão aprovada com [D] (32.216, 32.217) e o fecho (32.218). O contador do D1
+  não foi lido numa `medio` antes do `main`: fica como conferência na próxima partida com estatísticas; diferente de 0
+  vira defeito.
+- **`main` avançado até o `dev`** sem merge (`AGENTS.md` 3): marco "base nova", Ocarina embaixo da sacada de 41,5 para
+  ~31 ms com o brilho certo; FE −5, Bananza −3, Pokopia igual.
+- **Próximo:** o novo planejamento (estudo 3, `critical-path-study.md` 9), quando o usuário pedir.
 
