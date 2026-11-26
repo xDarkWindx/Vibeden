@@ -1,6 +1,7 @@
 # Pedido em aberto ao codador
 
-A sonda `diag_ceiling` entrou (`critical-path-study.md` 10.4); o teto medido depende do Windows. Em aberto, só o item abaixo.
+A sonda `diag_ceiling` entrou (`critical-path-study.md` 10.4); o teto medido depende do Windows. E1 entregue nas duas
+partes (relatos 10.8 e 10.9); nada em aberto para o codador até a revisão.
 
 ## E1 — Ciclo de vida em 4 fases + poda de políticas (desenho fechado em `critical-path-study.md` 10.7)
 
@@ -8,7 +9,7 @@ Classe: **contrato** (`AGENTS.md` 2 e 4.2; revisão do desenho em `10.6`, fecham
 `diag_ceiling` (ou Parte A em paralelo, pois Parte B toca `policy_registry.h`). Dividir em commits pequenos,
 independentes e compiláveis:
 
-- **Parte A (`10.7.2`):** `src/video_core/session_lifecycle.h` (`SessionLifecycle` + `SessionHooks`), as 4 fases em
+- **Parte A (`10.7.2`): entregue** (relato em `critical-path-study.md` 10.9). `src/video_core/session_lifecycle.h` (`SessionLifecycle` + `SessionHooks`), as 4 fases em
   `System::Impl::ShutdownMainProcess` (`CpuManager::Shutdown()` na Fase 1, `SyncpointManager::CancelWaits()` na Fase 1
   e `ClearPendingActions()` na Fase 2, `is_powered_on=false` só no fim da Fase 1, `split.Stop(/*session_end=*/true)`,
   `Hooks().ClearFrontBack()` na Fase 2 vs `ClearRender()` na Fase 3, `fence_manager.Stop()`, `frame_stats.End` no fim

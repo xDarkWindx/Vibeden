@@ -1,8 +1,10 @@
 # Handoff: codador
 
-Atualizado: 2026-11-24 · branch `dev`
+Atualizado: 2026-11-26 · branch `dev`
 
 ## 1. Agora
+
+- **E1** entregue nas duas partes (`critical-path-study.md` 10.8 e 10.9); aguarda revisão do diff e a bateria de abrir e fechar no Windows.
 
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
