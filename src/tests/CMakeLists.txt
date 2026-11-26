@@ -157,6 +157,8 @@ target_link_libraries(tests PRIVATE common core input_common video_core)
 target_link_libraries(tests PRIVATE ${PLATFORM_LIBRARIES} Catch2::Catch2WithMain Threads::Threads)
 # core/nup_container.cpp hashes the containers it builds.
 target_link_libraries(tests PRIVATE OpenSSL::Crypto)
+# audio_core/opus tests include opus.h; core links audio_core PRIVATE, so the Opus include path is not inherited.
+target_link_libraries(tests PRIVATE Opus::opus)
 # O1g-B1: libdav1d and the VIC hardware configurations are required only when the AV1 package (ffmpeg-ci-av1) was selected.
 if (FFmpeg_CI_AV1_PACKAGE)
     target_compile_definitions(tests PRIVATE VIBEDEN_TEST_REQUIRES_AV1_PACKAGE=1)
