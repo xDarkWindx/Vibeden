@@ -10,7 +10,9 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-7 | estudo 2: passo travado entre Frente e Trás e o plano SL; resolvido em outra forma pela base nova (`draw-path-plan.md` 32.190 a 32.201) | registro, 8 |
 | CP-8 | estudo 3: as capturas (E0 do programa); `aberto`; pedido ao testador | 9 |
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
-| E1 | `bloqueado` (E1-B1 a E1-B5); delta do planejador | 10.6 |
+| Sonda de E4 (`diag_ceiling`) | `aprovado`; teto ainda por medir | 10.10 |
+| E1 Parte B | `aprovado`; falta conferência nos logs das partidas normais | 10.11 |
+| E1 Parte A | `bloqueado` (E1-A-B1 a E1-A-B4); delta de encerramento | 10.12 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -295,3 +297,98 @@ Parei por: fim da entrega.
 - **Lacuna decidida:** `FenceManager::Stop()` junta a thread e descarta a fila restante sem rodar as operações, contada em `fences`; `GpuSplit::Stop(true)` conta em `ring` as palavras escritas e não executadas (`write_position - consumed`); `ClearPendingActions` conta em `syncpoints`. Também é violação um gancho ainda armado depois da Fase 2 ou 3 (desarmado na hora), além do que 10.7.2 lista.
 - **Lacuna decidida:** `command_capture` sai na Fase 3 (`RasterizerVulkan::StopThreads`), antes do `WaitWorker` da Fase 4, como 10.7.2 pede; o staging usa `FreeDeferredStagingBuffer`. `~RasterizerVulkan` e `~RendererVulkan` sem as fases avisam (`LOG_WARNING [SessionLifecycle]`) e fazem a ordem antiga, agora com `WaitPresent` e `PresentManager::Stop` antes do `WaitIdle`.
 - **Risco para o Windows (hipótese):** com `is_powered_on=true` durante `CloseServices`, `ServiceFrameworkBase::HandleSyncRequest` (`src/core/hle/service/service.cpp:176`) volta a escrever a resposta na memória do convidado, que ainda vive até `kernel.Shutdown()`; e a `GPU` consome listas com os serviços sendo destruídos. A ordem é a de 10.7.2; a bateria de abrir e fechar decide.
+### 10.10 Parecer do diff da sonda de E4 sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: aprovado.** [B] abertos: nenhum.
+
+- **[D] DCE-D1 — A remoção de um pedido de envio pode reaparecer na leitura.** Os dois sítios só suprimem o
+  pedido de `RecordEarlyDownloads`. O de `RecordListedPageCopies` mantém o envio pelo mesmo caminho, e o
+  contador fica inativo com `off` (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:945–950,3230–3256,4523–4537`).
+  Uma leitura de cópia ainda no tick aberto força `SubmitForHostRead` antes de esperar
+  (`src/video_core/buffer_cache/buffer_cache.h:373–407`). Portanto, `early-copy flushes skipped` conta decisões
+  locais, e `submits/s` mede o efeito líquido. No A/B previsto para E0, ler ambos com `early ticks submitted by a
+  read`, espera total de leitura, cópias adiantadas, cauda do quadro e imagem. Se cair só o contador dos sítios
+  e os envios migrarem para a leitura, E4 precisa de uma fronteira de envio anterior a essa espera. Se caírem
+  os envios totais, mas o quadro e a cauda não moverem, a hipótese de que esses envios limitam o trecho perde
+  força. O teste da imagem continua necessário antes de aproveitar o resultado.
+
+**Rodou:** leitura dos dois sítios, do consumidor do tick e dos contadores. **Validação pendente:** A/B em jogo para
+medir o teto e confirmar o modo efetivo no log.
+
+### 10.11 Parecer do diff de E1 Parte B sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: aprovado.** [B] abertos: nenhum.
+
+- **[D] E1-PODA-D1 — Lacuna no caminho real de Kepler.** O conserto de `kepler-early-run` em `7feef1e4` voltou
+  a testar o laço correspondente no harness. As outras entradas de `KeplerCompute::FrontCallMultiMethod`
+  ainda carecem de casos que derrubem mutações dos laços de `0x107` e `0xae` a `0xb0` (handoff do planejador,
+  `d9bb2edc`). A alteração deixou a leitura inline como padrão fixo e preservou a leitura coerente nos demais
+  QMDs (`src/video_core/engines/kepler_compute.cpp`, `ProcessNativeMethod`). Incorporar esses casos quando E3
+  tocar o caminho de listas/Kepler. Diferença de comandos ou regressão demonstrada nesse caminho reabre o achado.
+
+**Rodou:** sonda C++ dos registros de `2521e1b2` e `86a844fb`, quatro verificações. Contou 46 entradas com a
+sonda de teto na base anterior e 25 na ponta, confirmou 21 retiradas e comparou os 25 padrões sobreviventes.
+Também conferi `capture_compat` na projeção e nos consumidores Vulkan, `gpu_list_reads=entry/verify`,
+`acquire_answer=verify`, `held_write_answer=lock/mirror` e o resultado interno `Driver` de `vk_pipeline_cache=auto`.
+**Validação pendente:** build completo e linha de políticas nas partidas normais.
+
+### 10.12 Parecer do diff de E1 Parte A sobre `86a844fb` (revisor, 2026-11-26)
+
+**Veredito: bloqueado.** [B] abertos: E1-A-B1 a E1-A-B4. A junta de R e dos workers precede o fechamento do CSV,
+e a ordem `WaitWorker → WaitPresent → Stop → Finish → WaitIdle` fecha o caminho de apresentação de 10.6.
+
+- **[B] E1-A-B1 — O callback de `nvhost_ctrl` pode usar o evento depois da liberação.** Um pedido normal de
+  espera assíncrona arma uma ação que captura `this`. O callback já em `Signalling` pode estar prestes a chamar
+  `KEvent::Signal`, ou ter sinalizado e ainda precisar gravar `Signalled` em `events[slot]`. O destrutor só
+  entra no guard do `SyncpointManager` para `Waiting`; em `Signalling` libera os eventos sem esperar a ação
+  retornar (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:32–51,203–223`,
+  `src/video_core/host1x/syncpoint_manager.cpp:76–89`,
+  `src/core/hle/service/kernel_helpers.cpp:71–75`). No fechamento as threads que entregam as cercas seguem
+  vivas durante a destruição dos serviços (`src/core/core.cpp:524–552`,
+  `src/video_core/fence_manager.h`, `SignalSyncPoint` e `ReleaseThreadFunc`). A rotina de limpar a espera
+  também pode produzir `Cancelled` enquanto um callback já iniciado ainda roda
+  (`nvhost_ctrl.cpp:288–308`). **Fecha quando** a destruição remover as ações pendentes e esperar toda ação
+  iniciada que ainda pode tocar o evento, inclusive após um clear. Eu usaria o guard de ações como barreira de
+  encerramento, depois de cancelar as pendentes e antes de soltar o evento, com identificador cuja validade
+  sobreviva à retirada da ação. Uma checagem de estado atômico isolada deixa a janela aberta.
+
+- **[B] E1-A-B2 — Encerrar produtores ainda libera mapeamentos usados pelo consumidor.** A Fase 1 mantém
+  `DispatchCalls` ativo enquanto fecha serviços e encerra processos. A destruição de `NVDRV` chama
+  `CloseSession`, que desmapeia os últimos handles e devolve sua área de SMMU
+  (`src/core/core.cpp:532–552`, `src/core/hle/service/nvdrv/nvdrv_interface.cpp:305–310`,
+  `src/core/hle/service/nvdrv/core/container.cpp:117–134`, `src/core/hle/service/nvdrv/core/nvmap.cpp:83–113,273–295,328–342`).
+  Um GPFIFO já aceito pode buscar suas palavras por um endereço de dispositivo cujo mapeamento acabou de
+  sumir (`src/video_core/dma_pusher.cpp:376–389`). `Unmap` zera o endereço físico, `GetPointer` retorna
+  nulo nessa entrada e o caminho de página normal em `ReadBlockImpl` passa esse ponteiro para `memcpy`
+  (`src/core/device_memory_manager.inc:249–263,354–373`, `src/video_core/memory_manager.cpp:485–514`).
+  Manter o `KProcess` vivo ou o `MemoryManager` do canal em `shared_ptr` não mantém o mapeamento.
+  **Fecha quando** a entrega definir e implementar a barreira entre parar os produtores e liberar seus
+  recursos. Eu fecharia a entrada e aguardaria as threads de serviço, preservaria os donos dos mapeamentos
+  enquanto frente/trás/R aposentam ou descartam o trabalho aceito e só então liberaria os recursos que eles
+  referenciam. Separar a espera dos produtores da destruição de seus objetos evita reintroduzir E1-B1.
+
+- **[B] E1-A-B3 — Cancelar `WaitHost` pode desfazer a suspensão do fechamento.** O ioctl de fallback segura
+  `suspend_guard` via `StallApplication`, dorme em `WaitHost` e chama `UnstallApplication` ao retornar
+  (`src/core/hle/service/nvdrv/devices/nvhost_ctrl.cpp:161–169`). A Fase 1 agora provoca esse retorno via
+  `CancelWaits` imediatamente antes de chamar `kernel.SuspendEmulation(true)` sem o guard
+  (`src/core/core.cpp:300–312,524–538`). Com o jogo em execução, o ioctl pode retomar threads após a
+  solicitação de suspensão, enquanto `SuspendEmulation(true)` ainda gira esperando os núcleos saírem dos
+  processos. O método depende de serialização externa e só solicita suspensão uma vez
+  (`src/core/hle/kernel/kernel.cpp:1213–1255`). **Fecha quando** a suspensão terminal e a retomada do ioctl
+  forem serializadas: publicar o fechamento, cancelar as esperas antes de tentar tomar o guard e impedir
+  que uma espera cancelada retome o convidado. Conferir o fechamento com o ioctl já estacionado e também
+  com o ioctl a caminho de `StallApplication`.
+
+- **[B] E1-A-B4 — O descarte da frente ainda é silencioso.** A frente sai no pedido de stop sem consumir
+  `state.queue` e pode sair logo depois de retirar `next`, antes de executá-lo
+  (`src/video_core/gpu_thread.cpp:67–76,113–141,176–179,248–254`). Com listas assíncronas enfileiradas
+  durante uma partida, o contador `ring` só vê palavras que já chegaram à trás
+  (`src/video_core/gpu_split.cpp:194–204`). Um encerramento com zero descartes no resumo pode ter perdido
+  listas ainda na frente (`AGENTS.md` 5.1 e compromisso de descarte explícito de 10.7.1).
+  **Fecha quando** o fechamento aposentar ou cancelar e contabilizar os comandos aceitos, inclusive o item
+  já retirado que ainda não começou. A prova precisa distinguir fila vazia de fila com trabalho abandonado.
+
+**Rodou:** sonda com o `SyncpointManager` real e a vida do evento modelada, quatro asserções. A ação em
+`Signalling` continuou após o ramo de destruição liberar o evento no modelo. **Validação pendente:** build
+completo e integração em jogo. A validação Windows usa os logs das partidas normais, conforme a decisão
+mais recente em `windows-pending.md`.

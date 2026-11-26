@@ -1,12 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-25. Fechamento de E1 em `fd9c76fb` (critical-path-study.md 10.7).
+Atualizado em 2026-11-26. Pareceres sobre `86a844fb` (critical-path-study.md 10.10–10.12).
 
 ## 1. Agora
 
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- A caixa do revisor está sem pedido. As próximas passagens previstas são os diffs de `diag_ceiling` e E1 após
-  entrega e pré-revisão do planejador (`inbox/reviewer.md`, `critical-path-study.md` 10.7).
+- E1 Parte A bloqueada por E1-A-B1 a E1-A-B4. Próxima revisão: delta do encerramento, após entrega e pré-revisão.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
@@ -18,6 +17,7 @@ Atualizado em 2026-11-25. Fechamento de E1 em `fd9c76fb` (critical-path-study.md
 
 ## 2. Aguardando validação
 
+- `diag_ceiling` e E1 Parte B com parecer favorável. A/B do teto e linha `[Policy]` nas partidas normais.
 - Rodada `181128` já lida (32.131 e 7.10.43). O A/B do VM-1 e a medida NAF-M aguardam os deltas.
 - A correção de listas de 32.115 segue na frente aplicável enquanto o desenho SP fecha.
 
