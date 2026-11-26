@@ -29,6 +29,7 @@ add_executable(tests
     common/wall_clock.cpp
     core/core_timing.cpp
     core/timing_thread_stop.cpp
+    core/service_stop.cpp
     core/read_trap_pages.cpp
     core/system_test_context.h
     core/hardware_audio_codec.cpp

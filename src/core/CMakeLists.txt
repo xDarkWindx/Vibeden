@@ -22,6 +22,7 @@ add_library(core STATIC
     core_timing.cpp
     core_timing.h
     timing_thread_stop.h
+    service_stop.h
     cpu_manager.cpp
     cpu_manager.h
     launch_params.cpp
