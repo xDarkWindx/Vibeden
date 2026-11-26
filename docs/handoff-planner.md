@@ -12,19 +12,19 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
   enxuto** (`36,6`/`44,2 ms/s` no ETL) em #2; **E3** e **E4** `parado` (`0,0 ms`). Cortes de 1 a 2 ms e PGO `parado`.
 - **E1:** `diag_ceiling` (`10.10`) e Parte B (`10.11`) aprovadas e conferidas em jogo (`10.24`); Parte A bloqueada só
   no último resíduo de endereço fixo reutilizado (`E1-A-B2`, `10.26`).
-- **E2 (`10.29`):** desenho curto em 4 degraus (`e2_draw_path=off|e2-1|e2-2|e2-3`, experimento desligado por padrão,
-  `AGENTS.md` 4.1) pronto para despachar **`E2-1`** (trava única, `cbuf_dirty_mask`, cache/memo em `CaptureHandles`).
+- **E2 (`10.29`, `10.31` fecha `10.30`):** `e2_draw_path=off|e2-1-state|e2-1|e2-2|e2-3` (`off` padrão, `AGENTS.md` 4.1);
+  pronto para **`E2-1`** (trava única separável, `cbuf_dirty_mask`, `draw_topology`, página 4 KiB, sem memo de tabela).
 - **D1:** `landings over held CPU writes` deu 45–110/relatório (`9.4`, `10.24`); checar antes de promover E5.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 9.5, 10.26, 10.28, 10.29; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
+- `critical-path-study.md` 9.5, 10.26, 10.28 a 10.31; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: `tests.exe` (após `a28113f`); A/B de `E2-1` (Ocarina e FE); imagem do Ocarina (`capture_compat=on`);
+`windows-pending.md`: `tests.exe` (após `9af8682`); A/B de `E2-1` (Ocarina e FE); imagem do Ocarina (`capture_compat=on`);
 Etapa 1 do `32.115`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Planejador (subagentes): fechar último resíduo `E1-A-B2` (`10.26`) e despachar experimento `E2-1` (`10.29.1`).
+- Planejador (subagentes): fechar último resíduo `E1-A-B2` (`10.26`) e despachar experimento `E2-1` (`10.29.1`, `10.31`).
 - Revisor: sem desenho aberto (`inbox/reviewer.md`; próximo: delta final `E1-A-B2`; DS-1 em `f88febe`).
 
 ## 5. Armadilhas desta tarefa

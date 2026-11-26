@@ -13,7 +13,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `bloqueado` pelo reaproveitamento de endereços fixos durante o fechamento (E1-A-B2) | 10.26 |
-| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | Prioridade confirmada. O desenho de E2-1 precisa de ajustes antes do experimento. | 10.29, 10.30 |
+| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `desenho` ajustado em `10.31` fechando `10.30`; pronto para experimento `E2-1` (`e2_draw_path=e2-1-state\|e2-1`) | 10.29, 10.30, 10.31 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -862,3 +862,34 @@ contadores), mede-se no Ocarina e no FE, e só se promove com ganho real e image
 **Sonda de draws (§10.27) aprovada para diagnóstico.** Ela pula os draws comuns e indiretos antes do empréstimo. Usar o resultado como referência da remoção de draws inteiros. A rodada removeu trabalho gráfico de propósito e não mede o ganho de reorganizá-lo.
 
 **Verificação.** Conferidos os dois perfis de CPU e os extratos do ETL. A sonda de retenção usou a fila atual fora do Vulkan. O E2 ainda está em desenho, sem A/B da implementação. O último ponto do E1 segue pendente conforme a revisão anterior.
+
+### 10.31 Adendo de fechamento de `10.30` para E2 (Neon, 2026-11-26; sobre `9af8682`)
+
+Incorpora todos os pontos do parecer `10.30` antes do experimento `E2-1`:
+
+1. **`E2-1` · Estado da geometria (`vk_rasterizer.cpp:162, 187, 306, 4956, 5415, 5529`, `vk_query_cache.cpp:1051`, `maxwell_3d.h:3081–3091`):**
+   - Verificado por busca em `renderer_vulkan/`, `texture_cache/` e `query_cache/`: o único campo de `view.draw_manager.draw_state` lido em `GPURender` (`PlayDraw`) é **`draw_state.topology`** (`UpdateDynamicStates:4956`, `UpdatePrimitiveRestartEnable:5415`, `UpdateDepthBiasEnable:5529` e `vk_query_cache.cpp:1051`).
+   - Em `ViewUpdate`, em vez de omitir o estado ou copiar `DrawManager::State` inteiro (que contém `std::vector<u8> inline_index_draw_indexes`), entra `bool draw_state_full{false}` + `Maxwell3D::Regs::PrimitiveTopology draw_topology{}` (4 bytes). Nos draws postados, `Fill` grava `draw_state_full = false` e `draw_topology = bound.draw_manager.draw_state.topology`; `ApplyViewUpdate` escreve `view.draw_manager.draw_state.topology = update.draw_topology`. Em `SyncViewEngine`/`LendDraw`, `draw_state_full = true` continua copiando o `draw_state` completo.
+   - **Teste obrigatório em `frame-stats-harness`:** sequência de draws postados alternando topologias (`Lines` → `Triangles` → `Points` → `TriangleStrip`), verificando que `view.draw_manager.draw_state.topology` e as decisões derivadas (primitive restart e depth bias enable) atualizam a cada draw.
+
+2. **`E2-1` · Sem reaproveitamento de tabela de textura + separação entre varredura de estado e trava única (`vk_graphics_pipeline.cpp:694–733`):**
+   - **Memo de tabela limpa removido de `E2-1`:** o convidado pode sobrescrever uma tabela limpa no mesmo endereço (ou por alias de VA) sem mover `CommandMapGeneration` nem `buffer_cache.binding_epoch`. `CaptureHandles` continua lendo a memória viva a cada draw, acelerado só pelo cache de ponteiro de página de 4 KiB (`handle_page`/`handle_page_pointer`, sem estado velho).
+   - **Modos separáveis na política:** `e2_draw_path=off|e2-1-state|e2-1|e2-2|e2-3` (padrão `off`). `e2-1-state` liga apenas `cbuf_dirty_mask` + `draw_topology` compacta + cache de página 4 KiB em `CaptureHandles`; `e2-1` soma a consolidação de `buffer_cache.mutex` (3 → 1 por draw). Na `medio` (especialmente no FE), comparar `Cache locks` e o tempo de espera dos núcleos do jogo (`OnCPUWrite`) entre `off`, `e2-1-state` e `e2-1`.
+
+3. **`E2-2` · Priorizar tempo perdido (`giro + sono`) e preservar todas as formas de `DrawIndirect` (`vk_rasterizer.cpp:2839–2875`):**
+   - Antes de codar `E2-2`, classificar `LendReason` e `CatchUpSite` por **tempo total perdido (giro + sono, `ms/s`) junto com a frequência** no Ocarina e no FE — investigando em especial os **`~40,2 ms/s`** gastos no FE em `Draw → LendDraw → CatchUpRender` (draws comuns recusados antes de postar).
+   - Para `DrawIndirect`, preservar explicitamente as três formas: `is_byte_count` (`DrawIndirectByteCountEXT`), `include_count` (`DrawIndirectCount`/`DrawIndexedIndirectCount`, com retenção do `count_buffer`) e indireto simples. Qualquer forma sem pacote equivalente permanece em `LendDraw` (nunca degradada em silêncio).
+   - Aumento da fila (`64 → 128`) só entra se reduzir `slot_wait` e melhorar a cauda do quadro (`1% low` / `>40 ms/min`).
+
+4. **`E2-3` · Vida real de `VkBuffer` até a conclusão da GPU e dono serializado de `guest_descriptor_queue`:**
+   - **Sem `DelayedDestructionRing` (`delayed_destruction_ring.h:17–32`):** a fila atual limpa após 8 `TickFrame()` sem checar conclusão da GPU (confirmado pela sonda de `10.30`). Em vez dela, `BufferCacheRuntime` mantém uma fila de retenção guardada por tick real da GPU (**`render_buffer_retention`**, no molde já validado de `WfiTargetRetention`, `render_view.h:1224–1309` e `vk_buffer_cache.cpp:477–503, 896`):
+     1. Em `BufferCache::DeleteBuffer` (`buffer_cache.h:4013–4020`), sob `e2-3`, `runtime.RetainCommandBuffer` move o `Vulkan::Buffer` para `render_buffer_retention`: se `!render_thread->CaughtUp()`, entra em estado `WaitingRender` com `retire_packet = render_thread->Posted()`; se `CaughtUp()`, entra direto em `WaitingGpu` com `gpu_tick = scheduler.CurrentTick()`.
+     2. Em `TickFrame()` (que já chama `CatchUpRender(Submit)` antes, `vk_rasterizer.cpp:4522`) e na coleta periódica em `E`, toda entrada `WaitingRender` com `render_thread->Played() >= retire_packet` lê `tick = scheduler.CurrentTick()` **depois** de observar `Played() >= retire_packet` (como `R` grava o pacote `P` no `scheduler` antes de avançar `Played()` para `P`, `tick` é garantidamente `>=` o tick de gravação do pacote `P`) e transita para `WaitingGpu(gpu_tick = tick)`.
+     3. Antes da coleta em `TickFrame()`, chama `scheduler.RefreshCommandCapture()` (`master_semaphore->Refresh()`, `vk_scheduler.h:262–264`), e destrói uma entrada **somente** quando `state == WaitingGpu` e `scheduler.IsFree(entry.gpu_tick)` (`KnownGpuTick() >= gpu_tick`, `vk_master_semaphore.h:42–44`) retornar `true`. Assim o recurso sobrevive a qualquer atraso da GPU (>8 quadros).
+     4. No fechamento (E1 Fases 3 → 4): Fase 3 (`render_thread->Stop()`) esgota os pacotes pendentes; Fase 4 (`scheduler.Finish()` / `device.WaitIdle()`) espera a GPU concluir todos os ticks; só **depois** do `WaitIdle()` `render_buffer_retention.ClearAfterIdle()` destrói o restante.
+     5. **Teste obrigatório em `frame-stats-harness`:** relógio sintético de GPU atrasada — buffer deletado no pacote `P` permanece vivo enquanto `Played() < P`, permanece vivo após `Played() >= P` mesmo após 20 `TickFrame()` enquanto `IsFree(gpu_tick) == false`, e só é destruído quando `IsFree(gpu_tick)` vira `true` ou após `Stop()` + `WaitIdle()`.
+   - **Dono e reciclagem de `guest_descriptor_queue` (verificado no código):** acesso estritamente serializado, sem escritor concorrente: (a) draws postados gravam só em `GPURender`; (b) draws emprestados (`LendDraw`, `vk_rasterizer.cpp:1449–1465`) já fazem `CatchUpRender(LendDraw)` e rodam na própria `GPURender` com `E` parado; (c) compute (`DispatchCompute`, `vk_rasterizer.cpp:3193`) já faz `CatchUpRender(DispatchCompute)` na entrada e roda em `E` com `R` parado; (d) `guest_descriptor_queue.TickFrame()` (`vk_rasterizer.cpp:4522–4525`) já roda após `CatchUpRender(Submit)`. Isso elimina `SeekInDraw`, `RangeWriter` entre threads, `continuation->draw_start` e `CatchUpSite::DescriptorRoom` sem criar corrida com compute nem com `LendDraw`.
+
+5. **Régua de desempenho e contabilidade (`10.30`):**
+   - No FE, ~9 ms/s de espera de slot dentro de `TryPostDraw` (`307 ms/s`) também aparecem na parcela de espera (`109,3 ms/s`), dando soma líquida de `~407 ms/s` (sem dupla contagem).
+   - O `30,3 → 21,6 ms` de `10.28` vale como referência de remoção de draws inteiros (justifica a prioridade de E2); os alvos de `22–24 ms` (Ocarina) e `30 FPS` (FE) seguem **hipóteses** a medir degrau contra degrau (`off` vs `e2-1-state` vs `e2-1` → `e2-2` → `e2-3`), conferindo tempo de quadro, cauda (`1% low`, `>40 ms/min`), espera dos núcleos do jogo e custo por draw. Para E5, os despertares do ETL (`9.5`) indicam onde investigar e ainda precisam de atribuição direta à trava antes do desenho.
