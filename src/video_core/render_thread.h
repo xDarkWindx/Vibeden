@@ -20,6 +20,7 @@
 #endif
 
 #include "common/thread_budget.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the render thread R ("GPURender") and the hop that lends it a
@@ -1000,34 +1001,22 @@ inline void LeaveFrontDrain() noexcept {
     return front_thread && front_drained;
 }
 
-/// E4e: the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil): the rasterizer installs
-/// the function while posted draws are on; null otherwise (one relaxed load per drain).
-struct FrontDrainHook {
-    std::atomic<bool (*)(void*)> function{};
-    std::atomic<void*> context{};
-};
-inline FrontDrainHook front_drain_hook;
-/// The thread that runs the GPU's methods changes (the split's back starts, or the front takes them back after joining
-/// it): the rasterizer installs the function that makes the calling thread E (Channel::AdoptLender) while a render thread
-/// exists; null otherwise. A bind is not enough: GPU::BindChannel skips a bind to the channel already bound.
-struct DrawThreadHook {
-    std::atomic<void (*)(void*)> function{};
-    std::atomic<void*> context{};
-};
-inline DrawThreadHook draw_thread_hook;
-/// Why E would post pending carry in a packet of its own.
+/// Why E would post pending carry in a packet of its own (declared in video_core/session_lifecycle.h).
 enum class CarriedFlush : std::uint8_t { Full, Idle, Drain, Count };
 
-/// The split's back flushes pending carry when it runs dry or the front requests a drain.
-struct FlushCarriedHook {
-    std::atomic<void (*)(void*, CarriedFlush)> function{};
-    std::atomic<void*> context{};
-};
-inline FlushCarriedHook flush_carried_hook;
+// The hooks the rasterizer arms while a render thread exists live in the session's registry
+// (VideoCommon::SessionLifecycle::Current().Hooks(), docs/critical-path-study.md 10.7.2), armed at construction and
+// cleared in shutdown phase 2 after the GPU and back threads are joined:
+//  - front_drain (E4e): the split's front waits for the render thread at its drains (GpuSplit::Drain, WaitUntil);
+//  - draw_thread: the thread that runs the GPU's methods changes (the split's back starts, or the front takes them back
+//    after joining it); the function makes the calling thread E (Channel::AdoptLender). A bind is not enough:
+//    GPU::BindChannel skips a bind to the channel already bound;
+//  - flush_carried: the split's back flushes pending carry when it runs dry or the front requests a drain.
 inline std::atomic<bool> front_asks_carried{false};
 inline void FlushCarriedOnBack(CarriedFlush reason) {
-    if (const auto function = flush_carried_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        function(flush_carried_hook.context.load(std::memory_order_relaxed), reason);
+    const auto& hook = SessionLifecycle::Current().Hooks().flush_carried;
+    if (const auto function = hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(hook.context.load(std::memory_order_relaxed), reason);
     }
 }
 
@@ -1065,15 +1054,17 @@ bool WaitForPostedAndCarried(const std::atomic<bool>& pending_carried, WaitPoste
 
 /// The thread that runs the methods from here on, before it runs any.
 inline void TakeDrawThread() {
-    if (const auto function = draw_thread_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        function(draw_thread_hook.context.load(std::memory_order_relaxed));
+    const auto& hook = SessionLifecycle::Current().Hooks().draw_thread;
+    if (const auto function = hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(hook.context.load(std::memory_order_relaxed));
     }
 }
 
 /// The front, after its wait for the back: R plays everything the back posted. Returns whether it waited.
 inline bool WaitForRenderAtDrain() {
-    if (const auto function = front_drain_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        return function(front_drain_hook.context.load(std::memory_order_relaxed));
+    const auto& hook = SessionLifecycle::Current().Hooks().front_drain;
+    if (const auto function = hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        return function(hook.context.load(std::memory_order_relaxed));
     }
     ThrowIfFatalHalt();
     return false;

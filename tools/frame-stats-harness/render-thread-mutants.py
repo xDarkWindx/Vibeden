@@ -106,7 +106,7 @@ MUTATIONS = {
                           "        return lender.load(std::memory_order_acquire) != 0;"),
     "lend-no-adopt": ("            return;\n        }\n        if (!OnLender()) [[unlikely]] {\n            AdoptLender();\n        }\n        const std::uint64_t number = Push",
                       "            return;\n        }\n        const std::uint64_t number = Push"),
-    "take-draw-thread-noop": ("        function(draw_thread_hook.context.load(std::memory_order_relaxed));\n", "        (void)function;\n"),
+    "take-draw-thread-noop": ("        function(hook.context.load(std::memory_order_relaxed));\n", "        (void)function;\n"),
     # Startup under render_thread=on: unarmed completion is the device's; Arm publishes.
     "unarmed-capped": ("        if (Cap() == 0) {\n            // Not armed", "        if (false) {\n            // Not armed"),
     # The cap history (smallest cap above a stamp, the completion mark).

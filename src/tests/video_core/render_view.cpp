@@ -791,7 +791,7 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     CHECK(marks.WrittenAfter(0x9000, 0x10, 4));
     CHECK_FALSE(marks.WrittenAfter(0xa000, 0x10, 0));
     // The leftover: an image registered by R while it plays packet 4 over a page E wrote ahead.
-    P::session.store(&marks);
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(&marks);
     const auto before = P::counters.read_ahead.load();
     P::playing_packet = 0;
     CHECK_FALSE(P::ImageRegistered(0x8000, 0x100)); // outside a posted packet: not checked
@@ -800,7 +800,7 @@ TEST_CASE("render pages: images ever held, stamps of writes ahead, the read-ahea
     P::playing_packet = 5;
     CHECK_FALSE(P::ImageRegistered(0x8000, 0x100));
     P::playing_packet = 0;
-    P::session.store(nullptr);
+    VideoCommon::SessionLifecycle::Current().Hooks().render_pages.store(nullptr);
     CHECK(P::counters.read_ahead.load() == before + 1);
     CHECK(marks.AnyImage(0x8000, 1)); // registered images mark their pages
 }

@@ -277,6 +277,7 @@ add_library(video_core STATIC
     shader_environment.h
     pipeline_cache_compaction.h
     shader_notify.cpp
+    session_lifecycle.h
     shader_notify.h
     sync_requests.h
     smaa_area_tex.h

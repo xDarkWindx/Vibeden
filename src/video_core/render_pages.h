@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "video_core/map_generation.h"
+#include "video_core/session_lifecycle.h"
 
 // docs/draw-path-plan.md 29.4 (PD-2 E4d, render_thread=on): the guest pages the render thread may read ahead of E. Port of the
 // stream-write guard of xDarkWindx/xFritchx c36d853 (one_follower_view.cpp GuardStreamWrite, Check::TextureReadAhead), as a
@@ -20,7 +21,8 @@
 //    page is written at once and stamped with the first packet posted after the write (StampWrite).
 //  - R, when it registers an image while playing packet p: a page stamped after p was written by E ahead of R's place, and
 //    the image takes E's later bytes. That leftover is counted and logged (ReadAhead), not prevented.
-// Pure (standard library and video_core/map_generation.h only); the tests are src/tests/video_core/render_view.cpp ([render-pages]).
+// Pure (standard library, video_core/map_generation.h and video_core/session_lifecycle.h only); the tests are
+// src/tests/video_core/render_view.cpp ([render-pages]).
 namespace VideoCommon::RenderPages {
 
 inline constexpr std::size_t kPageBits = 12;
@@ -224,21 +226,18 @@ private:
     std::uint64_t current_generation{~std::uint64_t{0}}; ///< none yet
 };
 
-/// The session's marks: made by the Vulkan rasterizer under render_thread=on, read by the texture cache's registration.
-inline std::atomic<Marks*> session{nullptr};
+// The session's marks: made by the Vulkan rasterizer under render_thread=on and armed in the session's registry
+// (SessionLifecycle::Current().Hooks().render_pages), read by the texture cache's registration until shutdown phase 3.
 /// The packet the calling thread (R) plays; 0 outside a posted packet (nothing is checked then).
 inline thread_local std::uint64_t playing_packet{0};
 
 /// E's stream writes (the memory manager calls this before every write it makes): the rasterizer's guard under
-/// render_thread=on (null otherwise: one relaxed load per write). `memory` is the writing Tegra::MemoryManager.
-struct StreamWriteHook {
-    std::atomic<void (*)(void* context, void* memory, std::uint64_t gpu_address, std::uint64_t size)> function{};
-    std::atomic<void*> context{};
-};
-inline StreamWriteHook stream_write_hook;
+/// render_thread=on, armed in the session's registry (null otherwise: one acquire load per write). `memory` is the
+/// writing Tegra::MemoryManager.
 inline void NoteStreamWrite(void* memory, std::uint64_t gpu_address, std::uint64_t size) {
-    if (const auto function = stream_write_hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
-        function(stream_write_hook.context.load(std::memory_order_relaxed), memory, gpu_address, size);
+    const auto& hook = SessionLifecycle::Current().Hooks().stream_write;
+    if (const auto function = hook.function.load(std::memory_order_acquire); function != nullptr) [[unlikely]] {
+        function(hook.context.load(std::memory_order_relaxed), memory, gpu_address, size);
     }
 }
 
@@ -310,7 +309,7 @@ private:
 
 /// R, at an image registration: counts the leftover; returns true when it applies (the caller logs within a budget).
 [[nodiscard]] inline bool ImageRegistered(std::uint64_t address, std::uint64_t size) {
-    Marks* const marks = session.load(std::memory_order_acquire);
+    Marks* const marks = SessionLifecycle::Current().Hooks().render_pages.load(std::memory_order_acquire);
     if (marks == nullptr) {
         return false;
     }

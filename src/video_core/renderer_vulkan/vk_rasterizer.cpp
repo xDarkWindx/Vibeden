@@ -71,6 +71,7 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
+#include "video_core/session_lifecycle.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/query_cache/sample_segments.h"
 #include "video_core/renderer_vulkan/vk_query_cache.h"
@@ -868,9 +869,9 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             render_thread->Start(&StartRenderThread, &gpu);
             // E follows the thread that runs the methods: the split's back when it starts, the front when it stops (a
             // bind does not come when the channel stays the same).
-            RT::draw_thread_hook.context.store(render_thread.get(), std::memory_order_relaxed);
-            RT::draw_thread_hook.function.store(
-                [](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); }, std::memory_order_release);
+            auto& lifecycle = VideoCommon::SessionLifecycle::Current();
+            lifecycle.ArmDrawThread([](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); },
+                                    render_thread.get(), this);
             render_thread_on = true;
             // XP-3 C2-3: the handle words in stream order, only where draws are posted (before any capture).
             VideoCommon::RenderView::capture_stream_order = render_thread_on;
@@ -879,25 +880,22 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
                 posted_draws = std::make_unique<PostedDraws>();
-                VideoCommon::RenderPages::session.store(&posted_draws->marks, std::memory_order_release);
-                VideoCommon::RenderPages::stream_write_hook.context.store(this, std::memory_order_relaxed);
-                VideoCommon::RenderPages::stream_write_hook.function.store(
+                lifecycle.ArmRenderPages(&posted_draws->marks, this);
+                lifecycle.ArmStreamWrite(
                     [](void* self, void* memory, std::uint64_t address, std::uint64_t size) {
                         static_cast<RasterizerVulkan*>(self)->GuardStreamWrite(
                             *static_cast<Tegra::MemoryManager*>(memory), address, size);
                     },
-                    std::memory_order_release);
+                    this, this);
                 // BC1-D7 (PD2-CARRY): the front's drain waits for R and for E's pending carried operations.
-                RT::front_drain_hook.context.store(this, std::memory_order_relaxed);
-                RT::front_drain_hook.function.store(
-                    [](void* self) { return static_cast<RasterizerVulkan*>(self)->WaitRenderAtFrontDrain(); },
-                    std::memory_order_release);
-                RT::flush_carried_hook.context.store(this, std::memory_order_relaxed);
-                RT::flush_carried_hook.function.store(
+                lifecycle.ArmFrontDrain(
+                    [](void* self) { return static_cast<RasterizerVulkan*>(self)->WaitRenderAtFrontDrain(); }, this,
+                    this);
+                lifecycle.ArmFlushCarried(
                     [](void* self, RT::CarriedFlush reason) {
                         static_cast<RasterizerVulkan*>(self)->FlushCarriedOnBack(reason);
                     },
-                    std::memory_order_release);
+                    this, this);
                 buffer_cache.runtime.StartPosting();
                 // PD2-E4-B3: completion is capped at the last caught-up tick once E's first post arms the cap (TryPostDraw);
                 // nothing is published here: an armed cap at startup holds every completion behind the open tick.
@@ -1085,15 +1083,16 @@ RasterizerVulkan::~RasterizerVulkan() {
     // docs/draw-path-plan.md 29 (PD-2 E2): no draw is lent past this point; Stop plays what was posted (nothing: every
     // packet is lent and its lender waited for it) and joins the render thread before any cache goes.
     if (render_thread) {
-        VideoCommon::RenderThread::draw_thread_hook.function.store(nullptr, std::memory_order_release);
+        auto& hooks = VideoCommon::SessionLifecycle::Current().Hooks();
+        hooks.draw_thread.function.store(nullptr, std::memory_order_release);
         if (render_thread_on) {
             // No stream write or front drain reaches this rasterizer from here on.
-            VideoCommon::RenderPages::stream_write_hook.function.store(nullptr, std::memory_order_release);
-            VideoCommon::RenderThread::front_drain_hook.function.store(nullptr, std::memory_order_release);
-            VideoCommon::RenderThread::flush_carried_hook.function.store(nullptr, std::memory_order_release);
+            hooks.stream_write.function.store(nullptr, std::memory_order_release);
+            hooks.front_drain.function.store(nullptr, std::memory_order_release);
+            hooks.flush_carried.function.store(nullptr, std::memory_order_release);
         }
         render_thread->Stop();
-        VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);
+        hooks.render_pages.store(nullptr, std::memory_order_release);
         if (render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }

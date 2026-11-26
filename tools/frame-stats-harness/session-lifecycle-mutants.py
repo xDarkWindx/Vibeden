@@ -1,0 +1,189 @@
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
+src/video_core/session_lifecycle.h and the two shutdown steps of src/video_core/host1x/syncpoint_manager.cpp
+(CancelWaits, ClearPendingActions). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
+include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
+against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
+(tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions and
+hangs are executor errors (exit 2), a mutant nobody kills is a survivor (exit 1).
+
+Usage: python3 -I tools/frame-stats-harness/session-lifecycle-mutants.py [mutant ...] [--controls]
+Env:   SESSION_LIFECYCLE_MUTANTS_OUT  output directory (default ${TMPDIR:-/tmp}/session-lifecycle-mutants)"""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+sys.path.insert(0, str(ROOT / "tools" / "common"))
+from catch2_executor import ExecutorError, case_spec, list_cases, run_case, run_controls  # noqa: E402
+
+OUT = Path(os.environ.get("SESSION_LIFECYCLE_MUTANTS_OUT",
+                          Path(os.environ.get("TMPDIR", "/tmp")) / "session-lifecycle-mutants"))
+HEADER_REL = "video_core/session_lifecycle.h"
+SOURCE_REL = "video_core/host1x/syncpoint_manager.cpp"
+TEST = ROOT / "src/tests/video_core/session_lifecycle.cpp"
+TAG = "[session-lifecycle]"
+
+H = HEADER_REL
+C = SOURCE_REL
+# name: (file, pattern, replacement). Each pattern must occur exactly once in its file.
+MUTATIONS = {
+    # State machine.
+    "reset-any-state": (H, "        if (current != SessionState::Idle && current != SessionState::Stopped) {",
+                        "        if (false) {"),
+    "reset-keeps-discards": (H, "            discard.store(0, std::memory_order_relaxed);\n", "            (void)discard;\n"),
+    "reset-keeps-phase-times": (H, "        phase_ns = {};\n", ""),
+    "reset-keeps-hooks": (H, "            DisarmFrontBack();\n            DisarmRender();\n        }\n        phase_ns",
+                          "        }\n        phase_ns"),
+    "begin-any-state": (H, "        if (current != SessionState::Idle) {\n            Violation(\"Begin",
+                        "        if (false) {\n            Violation(\"Begin"),
+    "begin-no-running": (H, "        state.store(SessionState::Running, std::memory_order_release);\n", ""),
+    "shutdown-repeats-from-stopped": (H, "        if (current == SessionState::Stopped) {", "        if (false) {"),
+    "shutdown-reentrant": (H, "        if (current != SessionState::Idle && current != SessionState::Running) {\n"
+                              "            Violation(\"Shutdown",
+                           "        if (false) {\n            Violation(\"Shutdown"),
+    "phases-2-3-swapped": (H, "        RunPhase(1, SessionState::StoppingFrontBack, stop_front_back);",
+                           "        RunPhase(1, SessionState::StoppingFrontBack, stop_render_fences);\n"
+                           "        (void)stop_front_back;"),
+    "phase-3-wrong-state": (H, "        RunPhase(2, SessionState::StoppingRenderFences, stop_render_fences);",
+                            "        RunPhase(2, SessionState::StoppingFrontBack, stop_render_fences);"),
+    "phase-4-skipped": (H, "        RunPhase(3, SessionState::DrainingWorker, drain_worker);\n", "        (void)drain_worker;\n"),
+    "phase-time-not-kept": (H, "        phase_ns[index] = Now() - start;\n", "        (void)index;\n        (void)start;\n"),
+    "phase-time-wrong-slot": (H, "        phase_ns[index] = Now() - start;", "        phase_ns[0] = Now() - start;\n        (void)index;"),
+    "clock-ignored": (H, "now != nullptr) {\n            return now();", "false) {\n            return now();"),
+    "stopped-not-set": (H, "        state.store(SessionState::Stopped, std::memory_order_release);\n        return true;",
+                        "        return true;"),
+    "started-from-not-kept": (H, "        started_from = current;\n", ""),
+    # Hooks and their phases.
+    "no-check-after-phase-2": (H, "        if (FrontBackArmed()) {", "        if (false) {"),
+    "no-check-after-phase-3": (H, "        if (hooks.render_pages.load(std::memory_order_acquire) != nullptr) {\n"
+                                  "            Violation(\"render hook",
+                               "        if (false) {\n            Violation(\"render hook"),
+    "clear-front-back-any-state": (H, "        if (State() != SessionState::StoppingFrontBack) {", "        if (false) {"),
+    "clear-render-any-state": (H, "        if (State() != SessionState::StoppingRenderFences) {", "        if (false) {"),
+    "clear-front-back-noop": (H, "        DisarmFrontBack();\n    }\n\n    /// Phase 3", "    }\n\n    /// Phase 3"),
+    "clear-front-back-clears-render": (H, "        DisarmFrontBack();\n    }\n\n    /// Phase 3",
+                                       "        DisarmFrontBack();\n        DisarmRender();\n    }\n\n    /// Phase 3"),
+    "clear-render-noop": (H, "        DisarmRender();\n    }\n\n    /// The owner's", "    }\n\n    /// The owner's"),
+    "disarm-keeps-draw-thread": (H, "        hooks.draw_thread.function.store(nullptr, std::memory_order_release);\n", ""),
+    "disarm-keeps-flush-carried": (H, "        hooks.flush_carried.function.store(nullptr, std::memory_order_release);\n",
+                                   ""),
+    "front-back-armed-misses-front-drain": (H, "hooks.stream_write.Armed() || hooks.front_drain.Armed() ||",
+                                            "hooks.stream_write.Armed() ||"),
+    "owner-ignored": (H, "owner.load(std::memory_order_relaxed) != by || ", ""),
+    "owner-fallback-uncounted": (H, "        owner_fallbacks.fetch_add(1, std::memory_order_relaxed);\n", ""),
+    "owner-fallback-silent": (H, "        Report(Level::Warning, \"[SessionLifecycle] hooks disarmed by their owner's",
+                              "        if (false) Report(Level::Warning, \"[SessionLifecycle] hooks disarmed by their owner's"),
+    "owner-fallback-repeats": (H, " || !AnyArmed()) {\n            return false;", ") {\n            return false;"),
+    "owner-fallback-keeps-render": (H, "        DisarmFrontBack();\n        DisarmRender();\n        owner.store(nullptr",
+                                    "        DisarmFrontBack();\n        owner.store(nullptr"),
+    "register-any-state": (H, "        if (current != SessionState::Idle && current != SessionState::Running) {\n"
+                              "            Violation(\"hook",
+                           "        if (false) {\n            Violation(\"hook"),
+    "arm-no-function": (H, "        hook.function.store(function, std::memory_order_release);\n", "        (void)function;\n"),
+    "arm-render-no-store": (H, "        hooks.render_pages.store(marks, std::memory_order_release);\n", "        (void)marks;\n"),
+    "arm-no-owner": (H, "        owner.store(by, std::memory_order_relaxed);\n        // The context first",
+                     "        (void)by;\n        // The context first"),
+    "arm-no-context": (H, "        hook.context.store(context, std::memory_order_relaxed);\n", "        (void)context;\n"),
+    # Not silent.
+    "violation-uncounted": (H, "        violations.fetch_add(1, std::memory_order_relaxed);\n", ""),
+    "violation-silent": (H, "        Report(Level::Error, prefixed, args...);\n", "        ((void)args, ...);\n"),
+    "discards-gate-inverted": (H, "        if (count != 0) {\n            discards", "        if (count == 0) {\n            discards"),
+    "summary-fences-ring-swapped": (H, "static_cast<unsigned long long>(Discards(SessionDiscard::Fences)),\n"
+                                       "                      static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),",
+                                    "static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),\n"
+                                    "                      static_cast<unsigned long long>(Discards(SessionDiscard::Fences)),"),
+    # SyncpointManager's shutdown steps.
+    "cancel-no-flag": (C, "        waits_cancelled.store(true, std::memory_order_release);\n", ""),
+    "cancel-no-host-notify": (C, "    wait_host_cv.notify_all();\n}\n\nu64", "}\n\nu64"),
+    "cancel-no-guest-notify": (C, "    wait_guest_cv.notify_all();\n    wait_host_cv", "    wait_host_cv"),
+    "wait-ignores-cancel": (C, " ||\n               waits_cancelled.load(std::memory_order_acquire);", ";"),
+    "clear-uncounted": (C, "            dropped += guest_action_storage[i].size() + host_action_storage[i].size();\n", ""),
+    "clear-counts-guest-only": (C, "dropped += guest_action_storage[i].size() + host_action_storage[i].size();",
+                                "dropped += guest_action_storage[i].size();"),
+    "clear-keeps-host": (C, "            dropped_host[i].swap(host_action_storage[i]);\n", ""),
+    "clear-keeps-guest": (C, "            dropped_guest[i].swap(guest_action_storage[i]);\n", ""),
+}
+
+
+def build(directory, header_text, source_text):
+    header = directory / HEADER_REL
+    header.parent.mkdir(parents=True, exist_ok=True)
+    header.write_text(header_text)
+    source = directory / "syncpoint_manager.cpp"
+    source.write_text(source_text)
+    binary = directory / "bin"
+    binary.unlink(missing_ok=True)
+    with (directory / "build.log").open("w") as log:
+        subprocess.run([os.environ.get("CXX", "g++"), "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread", "-O1",
+                        "-I", str(directory), "-I", str(ROOT / "src"), str(TEST), str(source), "-lCatch2Main",
+                        "-lCatch2", "-o", str(binary)], check=True, stdout=log, stderr=subprocess.STDOUT)
+    return binary
+
+
+def exercise(binary, directory, protocol):
+    env = dict(os.environ)
+    killed = []
+    names = list_cases(binary, TAG, env)
+    for index, name in enumerate(names):
+        try:
+            outcome = run_case(binary, case_spec(name), env, directory / f"case-{index:02d}.log", protocol)
+        except ExecutorError as error:
+            raise ExecutorError(f"{name}: {error}") from error
+        if outcome == "kill":
+            killed.append(name)
+    return len(names), killed
+
+
+def run(argv):
+    if OUT.exists():
+        shutil.rmtree(OUT)
+    OUT.mkdir(parents=True)
+    protocol = run_controls(OUT / "executor-controls", dict(os.environ))
+    if argv == ["--controls"]:
+        return 0
+    texts = {H: (ROOT / "src" / HEADER_REL).read_text(), C: (ROOT / "src" / SOURCE_REL).read_text()}
+    directory = OUT / "control"
+    total, killed = exercise(build(directory, texts[H], texts[C]), directory, protocol)
+    print(f"== control (no mutation): {len(killed)}/{total} cases failed", flush=True)
+    if killed:
+        raise ExecutorError(f"control failed cases: {killed}")
+    requested = set(argv)
+    if requested - set(MUTATIONS):
+        raise ExecutorError(f"unknown mutation: {requested - set(MUTATIONS)}")
+    done = 0
+    survivors = []
+    for name, (target, old, new) in MUTATIONS.items():
+        if requested and name not in requested:
+            continue
+        if texts[target].count(old) != 1:
+            raise ExecutorError(f"{name}: pattern found {texts[target].count(old)} times in {target}")
+        mutated = dict(texts)
+        mutated[target] = texts[target].replace(old, new)
+        directory = OUT / name
+        total, killed = exercise(build(directory, mutated[H], mutated[C]), directory, protocol)
+        print(f"== {name}: {len(killed)}/{total} cases killed it (each alone)", flush=True)
+        for case in killed:
+            print(f"   FAIL  {case}", flush=True)
+        if not killed:
+            print(f"SURVIVED: {name}", file=sys.stderr, flush=True)
+            survivors.append(name)
+        else:
+            done += 1
+    if survivors:
+        print(f"session-lifecycle mutants: {len(survivors)} survived: {survivors}", file=sys.stderr, flush=True)
+        return 1
+    print(f"session-lifecycle mutants: {done} applied, compiled and killed", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(run(sys.argv[1:]))
+    except (ExecutorError, subprocess.CalledProcessError) as error:
+        print(f"EXECUTOR ERROR: {error}", file=sys.stderr, flush=True)
+        sys.exit(2)

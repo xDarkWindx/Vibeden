@@ -447,14 +447,14 @@ struct CutHooks {
     std::atomic<bool> pending{};
 
     CutHooks() {
-        RT::front_drain_hook.context.store(this, std::memory_order_relaxed);
-        RT::front_drain_hook.function.store([](void* context) {
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.context.store(this, std::memory_order_relaxed);
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store([](void* context) {
             auto& hooks = *static_cast<CutHooks*>(context);
             ++hooks.waits;
             return RT::WaitForPostedAndCarried(hooks.pending, [] { return false; }, [](auto) {});
         }, std::memory_order_release);
-        RT::flush_carried_hook.context.store(this, std::memory_order_relaxed);
-        RT::flush_carried_hook.function.store([](void* context, RT::CarriedFlush reason) {
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.context.store(this, std::memory_order_relaxed);
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.function.store([](void* context, RT::CarriedFlush reason) {
             auto& hooks = *static_cast<CutHooks*>(context);
             if (hooks.pending.exchange(false, std::memory_order_acq_rel)) {
                 ++hooks.flushes;
@@ -463,8 +463,8 @@ struct CutHooks {
         }, std::memory_order_release);
     }
     ~CutHooks() {
-        RT::front_drain_hook.function.store(nullptr, std::memory_order_release);
-        RT::flush_carried_hook.function.store(nullptr, std::memory_order_release);
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store(nullptr, std::memory_order_release);
+        VideoCommon::SessionLifecycle::Current().Hooks().flush_carried.function.store(nullptr, std::memory_order_release);
         RT::front_asks_carried.store(false, std::memory_order_release);
         RT::fatal_halt.store(false, std::memory_order_relaxed);
     }

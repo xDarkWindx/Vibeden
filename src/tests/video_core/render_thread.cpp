@@ -396,8 +396,8 @@ TEST_CASE("render thread lender: the thread that runs the methods changes (the s
     R::Channel<8> channel{counters, nullptr, 0};
     channel.Start();
     // The rasterizer's hook, as installed with a render thread; the split calls TakeDrawThread on the new thread.
-    R::draw_thread_hook.context.store(&channel);
-    R::draw_thread_hook.function.store([](void* context) { static_cast<R::Channel<8>*>(context)->AdoptLender(); });
+    VideoCommon::SessionLifecycle::Current().Hooks().draw_thread.context.store(&channel);
+    VideoCommon::SessionLifecycle::Current().Hooks().draw_thread.function.store([](void* context) { static_cast<R::Channel<8>*>(context)->AdoptLender(); });
     std::atomic<int> step{0};
     bool front_e{false}, front_after{true}, front_third{false};
     std::thread front{[&] {
@@ -438,7 +438,7 @@ TEST_CASE("render thread lender: the thread that runs the methods changes (the s
         std::thread later{[&] { back_after = channel.OnLender(); }};
         later.join();
     }
-    R::draw_thread_hook.function.store(nullptr);
+    VideoCommon::SessionLifecycle::Current().Hooks().draw_thread.function.store(nullptr);
     R::TakeDrawThread(); // no hook: nothing
     CHECK(back_e);
     CHECK_FALSE(back_third);
@@ -605,7 +605,7 @@ TEST_CASE("render thread: a third thread waits until R played everything posted 
     CHECK(channel.PostedPublished() == 20000);
     (void)channel.WaitForAllPosted(); // E itself may ask too
     CHECK(played.load() == 20000);
-    R::front_drain_hook.function.store(nullptr);
+    VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store(nullptr);
     CHECK_FALSE(R::WaitForRenderAtDrain()); // no hook: nothing
 }
 
