@@ -4,7 +4,7 @@ Atualizado: 2026-11-26 · branch `dev`
 
 ## 1. Agora
 
-- **E1** entregue nas duas partes (`critical-path-study.md` 10.8 e 10.9); delta de 10.12 (B1, B3, B4) em 10.13, aguarda revisão. **E1-A-B2 parado** por lacuna de contrato (10.13): aguarda desenho do planejador.
+- **E1** entregue nas duas partes (`critical-path-study.md` 10.8 e 10.9); delta de 10.12 (B1, B3, B4) em 10.13, aguarda revisão. **E1-A-B2:** passos 1 e 2 de 10.14 entregues (10.15); passo 3 (sessões depois da Fase 4) parado pela lacuna de áudio (as sessões de áudio precisam de `audio_core`): aguarda desenho do planejador.
 
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
