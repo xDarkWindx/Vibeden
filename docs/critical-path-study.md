@@ -83,6 +83,27 @@ menos 1; linhas, média das 15 da janela. Nenhum comando dentro da janela; todas
   perderam; as partidas valem as refeitas, que esperaram o título pelo print (tela deixa de ser preta) e seguiram a rota.
   A rota do FE precisa desse passo (`debug-server.md`).
 
+### 9.5 Leitura das capturas com admin de E0 (planejador, 2026-11-26; `a8e735fa`, padrão, `play`; `docs/logs/2026-11-26-e0-a8e735f/`)
+
+Uma captura de cada (perfil de CPU de 10,7 s e ETL de ~2 s), Ocarina embaixo da sacada e FE na praça, nosso build;
+Fritchii e Lichii não foram refeitos (o ETL do Fritchii v6.2 já dá a divisão dele, `findings.md`). **O que pesa nos
+dois jogos é o mesmo:**
+
+| Trás, % da CPU dela (perfil) | Ocarina | FE |
+| --- | --- | --- |
+| `Draw` → `TryPostDraw` (preparo do draw) | 44 | 46 |
+| dentro dele, `ConfigureSplitImpl` (metade de buffers) | 21 | 21 |
+| giro e espera (`BackLoopImpl` próprio, `Channel::Park`) | 18 | 25 |
+| `KeplerCompute::CallMethod` (compute) | 12 | 10 |
+
+- **A trás é o muro nos dois** (medido, ETL): na CPU 85,2% no Ocarina e 77,6% no FE; a frente espera a trás 365 e 431
+  ms/s (acordada por ela); a render só espera a trás e gira em `Channel::Loop` 51 a 57% do tempo próprio.
+- **Isto casa com o teto de E2 de 10.28** (30,3 → 21,6 ms sem desenhar na trás): o preparo do draw na trás é a maior
+  alavanca, e o que pesa nele nos dois jogos é a metade de buffers e a passagem entre threads (giro e espera), não uma
+  função isolada. E2 volta a ser o eixo (hipótese de tamanho: os ~9 ms do teto).
+- **Núcleo 0 do jogo:** 76 a 79% do tempo próprio em código do JIT, sem nome; não dá para separar trabalho de laço
+  de espera do jogo por aqui.
+
 ## 10. Programa estrutural (2026-11-26, CP-9): o Ocarina a ~60 FPS embaixo da sacada
 
 **Por quê.** O usuário fechou a base nova (~31 ms embaixo da sacada, `draw-path-plan.md` 32.221) e pediu mudanças de forma

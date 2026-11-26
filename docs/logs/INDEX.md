@@ -7,7 +7,7 @@ rodada é e onde foi analisada está na tabela de `README.md`; aqui ficam os dad
   a partida, não como medida. A medida é a do `tools/perf-report` na janela da cena, citada no doc da análise.
 - "Fora do padrão" são as configurações vigiadas pelo `perf_report` que a partida tinha diferentes do padrão.
 - `sha256` é do `.txt.gz` (oito primeiros dígitos).
-- Total guardado: 41401 KiB em 40 pastas, 148 partidas.
+- Total guardado: 41527 KiB em 40 pastas, 148 partidas.
 
 - Ordem: por jogo, da partida mais nova para a mais velha. "Analisada em" é a seção que diz o que a partida
   mostrou (copiada da linha da pasta no `README.md`).
@@ -186,6 +186,10 @@ está na linha da pasta no `README.md`.
 
 | Pasta | Anexo | Tipo | Analisada em | `sha256` | KiB |
 | --- | --- | --- | --- | --- | --- |
+| `2026-11-26-e0-a8e735f` | `anexo-perfil-cpu-ocarina-a8e735f.json.gz` | gz | `critical-path-study.md` 9.5 | `67d5d667` | 60 |
+| `2026-11-26-e0-a8e735f` | `anexo-perfil-cpu-fe-a8e735f.json.gz` | gz | `critical-path-study.md` 9.5 | `2b5c3569` | 58 |
+| `2026-11-26-e0-a8e735f` | `anexo-etl-ocarina-a8e735f.txt` | txt | `critical-path-study.md` 9.5 | `8fc20145` | 3 |
+| `2026-11-26-e0-a8e735f` | `anexo-etl-fe-a8e735f.txt` | txt | `critical-path-study.md` 9.5 | `59a313b1` | 2 |
 | `2026-11-25-nrt-362b3b0` | `anexo-brilho-idle-nrt-362b3b0.webp` | webp | `draw-path-plan.md` 32.183 | `bfdfea08` | 237 |
 | `2026-11-25-nrt-362b3b0` | `anexo-brilho-idle-362b3b0.webp` | webp | `draw-path-plan.md` 32.183 | `bd6ab731` | 226 |
 | `2026-11-25-dhl-b926b3c` | `anexo-perfil-cpu-nrte-b926b3c.json.gz` | gz | `draw-path-plan.md` 32.196 | `48a15e73` | 48 |
