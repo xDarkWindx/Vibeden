@@ -23,6 +23,7 @@
 #include "common/range_sets.inc"
 #include "shader_recompiler/exception.h"
 #include "shader_recompiler/storage_write_extent.h"
+#include "core/deferred_unmaps.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"

@@ -21,6 +21,7 @@
 #include "common/range_map.h"
 #include "common/scratch_buffer.h"
 #include "common/sparse_large_vector.h"
+#include "core/deferred_unmaps.h"
 #include "video_core/contiguous_run_cache.h"
 #include "video_core/invalidation_accumulator.h"
 #include "video_core/map_generation.h"
@@ -172,6 +173,11 @@ public:
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
+    /// docs/critical-path-study.md 10.19 (E1-A-B2): runs, in arrival order and once, the Unmap requests every live
+    /// manager (each address space and Host1x's) held since phase 1. Called after phase 4, with every GPU thread gone,
+    /// after the lifecycle's window closed and before the SMMU's drain; returns how many ran.
+    static std::size_t DrainDeferredUnmaps();
+
     void FlushRegion(GPUVAddr gpu_addr, size_t size,
                      VideoCommon::CacheType which = VideoCommon::CacheType::All) const;
 
@@ -270,6 +276,18 @@ private:
 
     std::vector<u64> entries;
     std::vector<u64> big_entries;
+
+    /// Unmap's body, run at once or by DrainDeferredUnmaps.
+    void UnmapNow(GPUVAddr gpu_addr, std::size_t size);
+
+    struct DeferredUnmap {
+        GPUVAddr gpu_addr;
+        std::size_t size;
+    };
+    /// 10.19: this manager's held Unmap requests, under the queue's own leaf mutex (the page tables are not touched
+    /// until the drain). A Map of a range whose Unmap is held writes its entry normally; the held Unmap still runs at the
+    /// drain, over it, with no GPU thread left to read it.
+    Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);
     GPUVAddr BigPageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);

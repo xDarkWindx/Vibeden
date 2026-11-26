@@ -37,6 +37,15 @@ using Tegra::Memory::GuestMemoryFlags;
 
 std::atomic<size_t> MemoryManager::unique_identifier_generator{};
 
+namespace {
+/// docs/critical-path-study.md 10.19: every live manager, so that the drain reaches an address space bound to no channel
+/// too. Never destroyed: a manager may outlive the static destructors' order (it is owned by the System).
+Core::DeferredUnmapOwners<MemoryManager>& DeferredOwners() {
+    static auto* const owners = new Core::DeferredUnmapOwners<MemoryManager>();
+    return *owners;
+}
+} // namespace
+
 MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& memory_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
     : system{system_}, memory{memory_}, address_space_bits{address_space_bits_}
     , split_address{split_address_}, page_bits{page_bits_}, big_page_bits{big_page_bits_}
@@ -63,6 +72,7 @@ MemoryManager::MemoryManager(Core::System& system_, MaxwellDeviceMemoryManager& 
     big_entries.resize(big_page_table_size / 32, 0);
     big_page_continuous.resize(big_page_table_size / continuous_bits, 0);
     entries.resize(page_table_size / 32, 0);
+    DeferredOwners().Add(this);
 }
 
 MemoryManager::MemoryManager(Core::System& system_, u64 address_space_bits_, GPUVAddr split_address_, u64 big_page_bits_, u64 page_bits_)
@@ -73,7 +83,18 @@ void MemoryManager::SetNativeSyncpointShim(GPUVAddr address) {
     native_syncpoint_shim.store(address, std::memory_order_release);
 }
 
-MemoryManager::~MemoryManager() = default;
+MemoryManager::~MemoryManager() {
+    // An address space destroyed before the drain takes its held requests with it (counted by the queue): nothing reads
+    // its tables any more.
+    DeferredOwners().Remove(this);
+}
+
+std::size_t MemoryManager::DrainDeferredUnmaps() {
+    return DeferredOwners().DrainAll([](MemoryManager& manager) {
+        return manager.deferred_unmaps.Drain(
+            [&manager](const DeferredUnmap& request) { manager.UnmapNow(request.gpu_addr, request.size); });
+    });
+}
 
 MemoryManager::EntryType MemoryManager::GetEntry(size_t position, bool is_big_page) const {
     if (is_big_page) {
@@ -279,6 +300,14 @@ void MemoryManager::Unmap(GPUVAddr gpu_addr, std::size_t size) {
     if (size == 0) {
         return;
     }
+    // 10.19 (E1-A-B2): from phase 1 to the drain after phase 4 the translation stays, for a GPFIFO still being fetched.
+    if (deferred_unmaps.Defer({gpu_addr, size})) {
+        return;
+    }
+    UnmapNow(gpu_addr, size);
+}
+
+void MemoryManager::UnmapNow(GPUVAddr gpu_addr, std::size_t size) {
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.

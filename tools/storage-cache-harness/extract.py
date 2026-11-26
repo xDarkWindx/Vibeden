@@ -56,6 +56,7 @@ def generate(root=ROOT):
                   .replace('MemoryManager::ContiguousChange', 'FakeMemoryManager::ContiguousChange', 1)
                   .replace('MemoryManager& manager', 'FakeMemoryManager& manager') + ';')
     for anchor in ['GPUVAddr MemoryManager::Map(', 'GPUVAddr MemoryManager::MapSparse(', 'void MemoryManager::Unmap(',
+                   'void MemoryManager::UnmapNow(',
                    'std::size_t MemoryManager::DeviceContiguousSize(']:
         result.append(block(mm, anchor).replace('MemoryManager::', 'FakeMemoryManager::', 1))
     result.append('template<class P>\ntemplate <bool insert>\n' + block(cache, 'void BufferCache<P>::ChangeRegister'))
