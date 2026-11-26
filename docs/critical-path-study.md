@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; a ordem está em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `aprovado`; teto ainda por medir | 10.10 |
 | E1 Parte B | `aprovado`; falta conferência nos logs das partidas normais | 10.11 |
-| E1 Parte A | `bloqueado` (E1-A-B1 e E1-A-B2); E1-A-B3 e E1-A-B4 fechados no delta | 10.18 |
+| E1 Parte A | `bloqueado` (E1-A-B2); o delta de E1-A-B1 (IDs estáveis) espera revisão do diff | 10.19 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -537,6 +537,7 @@ Ainda há dois problemas a resolver antes de aprovar o encerramento:
 
 A confirmação em jogo segue pelos logs das partidas normais.
 
+<<<<<<< HEAD
 ### 10.19 Adendo de desenho fechado: `E1-A-B2` — adiamento nos dois pontos de desmapeamento nas Fases 1–4 (2026-11-26; sobre `d6b0bc5`)
 
 Fecha `E1-A-B2` (de `10.18`) nos **dois pontos de convergência** em vez de perseguir cada produtor de desmapeamento (fechamento de sessão por IPC, timer `GpuMemoryRelease`, limpeza no `vi::OnTerminate` ou futuros caminhos), mantendo intacto tudo o que já entrou em `10.14`–`10.17`:
@@ -559,3 +560,22 @@ Fecha `E1-A-B2` (de `10.18`) nos **dois pontos de convergência** em vez de pers
    - Teste puro em `frame-stats-harness` (`-O2`, TSan, ASan+UBSan + mutantes dedicados): (a) prende uma lista com o backing vivo, entra na Fase 1 (`BeginUnmapDeferral`), dispara um fechamento de sessão por IPC (`Unmap` + `Free` + `UnregisterProcess`) e um timer (`Unmap` + `Free`) antes da barreira → valida que a tradução continua devolvendo o backing válido, o alocador não liberou a faixa e `DeferredUnmaps` contou todos os pedidos; (b) passa a barreira (`EndUnmapDeferral` + `Drain`) → valida ordem estrita `Unmap → Free → UnregisterProcess`, tradução agora limpa, faixa liberada e idempotência num segundo `Drain` (limpeza roda 1×); (c) fora do shutdown (`Running`), `Unmap`/`Free` executam imediatamente sem enfileirar; (d) teste concorrente TSan de tradução simultânea a `Unmap`/`Free` adiados.
    - `sh tools/msvc-check/run.sh <base>` com 0 achados nos arquivos tocados.
 
+=======
+### 10.19 Relato: IDs estáveis nas ações de syncpoint (E1-A-B1 de 10.18) (codador, 2026-11-26; sobre `d6b0bc57`)
+
+```text
+Item: E1 Parte A, delta de E1-A-B1 (10.18). Commits: `d6b0bc57..` (2 commits: código e relato). Relato: `critical-path-study.md` 10.19.
+Harnesses: frame-stats-harness: 527 casos / 1344178 asserções nos três builds (-O2, TSan, ASan+UBSan; 2 casos novos `[session-lifecycle]`); `stats_sites.py --check`: 120 sítios, 0 problemas.
+Mutações: `session-lifecycle-mutants.py`, os 15 do `SyncpointManager` derrubados por asserção (5 novos: `deregister-any-id`, `action-id-not-advanced`, `handle-without-id`, `deregister-keeps-action`, `deregister-reports-absent-found`); controle 0 de 14; controles do executor 11 de 11.
+msvc-check: 3 arquivos, 3 verificados, 0 parciais, 0 não verificados, 0 falhas, 0 achados.
+Não compilou na nuvem: nenhum arquivo tocado; os chamadores `nvhost_ctrl.cpp` e `gpu.cpp` ficam iguais e não compilam na nuvem.
+Só o Windows confirma: a espera do convidado num evento de `NvHostCtrl` não se perde ao cancelar; encerramento sem travar.
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; no registro, um `u64` a mais por ação sob o guard; `Increment` igual.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Teste falha sem a correção (verificado):** os dois casos novos `[session-lifecycle]` contra `syncpoint_manager.{h,cpp}` de `d6b0bc57` (o teste com `Deregister*` sem o retorno): em `-O2` a ação B não roda depois de cancelar o handle de A, no host e no convidado (2 asserções); com `-D_GLIBCXX_DEBUG` aborta em "attempt to compare a dereferenceable (start-of-sequence) iterator". Com a correção, 14 casos / 239 asserções passam em `-O2` e em `-D_GLIBCXX_DEBUG`.
+- **Lacuna decidida:** `ActionHandle` leva só o ID (o syncpoint segue no argumento de `Deregister*Action`, como antes); ID 0 não nomeia ação (rodou no registro ou foi zerada). `Deregister*Action` devolve se achou; os chamadores ignoram. O guard é tomado mesmo com ID 0, porque o ramo `Waiting` de `nvhost_ctrl` usa essa aquisição como barreira (10.13).
+- **Chamadores (verificado por leitura):** `nvhost_ctrl.cpp` (destrutor, `IocCtrlEventWait`, `IocCtrlClearEventWait`) e `nvhost_ctrl.h` (`wait_handle{}`, `= {}`) compilam sem mudança com o tipo novo; `gpu.cpp` (`RegisterGuestAction` do Composite) ignora o handle. `am` não usa a API diretamente.
+>>>>>>> ab26900f (docs: report E1-A-B1 stable syncpoint action IDs (critical-path-study 10.19))
