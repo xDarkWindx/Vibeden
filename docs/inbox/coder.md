@@ -14,14 +14,11 @@ independentes e compiláveis:
   `Hooks().ClearFrontBack()` na Fase 2 vs `ClearRender()` na Fase 3, `fence_manager.Stop()`, `frame_stats.End` no fim
   da Fase 3, `WaitWorker` → `WaitPresent` → `present_manager.Stop()` → `Finish` → `WaitIdle` na Fase 4, sem o hack
   `get_deleter()`/`release()` em `gpu.cpp:124–127`, log resumo `[SessionLifecycle]`).
-- **Parte B (`10.7.3`):** poda 45 → 24 políticas em `src/core/policy_registry.h` (mantendo `held_write_answer` até E5 e
-  `diag_ceiling` se já estiver no `dev`), remoção de `DrawSideWorker` / `DRAW_SIDE_BACK_ONLY`, atualização de
-  `tools/windows/vibeden.profiles.psd1` (aposentando `antigo` e perfis mortos), `docs/env-switches.md` e
-  `docs/code-index.md`.
+- **Parte B (`10.7.3`): entregue** (poda de 45 para 25 políticas, relato em `critical-path-study.md` 10.8).
 - **Verificação (`10.7.4`):** `src/tests/video_core/session_lifecycle.cpp` (`frame-stats-harness`, `-O2`, TSan,
   ASan+UBSan + `session-lifecycle-mutants.py`), `policy-harness`, `back-stats-harness`, `command-list-harness`,
   `gpu-written-lists-harness`, `sh tools/msvc-check/run.sh <base>` com 0 achados. Relato em `critical-path-study.md`
-  `10.8` (ou próximo rótulo livre) e linha em `validation-log.md`. Não toque em `src/yuzu/`.
+  `10.9` (o 10.8 é da Parte B) e linha em `validation-log.md`. Não toque em `src/yuzu/`.
 
 Antes de numerar um relato, traga o topo do `dev`. Harnesses em paralelo: cada codador usa a sua pasta de saída
 (`FRAME_STATS_OUT`, `POLICY_OUT`, ...).
