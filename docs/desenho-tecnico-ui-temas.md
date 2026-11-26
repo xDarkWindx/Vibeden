@@ -200,6 +200,8 @@ Lacunas locais decididas: lógica pura extraída para `ReturnToFrontendFilter` (
 Parei por: fim da entrega.
 ```
 
+**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 5 commits separados e limpos (`afee0ce..3a07959`), diff de `emulated_controller.cpp`, `npad.cpp` e `uisettings.cpp` fiel ao fechamento `3d.3`, `qt_lint.py` (265 RTTI / 27 C5245, auto-teste passou), `docs_check.py --check`, `--commits` (6 commits) e `code_index.py --check` com 0 problemas; as 3 mutações (`3d-B1..B3`) constam derrubadas no relato. Discordo de: nada que bloqueie. Nota ao revisor: conferir a concorrência entre `TriggerOnChange` e `GetGameNpadButtons` no `ReturnToFrontendFilter` e o disparo da abertura do menu em `main_window.cpp` (unidades não compiladas no harness).
+
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
