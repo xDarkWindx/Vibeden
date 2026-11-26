@@ -49,7 +49,7 @@ PY
 : "${QT_MOC:=$(pkg-config --variable=libexecdir Qt6Core)/moc}"
 : "${QT_UIC:=$(dirname "$QT_MOC")/uic}"
 "$QT_UIC" src/yuzu/configuration/configure_per_game.ui -o "$out/ui_configure_per_game.h"
-for header in src/yuzu/theme/commands.h src/yuzu/theme/controller_router.h src/yuzu/theme/theme_host.h src/yuzu/game/game_list.h src/yuzu/game/game_tree.h src/yuzu/game/game_grid.h \
+for header in src/yuzu/theme/commands.h src/yuzu/theme/controller_router.h src/yuzu/theme/search_keyboard.h src/yuzu/theme/theme_host.h src/yuzu/game/game_list.h src/yuzu/game/game_tree.h src/yuzu/game/game_grid.h \
     src/yuzu/game/game_card.h src/yuzu/game/carousel.h src/yuzu/game/search_field.h \
     src/yuzu/util/controller_navigation.h src/qt_common/game_list/model.h src/qt_common/game_list/worker.h; do
     # shellcheck disable=SC2086
@@ -64,7 +64,7 @@ done
     src/yuzu/game/carousel.cpp src/yuzu/game/search_field.cpp \
     src/qt_common/game_list/library_metadata.cpp src/qt_common/game_list/model.cpp \
     src/common/settings_common.cpp src/common/fs/fs_util.cpp \
-    src/yuzu/theme/commands.cpp src/yuzu/theme/controller_router.cpp src/yuzu/theme/host.cpp src/yuzu/theme/image.cpp src/yuzu/theme/style.cpp src/yuzu/theme/style_apply.cpp src/yuzu/theme/theme_host.cpp src/yuzu/theme/catalog.cpp src/yuzu/theme/package.cpp src/yuzu/theme/manifest.cpp \
+    src/yuzu/theme/commands.cpp src/yuzu/theme/controller_router.cpp src/yuzu/theme/search_keyboard.cpp src/yuzu/theme/host.cpp src/yuzu/theme/image.cpp src/yuzu/theme/style.cpp src/yuzu/theme/style_apply.cpp src/yuzu/theme/theme_host.cpp src/yuzu/theme/catalog.cpp src/yuzu/theme/package.cpp src/yuzu/theme/manifest.cpp \
     "$here/library.cpp" "$here/properties.cpp" "$here/theme.cpp" "$out"/moc_*.cpp $QT_LIBS -o "$out/library"
 QT_QPA_PLATFORM=offscreen "$out/library" "$@"
 # The same cases at a 150% screen scale: breakpoints, frames and backgrounds are in logical pixels.
