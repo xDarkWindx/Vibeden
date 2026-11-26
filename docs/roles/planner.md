@@ -71,6 +71,14 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
 Ciclo completo em `docs/roles/reviewer.md` 2. Do planejador: decide cada [D] no fechamento, com motivo; contesta [B] só
 com contra-evidência, por delta; leva ao usuário o [B] que continua aberto depois do delta.
 
+- **Rebaixamento fundamentado de [B] teórico (usuário, 2026-11-26):** quando um [B] depender de cenário teórico sem
+  ocorrência prática, exigir trava/custo no caminho quente para fechar corrida teórica, ou tratar borda fora do uso real
+  de ferramenta desligada por padrão, o planejador pode **rebaixá-lo para [D] aceito** no fechamento — registrando
+  evidência no código, motivo e risco residual — e **passar a entrega adiante sem rodada de delta nem parar no
+  usuário**. **Não se rebaixa sozinho:** crash, UAF ou travamento alcançável em jogo/fechamento, corrupção de dado do
+  jogador, imagem errada em jogo de referência, regressão medida acima do orçamento, ou falta de obrigação de
+  `AGENTS.md` 5.1, 5.6 ou 6.
+
 ## 5. Mitigações declaradas e encruzilhadas (`AGENTS.md` 4.1)
 
 As regras da seção 4 são o padrão. Quando a forma exata ou arquitetada não faz o jogo rodar, ou o faz devagar demais,

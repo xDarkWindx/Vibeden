@@ -12,11 +12,17 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
 
 - **Faz:** revisa a entrega completa (desenho, se houver, e diff), de forma independente; rotula cada achado **[B]**
   bloqueante ou **[D]** deixa; lista todos os [B] na mesma revisão; investiga além do diff quando algo não cheira bem.
-- **[B] pede o caminho até o efeito** (usuário, 2026-11-22): imagem errada, crash, travamento, perda de dado ou queda
-  medida, por um caminho que a peça abre e que o parecer mostra com `arquivo:linha`; ou uma obrigação que falta
-  (`AGENTS.md` 4.1, 5.1, 5.6, a seção 6, teste que passa com e sem a correção). Invariante violada só em teoria,
-  corrida sem efeito mostrado, hipótese, forma e arquitetura são **[D]**, com o que transformaria a deixa em [B].
-  Em fundação (`AGENTS.md` 4.2) a forma é a entrega: faltar o que a fase seguinte precisa, dito no plano, é [B].
+- **[B] pede o caminho até o efeito, alcançável na prática** (usuário, 2026-11-22 e 2026-11-26): imagem errada, crash,
+  travamento, perda de dado ou queda medida, por um caminho que a peça abre, mostrado com `arquivo:linha` **e
+  alcançável em execução real** (jogo real, troca de sessão, fechamento ou uso normal da ferramenta); ou uma obrigação
+  que falta (`AGENTS.md` 4.1, 5.1, 5.6, a seção 6, teste que passa com e sem a correção). Invariante violada só em
+  teoria, corrida sem efeito prático ou montada fora do uso real, impacto restrito a quadro transitório de boot sem
+  efeito em imagem/estabilidade/métrica, hipótese, forma e arquitetura são **[D]**, com o que transformaria a deixa em
+  [B]. **Não é [B] exigir trava, sincronização ou custo no caminho quente** para fechar corrida teórica sem ocorrência
+  prática (vira [D] com risco residual declarado). Em ferramenta de diagnóstico ou automação desligada por padrão
+  (`EDEN_NX2_*`, `diag_*`), [B] só cobre o que invalida a medida, vaza custo desligado, trava/crasha a rodada ou viola
+  5.1/5.6/6; bordas fora do fluxo da ferramenta são [D]. Em fundação (`AGENTS.md` 4.2) a forma é a entrega: faltar o que
+  a fase seguinte precisa, dito no plano, é [B].
 - **Não faz:** escolher a implementação quando mais de uma serve; reabrir desenho fechado fora dos gatilhos abaixo;
   repetir teste já rodado e relatado; commitar código (só documentos).
 
@@ -46,10 +52,13 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
   e forma são [D].
 - **Só [B] volta ao revisor, e só como delta.** [D] não volta: o planejador decide no fechamento, com motivo, e o
   revisor confere na revisão do diff.
-- **Delta antes de codar:** quando o planejador contesta um [B], ou quando o fechamento traz mecanismo, dono, thread,
-  contrato ou escopo que o revisor não viu.
-- **Limite:** [B] contestado que continua aberto depois do delta vai ao usuário, com os dois lados. Correção incompleta
-  volta como delta; se reincidir, o planejador revê o pedido antes de mandar de novo.
+- **Delta antes de codar:** quando o planejador contesta um [B] prático, ou quando o fechamento traz mecanismo, dono,
+  thread, contrato ou escopo que o revisor não viu. [B] baseado em cenário teórico sem ocorrência prática, em trava/custo
+  no caminho quente ou em borda fora do uso real de ferramenta desligada por padrão pode ser rebaixado pelo planejador
+  para [D] aceito no fechamento (com evidência, motivo e risco residual) e seguir adiante sem delta (`roles/planner.md`
+  4).
+- **Limite:** [B] prático contestado que continua aberto depois do delta vai ao usuário, com os dois lados. Correção
+  incompleta volta como delta; se reincidir, o planejador revê o pedido antes de mandar de novo.
 
 ## 3. Teste
 
