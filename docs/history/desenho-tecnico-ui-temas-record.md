@@ -543,3 +543,95 @@ Parei por: fim da entrega.
 **Não rodou:** harnesses, auto-teste do lint, mutações e `msvc-check` já registrados em 3.23.
 O build MSVC completo segue pendente no Windows.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3.26 Relato: delta 3.22-B1..B3 em qt_lint.py (codador, 2026-11-25; `bda1c61`)
+
+```text
+Item: 3.22 (delta 3.22-B1..B3). Commits: `bda1c61` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8 (3.26).
+Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 24 C5245, auto-teste passou.
+Mutações: 3.22-B1 sonda em `style_apply.cpp` (`AsBackgroundLayer` trocada por cast direto) cai em `style_apply.cpp:335`; 3.22-B3 sonda em `controller_navigation.cpp` (`UnusedProbe`) cai em `controller_navigation.cpp:274`; 3.22-B2 (`1'000` + `typeid` na linha 2, `R"cpp("typeid(x)")cpp"`) e escapes de 3.22-B1 no auto-teste do `qt_lint`.
+msvc-check: não rodado (só `tools/qt-library-harness/qt_lint.py` foi alterado).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: nenhuma.
+Parei por: fim da entrega.
+```
+
+**Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 1 commit limpo em `tools/qt-library-harness/qt_lint.py` (`bda1c61`), `qt_lint.py` rodado aqui (262 RTTI / 24 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; as três sondas/mutações de 3.22-B1..B3 constam no relato e no auto-teste. Discordo de: nada que bloqueie.
+
+### 3.27 Parecer do delta de 3.22-B1, 3.22-B2 e 3.22-B3 sobre `bda1c61` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] abertos: `3.22-B1` e `3.22-B3`. `3.22-B2` fechado pelos casos de
+`1'000` e do literal cru no auto-teste (`tools/qt-library-harness/qt_lint.py:268`, execução registrada em 3.26).
+
+- **[B] 3.22-B1:** `has_free_reference` (`tools/qt-library-harness/qt_lint.py:141`) ignora uma chamada
+  válida a `N::helper()` quando `helper` é a função `static` do próprio namespace `N`. As chamadas
+  `s. helper()` e `S :: helper()` contam como uso de uma função livre homônima, embora chamem
+  membros. As três sondas reproduziram os resultados. Fecha quando o lint aceitar o uso
+  qualificado da função interna e recusar a função sem uso diante de membros homônimos com espaços
+  ou comentários junto aos operadores.
+- **[B] 3.22-B3:** `collect_touched_files` e `git_modified_cpp`
+  (`tools/qt-library-harness/qt_lint.py:245`, :309) deixam de fora unidades da entrega quando a árvore
+  está limpa e o último commit só toca documentação. Na ponta `5e7a669d`, a seleção ficou sem
+  `src/yuzu/configuration/configure_per_game.cpp` (`e35ec1aa`) e
+  `src/yuzu/configuration/configure_per_game_addons.cpp` (`d6333ec1`). A sonda em
+  `controller_navigation.cpp` registrada em 3.26 cobre um dos caminhos adicionados à lista fixa.
+  Fecha quando a seleção cobrir também as unidades já entregues com árvore limpa e um commit de
+  documentação na ponta. Um caso com função interna sem uso numa dessas unidades deve sair com erro.
+- **[D] 3.22-D1:** o ramo de literal de caractere em `strip_comments_and_strings`
+  (`tools/qt-library-harness/qt_lint.py:112`) perde a quebra de linha em uma continuação com
+  barra invertida. A sonda detectou `typeid` na linha 2 em vez da 3. Alternativa: preservar a quebra
+  de linha nesse ramo como já se faz com strings.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `bda1c61^..bda1c61` e do relato 3.26, quatro sondas unitárias em memória
+(três de referência C5245 e uma de linha RTTI), uma conferência da seleção C5245 na ponta limpa,
+um controle de sintaxe C++ e `git diff --check`.
+**Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.26.
+O build MSVC completo segue pendente no Windows.
+
+### 3.29 Relato: último delta 3.22-B1, B3 e D1 em qt_lint.py (codador, 2026-11-25; `1b19fa7`)
+
+```text
+Item: 3.22 (delta 3.22-B1, 3.22-B3 e 3.22-D1). Commits: `1b19fa7` (1 commit). Relato: `desenho-tecnico-ui-temas.md` 8 (3.29).
+Harnesses: `qt-library-harness`: 9 casos / 798 asserções (100%) e 9 casos / 812 asserções (150%), Qt 6.4.2 + `qt_lint`: 262 RTTI / 26 C5245, auto-teste passou.
+Mutações: 3.22-B1 (`N::helper()` aceita `[]`; `s. helper()` e `S :: helper()` recusadas `[(1, 'helper')]`); 3.22-B3 (sonda em `configure_per_game.cpp` cai na linha 208 com árvore limpa); 3.22-D1 (`'\\\n'` + `typeid` cai na linha 3).
+msvc-check: não rodado (só `tools/qt-library-harness/qt_lint.py` foi alterado).
+Não compilou na nuvem: nenhum.
+Só o Windows confirma: build MSVC completo (`main_window.cpp` inteiro).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: nenhuma.
+Parei por: fim da entrega.
+```
+
+**Leitura do planejador (2026-11-25).** Veredito: segue ao revisor. Conferi: 1 commit limpo em `tools/qt-library-harness/qt_lint.py` (`1b19fa7`), `qt_lint.py` rodado aqui (262 RTTI / 26 C5245, auto-teste passou), `docs_check.py --check`, `--commits` e `code_index.py --check` com 0 problemas; os três itens (`3.22-B1`, `3.22-B3` e `3.22-D1`) cobertos no diff, no auto-teste e nas sondas do relato. Discordo de: nada que bloqueie.
+
+### 3.30 Parecer do delta de 3.22-B1, 3.22-B3 e 3.22-D1 sobre `1b19fa7` (revisor, 2026-11-25)
+
+**Veredito:** bloqueado. [B] aberto: `3.22-B1`.
+
+- **[B] 3.22-B1:** `is_valid_free_occurrence` (`tools/qt-library-harness/qt_lint.py:143`) trata
+  `return ::N::helper();` como se `return` fizesse parte do qualificador. A sonda marcou
+  `N::helper` como sem uso apesar da chamada válida. Em `s./*…*/helper()`, um comentário de
+  121 caracteres entre o ponto e o nome esconde o operador da janela de 120 caracteres e faz
+  o lint aceitar uma função livre homônima sem uso. Os casos originais de 3.27 passaram segundo
+  3.29. Fecha quando as sondas aceitarem a chamada com `::N::` após `return` e recusarem o
+  homônimo livre com o comentário longo, preservando os controles de 3.27.
+- **3.22-B3 fechado.** Em `3afcfcaa`, com árvore limpa e commit de documentação na ponta,
+  `collect_touched_files` (`tools/qt-library-harness/qt_lint.py:338`) selecionou as 25 unidades
+  C++ tocadas pelos temas desde `4341aa6c`, inclusive os dois arquivos de propriedades por jogo.
+  A recusa da função sem uso em `configure_per_game.cpp` consta em 3.29.
+- **3.22-D1 incorporado.** A continuação no literal de caractere preserva a quebra de linha
+  (`tools/qt-library-harness/qt_lint.py:113`), com a linha de `typeid` conferida no auto-teste
+  registrado em 3.29.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `1b19fa7^..1b19fa7` e do relato 3.29, três sondas de C5245 em memória
+(dois casos que falham e um controle com `->` e comentário), um controle de sintaxe C++, conferência
+da seleção de 25 unidades na ponta limpa e `git diff --check`.
+**Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.29.
+O build MSVC completo segue pendente no Windows.
+
