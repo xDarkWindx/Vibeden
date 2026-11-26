@@ -5,8 +5,14 @@
 de serviço mantendo sessões; servidor tardio recusado e contado), `Conductor::Stop` junta o `VSyncThread` com a GPU
 viva. Pré-revisão do planejador: a recusa em `RunServer` durante o desligamento do kernel já existia e agora é contada
 e não prende o destrutor; a ordem do B3 se mantém (`terminal_suspend` antes de `CancelWaits`, ambos antes do
-`suspend_guard`). **E1-A-B2 segue aberto:** o passo 3 (sessões destruídas depois da Fase 4) parou no áudio (o
-`SystemManager` da sessão usa o ADSP do `audio_core`); volta ao desenho (Neon).
+`suspend_guard`). O passo 3 entrou depois, abaixo.
+
+**E1-A-B2 passo 3 (10.16), revisão do diff** (contrato; `7d422cfc..38b4b3c8`, relato em 10.17). Áudio parado na Fase
+1 sem destruir sessões; sessões e `audio_core` destruídos depois da Fase 4. Pré-revisão do planejador: as quatro
+conferências do pedido (threads de áudio, threads vivas das fases 2 a 4, destrutores depois da Fase 4, ordem de
+travas) voltaram positivas e com arquivo e linha; desvios aceitos: término permanente (`TerminateLatch`), porque o
+evento original zera sozinho e uma segunda espera travaria; `Remove` usa `StopThreadsUnsafe` para não travar em
+`mutex2`. Com isso E1-A-B2 fica completo para o parecer.
 
 **Delta de E1 Parte A para 10.12, revisão do diff** (contrato; `1c5f4793..c19df4b3`, relato em
 `critical-path-study.md` 10.13). Fecha E1-A-B1 (barreira `FlushHostActions` no `~nvhost_ctrl` e no clear em
