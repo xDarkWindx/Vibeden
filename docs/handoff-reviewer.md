@@ -1,9 +1,11 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-26. Delta de E1 Parte A revisto sobre `1cdc8f1d` (critical-path-study.md 10.26).
+Atualizado em 2026-11-26. E2 e sonda de draws revisados sobre `cfeb9d54` (critical-path-study.md 10.30).
 
 ## 1. Agora
 
+- E2 é a prioridade de desempenho. Ajustar o estado de geometria e a validade dos dados de textura antes de E2-1.
+  Sonda de draws aprovada para diagnóstico (`critical-path-study.md` 10.30).
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
 - E1 Parte A aguarda proteção contra o reaproveitamento de endereços ainda em uso pela GPU ao fechar.
   Resumo para o planejador em `critical-path-study.md` 10.26.
