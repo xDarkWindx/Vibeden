@@ -635,3 +635,29 @@ da seleção de 25 unidades na ponta limpa e `git diff --check`.
 **Não rodou:** harness, auto-teste do lint e mutações já registrados em 3.29.
 O build MSVC completo segue pendente no Windows.
 
+
+### Entrega 3.22 Fechamento do parecer 3.21 e das paradas do build (planejador, 2026-11-20)
+
+Entrega 3 (3a a 3c e deltas) aprovada; falta o Windows e a 3d. O build MSVC do usuário parou duas vezes em código que a nuvem não compila com as regras do projeto (`5e72c3f`, `2002083`; `validation-log.md`). Num pedido de harness, um commit cada:
+
+1. O `qt-library-harness` compila com `QT_NO_CAST_FROM_ASCII` e `QT_NO_CAST_TO_ASCII`, como o alvo `qt_common` (`src/qt_common/CMakeLists.txt`); hoje não as define e o C2280 só apareceu no MSVC.
+2. Lint barato no `run.sh` do harness: recusa `dynamic_cast` e `typeid` em `src/yuzu/` e `src/qt_common/` (o projeto compila com `/GR-`) e função de ligação interna sem uso nos arquivos tocados (o C5245); caso negativo no próprio lint.
+3. 3.14-D2: `ExerciseThemeStyle` com regra de `QTreeView`/`QListView` na folha do aplicativo e asserção na vista filha (`GameList::CollectionPart()`), não só na raiz; mutação que tira a regra de `QAbstractItemView` cai.
+
+O que nada disso cobre (`main_window.cpp` inteiro, por exemplo) continua só no build do Windows.
+
+### Entrega 3.25 Fechamento do parecer 3.24 (planejador, 2026-11-25)
+
+Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceitos (sem [D]); `b52bf89` (`QT_NO_CAST_*`) e `12e5f52` (`3.14-D2`) ficam como estão. Delta em um commit no `qt_lint.py`:
+
+1. **`3.22-B1` (`find_unused_internal`):** cobrir `static` em escopo de namespace nomeado (não só profundidade 0, pegando `AsBackgroundLayer` em `style_apply.cpp:335` quando sem chamada) e não contar acesso de membro (`.nome`, `->nome`) nem qualificação de outro tipo (`Outro::nome`) como uso de função livre interna; auto-teste recusando os dois escapes e aceitando os controles com chamada.
+2. **`3.22-B2` (`strip_comments_and_strings`):** não abrir literal de caractere em separador de dígitos C++ (`1'000`) e tratar literais crus (`R"delim(...)delim"`), preservando contagem de linhas; auto-teste recusando `typeid` após `1'000` na linha certa e aceitando `R"cpp("typeid(x)")cpp"`.
+3. **`3.22-B3` (`touched_files`):** incluir `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp` na lista fixa e somar os `.cpp` de `src/yuzu/` e `src/qt_common/` modificados no working tree / último commit quando `git` estiver disponível; provar com mutação numa dessas unidades antes omitidas que o lint sai com erro.
+
+### Entrega 3.28 Fechamento do parecer 3.27 (planejador, 2026-11-25; decisão do usuário)
+
+`3.22-B2` fechado. Por decisão do usuário, `3.22-B1`, `3.22-B3` e a deixa `3.22-D1` entram juntos num último delta em `tools/qt-library-harness/qt_lint.py` (1 commit):
+
+1. **`3.22-B1` (`has_free_reference`):** guardar a pilha de namespaces nomeados ao achar `static` e aceitar chamada qualificada pelo próprio namespace (`N::helper()`, inclusive com espaços junto a `::`); recusar acesso de membro (`.`, `->`) e qualificação de outro tipo (`S :: helper()`) mesmo com espaços ou comentários (já virados espaço) junto aos operadores. Auto-teste com os três casos de 3.27.
+2. **`3.22-B3` (`collect_touched_files` / `git_modified_cpp`):** incluir `src/yuzu/configuration/configure_per_game.cpp` e `src/yuzu/configuration/configure_per_game_addons.cpp` na lista fixa e cobrir os `.cpp` tocados na branch desde a base (`git diff --name-only origin/dev...HEAD` quando disponível, além do working tree), para não depender de o último commit tocar C++. Provar com sonda numa dessas unidades com árvore limpa e commit de docs na ponta.
+3. **`3.22-D1` (`strip_comments_and_strings`):** preservar `\n` em continuação `\` dentro de literal de caractere, como já faz em string; auto-teste conferindo o número da linha do `typeid` seguinte.

@@ -170,35 +170,26 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### Entrega 3.22 Fechamento do parecer 3.21 e das paradas do build (planejador, 2026-11-20)
-
-Entrega 3 (3a a 3c e deltas) aprovada; falta o Windows e a 3d. O build MSVC do usuário parou duas vezes em código que a nuvem não compila com as regras do projeto (`5e72c3f`, `2002083`; `validation-log.md`). Num pedido de harness, um commit cada:
-
-1. O `qt-library-harness` compila com `QT_NO_CAST_FROM_ASCII` e `QT_NO_CAST_TO_ASCII`, como o alvo `qt_common` (`src/qt_common/CMakeLists.txt`); hoje não as define e o C2280 só apareceu no MSVC.
-2. Lint barato no `run.sh` do harness: recusa `dynamic_cast` e `typeid` em `src/yuzu/` e `src/qt_common/` (o projeto compila com `/GR-`) e função de ligação interna sem uso nos arquivos tocados (o C5245); caso negativo no próprio lint.
-3. 3.14-D2: `ExerciseThemeStyle` com regra de `QTreeView`/`QListView` na folha do aplicativo e asserção na vista filha (`GameList::CollectionPart()`), não só na raiz; mutação que tira a regra de `QAbstractItemView` cai.
-
-O que nada disso cobre (`main_window.cpp` inteiro, por exemplo) continua só no build do Windows.
-
-### Entrega 3.25 Fechamento do parecer 3.24 (planejador, 2026-11-25)
-
-Os três bloqueantes conferidos em `tools/qt-library-harness/qt_lint.py` e aceitos (sem [D]); `b52bf89` (`QT_NO_CAST_*`) e `12e5f52` (`3.14-D2`) ficam como estão. Delta em um commit no `qt_lint.py`:
-
-1. **`3.22-B1` (`find_unused_internal`):** cobrir `static` em escopo de namespace nomeado (não só profundidade 0, pegando `AsBackgroundLayer` em `style_apply.cpp:335` quando sem chamada) e não contar acesso de membro (`.nome`, `->nome`) nem qualificação de outro tipo (`Outro::nome`) como uso de função livre interna; auto-teste recusando os dois escapes e aceitando os controles com chamada.
-2. **`3.22-B2` (`strip_comments_and_strings`):** não abrir literal de caractere em separador de dígitos C++ (`1'000`) e tratar literais crus (`R"delim(...)delim"`), preservando contagem de linhas; auto-teste recusando `typeid` após `1'000` na linha certa e aceitando `R"cpp("typeid(x)")cpp"`.
-3. **`3.22-B3` (`touched_files`):** incluir `src/yuzu/util/controller_navigation.cpp` e `src/yuzu/configuration/configure_input_player.cpp` na lista fixa e somar os `.cpp` de `src/yuzu/` e `src/qt_common/` modificados no working tree / último commit quando `git` estiver disponível; provar com mutação numa dessas unidades antes omitidas que o lint sai com erro.
-
-### Entrega 3.28 Fechamento do parecer 3.27 (planejador, 2026-11-25; decisão do usuário)
-
-`3.22-B2` fechado. Por decisão do usuário, `3.22-B1`, `3.22-B3` e a deixa `3.22-D1` entram juntos num último delta em `tools/qt-library-harness/qt_lint.py` (1 commit):
-
-1. **`3.22-B1` (`has_free_reference`):** guardar a pilha de namespaces nomeados ao achar `static` e aceitar chamada qualificada pelo próprio namespace (`N::helper()`, inclusive com espaços junto a `::`); recusar acesso de membro (`.`, `->`) e qualificação de outro tipo (`S :: helper()`) mesmo com espaços ou comentários (já virados espaço) junto aos operadores. Auto-teste com os três casos de 3.27.
-2. **`3.22-B3` (`collect_touched_files` / `git_modified_cpp`):** incluir `src/yuzu/configuration/configure_per_game.cpp` e `src/yuzu/configuration/configure_per_game_addons.cpp` na lista fixa e cobrir os `.cpp` tocados na branch desde a base (`git diff --name-only origin/dev...HEAD` quando disponível, além do working tree), para não depender de o último commit tocar C++. Provar com sonda numa dessas unidades com árvore limpa e commit de docs na ponta.
-3. **`3.22-D1` (`strip_comments_and_strings`):** preservar `\n` em continuação `\` dentro de literal de caractere, como já faz em string; auto-teste conferindo o número da linha do `typeid` seguinte.
-
 ### Entrega 3.31 Encerramento de 3.22 (planejador, 2026-11-25; decisão do usuário)
 
-Entrega **3.22 encerrada** (`b52bf89..12e5f52`, `bda1c61`, `1b19fa7`): `QT_NO_CAST_FROM_ASCII`/`QT_NO_CAST_TO_ASCII` ativos no `qt-library-harness`, `3.14-D2` verificada na vista filha, `3.22-B2`, `3.22-B3` e `3.22-D1` fechados. O resíduo de `3.22-B1` (chamada qualificada com `::N::` logo após `return` e comentário acima de 120 caracteres entre `.`/`->` e o nome) fica como **limitação declarada** do lint barato em regex em `tools/qt-library-harness/qt_lint.py` (regra das duas rodadas, `plan.md` 4; o build MSVC segue como conferência definitiva de C5245). Relatos e pareceres 3.26, 3.27, 3.29 e 3.30 arquivados no registro.
+Entrega **3.22 encerrada** (`b52bf89..12e5f52`, `bda1c61`, `1b19fa7`): `QT_NO_CAST_FROM_ASCII`/`QT_NO_CAST_TO_ASCII` ativos no `qt-library-harness`, `3.14-D2` verificada na vista filha, `3.22-B2`, `3.22-B3` e `3.22-D1` fechados. O resíduo de `3.22-B1` (chamada qualificada com `::N::` logo após `return` e comentário acima de 120 caracteres entre `.`/`->` e o nome) fica como **limitação declarada** do lint barato em regex em `tools/qt-library-harness/qt_lint.py` (regra das duas rodadas, `plan.md` 4; o build MSVC segue como conferência definitiva de C5245). Desenhos, relatos e pareceres 3.22 a 3.30 arquivados no registro.
+
+### 3d.1 Rascunho de desenho: teclado na tela e retorno ao frontend (planejador, 2026-11-25)
+
+Classe: **contrato** (fronteira de foco/entrada entre jogo e frontend em `ControllerRouter` e `MainWindow`; fecha "Entrada e movimento" da seção 10). Base conferida: `src/yuzu/theme/controller_router.{h,cpp}`, `src/yuzu/game/search_field.h`, `src/yuzu/main_window.cpp:959-969, 1430-1448`.
+
+1. **Teclado na tela na busca (`src/yuzu/theme/search_keyboard.{h,cpp}`):**
+   - `QDialog` modal leve (sem depender do applet do Switch), com grade de teclas `A`–`Z`, `0`–`9`, `Espaço`, `Apagar`, `Limpar` e `Concluir` (textos via `tr()` e `RetranslateUI`; botões sem tamanho fixo apertado para funcionar a 150%).
+   - Navegação: D-pad/analógico move na grade com wrap nas bordas (via `ControllerRouter` já existente, que envia setas ao `activeModalWidget`); `A` aciona a tecla focada escrevendo no `GameListSearchField` (`SetFilterText`); `B` fecha e devolve o foco ao acionador (`GameListSearchField` ou coleção).
+   - Acionamento: `ControllerRouter::Env::open_search` (`X`) foca `GameListSearchField` e abre `SearchKeyboard`. Digitação pelo teclado físico em `GameListSearchField` não muda e não abre o teclado na tela.
+2. **Retorno ao frontend durante o jogo (`controller_router.{h,cpp}`, `main_window.cpp`, `hotkeys.cpp`):**
+   - Nova ação configurável `"Return to Frontend"` em `Main Window` via `hotkey_registry.GetControllerHotkey` (mesmo mecanismo de `Exit Fullscreen` em `main_window.cpp:1436`, sem botão fixo no código).
+   - Estado explícito `frontend_menu_during_game` (e `paused_by_frontend_return`) na `MainWindow`: ao acionar com `emulation_running`, pausa se estava rodando, marca `frontend_menu_during_game = true`, traz a janela principal/menu (`theme_host->ShowMainMenu()` ou foco da biblioteca em janela separada) e faz `env.game_owns_input` retornar `false` (liberando o `ControllerRouter`).
+   - **Sem vazar botão ao jogo:** enquanto `frontend_menu_during_game` for `true`, a emulação permanece pausada; ao retomar (fechar menu por `B` ou ação "Continuar"), `ControllerRouter::StopRepeat()` limpa qualquer repetição, `ControllerRouter` exige soltura dos botões de menu (ou ignora eventos até `pressed == false` do botão de saída) antes de devolver `game_owns_input = true`, focar `render_window` e chamar `OnStartGame()` se `paused_by_frontend_return`. `OnStopGame()` limpa os dois flags.
+3. **Testes (`qt-library-harness`, sem HID real):**
+   - `X` abre `SearchKeyboard`; setas navegam na grade; `A` insere letras e filtra `GameList`; `Apagar`, `Limpar` e `Concluir` agem; `B` fecha e devolve foco; roda a 100% e 150%; mutações em tecla/foco caem.
+   - Transição `game_owns_input` `true → false → true`: botão com `true` não age no router; ao abrir menu (`false`), router navega e inicia repetição; ao retomar (`true`), repetição para e o botão de saída não dispara ação extra; mutação que não limpa repetição ou vaza comando cai.
+   - **Só Windows confirma:** `ControllerShortcut` real durante jogo em tela cheia e janela separada (sem vazar botão ao jogo).
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
@@ -274,6 +265,29 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Valor com leitura segura é corrigido, não recusado:** número fora da faixa vai ao limite mais próximo (`neighborScale`, `overlap`, `visibleNeighbors`, `tilt`, tamanhos, raios, alfas); `minSize` acima de `maxSize` vale o máximo. Cada correção dá uma linha de log com arquivo, caminho JSON, valor lido e valor usado, e um contador por pacote que Aparência mostra.
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
+
+### 4a.1 Rascunho de desenho: manifesto 4.0, política 4.0e e provedor de mídia (planejador, 2026-11-25)
+
+Classe: **contrato** (estende `Manifest`/`ThemeChoice`, política de carga `4.0e` e cria o provedor de mídia assíncrono da seção 10; primeira fatia da Entrega 4, antes dos widgets de Estúdio/Sala em `4b`). Base conferida: `src/yuzu/theme/manifest.{h,cpp}`, `src/yuzu/theme/choice.{h,cpp}`, `src/yuzu/theme/image.{h,cpp}`, `src/qt_common/game_list/library_metadata.{h,cpp}`.
+
+1. **Manifesto e resolvedor (`manifest.{h,cpp}`, `choice.{h,cpp}`, `docs/config/theme-v1.schema.json`):**
+   - `Node`: `align` (`start`|`center`|`end`, eixo horizontal e vertical) em `image`; `effects` em `image` (`fade` com `sides` e `width`, `fog` com `color`/`sides`/`width`, `dim` com `amount` 0..1); `rowFields` em `collection` (`title`, `programId`, `fileType`, `size`, `playTime`, `icon` com `size` 16..64 padrão 24, `ordinal`, cada um com `line` 1|2 e `align` `start`|`end`); `cardRows` (bool), `tilt` (−45..45) e `tiltStep` em `collection`; `emphasis` (`normal`|`primary`) em `actions`; `minSize` e `maxSize` (`[w, h]`, 0 = sem limite) em qualquer nó; `sources` aceita `"logo"`; `field` aceita `"description"`.
+   - `Style`: `accentGradient` (par `#RRGGBB`), `focusGlow` (px lógicos ≥ 0), `accentFrom` (`"cover"`).
+   - `Layer`: `options` (mapa grupo → escolhas `{target, set, style?}`); valida cada escolha isolada, a combinação dos padrões e recusa conflito entre grupos (mesmo nó e propriedade) com os dois caminhos JSON. Breakpoints aceitam `minAspect` e `maxAspect` opcionais ao lado de `maxWidth`. `ResolveLayout` passa a receber `(layer, variant, selected_options, width, height)` na ordem: `base → variante → grupos de options na ordem declarada → breakpoint → acessibilidade`.
+   - `ThemeChoice`: ganha `std::map<std::string, std::string> ui_options, library_options` em `FormatChoice`/`ParseChoice`, preservando compatibilidade com JSON v1 sem esses campos.
+2. **Política "carregar o que der" (`4.0e`):**
+   - `ParseManifest` retorna `{Manifest, std::vector<Warning>}` (ou `Error`). Cada `Warning` traz `json_path`, `raw_value`, `clamped_value` e `message`. Números fora da faixa (`neighborScale`, `overlap`, `visibleNeighbors`, `tilt`, `tiltStep`, `icon.size`, `radius`, `focusGlow`, `dim`, alfas, `minSize`/`maxSize`) são ajustados ao limite mais próximo com `Warning`; `minSize > maxSize` vale o máximo com `Warning`. Erros estruturais (tipo errado, enum desconhecida, ID repetido, cardinalidade, `order` incompleto, versão futura, conflito de `options`, recurso fora da pasta) seguem recusando com `Error`.
+3. **Metadados `description` e `MediaProvider` (`library_metadata.{h,cpp}`, `src/yuzu/theme/media_provider.{h,cpp}`):**
+   - `LibraryMetadata` acrescenta `QString description` lido de `vibeden-game.json` e `metadata.json` com precedência por campo (cópia > ID).
+   - `DesktopTheme::MediaProvider` (QObject na thread da UI + decodificação fora da thread da UI via `QThreadPool` com concorrência limitada):
+     - Resolve `sources` (`cover`, `screenshot`, `logo`, `icon`, `package:<caminho>`) buscando em `<dados do usuário>/media/<ID 16 hex maiúsculos>/` (`cover.png|jpg`, `screenshot.png|jpg`, `logo.png|jpg`; ID zero pula busca por ID; arquivo ausente ou inválido avança na cadeia).
+     - Carrega da origem em resolução original, escala para `(largura, altura) * DPR` com `contain` ou `cover` (recorte após escalar), aplica `effects` estáticos (`fade`, `fog`, `dim`) e extrai cor dominante (`accentFrom: "cover"`, com luminância/contraste mínimo da seção 10) **uma única vez na decodificação**.
+     - Guarda `QImage` pronto (e a cor dominante) num cache LRU em memória com teto de bytes (64 MiB); cria `QPixmap` só na thread da UI.
+     - Cada pedido carrega `(entry_key, generation, request_id)`; entrega com geração ou chave obsoleta é descartada (contador exposto para teste). `Suspend()`/`CancelAll()` cancela pendentes para `BootGame` (seção 6) e `Resume()` reabilita.
+4. **Testes (`theme-manifest-harness` e `qt-library-harness`):**
+   - Fixture `vitrine` (`4.0`) + `options`, conflito entre grupos (erro com os dois caminhos), `minAspect`/`maxAspect`, `rowFields`/`cardRows`, `tilt`, `minSize`/`maxSize`, `accentGradient`/`focusGlow`, `ThemeChoice` com e sem `options`.
+   - `4.0e`: casos de faixa (`neighborScale` 0, `overlap` 1, `minSize > maxSize`) conferem valor ajustado + `Warning` com caminho JSON; estruturais seguem recusados.
+   - `MediaProvider`: cadeia `sources` (inclusive ID zero pulando pasta), `description` (cópia > ID), `effects` alterando pixels esperados, `accentFrom: "cover"` extraindo cor dominante, resposta atrasada de geração antiga descartada (zero publicação após `CancelAll`/troca de geração); mutação em cada regra cai.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
