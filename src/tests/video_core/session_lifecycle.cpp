@@ -3,21 +3,25 @@
 
 // docs/critical-path-study.md 10.7.4 (E1 part A): video_core/session_lifecycle.h (the four shutdown phases, the hooks'
 // registry and its violations) and the SyncpointManager steps of the shutdown (CancelWaits, ClearPendingActions,
-// FlushHostActions), with the real manager (video_core/host1x/syncpoint_manager.cpp). Run by tools/frame-stats-harness
-// (-O2, TSan, ASan+UBSan) and its session-lifecycle-mutants.py. A wait that does not end fails by assertion after a
-// bound; its thread is detached with its state on the heap, never destroyed under it.
+// FlushHostActions), with the real manager (video_core/host1x/syncpoint_manager.cpp), and the unmaps held from phase 1
+// to the drain after phase 4 (10.19, core/deferred_unmaps.h, over models of the SMMU and a GPU address space). Run by
+// tools/frame-stats-harness (-O2, TSan, ASan+UBSan) and its session-lifecycle-mutants.py. A wait that does not end fails
+// by assertion after a bound; its thread is detached with its state on the heap, never destroyed under it.
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <stop_token>
 #include <string>
 #include <thread>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include "common/bounded_threadsafe_queue.h"
+#include "core/deferred_unmaps.h"
 #include "video_core/host1x/syncpoint_manager.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_thread.h"
@@ -163,7 +167,8 @@ TEST_CASE("session lifecycle: the four phases run in order, each timed, and the 
     CHECK(sink.Errors() == 0);
     CHECK(lifecycle.Summary() ==
           "[SessionLifecycle] state=Stopped from=Running phase_ms=1.000/2.500/3.000/4.000 discards syncpoints=2 "
-          "fences=3 ring=7 pipeline_tasks=4 front_queue=5 owner_fallbacks=0 violations=0");
+          "fences=3 ring=7 pipeline_tasks=4 front_queue=5 deferred_unmaps=0 dropped_unmaps=0 owner_fallbacks=0 "
+          "violations=0");
     // The next session starts with the counts cleared.
     REQUIRE(lifecycle.Reset());
     CHECK(lifecycle.State() == SessionState::Idle);
@@ -726,4 +731,545 @@ TEST_CASE("session lifecycle: producers joined before ClearFrontBack and R befor
     // The process's lifecycle is left for the next case (and the other files' direct uses of its hooks).
     lifecycle.SetSink(nullptr);
     REQUIRE(lifecycle.Reset());
+}
+
+// ---- docs/critical-path-study.md 10.19 (E1-A-B2): unmaps held from phase 1 to the drain after phase 4 ----------------
+//
+// The real Core::DeferredUnmapQueue and Core::DeferredUnmapOwners with the real lifecycle window, behind two models whose
+// entry points are written as the real ones (Defer first, the body otherwise; the drain runs the bodies): the SMMU
+// (Core::DeviceMemoryManager: Unmap, Free, UnregisterProcess) and a GPU address space (Tegra::MemoryManager::Unmap). The
+// real classes need the kernel, the device memory and the rasterizer, which do not build here. The GPU reader is the
+// GPU thread fetching a GPFIFO: GPU VA -> device page -> the guest backing.
+
+namespace {
+
+/// What the bodies ran, in order (the real ones: the rasterizer's invalidation, the page tables, the allocator).
+struct Ledger {
+    std::mutex mutex;
+    std::vector<std::string> ran;
+    void Note(const char* what, std::size_t where) {
+        std::scoped_lock lock{mutex};
+        ran.push_back(std::string{what} + " " + std::to_string(where));
+    }
+    std::vector<std::string> Ran() {
+        std::scoped_lock lock{mutex};
+        return ran;
+    }
+};
+
+constexpr std::size_t kPageBytes = 16;
+
+struct ModelSmmu {
+    struct Request {
+        enum class Kind : std::uint8_t { Unmap, Free, UnregisterProcess };
+        Kind kind;
+        std::size_t address;
+        std::size_t size;
+        std::size_t asid;
+    };
+    static constexpr std::size_t kPages = 64;
+
+    ModelSmmu(SessionLifecycle& lifecycle, Ledger& ledger_) : ledger{ledger_}, deferred{lifecycle} {}
+
+    /// First fit; page 0 is never handed out (0 means "no space", as in the real allocator).
+    std::size_t Allocate(std::size_t size) {
+        std::scoped_lock lock{allocator_mutex};
+        for (std::size_t start = 1; start + size <= kPages; ++start) {
+            bool free = true;
+            for (std::size_t i = 0; i < size && free; ++i) {
+                free = !allocated[start + i];
+            }
+            if (free) {
+                for (std::size_t i = 0; i < size; ++i) {
+                    allocated[start + i] = true;
+                }
+                return start;
+            }
+        }
+        return 0;
+    }
+    [[nodiscard]] bool Allocated(std::size_t page) {
+        std::scoped_lock lock{allocator_mutex};
+        return allocated[page];
+    }
+    void Map(std::size_t address, std::size_t size, std::uint8_t* backing) {
+        for (std::size_t i = 0; i < size; ++i) {
+            pages[address + i].store(backing + i * kPageBytes, std::memory_order_release);
+        }
+    }
+    std::size_t RegisterProcess(void* memory) {
+        const std::size_t asid = next_asid++;
+        processes[asid].store(memory, std::memory_order_release);
+        return asid;
+    }
+    [[nodiscard]] std::uint8_t* Translate(std::size_t address) const {
+        return pages[address].load(std::memory_order_acquire);
+    }
+    [[nodiscard]] void* Process(std::size_t asid) const {
+        return processes[asid].load(std::memory_order_acquire);
+    }
+
+    // The entry points, as in device_memory_manager.inc.
+    void Unmap(std::size_t address, std::size_t size) {
+        if (deferred.Defer({Request::Kind::Unmap, address, size, 0})) {
+            return;
+        }
+        UnmapNow(address, size);
+    }
+    void Free(std::size_t address, std::size_t size) {
+        if (deferred.Defer({Request::Kind::Free, address, size, 0})) {
+            return;
+        }
+        FreeNow(address, size);
+    }
+    void UnregisterProcess(std::size_t asid) {
+        if (deferred.Defer({Request::Kind::UnregisterProcess, 0, 0, asid})) {
+            return;
+        }
+        UnregisterProcessNow(asid);
+    }
+    std::size_t DrainDeferredUnmaps() {
+        return deferred.Drain([this](const Request& request) {
+            switch (request.kind) {
+            case Request::Kind::Unmap:
+                UnmapNow(request.address, request.size);
+                break;
+            case Request::Kind::Free:
+                FreeNow(request.address, request.size);
+                break;
+            case Request::Kind::UnregisterProcess:
+                UnregisterProcessNow(request.asid);
+                break;
+            }
+        });
+    }
+
+    void UnmapNow(std::size_t address, std::size_t size) {
+        ledger.Note("unmap", address);
+        for (std::size_t i = 0; i < size; ++i) {
+            pages[address + i].store(nullptr, std::memory_order_release);
+        }
+    }
+    void FreeNow(std::size_t address, std::size_t size) {
+        ledger.Note("free", address);
+        std::scoped_lock lock{allocator_mutex};
+        for (std::size_t i = 0; i < size; ++i) {
+            allocated[address + i] = false;
+        }
+    }
+    void UnregisterProcessNow(std::size_t asid) {
+        ledger.Note("unregister", asid);
+        processes[asid].store(nullptr, std::memory_order_release);
+    }
+
+    Ledger& ledger;
+    std::array<std::atomic<std::uint8_t*>, kPages> pages{};
+    std::mutex allocator_mutex;
+    std::array<bool, kPages> allocated{};
+    std::array<std::atomic<void*>, 4> processes{};
+    std::size_t next_asid = 1;
+    Core::DeferredUnmapQueue<Request> deferred;
+};
+
+struct ModelGpuVa {
+    struct Request {
+        std::size_t gpu_addr;
+        std::size_t size;
+    };
+    using Owners = Core::DeferredUnmapOwners<ModelGpuVa>;
+    static constexpr std::size_t kPages = 64;
+
+    ModelGpuVa(SessionLifecycle& lifecycle, Owners& owners_, Ledger& ledger_)
+        : owners{owners_}, ledger{ledger_}, deferred{lifecycle} {
+        owners.Add(this);
+    }
+    ~ModelGpuVa() {
+        owners.Remove(this);
+    }
+    ModelGpuVa(const ModelGpuVa&) = delete;
+    ModelGpuVa& operator=(const ModelGpuVa&) = delete;
+
+    void Map(std::size_t gpu_addr, std::size_t device_addr, std::size_t size) {
+        for (std::size_t i = 0; i < size; ++i) {
+            table[gpu_addr + i].store(device_addr + i + 1, std::memory_order_release);
+        }
+    }
+    /// The device page, or 0 when unmapped.
+    [[nodiscard]] std::size_t Translate(std::size_t gpu_addr) const {
+        const std::size_t entry = table[gpu_addr].load(std::memory_order_acquire);
+        return entry == 0 ? 0 : entry - 1;
+    }
+    [[nodiscard]] bool Mapped(std::size_t gpu_addr) const {
+        return table[gpu_addr].load(std::memory_order_acquire) != 0;
+    }
+
+    // The entry point, as in memory_manager.cpp.
+    void Unmap(std::size_t gpu_addr, std::size_t size) {
+        if (size == 0) {
+            return;
+        }
+        if (deferred.Defer({gpu_addr, size})) {
+            return;
+        }
+        UnmapNow(gpu_addr, size);
+    }
+    /// As Tegra::MemoryManager::DrainDeferredUnmaps.
+    static std::size_t DrainDeferredUnmaps(Owners& owners) {
+        return owners.DrainAll([](ModelGpuVa& manager) {
+            return manager.deferred.Drain(
+                [&manager](const Request& request) { manager.UnmapNow(request.gpu_addr, request.size); });
+        });
+    }
+
+    void UnmapNow(std::size_t gpu_addr, std::size_t size) {
+        ledger.Note("gpu-unmap", gpu_addr);
+        for (std::size_t i = 0; i < size; ++i) {
+            table[gpu_addr + i].store(0, std::memory_order_release);
+        }
+    }
+
+    Owners& owners;
+    Ledger& ledger;
+    std::array<std::atomic<std::size_t>, kPages> table{};
+    Core::DeferredUnmapQueue<Request> deferred;
+};
+
+/// A session with a command list pinned: its guest backing mapped in the SMMU and in the GPU's VA, the process
+/// registered. The list's pages carry a marker the reader checks.
+struct PinnedList {
+    static constexpr std::size_t kVa = 40;
+    static constexpr std::size_t kSize = 4;
+    static constexpr std::uint8_t kMarker = 0x5a;
+
+    explicit PinnedList(SessionLifecycle& lifecycle)
+        : smmu{lifecycle, ledger}, gpu{lifecycle, owners, ledger}, guest(ModelSmmu::kPages * kPageBytes, 0) {
+        asid = smmu.RegisterProcess(&process_marker);
+        device = smmu.Allocate(kSize);
+        for (std::size_t i = 0; i < kSize; ++i) {
+            guest[i * kPageBytes] = kMarker;
+        }
+        smmu.Map(device, kSize, guest.data());
+        gpu.Map(kVa, device, kSize);
+    }
+
+    /// What the GPU thread fetches at `va`: the guest byte, or -1 when the translation is gone at either level.
+    [[nodiscard]] int Read(std::size_t va) const {
+        if (!gpu.Mapped(va)) {
+            return -1;
+        }
+        const std::uint8_t* const backing = smmu.Translate(gpu.Translate(va));
+        return backing == nullptr ? -1 : *backing;
+    }
+    [[nodiscard]] bool ListReadable() const {
+        for (std::size_t i = 0; i < kSize; ++i) {
+            if (Read(kVa + i) != kMarker) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// Container::CloseSession by IPC (NVDRV's destructor while ServerManager::Stop waits for the session): nvmap's
+    /// UnmapHandle (GMMU pin, then SMMU Unmap and Free), then the process.
+    void CloseSessionByIpc() {
+        gpu.Unmap(kVa, kSize);
+        smmu.Unmap(device, kSize);
+        smmu.Free(device, kSize);
+        smmu.UnregisterProcess(asid);
+    }
+    /// GpuMemoryRelease's timer: FinishRelease -> FreeHandle -> UnmapHandle.
+    void ReleaseByTimer() {
+        gpu.Unmap(kVa, kSize);
+        smmu.Unmap(device, kSize);
+        smmu.Free(device, kSize);
+    }
+
+    /// The drain of core.cpp's phase 4: the GPU VA queues, then the SMMU's.
+    std::size_t Drain() {
+        return ModelGpuVa::DrainDeferredUnmaps(owners) + smmu.DrainDeferredUnmaps();
+    }
+
+    Ledger ledger;
+    ModelGpuVa::Owners owners;
+    ModelSmmu smmu;
+    ModelGpuVa gpu;
+    std::vector<std::uint8_t> guest;
+    int process_marker = 0;
+    std::size_t asid = 0;
+    std::size_t device = 0;
+};
+
+/// The checks every phase makes while the requests are held.
+void CheckHeld(PinnedList& list) {
+    CHECK(list.ListReadable());
+    CHECK(list.smmu.Allocated(list.device));
+    CHECK(list.smmu.Allocated(list.device + PinnedList::kSize - 1));
+    CHECK(list.smmu.Process(list.asid) == &list.process_marker);
+    CHECK(list.ledger.Ran().empty());
+}
+
+void CheckDrained(PinnedList& list) {
+    CHECK(list.Read(PinnedList::kVa) == -1);
+    CHECK(list.smmu.Translate(list.device) == nullptr);
+    CHECK_FALSE(list.smmu.Allocated(list.device));
+    // Idempotent: a second drain finds nothing, every cleanup ran once.
+    const std::vector<std::string> once = list.ledger.Ran();
+    CHECK(list.Drain() == 0);
+    CHECK(list.ledger.Ran() == once);
+}
+
+} // namespace
+
+TEST_CASE("session lifecycle: a session closed by IPC in phase 1 keeps the list's translation until the drain (10.19)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(list.ListReadable());
+    std::size_t drained = 0;
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            list.CloseSessionByIpc();
+            CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 4);
+            CheckHeld(list);
+            // The allocator does not hand the held range out again.
+            const std::size_t other = list.smmu.Allocate(PinnedList::kSize);
+            CHECK(other != 0);
+            CHECK(other != list.device);
+        },
+        [&] { CheckHeld(list); }, [&] { CheckHeld(list); },
+        [&] {
+            CheckHeld(list);
+            lifecycle.EndUnmapDeferral();
+            drained = list.Drain();
+        }));
+    CHECK(drained == 4);
+    // Strict order: the GPU VA first, then the SMMU's Unmap -> Free -> UnregisterProcess.
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40", "unmap 1", "free 1", "unregister 1"});
+    CHECK(list.smmu.Process(list.asid) == nullptr);
+    CheckDrained(list);
+    CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+    CHECK(lifecycle.Violations() == 0);
+    CHECK(sink.Errors() == 0);
+    CHECK(lifecycle.Summary().find(" deferred_unmaps=4 dropped_unmaps=0 ") != std::string::npos);
+}
+
+TEST_CASE("session lifecycle: a GpuMemoryRelease timer eligible in phase 1 keeps the translation until the drain (10.19)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    REQUIRE(lifecycle.Begin());
+    std::size_t drained = 0;
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // The timer fires on its own thread before ClearPendingEvents, which is phase 1's (joined in it).
+            std::thread timer([&] { list.ReleaseByTimer(); });
+            timer.join();
+            CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 3);
+            CheckHeld(list);
+        },
+        [&] { CheckHeld(list); }, [&] { CheckHeld(list); },
+        [&] {
+            CheckHeld(list);
+            lifecycle.EndUnmapDeferral();
+            drained = list.Drain();
+        }));
+    CHECK(drained == 3);
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40", "unmap 1", "free 1"});
+    CHECK(list.smmu.Process(list.asid) == &list.process_marker);
+    CheckDrained(list);
+    CHECK(lifecycle.Violations() == 0);
+}
+
+TEST_CASE("session lifecycle: outside the shutdown unmaps run at once and nothing is held (10.19)", "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    REQUIRE(lifecycle.Begin());
+    CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+    // The window opens only at phase 1's entry.
+    CHECK_FALSE(lifecycle.BeginUnmapDeferral());
+    CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+    CHECK(lifecycle.Violations() == 1);
+    CHECK(sink.Errors() == 1);
+    list.CloseSessionByIpc();
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40", "unmap 1", "free 1", "unregister 1"});
+    CHECK(list.Read(PinnedList::kVa) == -1);
+    CHECK_FALSE(list.smmu.Allocated(list.device));
+    CHECK(list.smmu.deferred.Pending() == 0);
+    CHECK(list.gpu.deferred.Pending() == 0);
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 0);
+    CHECK(list.Drain() == 0);
+}
+
+TEST_CASE("session lifecycle: the unmap window ends in phase 4; ended early or left open, it is counted (10.19)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    REQUIRE(lifecycle.Begin());
+    SECTION("ended in phase 2: a violation, and later unmaps run at once (the old behaviour)") {
+        REQUIRE(lifecycle.Shutdown([&] { REQUIRE(lifecycle.BeginUnmapDeferral()); },
+                                   [&] {
+                                       lifecycle.EndUnmapDeferral();
+                                       CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+                                       list.ReleaseByTimer();
+                                       CHECK(list.ledger.Ran().size() == 3);
+                                   },
+                                   [] {}, [] {}));
+        CHECK(lifecycle.Violations() == 1);
+        CHECK(sink.Errors() == 1);
+    }
+    SECTION("left open after phase 4: a violation, closed, the held requests stay for a drain") {
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                list.ReleaseByTimer();
+            },
+            [] {}, [] {}, [] {}));
+        CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+        CHECK(lifecycle.Violations() == 1);
+        CHECK(sink.Errors() == 1);
+        CHECK(list.ListReadable());
+        CHECK(list.Drain() == 3);
+        CheckDrained(list);
+    }
+}
+
+TEST_CASE("session lifecycle: a Map over a held GPU VA Unmap is written; the held Unmap runs at the drain (10.19)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    // Another buffer, mapped in the SMMU, that a MapBufferEx in phase 1 places at the list's VA (nvhost_as_gpu frees
+    // its VA allocator's range at once; only the GMMU unmap is held).
+    std::vector<std::uint8_t> other(PinnedList::kSize * kPageBytes, 0);
+    other[0] = 0x77;
+    const std::size_t other_device = list.smmu.Allocate(PinnedList::kSize);
+    list.smmu.Map(other_device, PinnedList::kSize, other.data());
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            list.gpu.Unmap(PinnedList::kVa, PinnedList::kSize);
+            CHECK(list.Read(PinnedList::kVa) == PinnedList::kMarker);
+            list.gpu.Map(PinnedList::kVa, other_device, PinnedList::kSize);
+            CHECK(list.Read(PinnedList::kVa) == 0x77);
+        },
+        [&] { CHECK(list.Read(PinnedList::kVa) == 0x77); }, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            CHECK(list.Drain() == 1);
+        }));
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40"});
+    CHECK(list.Read(PinnedList::kVa) == -1);
+    // The SMMU kept both buffers: only the GPU VA was unmapped.
+    CHECK(list.smmu.Translate(other_device) != nullptr);
+    CHECK(list.smmu.Translate(list.device) != nullptr);
+    CHECK(lifecycle.Violations() == 0);
+}
+
+TEST_CASE("session lifecycle: every live address space is drained; one destroyed before takes its unmaps, counted (10.19)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    // An address space bound to no channel that lives on (nvhost_as_gpu keeps it): the drain reaches it too.
+    ModelGpuVa alive{lifecycle, list.owners, list.ledger};
+    alive.Map(16, list.device, 2);
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // Another, closed with its session in phase 1.
+            auto unbound = std::make_unique<ModelGpuVa>(lifecycle, list.owners, list.ledger);
+            unbound->Map(8, list.device, 2);
+            CHECK(list.owners.Size() == 3);
+            unbound->Unmap(8, 2);
+            CHECK(unbound->deferred.Pending() == 1);
+            unbound.reset();
+            CHECK(list.owners.Size() == 2);
+            list.gpu.Unmap(PinnedList::kVa, PinnedList::kSize);
+            alive.Unmap(16, 2);
+            CHECK(alive.Mapped(16));
+        },
+        [] {}, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            // A dangling owner (failed above) is not followed: the case fails by assertion, not by a crash.
+            if (list.owners.Size() == 2) {
+                CHECK(list.Drain() == 2);
+            }
+        }));
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40", "gpu-unmap 16"});
+    CHECK_FALSE(alive.Mapped(16));
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 3);
+    CHECK(lifecycle.Discards(SessionDiscard::DroppedUnmaps) == 1);
+    CHECK(lifecycle.Summary().find(" deferred_unmaps=3 dropped_unmaps=1 ") != std::string::npos);
+    CHECK(lifecycle.Violations() == 0);
+}
+
+TEST_CASE("session lifecycle: the GPU thread reads a held list while sessions close on other threads (10.19, TSan)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    REQUIRE(lifecycle.Begin());
+    std::atomic<bool> stop{false};
+    std::atomic<std::uint64_t> reads{0};
+    std::atomic<std::uint64_t> bad_reads{0};
+    // The GPU thread fetching an accepted GPFIFO until phase 2 joins it.
+    std::thread gpu_thread([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            if (!list.ListReadable()) {
+                bad_reads.fetch_add(1, std::memory_order_relaxed);
+            }
+            reads.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
+    struct Joiner {
+        std::atomic<bool>& stop;
+        std::thread& thread;
+        ~Joiner() {
+            stop.store(true);
+            if (thread.joinable()) {
+                thread.join();
+            }
+        }
+    } joiner{stop, gpu_thread};
+    const auto wait_reads = [&](std::uint64_t at_least) {
+        const auto deadline = std::chrono::steady_clock::now() + kBound;
+        while (reads.load() < at_least && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        return reads.load() >= at_least;
+    };
+    REQUIRE(wait_reads(100));
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // A service thread closing the session and the timer releasing the same handle, at once.
+            std::thread service([&] { list.CloseSessionByIpc(); });
+            std::thread timer([&] { list.ReleaseByTimer(); });
+            service.join();
+            timer.join();
+            CHECK(wait_reads(reads.load() + 1000));
+        },
+        [&] {
+            stop.store(true, std::memory_order_release);
+            gpu_thread.join();
+        },
+        [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            CHECK(list.Drain() == 7);
+        }));
+    CHECK(bad_reads.load() == 0);
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 7);
+    CHECK(list.Read(PinnedList::kVa) == -1);
+    CHECK(lifecycle.Violations() == 0);
 }

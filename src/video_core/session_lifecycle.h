@@ -78,6 +78,8 @@ enum class SessionDiscard : std::uint8_t {
     Ring,          ///< ring words the back thread had not run when it was joined (GpuSplit::Stop)
     PipelineTasks, ///< pipeline worker tasks queued but not started when the workers stopped
     FrontQueue,    ///< commands the GPU thread accepted and never ran when its loop ended (DropUnrunCommands)
+    DeferredUnmaps, ///< unmap/free requests held from phase 1 to the drain after phase 4 (10.19; run then, not dropped)
+    DroppedUnmaps,  ///< held requests whose owner was destroyed before the drain (they go with its tables)
     Count,
 };
 
@@ -218,6 +220,10 @@ public:
             DisarmRender();
         }
         RunPhase(3, SessionState::DrainingWorker, drain_worker);
+        if (IsDeferringUnmaps()) {
+            Violation("unmap deferral still on after phase 4: ended now, its requests left queued");
+            defer_unmaps.store(false, std::memory_order_release);
+        }
         state.store(SessionState::Stopped, std::memory_order_release);
         return true;
     }
@@ -278,6 +284,37 @@ public:
         return true;
     }
 
+    // ---- Unmap deferral (docs/critical-path-study.md 10.19, E1-A-B2) ---------------------------------------------
+    //
+    // From phase 1's entry to the drain after phase 4, the two points where device and GPU VA mappings go
+    // (Core::DeviceMemoryManager Unmap/Free/UnregisterProcess, Tegra::MemoryManager::Unmap) queue the request instead of
+    // running it: a session closed by IPC, a GpuMemoryRelease timer or vi's OnTerminate may drop a mapping that a
+    // GPFIFO still being fetched reads until phase 2. The requests run, in order, once every GPU thread is gone.
+
+    /// Phase 1's entry (control thread). Elsewhere: a violation, and the window stays as it was.
+    bool BeginUnmapDeferral() {
+        if (State() != SessionState::StoppingProducers) {
+            Violation("BeginUnmapDeferral during %s (only at phase 1's entry): refused", SessionStateName(State()));
+            return false;
+        }
+        defer_unmaps.store(true, std::memory_order_release);
+        return true;
+    }
+
+    /// Phase 4, after the worker drained and before the drain of the queues (control thread). Out of phase 4: a
+    /// violation, and the window ends anyway (the old behaviour: unmaps run at once).
+    void EndUnmapDeferral() {
+        if (State() != SessionState::DrainingWorker) {
+            Violation("EndUnmapDeferral during %s (only in phase 4): ended anyway", SessionStateName(State()));
+        }
+        defer_unmaps.store(false, std::memory_order_release);
+    }
+
+    /// Read at each unmap entry point (any thread): one acquire load, false outside the shutdown.
+    [[nodiscard]] bool IsDeferringUnmaps() const noexcept {
+        return defer_unmaps.load(std::memory_order_acquire);
+    }
+
     // ---- Counts (any thread) ---------------------------------------------------------------------------------------
 
     void NoteDiscards(SessionDiscard kind, std::uint64_t count) noexcept {
@@ -308,10 +345,11 @@ public:
 
     /// The line logged at the end of a shutdown.
     [[nodiscard]] std::string Summary() const {
-        char text[384];
+        char text[448];
         std::snprintf(text, sizeof(text),
                       "[SessionLifecycle] state=%s from=%s phase_ms=%.3f/%.3f/%.3f/%.3f discards syncpoints=%llu "
-                      "fences=%llu ring=%llu pipeline_tasks=%llu front_queue=%llu owner_fallbacks=%llu violations=%llu",
+                      "fences=%llu ring=%llu pipeline_tasks=%llu front_queue=%llu deferred_unmaps=%llu dropped_unmaps=%llu "
+                      "owner_fallbacks=%llu violations=%llu",
                       SessionStateName(State()), SessionStateName(started_from), Ms(phase_ns[0]), Ms(phase_ns[1]),
                       Ms(phase_ns[2]), Ms(phase_ns[3]),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Syncpoints)),
@@ -319,6 +357,8 @@ public:
                       static_cast<unsigned long long>(Discards(SessionDiscard::Ring)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::PipelineTasks)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::FrontQueue)),
+                      static_cast<unsigned long long>(Discards(SessionDiscard::DeferredUnmaps)),
+                      static_cast<unsigned long long>(Discards(SessionDiscard::DroppedUnmaps)),
                       static_cast<unsigned long long>(OwnerFallbacks()),
                       static_cast<unsigned long long>(Violations()));
         return text;
@@ -415,6 +455,7 @@ private:
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SessionDiscard::Count)> discards{};
     std::atomic<std::uint64_t> violations{};
     std::atomic<std::uint64_t> owner_fallbacks{};
+    std::atomic<bool> defer_unmaps{};
     // Control thread only.
     std::array<std::uint64_t, kSessionPhases> phase_ns{};
     std::uint64_t repeated_shutdowns{};

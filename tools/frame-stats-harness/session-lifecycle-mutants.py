@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
-src/video_core/session_lifecycle.h and the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
-ClearPendingActions, FlushHostActions, the action IDs). Mutates a COPY of one of the two files (the header's copy precedes src/ on the
+src/video_core/session_lifecycle.h, the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
+ClearPendingActions, FlushHostActions, the action IDs) and the queue of unmaps held during the shutdown,
+src/core/deferred_unmaps.h (10.19). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
 include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
 (tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
@@ -25,11 +26,13 @@ OUT = Path(os.environ.get("SESSION_LIFECYCLE_MUTANTS_OUT",
                           Path(os.environ.get("TMPDIR", "/tmp")) / "session-lifecycle-mutants"))
 HEADER_REL = "video_core/session_lifecycle.h"
 SOURCE_REL = "video_core/host1x/syncpoint_manager.cpp"
+DEFERRED_REL = "core/deferred_unmaps.h"
 TEST = ROOT / "src/tests/video_core/session_lifecycle.cpp"
 TAG = "[session-lifecycle]"
 
 H = HEADER_REL
 C = SOURCE_REL
+D = DEFERRED_REL
 # name: (file, pattern, replacement). Each pattern must occur exactly once in its file.
 MUTATIONS = {
     # State machine.
@@ -130,13 +133,38 @@ MUTATIONS = {
                                 "            return true;"),
     "deregister-reports-absent-found": (C, "    }\n    return false;\n}\n\nbool SyncpointManager::DeregisterGuestAction",
                                         "    }\n    return true;\n}\n\nbool SyncpointManager::DeregisterGuestAction"),
+    # E1-A-B2 (10.19): the unmap window and the held requests.
+    "unmap-window-any-state": (H, "        if (State() != SessionState::StoppingProducers) {", "        if (false) {"),
+    "unmap-window-not-opened": (H, "        defer_unmaps.store(true, std::memory_order_release);\n", ""),
+    "unmap-window-not-closed": (H, "        defer_unmaps.store(false, std::memory_order_release);\n    }\n\n    /// Read",
+                                "    }\n\n    /// Read"),
+    "unmap-window-end-silent": (H, "        if (State() != SessionState::DrainingWorker) {\n            Violation(\"EndUnmapDeferral",
+                                "        if (false) {\n            Violation(\"EndUnmapDeferral"),
+    "unmap-window-left-open": (H, "        if (IsDeferringUnmaps()) {\n            Violation(\"unmap deferral still on",
+                               "        if (false) {\n            Violation(\"unmap deferral still on"),
+    "summary-deferred-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::DeferredUnmaps)),\n",
+                                 "                      0ULL,\n"),
+    "defer-never": (D, "        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {", "        if (true) {"),
+    "defer-uncounted": (D, "        lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DeferredUnmaps, 1);\n", ""),
+    "defer-held-but-run": (D, "        requests.push_back(request);\n", "        requests.push_back(request);\n        return false;\n"),
+    "drain-keeps-queue": (D, "            taken.swap(requests);", "            taken = requests;"),
+    "drain-reversed": (D, "        for (const Request& request : taken) {\n            run(request);",
+                       "        for (auto it = taken.rbegin(); it != taken.rend(); ++it) {\n            run(*it);"),
+    "drain-runs-none": (D, "            run(request);\n", "            (void)request;\n            (void)run;\n"),
+    "dropped-uncounted": (D, "        lifecycle->NoteDiscards(VideoCommon::SessionDiscard::DroppedUnmaps, requests.size());\n", ""),
+    "owners-remove-noop": (D, "        owners.erase(std::remove(owners.begin(), owners.end(), owner), owners.end());\n",
+                           "        (void)owner;\n"),
+    "owners-drain-first-only": (D, "            total += drain_one(*owner);\n", "            total += drain_one(*owner);\n            break;\n"),
 }
 
 
-def build(directory, header_text, source_text):
+def build(directory, header_text, source_text, deferred_text):
     header = directory / HEADER_REL
     header.parent.mkdir(parents=True, exist_ok=True)
     header.write_text(header_text)
+    deferred = directory / DEFERRED_REL
+    deferred.parent.mkdir(parents=True, exist_ok=True)
+    deferred.write_text(deferred_text)
     source = directory / "syncpoint_manager.cpp"
     source.write_text(source_text)
     binary = directory / "bin"
@@ -169,9 +197,10 @@ def run(argv):
     protocol = run_controls(OUT / "executor-controls", dict(os.environ))
     if argv == ["--controls"]:
         return 0
-    texts = {H: (ROOT / "src" / HEADER_REL).read_text(), C: (ROOT / "src" / SOURCE_REL).read_text()}
+    texts = {H: (ROOT / "src" / HEADER_REL).read_text(), C: (ROOT / "src" / SOURCE_REL).read_text(),
+             D: (ROOT / "src" / DEFERRED_REL).read_text()}
     directory = OUT / "control"
-    total, killed = exercise(build(directory, texts[H], texts[C]), directory, protocol)
+    total, killed = exercise(build(directory, texts[H], texts[C], texts[D]), directory, protocol)
     print(f"== control (no mutation): {len(killed)}/{total} cases failed", flush=True)
     if killed:
         raise ExecutorError(f"control failed cases: {killed}")
@@ -188,7 +217,7 @@ def run(argv):
         mutated = dict(texts)
         mutated[target] = texts[target].replace(old, new)
         directory = OUT / name
-        total, killed = exercise(build(directory, mutated[H], mutated[C]), directory, protocol)
+        total, killed = exercise(build(directory, mutated[H], mutated[C], mutated[D]), directory, protocol)
         print(f"== {name}: {len(killed)}/{total} cases killed it (each alone)", flush=True)
         for case in killed:
             print(f"   FAIL  {case}", flush=True)
