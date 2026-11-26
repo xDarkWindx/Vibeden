@@ -266,14 +266,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                BackStatsSelection::LevelName(selection.level), BackStatsSelection::GroupList(selection));
     // 3.38: the full level (or a group asked at it) also changes what the emulator does, not only what it measures; said
     // once per report, right after the header, while any such probe runs (the conditions are those of the call sites:
-    // RasterizerVulkan's posted draw facts, BufferCache's uniform stream copies, GraphicsPipeline's parallel sides).
+    // RasterizerVulkan's posted draw facts).
     {
         using G = BackStatsSelection::Group;
         constexpr auto Full = BackStatsSelection::Level::Full;
         const bool not_posted = SidesProbes() || Probes(G::Descriptors, Full) || Probes(G::Textures, Full);
-        const bool reuse_bypassed = Probes(G::Descriptors, Full) || Probes(G::Storage, Full);
-        const bool sides_serial = SidesProbes() || Probes(G::Textures, Full);
-        if (not_posted || reuse_bypassed || sides_serial) {
+        if (not_posted) {
             std::string changes;
             const auto add = [&changes](bool on, const char* text) {
                 if (on) {
@@ -282,8 +280,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                 }
             };
             add(not_posted, "with render_thread=on, draws are prepared on the back instead of being posted");
-            add(reuse_bypassed, "with uniform_stream_reuse on, every uniform copy is made (the reuse is bypassed)");
-            add(sides_serial, "with draw_sides=parallel, the sides of a draw run one after the other on the back");
             STATS_LINE(Ungrouped, Basic, false, "Statistics change the run at this level: {}", changes);
         }
     }
@@ -351,29 +347,17 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // thread's own; taken every window, like the counters above. Interference with the line on: a time stamp at each change of
     // side and a load and compare in each probe (draw_sides.h).
     STATS_LINE(Perf, Full, false, "{}", DrawSides::FormatLine(DrawSides::tracker.Take(), ticks_per_us, seconds));
-    // docs/draw-path-plan.md 26 (PD-1b): draw_sides=parallel, the texture side on the helper thread. The counters are the back
-    // thread's own (written after each Join), taken every window. All zero with another draw_sides mode.
-    // 3.38: only with the policy draw_sides=parallel (the counters are the back's own, taken every window).
-    if (const DrawSideWorker::ParallelStats parallel = DrawSideWorker::parallel_stats.Take();
-        Core::Policy::Session().draw_sides_parallel) {
-        // The per-draw times need the worker's clock, given only while the medium level of perf is asked.
-        STATS_LINE(Perf, Basic, false, "{}",
-                   DrawSideWorker::FormatLine(parallel, ticks_per_us, seconds,
-                                              Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)));
-    }
-    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands): the buffer side's packets. The counters are the back thread's own
-    // (the buffer cache runtime's stager), taken every window; printed at every level while the policy is not direct or was
-    // refused by draw_sides=parallel (a verify difference is also logged as an error when it happens).
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side's packets. The counters are the back thread's own (the buffer cache
+    // runtime's stager), taken every window; printed at every level while the runtime stages (render_thread=on).
     if (const BufferCommands::Stats commands = BufferCommands::stats.Take();
-        commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel) {
+        commands.mode != BufferCommands::Mode::Direct) {
         STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));
     }
     // docs/draw-path-plan.md 29 (PD-2 E2, render_thread): the render thread and the hop of each lent draw. Relaxed counters
-    // of both threads, taken every window; printed at every level while the policy is not off (or was refused by
-    // draw_sides=parallel). Its owner checks are process totals: any at all is the alarm.
-    // E3 (render_thread=verify): the view's checks (process totals, must be 0) and the E4 forecast on the same line.
+    // of both threads, taken every window; printed at every level while the render thread runs. Its owner checks are process
+    // totals: any at all is the alarm.
     if (const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();
-        render.mode != RenderThread::Mode::Off || render.refused_parallel) {
+        render.mode != RenderThread::Mode::Off) {
         const RenderView::CheckSnapshot view = RenderView::checks.Take();
         const bool view_alarm = view.word_diffs + view.flag_diffs + view.behind_at_entry + view.out_of_range +
                                     view.handle_misses + view.handle_diffs + view.e_wait_holding_lock !=
@@ -390,8 +374,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         }
         STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm, "{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
-                   render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)
-                   : render.mode == RenderThread::Mode::On
+                   render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
                                                    RenderPages::counters.read_ahead.load(std::memory_order_relaxed),
                                                    RenderPages::counters.pool_unmapped.load(std::memory_order_relaxed),
@@ -469,8 +452,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              "null table elements decoded (S13d): outside the buffer {:.0f}/s, excluded by tag {:.0f}/s, "
              "handle past the TIC or TSC table {:.0f}/s; "
              "null views of buffer-backed records (S13.47): integer format {:.0f}/s, no view of the type {:.0f}/s, "
-             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s, bound colour under depth compare {:.0f}/s, "
-             "depth compare off by policy (S16.37) {:.0f}/s; "
+             "aspect is not depth {:.0f}/s, no depth comparison {:.0f}/s; "
              "IsRegionGpuModified {:.0f}/s, true {:.1f}%, within one page {:.1f}%, answered by the page map {:.1f}%",
              per_s(d.table_downloads), avg(d.table_download_ticks, d.table_downloads) / ticks_per_us,
              avg(d.table_draws_since_compute, d.table_downloads),
@@ -486,8 +468,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
              per_s(Take(shared.table_element_excluded)), per_s(Take(shared.table_element_handle_limits)),
              per_s(Take(shared.buffer_view_null_integer)), per_s(Take(shared.buffer_view_null_no_handle)),
              per_s(Take(shared.buffer_view_null_not_depth)), per_s(Take(shared.buffer_view_null_no_depth_compare)),
-             per_s(Take(shared.buffer_view_color_under_depth)),
-             per_s(Take(shared.buffer_view_null_depth_compare_policy)),
              per_s(gm_queries),
              gm_queries != 0 ? static_cast<double>(Take(shared.gpu_modified_true)) * 100.0 /
                                    static_cast<double>(gm_queries)
@@ -1250,24 +1230,16 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Split, Medium, false,
                "Front wake (SL-1, front_wake={}): poll slices {:.0f}/s ({:.0f}/s woken), sleeps {:.0f}/s ({:.0f}/s "
                "woken); notified by a new command {:.0f}/s, by a landed write on a waited word {:.0f}/s",
-               Core::Policy::Session().front_wake_event ? "event" : "sleep",
+               "event",
                per_s(front_wake_slices), per_s(front_wake_slices_woken), per_s(front_wake_sleeps),
                per_s(front_wake_sleeps_woken),
                per_s(notified_command), per_s(notified_latch));
-    // SL-2 (docs/critical-path-study.md 8.6): release_landing=fenced moves the first three; the dropped reports count in any
-    // mode.
-    {
-        const u64 landed = Take(shared.landing_fenced);
-        const u64 landed_ticks = Take(shared.landing_fenced_ticks);
-        STATS_LINE(Split, Medium, false,
-                   "Release landing (SL-2, release_landing={}): releases behind their own fence {:.0f}/s, {:.0f} us from "
-                   "the release to the landing on average; forced fence waits skipped {:.0f}/s; deferred reports dropped "
-                   "by the publication: address invalidated {:.0f}/s, a newer report won {:.0f}/s",
-                   Core::Policy::Session().release_landing_fenced ? "fenced" : "at-once", per_s(landed),
-                   landed != 0 ? static_cast<double>(landed_ticks) / ticks_per_us / static_cast<double>(landed) : 0.0,
-                   per_s(Take(shared.landing_forced_waits_avoided)), per_s(Take(shared.report_dropped_invalidated)),
-                   per_s(Take(shared.report_dropped_suppressed)));
-    }
+    // SL-2 (docs/critical-path-study.md 8.6; release_landing=at-once, always since E1-B): the reports a deferred publication
+    // dropped.
+    STATS_LINE(Split, Medium, false,
+               "Release landing (SL-2, release_landing=at-once): deferred reports dropped by the publication: address "
+               "invalidated {:.0f}/s, a newer report won {:.0f}/s",
+               per_s(Take(shared.report_dropped_invalidated)), per_s(Take(shared.report_dropped_suppressed)));
     // docs/draw-path-plan.md 32.182 (native_read_back=trap and the modes after it): printed only with a trap mode;
     // taken every window. The fence downloads count in any mode, for the control arm too (printed with the policy).
     {
@@ -1377,8 +1349,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     {
         // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all moves the notes; the acquires met by a queued
         // release count in any mode. Taken every window.
-        const std::string front_release_notes = Tegra::Engines::FrontReleaseNotes::Format(
-            Core::Policy::Session().front_release_notes_all, seconds);
+        const std::string front_release_notes = Tegra::Engines::FrontReleaseNotes::Format(true, seconds);
         STATS_LINE(Split, Medium, false, "{}", front_release_notes);
     }
     // XP-3 (docs/draw-path-plan.md 32.136, 32.140): only render_thread=on moves these. The capture's stream reads are
@@ -1396,12 +1367,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                per_s(capture_hits), per_s(capture_sorts),
                per_s(Take(shared.xp3_inline_without_catch_up)), per_s(Take(shared.xp3_inline_caught_up)),
                per_s(Take(shared.xp3_dispatch_posted)), per_s(Take(shared.xp3_dispatch_on_e)));
-    // docs/draw-path-plan.md 32.199 (inline_upload_runs): only with the policy off word; its alarm is a run over two pages
-    // or held words a new upload dropped (must be 0).
-    if (const auto runs_mode = static_cast<InlineUploadRuns::Mode>(Core::Policy::Session().inline_upload_runs);
-        runs_mode != InlineUploadRuns::Mode::Word) {
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs): its alarm is a run over two pages or held words a new upload
+    // dropped (must be 0).
+    {
         const InlineUploadRuns::Totals runs = InlineUploadRuns::Take(shared.inline_upload_runs);
-        STATS_LINE(Split, Medium, runs.Alarm(), "{}", InlineUploadRuns::Format(runs, seconds, runs_mode));
+        STATS_LINE(Split, Medium, runs.Alarm(), "{}", InlineUploadRuns::Format(runs, seconds, InlineUploadRuns::Mode::Run));
     }
     {
         const auto ms_per_s = [&](u64 ticks) { return us_per_s(ticks) / 1000.0; };
@@ -1669,37 +1639,18 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Descriptors, Full, false, "{}", DrawShortcuts::Format(DrawShortcuts::Take(shared.draw_shortcuts), seconds));
     // docs/draw-path-plan.md 18.2 item 5 (ID-0): the batches above that would have changed nothing in any cache.
     STATS_LINE(Held, Full, false, "{}", DrawShortcuts::FormatQuiet(TakeQuietTotals(), seconds));
-    // docs/draw-path-plan.md 32.30 item 1 (BC-U1): the uniform stream copies reused, while the policy is not off; a verify
-    // mismatch raises the line at every level.
-    if (const auto reuse_mode = static_cast<UniformStreamReuse::Mode>(Core::Policy::Session().uniform_stream_reuse);
-        reuse_mode != UniformStreamReuse::Mode::Off) {
-        if (reuse_mode == UniformStreamReuse::Mode::Keep || reuse_mode == UniformStreamReuse::Mode::KeepVerify) {
-            const auto reuse = UniformStreamReuse::Take(shared.uniform_stream_keep);
-            STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
-                       UniformStreamReuse::Format(reuse, seconds, reuse_mode));
-        } else {
-            const auto reuse = UniformStreamReuse::Take(shared.uniform_stream_reuse);
-            STATS_LINE(Perf, Basic, reuse.verify_mismatches != 0, "{}",
-                       UniformStreamReuse::Format(reuse, seconds, reuse_mode));
-        }
-    }
-    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, while the policy is not off.
-    if (const auto memo_mode = static_cast<GeometryBindingMemo::Mode>(Core::Policy::Session().geometry_bind_memo);
-        memo_mode != GeometryBindingMemo::Mode::Off) {
+    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos.
+    {
         const GeometryBindingMemo::Totals memo = GeometryBindingMemo::Take(shared.geometry_bind_memo);
-        STATS_LINE(Perf, Basic, memo.verify_mismatches != 0, "{}", GeometryBindingMemo::Format(memo, seconds, memo_mode));
+        STATS_LINE(Perf, Basic, false, "{}", GeometryBindingMemo::Format(memo, seconds));
     }
-    // Experiment QR-1 (policy qmd_read): the QMD reads, while the policy is not "flush"; a verify mismatch raises the line
-    // at every level. The counters are bumped only with the policy off "flush" (video_core/qmd_read.h), not by Enabled().
-    if (const auto qmd_mode = static_cast<QmdRead::Mode>(Core::Policy::Session().qmd_read);
-        qmd_mode != QmdRead::Mode::Flush) {
+    // Experiment QR-1 (qmd_read=inline, always on): the QMD reads by scope (video_core/qmd_read.h).
+    {
         const QmdRead::Totals qmd = QmdRead::Take(shared.qmd_read);
-        STATS_LINE(Perf, Basic, qmd.Mismatched(), "{}", QmdRead::Format(qmd, seconds, qmd_mode));
+        STATS_LINE(Perf, Basic, false, "{}", QmdRead::Format(qmd, seconds));
     }
-    // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread (policy ring_shortcuts).
-    STATS_LINE(Held, Full, false, "{}",
-               RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts, Core::Policy::Session().ring_shortcuts_on),
-                                     seconds));
+    // docs/draw-path-plan.md 23 (RR1): the cuts in the register writes of the back thread.
+    STATS_LINE(Held, Full, false, "{}", RingShortcuts::Format(RingShortcuts::Take(shared.ring_shortcuts), seconds));
     const u64 unregistered = Take(shared.cpu_write_unregistered);
     const u64 held = Take(shared.cpu_write_held);
     const u64 written = Take(shared.cpu_write_written);

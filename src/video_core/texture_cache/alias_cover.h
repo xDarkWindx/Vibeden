@@ -100,20 +100,14 @@ enum class Upload {
     SkippedWholeAliasCopy, ///< An alias copy of the join writes it whole before anything reads it (P-2a)
 };
 
-/// Policy alias_copy_upload (docs/native-shader-gaps.md S16.37): whether P-2a may skip the upload (Skip, the
-/// default) or the image is always uploaded as before P-2a (Upload, for bisection).
-enum class AliasCopyUpload : std::uint8_t { Skip, Upload };
-
 /// P-2a: the covering clear decides first, as before. Otherwise the upload is skipped when an alias
 /// copy writes the whole image, unless the upload is deferred: an asynchronous decode lands after the
-/// join's copies and overwrites them, so skipping it would change the contents. With the policy at
-/// Upload the alias copy never skips it.
-[[nodiscard]] constexpr Upload DecideUpload(bool covering_clear, bool whole_alias_copy, bool deferred_upload,
-                                            AliasCopyUpload policy) {
+/// join's copies and overwrites them, so skipping it would change the contents.
+[[nodiscard]] constexpr Upload DecideUpload(bool covering_clear, bool whole_alias_copy, bool deferred_upload) {
     if (covering_clear) {
         return Upload::SkippedCoveringClear;
     }
-    if (policy == AliasCopyUpload::Skip && whole_alias_copy && !deferred_upload) {
+    if (whole_alias_copy && !deferred_upload) {
         return Upload::SkippedWholeAliasCopy;
     }
     return Upload::Guest;

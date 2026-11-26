@@ -28,7 +28,7 @@ namespace VideoCommon::InlineUploadRuns {
 // comes after the run's flush, as it came after each word's. This header is pure: the two decisions, the page test, the
 // counters and the line.
 
-/// The policy's modes, in the order of Core::Policy::InlineUploadRuns.
+/// The modes (the policy inline_upload_runs is retired: Run is always on).
 enum class Mode : std::uint8_t { Word = 0, Run = 1 };
 
 inline constexpr std::uint64_t kPageSize = 0x1000;

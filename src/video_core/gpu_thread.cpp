@@ -48,19 +48,18 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
         auto current_context = context.Acquire();
         CommandDataContainer next;
         auto& split = VideoCommon::GpuSplit::Get();
-        // SL-1 (docs/critical-path-study.md 8.6, front_wake=event; xDarkWindx/xLichx 1d471c6 gpu_thread.cpp 102-178): with a
+        // SL-1 (docs/critical-path-study.md 8.6, front_wake=event always since E1-B; xDarkWindx/xLichx 1d471c6 gpu_thread.cpp 102-178): with a
         // channel suspended and the queue empty the front waits on an event instead of sleeping 1 ms. For 500 us after its
         // last progress (a channel resumed or a command popped) it looks again every 20 us, since a guest CPU store to a
         // semaphore sends nothing; then it sleeps 500 us at a time. A new command or a landed write that meets a waited
         // word ends either wait at once.
         namespace FW = VideoCommon::FrontWake;
-        const bool event_wake = Core::Policy::Session().front_wake_event;
         FW::SessionWords().Clear();
-        FW::enabled.store(event_wake, std::memory_order_relaxed);
-        // SL-3: the latch is lit by the landing writes with or without the event wake.
+        FW::enabled.store(true, std::memory_order_relaxed);
+        // SL-3: the latch is lit by the landing writes whether or not it is on (the event wake is always on).
         const bool latch = Core::Policy::Session().acquire_equal_latched;
         FW::latching.store(latch, std::memory_order_relaxed);
-        FW::tracking.store(event_wake || latch, std::memory_order_relaxed);
+        FW::tracking.store(true, std::memory_order_relaxed);
         constexpr auto PendingPoll = std::chrono::microseconds{500};
         constexpr auto PendingPollSlice = std::chrono::microseconds{20};
         constexpr auto PendingSleep = std::chrono::microseconds{500};
@@ -69,11 +68,9 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
             split.MaybeStart(system);
             if (scheduler.HasPendingNativeChannels()) {
                 const std::size_t pending_before = scheduler.PendingNativeCount();
-                if (event_wake) {
-                    FW::SessionEvent().Arm(); // before looking: a notification from here on ends the wait below
-                }
+                FW::SessionEvent().Arm(); // before looking: a notification from here on ends the wait below
                 scheduler.ResumePending(system.GPU(), false);
-                if (event_wake && scheduler.PendingNativeCount() < pending_before) {
+                if (scheduler.PendingNativeCount() < pending_before) {
                     last_progress = std::chrono::steady_clock::now();
                 }
                 if (!state.queue.TryPop(next)) {
@@ -89,36 +86,30 @@ void ThreadManager::StartThread(VideoCore::RendererBase& renderer, Core::Fronten
                     }
                     const VideoCommon::BackStats::ScopedSharedTime sleep_time{
                         VideoCommon::BackStats::shared.front_pending_sleep};
-                    if (event_wake) {
-                        namespace BackStats = VideoCommon::BackStats;
-                        if (scheduler.PendingNativeCount() < pending_before) {
-                            last_progress = std::chrono::steady_clock::now();
-                        }
-                        const auto now = std::chrono::steady_clock::now();
-                        bool woken;
-                        if (now - last_progress < PendingPoll) {
-                            woken = FW::SessionEvent().Poll((std::min)(now + PendingPollSlice, last_progress + PendingPoll));
-                            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                                BackStats::Add(woken ? BackStats::shared.front_wake_poll_woken
-                                                     : BackStats::shared.front_wake_poll_slices,
-                                               1);
-                            }
-                        } else {
-                            woken = FW::SessionEvent().Sleep(PendingSleep);
-                            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                                BackStats::Add(woken ? BackStats::shared.front_wake_sleep_woken
-                                                     : BackStats::shared.front_wake_sleep_timeouts,
-                                               1);
-                            }
-                        }
-                        continue;
+                    namespace BackStats = VideoCommon::BackStats;
+                    if (scheduler.PendingNativeCount() < pending_before) {
+                        last_progress = std::chrono::steady_clock::now();
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds{1});
+                    const auto now = std::chrono::steady_clock::now();
+                    bool woken;
+                    if (now - last_progress < PendingPoll) {
+                        woken = FW::SessionEvent().Poll((std::min)(now + PendingPollSlice, last_progress + PendingPoll));
+                        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+                            BackStats::Add(woken ? BackStats::shared.front_wake_poll_woken
+                                                 : BackStats::shared.front_wake_poll_slices,
+                                           1);
+                        }
+                    } else {
+                        woken = FW::SessionEvent().Sleep(PendingSleep);
+                        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+                            BackStats::Add(woken ? BackStats::shared.front_wake_sleep_woken
+                                                 : BackStats::shared.front_wake_sleep_timeouts,
+                                           1);
+                        }
+                    }
                     continue;
                 }
-                if (event_wake) {
-                    last_progress = std::chrono::steady_clock::now();
-                }
+                last_progress = std::chrono::steady_clock::now();
             } else if (!state.queue.TryPop(next)) {
                 if (split.Active()) {
                     split.Defer([r = rasterizer] { r->OnGpuThreadIdle(); });

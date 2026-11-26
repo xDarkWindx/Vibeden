@@ -134,7 +134,6 @@ TEST_CASE("geometry binding memo counters: taken per window and said per second"
     counters.update_misses = 4;
     counters.sync_hits = 10;
     counters.sync_misses = 6;
-    counters.verify_mismatches = 1;
     counters.storage_sync_hits = 8;
     counters.storage_sync_misses = 2;
     const G::Totals t = G::Take(counters);
@@ -142,14 +141,12 @@ TEST_CASE("geometry binding memo counters: taken per window and said per second"
     CHECK(t.update_misses == 4);
     CHECK(t.sync_hits == 10);
     CHECK(t.sync_misses == 6);
-    CHECK(t.verify_mismatches == 1);
     CHECK(t.storage_sync_hits == 8);
     CHECK(t.storage_sync_misses == 2);
     CHECK(G::Take(counters).update_hits == 0);
-    CHECK(G::Format(t, 2.0, G::Mode::On) ==
+    CHECK(G::Format(t, 2.0) ==
           "Geometry bind memo (BC-G1, draw-path-plan 32.30): geometry_bind_memo=on; bindings kept 10/s, computed 2/s; "
-          "syncs skipped 5/s, run 3/s; storage syncs skipped 4/s, run 1/s; verify mismatches (must be 0) 1 in the window");
-    CHECK(G::Format(t, 2.0, G::Mode::Verify).find("geometry_bind_memo=verify") != std::string::npos);
+          "syncs skipped 5/s, run 3/s; storage syncs skipped 4/s, run 1/s");
 }
 
 TEST_CASE("geometry binding memo: a kept binding waits for the buffer's writes as FindBuffer does with Accurate fences "

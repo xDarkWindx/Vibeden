@@ -150,11 +150,10 @@ def work_line(t, draws_rej=(0, 0, 0), disp_rej=(0, 0, 0, 0)):
             f'{disp_rej[0]}/s, configure {disp_rej[1]}/s, grid limit {disp_rej[2]}/s, exception {disp_rej[3]}/s)')
 
 
-def views_line(t, aspect=0, policy=None):
-    extra = '' if policy is None else f', depth compare off by policy (S16.37) {policy}/s'
+def views_line(t, aspect=0):
     return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Back thread tables and ranges: null views of buffer-backed '
             f'records (S13.47): integer format 0/s, no view of the type 0/s, aspect is not depth {aspect}/s, no depth '
-            f'comparison 0/s, bound colour under depth compare 0/s{extra}; IsRegionGpuModified 5/s')
+            f'comparison 0/s; IsRegionGpuModified 5/s')
 
 
 def untracked(t, program, in_game, tail=''):
@@ -227,18 +226,15 @@ class HealthSigns(unittest.TestCase):
     def test_absent_is_not_zero(self):
         # Statistics on. A report that has the 7.9.50 fields at zero: not shown, not "absent". One that lacks them:
         # "not in this log".
-        with_fields = health([rep(5), storage_line(6, wide=0), views_line(7, policy=0)])
+        with_fields = health([rep(5), storage_line(6, wide=0), views_line(7)])
         self.assertNotIn('7.9.50', with_fields)
-        self.assertNotIn('S16.37', with_fields)
         without = health([rep(5), storage_line(6), views_line(7)])
         self.assertIn('not in this log: dispatches with more than 32 storage buffers (7.9.50)', without)
-        self.assertIn('not in this log: null view, depth compare off by policy (S16.37)', without)
-        shown = health([rep(5), storage_line(6, wide=12), views_line(7, policy=77)])
+        shown = health([rep(5), storage_line(6, wide=12), views_line(7)])
         self.assertIn('dispatches with more than 32 storage buffers (7.9.50): 12 to 12/s in 1 of 1 reports', shown)
-        self.assertIn('depth compare off by policy (S16.37): up to 77/s', shown)
 
     def test_a_clean_run_says_none_per_group(self):
-        text = health([rep(5), storage_line(6, wide=0), work_line(7), views_line(8, policy=0)])
+        text = health([rep(5), storage_line(6, wide=0), work_line(7), views_line(8)])
         for group in ('shaders', 'storage', 'textures'):
             self.assertIn(f'health {group}: none', text)
 

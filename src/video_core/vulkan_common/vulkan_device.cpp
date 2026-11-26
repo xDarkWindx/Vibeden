@@ -490,7 +490,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR 
     if (capture_compat) {
         LOG_INFO(Render_Vulkan,
                  "[Policy] capture_compat=on: disabled fastmem, descriptor_buffer, aftermath, validation, "
-                 "async_presentation, async_shaders, vk_pipeline_cache, render_thread, draw_sides=parallel, "
+                 "async_presentation, async_shaders, vk_pipeline_cache, render_thread, "
                  "gpu_thread_placement=pin");
     }
     const bool use_diagnostics_nv =
@@ -1063,16 +1063,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
     FOR_EACH_VK_FEATURE_EXT(FEATURE_EXTENSION);
     FOR_EACH_VK_EXTENSION(EXTENSION);
 
-    // docs/unified-memory-plan.md 4 (UM-0): only the diagnostic probe asks for it, and only when the driver offers it.
-    // With the policy at its default nothing is enabled and nothing is logged here; a missing
-    // extension is logged once, by the probe (renderer_vulkan/guest_memory_import_probe.cpp).
-    if (Core::Policy::Session().guest_memory_import_probe) {
-        if (supported_extensions.contains(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
-            loaded_extensions.insert(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
-            extensions.external_memory_host = true;
-        }
-    }
-
     extensions.depth_stencil_resolve =
         extensions.depth_stencil_resolve &&
         (instance_version >= VK_API_VERSION_1_2 || extensions.create_renderpass2);
@@ -1259,12 +1249,6 @@ bool Device::GetSuitability(bool requires_swapchain) {
         properties.custom_border_color.sType =
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_PROPERTIES_EXT;
         SetNext(next, properties.custom_border_color);
-    }
-
-    if (extensions.external_memory_host) {
-        properties.external_memory_host.sType =
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT;
-        SetNext(next, properties.external_memory_host);
     }
 
     // Perform the property fetch.

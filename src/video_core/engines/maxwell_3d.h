@@ -3469,9 +3469,8 @@ private:
     /// SL-5: a write of the shadow RAM mode to `mode` while carried words are held: read back first unless it tracks.
     void FrontListDrawsShadowMode(VideoCommon::GpuSplit& split, FrontState& state, u32 mode);
     bool front_macros{}; ///< The front owns the macro code and bindings (the back skips them)
-    /// docs/draw-path-plan.md 23 (RR1 item 2): policy ring_shortcuts (read once), and the translation of the page the
-    /// constant buffer is being written to. Used only by the thread that applies the engine's commands.
-    bool ring_shortcuts_on{Core::Policy::Session().ring_shortcuts_on};
+    /// docs/draw-path-plan.md 23 (RR1 item 2): the translation of the page the constant buffer is being written to. Used only
+    /// by the thread that applies the engine's commands.
     VideoCommon::RingShortcuts::TranslationMemo cb_memo;
 };
 

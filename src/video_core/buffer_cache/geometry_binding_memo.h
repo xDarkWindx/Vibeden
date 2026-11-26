@@ -14,7 +14,7 @@
 
 #include "video_core/map_generation.h"
 
-// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): exact memos of the geometry bindings of the
+// docs/draw-path-plan.md 32.30 item 2 (BC-G1, geometry_bind_memo, always on since E1-B): exact memos of the geometry bindings of the
 // buffer cache, after xFritchx's KeepGeometryBinding and SynchronizeGeometry (buffer_cache.h), our own design: members of
 // BufferCache<P> under its mutex, every input of the result in the key.
 //  - Update: the binding (device address, size, buffer) UpdateIndexBuffer and UpdateVertexBuffer compute from the
@@ -27,9 +27,6 @@
 // binding epoch, the mapping generation, the dirty sum), so an entry of another state never matches.
 // Pure: no buffer cache, no Vulkan.
 namespace VideoCommon::GeometryBindingMemo {
-
-/// The policy's modes, in the order of Core::Policy::GeometryBindMemo.
-enum class Mode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
 /// 32 vertex streams and the index buffer.
 inline constexpr std::size_t NumSlots = 33;
@@ -132,29 +129,28 @@ enum class SyncStep : std::uint8_t { Hit, Store, Run };
 
 /// The counters of the "Geometry bind memo" line (relaxed; the binding threads write under the buffer cache mutex).
 struct Counters {
-    std::atomic<std::uint64_t> update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
-    /// BC-S1: the storage bindings' syncs, apart from the geometry ones (verify mismatches of both are in one count).
+    std::atomic<std::uint64_t> update_hits{}, update_misses{}, sync_hits{}, sync_misses{};
+    /// BC-S1: the storage bindings' syncs, apart from the geometry ones.
     std::atomic<std::uint64_t> storage_sync_hits{}, storage_sync_misses{};
 };
 struct Totals {
-    std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{}, verify_mismatches{};
+    std::uint64_t update_hits{}, update_misses{}, sync_hits{}, sync_misses{};
     std::uint64_t storage_sync_hits{}, storage_sync_misses{};
 };
 [[nodiscard]] inline Totals Take(Counters& c) {
     const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
     return {take(c.update_hits), take(c.update_misses), take(c.sync_hits), take(c.sync_misses),
-            take(c.verify_mismatches), take(c.storage_sync_hits), take(c.storage_sync_misses)};
+            take(c.storage_sync_hits), take(c.storage_sync_misses)};
 }
-[[nodiscard]] inline std::string Format(const Totals& t, double seconds, Mode mode) {
+[[nodiscard]] inline std::string Format(const Totals& t, double seconds) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::fixed << std::setprecision(0);
     const auto rate = [&](std::uint64_t value) { return seconds > 0 ? static_cast<double>(value) / seconds : 0.0; };
-    out << "Geometry bind memo (BC-G1, draw-path-plan 32.30): geometry_bind_memo="
-        << (mode == Mode::Verify ? "verify" : mode == Mode::On ? "on" : "off") << "; bindings kept " << rate(t.update_hits)
+    out << "Geometry bind memo (BC-G1, draw-path-plan 32.30): geometry_bind_memo=on; bindings kept " << rate(t.update_hits)
         << "/s, computed " << rate(t.update_misses) << "/s; syncs skipped " << rate(t.sync_hits) << "/s, run "
         << rate(t.sync_misses) << "/s; storage syncs skipped " << rate(t.storage_sync_hits) << "/s, run "
-        << rate(t.storage_sync_misses) << "/s; verify mismatches (must be 0) " << t.verify_mismatches << " in the window";
+        << rate(t.storage_sync_misses) << "/s";
     return out.str();
 }
 

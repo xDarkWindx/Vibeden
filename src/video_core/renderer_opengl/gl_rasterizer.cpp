@@ -125,12 +125,6 @@ RasterizerOpenGL::RasterizerOpenGL(Core::Frontend::EmuWindow& emu_window_, Tegra
       query_cache(*this, device_memory_), accelerate_dma(buffer_cache, texture_cache),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache),
       blit_image(program_manager_) {
-    // docs/draw-path-plan.md 29 (PD-2 E1): buffer_commands is read only by the Vulkan buffer cache runtime; the OpenGL one
-    // records direct whatever it says. Said once, so that a log of a staged or verify run on OpenGL is not taken for one.
-    if (Core::Policy::Session().buffer_commands != Core::Policy::BufferCommands::Direct) {
-        LOG_WARNING(Render_OpenGL, "[BufferCommands] buffer_commands is not direct, but only the Vulkan backend reads it: "
-                                   "OpenGL records the buffer side direct");
-    }
     // docs/draw-path-plan.md 29 (PD-2 E2): render_thread is read only by the Vulkan rasterizer.
     if (Core::Policy::Session().render_thread != Core::Policy::RenderThread::Off) {
         LOG_WARNING(Render_OpenGL, "[RenderThread] render_thread is not off, but only the Vulkan backend reads it: OpenGL "

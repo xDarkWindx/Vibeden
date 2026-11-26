@@ -691,7 +691,7 @@ bool DmaPusher::ProcessGpuWrittenEntry(const CommandList& command_list, const Co
     // sample of the epoch's first entry starts after it (that wait inflated the chooser of 15.61, 15.62).
     const bool auto_read = list_reads == ListReads::Auto && has_copy && split.Active();
     const u64 auto_start = auto_read ? BackStats::Stamp() : 0;
-    bool by_cut = (list_reads == ListReads::Cut || list_reads == ListReads::Verify || auto_read) && has_copy &&
+    bool by_cut = (list_reads == ListReads::Verify || auto_read) && has_copy &&
                   split.Active();
     const bool verify = by_cut && list_reads == ListReads::Verify;
     if (verify) {
@@ -1215,10 +1215,9 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
     // core last had held without asking (core/memory.cpp), list page or not, so the generation would see it only when
     // the back applies it: with lock, every entry is read as entry, said once.
     const Core::Policy::GpuListReads reads = GpuListReadsPolicy();
-    list_reads = reads == Core::Policy::GpuListReads::Cut      ? ListReads::Cut
-                 : reads == Core::Policy::GpuListReads::Verify ? ListReads::Verify
-                 : reads == Core::Policy::GpuListReads::Auto   ? ListReads::Auto
-                                                               : ListReads::Entry;
+    list_reads = reads == Core::Policy::GpuListReads::Verify ? ListReads::Verify
+                 : reads == Core::Policy::GpuListReads::Auto ? ListReads::Auto
+                                                             : ListReads::Entry;
     if (list_reads != ListReads::Entry && !HeldWriteAnswerMirror()) {
         list_reads = ListReads::Entry;
         static Common::LogBudget budget{1};
@@ -1226,9 +1225,7 @@ void DmaPusher::BindRasterizer(VideoCore::RasterizerInterface* rasterizer_) {
             LOG_WARNING(HW_GPU, "[GpuListReads] gpu_list_reads={} requested with held_write_answer=lock: entry (a CPU "
                                 "write the lock path does not ask about would not move the snapshot's generation; "
                                 "docs/gpu-produced-data-plan.md 15.59)",
-                        reads == Core::Policy::GpuListReads::Cut      ? "cut"
-                        : reads == Core::Policy::GpuListReads::Verify ? "verify"
-                                                                      : "auto");
+                        reads == Core::Policy::GpuListReads::Verify ? "verify" : "auto");
         }
     }
     if (GpuWrittenListsCut() && !has_consumer) {

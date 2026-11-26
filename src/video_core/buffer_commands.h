@@ -558,18 +558,12 @@ struct Comparison {
 // ---------------------------------------------------------------------------------------------------------------------
 // The mode, the gate and the stager.
 
-/// Policy buffer_commands (core/policy_registry.h), in the order of its modes.
+/// The mode of the Vulkan buffer cache runtime (the policy buffer_commands is retired, docs/critical-path-study.md 10.7.3:
+/// the runtime stages under render_thread=on and records direct otherwise; Verify is the tests' comparison mode only).
 enum class Mode : std::uint8_t { Direct = 0, Staged = 1, Verify = 2 };
 
 [[nodiscard]] constexpr const char* ModeName(Mode mode) {
     return mode == Mode::Direct ? "direct" : mode == Mode::Staged ? "staged" : mode == Mode::Verify ? "verify" : "?";
-}
-
-/// The mode the Vulkan runtime runs. draw_sides=parallel lets the texture side's helper thread reach the scheduler and the
-/// staging pool (served by the back in its join, video_core/draw_side_worker.h): that is not trivially safe with a packet the
-/// back holds pending, so staged and verify refuse it and run direct (the runtime logs an error and the line says so).
-[[nodiscard]] constexpr Mode EffectiveMode(Mode requested, bool draw_sides_parallel) {
-    return draw_sides_parallel ? Mode::Direct : requested;
 }
 
 /// Why a pending packet was replayed before the end of its draw scope: a caller outside the packet reached the scheduler
@@ -606,7 +600,6 @@ protected:
 /// The counters of the "Buffer commands" line (the back thread's own; written only while statistics are on).
 struct Stats {
     Mode mode{Mode::Direct};
-    bool refused_parallel{};        ///< staged or verify was asked with draw_sides=parallel: ran direct
     std::uint64_t scopes{};         ///< draw scopes opened
     std::uint64_t scopes_staged{};  ///< ... with at least one command staged
     std::uint64_t commands{};
@@ -636,7 +629,7 @@ inline Stats stats;
         return Fixed(s.scopes_staged != 0 ? static_cast<double>(value) / static_cast<double>(s.scopes_staged) : 0.0, 1);
     };
     std::string line = std::string{"Buffer commands (PD-2 E1, draw-path-plan 29, buffer_commands="} + ModeName(s.mode) +
-                       (s.refused_parallel ? ", refused with draw_sides=parallel: ran direct" : "") + "): draws " +
+                       "): draws " +
                        per_second(s.scopes) + ", staged " + per_second(s.scopes_staged) + "; per staged draw: commands " +
                        per_staged(s.commands) + ", bytes " + per_staged(s.bytes) + ", replays " + per_staged(s.replays) +
                        "; replayed early by caller:";

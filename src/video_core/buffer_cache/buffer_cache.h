@@ -77,49 +77,11 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
         }
     }
-    if constexpr (!IS_OPENGL && requires { runtime.StreamEpoch(); }) {
-        namespace U = VideoCommon::UniformStreamReuse;
-        uniform_reuse_mode = static_cast<U::Mode>(Core::Policy::Session().uniform_stream_reuse);
-        switch (uniform_reuse_mode) {
-        case U::Mode::Off:
-            LOG_INFO(HW_GPU, "[UniformStreamReuse] uniform_stream_reuse=off: stream every bind");
-            break;
-        case U::Mode::On:
-        case U::Mode::Verify:
-            uniform_reuse = std::make_unique<StreamUniformTable>();
-            LOG_INFO(HW_GPU,
-                     "[UniformStreamReuse] uniform_stream_reuse={}: a uniform buffer of up to {} bytes whose guest bytes "
-                     "equal an earlier stream copy of the same scheduler tick rebinds that copy (exact: the bytes are "
-                     "compared){} (docs/draw-path-plan.md 32.30)",
-                     U::ModeName(uniform_reuse_mode), U::MaxBytes,
-                     uniform_reuse_mode == U::Mode::Verify
-                         ? "; verify binds as off and counts a reused copy that differs (must be 0); its interference: it reads "
-                           "the reused copy back from mapped (write-combined) GPU memory, hundreds of microseconds per "
-                           "draw, so times measured under verify are not the mode's"
-                         : "");
-            break;
-        case U::Mode::Keep:
-        case U::Mode::KeepVerify:
-            uniform_keep = std::make_unique<UniformKeepTable>();
-            LOG_INFO(HW_GPU,
-                     "[UniformStreamReuse] uniform_stream_reuse={}: relaxed mitigation, based on tracked guest writes "
-                     "and the stream tick (docs/draw-path-plan.md 32.92/32.94)",
-                     U::ModeName(uniform_reuse_mode));
-            break;
-        }
-    }
-    // docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, read once and said.
-    geometry_memo_mode = static_cast<VideoCommon::GeometryBindingMemo::Mode>(Core::Policy::Session().geometry_bind_memo);
-    if (geometry_memo_mode != VideoCommon::GeometryBindingMemo::Mode::Off) {
-        LOG_INFO(HW_GPU,
-                 "[GeometryBindMemo] geometry_bind_memo={}: a vertex or index binding is kept for the same registers, "
-                 "mapping and buffers, and a range left clean is not synchronized again until a CPU bit is set in its "
-                 "pages (not with GPU accuracy high){} (docs/draw-path-plan.md 32.30)",
-                 geometry_memo_mode == VideoCommon::GeometryBindingMemo::Mode::Verify ? "verify" : "on",
-                 geometry_memo_mode == VideoCommon::GeometryBindingMemo::Mode::Verify
-                     ? "; verify computes as off and counts where on would differ (must be 0)"
-                     : "");
-    }
+    // docs/draw-path-plan.md 32.30 item 2 (BC-G1, always on since E1-B): the geometry memos, said.
+    LOG_INFO(HW_GPU,
+             "[GeometryBindMemo] a vertex or index binding is kept for the same registers, mapping and buffers, and a range "
+             "left clean is not synchronized again until a CPU bit is set in its pages (not with GPU accuracy high) "
+             "(docs/draw-path-plan.md 32.30)");
     // Ensure the first slot is used for the null buffer
     void(slot_buffers.insert(runtime, NullBufferParams{}));
     gpu_modified_ranges.Clear();
@@ -1963,16 +1925,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         }
         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
-        // BC-U1 (docs/draw-path-plan.md 32.30 item 1): an earlier copy of the same bytes in this tick is rebound.
-        if constexpr (!IS_OPENGL) {
-            if (uniform_keep && BindStreamUniformKept(stage, index, binding_index, device_addr, size,
-                                                     needs_alignment_stream)) {
-                return;
-            }
-            if (uniform_reuse && BindStreamUniformReused(stage, index, binding_index, device_addr, size)) {
-                return;
-            }
-        }
         // Stream buffer path to avoid stalling on non-Nvidia drivers or Vulkan
         const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
         // V10.3 item 2 (docs/speed-round.md), statistics only: how many copies; V10.7, only for the fast uniform line.
@@ -2027,154 +1979,6 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
         runtime.BindUniformBuffer(buffer, offset, size);
     }
     channel_state->fast_bound_uniform_buffers[stage] &= ~(1u << binding_index);
-}
-
-template <class P>
-bool BufferCache<P>::BindStreamUniformKept(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size,
-                                           bool needs_alignment_stream) {
-    if constexpr (IS_OPENGL || !requires { runtime.StreamEpoch(); }) {
-        return false;
-    } else {
-        namespace U = VideoCommon::UniformStreamReuse;
-        namespace BackStats = VideoCommon::BackStats;
-        using Group = VideoCommon::BackStatsSelection::Group;
-        using Level = VideoCommon::BackStatsSelection::Level;
-        using Verdict = typename UniformKeepTable::Verdict;
-        auto& counters = BackStats::shared.uniform_stream_keep;
-        const bool stats = BackStats::Enabled();
-        if (BackStats::Probes(Group::Descriptors, Level::Full) || BackStats::Probes(Group::Storage, Level::Full) ||
-            !uniform_keep->CheckBinding(stage, index, size) ||
-            (needs_alignment_stream && memory_tracker.IsRegionGpuModified(device_addr, size))) {
-            if (stats) {
-                BackStats::Add(counters.bypassed, 1);
-            }
-            return false;
-        }
-
-        const u64 epoch = runtime.StreamEpoch();
-        const bool tracked = !memory_tracker.IsRegionCpuModified(device_addr, size);
-        u64 sum{};
-        const bool has_sum = tracked && memory_tracker.DirtyGenerationSum(device_addr, size, sum);
-        const auto verdict = uniform_keep->Lookup(stage, index, device_addr, size, epoch, tracked, has_sum, sum);
-        auto& slot = uniform_keep->At(stage, index);
-        const bool verify = uniform_reuse_mode == U::Mode::KeepVerify;
-        if (stats) {
-            switch (verdict) {
-            case Verdict::Provable: BackStats::Add(counters.provable, 1); break;
-            case Verdict::Untracked: BackStats::Add(counters.miss_untracked, 1); break;
-            case Verdict::Range: BackStats::Add(counters.miss_range, 1); break;
-            case Verdict::Tick: BackStats::Add(counters.miss_tick, 1); break;
-            case Verdict::Generation: BackStats::Add(counters.miss_gen, 1); break;
-            }
-        }
-        if (verdict == Verdict::Provable && !verify) {
-            runtime.RebindStreamUniform(slot.ref, size);
-            if (stats) {
-                BackStats::Add(counters.kept, 1);
-            }
-            return true;
-        }
-        if (!has_sum) {
-            slot.valid = false;
-            return false;
-        }
-
-        const auto mapped = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        u64 ram_hash{};
-        if (verify) {
-            static thread_local std::vector<u8> verify_bytes;
-            verify_bytes.resize(size);
-            device_memory.ReadBlockUnsafe(device_addr, verify_bytes.data(), size);
-            ram_hash = Common::CityHash64(reinterpret_cast<const char*>(verify_bytes.data()), size);
-            if (verdict == Verdict::Provable && !U::VerifyKeepHash(slot.ram_hash, ram_hash, counters)) {
-                static Common::LogBudget budget{8};
-                if (const auto note = budget.Next(); note.log) {
-                    LOG_ERROR(HW_GPU, "[UniformStreamReuse] keep-verify: stage {} slot {} ({:#x}, {} bytes, tick {}) "
-                                      "differs from the guest's bytes; {} in this session",
-                              stage, index, device_addr, size, epoch, note.total);
-                }
-            }
-            std::memcpy(mapped.data(), verify_bytes.data(), size);
-        } else {
-            device_memory.ReadBlockUnsafe(device_addr, mapped.data(), size);
-        }
-        if (verdict != Verdict::Provable) {
-            slot = {runtime.LastStreamUniformRef(), epoch, device_addr, sum, ram_hash, size, tracked, has_sum};
-        }
-        return true;
-    }
-}
-
-template <class P>
-bool BufferCache<P>::BindStreamUniformReused(size_t stage, u32 index, u32 binding_index, DAddr device_addr, u32 size) {
-    if constexpr (IS_OPENGL || !requires { runtime.StreamEpoch(); }) {
-        return false;
-    } else {
-        namespace U = VideoCommon::UniformStreamReuse;
-        namespace BackStats = VideoCommon::BackStats;
-        using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
-        using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
-        auto& counters = BackStats::shared.uniform_stream_reuse;
-        const bool stats = BackStats::Enabled();
-        // The statistics that read the bytes this bind copies (V10.3) keep the path they had.
-        if (size > U::MaxBytes || BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full) ||
-            BackStats::Probes(BackStatsGroup::Storage, BackStatsLevel::Full)) {
-            if (stats) {
-                BackStats::Add(counters.direct_skips, 1);
-            }
-            return false;
-        }
-        // The guest's bytes: in place when the range is one contiguous run of a device page, else read once.
-        const u8* current = nullptr;
-        if ((device_addr & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
-            current = device_memory.template GetPointer<u8>(device_addr);
-        }
-        if (current == nullptr) {
-            device_memory.ReadBlockUnsafe(device_addr, uniform_reuse_scratch.data(), size);
-            current = uniform_reuse_scratch.data();
-        }
-        const u64 epoch = runtime.StreamEpoch();
-        const auto verdict = uniform_reuse->Find(stage, index, device_addr, size, epoch, current);
-        using Kind = typename StreamUniformTable::Verdict::Kind;
-        if (verdict.kind == Kind::Hit) {
-            if (uniform_reuse_mode == U::Mode::Verify) {
-                // What on would bind: the earlier copy as the GPU reads it, against the guest's bytes now.
-                if (verdict.copy->ref.mapped == nullptr ||
-                    std::memcmp(verdict.copy->ref.mapped, current, size) != 0) {
-                    BackStats::Add(counters.verify_mismatches, 1);
-                    static Common::LogBudget budget{8};
-                    if (const auto note = budget.Next(); note.log) {
-                        LOG_ERROR(HW_GPU,
-                                  "[UniformStreamReuse] verify: the reused copy of stage {} slot {} ({:#x}, {} bytes, "
-                                  "tick {}) differs from the guest's bytes; {} in this session",
-                                  stage, index, device_addr, size, epoch, note.total);
-                    }
-                }
-                return false; // verify binds as off
-            }
-            runtime.RebindStreamUniform(verdict.copy->ref, size);
-            if (stats) {
-                BackStats::Add(counters.hits, 1);
-                BackStats::Add(counters.bytes_saved, size);
-            }
-            return true;
-        }
-        if (verdict.kind == Kind::Direct) {
-            if (stats) {
-                BackStats::Add(counters.direct_skips, 1);
-            }
-            return false;
-        }
-        // Miss: the entry takes the bytes once, and the stream gets the entry's bytes (what was compared is what binds).
-        std::memcpy(verdict.fill->data, current, size);
-        const std::span<u8> span = runtime.BindMappedUniformBuffer(stage, binding_index, size);
-        std::memcpy(span.data(), verdict.fill->data, size);
-        uniform_reuse->Commit(*verdict.fill, runtime.LastStreamUniformRef(), device_addr, size, epoch);
-        if (stats) {
-            BackStats::Add(counters.misses, 1);
-        }
-        return true;
-    }
 }
 
 template <class P>
@@ -2850,13 +2654,10 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
                                         Compute&& compute) {
     namespace G = VideoCommon::GeometryBindingMemo;
     namespace BackStats = VideoCommon::BackStats;
-    if (geometry_memo_mode == G::Mode::Off) {
-        return compute();
-    }
     auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
     const Binding* const kept = geometry_update_memo.Find(slot, key);
-    if (kept != nullptr && geometry_memo_mode == G::Mode::On) {
+    if (kept != nullptr) {
         if (stats) {
             BackStats::Add(counters.update_hits, 1);
         }
@@ -2868,20 +2669,7 @@ Binding BufferCache<P>::GeometryBinding(size_t slot, VideoCommon::GeometryBindin
         return *kept;
     }
     const Binding computed = compute();
-    if (kept != nullptr) { // verify: what on would have given
-        if (kept->device_addr != computed.device_addr || kept->size != computed.size ||
-            kept->buffer_id != computed.buffer_id) {
-            BackStats::Add(counters.verify_mismatches, 1);
-            static Common::LogBudget budget{8};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "[GeometryBindMemo] verify: slot {} kept {:#x}+{:#x} (buffer {}) but computed {:#x}+{:#x} "
-                          "(buffer {}); {} in this session",
-                          slot, kept->device_addr, kept->size, kept->buffer_id.index, computed.device_addr,
-                          computed.size, computed.buffer_id.index, note.total);
-            }
-        }
-    } else if (stats) {
+    if (stats) {
         BackStats::Add(counters.update_misses, 1);
     }
     // Kept for the buffer set as it is now (the computation may have made a buffer), and only when no mapping change
@@ -2909,7 +2697,7 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     namespace G = VideoCommon::GeometryBindingMemo;
     namespace BackStats = VideoCommon::BackStats;
     // Not with GPU accuracy high, where synchronizations follow stricter rules (32.30).
-    if (geometry_memo_mode == G::Mode::Off || Settings::IsGPULevelHigh()) {
+    if (Settings::IsGPULevelHigh()) {
         SynchronizeBuffer(buffer, device_addr, size);
         return;
     }
@@ -2920,22 +2708,8 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,
                    .size = size, .dirty_sum = before};
     if (have_before && sync_memo.Clean(slot, key)) {
-        if (geometry_memo_mode == G::Mode::On) {
-            if (stats) {
-                BackStats::Add(hits, 1);
-            }
-            return;
-        }
-        // Verify: the sync on would skip must upload nothing.
-        if (!SynchronizeBuffer(buffer, device_addr, size)) {
-            BackStats::Add(counters.verify_mismatches, 1);
-            static Common::LogBudget budget{8};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_GPU,
-                          "[GeometryBindMemo] verify: slot {} would have skipped the sync of {:#x}+{:#x} (buffer {}), "
-                          "which uploaded; {} in this session",
-                          slot, device_addr, size, buffer_id.index, note.total);
-            }
+        if (stats) {
+            BackStats::Add(hits, 1);
         }
         return;
     }

@@ -114,10 +114,8 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         Tegra::Engines::AcquireAnswer::SessionPublishedWords().Reset();
         Tegra::Engines::AcquireAnswer::publishing_enabled.store(true, std::memory_order_relaxed);
     }
-    // front_publish (ring_publish.h): read at each start; the back has not waited anywhere yet.
-    publish_mode = Core::Policy::Session().front_publish == Core::Policy::FrontPublish::BackIdle
-                       ? RingPublish::Mode::BackIdle
-                       : RingPublish::Mode::Batch;
+    // front_publish (ring_publish.h; back-idle since E1-B): set at each start; the back has not waited anywhere yet.
+    publish_mode = RingPublish::Mode::BackIdle;
     SetPublishEvery(PublishEvery);
     back_idle_at.store(RingPublish::NotIdle, std::memory_order_relaxed);
     back_thread = std::jthread([this](std::stop_token stop_token) { BackLoop(stop_token); });
@@ -169,9 +167,9 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         release_notes = std::make_unique<Tegra::Engines::AcquireAnswer::ReleaseNotes>();
         BackStats::shared.acquire_answer.mode.store(static_cast<u8>(Core::Policy::Session().acquire_answer),
                                                     std::memory_order_relaxed); // the "Acquire answer" line prints
-        // SL-4 (docs/critical-path-study.md 8.6): front_release_notes=all also notes 3D reports, copy semaphores and
-        // PCAS-launched QMD releases.
-        all_release_notes = Core::Policy::Session().front_release_notes_all;
+        // SL-4 (docs/critical-path-study.md 8.6): the front also notes 3D reports, copy semaphores and PCAS-launched QMD
+        // releases (front_release_notes=all, always since E1-B).
+        all_release_notes = true;
     }
     ++starts;
     last_compute_entry = 0;
@@ -588,7 +586,7 @@ size_t GpuSplit::Execute(const u64* entry, const u64* next) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
             ConsumeSinkTimed(engine, *system); // the sink first: its entries come before this write
             const BackStats::MacroWriteScope macro_writes; // D3: applied as a macro's
-            // docs/draw-path-plan.md 23 (RR1 item 1): the front marked the write quiet (policy on, method not executable);
+            // docs/draw-path-plan.md 23 (RR1 item 1): the front marked the write quiet (method not executable);
             // the mask is asked again here. Then the write is what Maxwell3D::ConsumeSinkImpl does for the same entry. A
             // write that executes nothing cannot set the native failure flags, so leaving ClearNativeFailures out stays as
             // it was for every macro write.
@@ -684,14 +682,11 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
                                                VideoCommon::BackStatsSelection::Level::Full);
     // V10.3 item 6: BackStats::TriggeredWork after the last entry, to tell what each entry set off.
     u64 triggered_last = ring_probes ? BackStats::TriggeredWork() : 0;
-    // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): Execute sees the next published word, so a macro's upload
-    // word that the next entry continues is held. Read once: the policy is fixed for the process.
-    const bool upload_runs = Core::Policy::Session().inline_upload_runs == Core::Policy::InlineUploadRuns::Run;
-    if (upload_runs) {
-        LOG_INFO(HW_GPU, "[InlineUploadRuns] inline_upload_runs=run: a compute macro's upload words that follow each other "
-                         "in the ring are written as one inline upload per 4 KiB page (experiment, docs/draw-path-plan.md "
-                         "32.199)");
-    }
+    // docs/draw-path-plan.md 32.199 (inline_upload_runs=run, always since E1-B): Execute sees the next published word, so a
+    // macro's upload word that the next entry continues is held.
+    const bool upload_runs = true;
+    LOG_INFO(HW_GPU, "[InlineUploadRuns] a compute macro's upload words that follow each other in the ring are written as "
+                     "one inline upload per 4 KiB page (docs/draw-path-plan.md 32.199)");
     while (!stop_token.stop_requested()) {
         u64 available = published.load(std::memory_order_acquire);
         if (available == read_position) {

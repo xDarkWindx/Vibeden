@@ -114,10 +114,10 @@ GCB_SCOPE = ('BackStats levels: the guest callback notes count by core, mark the
 SUPERSEDED = 'BackStats levels: the P8 line says the superseded target sweep and takes its counters (7.10.37)'
 MOB_LINE = ('BackStats levels: the macro_on_back line prints while a front state runs the policy, right after the macro '
             'memory read lines; escapes, demotions and verify differences are its alarm')
-BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, '
-            'right after the draw sides parallel line; taken every window')
+BCM_LINE = ('BackStats levels: the buffer commands line (PD-2 E1) prints at every level while the runtime stages (not direct); '
+            'taken every window')
 RTH_LINE = ('BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right '
-            'after the buffer commands line; taken every window, its owner checks kept; verify adds the view\'s checks (E3)')
+            'after the buffer commands line; taken every window, its owner checks kept')
 AAN_LINE = ('BackStats levels: the acquire answer line (C-3 relaxed) prints at every level while acquire_answer is not '
             'drain; taken every window')
 RPU_LINE = ('BackStats levels: the split handoffs line says the front\'s publishes by cause (front_publish); taken every '
@@ -147,25 +147,16 @@ MUTATIONS = [
      'shared.acquire_answer.fresh.seen.store(t.fresh.seen); return t; }();', [AAN_LINE]),
     # render_thread (video_core/render_thread.h): the line printed under off, silent when refused, its window not taken, in
     # a level the default selection does not print, or its ring capacity wrong.
-    ('rth-line-when-off', 'render.mode != RenderThread::Mode::Off || render.refused_parallel', 'true', [RTH_LINE]),
-    ('rth-line-not-when-refused', 'render.mode != RenderThread::Mode::Off || render.refused_parallel',
-     'render.mode != RenderThread::Mode::Off', [RTH_LINE]),
+    ('rth-line-when-off', 'render.mode != RenderThread::Mode::Off) {', 'true) {', [RTH_LINE]),
     ('rth-not-taken', 'const RenderThread::Counters::Snapshot render = RenderThread::stats.Take();',
      'const RenderThread::Counters::Snapshot render = [] { auto s = RenderThread::stats.Take(); '
      'RenderThread::stats.lent.store(s.lent); return s; }();', [RTH_LINE]),
-    ('rth-line-full', 'STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm, "{}{}",',
-     'STATS_LINE(Perf, Full, render.OwnerProblems() != 0 || view_alarm, "{}{}",', [RTH_LINE]),
-    # E3 (render_view.h): the view part printed outside verify, or its window not taken.
-    ('rth-view-not-verify', 'render.mode == RenderThread::Mode::Verify ? RenderView::FormatChecks(view, seconds)',
-     'render.mode != RenderThread::Mode::Off ? RenderView::FormatChecks(view, seconds)', [RTH_LINE]),
-    ('rth-view-not-taken', 'const RenderView::CheckSnapshot view = RenderView::checks.Take();',
-     'const RenderView::CheckSnapshot view = [] { auto s = RenderView::checks.Take(); '
-     'RenderView::checks.compared.store(s.compared); return s; }();', [RTH_LINE]),
+    ('rth-line-full', 'STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm, "{}{}{}{}{}{}",',
+     'STATS_LINE(Perf, Full, render.OwnerProblems() != 0 || view_alarm || seal_alarm, "{}{}{}{}{}{}",', [RTH_LINE]),
+    # rth-view-not-taken left with render_thread=verify (E1-B): the view's checks only count under verify, which is gone.
     # buffer_commands (video_core/buffer_commands.h): the line printed under direct, silent when refused, its window not
     # taken, or in a level the default selection does not print.
-    ('bcm-line-when-direct', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel', 'true', [BCM_LINE]),
-    ('bcm-line-not-when-refused', 'commands.mode != BufferCommands::Mode::Direct || commands.refused_parallel',
-     'commands.mode != BufferCommands::Mode::Direct', [BCM_LINE]),
+    ('bcm-line-when-direct', 'commands.mode != BufferCommands::Mode::Direct) {', 'true) {', [BCM_LINE]),
     ('bcm-not-taken', 'const BufferCommands::Stats commands = BufferCommands::stats.Take();',
      'const BufferCommands::Stats commands = BufferCommands::stats;', [BCM_LINE]),
     ('bcm-line-full', 'STATS_LINE(Perf, Basic, false, "{}", BufferCommands::FormatLine(commands, seconds));',
@@ -306,17 +297,11 @@ MUTATIONS = [
     # 3.38: the census is asked at every level again.
     ('census-always-asked', 'if (BackStatsSelection::Prints(selection, BackStatsSelection::Group::Textures, BackStatsSelection::Level::Medium,\n                                       false)) {',
      'if (true) {', [CENSUS]),
-    # 3.38: the draw sides parallel line prints whatever the policy.
-    ('parallel-line-always', 'Core::Policy::Session().draw_sides_parallel) {', 'true) {', [PER_LEVEL, POLICY]),
     # 3.38: the GPU-written list line prints whatever the policy.
     ('gpu-lists-line-always', 'if (!emit || Core::Policy::Session().gpu_written_lists_cut) {', 'if (true) {', [POLICY]),
-    # QR-1: the QMD reads line prints with the policy at flush too.
-    ('qmd-line-always', 'qmd_mode != QmdRead::Mode::Flush) {', 'true) {', [POLICY]),
     # draw-path-plan 32.215: the read back line prints with fence too.
     ('read-back-line-always', '            read_back != Core::Policy::NativeReadBack::Fence) {\n            STATS_LINE(Storage, Medium, false,\n                       "Read back (native_read_back',
      '            true) {\n            STATS_LINE(Storage, Medium, false,\n                       "Read back (native_read_back', [POLICY]),
-    # draw-path-plan 32.215: the inline upload runs line prints with word too.
-    ('upload-runs-line-always', 'runs_mode != InlineUploadRuns::Mode::Word) {', 'true) {', [POLICY]),
     # 3.38: the short form of an alarm prints without the alarm.
     ('alarm-only-ignores-alarm', '        if (emit && (alarm)) {', '        if (emit) {', [ALARMS]),
     # 3.38: the draw ends line keeps its full form below its level (zeros for what was not counted).
@@ -435,7 +420,7 @@ HEADER_MUTATIONS = [
     ('lock-bucket-not-gated', '            if (Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)) {\n                Add(counters.count, 1);',
      '            if (true) {\n                Add(counters.count, 1);', [LOCKS]),
     # 3.38: Mark stamps whenever the statistics are on, or never moves the clock of the spans.
-    ('mark-not-gated', 'if (SpanProbes() && !DrawSideWorker::OnHelper()) {', 'if (!DrawSideWorker::OnHelper()) {', [SPAN_GATE]),
+    ('mark-not-gated', 'if (SpanProbes()) {\n        const u64 now = Stamp();', 'if (true) {\n        const u64 now = Stamp();', [SPAN_GATE]),
     ('prepare-end-is-last-span', 'return SpanProbes() ? draw_thread.last : Stamp();', 'return draw_thread.last;', [SPAN_GATE]),
     # 3.38: the guest callbacks count at the basic level.
     ('gcb-probes-basic', 'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);\n}\n/// Counts one JIT',

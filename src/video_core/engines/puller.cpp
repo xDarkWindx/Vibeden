@@ -307,17 +307,11 @@ bool EqualLatched() {
     return latched;
 }
 
-// SL-2 (docs/critical-path-study.md 8.6): policy release_landing, read once by the front.
-bool ReleaseLandingFenced() {
-    static const bool fenced = Core::Policy::Session().release_landing_fenced;
-    return fenced;
-}
-
 // Whether a suspension holds its met answer until the step resumes the channel (AcquireAnswer::ResumeMemo): only with the
-// modes that defer landings (release_landing=fenced) or take the latch (acquire_equal=latched, the default since
-// docs/draw-path-plan.md 32.215); without them each look is decided afresh, as before.
+// latch (acquire_equal=latched, the default since docs/draw-path-plan.md 32.215); without it each look is decided afresh,
+// as before.
 bool KeepsMetAnswer() {
-    static const bool keeps = ReleaseLandingFenced() || EqualLatched();
+    static const bool keeps = EqualLatched();
     return keeps;
 }
 
@@ -612,13 +606,6 @@ bool Puller::LookAtNativeAcquire(DmaPusher& dma_pusher, bool idle) {
         // finishing (or, with delayed fence operations, on the next fence): wait for it once per suspension, as the
         // acquire did before; later idle turns only release what the GPU finished. Busy turns and force: nothing.
         NativeAcquireFences::Action check = acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle);
-        if (check == NativeAcquireFences::Action::Force && ReleaseLandingFenced()) {
-            // SL-2: no forced wait on the idle turn either.
-            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
-            }
-            check = NativeAcquireFences::Action::Release;
-        }
         switch (check) {
         case NativeAcquireFences::Action::None:
             break;
@@ -798,14 +785,9 @@ void Puller::ProcessSemaphoreTriggerMethod(DmaPusher& dma_pusher) {
                     if (NativeAcquireFences::ReadsFenceWork(fences_mode)) {
                         fence_work = dma_pusher.rasterizer->PendingFenceWork();
                     }
-                    // SL-2 (release_landing=fenced): the releases land behind their own fences, after the downloads
-                    // before them; the unmet acquire only releases what the GPU finished and suspends.
                     const bool force_at_acquire =
                         NativeAcquireFences::AtAcquire(fences_mode, fence_work) == NativeAcquireFences::Action::Force;
-                    if (force_at_acquire && ReleaseLandingFenced() && BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                        BackStats::Add(BackStats::shared.landing_forced_waits_avoided, 1);
-                    }
-                    if (force_at_acquire && !ReleaseLandingFenced()) {
+                    if (force_at_acquire) {
                         word = ForceFencesForAcquire(dma_pusher, regs.semaphore_address.SemaphoreAddress(), probe,
                                                      BackStats::shared.acquire_fence_ticks,
                                                      NativeAcquireFences::ReadsFenceWork(fences_mode) ? &fence_work

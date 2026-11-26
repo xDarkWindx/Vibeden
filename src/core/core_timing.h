@@ -132,15 +132,6 @@ public:
     /// Returns the current GPU tick value.
     u64 GetGPUTicks() const;
 
-    /// docs/draw-path-plan.md 34 (guest_counter_read=inline): an aligned 8-byte word, non-zero while ScaleClockTicks is not
-    /// the identity (a CPU clock multiplier other than normal, or sync_core_speed). The 64-bit JIT's inline counter read
-    /// loads it with one plain 64-bit load (atomic on x86-64, no barrier) and calls back while it is non-zero. Written by
-    /// Initialize and by every Advance (the timer thread): a multiplier changed while running reaches the inline reads at
-    /// the next Advance at the latest (declared; the counter already jumps at such a change).
-    [[nodiscard]] const std::atomic<u64>* GuestCounterScaledWord() const noexcept {
-        return &guest_counter_scaled;
-    }
-
     [[nodiscard]] std::chrono::microseconds GetGlobalTimeUs() const noexcept;
     [[nodiscard]] std::chrono::nanoseconds GetGlobalTimeNs() const noexcept;
 
@@ -183,12 +174,6 @@ public:
 
     /// The CPU clock multiplier and the speed limit applied to a CNTPCT value (shared by both getters).
     u64 ScaleClockTicks(u64 fres) const;
-
-    /// See GuestCounterScaledWord.
-    std::atomic<u64> guest_counter_scaled{};
-    static_assert(sizeof(std::atomic<u64>) == sizeof(u64) && std::atomic<u64>::is_always_lock_free,
-                  "the JIT reads guest_counter_scaled with one plain 64-bit load");
-    void NoteGuestCounterScale();
 };
 
 /// Creates a core timing event with the given name and callback.

@@ -54,9 +54,8 @@ TEST_CASE("policy vk_pipeline_cache: driver and app are the same on every driver
 TEST_CASE("policy vk_pipeline_cache: the registry's projection maps to the same mode", "[policy-pure]") {
     // A stand-in with the registry's enumerators (the real one is mapped in vk_pipeline_cache.cpp; including the registry
     // here would make this file depend on Core::Policy::Session).
-    enum class Registry : std::uint8_t { Auto, Driver, App };
+    enum class Registry : std::uint8_t { Auto, App };
     CHECK(PCO::FromPolicy(Registry::Auto) == Mode::Auto);
-    CHECK(PCO::FromPolicy(Registry::Driver) == Mode::Driver);
     CHECK(PCO::FromPolicy(Registry::App) == Mode::App);
 }
 

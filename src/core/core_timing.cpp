@@ -69,7 +69,6 @@ CoreTiming::~CoreTiming() {
 
 void CoreTiming::Initialize(std::function<void()>&& on_thread_init_) {
     Reset();
-    NoteGuestCounterScale();
     on_thread_init = std::move(on_thread_init_);
     event_fifo_id = 0;
     cpu_ticks = 0;
@@ -252,13 +251,6 @@ u64 CoreTiming::ScaleClockTicks(u64 fres) const {
     return fres;
 }
 
-void CoreTiming::NoteGuestCounterScale() {
-    // The two conditions under which ScaleClockTicks changes a value (below).
-    const bool scaled = CpuClockTargetMhz(Settings::values.cpu_clock.GetValue()) != CPU_CLOCK_BASE_MHZ ||
-                        Settings::values.sync_core_speed.GetValue();
-    guest_counter_scaled.store(scaled ? 1 : 0, std::memory_order_relaxed);
-}
-
 u64 CoreTiming::GetGPUTicks() const {
     return is_multicore
         ? Common::g_wall_clock.GetGPUTick()
@@ -267,7 +259,6 @@ u64 CoreTiming::GetGPUTicks() const {
 
 std::optional<s64> CoreTiming::Advance() {
     std::scoped_lock lock{advance_lock, basic_lock};
-    NoteGuestCounterScale();
     global_timer = GetGlobalTimeNs().count();
 
     while (!event_queue.empty() && event_queue.top().time <= global_timer) {

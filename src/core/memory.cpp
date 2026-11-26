@@ -579,10 +579,10 @@ struct Memory::Impl {
         const bool stats = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                              VideoCommon::BackStatsSelection::Level::Medium);
         if (!read_traps_policy) [[unlikely]] {
-            // Only native_read_back=trap arms: an arm without it is a defect of the caller, said and dropped.
+            // Only a native_read_back mode with traps arms: an arm without one is a defect of the caller, said and dropped.
             static Common::LogBudget budget{4};
             if (const auto note = budget.Next(); note.log) {
-                LOG_ERROR(HW_Memory, "[ReadBack] read trap armed at {:#x} ({} bytes) without native_read_back=trap; "
+                LOG_ERROR(HW_Memory, "[ReadBack] read trap armed at {:#x} ({} bytes) with native_read_back=fence; "
                                      "ignored; {} in this session", vaddr, size, note.total);
             }
             return;
@@ -603,7 +603,7 @@ struct Memory::Impl {
         static std::once_flag mode_logged;
         std::call_once(mode_logged, [selective] {
             LOG_INFO(HW_Memory,
-                     "[ReadBack] native_read_back=trap: GPU writes of native channels arm read traps; read protection: {}",
+                     "[ReadBack] native_read_back with traps: GPU writes of native channels arm read traps; read protection: {}",
                      selective ? "selective (reactive flushing off: only armed pages, until their first read)"
                                : "the blanket one (reactive flushing on, or no fastmem): armed pages drop the cores' "
                                  "read areas");

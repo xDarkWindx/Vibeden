@@ -20,7 +20,6 @@
 #include "common/thread_worker.h"
 #include "shader_recompiler/shader_info.h"
 #include "video_core/draw_path_stats.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/draw_split.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
@@ -120,7 +119,6 @@ public:
         GuestDescriptorQueue& guest_descriptor_queue,
         DescriptorBufferRing& descriptor_buffer_ring, Common::ThreadWorker* worker_thread,
         PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
-        VideoCommon::DrawSideWorker::Worker& draw_side_worker,
         const GraphicsPipelineCacheKey& key,
         std::shared_ptr<const GraphicsShaderModules> modules,
         const std::array<const Shader::Info*, NUM_STAGES>& infos);
@@ -226,7 +224,7 @@ public:
     }
     /// PD-2 E4d: whether ConfigureSplitImpl takes this pipeline (no texture or image buffer descriptors).
     [[nodiscard]] bool UsesSplitBody() const noexcept {
-        return draw_sides_split && split_body;
+        return split_body;
     }
 
 private:
@@ -312,21 +310,10 @@ private:
     std::atomic_bool is_built{false};
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
-    /// Policy buffer_table_depth_compare=null (docs/native-shader-gaps.md S16.37), read once when the pipeline is
-    /// created: depth-compare descriptors of buffer-backed texture tables bind the null view.
-    const bool null_depth_compare_tables{Core::Policy::Session().buffer_table_depth_compare_null};
-    /// Policy draw_sides=split (docs/draw-path-plan.md 24.3), read once when the pipeline is created; true for parallel too.
-    const bool draw_sides_split{Core::Policy::Session().draw_sides_split};
-    /// Policy draw_sides=parallel (docs/draw-path-plan.md 26, PD-1b), read once when the pipeline is created: the split body
-    /// runs its texture side on the helper thread of the back (the pipeline cache's worker) while the back runs the buffer
-    /// side.
-    const bool draw_sides_parallel{Core::Policy::Session().draw_sides_parallel};
-    /// The helper thread of the back thread (one per pipeline cache, so per rasterizer; stopped with it).
-    VideoCommon::DrawSideWorker::Worker& side_worker;
-    /// The pipeline takes the split body: the policy says split, the entry ranges tile the layout and no stage has texture or
-    /// image buffer descriptors (their view and their binding need both caches). Set by the constructor.
+    /// The pipeline takes the split body (docs/draw-path-plan.md 24.3): the entry ranges tile the layout and no stage has
+    /// texture or image buffer descriptors (their view and their binding need both caches). Set by the constructor.
     bool split_body{false};
-    /// Why the pipeline takes the legacy body under draw_sides=split (valid when draw_sides_split and not split_body).
+    /// Why the pipeline takes the legacy body (valid when not split_body).
     VideoCommon::DrawSides::LegacyReason legacy_under_split_reason{VideoCommon::DrawSides::LegacyReason::TextureBuffers};
     /// Where each (stage, side) writes its entries in the range a draw acquires (video_core/draw_split.h).
     VideoCommon::DrawSplit::DrawRanges descriptor_ranges{};

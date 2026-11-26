@@ -641,34 +641,4 @@ TEST_CASE("Instance loop: random streams draw the same with and without the skip
     CHECK(total_vertex > 1000);
 }
 
-TEST_CASE("Instance loop: with the policy off nothing is left out, as before C-2", "[front-instance-loop]") {
-    // docs/native-shader-gaps.md S16.37: front_instance_loop=off. The same front as the skipping one, its tracker set
-    // as Maxwell3D::Front sets it from the policy: every write reaches the back.
-    Pair p;
-    p.skipped.loop.SetSkipping(false);
-    p.Write(VbCount, 6);
-    p.Write(DrawBegin, BeginWord(First, 4));
-    p.Write(DrawEnd, 0);
-    for (int i = 0; i < 5; ++i) {
-        p.Write(DrawBegin, BeginWord(Subsequent, 4));
-        p.Write(VbCount, 6);
-        p.Write(DrawEnd, 0);
-    }
-    p.Fence();
-    p.Write(DrawBegin, BeginWord(First, 4));
-    p.Write(DrawEnd, 0);
-    p.CheckSame();
-    CHECK(p.skipped.skipped_ends == 0);
-    CHECK(p.skipped.skipped_vertex == 0);
-    CHECK(p.skip_back.accumulated == p.full_back.accumulated);
-    // The beliefs are still followed, and a Reset keeps the policy.
-    CHECK(p.skipped.loop.InInstanceLoop() == false);
-    p.Write(DrawBegin, BeginWord(Subsequent, 4));
-    CHECK(p.skipped.loop.InInstanceLoop());
-    p.skipped.loop.Reset();
-    p.Write(DrawBegin, BeginWord(Subsequent, 4));
-    p.Write(DrawEnd, 0);
-    CHECK(p.skipped.skipped_ends == 0);
-}
-
 } // namespace Tegra::Engines

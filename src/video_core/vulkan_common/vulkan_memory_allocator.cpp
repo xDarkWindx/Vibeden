@@ -29,7 +29,6 @@
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "common/settings.h"
-#include "video_core/draw_side_worker.h"
 
 namespace Vulkan {
 
@@ -171,7 +170,6 @@ MemoryCommit &MemoryCommit::operator=(MemoryCommit &&rhs) noexcept {
 
 std::span<u8> MemoryCommit::Map()
 {
-    DRAW_SIDE_BACK_ONLY(Allocator, Map());
     if (!allocation) return {};
     if (!mapped_ptr) {
         if (vmaMapMemory(allocator, allocation, &mapped_ptr) != VK_SUCCESS) return {};
@@ -183,7 +181,6 @@ std::span<u8> MemoryCommit::Map()
 
 std::span<const u8> MemoryCommit::Map() const
 {
-    DRAW_SIDE_BACK_ONLY(Allocator, Map());
     if (!allocation) return {};
     if (!mapped_ptr) {
         void *p = nullptr;
@@ -197,7 +194,6 @@ std::span<const u8> MemoryCommit::Map() const
 
 void MemoryCommit::Unmap()
 {
-    DRAW_SIDE_BACK_ONLY(Allocator, Unmap());
     if (allocation && mapped_ptr) {
         vmaUnmapMemory(allocator, allocation);
         mapped_ptr = nullptr;
@@ -205,7 +201,6 @@ void MemoryCommit::Unmap()
 }
 
 void MemoryCommit::Release() {
-    DRAW_SIDE_BACK_ONLY(Allocator, Release());
     if (allocation && allocator) {
         // Log GPU memory deallocation
         if (GPU::Logging::IsActive() &&
@@ -254,7 +249,6 @@ MemoryAllocator::MemoryAllocator(const Device &device_)
 MemoryAllocator::~MemoryAllocator() = default;
 
 MemoryAllocator::BlockStatistics MemoryAllocator::GetBlockStatistics() const {
-    DRAW_SIDE_BACK_ONLY(Allocator, GetBlockStatistics());
     VmaBudget budgets[VK_MAX_MEMORY_HEAPS]{};
     vmaGetHeapBudgets(allocator, budgets);
     const VkPhysicalDeviceMemoryProperties* heaps{};
@@ -274,7 +268,6 @@ MemoryAllocator::BlockStatistics MemoryAllocator::GetBlockStatistics() const {
 
 vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci) const
 {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateImage(ci));
     const VmaAllocationCreateInfo alloc_ci = {
             .flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT,
             .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
@@ -307,7 +300,6 @@ vk::Image MemoryAllocator::CreateImage(const VkImageCreateInfo &ci) const
 }
 
 vk::Image MemoryAllocator::TryCreateDedicatedImage(const VkImageCreateInfo &ci) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, TryCreateDedicatedImage(ci));
     // Dedicated: a short-lived image the size of a whole texture would otherwise stay as a hole
     // in a shared block after it is freed (Frizti/Fritchii 4f5c5314, TryCreateImage, measured
     // there as about 1 GB of idle blocks; here it is read from allocator reserved vs allocated).
@@ -347,19 +339,16 @@ vk::Image MemoryAllocator::TryCreateDedicatedImage(const VkImageCreateInfo &ci) 
 }
 
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateBuffer(ci, usage));
     return CreateAlignedBuffer(ci, usage, 1, true);
 }
 
 vk::Buffer MemoryAllocator::CreateBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                          VkDeviceSize min_alignment) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateBuffer(ci, usage, min_alignment));
     return CreateAlignedBuffer(ci, usage, min_alignment, true);
 }
 
 vk::Buffer MemoryAllocator::CreateBufferOverBudget(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                                    VkDeviceSize min_alignment) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateBufferOverBudget(ci, usage, min_alignment));
     // Lote A (docs/architecture-plan.md 14, A3): the caller already tried within the budget and released what it could.
     static std::atomic<u64> over_budget{};
     if (const u64 count = ++over_budget; count <= 8 || std::has_single_bit(count)) {
@@ -371,7 +360,6 @@ vk::Buffer MemoryAllocator::CreateBufferOverBudget(const VkBufferCreateInfo &ci,
 
 vk::Buffer MemoryAllocator::CreateAlignedBuffer(const VkBufferCreateInfo &ci, MemoryUsage usage,
                                                 VkDeviceSize min_alignment, bool within_budget) const {
-    DRAW_SIDE_BACK_ONLY(Allocator, CreateAlignedBuffer(ci, usage, min_alignment, within_budget));
     // MESA will do memcpy() if not marked as host cached, so just force mark it for most buffers
     auto const anv_flags = (usage == MemoryUsage::Stream
         && device.GetDriverID() == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA)
@@ -431,7 +419,6 @@ vk::Buffer MemoryAllocator::CreateAlignedBuffer(const VkBufferCreateInfo &ci, Me
 
 MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsage usage)
 {
-    DRAW_SIDE_BACK_ONLY(Allocator, Commit(reqs, usage));
     const auto vma_usage = MemoryUsageVma(usage);
     VmaAllocationCreateInfo ci{};
     ci.flags = VMA_ALLOCATION_CREATE_WITHIN_BUDGET_BIT | MemoryUsageVmaFlags(usage);
@@ -467,7 +454,6 @@ MemoryCommit MemoryAllocator::Commit(const VkMemoryRequirements &reqs, MemoryUsa
 }
 
 MemoryCommit MemoryAllocator::Commit(const vk::Buffer &buffer, MemoryUsage usage) {
-    DRAW_SIDE_BACK_ONLY(Allocator, Commit(buffer, usage));
     // Allocate memory appropriate for this buffer automatically
     const auto vma_usage = MemoryUsageVma(usage);
 

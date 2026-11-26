@@ -52,7 +52,6 @@
 #include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
 #include "video_core/draw_shortcuts.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/health.h"
@@ -811,8 +810,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                      descriptor_buffer_ring, render_pass_cache, buffer_cache, texture_cache,
                      gpu.ShaderNotify()),
       accelerate_dma(buffer_cache, texture_cache, scheduler),
-      fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler),
-      wfi_event(device.GetLogical().CreateEvent()) {
+      fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
     scheduler.SetQueryCache(query_cache);
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
@@ -823,15 +821,12 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     pipeline_cache.SetFrameStats(&gpu.FrameStats());
     texture_cache.SetFrameStats(&gpu.FrameStats());
     // docs/draw-path-plan.md 20.1: the quiet-bit map of the invalidation readers and the arming sites of the caches. Created
-    // before any cache is used; with `off` nothing is allocated and every hook is one test of a null pointer.
-    VideoCommon::BeginSessionQuietPages(Core::Policy::Session().quiet_invalidations_on);
-    if (Core::Policy::Session().quiet_invalidations_on) {
-        LOG_INFO(Render_Vulkan,
-                 "[QuietInvalidations] quiet_invalidations=on: a FlushCaching batch or an inline upload whose 4 KiB pages all "
-                 "carry the quiet bit is not given to the caches and takes none of their locks; the bits are set after a "
-                 "locked pass found nothing to do and cleared by every site that can make an invalidation do something "
-                 "(docs/draw-path-plan.md 20.1)");
-    }
+    // before any cache is used; on the other backends it stays null and every hook is one test of a null pointer.
+    VideoCommon::BeginSessionQuietPages();
+    LOG_INFO(Render_Vulkan,
+             "[QuietInvalidations] a FlushCaching batch or an inline upload whose 4 KiB pages all carry the quiet bit is not "
+             "given to the caches and takes none of their locks; the bits are set after a locked pass found nothing to do and "
+             "cleared by every site that can make an invalidation do something (docs/draw-path-plan.md 20.1)");
     // docs/draw-path-plan.md 16.1: a diagnostic that removes the GPU's work to read the ceiling of the frame rate. Read
     // once; with `off` nothing is said and nothing below this line runs differently.
     diag_skip = static_cast<VideoCommon::DiagSkip::Mode>(Core::Policy::Session().diag_skip);
@@ -854,23 +849,16 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     // docs/draw-path-plan.md 29 (PD-2 E2): the render thread. Off: no thread, and a draw entry tests one null pointer.
     namespace RT = VideoCommon::RenderThread;
     RT::fatal_halt.store(false, std::memory_order_relaxed);
-    if (const auto mode = static_cast<RT::Mode>(Core::Policy::Session().render_thread); mode != RT::Mode::Off) {
+    if (Core::Policy::Session().render_thread == Core::Policy::RenderThread::On) {
+        const RT::Mode mode = RT::Mode::On;
         RT::stats.mode.store(static_cast<u8>(mode), std::memory_order_relaxed);
         // E4 (render_thread=on): the reference keeps its one follower off on AMD's proprietary driver after a device
         // loss; so does this one, said here (no per-game test: a driver).
         const bool amd_proprietary = device.GetDriverID() == VK_DRIVER_ID_AMD_PROPRIETARY;
-        if (Core::Policy::Session().draw_sides_parallel) {
-            // The parallel texture side has its own helper and back-only gate around the thread that prepares the draw;
-            // lending the draw under it is not designed.
-            RT::stats.refused_parallel.store(true, std::memory_order_relaxed);
-            LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread={} refused with draw_sides=parallel: draws run on the "
-                                     "thread that prepares them (off)",
-                      RT::ModeName(mode));
-        } else if (mode == RT::Mode::On && amd_proprietary) {
+        if (amd_proprietary) {
             RT::stats.mode.store(static_cast<u8>(RT::Mode::Off), std::memory_order_relaxed);
             LOG_ERROR(Render_Vulkan, "[RenderThread] render_thread=on refused on AMD's proprietary driver (device losses in "
-                                     "the reference): draws run on the thread that prepares them (off); lent and verify "
-                                     "stay selectable");
+                                     "the reference): draws run on the thread that prepares them (off)");
         } else {
             // docs/back-thread-split-plan.md 3.38: the clock with the statistics on (E's sleeps, the counts of the basic
             // line); a stamp per packet only from the medium level of perf.
@@ -883,11 +871,10 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             RT::draw_thread_hook.context.store(render_thread.get(), std::memory_order_relaxed);
             RT::draw_thread_hook.function.store(
                 [](void* channel) { static_cast<RT::Channel<>*>(channel)->AdoptLender(); }, std::memory_order_release);
-            render_thread_verify = mode == RT::Mode::Verify;
-            render_thread_on = mode == RT::Mode::On;
+            render_thread_on = true;
             // XP-3 C2-3: the handle words in stream order, only where draws are posted (before any capture).
             VideoCommon::RenderView::capture_stream_order = render_thread_on;
-            if (render_thread_on) {
+            {
                 // docs/draw-path-plan.md 29 (PD-2 E4): the view engine and posted draws. The buffer runtime records on E
                 // without touching the scheduler's gate; the gate catches the render thread up when E reaches it.
                 render_view = std::make_unique<RenderViewState>();
@@ -929,25 +916,14 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                 LOG_INFO(Render_Vulkan,
                          "[RenderThread] render_thread=on (relaxed, declared; docs/draw-path-plan.md 29.4): plain draws are "
                          "posted to the GPURender thread from its own view engine while the thread that prepares them runs "
-                         "ahead; every other draw is lent (reasons counted); draw_sides=split and buffer_commands={} ; a "
-                         "page that becomes an image for a draw not played yet is read ahead of the stream (counted)",
-                         Core::Policy::Session().buffer_commands == Core::Policy::BufferCommands::Verify ? "verify"
-                                                                                                         : "staged");
-            }
-            if (render_thread_verify) {
-                // docs/draw-path-plan.md 29 (PD-2 E3): the view and its checks; attached to the engine at the first bind.
-                render_view = std::make_unique<RenderViewState>();
-                scheduler.SetOwnerCheck([](void* self) { static_cast<RasterizerVulkan*>(self)->CheckRenderOwner(false); },
-                                        this);
+                         "ahead; every other draw is lent (reasons counted); the buffer side is staged; a "
+                         "page that becomes an image for a draw not played yet is read ahead of the stream (counted)");
             }
             LOG_INFO(Render_Vulkan,
-                     "[RenderThread] render_thread={}: every draw (Draw, DrawIndirect, DrawTexture) runs on the GPURender "
-                     "thread while the thread that prepares it is parked; same code, same order (docs/draw-path-plan.md "
-                     "29 E2){}",
-                     RT::ModeName(mode),
-                     render_thread_verify ? "; owner checks at every scheduler entry and draw body, and the render "
-                                            "thread's register view (E3) compared with the engine at every draw, must be 0"
-                                          : "");
+                     "[RenderThread] render_thread={}: plain draws are posted to the GPURender thread and every other draw "
+                     "(Draw, DrawIndirect, DrawTexture) runs there while the thread that prepares it is parked; same code, "
+                     "same order (docs/draw-path-plan.md 29 E2, E4)",
+                     RT::ModeName(mode));
         }
     }
     // PD2-E5-M1: macro_query_reads=stale acts only with render_thread=on (also refused ones count as not on); said when it
@@ -1118,7 +1094,7 @@ RasterizerVulkan::~RasterizerVulkan() {
         }
         render_thread->Stop();
         VideoCommon::RenderPages::session.store(nullptr, std::memory_order_release);
-        if (render_thread_verify || render_thread_on) {
+        if (render_thread_on) {
             scheduler.SetOwnerCheck(nullptr, nullptr);
         }
     }
@@ -1250,9 +1226,6 @@ static void NoteMeshLaunch(const VideoCommon::MeshDraw::Launch& mesh_launch, u32
 template <typename Func>
 void RasterizerVulkan::PrepareDraw(bool is_indexed, bool indirect, u32 instances, Func&& draw_func, const DrawLookup* lookup) {
     namespace BackStats = VideoCommon::BackStats;
-    if (render_thread_verify) [[unlikely]] {
-        CheckRenderOwner(true);
-    }
     BackStats::MaybeReport(&QueryVideoMemoryOf, &gpu);
     const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     if (prepare_start != 0) {
@@ -2639,38 +2612,6 @@ void RasterizerVulkan::ForecastDraw(bool indirect, bool texture, const GraphicsP
     RV::CheckCounters::Add(RV::checks.forecast[static_cast<std::size_t>(RV::ClassifyKind(facts))], 1);
 }
 
-void RasterizerVulkan::CheckRenderOwner(bool draw) {
-    namespace RT = VideoCommon::RenderThread;
-    if (draw) {
-        if (render_thread->OnRender()) {
-            return;
-        }
-        RT::stats.draws_off_render.fetch_add(1, std::memory_order_relaxed);
-    } else if (const auto owner = render_thread->CheckOwner(); owner != decltype(owner)::Ok) {
-        NoteOwnerViolation(owner == decltype(owner)::OnE   ? "the lender while R plays"
-                           : owner == decltype(owner)::OnR ? "the render thread outside a packet"
-                                                           : "a third thread while R plays");
-    }
-    // Rate-limited: the first 8 problems; the totals are on the "Render thread" statistics line.
-    const u64 problems = RT::stats.owner_on_e.load(std::memory_order_relaxed) +
-                         RT::stats.owner_on_r.load(std::memory_order_relaxed) +
-                         RT::stats.owner_third.load(std::memory_order_relaxed) +
-                         RT::stats.draws_off_render.load(std::memory_order_relaxed);
-    static std::atomic<u64> logged{};
-    for (u64 seen = logged.load(std::memory_order_relaxed); problems > seen && seen < 8;) {
-        if (logged.compare_exchange_weak(seen, problems, std::memory_order_relaxed)) {
-            LOG_ERROR(Render_Vulkan,
-                      "[RenderThread] owner check failed ({}): on E {}, on R {}, third thread {}, draws off R {}",
-                      draw ? "a draw body off the render thread" : "a scheduler entry",
-                      RT::stats.owner_on_e.load(std::memory_order_relaxed),
-                      RT::stats.owner_on_r.load(std::memory_order_relaxed),
-                      RT::stats.owner_third.load(std::memory_order_relaxed),
-                      RT::stats.draws_off_render.load(std::memory_order_relaxed));
-            break;
-        }
-    }
-}
-
 void RasterizerVulkan::Draw(bool is_indexed, u32 instance_count) {
     // SL-5 (gpu_written_lists=indirect, the slots exist only then): an array draw may take carried words.
     if (list_slots && !is_indexed) [[unlikely]] {
@@ -2927,9 +2868,6 @@ void RasterizerVulkan::DrawTexture() {
         }
         LendDraw([this] { DrawTexture(); });
         return;
-    }
-    if (render_thread_verify) [[unlikely]] {
-        CheckRenderOwner(true);
     }
     if (render_view) [[unlikely]] {
         ForecastDraw(false, true, nullptr, VideoCommon::RenderView::LendReason::Posted);
@@ -3196,10 +3134,9 @@ void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_coun
 }
 
 namespace {
-// S16.44 (docs/native-shader-gaps.md): the barrier before a dispatch, as compute_write_order.h decides it for the mode
-// and the form. Called after RequestOutsideRenderPassOperationContext. Nothing is recorded when the recipe says so (an
-// indirect dispatch in legacy mode, as before S16.44).
-void RecordDispatchBarrier(Scheduler& scheduler, ComputeWriteOrder::DispatchForm form) {
+// S16.44 (docs/native-shader-gaps.md): the barrier before a dispatch, direct or indirect, as compute_write_order.h decides
+// it. Called after RequestOutsideRenderPassOperationContext.
+void RecordDispatchBarrier(Scheduler& scheduler) {
     namespace CWO = ComputeWriteOrder;
     static_assert(CWO::Stage::GraphicsComputeTransfer == vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER &&
                   CWO::Stage::DrawIndirect == VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT &&
@@ -3207,16 +3144,8 @@ void RecordDispatchBarrier(Scheduler& scheduler, ComputeWriteOrder::DispatchForm
                   CWO::Stage::AllCommands == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT &&
                   CWO::Access::MemoryRead == VK_ACCESS_MEMORY_READ_BIT &&
                   CWO::Access::MemoryWrite == VK_ACCESS_MEMORY_WRITE_BIT);
-    // Legacy is what the direct branch recorded before (GRAPHICS_COMPUTE_TRANSFER -> COMPUTE_SHADER, MEMORY_WRITE ->
-    // MEMORY_READ).
-    static_assert(CWO::DispatchBarrier(CWO::Mode::Legacy, CWO::DispatchForm::Direct) ==
-                  CWO::Barrier{true, vk::PIPELINE_STAGE_GRAPHICS_COMPUTE_TRANSFER, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                               VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT});
-    const CWO::Barrier recipe = CWO::DispatchBarrier(scheduler.ComputeWriteOrderMode(), form);
-    if (!recipe.record) {
-        return;
-    }
-    scheduler.Record([recipe](vk::CommandBuffer cmdbuf) {
+    constexpr CWO::Barrier recipe = CWO::kDispatchBarrier;
+    scheduler.Record([](vk::CommandBuffer cmdbuf) {
         const VkMemoryBarrier barrier{
             .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
             .pNext = nullptr,
@@ -3334,7 +3263,7 @@ void RasterizerVulkan::DispatchCompute() {
             return;
         }
         scheduler.RequestOutsideRenderPassOperationContext();
-        RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Indirect);
+        RecordDispatchBarrier(scheduler);
         scheduler.Record([pipeline, slot_buffer, slot_offset](vk::CommandBuffer cmdbuf) {
             if (!pipeline->IsBound()) {
                 return;
@@ -3373,7 +3302,7 @@ void RasterizerVulkan::DispatchCompute() {
             return;
         }
         scheduler.RequestOutsideRenderPassOperationContext();
-        RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Indirect);
+        RecordDispatchBarrier(scheduler);
         scheduler.Record([pipeline, indirect_buffer = buffer->Handle(),
                           indirect_offset = offset](vk::CommandBuffer cmdbuf) {
             if (!pipeline->IsBound()) {
@@ -3397,7 +3326,7 @@ void RasterizerVulkan::DispatchCompute() {
         return;
     }
     scheduler.RequestOutsideRenderPassOperationContext();
-    RecordDispatchBarrier(scheduler, ComputeWriteOrder::DispatchForm::Direct);
+    RecordDispatchBarrier(scheduler);
     scheduler.Record([pipeline, dim](vk::CommandBuffer cmdbuf) {
         if (!pipeline->IsBound()) {
             return;
@@ -3546,7 +3475,6 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    DRAW_SIDE_BACK_ONLY(Memory, FlushRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -3730,7 +3658,6 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    DRAW_SIDE_BACK_ONLY(Memory, MustFlushRegion(addr, size, which));
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
@@ -3755,7 +3682,6 @@ bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheT
 
 VideoCore::RasterizerDownloadArea RasterizerVulkan::GetFlushArea(DAddr addr, u64 size) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    DRAW_SIDE_BACK_ONLY(Memory, GetFlushArea(addr, size));
     if (read_traps_policy) [[unlikely]] {
         // docs/draw-path-plan.md 32.182 (native_read_back=trap): the texture cache first, so the buffer cache answers
         // over the area the core will keep; in a native channel the read then flushes GPU-written buffer bytes too.
@@ -3824,7 +3750,6 @@ void RasterizerVulkan::FlushRegionForRead(DAddr addr, u64 size) {
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    DRAW_SIDE_BACK_ONLY(Memory, FlushRegionForRead(addr, size));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -3851,7 +3776,6 @@ u64 RasterizerVulkan::TakeReadDownloadTick() {
     if (!read_traps_policy) {
         return 0;
     }
-    DRAW_SIDE_BACK_ONLY(Memory, TakeReadDownloadTick());
     std::scoped_lock lock{buffer_cache.mutex};
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     return buffer_cache.TakeReadDownloadTick();
@@ -3881,7 +3805,6 @@ void RasterizerVulkan::NoteDirectGuestWrite(DAddr addr, u64 size) {
 
 void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     CatchUpRenderUnlessGuarded();
-    DRAW_SIDE_BACK_ONLY(Memory, InvalidateRegion(addr, size, which));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -3909,9 +3832,8 @@ void RasterizerVulkan::InvalidateRegion(DAddr addr, u64 size, VideoCommon::Cache
 
 void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::size_t>> sequences) {
     CatchUpRenderUnlessGuarded();
-    DRAW_SIDE_BACK_ONLY(Memory, InnerInvalidation(sequences));
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.flush_caching, sequences);
-    // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of every range carries the quiet bit
+    // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of every range carries the quiet bit
     // ("an invalidation of this page changes nothing in any cache") and no entry waits for its removal: no lock, no cache. The
     // map is null with the policy off. Guest memory was written before this call, and AllQuiet fences before it looks.
     VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
@@ -4026,17 +3948,16 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
 
 bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
     CatchUpRenderUnlessGuarded();
-    DRAW_SIDE_BACK_ONLY(Memory, QuietCommandWrite(addr, size));
     // docs/draw-path-plan.md 23 (RR1 item 2): the reader of InnerInvalidation, asked at the write instead of at the flush: the
     // quiet bit of every page of the range and no shader entry waiting for its removal. The guest words were written before
-    // this call, and AllQuiet fences before it looks (the order of 20.1). The map is null with quiet_invalidations=off.
+    // this call, and AllQuiet fences before it looks (the order of 20.1). The map is null on a backend that does not create it.
     VideoCommon::QuietPages* const quiet_pages = VideoCommon::SessionQuietPages();
     if (quiet_pages == nullptr) {
         return false;
     }
     const auto bits_say_quiet = [&] {
         return VideoCommon::RingShortcuts::MaySkipAccumulator(
-            true, [&] { return quiet_pages->AllQuiet(addr, size); }, [&] { return pipeline_cache.HasPendingRemovals(); });
+            [&] { return quiet_pages->AllQuiet(addr, size); }, [&] { return pipeline_cache.HasPendingRemovals(); });
     };
     if (!bits_say_quiet()) {
         return false;
@@ -4074,8 +3995,7 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
             LOG_ERROR(Render_Vulkan,
                       "[RingShortcuts] self-check disagreement (constant buffer word): the quiet bits called {:#x} ({} bytes) "
                       "quiet and the locked classification found {}; the range is accumulated and the bits of its pages are "
-                      "cleared (disagreements in this session: {}; docs/draw-path-plan.md 23; back with "
-                      "EDEN_POLICY=ring_shortcuts=off)",
+                      "cleared (disagreements in this session: {}; docs/draw-path-plan.md 23)",
                       addr, size, VideoCommon::DrawShortcuts::FirstChangeName(first), note.total);
         }
         quiet_pages->Arm(addr, size);
@@ -4193,7 +4113,6 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
 
 void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {
     CatchUpRenderUnlessGuarded();
-    DRAW_SIDE_BACK_ONLY(Memory, OnCacheInvalidation(addr, size));
     if (addr == 0 || size == 0) {
         return;
     }
@@ -4261,7 +4180,6 @@ void RasterizerVulkan::InvalidateGPUCache() {
 
 void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
-    DRAW_SIDE_BACK_ONLY(Memory, UnmapMemory(addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -4277,7 +4195,6 @@ void RasterizerVulkan::UnmapMemory(DAddr addr, u64 size) {
 
 void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
-    DRAW_SIDE_BACK_ONLY(Memory, ModifyGPUMemory(as_id, addr, size));
     {
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
@@ -4334,7 +4251,6 @@ std::optional<VideoCommon::FenceWaitStats::FenceWork> RasterizerVulkan::PendingF
 void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
                                                 VideoCommon::CacheType which) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
-    DRAW_SIDE_BACK_ONLY(Memory, FlushAndInvalidateRegion(addr, size, which));
     if (VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::FlushOnInvalidate)) {
         FlushRegion(addr, size, which);
     }
@@ -4488,25 +4404,18 @@ void RasterizerVulkan::RecordWfiBarrier() {
     }
 
     scheduler.RequestOutsideRenderPassOperationContext();
-    // S16.44 (docs/native-shader-gaps.md): the event pair waits for the stages but makes no write visible, and the event
-    // is never reset; the barrier mode records one pipeline barrier with memory visibility to every later command.
-    const ComputeWriteOrder::WaitForIdleOrder order = ComputeWriteOrder::WaitForIdleRecipe(scheduler.ComputeWriteOrderMode());
-    if (order.use_event) {
-        scheduler.Record([event = *wfi_event, flags](vk::CommandBuffer cmdbuf) {
-            cmdbuf.SetEvent(event, flags);
-            cmdbuf.WaitEvents(event, flags, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, {}, {}, {});
-        });
-    } else {
-        scheduler.Record([order, flags](vk::CommandBuffer cmdbuf) {
-            const VkMemoryBarrier barrier{
-                .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
-                .pNext = nullptr,
-                .srcAccessMask = order.src_access,
-                .dstAccessMask = order.dst_access,
-            };
-            cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
-        });
-    }
+    // S16.44 (docs/native-shader-gaps.md): one pipeline barrier with memory visibility to every later command (an event
+    // pair would wait for the stages but make no write visible).
+    constexpr ComputeWriteOrder::WaitForIdleOrder order = ComputeWriteOrder::kWaitForIdle;
+    scheduler.Record([flags](vk::CommandBuffer cmdbuf) {
+        const VkMemoryBarrier barrier{
+            .sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+            .pNext = nullptr,
+            .srcAccessMask = order.src_access,
+            .dstAccessMask = order.dst_access,
+        };
+        cmdbuf.PipelineBarrier(flags, order.dst_stage, 0, barrier);
+    });
 }
 
 bool RasterizerVulkan::TryPostFragmentBarrier() {
@@ -4691,8 +4600,7 @@ bool EDEN_INLINE_DEFER_ON() {
 void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_size,
                                                 std::span<const u8> memory) {
     // docs/draw-path-plan.md 32.199 (inline_upload_runs=run): the inline uploads made and their bytes, for its line.
-    static const bool upload_runs = Core::Policy::Session().inline_upload_runs == Core::Policy::InlineUploadRuns::Run;
-    if (upload_runs && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
+    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split,
                                                       VideoCommon::BackStatsSelection::Level::Medium)) {
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.uploads, 1);
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.inline_upload_runs.bytes, copy_size);
@@ -4742,7 +4650,7 @@ void RasterizerVulkan::AccelerateInlineToMemory(GPUVAddr address, size_t copy_si
     //     GPU-written image over these words before the next FlushCaching would undo them, and a
     //     present could show the image as it was.
     static const int defer = InlineDeferMode();
-    // docs/draw-path-plan.md 20.1 (policy quiet_invalidations), the reader: every page of the range carries the quiet bit and
+    // docs/draw-path-plan.md 20.1 (quiet invalidations), the reader: every page of the range carries the quiet bit and
     // no shader entry waits for its removal: the caches are not told. Only the path that tells every cache here
     // (EDEN_INLINE_DEFER unset). The guest words were written above; AllQuiet fences before it looks.
     VideoCommon::QuietPages* const quiet_pages = defer == 0 ? VideoCommon::SessionQuietPages() : nullptr;

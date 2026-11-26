@@ -242,7 +242,7 @@ public:
     /// would mark an image, that is, an image lies there that is not CPU-modified yet. Changes nothing.
     [[nodiscard]] bool WriteMemoryWouldMark(DAddr cpu_addr, size_t size);
 
-    /// docs/draw-path-plan.md 20.1 (quiet_invalidations), under the cache lock: the pages the image occupies (its map views,
+    /// docs/draw-path-plan.md 20.1 (quiet invalidations), under the cache lock: the pages the image occupies (its map views,
     /// the segments of a sparse one) stop being quiet. Called BEFORE the image loses CpuModified (RefreshContents reads guest
     /// memory right after) and when it is registered. Nothing with the policy off.
     void ArmQuietPages(ImageId image_id, const ImageBase& image);
@@ -620,11 +620,6 @@ private:
     size_t join_clear_reason_stats{0};
     FrameStats::Recorder* frame_stats_recorder{};
     AliasCover::RecreatedSizes recreated_sizes_stats;
-    /// Policy alias_copy_upload (docs/native-shader-gaps.md S16.37), read once when the cache is built: whether
-    /// JoinImages may skip the upload of an image an alias copy writes whole (P-2a).
-    const AliasCover::AliasCopyUpload alias_copy_upload = Core::Policy::Session().alias_copy_upload_skip
-                                                              ? AliasCover::AliasCopyUpload::Skip
-                                                              : AliasCover::AliasCopyUpload::Upload;
     /// The path that created each image and the path in progress (statistics only; P8, metric 13). Callers that create
     /// images name it with a ResolveStats::CreatePathScope; a render target names its own (RenderTargetRequest).
     ResolveStats::CreatedTable created_stats;

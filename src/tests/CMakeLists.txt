@@ -29,7 +29,6 @@ add_executable(tests
     common/wall_clock.cpp
     core/core_timing.cpp
     core/timing_thread_stop.cpp
-    core/guest_counter_inline.cpp
     core/read_trap_pages.cpp
     core/system_test_context.h
     core/hardware_audio_codec.cpp
@@ -109,7 +108,6 @@ add_executable(tests
     video_core/ring_shortcuts.cpp
     video_core/quiet_pages.cpp
     video_core/pipeline_key_registers.cpp
-    video_core/guest_memory_import.cpp
     video_core/held_write_answer.cpp
     video_core/health.cpp
     video_core/alias_cover.cpp
@@ -126,7 +124,6 @@ add_executable(tests
     video_core/draw_path_stats.cpp
     video_core/draw_sides.cpp
     video_core/draw_split.cpp
-    video_core/draw_side_worker.cpp
     video_core/macro_read_sim.cpp
     video_core/macro_read_md.cpp
     video_core/macro_effects.cpp

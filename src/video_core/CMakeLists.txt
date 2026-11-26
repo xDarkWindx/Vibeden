@@ -190,9 +190,6 @@ add_library(video_core STATIC
     renderer_vulkan/blit_image.h
     renderer_vulkan/fixed_pipeline_state.cpp
     renderer_vulkan/fixed_pipeline_state.h
-    renderer_vulkan/guest_memory_import.h
-    renderer_vulkan/guest_memory_import_probe.cpp
-    renderer_vulkan/guest_memory_import_probe.h
     renderer_vulkan/maxwell_to_vk.cpp
     renderer_vulkan/maxwell_to_vk.h
     renderer_vulkan/pipeline_helper.h

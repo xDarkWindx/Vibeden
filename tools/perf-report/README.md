@@ -50,7 +50,7 @@ per-second value over the reports; `range` is over the reports where it is not z
 (captures, with the values when there are 8 or fewer).
 
 Absent is not zero: a sign that lives in a per-second report (`stats`) says `not in this log: ...` when the log has
-reports but this build never printed that field (the 7.9.50 fields, `depth compare off by policy (S16.37)` and the
+reports but this build never printed that field (the 7.9.50 fields and the
 `slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log (level L, groups G): ...` when the report headers say a level below `full` (it names the level and the groups, not the cause), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.

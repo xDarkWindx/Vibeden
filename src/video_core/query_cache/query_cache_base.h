@@ -63,7 +63,6 @@ public:
     void InvalidateRegion(VAddr addr, std::size_t size) {
         IterateCache<true>(addr, size,
                            [this](QueryLocation location) { InvalidateQuery(location); });
-        InvalidateInOrder(addr, size);
     }
 
     /// docs/draw-path-plan.md 18.2 item 5, statistics only: whether a cached query lies in the range (InvalidateRegion
@@ -182,7 +181,6 @@ protected:
 
     void InvalidateQuery(QueryLocation location);
     /// SL-2 (release_landing=fenced): InvalidateRegion for the fence-marked reports kept to land in order.
-    void InvalidateInOrder(VAddr addr, std::size_t size);
     bool IsQueryDirty(QueryLocation location);
     bool SemiFlushQueryDirty(QueryLocation location);
     void RequestGuestHostSync();

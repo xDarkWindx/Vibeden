@@ -14,7 +14,6 @@
 #include "common/logging.h"
 #include "video_core/vulkan_common/vk_enum_string_helper.h"
 #include "video_core/vulkan_common/vma.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
 
 namespace Vulkan::vk {
@@ -224,7 +223,6 @@ void Load(VkDevice device, DeviceDispatch& dld) noexcept {
     X(vkGetImageMemoryRequirements);
     X(vkGetPipelineCacheData);
     X(vkGetMemoryFdKHR);
-    X(vkGetMemoryHostPointerPropertiesEXT);
 #ifdef _WIN32
     X(vkGetMemoryWin32HandleKHR);
 #endif
@@ -524,28 +522,24 @@ void Image::SetObjectNameEXT(const char* name) const {
 }
 
 void Image::Release() const noexcept {
-    DRAW_SIDE_BACK_ONLY(Allocator, Release());
     if (handle) {
         vmaDestroyImage(allocator, handle, allocation);
     }
 }
 
 void Buffer::Flush() const {
-    DRAW_SIDE_BACK_ONLY(Allocator, Flush());
     if (!is_coherent) {
         vmaFlushAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
     }
 }
 
 void Buffer::Invalidate() const {
-    DRAW_SIDE_BACK_ONLY(Allocator, Invalidate());
     if (!is_coherent) {
         vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
     }
 }
 
 VideoCommon::AllocationFacts<VkDeviceMemory> Buffer::QueryAllocationFacts() const {
-    DRAW_SIDE_BACK_ONLY(Allocator, QueryAllocationFacts());
     VmaAllocationInfo2 info{};
     vmaGetAllocationInfo2(allocator, allocation, &info);
     return {
@@ -565,7 +559,6 @@ void Buffer::SetObjectNameEXT(const char* name) const {
 }
 
 void Buffer::Release() const noexcept {
-    DRAW_SIDE_BACK_ONLY(Allocator, Release());
     if (handle) {
         vmaDestroyBuffer(allocator, handle, allocation);
     }
@@ -883,15 +876,6 @@ VkMemoryRequirements Device::GetBufferMemoryRequirements(VkBuffer buffer,
     };
     dld->vkGetBufferMemoryRequirements2(handle, &info, &requirements);
     return requirements.memoryRequirements;
-}
-
-VkResult Device::GetMemoryHostPointerPropertiesEXT(
-    VkExternalMemoryHandleTypeFlagBits handle_type, const void* host_pointer,
-    VkMemoryHostPointerPropertiesEXT& properties) const noexcept {
-    if (!dld->vkGetMemoryHostPointerPropertiesEXT) {
-        return VK_ERROR_EXTENSION_NOT_PRESENT;
-    }
-    return dld->vkGetMemoryHostPointerPropertiesEXT(handle, handle_type, host_pointer, &properties);
 }
 
 VkMemoryRequirements Device::GetImageMemoryRequirements(VkImage image) const noexcept {

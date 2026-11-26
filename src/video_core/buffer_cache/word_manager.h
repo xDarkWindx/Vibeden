@@ -135,7 +135,7 @@ struct WordManager {
         return size_t(cpu_addr / BYTES_PER_WORD) + index;
     }
 
-    /// docs/draw-path-plan.md 20.1 (quiet_invalidations): the pages of `mask` of word `index` are about to leave the state
+    /// docs/draw-path-plan.md 20.1 (quiet invalidations): the pages of `mask` of word `index` are about to leave the state
     /// "ChangeRegionState(CPU, true) would change nothing" (CPU and Untracked set, CachedCPU clear). Called BEFORE the words
     /// change, with the bits it concerns under the lock of the buffer cache: the quiet bits of those pages go (epoch++ first,
     /// once per call of the site) and so, before any upload of the site reads guest memory, a later invalidation of them

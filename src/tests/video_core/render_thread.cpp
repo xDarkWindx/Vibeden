@@ -494,7 +494,7 @@ TEST_CASE("render thread lent identity: R runs with E's thread-locals, E gets R'
 
 TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     R::Counters counters;
-    counters.mode.store(static_cast<std::uint8_t>(R::Mode::Lent));
+    counters.mode.store(static_cast<std::uint8_t>(R::Mode::On));
     counters.lent.store(4000);
     counters.hop_in.store(8000);   // 2 ticks per lent draw
     counters.hop_out.store(12000); // 3
@@ -505,17 +505,15 @@ TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     counters.owner_on_e.store(0);
     // ring_full and catch_up_waits: "full 0/s, E caught R up 0/s" below; their counting is the WaitPlayed case.
     const std::string line = R::FormatLine(counters.Take(), 64, 1.0, 2.0);
-    CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): draws lent 2000/s, posted 0/s, run in "
+    CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=on): draws lent 2000/s, posted 0/s, run in "
                   "place 0/s; us per lent draw: post to R start 2.00, R running 10.00, R end to E resumed 3.00; R busy "
                   "20.0%, idle 30.0%, R slept 0/s, E slept 0/s (0.0 ms/s); ring high-water 1 of 64, full 0/s, E caught R up 0/s; "
                   "exceptions rethrown on E 0, "
                   "dropped 0; owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0");
-    counters.refused_parallel.store(true);
     counters.owner_third.store(2);
     const auto s = counters.Take();
     CHECK(s.OwnerProblems() == 2);
-    CHECK(R::FormatLine(s, 64, 1.0, 2.0).find("render_thread=lent, refused with draw_sides=parallel: ran off)") !=
-          std::string::npos);
+    CHECK(R::FormatLine(s, 64, 1.0, 2.0).find("render_thread=on): ") != std::string::npos);
     CHECK(counters.Take().owner_third == 2); // a process total: not taken
 }
 

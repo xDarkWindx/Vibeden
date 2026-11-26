@@ -20,7 +20,6 @@
 #include "core/arm/dynarmic/dynarmic_exclusive_monitor.h"
 #include "core/core_timing.h"
 #include "core/guest_clock.h"
-#include "core/guest_counter_inline.h"
 #include "core/policy_registry.h"
 #include "core/hle/kernel/k_process.h"
 #include "dynarmic/interface/A64/config.h"
@@ -275,42 +274,6 @@ void ArmDynarmic64::MakeJit(Common::PageTable* page_table, std::size_t address_s
     // Timing
     config.wall_clock_cntpct = m_uses_wall_clock;
     config.enable_cycle_counting = !m_uses_wall_clock;
-    // docs/draw-path-plan.md 34 (guest_counter_read=inline): the JIT reads CNTPCT in the block, bit-identical to the plain
-    // callback (core/guest_counter_inline.h), and calls back while the CPU clock multiplier is not normal.
-    if (Policy::Session().guest_counter_inline) {
-#ifdef ARCHITECTURE_x86_64
-        constexpr bool x86_64_host = true;
-#else
-        constexpr bool x86_64_host = false;
-#endif
-        const char* const refusal = Timing::InlineCounter::Refusal(x86_64_host, Common::g_wall_clock.IsNative(),
-                                                                   m_uses_wall_clock,
-                                                                   Settings::values.sync_core_speed.GetValue());
-        static std::atomic<bool> logged{};
-        const bool log = !logged.exchange(true, std::memory_order_relaxed);
-        if (refusal != nullptr) {
-            if (log) {
-                LOG_WARNING(Core_ARM, "[Policy] guest_counter_read=inline: not applied ({}); the counter is read plain",
-                            refusal);
-            }
-        } else {
-#ifdef ARCHITECTURE_x86_64
-            const bool native_abi = config.enable_pauth_returns;
-            const auto params = Timing::InlineCounter::Make(Common::g_wall_clock.cntpct_rdtsc_factor, native_abi);
-            config.inline_cntpct_fallback = m_system.CoreTiming().GuestCounterScaledWord();
-            config.inline_cntpct_factor = params.factor;
-            config.inline_cntpct_multiplier = params.multiplier;
-            config.inline_cntpct_divisor = params.divisor;
-            if (log) {
-                LOG_INFO(Core_ARM,
-                         "[Policy] guest_counter_read=inline: the 64-bit JIT reads CNTPCT in the block (factor {:#x}, "
-                         "native ABI {}); calls back while the CPU clock multiplier is not normal",
-                         params.factor, native_abi);
-            }
-#endif
-        }
-    }
-
     // Code cache size
 #if defined(ARCHITECTURE_arm64) || defined(__sun__) || defined(__NetBSD__) || defined(__DragonFly__) || defined(__OpenBSD__)
     config.code_cache_size = std::uint32_t(128_MiB);

@@ -5,7 +5,7 @@ src/video_core/back_thread_stats.h	1	gate	explicit ScopedSharedTime(std::atomic<
 src/video_core/back_thread_stats.h	1	gate	explicit ScopedTime(u64& counter_) : ScopedTime{counter_, Enabled()} {}	the one-argument constructor: basic timers
 src/video_core/back_thread_stats.h	1	gate	if (Enabled() && (++draw_thread.report_check & 255) == 0) {	MaybeReport
 src/video_core/back_thread_stats.h	1	alarm	if (Enabled()) {	NoteWorkOutcome: Work outcomes alarm
-src/video_core/buffer_cache/buffer_cache.h	5	policy-line	const bool stats = BackStats::Enabled();	uniform stream reuse (2), geometry memo (2), GPU-written list copies (1)
+src/video_core/buffer_cache/buffer_cache.h	3	policy-line	const bool stats = BackStats::Enabled();	geometry memo (2), GPU-written list copies (1)
 src/video_core/buffer_cache/buffer_cache.h	1	policy-line	if (BackStats::Enabled() && kept != 0) {	GPU-written list producer copies
 src/video_core/buffer_cache/buffer_cache.h	2	policy-line	if (BackStats::Enabled()) {	GPU-written lists: CPU reuse, copies skipped unordered
 src/video_core/buffer_cache/buffer_cache.h	1	alarm	if (VideoCommon::BackStats::Enabled()) {	D5 delivered buffer bytes
@@ -36,8 +36,6 @@ src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	const boo
 src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
 src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	const bool timed = VideoCommon::BackStats::Enabled();	driver compile
 src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
-src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	policy-line	if (VideoCommon::BackStats::Enabled()) {	draw sides parallel: jobs (the times only from medium)
-src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	policy-line	if (draw_sides_parallel && !parallel && VideoCommon::BackStats::Enabled()) [[unlikely]] {	draw sides parallel: serial draws
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	shader-builds	VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),	loads and builds
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	2	frame-stats	const bool timed = frame_stats != nullptr && VideoCommon::BackStats::Enabled();	D2 build time
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	alarm	if (VideoCommon::BackStats::Enabled()) {	deferred draw reason (Work outcomes), mesh pipelines and refusals (rare)

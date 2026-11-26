@@ -47,7 +47,6 @@
 #include "video_core/renderer_vulkan/vk_state_tracker.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
 #include "video_core/surface.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/texture_cache/samples_helper.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/vulkan_common/vulkan_wrapper.h"
@@ -667,7 +666,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, const ImageV
                                 const Region2D& dst_region, const Region2D& src_region,
                                 Tegra::Engines::Fermi2D::Filter filter,
                                 Tegra::Engines::Fermi2D::Operation operation) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitColor(dst_framebuffer, src_image_view, dst_region, src_region, filter, operation));
     const bool is_linear = filter == Tegra::Engines::Fermi2D::Filter::Bilinear;
     const BlitImagePipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
@@ -686,7 +684,6 @@ void BlitImageHelper::BlitColor(const Framebuffer* dst_framebuffer, VkImageView 
                                 VkImage src_image, VkSampler src_sampler,
                                 const Region2D& dst_region, const Region2D& src_region,
                                 const Extent3D& src_size) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitColor(dst_framebuffer, src_image_view, src_image, src_sampler, dst_region, src_region, src_size));
     const BlitImagePipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
         .operation = Tegra::Engines::Fermi2D::Operation::SrcCopy,
@@ -744,7 +741,6 @@ void BlitImageHelper::BlitImpl(const Framebuffer* dst_framebuffer,
 void BlitImageHelper::BlitColorMSAA(const Framebuffer* dst_framebuffer,
                                     const ImageView& src_image_view, const Region2D& dst_region,
                                     const Region2D& src_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitColorMSAA(dst_framebuffer, src_image_view, dst_region, src_region));
     const BlitMSAAPipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
         .samples = dst_framebuffer->Samples(),
@@ -757,7 +753,6 @@ void BlitImageHelper::BlitColorMSAA(const Framebuffer* dst_framebuffer,
 void BlitImageHelper::BlitDepthStencilMSAA(const Framebuffer* dst_framebuffer,
                                            ImageView& src_image_view, const Region2D& dst_region,
                                            const Region2D& src_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitDepthStencilMSAA(dst_framebuffer, src_image_view, dst_region, src_region));
     const bool blit_stencil =
         dst_framebuffer->HasAspectStencilBit() && device.IsExtShaderStencilExportSupported();
     const BlitMSAAPipelineKey key{
@@ -775,7 +770,6 @@ void BlitImageHelper::BlitDepthStencilMSAA(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::BlitDepth(const Framebuffer* dst_framebuffer, ImageView& src_image_view,
                                 const Region2D& dst_region, const Region2D& src_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitDepth(dst_framebuffer, src_image_view, dst_region, src_region));
     BlitImpl(dst_framebuffer, src_image_view, dst_region, src_region,
              FindOrEmplaceBlitDepthPipeline(dst_framebuffer->RenderPass()), *nearest_sampler,
              src_image_view.DepthView(), VK_NULL_HANDLE, false);
@@ -784,7 +778,6 @@ void BlitImageHelper::BlitDepth(const Framebuffer* dst_framebuffer, ImageView& s
 void BlitImageHelper::ResolveDepthStencil(const Framebuffer* dst_framebuffer,
                                           ImageView& src_image_view, const Region2D& dst_region,
                                           const Region2D& src_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, ResolveDepthStencil(dst_framebuffer, src_image_view, dst_region, src_region));
     const bool resolve_stencil =
         dst_framebuffer->HasAspectStencilBit() && device.IsExtShaderStencilExportSupported();
     VkImageView src_stencil_view = VK_NULL_HANDLE;
@@ -802,7 +795,6 @@ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
                                        const Region2D& dst_region, const Region2D& src_region,
                                        Tegra::Engines::Fermi2D::Filter filter,
                                        Tegra::Engines::Fermi2D::Operation operation) {
-    DRAW_SIDE_BACK_ONLY(Blit, BlitDepthStencil(dst_framebuffer, src_image_view, dst_region, src_region, filter, operation));
     ASSERT(filter == Tegra::Engines::Fermi2D::Filter::Point);
     ASSERT(operation == Tegra::Engines::Fermi2D::Operation::SrcCopy);
     const bool blit_stencil = device.IsExtShaderStencilExportSupported();
@@ -824,35 +816,30 @@ void BlitImageHelper::BlitDepthStencil(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertD32ToR32(const Framebuffer* dst_framebuffer,
                                       const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertD32ToR32(dst_framebuffer, src_image_view));
     ConvertDepthToColorPipeline(convert_d32_to_r32_pipeline, dst_framebuffer->RenderPass());
     Convert(*convert_d32_to_r32_pipeline, dst_framebuffer, src_image_view);
 }
 
 void BlitImageHelper::ConvertR32ToD32(const Framebuffer* dst_framebuffer,
                                       const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertR32ToD32(dst_framebuffer, src_image_view));
     ConvertColorToDepthPipeline(convert_r32_to_d32_pipeline, dst_framebuffer->RenderPass());
     Convert(*convert_r32_to_d32_pipeline, dst_framebuffer, src_image_view);
 }
 
 void BlitImageHelper::ConvertD16ToR16(const Framebuffer* dst_framebuffer,
                                       const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertD16ToR16(dst_framebuffer, src_image_view));
     ConvertDepthToColorPipeline(convert_d16_to_r16_pipeline, dst_framebuffer->RenderPass());
     Convert(*convert_d16_to_r16_pipeline, dst_framebuffer, src_image_view);
 }
 
 void BlitImageHelper::ConvertR16ToD16(const Framebuffer* dst_framebuffer,
                                       const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertR16ToD16(dst_framebuffer, src_image_view));
     ConvertColorToDepthPipeline(convert_r16_to_d16_pipeline, dst_framebuffer->RenderPass());
     Convert(*convert_r16_to_d16_pipeline, dst_framebuffer, src_image_view);
 }
 
 void BlitImageHelper::ConvertABGR8ToD24S8(const Framebuffer* dst_framebuffer,
                                           const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertABGR8ToD24S8(dst_framebuffer, src_image_view));
     if (!device.IsExtShaderStencilExportSupported()) {
         // Shader requires VK_EXT_shader_stencil_export which is not available
         LOG_WARNING(Render_Vulkan, "ConvertABGR8ToD24S8 requires shader_stencil_export, skipping");
@@ -865,7 +852,6 @@ void BlitImageHelper::ConvertABGR8ToD24S8(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertABGR8ToD32F(const Framebuffer* dst_framebuffer,
                                          const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertABGR8ToD32F(dst_framebuffer, src_image_view));
     ConvertPipelineDepthTargetEx(convert_abgr8_to_d32f_pipeline, dst_framebuffer->RenderPass(),
                                  convert_abgr8_to_d32f_frag);
     Convert(*convert_abgr8_to_d32f_pipeline, dst_framebuffer, src_image_view);
@@ -875,7 +861,6 @@ void BlitImageHelper::ConvertABGR8ToD32F(const Framebuffer* dst_framebuffer,
 // written by the fragment depth, one texture in; the colour target written from the depth view's red.
 void BlitImageHelper::ConvertABGR8ToX8D24(const Framebuffer* dst_framebuffer,
                                           const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertABGR8ToX8D24(dst_framebuffer, src_image_view));
     ConvertPipelineDepthTargetEx(convert_abgr8_to_x8d24_pipeline, dst_framebuffer->RenderPass(),
                                  convert_abgr8_to_x8d24_frag);
     Convert(*convert_abgr8_to_x8d24_pipeline, dst_framebuffer, src_image_view);
@@ -883,7 +868,6 @@ void BlitImageHelper::ConvertABGR8ToX8D24(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertX8D24ToABGR8(const Framebuffer* dst_framebuffer,
                                           const ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertX8D24ToABGR8(dst_framebuffer, src_image_view));
     ConvertPipelineEx(convert_x8d24_to_abgr8_pipeline, dst_framebuffer->RenderPass(),
                       convert_x8d24_to_abgr8_frag, true, false);
     Convert(*convert_x8d24_to_abgr8_pipeline, dst_framebuffer, src_image_view);
@@ -891,7 +875,6 @@ void BlitImageHelper::ConvertX8D24ToABGR8(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertD32FToABGR8(const Framebuffer* dst_framebuffer,
                                          ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertD32FToABGR8(dst_framebuffer, src_image_view));
     ConvertPipelineColorTargetEx(convert_d32f_to_abgr8_pipeline, dst_framebuffer->RenderPass(),
                                  convert_d32f_to_abgr8_frag);
     ConvertDepthStencil(*convert_d32f_to_abgr8_pipeline, dst_framebuffer, src_image_view);
@@ -899,7 +882,6 @@ void BlitImageHelper::ConvertD32FToABGR8(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertD24S8ToABGR8(const Framebuffer* dst_framebuffer,
                                           ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertD24S8ToABGR8(dst_framebuffer, src_image_view));
     ConvertPipelineColorTargetEx(convert_d24s8_to_abgr8_pipeline, dst_framebuffer->RenderPass(),
                                  convert_d24s8_to_abgr8_frag);
     ConvertDepthStencil(*convert_d24s8_to_abgr8_pipeline, dst_framebuffer, src_image_view);
@@ -907,7 +889,6 @@ void BlitImageHelper::ConvertD24S8ToABGR8(const Framebuffer* dst_framebuffer,
 
 void BlitImageHelper::ConvertS8D24ToABGR8(const Framebuffer* dst_framebuffer,
                                           ImageView& src_image_view) {
-    DRAW_SIDE_BACK_ONLY(Blit, ConvertS8D24ToABGR8(dst_framebuffer, src_image_view));
     ConvertPipelineColorTargetEx(convert_s8d24_to_abgr8_pipeline, dst_framebuffer->RenderPass(),
                                  convert_s8d24_to_abgr8_frag);
     ConvertDepthStencil(*convert_s8d24_to_abgr8_pipeline, dst_framebuffer, src_image_view);
@@ -916,7 +897,6 @@ void BlitImageHelper::ConvertS8D24ToABGR8(const Framebuffer* dst_framebuffer,
 void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u8 color_mask,
                                  const std::array<f32, 4>& clear_color,
                                  const Region2D& dst_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, ClearColor(dst_framebuffer, color_mask, clear_color, dst_region));
     const BlitImagePipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
         .operation = Tegra::Engines::Fermi2D::Operation::BlendPremult,
@@ -941,7 +921,6 @@ void BlitImageHelper::ClearColor(const Framebuffer* dst_framebuffer, u8 color_ma
 void BlitImageHelper::ClearDepthStencil(const Framebuffer* dst_framebuffer, bool depth_clear,
                                         f32 clear_depth, u8 stencil_mask, u32 stencil_ref,
                                         u32 stencil_compare_mask, const Region2D& dst_region) {
-    DRAW_SIDE_BACK_ONLY(Blit, ClearDepthStencil(dst_framebuffer, depth_clear, clear_depth, stencil_mask, stencil_ref, stencil_compare_mask, dst_region));
     const BlitDepthStencilPipelineKey key{
         .renderpass = dst_framebuffer->RenderPass(),
         .depth_clear = depth_clear,
@@ -1133,7 +1112,6 @@ void BlitImageHelper::CopyMSAA(RenderPassCache& render_pass_cache, VkImage dst_i
                                VideoCore::Surface::PixelFormat src_format, u32 num_samples,
                                std::span<const VideoCommon::ImageCopy> copies,
                                bool msaa_to_non_msaa) {
-    DRAW_SIDE_BACK_ONLY(Blit, CopyMSAA(render_pass_cache, dst_image, dst_format, src_image, src_format, num_samples, copies, msaa_to_non_msaa));
     const auto [samples_x, samples_y] = VideoCommon::SamplesLog2(static_cast<int>(num_samples));
     const s32 scale_x = 1 << samples_x;
     const s32 scale_y = 1 << samples_y;
@@ -1635,7 +1613,6 @@ void BlitImageHelper::CopyMSAADepth(RenderPassCache& render_pass_cache, VkImage 
                                     VideoCore::Surface::PixelFormat src_format, u32 num_samples,
                                     std::span<const VideoCommon::ImageCopy> copies,
                                     bool copy_stencil, bool msaa_to_non_msaa) {
-    DRAW_SIDE_BACK_ONLY(Blit, CopyMSAADepth(render_pass_cache, dst_image, dst_format, src_image, src_format, num_samples, copies, copy_stencil, msaa_to_non_msaa));
     const auto [samples_x, samples_y] = VideoCommon::SamplesLog2(static_cast<int>(num_samples));
     const s32 scale_x = 1 << samples_x;
     const s32 scale_y = 1 << samples_y;

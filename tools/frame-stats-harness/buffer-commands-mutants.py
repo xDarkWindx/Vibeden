@@ -71,19 +71,18 @@ MUTATIONS = {
     "compare-first-not-kept": ("            result.first[result.kept++] = difference;", "            (void)difference;"),
     # The stager.
     "stage-gate-not-armed": ("        if (packet.Empty()) {\n            executor.Arm();", "        if (false) {\n            executor.Arm();"),
-    "replay-gate-not-cleared": ("        executor.Disarm();\n", ""),
-    "end-without-replay": ("        ReplayResult result = Replay(executor);\n        open = false;", "        ReplayResult result;\n        (void)executor;\n        open = false;"),
-    "full-not-replayed": ("        if (packet.Full()) {\n            result = Flush(FlushReason::Full, executor);", "        if (false) {\n            result = Flush(FlushReason::Full, executor);"),
+    "replay-gate-not-cleared": ("        executor.Disarm();\n        if (packet.Empty()) {", "        if (packet.Empty()) {"),
+    "end-without-replay": ("        open = false;\n        ReplayResult result = Replay(executor);", "        open = false;\n        ReplayResult result;\n        (void)executor;"),
+    "full-not-replayed": ("        if (packet.Full() && !grow_only) {\n            result = Flush(FlushReason::Full, executor);", "        if (false) {\n            result = Flush(FlushReason::Full, executor);"),
     "verify-records-packet-on-difference": ("            ReplayLog(direct_log.Log(), executor);", "            BufferCommands::Replay(packet, executor);"),
     "verify-direct-log-not-written": ("        if (mode == Mode::Verify) {\n            call(direct_log);", "        if (mode == Mode::Staged) {\n            call(direct_log);"),
     "forced-reason-miscounted": ("            ++stats.forced[static_cast<std::size_t>(reason)];", "            ++stats.forced[0 * static_cast<std::size_t>(reason)];"),
     "direct-scope-opens": ("        if (mode == Mode::Direct) {\n            return;\n        }\n        open = true;", "        open = true;"),
-    "parallel-not-refused": ("    return draw_sides_parallel ? Mode::Direct : requested;", "    return draw_sides_parallel ? requested : requested;"),
     # The line.
     "line-take-keeps-scopes": ("        scopes = scopes_staged = commands = bytes = replays = verify_commands = verify_differences = 0;",
                                "        scopes_staged = commands = bytes = replays = verify_commands = verify_differences = 0;"),
-    "line-take-resets-total": ("    std::uint64_t verify_differences_total{}; ///< process total, never taken (the alarm)\n    std::uint64_t grows_total{};              ///< process total\n    [[nodiscard]] Stats Take() {\n        Stats taken = *this;",
-                               "    std::uint64_t verify_differences_total{}; ///< process total, never taken (the alarm)\n    std::uint64_t grows_total{};              ///< process total\n    [[nodiscard]] Stats Take() {\n        Stats taken = *this;\n        verify_differences_total = 0;"),
+    "line-take-resets-total": ("    std::uint64_t verify_differences_total{}; ///< process total, never taken (the alarm)\n    std::uint64_t grows_total{};              ///< process total\n    std::uint64_t dropped_total{}; ///< PD2-E1-D1: packets dropped after their replay threw (process total)\n    [[nodiscard]] Stats Take() {\n        Stats taken = *this;",
+                               "    std::uint64_t verify_differences_total{}; ///< process total, never taken (the alarm)\n    std::uint64_t grows_total{};              ///< process total\n    std::uint64_t dropped_total{}; ///< PD2-E1-D1: packets dropped after their replay threw (process total)\n    [[nodiscard]] Stats Take() {\n        Stats taken = *this;\n        verify_differences_total = 0;"),
 }
 
 

@@ -3,7 +3,7 @@
 
 #pragma once
 
-// docs/draw-path-plan.md 20.1 (ID, policy quiet_invalidations): one bit per 4 KiB device page, "an invalidation of this
+// docs/draw-path-plan.md 20.1 (ID, quiet_invalidations, always on since E1-B): one bit per 4 KiB device page, "an invalidation of this
 // page changes nothing in any cache" (the QUIET bit), and one ARM EPOCH. The pure part: the bitmap, the set / clear / test
 // of ranges and the epoch protocol, with no cache in it, so that src/tests/video_core/quiet_pages.cpp runs THE code the
 // emulator runs. Size and address space follow video_core/buffer_cache/held_write_mirror.h (34 bits, 4 KiB pages: 512 KiB).
@@ -304,19 +304,16 @@ private:
     std::atomic<std::uint64_t> conflicts{0};
 };
 
-/// The map of this emulation session, or null while the policy quiet_invalidations is off (nothing is allocated then and
-/// every hook is one test of this pointer). Created by BeginSessionQuietPages when the rasterizer is built, before any
-/// other thread can use it; never freed (512 KiB, once per process).
+/// The map of this emulation session, or null until a Vulkan rasterizer creates it (the other backends never do, and every
+/// hook is one test of this pointer). Created by BeginSessionQuietPages when the rasterizer is built, before any other
+/// thread can use it; never freed (512 KiB, once per process).
 inline std::atomic<QuietPages*> session_quiet_pages{nullptr};
 
 [[nodiscard]] inline QuietPages* SessionQuietPages() noexcept {
     return session_quiet_pages.load(std::memory_order_relaxed);
 }
 
-inline void BeginSessionQuietPages(bool enabled) {
-    if (!enabled) {
-        return;
-    }
+inline void BeginSessionQuietPages() {
     QuietPages* pages = session_quiet_pages.load(std::memory_order_relaxed);
     if (pages == nullptr) {
         pages = new QuietPages();

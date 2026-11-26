@@ -263,7 +263,7 @@ public:
     /// SL-5: the current entry skipped the cut wait (IndirectSkipsCut); front only, cleared once the entry is decided.
     bool indirect_cut_skipped = false;
     /// gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), effective; set by BindRasterizer.
-    enum class ListReads : u8 { Entry, Cut, Verify, Auto };
+    enum class ListReads : u8 { Entry, Verify, Auto };
     ListReads list_reads = ListReads::Entry;
     /// 15.65 (LW-1c), gpu_list_reads=auto: the pure rent-or-buy decider, the counters already added to the statistics
     /// and the regime changes already logged. Front only.

@@ -368,7 +368,7 @@ struct FenceBackend : VideoCore::RasterizerInterface {
 };
 void SetWord(Fixture& f,u32 value) { std::memcpy(f.channel->memory_manager_owner->data.data()+8192,&value,4); }
 }
-// The [.fences-idle] cases run with native_acquire_fences=idle and native_read_back=trap (idle in effect on a native
+// The [.fences-idle] cases run with native_acquire_fences=idle and native_read_back=trap-early (idle in effect on a native
 // channel, 32.202); the [.fences-idle-fence] case with idle and native_read_back=fence (named: trap-early is the default
 // since draw-path-plan.md 32.215).
 TEST_CASE("cmd real native acquire fences (V1.2), idle: busy checks do nothing; first idle check forces, later ones release", "[cmd-integration][.fences-idle]") {

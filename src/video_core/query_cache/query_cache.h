@@ -180,9 +180,6 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
-    /// SL-2 (release_landing=fenced): fence-marked reports a newer fence-marked report took the address from, still to
-    /// land in fence order (QueryPublication::InOrderReports); under cache_mutex.
-    VideoCommon::QueryPublication::InOrderReports<QueryCacheBase<Traits>::QueryLocation> in_order_reports;
 };
 
 template <typename Traits>
@@ -350,11 +347,7 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     // Payload is. An accumulated report (samples) follows the normal path even with IsAFence: it is
     // registered, receives rewrites and invalidations, and publishes its final value in fencing order (7.5.9).
     const bool final_at_creation = True(query->flags & QueryFlagBits::IsFinalValueSynced);
-    // SL-2 (docs/critical-path-study.md 8.6, release_landing=fenced): a report marked as a fence always lands behind a fence
-    // of its own (below), registered until it runs.
-    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
-    const bool fenced = is_fence && release_landing_fenced;
-    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation && !fenced;
+    const bool is_synced = (Settings::IsGPUFenceBehaviorDefault() ? !Settings::IsGPULevelHigh() : !Settings::IsGPUFenceBehaviorBalanced() && !Settings::IsGPUFenceBehaviorAccurate()) && is_fence && final_at_creation;
     const u64 early_page = gen_caching_indexing(cpu_addr).first;
     const u32 early_offset = gen_caching_indexing(cpu_addr).second;
     // docs/draw-path-plan.md 32.96 item 1 (QC-1): the operation is stored by value in the fence manager's queues as a
@@ -392,25 +385,7 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         }
         return ReportOperation{this, query, pointer, pointer_timestamp, cpu_addr, query_location.raw, is_synced};
     };
-    if (fenced) {
-        // SL-2 (own port of the mechanism of xDarkWindx/xLichx 1d471c6, query_cache.h 399-402): behind a fence of its own,
-        // landing on the fence thread after that fence's downloads. What the back would have published for acquire_answer
-        // (its producer and the position after the entry, PublishScope) is taken here and published at the landing, so
-        // the published value only counts once it is in memory. The landing also lights the front's latch (FrontWake).
-        const u64 created = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium) ? VideoCommon::BackStats::Stamp() : 0;
-        impl->rasterizer.SignalFenceBehind(
-            [operation = make_operation(), scope = Tegra::Engines::AcquireAnswer::publishing, created] {
-                const auto saved = Tegra::Engines::AcquireAnswer::publishing;
-                Tegra::Engines::AcquireAnswer::publishing = scope;
-                operation();
-                Tegra::Engines::AcquireAnswer::publishing = saved;
-                if (created != 0) {
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.landing_fenced, 1);
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.landing_fenced_ticks,
-                                                VideoCommon::BackStats::Stamp() - created);
-                }
-            });
-    } else if (is_fence) {
+    if (is_fence) {
         if (is_synced) {
             impl->rasterizer.SignalFenceCoalesced(make_operation());
         } else {
@@ -433,14 +408,6 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                 // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
                 Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
             };
-            if (release_landing_fenced) {
-                // SL-2: it wins the word out of fence order, from the fence-marked reports kept there too. A kept one
-                // that already landed wrote before this; one that has not sees the mark and does not write after it.
-                std::scoped_lock lock{cache_mutex};
-                VideoCommon::QueryPublication::OutOfOrder(cpu_addr, sizeof(u32), QueryFlagBits::IsRewritten,
-                                                          impl->in_order_reports,
-                                                          [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
-            }
             VideoCommon::QueryPublication::PublishEarly(
                 cache_mutex, cached_queries, early_page, early_offset,
                 [this](QueryLocation loc) { return impl->ObtainQuery(loc); }, write_payload);
@@ -469,11 +436,9 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
             sub_container.insert_or_assign(base, query_location);
             return;
         }
-        // SL-2 (release_landing=fenced): a fence-marked report over a fence-marked one keeps the older to land first, in
-        // fence order; any other newer report rewrites the older (QueryPublication::Supersede).
+        // A newer report rewrites the older (QueryPublication::Supersede).
         auto* old_query = impl->ObtainQuery(it_current->second);
-        VideoCommon::QueryPublication::Supersede(*old_query, it_current->second, cpu_addr, fenced, impl->in_order_reports,
-                                                 [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
+        VideoCommon::QueryPublication::Supersede(*old_query);
         sub_container.insert_or_assign(base, query_location);
     }
 }
@@ -501,9 +466,6 @@ void QueryCacheBase<Traits>::UnregisterPending() {
                     it1->second.erase(it2);
                 }
             }
-        }
-        if (!impl->in_order_reports.Empty()) [[unlikely]] {
-            impl->in_order_reports.Remove(loc); // SL-2: before its slot is reused
         }
         streamer->Free(query_id);
     }
@@ -720,19 +682,6 @@ void QueryCacheBase<Traits>::PopAsyncFlushes() {
 }
 
 // Invalidation
-
-template <typename Traits>
-void QueryCacheBase<Traits>::InvalidateInOrder(VAddr addr, std::size_t size) {
-    // SL-2 (release_landing=fenced): the invalidation reaches the fence-marked reports kept at the range too, or the
-    // older one would land over the words that invalidated the newer.
-    static const bool release_landing_fenced = Core::Policy::Session().release_landing_fenced;
-    if (!release_landing_fenced) [[likely]] {
-        return;
-    }
-    std::scoped_lock lock{cache_mutex};
-    VideoCommon::QueryPublication::OutOfOrder(addr, size, QueryFlagBits::IsInvalidated, impl->in_order_reports,
-                                              [this](QueryLocation loc) { return impl->ObtainQuery(loc); });
-}
 
 template <typename Traits>
 void QueryCacheBase<Traits>::InvalidateQuery(QueryCacheBase<Traits>::QueryLocation location) {

@@ -363,7 +363,7 @@ struct BufferCacheRuntime::CommandExecutor {
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(Render_Vulkan,
                           "[DrawShortcuts] index bind: skipped, but the command buffer does not hold buffer {:#x} offset {} "
-                          "type {}; bound anyway; {} so far; back with EDEN_POLICY=draw_shortcuts=off",
+                          "type {}; bound anyway; {} so far",
                           wanted.buffer, wanted.offset, wanted.type, note.total);
             }
             cmdbuf.BindIndexBuffer(vk_buffer, vk_offset, vk_index_type);
@@ -528,7 +528,7 @@ void BufferCacheRuntime::NoteReplay(const BC::ReplayResult& result) {
         }
         LOG_ERROR(Render_Vulkan,
                   "[BufferCommands] verify: {} of {} commands of a packet differ from the direct calls ({}); the direct "
-                  "result was recorded; {} packets so far; back with EDEN_POLICY=buffer_commands=direct",
+                  "result was recorded; {} packets so far",
                   result.comparison.differences, result.comparison.commands, first, note.total);
     }
 }
@@ -830,25 +830,16 @@ BufferCacheRuntime::BufferCacheRuntime(const Device& device_, MemoryAllocator& m
                                                                      scheduler_, staging_pool_);
     quad_strip_index_buffer = std::make_shared<QuadStripIndexBuffer>(device_, memory_allocator_,
                                                                      scheduler_, staging_pool_);
-    // docs/draw-path-plan.md 29 (PD-2 E1): policy buffer_commands, read once.
-    static_assert(static_cast<u8>(Core::Policy::BufferCommands::Direct) == static_cast<u8>(BC::Mode::Direct) &&
-                  static_cast<u8>(Core::Policy::BufferCommands::Staged) == static_cast<u8>(BC::Mode::Staged) &&
-                  static_cast<u8>(Core::Policy::BufferCommands::Verify) == static_cast<u8>(BC::Mode::Verify));
-    const auto& policy = Core::Policy::Session();
-    const auto requested = static_cast<BC::Mode>(policy.buffer_commands);
-    const BC::Mode mode = BC::EffectiveMode(requested, policy.draw_sides_parallel);
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side of graphics draws is staged (recorded into a packet replayed in
+    // order) exactly where render_thread=on needs it, and direct elsewhere (capture_compat, which turns the render thread
+    // off, included). The policy buffer_commands that chose it is retired (docs/critical-path-study.md 10.7.3).
+    const BC::Mode mode = Core::Policy::Session().render_thread == Core::Policy::RenderThread::On ? BC::Mode::Staged
+                                                                                                 : BC::Mode::Direct;
     command_stager = BC::Stager{mode};
     BC::stats.mode = mode;
-    BC::stats.refused_parallel = mode != requested;
-    if (mode != requested) {
-        LOG_ERROR(Render_Vulkan,
-                  "[BufferCommands] buffer_commands={} with draw_sides=parallel: the texture side's helper reaches the "
-                  "scheduler while the back would hold a packet; the buffer side records direct",
-                  BC::ModeName(requested));
-    } else if (mode != BC::Mode::Direct) {
-        LOG_INFO(Render_Vulkan, "[BufferCommands] buffer_commands={}: the buffer side of graphics draws is recorded from a "
-                                "packet replayed in order (draw-path-plan 29, E1)",
-                 BC::ModeName(mode));
+    if (mode != BC::Mode::Direct) {
+        LOG_INFO(Render_Vulkan, "[BufferCommands] the buffer side of graphics draws is recorded from a packet replayed in "
+                                "order (draw-path-plan 29, E1; render_thread=on)");
     }
 }
 
@@ -1340,10 +1331,6 @@ vk::Buffer BufferCacheRuntime::CreateNullBuffer() {
     });
 
     return ret;
-}
-
-u64 BufferCacheRuntime::StreamEpoch() const {
-    return scheduler.CurrentTick();
 }
 
 } // namespace Vulkan

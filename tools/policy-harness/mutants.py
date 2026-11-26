@@ -25,11 +25,9 @@ CWO = "video_core/renderer_vulkan/compute_write_order.h"
 NAF = "video_core/engines/native_acquire_fences.h"
 PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
-GMI = "video_core/renderer_vulkan/guest_memory_import.h"
 DSK = "video_core/diag_skip.h"
 DCE = "video_core/diag_ceiling.h"
 GTP = "video_core/gpu_thread_placement.h"
-GCI = "core/guest_counter_inline.h"
 RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
@@ -65,16 +63,10 @@ MUTATIONS = [
     ("native-time-projection-reversed", REGISTRY, r'Sel\(resolution, "native_gpu_time"\)\.mode == 0;', 'Sel(resolution, "native_gpu_time").mode != 0;'),
     ("native-time-projection-reads-contained", REGISTRY, r'Sel\(resolution, "native_gpu_time"\)\.mode == 0;', 'Sel(resolution, "contained_images").mode == 0;'),
     ("native-time-classified-compat", REGISTRY, r'\{"nanoseconds", "experimental",', '{"nanoseconds", "compat",'),
-    # buffer_table_depth_on_color (docs/native-shader-gaps.md S13.47).
-    ("depth-on-color-default-bind", REGISTRY, r'kBufferTableDepthOnColorModes, 0,', 'kBufferTableDepthOnColorModes, 1,'),
-    ("depth-on-color-projection-reversed", REGISTRY, r'Sel\(resolution, "buffer_table_depth_on_color"\)\.mode == 1;', 'Sel(resolution, "buffer_table_depth_on_color").mode != 1;'),
-    ("depth-on-color-projection-reads-native", REGISTRY, r'Sel\(resolution, "buffer_table_depth_on_color"\)\.mode == 1;', 'Sel(resolution, "native_gpu_time").mode == 1;'),
-    ("depth-on-color-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"mitigation: a depth', '{"bind", "compat",\n     "mitigation: a depth'),
-    ("depth-on-color-mitigation-note-missing", REGISTRY, r'"mitigation: a depth-compare descriptor samples a colour view, undefined by Vulkan \(VUID 06479\); the exact "\s*"comparison would be in the shader"', '""'),
     # barrier_noop_fallback (docs/native-shader-gaps.md S15.22).
     ("barrier-noop-default-off", REGISTRY, r'kBarrierNoopFallbackModes, 0,', 'kBarrierNoopFallbackModes, 1,'),
     ("barrier-noop-projection-reversed", REGISTRY, r'Sel\(resolution, "barrier_noop_fallback"\)\.mode == 0;', 'Sel(resolution, "barrier_noop_fallback").mode != 0;'),
-    ("barrier-noop-projection-reads-depth", REGISTRY, r'Sel\(resolution, "barrier_noop_fallback"\)\.mode == 0;', 'Sel(resolution, "buffer_table_depth_on_color").mode == 0;'),
+    ("barrier-noop-projection-reads-depth", REGISTRY, r'Sel\(resolution, "barrier_noop_fallback"\)\.mode == 0;', 'Sel(resolution, "native_gpu_time").mode == 0;'),
     ("barrier-noop-on-classified-compat", REGISTRY, r'\{"on", "experimental",\s*"mitigation: programs', '{"on", "compat",\n     "mitigation: programs'),
     ("barrier-noop-mitigation-note-missing", REGISTRY, r'"mitigation: programs the token model refuses at a barrier run with BSSY/BSYNC/BREAK as no-ops; lane "\s*"reconvergence there is not proven; move the shader disk cache away when changing the mode"', '""'),
     # texture_handle_float_arm (docs/native-shader-gaps.md S15.21).
@@ -84,49 +76,22 @@ MUTATIONS = [
     ("float-arm-accept-classified-compat", REGISTRY, r'\{"accept", "experimental",', '{"accept", "compat",'),
     ("float-arm-mitigation-note-missing", REGISTRY, r'"mitigation: if the unproven arm runs, the use samples the other arms\' handle instead of what the arm\'s bits would "\s*"name; move the shader disk cache away when changing the mode"', '""'),
     # native_table_pointers (docs/gpu-contract-inventory.md 7.9.42 and 7.9.46).
-    ("table-pointers-default-off", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 2,'),
-    ("table-pointers-default-direct", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 1,'),
-    ("table-pointers-projection-reversed", REGISTRY, r'Sel\(resolution, "native_table_pointers"\)\.mode == 0   \? NativeTablePointers::Bind', 'Sel(resolution, "native_table_pointers").mode == 0   ? NativeTablePointers::Off'),
-    ("table-pointers-projection-reads-float-arm", REGISTRY, r'Sel\(resolution, "native_table_pointers"\)\.mode == 0   \?', 'Sel(resolution, "texture_handle_float_arm").mode == 0   ?'),
-    # Inventory 7.9.46: direct is phase 1 only, not bind.
-    ("table-pointers-direct-projected-as-bind", REGISTRY, r'Sel\(resolution, "native_table_pointers"\)\.mode == 1 \? NativeTablePointers::Direct', 'Sel(resolution, "native_table_pointers").mode == 1 ? NativeTablePointers::Bind'),
+    ("table-pointers-default-off", REGISTRY, r'kNativeTablePointersModes, 0,', 'kNativeTablePointersModes, 1,'),
+    ("table-pointers-projection-reversed", REGISTRY, r'Sel\(resolution, "native_table_pointers"\)\.mode == 0 \? NativeTablePointers::Bind', 'Sel(resolution, "native_table_pointers").mode == 0 ? NativeTablePointers::Off'),
+    ("table-pointers-projection-reads-float-arm", REGISTRY, r'Sel\(resolution, "native_table_pointers"\)\.mode == 0 \?', 'Sel(resolution, "texture_handle_float_arm").mode == 0 ?'),
+    ("table-pointers-direct-restored", REGISTRY, r'std::array<Machine::Mode, 2> kNativeTablePointersModes\{\{\n    \{"bind", "experimental",\n     "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"\},\n', 'std::array<Machine::Mode, 3> kNativeTablePointersModes{{\n    {"bind", "experimental",\n     "new default; A/B against off owed before main; move the shader disk cache away when changing the mode"},\n    {"direct", "experimental", ""},\n'),
     ("table-pointers-bind-classified-compat", REGISTRY, r'\{"bind", "experimental",\s*"new default; A/B against off', '{"bind", "compat",\n     "new default; A/B against off'),
     ("table-pointers-note-missing", REGISTRY, r'"new default; A/B against off owed before main; move the shader disk cache away when changing the mode"', '""'),
-    ("table-pointers-direct-note-missing", REGISTRY, r'"phase 1 only \(no pointer arrays nor dynamic tables\); move the shader disk cache away when changing the mode"', '""'),
     # native_form_bits (docs/native-shader-gaps.md S16.14).
     ("form-bits-default-refuse", REGISTRY, r'kNativeFormBitsModes, 0,', 'kNativeFormBitsModes, 1,'),
     ("form-bits-projection-reversed", REGISTRY, r'Sel\(resolution, "native_form_bits"\)\.mode == 0;', 'Sel(resolution, "native_form_bits").mode != 0;'),
     ("form-bits-projection-reads-float-arm", REGISTRY, r'Sel\(resolution, "native_form_bits"\)\.mode == 0;', 'Sel(resolution, "texture_handle_float_arm").mode == 0;'),
     ("form-bits-warn-classified-compat", REGISTRY, r'\{"warn", "experimental",', '{"warn", "compat",'),
     ("form-bits-mitigation-note-missing", REGISTRY, r'"mitigation: a native instruction with a bit or field its form does not model is lowered as the form it "\s*"matches and a warning names it; move the shader disk cache away when changing the mode"', '""'),
-    # alias_copy_upload (docs/native-shader-gaps.md S16.37).
-    ("alias-copy-default-upload", REGISTRY, r'kAliasCopyUploadModes, 0,', 'kAliasCopyUploadModes, 1,'),
-    ("alias-copy-projection-reversed", REGISTRY, r'Sel\(resolution, "alias_copy_upload"\)\.mode == 0;', 'Sel(resolution, "alias_copy_upload").mode != 0;'),
-    ("alias-copy-projection-reads-form-bits", REGISTRY, r'Sel\(resolution, "alias_copy_upload"\)\.mode == 0;', 'Sel(resolution, "native_form_bits").mode == 0;'),
-    ("alias-copy-skip-classified-compat", REGISTRY, r'\{"skip", "experimental",', '{"skip", "compat",'),
-    ("alias-copy-note-missing", REGISTRY, r'"new default; A/B against upload owed before main"', '""'),
-    # front_instance_loop (docs/native-shader-gaps.md S16.37).
-    ("instance-loop-default-off", REGISTRY, r'kFrontInstanceLoopModes, 0,', 'kFrontInstanceLoopModes, 1,'),
-    ("instance-loop-projection-reversed", REGISTRY, r'Sel\(resolution, "front_instance_loop"\)\.mode == 0;', 'Sel(resolution, "front_instance_loop").mode != 0;'),
-    ("instance-loop-projection-reads-alias-copy", REGISTRY, r'Sel\(resolution, "front_instance_loop"\)\.mode == 0;', 'Sel(resolution, "alias_copy_upload").mode == 0;'),
-    ("instance-loop-on-classified-compat", REGISTRY, r'kFrontInstanceLoopModes\{\{\n    \{"on", "experimental", "new default; A/B against off owed before main"\}', 'kFrontInstanceLoopModes{{\n    {"on", "compat", "new default; A/B against off owed before main"}'),
-    ("instance-loop-note-missing", REGISTRY, r'kFrontInstanceLoopModes\{\{\n    \{"on", "experimental", "new default; A/B against off owed before main"', 'kFrontInstanceLoopModes{{\n    {"on", "experimental", ""'),
-    # buffer_table_depth_compare (docs/native-shader-gaps.md S16.37).
-    ("depth-compare-default-null", REGISTRY, r'kBufferTableDepthCompareModes, 0,', 'kBufferTableDepthCompareModes, 1,'),
-    ("depth-compare-projection-reversed", REGISTRY, r'Sel\(resolution, "buffer_table_depth_compare"\)\.mode == 1;', 'Sel(resolution, "buffer_table_depth_compare").mode != 1;'),
-    ("depth-compare-projection-reads-depth-on-color", REGISTRY, r'Sel\(resolution, "buffer_table_depth_compare"\)\.mode == 1;', 'Sel(resolution, "buffer_table_depth_on_color").mode == 1;'),
-    ("depth-compare-null-classified-compat", REGISTRY, r'\{"null", "experimental", "bisection:', '{"null", "compat", "bisection:'),
-    ("depth-compare-note-missing", REGISTRY, r'"bisection: depth-compare descriptors of buffer-backed texture tables sample the null view"', '""'),
-    # compute_write_order (docs/native-shader-gaps.md S16.44), the registry entry.
-    ("compute-order-default-legacy", REGISTRY, r'kComputeWriteOrderModes, 0,', 'kComputeWriteOrderModes, 1,'),
-    ("compute-order-projection-reversed", REGISTRY, r'Sel\(resolution, "compute_write_order"\)\.mode == 0;', 'Sel(resolution, "compute_write_order").mode != 0;'),
-    ("compute-order-projection-reads-depth-compare", REGISTRY, r'Sel\(resolution, "compute_write_order"\)\.mode == 0;', 'Sel(resolution, "buffer_table_depth_compare").mode == 0;'),
-    ("compute-order-barrier-classified-compat", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "compat", "new default; A/B against legacy owed before main"}'),
-    ("compute-order-note-missing", REGISTRY, r'\{"barrier", "experimental", "new default; A/B against legacy owed before main"\}', '{"barrier", "experimental", ""}'),
     # native_acquire_fences (docs/speed-round.md V1.2), the registry entry; idle by default since draw-path-plan.md 32.215.
     ("acquire-fences-default-quiet", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 2,'),
     ("acquire-fences-projection-idle-is-quiet", REGISTRY, r'Sel\(resolution, "native_acquire_fences"\)\.mode == 0   \? NativeAcquireFences::Idle', 'Sel(resolution, "native_acquire_fences").mode == 2   ? NativeAcquireFences::Idle'),
-    ("acquire-fences-projection-reads-compute-order", REGISTRY, r'Sel\(resolution, "native_acquire_fences"\)\.mode == 1 \? NativeAcquireFences::Force', 'Sel(resolution, "compute_write_order").mode == 1 ? NativeAcquireFences::Force'),
+    ("acquire-fences-projection-reads-compute-order", REGISTRY, r'Sel\(resolution, "native_acquire_fences"\)\.mode == 1 \? NativeAcquireFences::Force', 'Sel(resolution, "native_gpu_time").mode == 1 ? NativeAcquireFences::Force'),
     # V9.1: the mode quiet.
     ("acquire-fences-default-force", REGISTRY, r'kNativeAcquireFencesModes, 0,', 'kNativeAcquireFencesModes, 1,'),
     ("acquire-fences-projection-quiet-is-force", REGISTRY, r': NativeAcquireFences::Quiet;', ': NativeAcquireFences::Force;'),
@@ -139,11 +104,9 @@ MUTATIONS = [
     ("acquire-fences-idle-classified-compat", REGISTRY, r'\{"idle", "experimental",\n     "default since', '{"idle", "compat",\n     "default since'),
     ("acquire-fences-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: in effect only on native channels with native_read_back other than fence "\n     "\(read traps deliver GPU-written data\); elsewhere in effect as quiet, as without traps the data arrives late "\n     "\(Ocarina: the brightness varies\)"', '""'),
     # vk_pipeline_cache (docs/speed-round.md V3.1 item 4), the registry entry.
-    ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 2,'),
-    ("pipeline-cache-projection-auto-is-app", REGISTRY, r'Sel\(resolution, "vk_pipeline_cache"\)\.mode == 0   \?', 'Sel(resolution, "vk_pipeline_cache").mode == 2   ?'),
-    ("pipeline-cache-projection-reads-acquire-fences", REGISTRY, r'Sel\(resolution, "vk_pipeline_cache"\)\.mode == 1 \?', 'Sel(resolution, "native_acquire_fences").mode == 1 ?'),
+    ("pipeline-cache-default-app", REGISTRY, r'kVkPipelineCacheModes, 0,', 'kVkPipelineCacheModes, 1,'),
+    ("pipeline-cache-projection-auto-is-app", REGISTRY, r'Sel\(resolution, "vk_pipeline_cache"\)\.mode == 0 \?', 'Sel(resolution, "vk_pipeline_cache").mode == 1 ?'),
     ("pipeline-cache-auto-classified-compat", REGISTRY, r'\{"auto", "experimental",\n', '{"auto", "compat",\n'),
-    ("pipeline-cache-driver-note-missing", REGISTRY, r'"no VkPipelineCache of the emulator on any driver"', '""'),
     # gpu_written_lists (docs/gpu-produced-data-plan.md 15.13 step 7), the registry entry.
     ("gpu-lists-default-off", REGISTRY, r'kGpuWrittenListsModes, 2,', 'kGpuWrittenListsModes, 1,'),
     ("gpu-lists-default-cut", REGISTRY, r'kGpuWrittenListsModes, 2,', 'kGpuWrittenListsModes, 0,'),
@@ -175,28 +138,11 @@ MUTATIONS = [
     ("macro-reads-snapshot-note-missing", REGISTRY, r'"new default: a macro memory read is answered without the drain when nothing sent since the last drained read can have "\n     "changed it; A/B against drain and verify on the other three games owed before main"', '""'),
     ("macro-reads-snapshot-classified-compat", REGISTRY, r'\{"snapshot", "experimental",', '{"snapshot", "compat",'),
     ("macro-reads-verify-note-missing", REGISTRY, r'"experiment: the front decides each macro memory read as snapshot would, but still drains and returns the drained "\n     "words; differences are counted"', '""'),
-    # guest_memory_import (docs/unified-memory-plan.md 4), the registry entry.
-    ("gmi-default-probe", REGISTRY, r'kGuestMemoryImportModes, 0,', 'kGuestMemoryImportModes, 1,'),
-    ("gmi-projection-inverted", REGISTRY, r'Sel\(resolution, "guest_memory_import"\)\.mode == 1;', 'Sel(resolution, "guest_memory_import").mode == 0;'),
-    ("gmi-projection-reads-macro", REGISTRY, r'Sel\(resolution, "guest_memory_import"\)\.mode == 1;', 'Sel(resolution, "macro_memory_reads").mode == 1;'),
-    ("gmi-probe-classified-compat", REGISTRY, r'\{"probe", "experimental",', '{"probe", "compat",'),
-    ("gmi-probe-note-missing", REGISTRY, r'"experiment: diagnostic only; imports the emulated physical memory as a buffer once at start-up to see whether the "\n     "driver accepts it, then destroys it; nothing renders from it"', '""'),
-    # guest_memory_import (docs/unified-memory-plan.md 4), the pure decisions of the probe.
-    ("gmi-type-ignores-host-visible", GMI, r'if \(\(property_flags\[i\] & kHostVisibleBit\) != 0\) \{', 'if (false) {'),
-    ("gmi-type-union-not-intersection", GMI, r'buffer_type_bits & pointer_type_bits', 'buffer_type_bits | pointer_type_bits'),
-    ("gmi-type-highest-index", GMI, r'if \(!first\) \{', 'if (true) {'),
-    ("gmi-type-host-visible-bit", GMI, r'kHostVisibleBit = 0x2;', 'kHostVisibleBit = 0x4;'),
-    ("gmi-import-ignores-pointer", GMI, r'\(static_cast<std::uint64_t>\(pointer\) & \(alignment - 1\)\) == 0 &&', '(static_cast<void>(pointer), true) &&'),
-    ("gmi-import-ignores-size", GMI, r'&& \(size & \(alignment - 1\)\) == 0;', '&& true;'),
-    ("gmi-import-accepts-empty", GMI, r'alignment & \(alignment - 1\)\) != 0 \|\| size == 0', 'alignment & (alignment - 1)) != 0'),
-    ("gmi-import-accepts-non-power-of-two", GMI, r'\|\| \(alignment & \(alignment - 1\)\) != 0', ''),
-    ("gmi-diff-off-by-one", GMI, r'while \(i < size && a\[i\] == b\[i\]\)', 'while (i + 1 < size && a[i] == b[i])'),
-    ("gmi-block-sizes-64-is-32", GMI, r'std::uint64_t\{64\} << 20', 'std::uint64_t{32} << 20'),
     # diag_ceiling (docs/critical-path-study.md 10.3), the registry entry and the pure decisions.
     ("dce-default-early-no-flush", REGISTRY, r'kDiagCeilingModes, 0,', 'kDiagCeilingModes, 1,'),
     ("dce-mode-classified-compat", REGISTRY, r'\{"early-no-flush", "experimental",', '{"early-no-flush", "compat",'),
     ("dce-mode-named-underscore", REGISTRY, r'\{"early-no-flush", "experimental",', '{"early_no_flush", "experimental",'),
-    ("dce-projection-reads-neighbour", REGISTRY, r'static_cast<DiagCeiling>\(Sel\(resolution, "diag_ceiling"\)\.mode\)', 'static_cast<DiagCeiling>(Sel(resolution, "inline_upload_runs").mode)'),
+    ("dce-projection-reads-neighbour", REGISTRY, r'static_cast<DiagCeiling>\(Sel\(resolution, "diag_ceiling"\)\.mode\)', 'static_cast<DiagCeiling>(Sel(resolution, "native_gpu_time").mode)'),
     ("dce-off-skips-flush", DCE, r'return mode == Mode::EarlyNoFlush;\n\}\n\n/// Whether the site', 'return mode != Mode::EarlyNoFlush;\n}\n\n/// Whether the site'),
     ("dce-skips-list-flush-too", DCE, r'return other_flush \|\| \(early_wants_flush && !SkipsEarlyCopyFlush\(mode\)\);', 'return (other_flush || true) && early_wants_flush && !SkipsEarlyCopyFlush(mode);'),
     ("dce-early-flush-never-skipped", DCE, r'return other_flush \|\| \(early_wants_flush && !SkipsEarlyCopyFlush\(mode\)\);', 'return other_flush || (early_wants_flush && static_cast<int>(mode) < 100);'),
@@ -228,58 +174,20 @@ MUTATIONS = [
     ("dsk-note-for-draw-calls", DSK, r'return SkipsDraw\(mode\) \?', 'return mode != Mode::Off ?'),
     ("dsk-name-draws-wrong", DSK, r'return "draws";', 'return "draw";'),
     ("dsk-what-draws-wrong", DSK, r'return "Draw and DrawIndirect return at entry";', 'return "Draw returns at entry";'),
-    # draw_shortcuts (docs/draw-path-plan.md 18.2), the registry entry and the projection.
-    ("dsc-default-off", REGISTRY, r'kDrawShortcutsModes, 0,', 'kDrawShortcutsModes, 1,'),
-    ("dsc-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 24.3 \(PD-1a', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\n// docs/draw-path-plan.md 24.3 (PD-1a'),
-    ("dsc-projection-inverted", REGISTRY, r'Sel\(resolution, "draw_shortcuts"\)\.mode == 0', 'Sel(resolution, "draw_shortcuts").mode == 1'),
-    ("dsc-projection-reads-diag-skip", REGISTRY, r'Sel\(resolution, "draw_shortcuts"\)\.mode == 0', 'Sel(resolution, "diag_skip").mode == 0'),
-    ("dsc-mode-order-swapped", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 24.3 \(PD-1a', '{"off", "compat", ""},\n    {"on", "experimental", "new default; A/B against off owed before main"},\n}};\n// docs/draw-path-plan.md 24.3 (PD-1a'),
     # guest_counter_read (docs/draw-path-plan.md 19.1), the registry entry and the projection.
     ("gcr-default-fenced", REGISTRY, r'kGuestCounterReadModes, 0,', 'kGuestCounterReadModes, 1,'),
     ("gcr-plain-classified-compat", REGISTRY, r'\{"plain", "experimental", "new default; A/B against fenced owed before main"\},', '{"plain", "compat", ""},'),
-    ("gcr-projection-inverted", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode != 1;', 'Sel(resolution, "guest_counter_read").mode == 1;'),
-    ("gcr-projection-reads-draw-shortcuts", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode != 1;', 'Sel(resolution, "draw_shortcuts").mode != 1;'),
-    ("gcr-inline-not-plain", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode != 1;', 'Sel(resolution, "guest_counter_read").mode == 0;'),
-    ("gcr-inline-projection-off", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode == 2;', 'Sel(resolution, "guest_counter_read").mode == 3;'),
-    ("gcr-inline-classified-compat", REGISTRY, r'\{"inline", "experimental",', '{"inline", "compat",'),
-    # guest_counter_read=inline (docs/draw-path-plan.md 34, JIT-CLOCK), the pure model of what the JIT emits.
-    ("gci-native-not-scaled", GCI, r'    if \(!native_abi\) \{\n        return \{cntpct_rdtsc_factor, 0, 1\};', '    if (true) {\n        (void)native_abi;\n        return {cntpct_rdtsc_factor, 0, 1};'),
-    ("gci-native-wrong-divisor", GCI, r'GetGuestCounterFrequency\(true\), Hardware::CNTFREQ\}', 'GetGuestCounterFrequency(true), Hardware::CNTFREQ + 1}'),
-    ("gci-value-low-half", GCI, r'\(U128\{tsc\} \* params\.factor\) >> 64', '(U128{tsc} * params.factor) >> 63'),
-    ("gci-value-truncated-product", GCI, r'U128\{scaled\} \* params\.multiplier / params\.divisor', 'scaled * params.multiplier / params.divisor'),
-    ("gci-refusal-ignores-sync", GCI, r'    if \(sync_core_speed\) \{', '    if (false && sync_core_speed) {'),
-    ("gci-refusal-ignores-invariant", GCI, r'    if \(!invariant_counter\) \{', '    if (false && !invariant_counter) {'),
-    ("gci-refusal-order", GCI, r'    if \(!x86_64_host\) \{\n        return "the host is not x86-64";\n    \}\n    if \(!invariant_counter\) \{\n        return "the host counter is not invariant \(the clock is not rdtsc\)";\n    \}', '    if (!invariant_counter) {\n        return "the host counter is not invariant (the clock is not rdtsc)";\n    }\n    if (!x86_64_host) {\n        return "the host is not x86-64";\n    }'),
+    ("gcr-projection-inverted", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode == 0;', 'Sel(resolution, "guest_counter_read").mode == 1;'),
+    ("gcr-projection-reads-draw-shortcuts", REGISTRY, r'Sel\(resolution, "guest_counter_read"\)\.mode == 0;', 'Sel(resolution, "native_gpu_time").mode == 0;'),
+    ("gcr-inline-restored", REGISTRY, r'std::array<Machine::Mode, 2> kGuestCounterReadModes\{\{\n    \{"plain", "experimental", "new default; A/B against fenced owed before main"\},\n    \{"fenced", "compat", ""\},\n\}\};', 'std::array<Machine::Mode, 3> kGuestCounterReadModes{{\n    {"plain", "experimental", "new default; A/B against fenced owed before main"},\n    {"fenced", "compat", ""},\n    {"inline", "experimental", ""},\n}};'),
     ("gcr-mode-order-swapped", REGISTRY, r'\{"plain", "experimental", "new default; A/B against fenced owed before main"\},\n    \{"fenced", "compat", ""\},', '{"fenced", "compat", ""},\n    {"plain", "experimental", "new default; A/B against fenced owed before main"},'),
-    # quiet_invalidations (docs/draw-path-plan.md 20.1), the registry entry and the projection.
-    ("qin-default-off", REGISTRY, r'kQuietInvalidationsModes, 0,', 'kQuietInvalidationsModes, 1,'),
-    ("qin-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 18.2', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\n// docs/draw-path-plan.md 18.2'),
-    ("qin-projection-inverted", REGISTRY, r'Sel\(resolution, "quiet_invalidations"\)\.mode == 0', 'Sel(resolution, "quiet_invalidations").mode == 1'),
-    ("qin-projection-reads-guest-counter", REGISTRY, r'Sel\(resolution, "quiet_invalidations"\)\.mode == 0', 'Sel(resolution, "guest_counter_read").mode == 0'),
-    # ring_shortcuts (docs/draw-path-plan.md 23), the registry entry and the projection.
-    ("rsh-default-off", REGISTRY, r'kRingShortcutsModes, 0,', 'kRingShortcutsModes, 1,'),
-    ("rsh-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"off", "compat", ""\},\n\}\};\n// docs/draw-path-plan.md 20.1', '{"on", "compat", ""},\n    {"off", "compat", ""},\n}};\n// docs/draw-path-plan.md 20.1'),
-    ("rsh-projection-inverted", REGISTRY, r'Sel\(resolution, "ring_shortcuts"\)\.mode == 0', 'Sel(resolution, "ring_shortcuts").mode == 1'),
-    ("rsh-projection-reads-quiet", REGISTRY, r'Sel\(resolution, "ring_shortcuts"\)\.mode == 0', 'Sel(resolution, "quiet_invalidations").mode == 0'),
-    # draw_sides (docs/draw-path-plan.md 24.3), the registry entry and the projection.
-    ("dsi-default-legacy", REGISTRY, r'kDrawSidesModes, 1,', 'kDrawSidesModes, 0,'),
-    ("dsi-split-classified-compat", REGISTRY, r'\{"split", "experimental",', '{"split", "compat",'),
-    ("dsi-projection-inverted", REGISTRY, r'Sel\(resolution, "draw_sides"\)\.mode == 1', 'Sel(resolution, "draw_sides").mode == 0'),
-    ("dsi-projection-reads-ring", REGISTRY, r'Sel\(resolution, "draw_sides"\)\.mode == 1', 'Sel(resolution, "ring_shortcuts").mode == 1'),
-    ("dsi-parallel-not-split", REGISTRY, r'Sel\(resolution, "draw_sides"\)\.mode == 1 \|\| Sel\(resolution, "draw_sides"\)\.mode == 2;', 'Sel(resolution, "draw_sides").mode == 1;'),
-    ("dsi-parallel-projection-reads-split", REGISTRY, r'draw_sides_parallel = Sel\(resolution, "draw_sides"\)\.mode == 2;', 'draw_sides_parallel = Sel(resolution, "draw_sides").mode == 1;'),
-    ("dsi-parallel-projection-always-off", REGISTRY, r'draw_sides_parallel = Sel\(resolution, "draw_sides"\)\.mode == 2;', 'draw_sides_parallel = false;'),
-    ("dsi-parallel-classified-compat", REGISTRY, r'\{"parallel", "experimental",', '{"parallel", "compat",'),
     # gpu_list_reads (docs/gpu-produced-data-plan.md 15.59), the registry entry and the projection.
-    ("glr-default-entry", REGISTRY, r'kGpuListReadsModes, 3,', 'kGpuListReadsModes, 0,'),
-    ("glr-default-cut", REGISTRY, r'kGpuListReadsModes, 3,', 'kGpuListReadsModes, 1,'),
-    ("glr-cut-classified-compat", REGISTRY, r'\{"cut", "experimental", "forces the snapshot', '{"cut", "compat", "forces the snapshot'),
+    ("glr-default-entry", REGISTRY, r'kGpuListReadsModes, 2,', 'kGpuListReadsModes, 0,'),
     ("glr-auto-classified-compat", REGISTRY, r'\{"auto", "experimental", "new default: per cut', '{"auto", "compat", "new default: per cut'),
-    ("glr-auto-projected-as-cut", REGISTRY, r': GpuListReads::Auto;', ': GpuListReads::Cut;'),
+    ("glr-auto-projected-as-cut", REGISTRY, r': GpuListReads::Auto;', ': GpuListReads::Verify;'),
     ("glr-verify-classified-compat", REGISTRY, r'\{"verify", "experimental", "experiment: decides as cut', '{"verify", "compat", "experiment: decides as cut'),
     ("glr-projection-inverted", REGISTRY, r'Sel\(resolution, "gpu_list_reads"\)\.mode == 0 ', 'Sel(resolution, "gpu_list_reads").mode == 1 '),
-    ("glr-projection-reads-draw-sides", REGISTRY, r'Sel\(resolution, "gpu_list_reads"\)\.mode == 0 ', 'Sel(resolution, "draw_sides").mode == 0 '),
-    ("glr-verify-projected-as-cut", REGISTRY, r'\? GpuListReads::Verify\n', '? GpuListReads::Cut\n'),
+    ("glr-projection-reads-draw-sides", REGISTRY, r'Sel\(resolution, "gpu_list_reads"\)\.mode == 0 ', 'Sel(resolution, "native_gpu_time").mode == 0 '),
     # superseded_targets (docs/gpu-contract-inventory.md 7.10.37), the registry entry and the projection.
     ("sst-default-keep", REGISTRY, r'kSupersededTargetsModes, 0,', 'kSupersededTargetsModes, 1,'),
     ("sst-projection-inverted", REGISTRY, r'superseded_targets_sweep = Sel\(resolution, "superseded_targets"\)\.mode == 0;', 'superseded_targets_sweep = Sel(resolution, "superseded_targets").mode == 1;'),
@@ -289,43 +197,19 @@ MUTATIONS = [
     # collector_reach (docs/gpu-contract-inventory.md 7.10.43, VM-1), the registry entry and the projection.
     ("cr-default-legacy", REGISTRY, r'kCollectorReachModes, 0,', 'kCollectorReachModes, 1,'),
     ("cr-projection-inverted", REGISTRY, r'collector_reach_skip_free = Sel\(resolution, "collector_reach"\)\.mode == 0;', 'collector_reach_skip_free = Sel(resolution, "collector_reach").mode == 1;'),
-    ("cr-projection-reads-geometry-bind-memo", REGISTRY, r'collector_reach_skip_free = Sel\(resolution, "collector_reach"\)\.mode == 0;', 'collector_reach_skip_free = Sel(resolution, "geometry_bind_memo").mode == 0;'),
+    ("cr-projection-reads-geometry-bind-memo", REGISTRY, r'collector_reach_skip_free = Sel\(resolution, "collector_reach"\)\.mode == 0;', 'collector_reach_skip_free = Sel(resolution, "native_gpu_time").mode == 0;'),
     ("cr-skip-free-classified-compat", REGISTRY, r'\{"skip-free", "experimental",', '{"skip-free", "compat",'),
     ("cr-mitigation-note-missing", REGISTRY, r'"mitigation: the collector\'s pass does not spend its cap of images looked at on images it may not take, and a cap "', '"the collector\'s pass does not spend its cap of images looked at on images it may not take, and a cap "'),
-    # macro_on_back (video_core/macro_on_back.h), the registry entry and the projection.
-    ("mob-default-off", REGISTRY, r'kMacroOnBackModes, 1,', 'kMacroOnBackModes, 0,'),
-    ("mob-projection-verify-as-on", REGISTRY, r'Sel\(resolution, "macro_on_back"\)\.mode == 2 \? MacroOnBack::Verify', 'Sel(resolution, "macro_on_back").mode == 2 ? MacroOnBack::On'),
-    ("mob-projection-reads-superseded", REGISTRY, r'Sel\(resolution, "macro_on_back"\)\.mode == 1   \? MacroOnBack::On', 'Sel(resolution, "superseded_targets").mode == 1   ? MacroOnBack::On'),
-    ("mob-on-classified-compat", REGISTRY, r'\{"on", "experimental", "new default; A/B against off owed before main"\},\n    \{"verify"', '{"on", "compat", "new default; A/B against off owed before main"},\n    {"verify"'),
-    ("mob-verify-note-missing", REGISTRY, r'"experiment: as on, and one call in four is checked against a dry run on the front "\n\s*"between two drains; differences are counted and logged"', '""'),
-    # buffer_commands (docs/draw-path-plan.md 29, PD-2 E1), the registry entry and the projection.
-    ("bcm-default-staged", REGISTRY, r'kBufferCommandsModes, 0,', 'kBufferCommandsModes, 1,'),
-    ("bcm-projection-verify-as-staged", REGISTRY, r'Sel\(resolution, "buffer_commands"\)\.mode == 2 \? BufferCommands::Verify', 'Sel(resolution, "buffer_commands").mode == 2 ? BufferCommands::Staged'),
-    ("bcm-projection-reads-macro-on-back", REGISTRY, r'Sel\(resolution, "buffer_commands"\)\.mode == 1   \? BufferCommands::Staged', 'Sel(resolution, "macro_on_back").mode == 1   ? BufferCommands::Staged'),
-    ("bcm-staged-classified-compat", REGISTRY, r'\{"staged", "experimental",', '{"staged", "compat",'),
-    ("bcm-verify-note-missing", REGISTRY, r'"experiment: as staged, and every replayed packet is compared with the direct calls; "\n\s*"differences are counted and logged and the direct result is recorded"', '""'),
     # render_thread (docs/draw-path-plan.md 29, PD-2 E2), the registry entry and the projection.
-    ("rth-default-lent", REGISTRY, r'kRenderThreadModes, 3,', 'kRenderThreadModes, 1,'),
-    ("rth-default-off", REGISTRY, r'kRenderThreadModes, 3,', 'kRenderThreadModes, 0,'),
+    ("rth-default-off", REGISTRY, r'kRenderThreadModes, 1,', 'kRenderThreadModes, 0,'),
     ("rth-on-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, relaxed, declared: plain draws posted to the render "\n\s*"thread, the rest lent; reads ahead of the stream counted; Vulkan only \(elsewhere it runs as "\n\s*"off, said in the log\)"', '""'),
-    ("rth-projection-on-as-off", REGISTRY, r'Sel\(resolution, "render_thread"\)\.mode == 3  \? RenderThread::On', 'Sel(resolution, "render_thread").mode == 3  ? RenderThread::Off'),
-    ("rth-on-not-split", REGISTRY, r'Sel\(resolution, "draw_sides"\)\.mode == 2 \|\| render_thread_on;', 'Sel(resolution, "draw_sides").mode == 2;'),
-    ("rth-on-direct-buffer", REGISTRY, r': render_thread_on                  \? BufferCommands::Staged', ': render_thread_on                  ? BufferCommands::Direct'),
-    ("rth-projection-verify-as-lent", REGISTRY, r'Sel\(resolution, "render_thread"\)\.mode == 2  \? RenderThread::Verify', 'Sel(resolution, "render_thread").mode == 2  ? RenderThread::Lent'),
-    ("rth-projection-reads-buffer-commands", REGISTRY, r'Sel\(resolution, "render_thread"\)\.mode == 1  \? RenderThread::Lent', 'Sel(resolution, "buffer_commands").mode == 1  ? RenderThread::Lent'),
-    ("rth-lent-classified-compat", REGISTRY, r'\{"lent", "experimental",', '{"lent", "compat",'),
-    ("rth-verify-note-missing", REGISTRY, r'"experiment: as lent, and the owner checks of the hand-off run; violations are counted "\n\s*"and logged"', '""'),
-    # front_publish (video_core/ring_publish.h), the registry entry and the projection.
-    ("fpu-default-batch", REGISTRY, r'kFrontPublishModes, 1,', 'kFrontPublishModes, 0,'),
-    ("fpu-projection-reads-acquire-answer", REGISTRY, r'Sel\(resolution, "front_publish"\)\.mode == 1 \? FrontPublish::BackIdle', 'Sel(resolution, "acquire_answer").mode == 1 ? FrontPublish::BackIdle'),
-    ("fpu-back-idle-classified-compat", REGISTRY, r'\{"back-idle", "experimental",', '{"back-idle", "compat",'),
-    ("fpu-note-missing", REGISTRY, r'"new default: publish once 8 words are held while the back waits for them; A/B against batch owed before main"', '""'),
+    ("rth-projection-on-as-off", REGISTRY, r'Sel\(resolution, "render_thread"\)\.mode == 1 \? RenderThread::On : RenderThread::Off', 'Sel(resolution, "render_thread").mode == 1 ? RenderThread::Off : RenderThread::On'),
+    ("rth-projection-reads-neighbour", REGISTRY, r'Sel\(resolution, "render_thread"\)\.mode == 1 \? RenderThread::On', 'Sel(resolution, "gpu_thread_placement").mode == 1 ? RenderThread::On'),
+    ("rth-on-classified-compat", REGISTRY, r'\{"on", "experimental", "default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted', '{"on", "compat", "default since draw-path-plan.md 32.215, relaxed, declared: plain draws posted'),
     # capture_compat (docs/measurement.md 5), the registry entry, projection and Snapshot overrides.
     ("cc-default-on", REGISTRY, r'kCaptureCompatModes, 0,', 'kCaptureCompatModes, 1,'),
     ("cc-projection-always-off", REGISTRY, r'const bool capture_compat = Sel\(resolution, "capture_compat"\)\.mode == 1;', 'const bool capture_compat = false;'),
-    ("cc-keeps-render-thread", REGISTRY, r'const RenderThread render_thread = capture_compat                       \? RenderThread::Off', 'const RenderThread render_thread = false                                ? RenderThread::Off'),
-    ("cc-keeps-render-thread-on", REGISTRY, r'const bool render_thread_on = !capture_compat && Sel\(resolution, "render_thread"\)\.mode == 3;', 'const bool render_thread_on = Sel(resolution, "render_thread").mode == 3;'),
-    ("cc-keeps-draw-sides-parallel", REGISTRY, r'const bool draw_sides_parallel = !capture_compat && Sel\(resolution, "draw_sides"\)\.mode == 2;', 'const bool draw_sides_parallel = Sel(resolution, "draw_sides").mode == 2;'),
+    ("cc-keeps-render-thread", REGISTRY, r'!capture_compat && Sel\(resolution, "render_thread"\)\.mode == 1 \? RenderThread::On', 'Sel(resolution, "render_thread").mode == 1 ? RenderThread::On'),
     ("cc-keeps-gpu-thread-pin", REGISTRY, r'const bool gpu_thread_placement_pin = !capture_compat && Sel\(resolution, "gpu_thread_placement"\)\.mode == 1;', 'const bool gpu_thread_placement_pin = Sel(resolution, "gpu_thread_placement").mode == 1;'),
     ("cc-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "diagnostic: disables fastmem,', '{"on", "compat",\n     "diagnostic: disables fastmem,'),
     # macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1), the registry entry and the projection.
@@ -335,20 +219,10 @@ MUTATIONS = [
     ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
     ("mqr-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, relaxed, declared: a macro\'s read of a counter report does not catch the "\n     "render thread up when only reports touched its page \(render_thread=on; inactive otherwise, said in the log\); "\n     "counted"', '""'),
     ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1 || Sel(resolution, "render_thread").mode == 3;'),
-    # uniform_stream_reuse (docs/draw-path-plan.md 32.30 item 1, BC-U1), the registry entry and the projection.
-    ("usr-default-on", REGISTRY, r'kUniformStreamReuseModes, 0,', 'kUniformStreamReuseModes, 1,'),
-    ("usr-verify-as-on", REGISTRY, r'static_cast<UniformStreamReuse>\(Sel\(resolution, "uniform_stream_reuse"\)\.mode\)', 'static_cast<UniformStreamReuse>(Sel(resolution, "uniform_stream_reuse").mode == 2 ? 1 : Sel(resolution, "uniform_stream_reuse").mode)'),
-    ("usr-keep-verify-as-keep", REGISTRY, r'static_cast<UniformStreamReuse>\(Sel\(resolution, "uniform_stream_reuse"\)\.mode\)', 'static_cast<UniformStreamReuse>(Sel(resolution, "uniform_stream_reuse").mode == 4 ? 3 : Sel(resolution, "uniform_stream_reuse").mode)'),
-    ("usr-projection-reads-macro-query", REGISTRY, r'static_cast<UniformStreamReuse>\(Sel\(resolution, "uniform_stream_reuse"\)\.mode\)', 'static_cast<UniformStreamReuse>(Sel(resolution, "macro_query_reads").mode)'),
-    ("usr-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "exact: a small uniform', '{"on", "compat",\n     "exact: a small uniform'),
-    # geometry_bind_memo (docs/draw-path-plan.md 32.30 item 2, BC-G1), the registry entry and the projection.
-    ("gbm-default-off", REGISTRY, r'kGeometryBindMemoModes, 1,', 'kGeometryBindMemoModes, 0,'),
-    ("gbm-verify-as-on", REGISTRY, r'Sel\(resolution, "geometry_bind_memo"\)\.mode == 2 \? GeometryBindMemo::Verify', 'Sel(resolution, "geometry_bind_memo").mode == 2 ? GeometryBindMemo::On'),
-    ("gbm-projection-reads-uniform", REGISTRY, r'Sel\(resolution, "geometry_bind_memo"\)\.mode == 1   \? GeometryBindMemo::On', 'Sel(resolution, "uniform_stream_reuse").mode == 1   ? GeometryBindMemo::On'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),
-    ("gtp-projection-reads-front-publish", REGISTRY, r'Sel\(resolution, "gpu_thread_placement"\)\.mode == 1;', 'Sel(resolution, "front_publish").mode == 1;'),
+    ("gtp-projection-reads-front-publish", REGISTRY, r'Sel\(resolution, "gpu_thread_placement"\)\.mode == 1;', 'Sel(resolution, "native_gpu_time").mode == 1;'),
     ("gtp-pin-classified-compat", REGISTRY, r'\{"pin", "experimental",', '{"pin", "compat",'),
     ("gtp-plan-core-zero-allowed", GTP, r'if \(\(core\.mask & 1\) == 0 && gpu\.size\(\) < plan\.reserved\)', 'if (gpu.size() < plan.reserved)'),
     ("gtp-plan-no-guest-room", GTP, r'plan\.performance_cores < plan\.reserved \+ MinGuestCores', 'plan.performance_cores < plan.reserved'),
@@ -367,22 +241,15 @@ MUTATIONS = [
     ("aan-verify-note-missing", REGISTRY, r'"experiment: as drain, and what noted would answer is checked against the drained word; late, unlanded and wrong "\n\s*"answers are counted and logged"', '""'),
     # compute_write_order recipes and pending bit (docs/native-shader-gaps.md S16.44), the pure header.
     ("cwo-take-keeps-pending", CWO, r'        pending = false;\n', ''),
-    ("cwo-take-ignores-mode", CWO, r'pending && mode == Mode::Barrier;', 'pending;'),
-    ("cwo-take-without-dispatch", CWO, r'pending && mode == Mode::Barrier;', 'mode == Mode::Barrier;'),
     ("cwo-note-dispatch-lost", CWO, r'        pending = true;\n', ''),
-    ("cwo-mode-check-reversed", CWO, r'if \(mode == Mode::Legacy\) \{\n        // Before S16.44', 'if (mode != Mode::Legacy) {\n        // Before S16.44'),
-    ("cwo-legacy-indirect-gets-barrier", CWO, r'return \{false, 0, 0, 0, 0\};', 'return {true, Stage::GraphicsComputeTransfer, Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead};'),
-    ("cwo-legacy-direct-widened", CWO, r'Stage::GraphicsComputeTransfer, Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead\}', 'Stage::GraphicsComputeTransfer, Stage::DrawIndirect | Stage::ComputeShader, Access::MemoryWrite, Access::MemoryRead}'),
-    ("cwo-dispatch-no-indirect-stage", CWO, r'Stage::DrawIndirect \| Stage::ComputeShader, Access::MemoryWrite,', 'Stage::ComputeShader, Access::MemoryWrite,'),
-    ("cwo-dispatch-dst-read-only", CWO, r'Access::MemoryWrite,\n            Access::MemoryRead \| Access::MemoryWrite\};', 'Access::MemoryWrite,\n            Access::MemoryRead};'),
+    ("cwo-take-without-dispatch", CWO, r'const bool take = pending;', 'const bool take = true;'),
+    ("cwo-dispatch-no-indirect-stage", CWO, r'Stage::DrawIndirect \| Stage::ComputeShader,\n', 'Stage::ComputeShader,\n'),
+    ("cwo-dispatch-dst-read-only", CWO, r'Access::MemoryWrite, Access::MemoryRead \| Access::MemoryWrite\};\n\n/// 2', 'Access::MemoryWrite, Access::MemoryRead};\n\n/// 2'),
+    ("cwo-wfi-dst-read-only", CWO, r'Access::MemoryWrite,\s+Access::MemoryRead \| Access::MemoryWrite\};\n\n/// The "compute', 'Access::MemoryWrite, Access::MemoryRead};\n\n/// The "compute'),
     ("cwo-gct-without-transfer", CWO, r'AllGraphics \| ComputeShader \| Transfer;', 'AllGraphics | ComputeShader;'),
     ("cwo-compute-stage-value", CWO, r'ComputeShader = 0x00000800;', 'ComputeShader = 0x00000400;'),
     ("cwo-render-pass-src-access", CWO, r'Access::ShaderWrite,', 'Access::MemoryWrite,'),
     ("cwo-render-pass-dst-stage", CWO, r'Stage::AllGraphics, Access::ShaderWrite', 'Stage::AllCommands, Access::ShaderWrite'),
-    ("cwo-render-pass-not-recorded", CWO, r'kRenderPassBarrier\{true,', 'kRenderPassBarrier{false,'),
-    ("cwo-wfi-keeps-event", CWO, r'return \{false, Stage::AllCommands,', 'return {true, Stage::AllCommands,'),
-    ("cwo-wfi-legacy-drops-event", CWO, r'return \{true, 0, 0, 0\};', 'return {false, 0, 0, 0};'),
-    ("cwo-wfi-dst-read-only", CWO, r'Access::MemoryWrite, Access::MemoryRead \| Access::MemoryWrite\};\n\}', 'Access::MemoryWrite, Access::MemoryRead};\n}'),
     # native_acquire_fences decision (docs/speed-round.md V1.2), the pure header.
     ("naf-acquire-forces-in-idle", NAF, r'case Mode::Idle:\n        return Action::Release;', 'case Mode::Idle:\n        return Action::Force;'),
     ("naf-acquire-nothing-in-idle", NAF, r'case Mode::Idle:\n        return Action::Release;', 'case Mode::Idle:\n        return Action::None;'),
@@ -414,7 +281,6 @@ MUTATIONS = [
     ("pco-auto-is-always-app", PCO, r'\(DriverKeepsOwnCache\(driver_id\) \? Mode::Driver : Mode::App\)', '((void)driver_id, Mode::App)'),
     ("pco-app-ignores-setting", PCO, r'effective == Mode::App && setting\}', '((void)setting, effective == Mode::App)}'),
     ("pco-driver-keeps-app-cache", PCO, r'effective == Mode::App && setting\}', 'setting}'),
-    ("pco-from-policy-swaps-driver-app", PCO, r'case PolicyMode::Driver:\n        return Mode::Driver;', 'case PolicyMode::Driver:\n        return Mode::App;'),
     ("pco-log-says-policy-mode", PCO, r'text \+= Name\(decision\.effective\);', 'text += Name(mode);'),
     ("pco-log-no-reason", PCO, r'text \+= DriverKeepsOwnCache\(driver_id\) \? ", which keeps its own disk cache of built pipelines"\n\s*: ", not one of the NVIDIA and AMD proprietary drivers";', 'text += "";'),
     ("reverse-grain-projection", REGISTRY, r'grain.mode == 0 \? DirtyGrain::B4 : DirtyGrain::B64', 'grain.mode == 0 ? DirtyGrain::B64 : DirtyGrain::B4'),
@@ -434,33 +300,22 @@ MUTATIONS = [
     ("grain-value-wrapper-old-getenv", "core/gpu_dirty_memory_manager.h", r'return SessionHeldWriteGrain\(\).grain;', 'return ResolveHeldWriteGrain(std::getenv("EDEN_DIRTY_GRAIN")).grain;'),
     ("default-manager-bypasses-registry", "core/gpu_dirty_memory_manager.h", r'GPUDirtyMemoryManager\{SessionDirtyGrain\(\), SessionDirtyStats\(\)\}', 'GPUDirtyMemoryManager{DirtyGrain::B4, SessionDirtyStats()}'),
 
-    # docs/draw-path-plan.md 32.215: the new base's defaults of front_wake, acquire_equal, front_release_notes, qmd_read and
-    # inline_upload_runs (the other six are above, with their entries).
-    ("fwk-default-sleep", REGISTRY, r'kFrontWakeModes, 1,', 'kFrontWakeModes, 0,'),
-    ("fwk-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-1: the front waits on an event \(new command, landed write on a waited "\n     "word\) and polls in short slices for guest CPU stores"', '""'),
-    ("rln-default-fenced", REGISTRY, r'kReleaseLandingModes, 0,', 'kReleaseLandingModes, 1,'),
+    # docs/draw-path-plan.md 32.215: the new base's default of acquire_equal.
     ("aeq-default-drain", REGISTRY, r'kAcquireEqualModes, 1,', 'kAcquireEqualModes, 0,'),
     ("aeq-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-3: an equal acquire is not drained for: a suspended one waits for the "\n     "latch of the landing write, a fresh one met by the published word and memory goes on"', '""'),
-    ("frn-default-inline", REGISTRY, r'kFrontReleaseNotesModes, 1,', 'kFrontReleaseNotesModes, 0,'),
-    ("frn-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, SL-4: the front also notes 3D reports, copy semaphores and the releases "\n     "of QMDs launched by PCAS signals"', '""'),
-    ("qmd-default-flush", REGISTRY, r'kQmdReadModes, 1,', 'kQmdReadModes, 0,'),
-    ("qmd-default-direct", REGISTRY, r'kQmdReadModes, 1,', 'kQmdReadModes, 2,'),
-    ("qmd-inline-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, QR-1, exact: the QMD an inline launch has just written is served from "\n     "the engine\'s registers, other QMDs flush as before"', '""'),
-    ("iur-default-word", REGISTRY, r'kInlineUploadRunsModes, 1,', 'kInlineUploadRunsModes, 0,'),
-    ("iur-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: a compute macro\'s upload words that follow each other in the ring are "\n     "written as one inline upload per 4 KiB page"', '""'),
-    # draw_handoff's retirement (docs/draw-path-plan.md 32.214) moved inline_upload_runs to the forty-fifth entry.
-    ("iur-projection-reads-neighbour", REGISTRY, r'static_cast<InlineUploadRuns>\(Sel\(resolution, "inline_upload_runs"\)\.mode\)', 'static_cast<InlineUploadRuns>(Sel(resolution, "native_read_back").mode)'),
     # native_read_back (docs/draw-path-plan.md 32.182): the registry entry and the two pure sides of the read traps.
-    ("nrb-default-trap", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 1,'),
-    ("nrb-default-fence", REGISTRY, r'kNativeReadBackModes, 3,', 'kNativeReadBackModes, 0,'),
-    ("nrb-early-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: as trap-async, the GPU writes over pages read before are copied back "\n     "after their dispatch and at frame end \(native channels only\)"', '""'),
-    ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(Sel\(resolution, "native_read_back"\)\.mode\)', 'static_cast<NativeReadBack>(Sel(resolution, "qmd_read").mode)'),
-    ("nrb-classified-compat", REGISTRY, r'\{"trap", "experimental",', '{"trap", "compat",'),
+    ("nrb-default-fence", REGISTRY, r'kNativeReadBackModes, 1,', 'kNativeReadBackModes, 0,'),
+    ("nrb-default-check", REGISTRY, r'kNativeReadBackModes, 1,', 'kNativeReadBackModes, 2,'),
+    ("nrb-early-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: GPU-written data is copied back when the guest reads an armed page, the GPU "\n     "writes over pages read before are copied back after their dispatch and at frame end \(native channels only\)"', '""'),
+    ("nrb-projection-reads-neighbour", REGISTRY, r'static_cast<NativeReadBack>\(Sel\(resolution, "native_read_back"\)\.mode\)', 'static_cast<NativeReadBack>(Sel(resolution, "native_gpu_time").mode)'),
+    ("nrb-check-classified-compat", REGISTRY, r'\{"trap-early-check", "experimental",', '{"trap-early-check", "compat",'),
     # 32.216 (D6): fence outside Vulkan, the selection on it.
     ("nrb-backend-ignored", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return (vulkan || true) ? selected : NativeReadBack::Fence;'),
     ("nrb-backend-inverted", REGISTRY, r'return vulkan \? selected : NativeReadBack::Fence;', 'return !vulkan ? selected : NativeReadBack::Fence;'),
     # Every mode but fence takes the traps (32.182 and 32.186).
-    ("nrb-traps-only-trap", REGISTRY, r'return mode != NativeReadBack::Fence;', 'return mode == NativeReadBack::Trap;'),
+    ("nrb-traps-only-check", REGISTRY, r'NativeReadBackTraps\(NativeReadBack mode\) \{\n    return mode != NativeReadBack::Fence;', 'NativeReadBackTraps(NativeReadBack mode) {\n    return mode == NativeReadBack::TrapEarlyCheck;'),
+    ("nrb-async-only-check", REGISTRY, r'NativeReadBackAsync\(NativeReadBack mode\) \{\n    return mode != NativeReadBack::Fence;', 'NativeReadBackAsync(NativeReadBack mode) {\n    return mode == NativeReadBack::TrapEarlyCheck;'),
+    ("nrb-early-only-check", REGISTRY, r'NativeReadBackEarly\(NativeReadBack mode\) \{\n    return mode != NativeReadBack::Fence;', 'NativeReadBackEarly(NativeReadBack mode) {\n    return mode == NativeReadBack::TrapEarlyCheck;'),
     # 32.186 step 2: the read downloads in flight of trap-async.
     ("rdl-push-any-tick", RDL, r'entry\.tick < entries\.back\(\)\.tick', 'false'),
     ("rdl-rewrite-drops-landing", RDL, r'for \(Entry<Staging>& entry : entries\) \{\n            entry\.clean\.Subtract\(addr, size\);\n        \}', 'for (Entry<Staging>& entry : entries) {\n            entry.land.Subtract(addr, size);\n            entry.clean.Subtract(addr, size);\n        }'),
@@ -472,8 +327,6 @@ MUTATIONS = [
     ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[', 'entry.land.ForEach(['),
     # 32.186 step 2: trap-async has its name and its class.
     # The names are aligned by clang-format: the spaces before the '?' vary.
-    ("nrb-async-named-fence", REGISTRY, r'NativeReadBack::TrapAsync( +)\? "trap-async"', 'NativeReadBack::TrapAsync      ? "fence"'),
-    ("nrb-async-classified-compat", REGISTRY, r'\{"trap-async", "experimental",', '{"trap-async", "compat",'),
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
     ("rtb-arm-never-recorded", RTB, r'if \(armed != 0\) \{\n            ranges\.Add', 'if (false) {\n            ranges.Add'),
     ("rtb-arm-whole-range", RTB, r'if \(lower > next\) \{', 'if (false) {'),
@@ -489,9 +342,6 @@ MUTATIONS = [
     ("rtc-disarm-stale-count", RTC, r'\+\+disarmed;\n        \}\n        count\.store\(pages\.size\(\), std::memory_order_relaxed\);', '++disarmed;\n        }'),
     ("rtc-reprotect-nothing", RTC, r'protect\(\*it\);\n            \+\+protected_pages;', '(void)protect;\n            ++protected_pages;'),
     # 32.188: the early downloads (trap-early, trap-early-check): the helpers, the fresh bytes, the newest entry, the bound.
-    ("nrb-early-not-async", REGISTRY, r'mode == NativeReadBack::TrapAsync \|\| mode == NativeReadBack::TrapEarly \|\|', 'mode == NativeReadBack::TrapAsync ||'),
-    ("nrb-check-not-early", REGISTRY, r'return mode == NativeReadBack::TrapEarly \|\| mode == NativeReadBack::TrapEarlyCheck;', 'return mode == NativeReadBack::TrapEarly;'),
-    ("nrb-early-named-async", REGISTRY, r'NativeReadBack::TrapEarly      \? "trap-early"', 'NativeReadBack::TrapEarly      ? "trap-async"'),
     ("rdl-fresh-is-landing", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.land.ForEachInRange(addr, size, fresh);'),
     ("rdl-fresh-whole-entry", RDL, r'entry\.clean\.ForEachInRange\(addr, size, fresh\);', 'entry.clean.ForEachInRange(addr, size + 0x40, fresh);'),
     ("rdl-newest-is-oldest", RDL, r'if \(entry\.land\.Intersects\(addr, size\)\) \{\n                newest = Newest\{entry\.tick, entry\.early\};', 'if (entry.land.Intersects(addr, size) && newest.tick == 0) {\n                newest = Newest{entry.tick, entry.early};'),
@@ -514,11 +364,9 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/native_acquire_fences.cpp"),
                str(ROOT / "src/tests/video_core/pipeline_cache_owner.cpp"),
                str(ROOT / "src/tests/video_core/held_write_answer.cpp"),
-               str(ROOT / "src/tests/video_core/guest_memory_import.cpp"),
                str(ROOT / "src/tests/video_core/diag_skip.cpp"),
                str(ROOT / "src/tests/video_core/diag_ceiling.cpp"),
                str(ROOT / "src/tests/video_core/gpu_thread_placement.cpp"),
-               str(ROOT / "src/tests/core/guest_counter_inline.cpp"),
                str(ROOT / "src/tests/video_core/read_traps.cpp"),
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
@@ -531,7 +379,7 @@ def compile_binary(directory):
 def targets(binary):
     listing = subprocess.run([str(binary), "[policy-pure]", "--list-tests", "--verbosity", "quiet"],
                              check=True, text=True, stdout=subprocess.PIPE).stdout.strip().splitlines()
-    if not listing or any(not name.startswith("policy") for name in listing):
+    if not listing or any(not name.startswith(("policy", "compute write order")) for name in listing):
         raise RuntimeError("invalid pure test listing")
     result = [(name, name.replace(",", r"\,"), {}) for name in listing]
     result += [

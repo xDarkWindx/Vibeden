@@ -80,24 +80,13 @@ struct Maxwell3D::FrontState {
     bool stats{VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Engine,
                                               VideoCommon::BackStatsSelection::Level::Full)};
     VideoCommon::DrawPathStats::MacroRuns runs;
-    /// docs/draw-path-plan.md 23 (RR1 item 1): policy ring_shortcuts, read once per front state.
-    bool ring_shortcuts{Core::Policy::Session().ring_shortcuts_on};
-    /// Policy macro_on_back (video_core/macro_on_back.h), read once per front state, and its front side: which copies
-    /// above are the back's since which ring position, the plan of each macro start, the escapes handled.
-    VideoCommon::MacroOnBack::Mode on_back{OnBackMode()};
+    /// macro_on_back (video_core/macro_on_back.h; always on since E1-B), and its front side: which copies above are the
+    /// back's since which ring position, the plan of each macro start, the escapes handled.
+    VideoCommon::MacroOnBack::Mode on_back{VideoCommon::MacroOnBack::Mode::On};
     VideoCommon::MacroOnBack::Ownership owner{Regs::NUM_REGS};
     VideoCommon::MacroOnBack::PlanTable plans;
     VideoCommon::MacroOnBack::FrontEscapes escapes;
     u32 verify_count{}; ///< verify checks one call in four
-
-    static VideoCommon::MacroOnBack::Mode OnBackMode() {
-        switch (Core::Policy::Session().macro_on_back) {
-        case Core::Policy::MacroOnBack::On: return VideoCommon::MacroOnBack::Mode::On;
-        case Core::Policy::MacroOnBack::Verify: return VideoCommon::MacroOnBack::Mode::Verify;
-        case Core::Policy::MacroOnBack::Off: break;
-        }
-        return VideoCommon::MacroOnBack::Mode::Off;
-    }
 };
 
 // macro_on_back: the back's side (video_core/macro_on_back.h). Created by the front before the first call it queues; it
@@ -916,7 +905,7 @@ void Maxwell3D::ProcessCBMultiData(const u32* start_base, u32 amount) {
     const size_t copy_size = amount * sizeof(u32);
     // docs/draw-path-plan.md 23 (RR1 item 2): inside one page, with the translation of the page kept; everything else, and a
     // page the memo path cannot write, takes the call of before.
-    if (!ring_shortcuts_on || !memory_manager.WriteBlockCachedMemo(cb_memo, address, start_base, copy_size, true)) {
+    if (!memory_manager.WriteBlockCachedMemo(cb_memo, address, start_base, copy_size, true)) {
         memory_manager.WriteBlockCached(address, start_base, copy_size);
     }
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: a write by command. This runs on the thread that applies
@@ -1163,8 +1152,6 @@ Maxwell3D::FrontState& Maxwell3D::Front(Core::System& system, VideoCommon::GpuSp
         split.Drain(VideoCommon::BackStats::DrainFront3D);
         ConsumeSink(system);
         front = std::make_unique<FrontState>();
-        // Policy front_instance_loop (docs/native-shader-gaps.md S16.37): read once per front state, never per method.
-        front->loop.SetSkipping(Core::Policy::Session().front_instance_loop);
         std::memcpy(front->regs.data(), regs.reg_array.data(), sizeof(front->regs));
         std::memcpy(front->shadow.data(), shadow_state.reg_array.data(), sizeof(front->shadow));
         front->control = shadow_state.shadow_ram_control;
@@ -1324,7 +1311,7 @@ VideoCommon::DrawPathStats::WriteOutcome Maxwell3D::FrontWrite(VideoCommon::GpuS
     if (from_macro) {
         fs.macro_wrote = true;
         split.MacroWrite(this, method, argument,
-                         VideoCommon::RingShortcuts::MarkQuietMacroWrite(fs.ring_shortcuts, sent == Outcome::ExecutableSent));
+                         VideoCommon::RingShortcuts::MarkQuietMacroWrite(sent == Outcome::ExecutableSent));
     } else {
         split.Method(this, method, argument, is_last_call, nullptr);
     }

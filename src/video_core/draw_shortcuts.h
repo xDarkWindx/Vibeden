@@ -11,7 +11,7 @@
 
 #include "video_core/draw_path_stats.h"
 
-// docs/draw-path-plan.md 18.2 (policy draw_shortcuts): the decisions of the local cuts of the draw path, and the two
+// docs/draw-path-plan.md 18.2 (draw_shortcuts, always on since E1-B): the decisions of the local cuts of the draw path, and the two
 // statistics lines that count them. Pure (integers, strings and atomics; no Vulkan, no log), so that the tests run THE
 // decisions and THE lines the emulator uses (src/tests/video_core/draw_shortcuts.cpp, built by tools/frame-stats-harness).
 //
@@ -27,7 +27,6 @@ namespace Detail = DrawPathStats::Detail;
 
 /// What a draw knows when it asks whether the pipeline of the previous draw is the one for this draw.
 struct PipelineKeyReuse {
-    bool policy_on{};         ///< draw_shortcuts=on
     bool pipeline_valid{};    ///< the held pipeline was returned for the key now held, by the last draw that asked
     bool same_channel{};      ///< the 3D engine is the one that draw asked with
     bool registers_clean{};   ///< no register that Refresh or the key build read was written since that draw
@@ -37,7 +36,7 @@ struct PipelineKeyReuse {
 };
 
 [[nodiscard]] constexpr bool MaySkipPipelineKey(const PipelineKeyReuse& in) noexcept {
-    return in.policy_on && in.pipeline_valid && in.same_channel && in.registers_clean && in.shaders_clean &&
+    return in.pipeline_valid && in.same_channel && in.registers_clean && in.shaders_clean &&
            in.topology_same && in.settings_same;
 }
 
@@ -56,8 +55,8 @@ struct IndexBind {
     }
 };
 
-[[nodiscard]] constexpr bool MaySkipIndexBind(bool policy_on, const IndexBind& last, const IndexBind& wanted) noexcept {
-    return policy_on && last.known && wanted.known && last.buffer == wanted.buffer && last.offset == wanted.offset &&
+[[nodiscard]] constexpr bool MaySkipIndexBind(const IndexBind& last, const IndexBind& wanted) noexcept {
+    return last.known && wanted.known && last.buffer == wanted.buffer && last.offset == wanted.offset &&
            last.type == wanted.type;
 }
 
@@ -77,9 +76,8 @@ struct RescalePush {
     }
 };
 
-[[nodiscard]] constexpr bool MaySkipRescalePush(bool policy_on, const RescalePush& last,
-                                                const RescalePush& wanted) noexcept {
-    return policy_on && last.known && wanted.known && last.layout == wanted.layout && last.words == wanted.words;
+[[nodiscard]] constexpr bool MaySkipRescalePush(const RescalePush& last, const RescalePush& wanted) noexcept {
+    return last.known && wanted.known && last.layout == wanted.layout && last.words == wanted.words;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

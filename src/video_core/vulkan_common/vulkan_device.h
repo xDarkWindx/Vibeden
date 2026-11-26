@@ -260,16 +260,6 @@ public:
         return dld;
     }
 
-    /// Whether VK_EXT_external_memory_host was enabled (only by guest_memory_import=probe, docs/unified-memory-plan.md 4).
-    bool IsExternalMemoryHostEnabled() const noexcept {
-        return extensions.external_memory_host;
-    }
-
-    /// minImportedHostPointerAlignment; zero unless IsExternalMemoryHostEnabled().
-    u64 MinImportedHostPointerAlignment() const noexcept {
-        return extensions.external_memory_host ? properties.external_memory_host.minImportedHostPointerAlignment : 0;
-    }
-
     /// Returns the VMA allocator.
     VmaAllocator GetAllocator() const {
         return allocator;
@@ -1210,10 +1200,6 @@ private:
 
 #undef EXTENSION
 #undef FEATURE
-
-        /// VK_EXT_external_memory_host: enabled only by the policy guest_memory_import=probe (UM-0), so it is not in
-        /// FOR_EACH_VK_EXTENSION, which loads whatever the driver offers.
-        bool external_memory_host{};
     };
 
     struct Features {
@@ -1246,7 +1232,6 @@ private:
         VkPhysicalDeviceMaintenance5PropertiesKHR maintenance5{};
         VkPhysicalDeviceDepthStencilResolveProperties depth_stencil_resolve{};
         VkPhysicalDeviceCustomBorderColorPropertiesEXT custom_border_color{};
-        VkPhysicalDeviceExternalMemoryHostPropertiesEXT external_memory_host{};
 
         VkPhysicalDeviceProperties properties{};
     };

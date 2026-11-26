@@ -113,7 +113,7 @@ def exercise(binary,directory,protocol):
         # (read once; with read traps, 32.202, unless the case says without; idle and trap-early are the defaults since
         # draw-path-plan.md 32.215, so "without" names native_read_back=fence).
         if 'idle without read traps' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=fence'
-        elif 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=trap'
+        elif 'native acquire fences (V1.2), idle' in name: env['EDEN_POLICY']='native_acquire_fences=idle,native_read_back=trap-early'
         outcome=run_case(binary,case_spec(name),env,directory/f'{i}.xml',protocol)
         if outcome=='kill': killed.append(name)
     return cases,killed

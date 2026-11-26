@@ -15,8 +15,11 @@
 #include <tuple>
 #include <utility>
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+#include <immintrin.h>
+#endif
+
 #include "common/thread_budget.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/shader_build_stats.h"
 
 // docs/draw-path-plan.md 29 (PD-2 E2, policy render_thread): the render thread R ("GPURender") and the hop that lends it a
@@ -35,7 +38,7 @@
 //  - Ring: single producer (E), single consumer (R), bounded, packets by value with a number (1, 2, ... in posting order).
 //    E2 only lends, so it never holds more than one packet; Post (no park) is there for E4's run-ahead and for the tests.
 //  - Channel::Lend: post, wake R if it sleeps, spin, then sleep until R's `played` reaches the packet's number. An exception
-//    the function throws on R is kept and rethrown on E, after the park (as draw_side_worker.h Join does).
+//    the function throws on R is kept and rethrown on E, after the park.
 //  - R: plays packets in order; between packets it spins for a while, then sleeps on an atomic wait.
 //  - Stop: R retires every packet already posted, then exits. A Lend with no running R (before
 //    Start, after Stop, or on R itself) runs the function in place, counted.
@@ -52,25 +55,19 @@
 //
 // Differences from the reference: no register view, spans or draw player (E3, E4); one kind of packet (a call) instead of
 // lent, op, draw and delta packets; no lock hand-over (E holds no lock when it lends a draw: the callers are the engines'
-// draw methods); the waits reuse draw_side_worker.h's Relax; counters only with a clock (statistics on).
+// draw methods); the waits spin with Relax; counters only with a clock (statistics on).
 namespace VideoCommon::RenderThread {
 
-/// Projection of the policy render_thread (core/policy_registry.h), in the order of its modes.
+/// The modes of the policy render_thread (core/policy_registry.h; lent and verify are retired with E1-B).
 enum class Mode : std::uint8_t {
-    Off = 0,    ///< no render thread: draws run on E, as before
-    Lent = 1,   ///< every draw runs on R while E is parked
-    Verify = 2, ///< as Lent, and the owner checks run (counted; must be 0)
-    On = 3,     ///< E4: plain draws posted (E runs ahead), the rest lent (a declared relaxed mode)
+    Off = 0, ///< no render thread: draws run on E, as before
+    On = 1,  ///< E4: plain draws posted (E runs ahead), the rest lent (a declared relaxed mode)
 };
 
 [[nodiscard]] constexpr const char* ModeName(Mode mode) {
     switch (mode) {
     case Mode::Off:
         return "off";
-    case Mode::Lent:
-        return "lent";
-    case Mode::Verify:
-        return "verify";
     case Mode::On:
         return "on";
     }
@@ -137,7 +134,6 @@ struct Counters {
     /// docs/back-thread-split-plan.md 3.38: whether the channel stamps each packet (hop_in, play, hop_out, r_busy,
     /// r_idle); without, the line says n/a for them. Set by the channel; the counts do not depend on it.
     std::atomic<bool> packets_timed{true};
-    std::atomic<bool> refused_parallel{};           ///< asked with draw_sides=parallel: ran off (an error in the log)
     std::atomic<std::uint64_t> lent{};              ///< packets lent (E parked for each)
     std::atomic<std::uint64_t> posted{};            ///< packets posted without a park
     std::atomic<std::uint64_t> in_place{};          ///< lends run in place: no R running (or on R itself)
@@ -162,7 +158,6 @@ struct Counters {
 
     struct Snapshot {
         Mode mode{Mode::Off};
-        bool refused_parallel{};
         bool packets_timed{true};
         std::uint64_t lent{}, posted{}, in_place{}, hop_in{}, hop_out{}, play{}, r_busy{}, r_idle{}, r_slept{}, e_slept{}, e_sleep_ticks{},
             high_water{}, ring_full{}, catch_up_waits{}, errors{}, errors_dropped{};
@@ -176,7 +171,6 @@ struct Counters {
         const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
         Snapshot s;
         s.mode = static_cast<Mode>(mode.load(std::memory_order_relaxed));
-        s.refused_parallel = refused_parallel.load(std::memory_order_relaxed);
         s.packets_timed = packets_timed.load(std::memory_order_relaxed);
         s.lent = take(lent);
         s.posted = take(posted);
@@ -205,6 +199,14 @@ struct Counters {
 inline Counters stats;
 
 namespace Detail {
+/// Pauses the core while a side spins for the other (a yield where the host has no pause instruction).
+inline void Relax() {
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_IX86) || defined(__i386__)
+    _mm_pause();
+#else
+    std::this_thread::yield();
+#endif
+}
 inline void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) {
     counter.fetch_add(value, std::memory_order_relaxed);
 }
@@ -354,7 +356,7 @@ public:
                 return true;
             }
             if (round < spins) {
-                DrawSideWorker::Detail::Relax();
+                Detail::Relax();
                 continue;
             }
             Common::ThreadBudget::SpinEnd(spin);
@@ -523,7 +525,7 @@ private:
                 if (round == 0) {
                     spin = Common::ThreadBudget::SpinBegin();
                 }
-                DrawSideWorker::Detail::Relax();
+                Detail::Relax();
                 continue;
             }
             Common::ThreadBudget::SpinEnd(spin);
@@ -625,7 +627,7 @@ private:
                 Common::ThreadBudget::SpinEnd(spin);
                 return;
             }
-            DrawSideWorker::Detail::Relax();
+            Detail::Relax();
         }
         Common::ThreadBudget::SpinEnd(spin);
         r_sleeping.store(true, std::memory_order_seq_cst);
@@ -744,7 +746,7 @@ public:
     void BeginPrepare() {
         preparing.store(true, std::memory_order_seq_cst);
         while (submitting.load(std::memory_order_seq_cst)) {
-            DrawSideWorker::Detail::Relax();
+            Detail::Relax();
         }
     }
     /// E, after the post (the render thread knows the packet from then on).
@@ -1162,7 +1164,7 @@ private:
     // docs/back-thread-split-plan.md 3.38: the per-packet times are n/a when the packets were not stamped.
     const auto timed = [&](const std::string& text) { return s.packets_timed ? text : std::string{"n/a"}; };
     return std::string{"Render thread (PD-2 E2, draw-path-plan 29, render_thread="} + ModeName(s.mode) +
-           (s.refused_parallel ? ", refused with draw_sides=parallel: ran off" : "") + "): draws lent " +
+           "): draws lent " +
            per_second(s.lent) + ", posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
            "; us per lent draw: post to R start " + timed(us_per_lent(s.hop_in)) + ", R running " +
            timed(us_per_lent(s.play)) + ", R end to E resumed " + timed(us_per_lent(s.hop_out)) + "; R busy " +

@@ -149,21 +149,13 @@ KeplerCompute::KeplerCompute(MemoryManager& memory_manager_)
     execution_mask[KEPLER_COMPUTE_REG_INDEX(exec_upload)] = true;
     execution_mask[KEPLER_COMPUTE_REG_INDEX(data_upload)] = true;
     execution_mask[KEPLER_COMPUTE_REG_INDEX(launch)] = true;
-    // QR-1: said once per process, only for a mode other than the exact one.
+    // QR-1: said once per process.
     static std::atomic<bool> qmd_read_said{false};
-    if (const auto mode = static_cast<VideoCommon::QmdRead::Mode>(Core::Policy::Session().qmd_read);
-        mode != VideoCommon::QmdRead::Mode::Flush && !qmd_read_said.exchange(true)) {
+    if (!qmd_read_said.exchange(true)) {
         LOG_INFO(HW_GPU,
-                 "[QmdRead] qmd_read={}: the QMD an inline launch (0x107) has just written is served from the engine's "
-                 "registers (exact: nothing runs on the back between the write and the read){} (QR-1)",
-                 VideoCommon::QmdRead::ModeName(mode),
-                 mode == VideoCommon::QmdRead::Mode::Inline
-                     ? "; every other QMD read flushes as before"
-                 : mode == VideoCommon::QmdRead::Mode::Direct
-                     ? "; RELAXED: every other QMD is read from guest memory without the flush, so a field the GPU wrote "
-                       "and that was not downloaded yet reads stale"
-                     : "; verify also reads the other QMDs without the flush, compares each scope with the flushed read, "
-                       "logs the first 16 differences of each and uses the flushed read");
+                 "[QmdRead] the QMD an inline launch (0x107) has just written is served from the engine's registers "
+                 "(exact: nothing runs on the back between the write and the read); every other QMD read flushes as "
+                 "before (QR-1)");
     }
 }
 
@@ -276,18 +268,13 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
             // does (the guard clears it on every way out).
             struct InlineQmdScope {
                 std::optional<u64>& slot;
-                InlineQmdScope(std::optional<u64>& slot_, bool on, u64 address_) : slot{slot_} {
-                    if (on) {
-                        slot = address_;
-                    }
+                InlineQmdScope(std::optional<u64>& slot_, u64 address_) : slot{slot_} {
+                    slot = address_;
                 }
                 ~InlineQmdScope() {
                     slot.reset();
                 }
-            } const inline_scope{inline_qmd_address,
-                                 static_cast<VideoCommon::QmdRead::Mode>(Core::Policy::Session().qmd_read) !=
-                                     VideoCommon::QmdRead::Mode::Flush,
-                                 address};
+            } const inline_scope{inline_qmd_address, address};
             ProcessNativeMethod(system, 0xb0, 3, true);
             inline_release_targets = {};
             native_registers[0xad] = previous;
@@ -322,31 +309,18 @@ bool KeplerCompute::ProcessNativeMethod(Core::System& system, u32 method, u32 ar
                 if (!memory_manager.IsFullyMappedRange(address, sizeof(descriptor))) return false;
                 // QMD fields can be patched by earlier GPU writes. Fetch the
                 // descriptor through the cache-coherent path before scheduling.
-                // QR-1 (qmd_read=inline|direct|verify, inline by default; see video_core/qmd_read.h): the read of the QMD
-                // the 0x107 launch running now has just written may be served from the registers that wrote it (exact:
-                // nothing runs on the back in between), and the other reads may skip the flush (direct, relaxed).
+                // QR-1 (qmd_read=inline, always since E1-B; see video_core/qmd_read.h): the read of the QMD the 0x107 launch
+                // running now has just written is served from the registers that wrote it (exact: nothing runs on the back
+                // in between); every other read flushes.
                 namespace QR = VideoCommon::QmdRead;
-                const auto qmd_read_mode = static_cast<QR::Mode>(Core::Policy::Session().qmd_read);
-                if (qmd_read_mode == QR::Mode::Flush) [[likely]] {
-                    memory_manager.ReadBlock(address, descriptor.data(), sizeof(descriptor));
-                    return true;
-                }
                 const QR::Scope scope = inline_qmd_address && *inline_qmd_address == address ? QR::Scope::Inline
                                                                                               : QR::Scope::Other;
                 QR::Fetch(
-                    qmd_read_mode, scope, descriptor, VideoCommon::BackStats::shared.qmd_read,
+                    scope, descriptor, VideoCommon::BackStats::shared.qmd_read,
                     [&](QR::Descriptor& out) {
                         std::memcpy(out.data(), native_registers.data() + 0xc8, sizeof(out));
                     },
-                    [&](QR::Descriptor& out) { memory_manager.ReadBlockUnsafe(address, out.data(), sizeof(out)); },
-                    [&](QR::Descriptor& out) { memory_manager.ReadBlock(address, out.data(), sizeof(out)); },
-                    [&] { return memory_manager.IsMemoryDirty(address, sizeof(descriptor)); },
-                    [&](QR::Scope reported, u64 mask) {
-                        LOG_ERROR(HW_GPU,
-                                  "[QmdRead] qmd_read=verify, scope {}: the QMD at {:#x} read without the flush differs "
-                                  "from the flushed read in words {} (the flushed read is used)",
-                                  QR::ScopeName(reported), address, QR::WordList(mask));
-                    });
+                    [&](QR::Descriptor& out) { memory_manager.ReadBlock(address, out.data(), sizeof(out)); });
                 return true;
             },
             [&](u64 address, u32 payload, u32 flags) {

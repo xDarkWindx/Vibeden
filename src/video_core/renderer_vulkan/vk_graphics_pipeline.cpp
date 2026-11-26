@@ -378,14 +378,12 @@ GraphicsPipeline::GraphicsPipeline(
     GuestDescriptorQueue& guest_descriptor_queue_, DescriptorBufferRing& descriptor_buffer_ring_,
     Common::ThreadWorker* worker_thread,
     PipelineStatistics* pipeline_statistics, RenderPassCache& render_pass_cache,
-    VideoCommon::DrawSideWorker::Worker& draw_side_worker,
     const GraphicsPipelineCacheKey& key_, std::shared_ptr<const GraphicsShaderModules> modules,
     const std::array<const Shader::Info*, NUM_STAGES>& infos)
     : key{key_}, device{device_}, texture_cache{texture_cache_}, buffer_cache{buffer_cache_},
       pipeline_cache(pipeline_cache_), scheduler{scheduler_},
       guest_descriptor_queue{guest_descriptor_queue_},
-      descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(modules)},
-      side_worker{draw_side_worker} {
+      descriptor_buffer_ring{descriptor_buffer_ring_}, spv_modules{std::move(modules)} {
     if (shader_notify) {
         shader_notify->MarkShaderBuilding();
     }
@@ -446,7 +444,7 @@ GraphicsPipeline::GraphicsPipeline(
         descriptor_ranges = VideoCommon::DrawSplit::ComputeRanges(entry_counts);
         const bool ranges_agree = VideoCommon::DrawSplit::Tiles(descriptor_ranges, entry_counts) &&
                                   descriptor_ranges.total == num_descriptor_entries;
-        if (draw_sides_split && !ranges_agree) {
+        if (!ranges_agree) {
             LOG_ERROR(Render_Vulkan,
                       "[DrawSides] Graphics pipeline {:016X}: descriptor ranges total {} entries, the layout has {}; the "
                       "pipeline takes the legacy body",
@@ -454,7 +452,7 @@ GraphicsPipeline::GraphicsPipeline(
         }
         legacy_under_split_reason = !ranges_agree ? VideoCommon::DrawSides::LegacyReason::RangesDisagree
                                                   : VideoCommon::DrawSides::LegacyReason::TextureBuffers;
-        split_body = draw_sides_split && ranges_agree && !texture_buffers;
+        split_body = ranges_agree && !texture_buffers;
     }
 
     DescriptorLayoutBuilder builder{MakeBuilder(device, stage_infos)};
@@ -762,7 +760,7 @@ template <typename Spec>
 bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
     // XP-3 C2-1: E's half of a posted draw goes straight to the split body's buffer side; the VPRS check reads the
     // texture side's engine and is made by the render thread's half of the same draw.
-    if (RenderHalves::phase == RenderHalves::Phase::EHalf && draw_sides_split && split_body) {
+    if (RenderHalves::phase == RenderHalves::Phase::EHalf && split_body) {
         return ConfigureSplitImpl<Spec>(is_indexed);
     }
     if (std::any_of(stage_infos.begin(), stage_infos.end(), [](const auto& info) {
@@ -792,16 +790,14 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                                        state.enabled, state.coarse, state.unsupported, writes);
     }
 
-    // docs/draw-path-plan.md 24.3 (PD-1a): under draw_sides=split the draw is prepared by ConfigureSplitImpl (pre-step, texture side,
-    // buffer side, join); a pipeline it cannot take (texture or image buffer descriptors) runs this body and is counted. With
-    // the policy off this is one read of a bool.
-    if (draw_sides_split) [[unlikely]] {
-        if (split_body) {
-            return ConfigureSplitImpl<Spec>(is_indexed);
-        }
-        if (VideoCommon::BackStats::SidesProbes()) {
-            VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
-        }
+    // docs/draw-path-plan.md 24.3 (PD-1a; draw_sides=split, always since E1-B): the draw is prepared by ConfigureSplitImpl (pre-step,
+    // texture side, buffer side, join); a pipeline it cannot take (texture or image buffer descriptors) runs this body and is
+    // counted.
+    if (split_body) [[unlikely]] {
+        return ConfigureSplitImpl<Spec>(is_indexed);
+    }
+    if (VideoCommon::BackStats::SidesProbes()) {
+        VideoCommon::DrawSides::tracker.NoteLegacyUnderSplit(legacy_under_split_reason);
     }
 
     // docs/draw-path-plan.md 24 (PD-0), statistics only: which side (texture, buffer, neither) each statement below belongs
@@ -1637,7 +1633,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         VideoCommon::BackStats::SideScope texture_side{sides_on, VideoCommon::DrawSides::Side::Texture};
         PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
-                             samplers_it, views_it, null_depth_compare_tables,
+                             samplers_it, views_it,
                              compact_blocks.empty() ? nullptr : &compact_binding);
         texture_side.End();
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
@@ -1740,9 +1736,9 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
 //   3. buffer side, every stage: uniform state, storage binds, vertex and index buffers, the buffer descriptors of each
 //      stage's range;
 //   4. join (neither side): the dirty flags each side made pending, the barrier after buffer uploads, the statistics.
-// Under split one thread runs the sides one after the other; under draw_sides=parallel (docs/draw-path-plan.md 26, PD-1b) the
-// texture side runs on the helper thread of the back while the back runs the buffer side. ConfigureImpl stays the order of
-// before and runs for pipelines with texture
+// One thread runs the sides one after the other (the helper thread that ran the texture side while the back ran the buffer
+// side, draw_sides=parallel, is retired: docs/critical-path-study.md 10.7.3). ConfigureImpl stays the order of before and runs
+// for pipelines with texture
 // or image buffer descriptors (their view comes from the texture cache and their binding from the buffer cache). The body of
 // each statement is the one of ConfigureImpl; what differs is where it runs and, for the descriptor queue and the dirty flags,
 // where it writes (draw_split.h).
@@ -1785,9 +1781,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     };
     // Kept between draws (ConfigureImpl does not nest): buffer-backed arrays add hundreds of records per draw, past the
     // inline capacity of a small_vector, which then allocated on the heap for every draw. Sized up front and written in
-    // place. docs/draw-path-plan.md 26 (PD-1b, item 1): one object of the back thread, reached only through the references
-    // below. Under draw_sides=parallel the texture side runs on the helper thread, where a function-scope thread_local
-    // would name the helper's own instance (empty, and a sampler memo the pre-step never resets: stale samplers, no error).
+    // place. One object of the back thread, reached only through the references below.
     struct DrawScratch {
         std::vector<VideoCommon::ImageViewInOut> views;
         std::vector<VideoCommon::SamplerId> samplers;
@@ -2052,7 +2046,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                 }
             }
             // draw_thread is the back's; docs/back-thread-split-plan.md 3.38: a hash per download, medium line.
-            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) && !VideoCommon::DrawSideWorker::OnHelper()) {
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
                 NoteHandleTableBytes(base, buffer_texture_view);
             }
         }};
@@ -2572,9 +2566,8 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     // --- 2. Texture side.
     RescalingPushConstant rescaling;
     RenderAreaPushConstant render_area;
-    // Run by this thread (split) or by the helper thread (parallel, docs/draw-path-plan.md 26): it touches only the texture
-    // cache, the scratch above, its own descriptor ranges and, through the current overlay, the dirty flags; what only the
-    // back may use is gated (DRAW_SIDE_BACK_ONLY) and served by the back in Join.
+    // Run by this thread: it touches only the texture cache, the scratch above, its own descriptor ranges and, through the
+    // current overlay, the dirty flags.
     const auto texture_side{[&] {
         for_each_stage([&](size_t stage) { texture_stage(stage, false); });
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Handles);
@@ -2674,7 +2667,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     ? DescriptorRangeWriter{continuation->draw_start, continuation->draw_start + range.texture_offset}
                     : guest_descriptor_queue.RangeWriter(range.texture_offset);
             PushImageDescriptors(texture_cache, writer, stage_infos[stage], rescaling, samplers_it, views_it,
-                                 null_depth_compare_tables, compact_blocks.empty() ? nullptr : &compact_binding);
+                                 compact_blocks.empty() ? nullptr : &compact_binding);
             judge_range(range.texture_count, range.texture_offset, writer.OffsetInDraw());
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
             if (stage_infos[stage].uses_render_area) {
@@ -2738,74 +2731,22 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         });
     }};
 
-    // docs/draw-path-plan.md 26 (PD-1b): under draw_sides=parallel the texture side runs on the helper thread while this
-    // thread runs the buffer side; then Join serves, in order, what the texture side asked of the back (its overlay current,
-    // so that a flag a served call writes is the texture side's, as under split), until the helper is done. Each side's
-    // flags stay in its overlay until the join below, an exception included. The probes that read this thread's side (the
-    // "Draw sides" line and the range self-check) or the texture spans need the sides on this thread: with them on the
-    // sides run here one after the other, as under split, counted.
-    namespace SideWorker = VideoCommon::DrawSideWorker;
-    const bool parallel = draw_sides_parallel && !sides_on && !measure_table_split;
-    if (draw_sides_parallel && !parallel && VideoCommon::BackStats::Enabled()) [[unlikely]] {
-        SideWorker::parallel_stats.NoteSerial(sides_on ? SideWorker::SerialReason::SidesProbes
-                                                       : SideWorker::SerialReason::TextureSpansProbe);
-    }
-    Split::LateSets late_sets;
-    // docs/draw-path-plan.md 29 (PD-2 E1, buffer_commands=staged|verify): the buffer side's records go into a packet from
-    // here, replayed at the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op under direct and
-    // under parallel (buffer_commands refuses it: the runtime runs direct).
+    // docs/draw-path-plan.md 29 (PD-2 E1): the buffer side's records go into a packet from here (render_thread=on), replayed at
+    // the join after the post-copy barrier (or earlier, by the scheduler's gate). A no-op when the runtime records direct.
     // E4b: the render thread's half opens no scope (the runtime is E's); it replays E's detached commands at the join.
     std::optional<BufferCacheRuntime::DrawCommandsScope> buffer_commands;
     if (run_buffer) {
         buffer_commands.emplace(buffer_cache.runtime);
     }
-    if (parallel) {
-        auto texture_job{[&] {
-            const Split::CurrentOverlay current{texture_overlay};
-            texture_side();
-        }};
-        side_worker.StartCallable(texture_job);
-        // docs/draw-path-plan.md 26: from here to the join the state tracker leaves the flag words alone (the helper reads
-        // them); its sets, the ones of the requests the helper makes included, are applied after both sides.
-        const Split::LateSetsScope late_scope{late_sets};
-        std::exception_ptr buffer_failed;
-        try {
-            const Split::CurrentOverlay current{buffer_overlay};
-            buffer_side();
-        } catch (...) {
-            // Kept until the helper is done: the texture side still uses this frame.
-            buffer_failed = std::current_exception();
-        }
-        SideWorker::JobReport job;
-        std::exception_ptr texture_failed;
-        try {
-            const Split::CurrentOverlay current{texture_overlay};
-            side_worker.Join(job);
-        } catch (...) {
-            texture_failed = std::current_exception();
-        }
-        VideoCommon::BackStats::Mark(VideoCommon::BackStats::SideJoin);
-        if (VideoCommon::BackStats::Enabled()) {
-            SideWorker::parallel_stats.NoteJob(job);
-        }
-        if (texture_failed || buffer_failed) [[unlikely]] {
-            // As under split, a side that ends by an exception has made its pending flag changes; both sides ran here
-            // (each up to its exception, if any), so both overlays are applied. The texture side's exception is the one
-            // rethrown when both failed, as split (texture side first) would have thrown it.
-            Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
-            std::rethrow_exception(texture_failed ? texture_failed : buffer_failed);
-        }
-    } else {
-        if (run_texture) {
-            const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
-            const Split::OverlayScope<Flags> texture_flags{texture_overlay, texture_dirty_flags};
-            texture_side();
-        }
-        if (run_buffer) {
-            const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
-            const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
-            buffer_side();
-        }
+    if (run_texture) {
+        const VideoCommon::BackStats::SideScope texture_scope{sides_on, VideoCommon::DrawSides::Side::Texture};
+        const Split::OverlayScope<Flags> texture_flags{texture_overlay, texture_dirty_flags};
+        texture_side();
+    }
+    if (run_buffer) {
+        const VideoCommon::BackStats::SideScope buffer_scope{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        const Split::OverlayScope<Flags> buffer_flags{buffer_overlay, dirty_flags};
+        buffer_side();
     }
 
     // --- 4. Join.
@@ -2820,19 +2761,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         if (const auto note = budget.Next(); note.log) {
             LOG_ERROR(Render_Vulkan,
                       "[DrawSides] {} dirty flag(s) written by one side and written or read by the other in one draw: the order "
-                      "of the sides shows (draw_sides=split); {} in this session",
+                      "of the sides shows; {} in this session",
                       conflicts, note.total);
         }
     }
-    if (parallel) {
-        Split::ApplyParallelJoin(dirty_flags, texture_overlay, buffer_overlay, late_sets);
-    } else {
-        if (!texture_overlay.Empty()) {
-            texture_overlay.ApplyTo(texture_dirty_flags);
-        }
-        if (!buffer_overlay.Empty()) {
-            buffer_overlay.ApplyTo(dirty_flags);
-        }
+    if (!texture_overlay.Empty()) {
+        texture_overlay.ApplyTo(texture_dirty_flags);
+    }
+    if (!buffer_overlay.Empty()) {
+        buffer_overlay.ApplyTo(dirty_flags);
     }
     if (run_buffer) {
         guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
@@ -2861,7 +2798,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
             if (const auto note = budget.Next(); note.log) {
                 LOG_ERROR(Render_Vulkan,
                           "[DrawSides] descriptor payload of pipeline {:016x}: {} range(s) short, {} long, {} of {} entries "
-                          "written by no side (draw_sides=split or parallel); {} in this session",
+                          "written by no side; {} in this session",
                           key.Hash(), ranges_short, ranges_long, unwritten, descriptor_ranges.total, note.total);
             }
         }
@@ -3104,8 +3041,7 @@ bool GraphicsPipeline::ConfigureDraw(const RescalingPushConstant& rescaling,
                 if (const auto note = budget.Next(); note.log) {
                     LOG_ERROR(Render_Vulkan,
                               "[DrawShortcuts] rescaling push: skipped, but the command buffer does not hold these "
-                              "words for layout {:#x}; pushed anyway; {} so far; back with "
-                              "EDEN_POLICY=draw_shortcuts=off",
+                              "words for layout {:#x}; pushed anyway; {} so far",
                               rescale_wanted.layout, note.total);
                 }
                 push_words = true;

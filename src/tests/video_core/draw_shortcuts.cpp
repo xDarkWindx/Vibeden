@@ -11,7 +11,7 @@ namespace DS = VideoCommon::DrawShortcuts;
 
 namespace {
 DS::PipelineKeyReuse AllClean() {
-    return {.policy_on = true, .pipeline_valid = true, .same_channel = true, .registers_clean = true,
+    return {.pipeline_valid = true, .same_channel = true, .registers_clean = true,
             .shaders_clean = true, .topology_same = true, .settings_same = true};
 }
 } // namespace
@@ -19,9 +19,6 @@ DS::PipelineKeyReuse AllClean() {
 TEST_CASE("draw shortcuts: the pipeline key is skipped only when every input is clean", "[draw-shortcuts]") {
     CHECK(DS::MaySkipPipelineKey(AllClean()));
     auto in = AllClean();
-    in.policy_on = false;
-    CHECK_FALSE(DS::MaySkipPipelineKey(in));
-    in = AllClean();
     in.pipeline_valid = false;
     CHECK_FALSE(DS::MaySkipPipelineKey(in));
     in = AllClean();
@@ -43,40 +40,38 @@ TEST_CASE("draw shortcuts: the pipeline key is skipped only when every input is 
 
 TEST_CASE("draw shortcuts: the index bind is skipped only when handle, offset and type repeat", "[draw-shortcuts]") {
     const DS::IndexBind last{.buffer = 0x10, .offset = 64, .type = 1, .known = true};
-    CHECK(DS::MaySkipIndexBind(true, last, last));
-    CHECK_FALSE(DS::MaySkipIndexBind(false, last, last));
+    CHECK(DS::MaySkipIndexBind(last, last));
     DS::IndexBind other = last;
     other.buffer = 0x11;
-    CHECK_FALSE(DS::MaySkipIndexBind(true, last, other));
+    CHECK_FALSE(DS::MaySkipIndexBind(last, other));
     other = last;
     other.offset = 68;
-    CHECK_FALSE(DS::MaySkipIndexBind(true, last, other));
+    CHECK_FALSE(DS::MaySkipIndexBind(last, other));
     other = last;
     other.type = 0;
-    CHECK_FALSE(DS::MaySkipIndexBind(true, last, other));
+    CHECK_FALSE(DS::MaySkipIndexBind(last, other));
     // A new command buffer: nothing known, so the first bind is recorded even when the values repeat.
     DS::IndexBind fresh = last;
     fresh.known = false;
-    CHECK_FALSE(DS::MaySkipIndexBind(true, fresh, last));
-    CHECK_FALSE(DS::MaySkipIndexBind(true, DS::IndexBind{}, DS::IndexBind{}));
+    CHECK_FALSE(DS::MaySkipIndexBind(fresh, last));
+    CHECK_FALSE(DS::MaySkipIndexBind(DS::IndexBind{}, DS::IndexBind{}));
 }
 
 TEST_CASE("draw shortcuts: the rescaling push is skipped only when layout and all six words repeat", "[draw-shortcuts]") {
     DS::RescalePush last{.layout = 7, .words = {1, 2, 3, 4, 5, 6}, .known = true};
-    CHECK(DS::MaySkipRescalePush(true, last, last));
-    CHECK_FALSE(DS::MaySkipRescalePush(false, last, last));
+    CHECK(DS::MaySkipRescalePush(last, last));
     DS::RescalePush other = last;
     other.layout = 8;
-    CHECK_FALSE(DS::MaySkipRescalePush(true, last, other));
+    CHECK_FALSE(DS::MaySkipRescalePush(last, other));
     for (std::size_t word = 0; word < DS::RescaleWords; ++word) {
         other = last;
         other.words[word] += 1;
         INFO(word);
-        CHECK_FALSE(DS::MaySkipRescalePush(true, last, other));
+        CHECK_FALSE(DS::MaySkipRescalePush(last, other));
     }
     DS::RescalePush fresh = last;
     fresh.known = false;
-    CHECK_FALSE(DS::MaySkipRescalePush(true, fresh, last));
+    CHECK_FALSE(DS::MaySkipRescalePush(fresh, last));
 }
 
 TEST_CASE("draw shortcuts: the first cache with something follows the order the caches are applied", "[draw-shortcuts]") {

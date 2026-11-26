@@ -23,7 +23,6 @@
 #endif
 #endif
 
-#include "video_core/draw_side_worker.h"
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
 #include "video_core/back_stats_selection.h"
@@ -34,7 +33,6 @@
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/ring_publish.h"
 #include "video_core/ring_shortcuts.h"
-#include "video_core/buffer_cache/uniform_stream_reuse.h"
 #include "video_core/buffer_cache/geometry_binding_memo.h"
 #include "video_core/fence_wait_stats.h"
 #include "video_core/forced_wait_slice.h"
@@ -481,9 +479,7 @@ struct Shared {
     /// and 500 us sleeps that ran out or were woken. The wakes by origin are FrontWake's own counters.
     std::atomic<u64> front_wake_poll_slices{}, front_wake_poll_woken{}, front_wake_sleep_timeouts{},
         front_wake_sleep_woken{};
-    /// SL-2 (release_landing=fenced): releases landed behind a fence of their own and the ticks from the release to its
-    /// landing; forced fence waits the unmet acquire skipped; deferred reports the publication dropped (any mode).
-    std::atomic<u64> landing_fenced{}, landing_fenced_ticks{}, landing_forced_waits_avoided{};
+    /// SL-2 (release_landing=at-once): deferred reports the publication dropped.
     std::atomic<u64> report_dropped_invalidated{}, report_dropped_suppressed{};
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment): by the buffer cache, the parts and bytes a GPU write
     /// armed (not armed yet); by the core, its arms, the pages it protected and disarmed (selective protection only), the
@@ -629,13 +625,10 @@ struct Shared {
     /// docs/draw-path-plan.md 18.2 item 5 (ID-0): invalidation batches and inline-upload invalidations that change nothing
     /// in any cache, and the first cache with something in the rest.
     DrawShortcuts::QuietCounters quiet_invalidations;
-    /// docs/draw-path-plan.md 23 (RR1, policy ring_shortcuts): how often each cut of the register writes acted, and the
+    /// docs/draw-path-plan.md 23 (RR1, ring_shortcuts): how often each cut of the register writes acted, and the
     /// self-check of the quiet skip of the constant buffer words.
     RingShortcuts::Counters ring_shortcuts;
-    /// docs/draw-path-plan.md 32.30 item 1 (BC-U1, policy uniform_stream_reuse): the uniform stream copies reused.
-    UniformStreamReuse::Counters uniform_stream_reuse;
-    UniformStreamReuse::KeepCounters uniform_stream_keep;
-    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, policy geometry_bind_memo): the geometry bindings kept and syncs skipped.
+    /// docs/draw-path-plan.md 32.30 item 2 (BC-G1, geometry_bind_memo): the geometry bindings kept and syncs skipped.
     GeometryBindingMemo::Counters geometry_bind_memo;
     /// Experiment QR-1 (policy qmd_read): the QMD reads of the compute engine, counted only with the policy off "flush".
     QmdRead::Counters qmd_read;
@@ -818,11 +811,6 @@ struct Shared {
     /// sampled image is made for one (per distinct pair of a compact table, per element otherwise).
     std::atomic<u64> buffer_view_null_integer{}, buffer_view_null_no_handle{}, buffer_view_null_not_depth{};
     std::atomic<u64> buffer_view_null_no_depth_compare{};
-    /// S16.37: records a depth-compare descriptor would have bound and binds as the null view because of the policy
-    /// buffer_table_depth_compare=null.
-    std::atomic<u64> buffer_view_null_depth_compare_policy{};
-    /// ... and records whose colour view is bound under a depth comparison (policy buffer_table_depth_on_color=bind).
-    std::atomic<u64> buffer_view_color_under_depth{};
     /// Inventory 7.9.11 (E1-C): the same bindings split by side.
     std::atomic<u64> native_ssbo_written_bindings{}, native_ssbo_read_bindings{};
     /// Actual queued spans after the CPU-read filter (before coalescing, repeated requests count again), and guest copies
@@ -1133,11 +1121,9 @@ void CountInvalidations(InvalidationCounters& counters, std::span<const std::pai
     Add(counters.pages, pages);
 }
 
-/// Ends the current draw span in `bucket` and starts the next. On the helper thread of draw_sides=parallel it does nothing:
-/// the spans are the back thread's (docs/draw-path-plan.md 26, item 6; the texture side's time is inside the back's
-/// buffer side and side join spans). Only while a line of the spans prints (SpanProbes, 3.38).
+/// Ends the current draw span in `bucket` and starts the next. Only while a line of the spans prints (SpanProbes, 3.38).
 inline void Mark(Draw bucket) {
-    if (SpanProbes() && !DrawSideWorker::OnHelper()) {
+    if (SpanProbes()) {
         const u64 now = Stamp();
         draw_thread.draw[bucket] += now - draw_thread.last;
         draw_thread.last = now;

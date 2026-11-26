@@ -23,7 +23,7 @@
 // Pure: the caller (GpuSplit) owns the positions and the atomic, and loads it only through `load_idle`.
 namespace VideoCommon::RingPublish {
 
-/// The policy's modes, in the order of Core::Policy::FrontPublish.
+/// The modes (the policy front_publish is retired: BackIdle is always on).
 enum class Mode : std::uint8_t { Batch = 0, BackIdle = 1 };
 
 /// The fewest words the front holds before it publishes to a back that waits for them (the references' PublishAfterWait):

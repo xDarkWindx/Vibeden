@@ -324,8 +324,6 @@ HEALTH = (
     Sign('textures', 'null view, no view of the type', r'no view of the type (\d+)/s', 'max', True),
     Sign('textures', 'null view, aspect is not depth', r'aspect is not depth (\d+)/s', 'max', True),
     Sign('textures', 'null view, no depth comparison', r'no depth comparison (\d+)/s', 'max', True),
-    Sign('textures', 'null view, bound colour under depth compare', r'bound colour under depth compare (\d+)/s', 'max', True),
-    Sign('textures', 'null view, depth compare off by policy (S16.37)', r'depth compare off by policy \(S16\.37\) (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, outside the buffer', r'null table elements decoded \(S13d\): outside the buffer (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, excluded by tag', r'excluded by tag (\d+)/s', 'max', True),
     Sign('textures', 'null table elements, handle past the TIC or TSC table', r'handle past the TIC or TSC table (\d+)/s', 'max', True),

@@ -26,7 +26,6 @@
 #include "video_core/buffer_cache/upload_reorder_flow.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/draw_shortcuts.h"
-#include "video_core/draw_side_worker.h"
 #include "video_core/draw_sides.h"
 #include "video_core/renderer_vulkan/compute_write_order.h"
 #include "video_core/renderer_vulkan/vk_master_semaphore.h"
@@ -37,10 +36,10 @@ template <typename Trait>
 class QueryCacheBase;
 }
 
-/// docs/draw-path-plan.md 29 (PD-2 E1, policy buffer_commands): the second statement of every Scheduler entry that records or
-/// reads recording state (after DRAW_SIDE_BACK_ONLY, so it runs on the back): a packet of the buffer cache runtime that is
-/// pending is replayed first, so that what this entry records or reads comes after the commands staged before it, as in the
-/// direct order. Null unless a packet is pending (always null with buffer_commands=direct): one load and a predictable branch.
+/// docs/draw-path-plan.md 29 (PD-2 E1, buffer commands under render_thread=on): the first statement of every Scheduler entry that
+/// records or reads recording state: a packet of the buffer cache runtime that is pending is replayed first, so that what this
+/// entry records or reads comes after the commands staged before it, as in the direct order. Null unless a packet is pending
+/// (always null when the runtime records direct): one load and a predictable branch.
 /// CurrentTick, IsFree, RefreshCommandCapture and Wait are not gated: only Flush and Finish (gated) advance the tick, and a
 /// wait for an older tick does not depend on commands of the current one.
 #define SCHEDULER_BUFFER_COMMANDS_GATE(reason)                                                                         \
@@ -61,10 +60,9 @@ struct QueryCacheParams;
 
 /// The scheduler abstracts command buffer and fence management with an interface that's able to do
 /// OpenGL-like operations on Vulkan command buffers.
-/// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): only the back thread uses the scheduler. Every public entry that
-/// reads or changes the recording state starts with DRAW_SIDE_BACK_ONLY: on the texture side's helper thread the call is
-/// run by the back thread (video_core/draw_side_worker.h). The worker-thread entries (Worker*, ClaimUploadBegin) run inside
-/// recorded commands and are not gated.
+/// Only the back thread uses the scheduler (the helper thread of draw_sides=parallel, which reached it through a gate, is
+/// retired: docs/critical-path-study.md 10.7.3). The worker-thread entries (Worker*, ClaimUploadBegin) run inside recorded
+/// commands and are not gated.
 class Scheduler {
 public:
     explicit Scheduler(const Device& device, StateTracker& state_tracker);
@@ -99,23 +97,14 @@ public:
     /// of a renderpass.
     void RequestOutsideRenderPassOperationContext();
 
-    /// S16.44 (docs/native-shader-gaps.md): the mode of the policy compute_write_order, read once when the scheduler is
-    /// built.
-    [[nodiscard]] ComputeWriteOrder::Mode ComputeWriteOrderMode() const {
-        return compute_write_order.GetMode();
-    }
-
-    /// S16.44: a dispatch was recorded, so the next render pass begins after a compute-to-graphics barrier (barrier
-    /// mode). Recording-thread state, like `state`: call it only from the thread that calls Record.
+    /// S16.44: a dispatch was recorded, so the next render pass begins after a compute-to-graphics barrier. Recording-thread state, like `state`: call it only from the thread that calls Record.
     void NoteComputeDispatch() {
-        DRAW_SIDE_BACK_ONLY(Scheduler, NoteComputeDispatch());
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         compute_write_order.NoteDispatch();
     }
 
     /// Returns true when a render pass is currently active in the scheduler state.
     bool IsRenderPassActive() const {
-        DRAW_SIDE_BACK_ONLY(Scheduler, IsRenderPassActive());
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         return state.renderpass != VK_NULL_HANDLE;
     }
@@ -132,20 +121,16 @@ public:
     /// Invalidates current command buffer state except for render passes
     void InvalidateState();
 
-    // docs/draw-path-plan.md 18.2 items 2 and 4 (policy draw_shortcuts). The decisions are taken by the recording thread
+    // docs/draw-path-plan.md 18.2 items 2 and 4 (draw_shortcuts). The decisions are taken by the recording thread
     // (the caller of Record) on `state`, which InvalidateState resets with every command buffer; the worker runs the
     // commands in that order, so its command buffer holds what `state` says. The self-check (full statistics level of the
     // group descriptors) keeps the same facts on the worker side, in a shadow that only the worker touches and
     // AllocateWorkerCommandBuffer resets, and compares.
 
-    /// Whether the shortcuts are on, and whether each also checks itself against the worker's own record of the
-    /// command buffer (the policy and the statistics level, read when asked).
-    [[nodiscard]] bool DrawShortcutsOn() const noexcept {
-        return draw_shortcuts_on;
-    }
+    /// Whether each shortcut also checks itself against the worker's own record of the command buffer (the statistics
+    /// level, read when asked).
     [[nodiscard]] bool DrawShortcutsCheck() const {
-        return draw_shortcuts_on &&
-               VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
+        return VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Descriptors,
                                               VideoCommon::BackStatsSelection::Level::Full);
     }
 
@@ -154,7 +139,6 @@ public:
     /// calls ForgetIndexBuffer.
     [[nodiscard]] bool UpdateIndexBuffer(const VideoCommon::DrawShortcuts::IndexBind& wanted);
     void ForgetIndexBuffer() noexcept {
-        DRAW_SIDE_BACK_ONLY(Scheduler, ForgetIndexBuffer());
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         state.index_bind = {};
     }
@@ -192,7 +176,6 @@ public:
         requires std::is_invocable_v<T, vk::CommandBuffer, vk::CommandBuffer>
     void RecordWithUploadBuffer(T&& command) {
         // docs/draw-path-plan.md 26 (PD-1b): on the texture side's helper thread the record is made by the back thread.
-        DRAW_SIDE_BACK_ONLY(Scheduler, RecordWithUploadBuffer(std::forward<T>(command)));
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerRecord);
         // Every command reaches the chunk here (Record forwards to this function): counting here
         // is what lets RecordedSinceSubmit see all recorded work, render pass begin and end and
@@ -226,7 +209,6 @@ public:
     /// it is work the next submission realizes, so a flush with one pending is not empty.
     /// Recording-thread state, like `state`: call it only from the thread that calls Record.
     [[nodiscard]] bool RecordedSinceSubmit() const noexcept {
-        DRAW_SIDE_BACK_ONLY(Scheduler, RecordedSinceSubmit());
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         return record_serial != submitted_serial || deferred_clear.framebuffer != nullptr;
     }
@@ -242,13 +224,11 @@ public:
     [[nodiscard]] u64 CurrentTick() const noexcept {
         // docs/draw-path-plan.md 26: on the helper the tick is read by the back, after its buffer side, so that it is the
         // tick of the command buffer the helper's records land in (the buffer side may have flushed meanwhile).
-        DRAW_SIDE_BACK_ONLY(Scheduler, CurrentTick());
         return master_semaphore->CurrentTick();
     }
 
     /// Returns true when a tick has been triggered by the GPU.
     [[nodiscard]] bool IsFree(u64 tick) const noexcept {
-        DRAW_SIDE_BACK_ONLY(Scheduler, IsFree(tick));
         if (capped_ticks != nullptr) [[unlikely]] {
             // PD2-E4-B3: under render_thread=on every thread sees a tick complete (free to reuse what it stamped) only
             // past the last caught-up cap: the render thread shares the staging E stamps.
@@ -261,7 +241,6 @@ public:
     /// later; under it a bank a Finish already completed stayed "in use" inside a posted packet before its replay, and the
     /// next StartCounter threw (budget exhausted). Equal to IsFree with every other mode.
     [[nodiscard]] bool IsFreeOnDevice(u64 tick) const noexcept {
-        DRAW_SIDE_BACK_ONLY(Scheduler, IsFreeOnDevice(tick));
         return master_semaphore->IsFree(tick);
     }
 
@@ -281,13 +260,11 @@ public:
     }
 
     void RefreshCommandCapture() {
-        DRAW_SIDE_BACK_ONLY(Scheduler, RefreshCommandCapture());
         master_semaphore->Refresh();
     }
 
     /// Waits for the given GPU tick, optionally pacing frames.
     void Wait(u64 tick, double target_fps = 0.0) {
-        DRAW_SIDE_BACK_ONLY(Scheduler, Wait(tick, target_fps));
         if (capped_ticks != nullptr && capped_thread && tick > 0) [[unlikely]] {
             // PD2-E4-B3 (third round): a wait for a tick at or past the cap must leave its caller able to free what it
             // waited for: the hook moves the cap where the calling thread can (E: the render thread caught up and a cap
@@ -591,8 +568,6 @@ private:
     static inline std::atomic<u64> shared_violations{0};
     static void NoteSchedulerShared(const char* what);
 
-    /// Policy draw_shortcuts, read once by the constructor.
-    bool draw_shortcuts_on = false;
     WorkerShadow worker_shadow;
 
     /// V3.1 item 1: commands recorded (RecordWithUploadBuffer), and record_serial at the last

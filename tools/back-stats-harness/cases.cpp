@@ -297,7 +297,6 @@ const std::array<ExpectedLine, 69> LINES{{
     {"Back thread draw spans", Level::Medium, Group::Perf}, // 3.38: the spans are measured from the medium level
     {"Texture spans by compact table (V10.3 item 3", Level::Full, Group::Textures},
     {"Draw sides (PD-0, draw-path-plan 24)", Level::Full, Group::Perf},
-    // "Draw sides parallel (PD-1b" (perf, basic): printed only with draw_sides=parallel (3.38), off by default.
     {"Back thread ring", Level::Full, Group::Engine},
     {"Back thread ring by engine (V10.3", Level::Full, Group::Engine},
     {"Fences:", Level::Medium, Group::Queries},
@@ -335,7 +334,6 @@ const std::array<ExpectedLine, 69> LINES{{
     {"Acquire equal (SL-3,", Level::Medium, Group::Split},
     {"Front release notes (SL-4,", Level::Medium, Group::Split},
     {"Render thread packets (XP-3,", Level::Medium, Group::Split},
-    // Printed with inline_upload_runs=run, the default since docs/draw-path-plan.md 32.215.
     {"Inline upload runs (inline_upload_runs=", Level::Medium, Group::Split},
     {"Forced fence wait tail (NAF-M):", Level::Medium, Group::Split},
     {"GPU-written command lists (15.13):", Level::Basic, Group::Split},
@@ -348,9 +346,7 @@ const std::array<ExpectedLine, 69> LINES{{
     {"Flush caching batches by origin (V10.3", Level::Full, Group::Held},
     {"Draw shortcuts (draw-path-plan 18.2):", Level::Full, Group::Descriptors},
     {"Quiet invalidations (ID-0):", Level::Full, Group::Held},
-    // "Uniform stream reuse (BC-U1": printed only with uniform_stream_reuse on or verify, off by default since BC-U1-R.
     {"Geometry bind memo (BC-G1", Level::Basic, Group::Perf},
-    // Printed with qmd_read other than flush; inline is the default since docs/draw-path-plan.md 32.215.
     {"QMD reads (qmd_read, QR-1)", Level::Basic, Group::Perf},
     {"Ring shortcuts (draw-path-plan 23):", Level::Full, Group::Held},
     {"Guest CPU writes to cached pages:", Level::Full, Group::Held},
@@ -635,13 +631,10 @@ TEST_CASE("BackStats levels: the line after the header says what the statistics 
     }
     const std::string full = second("3");
     CHECK(full == "Statistics change the run at this level: with render_thread=on, draws are prepared on the back instead "
-                  "of being posted; with uniform_stream_reuse on, every uniform copy is made (the reuse is bypassed); with "
-                  "draw_sides=parallel, the sides of a draw run one after the other on the back");
-    CHECK(second("1,storage") == "Statistics change the run at this level: with uniform_stream_reuse on, every uniform "
-                                 "copy is made (the reuse is bypassed)");
+                  "of being posted");
+    CHECK(second("1,storage").rfind("Statistics change the run", 0) == std::string::npos);
     CHECK(second("1,textures") == "Statistics change the run at this level: with render_thread=on, draws are prepared on "
-                                  "the back instead of being posted; with draw_sides=parallel, the sides of a draw run one "
-                                  "after the other on the back");
+                                  "the back instead of being posted");
     NewGame("3");
 }
 
@@ -1617,8 +1610,8 @@ TEST_CASE("BackStats levels: the macro_on_back line prints while a front state r
     NewGame("3");
 }
 
-TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every level while buffer_commands is not direct, "
-          "right after the draw sides parallel line; taken every window",
+TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every level while the runtime stages (not direct); "
+          "taken every window",
           "[back-stats][buffer-commands]") {
     namespace BC = VideoCommon::BufferCommands;
     NewGame("1");
@@ -1647,8 +1640,7 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     CHECK(std::abs(std::stoi(rates[2]) - 1'000) <= 2);
     CHECK(Contains(line, "replayed early by caller: scheduler record 0/s, render pass 200/s"));
     CHECK(Contains(line, "verify: commands 0/s, differences 0/s, so far 0 (must be 0)"));
-    { // Right after the Threads line at this level (3.38: the lines between are of higher levels, and the draw sides
-      // parallel line prints only with draw_sides=parallel).
+    { // Right after the Threads line at this level (3.38: the lines between are of higher levels).
         size_t position = 0;
         while (position < lines.size() && lines[position].rfind("Threads: ", 0) != 0) {
             ++position;
@@ -1659,17 +1651,13 @@ TEST_CASE("BackStats levels: the buffer commands line (PD-2 E1) prints at every 
     CHECK(BC::stats.scopes == 0);
     CHECK(BC::stats.forced == std::array<std::uint64_t, BC::FlushReasonCount>{});
     CHECK(Contains(Find(Window(), "Buffer commands"), "draws 0/s"));
-    // Refused by draw_sides=parallel: the mode is direct and the line says why.
-    BC::stats.mode = BC::Mode::Direct;
-    BC::stats.refused_parallel = true;
-    CHECK(Contains(Find(Window(), "Buffer commands"), "buffer_commands=direct, refused with draw_sides=parallel: ran direct"));
     BC::stats = {};
     CHECK_FALSE(Has(Window(), "Buffer commands"));
     NewGame("3");
 }
 
 TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every level while render_thread is not off, right "
-          "after the buffer commands line; taken every window, its owner checks kept; verify adds the view's checks (E3)",
+          "after the buffer commands line; taken every window, its owner checks kept",
           "[back-stats][render-thread]") {
     namespace RT = VideoCommon::RenderThread;
     namespace BC = VideoCommon::BufferCommands;
@@ -1678,13 +1666,13 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     RT::stats.lent.store(7);
     CHECK_FALSE(Has(Window(), "Render thread"));
     CHECK(RT::stats.lent.load() == 0);
-    // Lent, one window of about ten seconds, with the buffer commands line before it.
+    // On, one window of about ten seconds, with the buffer commands line before it.
     BC::stats.mode = BC::Mode::Staged;
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
+    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::On));
     RT::stats.lent.store(20'000);
     RT::stats.high_water.store(1);
     std::vector<std::string> lines = Window();
-    const std::string line = Find(lines, "Render thread (PD-2 E2, draw-path-plan 29, render_thread=lent): ");
+    const std::string line = Find(lines, "Render thread (PD-2 E2, draw-path-plan 29, render_thread=on): ");
     REQUIRE_FALSE(line.empty());
     INFO(line);
     CHECK(line.find('\n') == std::string::npos);
@@ -1709,25 +1697,7 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));
     RT::stats.owner_third.store(0);
-    // Verify (E3): the view's checks and the E4 forecast on the same line; a check that failed is the alarm, kept across
-    // windows; the window counts are taken.
     namespace RV = VideoCommon::RenderView;
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Verify));
-    RV::checks.compared.store(10'000);
-    RV::checks.forecast[0].store(5'000);
-    const std::string verify_line = Find(Window(), "Render thread");
-    INFO(verify_line);
-    CHECK(Contains(verify_line, "render_thread=verify"));
-    CHECK(Contains(verify_line, "; view (E3): compared "));
-    CHECK(Contains(verify_line, "view checks (must be 0, process): words 0, R flags 0, R behind at an entry 0"));
-    CHECK(Contains(verify_line, "E4 forecast per second: posted "));
-    CHECK(RV::checks.compared.load() == 0);
-    RV::checks.word_diffs.store(2);
-    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
-    CHECK(Contains(Find(Window(), "Render thread"), "words 2,"));
-    RV::checks.word_diffs.store(0);
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
-    CHECK_FALSE(Contains(Find(Window(), "Render thread"), "view (E3)"));
     // On (E4): posted and lent draws by reason, the stream-write guard and the declared read-ahead leftover (process).
     namespace RP = VideoCommon::RenderPages;
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::On));
@@ -1747,12 +1717,7 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     CHECK(RP::counters.guard_catch_ups.load() == 0);
     CHECK(Contains(Find(Window(), "Render thread"), "lent by reason: none"));
     RP::counters.read_ahead.store(0);
-    RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Lent));
-    // Refused by draw_sides=parallel: the line says why.
     RT::stats.mode.store(static_cast<std::uint8_t>(RT::Mode::Off));
-    RT::stats.refused_parallel.store(true);
-    CHECK(Contains(Find(Window(), "Render thread"), "render_thread=off, refused with draw_sides=parallel: ran off"));
-    RT::stats.refused_parallel.store(false);
     BC::stats = {};
     CHECK_FALSE(Has(Window(), "Render thread"));
     NewGame("3");
@@ -2167,22 +2132,20 @@ TEST_CASE("BackStats cost: the probes of the header gates answer as the lines th
 }
 
 TEST_CASE("BackStats cost: the policy lines print only with their policy", "[back-stats][policy-lines]") {
-    // 3.38: the draw sides parallel line with draw_sides=parallel only, the GPU-written list line with gpu_written_lists
-    // cut or indirect only. The policies are read once per process: the other cases run in children (1: parallel, off
-    // and verify; 2: the old defaults of the lines that print by default since docs/draw-path-plan.md 32.215).
+    // 3.38: the GPU-written list line prints with gpu_written_lists cut or indirect only, the read back lines with
+    // native_read_back other than fence only. The policies are read once per process: the other cases run in children (1:
+    // gpu_written_lists off; 2: native_read_back fence).
     const char* const child = std::getenv("BSH_POLICY_CHILD");
     if (child == nullptr) {
         NewGame("2");
         const std::vector<std::string> lines = Window();
-        CHECK_FALSE(Has(lines, "Draw sides parallel")); // draw_sides=split by default
-        CHECK(Has(lines, "QMD reads (qmd_read")); // qmd_read=inline by default (32.215)
+        CHECK(Has(lines, "QMD reads (qmd_read")); // always on (E1-B)
         CHECK(Has(lines, "GPU-written command lists (15.13):")); // gpu_written_lists=indirect by default (32.215)
         CHECK(Has(lines, "Read back (native_read_back=trap-early)")); // trap-early by default (32.215)
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
-        CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // run by default (32.215)
+        CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
-        for (const char* arm : {"1 EDEN_POLICY=draw_sides=parallel,gpu_written_lists=off,qmd_read=verify",
-                                "2 EDEN_POLICY=qmd_read=flush,native_read_back=fence,inline_upload_runs=word"}) {
+        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2200,41 +2163,19 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         return;
     }
     if (std::string_view{child} == "2") {
-        REQUIRE(Core::Policy::Session().qmd_read == Core::Policy::QmdRead::Flush);
         REQUIRE(Core::Policy::Session().native_read_back == Core::Policy::NativeReadBack::Fence);
         NewGame("2");
         const std::vector<std::string> lines = Window();
-        CHECK_FALSE(Has(lines, "QMD reads (qmd_read"));
         CHECK_FALSE(Has(lines, "Read back (native_read_back="));
         CHECK_FALSE(Has(lines, "Read back wait (native_read_back="));
         CHECK_FALSE(Has(lines, "Read back early (native_read_back="));
-        CHECK_FALSE(Has(lines, "Inline upload runs (inline_upload_runs="));
         CHECK(Has(lines, "GPU-written command lists (15.13):"));
         return;
     }
-    REQUIRE(Core::Policy::Session().draw_sides_parallel);
     REQUIRE_FALSE(Core::Policy::Session().gpu_written_lists_cut);
     NewGame("1");
     const std::vector<std::string> lines = Window();
-    CHECK(Has(lines, "Draw sides parallel (PD-1b, draw-path-plan 26)"));
     CHECK_FALSE(Has(lines, "GPU-written command lists (15.13):"));
-    // QR-1: the QMD reads line, with qmd_read=verify, says both scopes and raises on a difference of either.
-    REQUIRE(Core::Policy::Session().qmd_read == Core::Policy::QmdRead::Verify);
-    NewGame("1");
-    auto& inline_scope = shared.qmd_read[QmdRead::Scope::Inline];
-    auto& other_scope = shared.qmd_read[QmdRead::Scope::Other];
-    inline_scope.reads.store(30);
-    other_scope.reads.store(10);
-    other_scope.mismatched_reads.store(10);
-    other_scope.mismatched_total.store(10);
-    const std::vector<std::string> qmd_lines = Window();
-    const std::string qmd_line = Find(qmd_lines, "QMD reads (qmd_read, QR-1): qmd_read=verify; reads inline 3/s, other 1/s");
-    INFO(qmd_line);
-    CHECK_FALSE(qmd_line.empty());
-    CHECK(Contains(qmd_line, "other: region marked GPU-modified 0/s, verify mismatches (must be 0) 1/s, 10 in the window, 10 in total"));
-    CHECK(inline_scope.reads.load() == 0); // taken with the line
-    CHECK(other_scope.mismatched_total.load() == 10); // the total is kept
-    other_scope.mismatched_total.store(0);
 }
 
 TEST_CASE("BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines", "[back-stats][span-gate]") {

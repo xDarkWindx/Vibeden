@@ -227,7 +227,6 @@ private:
     template <typename Body>
     void LendDraw(Body&& draw);
     /// render_thread=verify: the owner check of the hand-off (`draw`: a draw body entered), its alarm logged.
-    void CheckRenderOwner(bool draw);
     /// docs/draw-path-plan.md 29 (PD-2 E3): the first statement of every entry that touches what the render thread owns
     /// (scheduler, texture, pipeline and query caches, fences, state tracker), on the thread that lends draws (E): R plays
     /// everything E posted before E goes on (a catch-up; never waits while every draw is lent, counted when it would), and
@@ -406,7 +405,6 @@ private:
     void CollectCommandCapture();
     struct CommandCapture;
     std::unique_ptr<CommandCapture> command_capture;
-    vk::Event wfi_event;
 
     boost::container::static_vector<u32, MAX_IMAGE_VIEWS> image_view_indices;
     std::array<VideoCommon::ImageViewId, MAX_IMAGE_VIEWS> image_view_ids;
@@ -424,7 +422,6 @@ private:
     /// (or refused), so that a draw entry tests one pointer. Stopped first by the destructor, before any cache goes.
     std::unique_ptr<VideoCommon::RenderThread::Channel<>> render_thread;
     /// render_thread=verify: the owner checks run (the scheduler's gate and each draw body).
-    bool render_thread_verify{};
     /// docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's register view, fed by a delta per lent draw and
     /// compared with the engine at each one (render_view.h). Null unless verify.
     struct RenderViewState;

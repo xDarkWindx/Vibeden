@@ -71,7 +71,7 @@ struct CompactTextureTable {
     void Build(std::span<const std::pair<u32, u32>> handles, std::span<const u8> excluded) {
         // Not on the helper thread of draw_sides=parallel: the counters are the back thread's (docs/draw-path-plan.md 26).
         // docs/back-thread-split-plan.md 3.38: the medium tables and ranges line.
-        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) && !DrawSideWorker::OnHelper()) {
+        if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium)) {
             CountChanges(handles, excluded);
         }
         element_tics.clear();

@@ -234,16 +234,6 @@ private:
     GuestDescriptorQueue& guest_descriptor_queue;
     DescriptorBufferRing& descriptor_buffer_ring;
     RenderPassCache& render_pass_cache;
-    /// docs/draw-path-plan.md 26 (PD-1b, draw_sides=parallel): the helper thread of the back thread that runs the texture side
-    /// of a split draw. Its thread is created by the first parallel draw and stopped when the cache (the rasterizer) goes.
-    /// Between draws it spins 50 us, then sleeps.
-    VideoCommon::DrawSideWorker::Worker draw_side_worker{
-        std::chrono::microseconds{50},
-        // docs/back-thread-split-plan.md 3.38: the per-draw times of the parallel line, from the medium level of perf.
-        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf,
-                                       VideoCommon::BackStatsSelection::Level::Medium)
-            ? +[]() -> u64 { return VideoCommon::BackStats::Stamp(); }
-            : nullptr};
     BufferCache& buffer_cache;
     TextureCache& texture_cache;
     VideoCore::ShaderNotify& shader_notify;
@@ -258,10 +248,9 @@ private:
     GraphicsPipelineCacheKey graphics_key{};
     GraphicsPipeline* current_pipeline{};
 
-    /// docs/draw-path-plan.md 18.2 item 1 (policy draw_shortcuts). The draw thread's own state, nothing shared.
+    /// docs/draw-path-plan.md 18.2 item 1 (draw_shortcuts). The draw thread's own state, nothing shared.
     /// `key_reusable`: current_pipeline is the pipeline returned for graphics_key as it stands now; the rest is what that
     /// draw saw of the inputs that are not registers (the registers are the Dirty::PipelineKey flag of the engine).
-    bool draw_shortcuts_on{};
     bool key_reusable{};
     const Tegra::Engines::Maxwell3D* key_engine{};
     u32 key_topology{};

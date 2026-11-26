@@ -27,7 +27,6 @@
 #include "video_core/frame_stats_session.h"
 #include "video_core/gpu.h"
 #include "video_core/present.h"
-#include "video_core/renderer_vulkan/guest_memory_import_probe.h"
 #include "video_core/renderer_vulkan/present/util.h"
 #ifdef HAS_RESHADE
 #include "video_core/post_processing/fx_chain.h"
@@ -201,10 +200,6 @@ try
 } catch (const vk::Exception& exception) {
     LOG_ERROR(Render_Vulkan, "Vulkan initialization failed with error: {}", exception.what());
     throw std::runtime_error{fmt::format("Vulkan initialization error {}", exception.what())};
-}
-
-void RendererVulkan::ProbeGuestMemoryImport(const u8* backing, size_t backing_size) noexcept {
-    RunGuestMemoryImportProbe(device, memory_allocator, scheduler, backing, backing_size);
 }
 
 RendererVulkan::~RendererVulkan() {
