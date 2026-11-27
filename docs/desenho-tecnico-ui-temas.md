@@ -186,49 +186,9 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.14 Relato: fechamento de 3d-B1 (npad.cpp) e 3d-B4 (ArmEpoch) (planejador com autorização do usuário, 2026-11-27; `a785ddd..c28b85f`)
+### 3d.16 Encerramento de 3d (planejador, 2026-11-27; decisão do usuário)
 
-```text
-Item: 3d (delta 3d-B1 e 3d-B4). Commits: `a785ddd..c28b85f` (3 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.14).
-Harnesses: `qt-library-harness` (Qt 6.4.2, fmt 12): 9 casos / 956 asserções (100%) e 9 casos / 970 asserções (150%) + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
-Mutações: 3d-B4 (`can_trigger = true`) derrubada por asserção (`pub.Publish(ordered, snap_gen21_plus).npad.raw == Plus`), revertida; 3d-B1 é remoção da chamada fora de ordem `OnDisconnected()` em `npad.cpp:428` (a sonda do parecer 3d.13 era justamente a mutação que limpava `A`).
-msvc-check: `msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)` (`npad.cpp`, `return_to_frontend_filter.h`, `emulated_controller.cpp`).
-Não compilou na nuvem: nenhum dos 3 arquivos no `msvc-check`; build MSVC completo no Windows.
-Só o Windows confirma: build MSVC completo e controle real (reconexão e dois boots).
-Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
-Lacunas locais decididas: `ArmEpoch` monotônico em `ReturnToFrontendFilter` (incrementado em `Configure` quando muda sessão ou passa de `!armed` para `armed`; `0` quando `!armed`) gravado no `ButtonSnapshot` em `CurrentButtonSnapshotLocked()`; amostras pré-rearme preservam os botões físicos sem disparar a nova sessão (`3d.12` arquivada no registro).
-Parei por: fim da entrega.
-```
-
-### 3d.15 Parecer do delta sobre `c28b85f` (revisor, 2026-11-27)
-
-**Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`.
-
-- **[B] 3d-B1:** o consumidor ainda pode converter uma observação antiga em desconexão nova.
-  Em `src/hid_core/resources/npad/npad.cpp:427–429`, o ramo continua chamando `DisconnectNpad`,
-  que chama `controller.device->Disconnect()` (:864). Se o dispositivo reconecta após o teste
-  do ramo, `EmulatedController::Disconnect` (`emulated_controller.cpp:1720`) grava
-  `is_connected = false` e publica uma versão **posterior** à reconexão. Na sonda C++23, essa
-  ordem apagou A da leitura. O caso de 3d.14 reapresenta uma amostra já numerada antes da
-  reconexão, que o filtro recusa corretamente. Fecha quando a atualização do NPad baseada
-  numa desconexão antiga preservar a reconexão, inclusive os botões e a guarda. O teste
-  precisa intercalar a reconexão entre a observação do consumidor e sua ação.
-- **[B] 3d-B4:** a época pode ser lida depois do rearme para uma mutação já feita na sessão
-  anterior. `SetButton` atualiza o bit antes de chamar `CurrentButtonSnapshotLocked`
-  (`emulated_controller.cpp:849–940`), onde lê `ArmEpoch()` (:1924). O mutex da origem em
-  `OrderedButtonPublisher::Update` (`return_to_frontend_filter.h:309`) não serializa essa
-  mutação com `Configure` (:53). A sonda com duas threads suspendeu o produtor após
-  gravar Plus e antes de ler a época. Após rearme, o produtor publicou com a época nova,
-  travou a entrada e pediu menu na geração 22. O caso de 3d.14 já termina de montar o
-  snapshot antes do rearme. Fecha quando a ordem entre a atualização física e o rearme
-  definir a sessão da amostra, mantendo a leitura física e impedindo a ação da sessão
-  seguinte. Cobrir rearme nessa janela e manter o controle com uma pressão nova.
-- **Fora do diff:** `DisconnectNpad` (:864) é o caminho indireto do bloqueio `3d-B1`.
-
-**Rodou:** leitura da faixa `a785ddd^..c28b85f` e do relato 3d.14, duas sondas C++23 com o
-filtro e o publicador reais, e `git diff --check`. As sondas controlaram a ordem das
-chamadas sem executar NPad nem a janela do emulador.
-**Não rodou:** validações já registradas em 3d.14, build MSVC e controle real no Windows.
+Entrega **3d encerrada** na nuvem (`afee0ce..c28b85f`, `qt-library-harness` 9/956 e 9/970, `msvc-check` 0 achados; `3d-B2` e `3d-B3` fechados pelo revisor; `3d.4` a `3d.15` arquivados no registro). Os dois resíduos de `3d.15` ficam como **limitações declaradas** (regra das duas rodadas / resíduo teórico, `plan.md` 4): (1) janela de reconexão entre o teste de `IsConnected()` e `DisconnectNpad` (`npad.cpp:864`, código herdado do yuzu/Eden, fora do diff); (2) janela de nanossegundos entre gravar o bit em `SetButton` e ler `ArmEpoch()` antes do rearme de uma segunda sessão. Falta o build MSVC e validação com controle real no Windows (`windows-pending.md`, inclusive `3d-D1`).
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
