@@ -657,5 +657,185 @@ int main() {
                "$.ui.style.frame.image");
     }
 
+    // 4.0 Vitrine fixture (logo, description, align, fade effect, carousel)
+    const auto vitrine = ParseManifest(R"json({
+        "formatVersion": 1, "id": "vitrine", "name": "Vitrine",
+        "library": {"layout": {"type": "column", "children": [
+            {"type": "row", "grow": 3, "children": [
+                {"type": "column", "grow": 1, "padding": 24, "children": [
+                    {"type": "image", "sources": ["logo"], "fit": "contain", "align": "start"},
+                    {"type": "text", "field": "title"},
+                    {"type": "text", "field": "description"}]},
+                {"type": "image", "grow": 1, "sources": ["screenshot", "cover"], "fit": "cover",
+                 "effects": [{"type": "fade", "sides": ["left", "bottom"], "width": 160}]}]},
+            {"type": "collection", "id": "faixa", "view": "carousel", "grow": 2,
+             "focusAnchor": 0.5, "neighborScale": 1, "overlap": 0, "visibleNeighbors": 4,
+             "rowFields": [{"field": "title", "line": 1}, {"field": "icon", "line": 2, "size": 32}],
+             "cardRows": true, "tilt": -12.5, "tiltStep": 5.0},
+            {"type": "hints"}]}}
+    })json");
+    check(std::holds_alternative<ParsedManifest>(vitrine) &&
+              std::get<ParsedManifest>(vitrine).warnings.empty(),
+          "vitrine 4.0 fixture parses without warnings");
+
+    // 4a-B1: ordered options, style/patch conflicts, custom-layout variant target check, package: in non-default
+    const auto opts_doc = ParseManifest(R"json({
+        "formatVersion": 1, "id": "opts", "name": "Opts",
+        "library": {
+            "style": {"surface": "#101010", "accent": "#112233", "accentFrom": "cover",
+                      "accentGradient": ["#112233", "#445566"], "focusGlow": 8},
+            "layout": {"type": "column", "children": [
+                {"id": "games", "type": "collection", "view": "grid", "grow": 1},
+                {"id": "art", "type": "image", "sources": ["cover"], "minSize": [10, 10], "maxSize": [500, 500]}
+            ]},
+            "options": {
+                "art-mode": {
+                    "default": "cover",
+                    "choices": {
+                        "cover": {"patches": [{"target": "art", "set": {"sources": ["cover"]}}]},
+                        "custom": {"patches": [{"target": "art", "set": {"sources": ["package:art/alt.png"]}}]}
+                    }
+                },
+                "palette": {
+                    "choices": {
+                        "blue": {"style": {"accent": "#0044ff"}},
+                        "red": {"style": {"accent": "#ff2200"}}
+                    }
+                }
+            }
+        }
+    })json");
+    check(std::holds_alternative<ParsedManifest>(opts_doc), "options manifest parses");
+    {
+        const auto& m = std::get<ParsedManifest>(opts_doc).manifest;
+        check(m.library->options.size() == 2 &&
+                  m.library->options[0].id == "art-mode" &&
+                  m.library->options[1].id == "palette" &&
+                  m.library->options[1].default_choice == "blue",
+              "options preserve JSON order and implicit first default");
+        check(std::ranges::any_of(m.library->package_sources, [](const PackageSource& ps) {
+            return ps.resource == "art/alt.png";
+        }),
+              "non-default option package: source is recorded in package_sources");
+        const auto s_red = ResolveLayerStyle(*m.library, {{"palette", "red"}});
+        check(s_red.colors.at("accent") == "#ff2200", "option style overlay resolves");
+        const auto r_obsolete = ResolveLayout(*m.library, "", {{"art-mode", "deleted"}}, 800, 600);
+        check(r_obsolete.node != nullptr && !r_obsolete.fallback_logs.empty(),
+              "obsolete saved option falls back to default with log");
+    }
+
+    // Conflict between option groups in patches and style
+    {
+        const auto conflict_patch = ParseManifest(R"json({
+            "formatVersion": 1, "id": "cp", "name": "CP",
+            "library": {
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "options": {
+                    "g1": {"choices": {"a": {"patches": [{"target": "g", "set": {"grow": 1}}]}}},
+                    "g2": {"choices": {"b": {"patches": [{"target": "g", "set": {"grow": 2}}]}}}
+                }
+            }
+        })json");
+        check(std::holds_alternative<Error>(conflict_patch) &&
+                  std::get<Error>(conflict_patch).message.find("$.library.options.g1") != std::string::npos,
+              "patch conflict between option groups cites both JSON paths");
+
+        const auto conflict_style = ParseManifest(R"json({
+            "formatVersion": 1, "id": "cs", "name": "CS",
+            "library": {
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "options": {
+                    "g1": {"choices": {"a": {"style": {"accent": "#111111"}}}},
+                    "g2": {"choices": {"b": {"style": {"accent": "#222222"}}}}
+                }
+            }
+        })json");
+        check(std::holds_alternative<Error>(conflict_style) &&
+                  std::get<Error>(conflict_style).message.find("$.library.options.g1") != std::string::npos,
+              "style conflict between option groups cites both JSON paths");
+
+        const auto missing_in_variant = ParseManifest(R"json({
+            "formatVersion": 1, "id": "mv", "name": "MV",
+            "library": {
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "variants": {"alt": {"layout": {"type": "column", "children": [{"id": "other", "type": "collection", "view": "list"}]}}},
+                "options": {
+                    "g1": {"choices": {"a": {"patches": [{"target": "g", "set": {"grow": 2}}]}}}
+                }
+            }
+        })json");
+        check(std::holds_alternative<Error>(missing_in_variant),
+              "option targeting node absent in full-layout variant is rejected");
+    }
+
+    // ThemeChoice round-trip with uiOptions/libraryOptions and v1 backward compatibility
+    {
+        ThemeChoice c{"vitrine", "wide", "vitrine", "", {{"density", "compact"}}, {{"art-mode", "custom"}}};
+        const auto rt = ParseChoice(FormatChoice(c));
+        check(std::holds_alternative<ThemeChoice>(rt) && std::get<ThemeChoice>(rt) == c,
+              "ThemeChoice round-trips uiOptions and libraryOptions");
+        const auto v1 = ParseChoice(R"({"v":1,"ui":"classic","uiVariant":"","library":"classic","libraryVariant":""})");
+        check(std::holds_alternative<ThemeChoice>(v1) &&
+                  std::get<ThemeChoice>(v1).ui_options.empty() &&
+                  std::get<ThemeChoice>(v1).library_options.empty(),
+              "ThemeChoice keeps v1 JSON compatibility");
+    }
+
+    // 4a-B2: aspect breakpoints & height-only crossing
+    {
+        const auto bp_doc = ParseManifest(R"json({
+            "formatVersion": 1, "id": "bp", "name": "BP",
+            "library": {
+                "layout": {"type": "column", "gap": 10, "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "breakpoints": [
+                    {"maxWidth": 1000, "minAspect": 1.2, "maxAspect": 1.4, "patches": [{"target": "g", "set": {"view": "list"}}]},
+                    {"maxWidth": 1000, "minAspect": 1.0, "maxAspect": 2.0, "patches": [{"target": "g", "set": {"view": "tree"}}]}
+                ]
+            }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(bp_doc), "aspect breakpoints parse");
+        const auto& lib = *std::get<ParsedManifest>(bp_doc).manifest.library;
+        const auto r_43 = ResolveLayout(lib, "", {}, 800, 600); // aspect 1.333 -> narrower span [1.2, 1.4]
+        const auto r_11 = ResolveLayout(lib, "", {}, 800, 800); // aspect 1.0 -> wider span [1.0, 2.0]
+        check(r_43.node->children[0].view == View::List &&
+                  r_11.node->children[0].view == View::Tree &&
+                  r_43.key != r_11.key,
+              "height-only change crosses aspect breakpoint and tie-breaks by narrowest span");
+        const auto r_43_same = ResolveLayout(lib, "", {}, 800, 610); // aspect 1.311 -> still [1.2, 1.4]
+        check(r_43_same.key == r_43.key, "same aspect band keeps identical resolution key");
+    }
+
+    // 4a-B3 / 4a-B4: 4.0e clamps + Catalog warning counts
+    {
+        const auto clamp_doc = ParseManifest(R"json({
+            "formatVersion": 1, "id": "clamp", "name": "Clamp",
+            "library": {
+                "style": {"radius": 999, "focusGlow": -5},
+                "layout": {"type": "column", "minSize": [300, -10], "maxSize": [200, 400], "children": [
+                    {"id": "g", "type": "collection", "view": "carousel", "visibleNeighbors": 50,
+                     "tilt": 90, "tiltStep": -90, "rowFields": [{"field": "icon", "size": 4}]},
+                    {"id": "img", "type": "image", "sources": ["cover"],
+                     "effects": [{"type": "dim", "amount": 2.0}, {"type": "fade", "sides": ["left"], "width": 999}]}
+                ]}
+            }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(clamp_doc), "4.0e clamps out-of-range values");
+        const auto& pm = std::get<ParsedManifest>(clamp_doc);
+        check(pm.warnings.size() == 10 &&
+                  pm.manifest.library->style.radius == 64 &&
+                  pm.manifest.library->style.focus_glow == 0 &&
+                  pm.manifest.library->layout->base.min_size == std::array<int, 2>{200, 0} &&
+                  pm.manifest.library->layout->base.children[0].visible_neighbors == 12 &&
+                  pm.manifest.library->layout->base.children[0].tilt == 45.0 &&
+                  pm.manifest.library->layout->base.children[0].tilt_step == -45.0 &&
+                  pm.manifest.library->layout->base.children[0].row_fields[0].size == 16 &&
+                  pm.manifest.library->layout->base.children[1].effects[0].amount == 1.0 &&
+                  pm.manifest.library->layout->base.children[1].effects[1].width == 512,
+              "4.0e clamps every bounded property and records warnings");
+        reject(Json{{"formatVersion", 1}, {"id", "badtype"}, {"name", "Bad"},
+                    {"library", {{"layout", {{"type", "collection"}, {"view", "carousel"}, {"tilt", "wide"}}}}}},
+               "$.library.layout.tilt");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

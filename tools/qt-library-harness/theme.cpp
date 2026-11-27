@@ -50,6 +50,7 @@
 #include "yuzu/theme/frontend_return.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/media_provider.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/path_util.h"
 #include "yuzu/theme/status_chips.h"
@@ -1972,6 +1973,251 @@ void ExerciseSearchKeyboard() {
     f.base.list->HideTransientSearch();
 }
 
+void ExerciseMediaProviderAndRecovery() {
+    // 4a-B2: height-only resize crosses aspect breakpoint on ThemeHost; same band does not rebuild.
+    {
+        ThemeFixture f;
+        auto bp_doc = ParseOrDie(
+            {{"formatVersion", 1},
+             {"id", "aspect-pkg"},
+             {"name", "Aspect"},
+             {"ui", {{"layout", {{"type", "libraryHost"}}}}},
+             {"library",
+              {{"layout",
+                {{"type", "column"},
+                 {"children", Json::array({{{"id", "g"}, {"type", "collection"}, {"view", "grid"}}})}}},
+               {"breakpoints",
+                Json::array({{{"maxWidth", 1000},
+                              {"minAspect", 1.2},
+                              {"maxAspect", 1.4},
+                              {"patches",
+                               Json::array({{{"target", "g"}, {"set", {{"view", "list"}}}}})}}})}}}});
+        f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), bp_doc});
+        CHECK(!f.host->Apply({"aspect-pkg", "", "aspect-pkg", ""}, QSize(800, 600), QSize(800, 600)));
+        const int initial_count = f.host->AppliedCount();
+        f.base.window.resize(800, 610);
+        QApplication::processEvents();
+        CHECK(f.host->AppliedCount() == initial_count); // same aspect band
+        f.base.window.resize(800, 800);
+        QApplication::processEvents();
+        CHECK(f.host->AppliedCount() == initial_count + 1); // height-only crossed out of [1.2, 1.4]
+    }
+
+    // 4a-B4: ApplyWithLayerRecovery falls back only the failing layer to Classic; invalid Classic fails cleanly.
+    {
+        ThemeFixture f;
+        auto good_ui = ParseOrDie({{"formatVersion", 1},
+                                   {"id", "good-ui"},
+                                   {"name", "GoodUI"},
+                                   {"ui", {{"layout", {{"type", "libraryHost"}}}}}});
+        auto bad_lib = ParseOrDie({{"formatVersion", 1},
+                                   {"id", "bad-lib"},
+                                   {"name", "BadLib"},
+                                   {"library", {{"layout", {{"type", "column"}, {"children", Json::array({{{"type", "collection"}, {"view", "grid"}}})}}}}}});
+        f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), good_ui, bad_lib});
+        CHECK(!f.host->ApplyWithLayerRecovery({"good-ui", "", "bad-lib", "missing-var"},
+                                              QSize(800, 800), QSize(800, 800)));
+        CHECK(f.host->Current().ui_id == "good-ui" && f.host->Current().library_id == "classic");
+
+        // Invalid Classic: returns ApplyProblem without crashing.
+        f.host->SetPackages({good_ui});
+        CHECK(f.host->ApplyWithLayerRecovery({"missing", "", "missing", ""},
+                                             QSize(800, 800), QSize(800, 800))
+                  .has_value());
+    }
+
+    // 4a-B7: GameListItemPath stores description & encoded icon source without eager decode.
+    {
+        UISettings::values.game_icon_size.SetValue(0);
+        // Supply invalid PNG bytes: if constructor decoded eagerly it would waste work or fail;
+        // with size=0, DecorationRole returns null QVariant and zero decodes occur.
+        const std::vector<u8> raw_bytes{'p', 'n', 'g', '-', 'b', 'y', 't', 'e', 's'};
+        GameListItemPath item(QStringLiteral("/games/test.nsp"), raw_bytes,
+                              QStringLiteral("Test"), QStringLiteral("NSP"), 0x0100000000000001ULL,
+                              10, QStringLiteral(""), QString(), QStringLiteral("Synopsis"));
+        CHECK(item.data(GameListItemPath::DescriptionRole).toString() == QStringLiteral("Synopsis"));
+        const auto src = item.data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
+        CHECK(src.encoded_bytes == QByteArray("png-bytes"));
+        CHECK(item.data(Qt::DecorationRole).isNull());
+        UISettings::values.game_icon_size.SetValue(64);
+    }
+
+    // 4a-B5, 4a-B6, 4a-D1: MediaProvider async chain, >64px at 150% DPR, effects, accentFrom,
+    // out-of-order / destroyed receiver discard, bounds, and queue cap.
+    {
+        QTemporaryDir temp;
+        CHECK(temp.isValid());
+        const QDir root(temp.path());
+        const std::filesystem::path media_root = root.filePath(QStringLiteral("media")).toStdString();
+        const QString title_dir = root.filePath(QStringLiteral("media/0400A3A01EE4C000"));
+        CHECK(QDir().mkpath(title_dir));
+
+        // 256x128 rectangular dark blue cover -> >64px at 150% DPR and >=4.5:1 contrast with white.
+        QImage rect_cover(256, 128, QImage::Format_ARGB32);
+        rect_cover.fill(QColor(10, 20, 120));
+        CHECK(rect_cover.save(QDir(title_dir).filePath(QStringLiteral("cover.png")), "PNG"));
+
+        // Corrupt logo.png so chain advances to cover.png.
+        {
+            QFile bad_logo(QDir(title_dir).filePath(QStringLiteral("logo.png")));
+            CHECK(bad_logo.open(QIODevice::WriteOnly));
+            bad_logo.write("not-a-png");
+        }
+
+        // Low-contrast yellow screenshot for accentFrom fallback test.
+        QImage bright_shot(64, 64, QImage::Format_ARGB32);
+        bright_shot.fill(QColor(240, 240, 200));
+        CHECK(bright_shot.save(QDir(title_dir).filePath(QStringLiteral("screenshot.png")), "PNG"));
+
+        DesktopTheme::MediaProvider provider(media_root);
+        QObject receiver;
+        DesktopTheme::MediaResult got_cover;
+        bool done_cover = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("hero"),
+            .program_id = 0x0400A3A01EE4C000ULL,
+            .sources = {"logo", "cover"},
+            .logical_width = 80,
+            .logical_height = 80,
+            .dpr = 1.5,
+            .fit = DesktopTheme::Fit::Contain,
+            .effects = {{.type = DesktopTheme::ImageEffect::Type::Dim, .amount = 0.5}},
+            .wants_accent = true,
+            .text_color = QColor(Qt::white),
+            .fallback_accent = QColor(Qt::red),
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_cover = res;
+                done_cover = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_cover && !got_cover.pixmap.isNull());
+        CHECK(got_cover.resolved_source == "cover");
+        CHECK(got_cover.pixmap.width() == 120 && got_cover.pixmap.height() == 60); // 80*1.5 keep aspect
+        CHECK(got_cover.pixmap.toImage().pixelColor(0, 0).blue() < 80); // Dim 0.5 darkened 120
+        CHECK(got_cover.accent.has_value() && *got_cover.accent != QColor(Qt::red));
+
+        // Low-contrast bright image falls back to fallback_accent against white text.
+        DesktopTheme::MediaResult got_shot;
+        bool done_shot = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("shot"),
+            .program_id = 0x0400A3A01EE4C000ULL,
+            .sources = {"screenshot"},
+            .logical_width = 64,
+            .logical_height = 64,
+            .dpr = 1.0,
+            .wants_accent = true,
+            .text_color = QColor(Qt::white),
+            .fallback_accent = QColor(0x12, 0x34, 0x56),
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_shot = res;
+                done_shot = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_shot && got_shot.accent == QColor(0x12, 0x34, 0x56));
+
+        // ID 0 skips per-title media folder and falls back to encoded icon bytes.
+        QImage icon_img(48, 48, QImage::Format_ARGB32);
+        icon_img.fill(Qt::green);
+        QByteArray icon_bytes;
+        QBuffer buf(&icon_bytes);
+        CHECK(buf.open(QIODevice::WriteOnly) && icon_img.save(&buf, "PNG"));
+        DesktopTheme::MediaResult got_zero;
+        bool done_zero = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("zero"),
+            .program_id = 0,
+            .encoded_icon_bytes = icon_bytes,
+            .sources = {"cover", "icon"},
+            .logical_width = 48,
+            .logical_height = 48,
+            .dpr = 1.0,
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_zero = res;
+                done_zero = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_zero && got_zero.resolved_source == "icon" && !got_zero.pixmap.isNull());
+
+        // Same slot superseded + destroyed receiver + Suspend/Resume discard stale deliveries.
+        int first_calls = 0;
+        int second_calls = 0;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("dup"),
+            .program_id = 0,
+            .encoded_icon_bytes = icon_bytes,
+            .sources = {"icon"},
+            .logical_width = 32,
+            .logical_height = 32,
+            .dpr = 1.0,
+            .callback = [&](const DesktopTheme::MediaResult&) { ++first_calls; },
+        });
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("dup"),
+            .program_id = 0,
+            .encoded_icon_bytes = icon_bytes,
+            .sources = {"icon"},
+            .logical_width = 40,
+            .logical_height = 40,
+            .dpr = 1.0,
+            .callback = [&](const DesktopTheme::MediaResult&) { ++second_calls; },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(first_calls == 0 && second_calls == 1 && provider.DiscardedCount() >= 1);
+
+        int dead_calls = 0;
+        {
+            auto temp_recv = std::make_unique<QObject>();
+            provider.Request({
+                .receiver = temp_recv.get(),
+                .slot_id = QStringLiteral("dead"),
+                .program_id = 0,
+                .encoded_icon_bytes = icon_bytes,
+                .sources = {"icon"},
+                .logical_width = 24,
+                .logical_height = 24,
+                .dpr = 1.0,
+                .callback = [&](const DesktopTheme::MediaResult&) { ++dead_calls; },
+            });
+            temp_recv.reset();
+        }
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(dead_calls == 0);
+
+        provider.Suspend();
+        CHECK(provider.IsSuspended());
+        int susp_calls = 0;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("susp"),
+            .program_id = 0,
+            .encoded_icon_bytes = icon_bytes,
+            .sources = {"icon"},
+            .logical_width = 24,
+            .logical_height = 24,
+            .dpr = 1.0,
+            .callback = [&](const DesktopTheme::MediaResult&) { ++susp_calls; },
+        });
+        QApplication::processEvents();
+        CHECK(susp_calls == 0);
+        provider.Resume();
+        CHECK(!provider.IsSuspended());
+    }
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -1995,4 +2241,5 @@ void ExerciseTheme() {
     ExerciseThemeTranslation();
     ExerciseReturnToFrontendFilter();
     ExerciseSearchKeyboard();
+    ExerciseMediaProviderAndRecovery();
 }

@@ -60,6 +60,26 @@ void Common::Log::FmtLogMessageImpl(Class, Level level, const char*, unsigned in
 }
 PlayTime::PlayTimeManager::PlayTimeManager() = default;
 PlayTime::PlayTimeManager::~PlayTimeManager() = default;
+std::string PlayTime::PlayTimeManager::GetReadablePlayTime(u64) {
+    return "0m";
+}
+bool Common::SplitPath(const std::string& path, std::string* dir, std::string* fname,
+                       std::string* ext) {
+    const auto slash = path.find_last_of("/\\");
+    const auto dot = path.find_last_of('.');
+    const auto name_start = slash == std::string::npos ? 0 : slash + 1;
+    if (dir) {
+        *dir = slash == std::string::npos ? "" : path.substr(0, name_start);
+    }
+    const auto name_end = (dot != std::string::npos && dot > name_start) ? dot : path.size();
+    if (fname) {
+        *fname = path.substr(name_start, name_end - name_start);
+    }
+    if (ext) {
+        *ext = name_end < path.size() ? path.substr(name_end) : "";
+    }
+    return true;
+}
 void QtCommon::Game::ResetMetadata(bool) { std::abort(); }
 void MainWindow::filterBarSetChecked(bool) { std::abort(); }
 ControllerNavigation::ControllerNavigation(Core::HID::HIDCore&, QWidget* parent)
@@ -636,7 +656,7 @@ void ExerciseMetadataChain() {
         logged_warnings.clear();
         WriteText(copy_json, QStringLiteral(R"({"icon":"%1"})").arg(icon).toUtf8().constData());
         result = find();
-        CHECK(top_left(result.icon) == QStringLiteral("#0000ff"));
+        CHECK(result.icon_path.endsWith(QStringLiteral("blue.png")));
         CHECK(WarnedAbout("Invalid library icon"));
     }
 
@@ -647,7 +667,8 @@ void ExerciseMetadataChain() {
     logged_warnings.clear();
     WriteText(copy_json, R"({"icon":"fake.png"})");
     result = find();
-    CHECK(top_left(result.icon) == QStringLiteral("#0000ff") && WarnedAbout("Invalid library icon"));
+    CHECK(result.icon_path.endsWith(QStringLiteral("blue.png")) &&
+          WarnedAbout("Invalid library icon"));
 }
 
 bool FilterListsPath(const QString& filter, const QString& path, const QString& title) {
