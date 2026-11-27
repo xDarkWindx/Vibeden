@@ -364,7 +364,8 @@ MUTATIONS = [
     ("rdl-d1-held-written", RDL, r'if \(!is_held\) \{\n                    write\(', 'if (true) {\n                    write('),
     ("rdl-d1-drop-bytes-zero", RDL, r'result\.dropped_bytes \+= upper - lower;', 'result.dropped_bytes += 0;'),
     ("rdl-d1-held-offset", RDL, r'write\(piece_lower, copy\.offset \+ \(piece_lower - copy\.addr\), ', 'write(piece_lower, copy.offset, '),
-    ("rdl-d1-held-skips-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return result;', 'return result;'),
+    ("rdl-d1-held-skips-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return result;', '(void)clean;\n    return result;'),
+    ("rdl-d1-early-always-dropped", RDL, r'if \(result\.over_held != 0\) \{\n            result\.dropped = true;', 'if (true) {\n            result.dropped = true;'),
 
 
 ]

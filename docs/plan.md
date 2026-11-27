@@ -31,7 +31,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 - **E1 Parte A (fechamento final):** barreira em dois passos de `10.38` com o codador (`10.40`); depois, parecer final.
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
-- **D1 (`landings over held CPU writes` != 0):** causa fechada em `10.37.3` (pouso `early` sem aplicar as seguradas); correção com o codador (`10.40`), resíduo do `Gather` declarado.
+- **D1 (`landings over held CPU writes` != 0):** causa fechada em `10.37.3`; correção entregue em `10.42` e pré-revisada (`10.40`); confirmar 0 no Windows antes de promover E5; resíduo do `Gather` declarado.
 
 ## 3. Esperando
 
