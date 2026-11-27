@@ -1774,3 +1774,55 @@ Parei por: fim da rodada.
   `g_store_memo_epoch`, `src/core/memory.cpp` ~1169, ligado no preset `src/yuzu/main.cpp:300`) ou devolver a página ao
   fastmem na coleta, o que for mais barato e exato. Derruba: o FE com `collect-*` não ficar ≥ 1,0 ms abaixo do `mirror`
   na mesma sessão; aí os dois modos saem no commit seguinte.
+
+### 10.63 Relato: `flush_clean_on_e=off|on`, `ONEF_FLUSH_E` como experimento (codador, 2026-11-27; `54c38eb..5aa07d8` e docs; pedido em 10.60)
+
+```text
+Item: `flush_clean_on_e` (10.60), experimento atrás de política, padrão `off`. Commits: `54c38eb..5aa07d8` (3 de código e ferramenta) mais o de docs. Relato: `critical-path-study.md` 10.63.
+Harnesses: policy-harness: 135 casos puros / 2934 asserções, seis execuções e as seleções (6 novos: 5 de `flush_clean_on_e.cpp`, 1 de política; 137 isolados nos mutantes); back-stats-harness: 48 casos / 1283 asserções (-O2 e ASan+UBSan, seeds 11 e 12; compila `back_thread_stats.cpp` com a linha nova); stats-sites: 122 sítios, 0 problemas.
+Mutações: policy-harness 29 de 29 `fce-*` derrubadas por asserção (6 de registro e projeção, 23 da decisão, dos contadores e da linha); controle 0 de 137 e controles do executor passaram.
+msvc-check: `sh tools/msvc-check/run.sh ac05380` e `54c38eb`: 9 arquivos, 9 verificados, 0 parciais, 0 achados.
+Não compilou na nuvem: nenhum arquivo ficou `not checked`; `vk_rasterizer.cpp` e `back_thread_stats.cpp` só passam pelo `msvc-check` (sintaxe) e, o segundo, pelo back-stats-harness; não há build integrado nem jogo.
+Só o Windows confirma: imagem certa e sem dado velho (`native_read_back=trap-early-check`, sem diferença), a grandeza (`windows-pending.md`), `[FlushCleanOnE]` uma vez e a linha `Flush clean on E`.
+Custo esperado com `off`: uma comparação de um enum membro em `FlushRegion` e em `MustFlushRegion`; no registro de cada report, um teste de ponteiro nulo (`report_pages`) sob a trava que já existe; uma comparação de política por janela de estatística. Nada mais por draw, report ou dispatch. Com `on`: por flush testado, até três leituras de bitmap (`SessionGpuWrittenPages::Any` faz um `fetch_or(0)` por palavra) e, por report registrado, uma marca de 16 bytes no filtro novo (512 KiB, alocado só com `on`); a medida é o A/B.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência (10.60), quem marca `SessionGpuWrittenPages` e quando (verificado, código):** o único escritor é
+  `GpuWrittenRegistry::NoteWrite` (`gpu_written_registry.h:60`), chamado por `BufferCache::NoteGpuWrite`
+  (`buffer_cache.h:3007`, sai se `gpu_written_lists` for `off`) de `MarkWrittenBuffer` (`buffer_cache.h:2983`, que o
+  `UpdateGraphicsBuffers`, `UpdateComputeBuffers` e `ObtainBuffer` chamam: `:1147`, `:2325`, `:2417`, `:2455`, `:2571`,
+  `:3692`) e da DMA (`buffer_cache.h:1064`). O lado de buffer do draw roda em E: `TryPostDraw` abre a metade de E
+  (`vk_rasterizer.cpp:2053`, `Phase::EHalf`) e `vk_graphics_pipeline.cpp:1754` faz `run_buffer` valer nas fases `EHalf` e
+  `Whole`, nunca em `RHalf`; o pacote só sai depois (`vk_rasterizer.cpp:2213`), então a marca vem antes do pacote que grava a
+  página. Dispatch e DMA rodam em E depois de `CatchUpRender(DispatchCompute)` (`vk_rasterizer.cpp:3296`). R marca só num
+  draw emprestado, com E parado. Os bits são pegajosos na sessão (`gpu_written_pages.h:8`, limpos em `core.cpp:371`). Não
+  houve STOP.
+- **Conferência (10.60), filtros de imagem e de report (verificado, código):** imagem, `RenderPages::Marks::AnyImage`
+  (`render_pages.h:46`), escrita por R no registro (`ImageRegistered`, `texture_cache.h:3073`, em qualquer thread): por isso a
+  metade de textura só pula com `HasUnplayedWork()` falso (nenhum pacote nem operação carregada por tocar). Report, E já
+  marcava os postados (`Marks::MarkQuery`, `vk_rasterizer.cpp:2509` e `:4626`), mas o report que E registra direto
+  (`Query` e `QueryAtDevice` depois do `CatchUpRender`) não: então a metade de query usaria um filtro furado.
+  **Criado:** `QueryCacheBase::EnableReportPages` e `AnyReportPage` (`query_cache_base.h`), marca de 16 bytes no registro
+  (`query_cache.h`, junto do `quiet->Arm`, sob `cache_mutex`); só existe com `on`. O `QuietPages` não serve (bit pode estar
+  limpo por página nunca classificada, e é do invalidar, não do flush).
+- **Desvio da referência:** o `OneFollowerFlushClean` do `xFritchx` usa o filtro de report do cache de queries, aqui
+  inexistente (criado). Em `MustFlushRegion` a metade de query não é pedida e a de textura só com a parte `TextureFlush`,
+  porque a resposta original não olha para elas: pede-se só o que o caminho de antes olharia, sem pular menos.
+- **Lacunas decididas (experimento, 4.1):**
+  - Só em E (`OnLender() && !OnRender()`); R e as outras threads seguem o caminho de antes e contam `other_thread`.
+  - Endereço ou tamanho 0, `off` e nenhuma metade pedida: caminho de antes, sem contar.
+  - Exige `gpu_written_lists=cut|indirect` (os bits são dele) e `render_thread=on`; senão `[FlushCleanOnE] ... is inactive`.
+  - Segmento de imagem esparsa fora de `cpu_addr` não está nas marcas de imagem (`RegisterImage` marca só `cpu_addr` e
+    tamanho): resíduo teórico, sem caso em jogo, deixa declarada.
+  - A ordem de teste é buffer, query, textura; o motivo contado é o primeiro que prende; textura testa R atrasado antes de página de imagem.
+- **Reaproveitado:** `SessionGpuWrittenPages` e `GpuWrittenPages` (o filtro de reports é uma segunda instância),
+  `RenderPages::Marks`, `HasUnplayedWork`, o modelo de política `e2_samples_budget` (entrada, projeção, linha, caso de
+  política), o `policy-harness` e seu `mutants.py`.
+- **Previsto X (10.60):** `memory flush` em `E waited for R` de 28,2 ms/s no Ocarina para −10 a −25 ms/s (~0,3 a 0,8 ms por
+  quadro), conforme a fração de flushes que pedem textura com R atrasado (os contadores dizem). **Derruba:** imagem errada,
+  dado velho (`trap-early-check` com diferença) ou queda < 5 ms/s.
+- **Não rodou:** build integrado, jogo e A/B (nuvem não roda); `frame-stats-harness` e `gpu-written-lists-harness` (o código
+  tocado não entra neles); mutante da fiação em `vk_rasterizer.cpp` (nenhum harness a cobre; a cobre só a medida e o
+  `trap-early-check`).
