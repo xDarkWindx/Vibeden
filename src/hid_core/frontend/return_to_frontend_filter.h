@@ -44,6 +44,7 @@ public:
         callback = std::move(on_trigger);
         if (!same_session) {
             ClearLockStateLocked();
+            SyncUnarmedFilteredLocked();
         }
     }
 
@@ -52,6 +53,7 @@ public:
         armed = false;
         callback = {};
         ClearLockStateLocked();
+        SyncUnarmedFilteredLocked();
     }
 
     void SetSessionGeneration(u64 session_generation) {
@@ -60,6 +62,7 @@ public:
         callback = {};
         session_gen = session_generation;
         ClearLockStateLocked();
+        SyncUnarmedFilteredLocked();
     }
 
     void OnDisconnected() {
@@ -114,6 +117,13 @@ public:
     [[nodiscard]] FilteredButtons ReadFiltered(
         NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) const {
         std::scoped_lock lock{mutex};
+        if (!armed) {
+            FilteredButtons raw{};
+            raw.npad.raw = last_npad_raw & turbo_mask;
+            raw.home.raw = last_home_raw;
+            raw.capture.raw = last_capture_raw;
+            return raw;
+        }
         FilteredButtons out = last_filtered;
         out.npad.raw = out.npad.raw & turbo_mask;
         return out;
@@ -227,6 +237,12 @@ private:
         held_npad = NpadButton::None;
         held_home = 0;
         held_capture = 0;
+    }
+
+    void SyncUnarmedFilteredLocked() {
+        last_filtered.npad.raw = last_npad_raw;
+        last_filtered.home.raw = last_home_raw;
+        last_filtered.capture.raw = last_capture_raw;
     }
 
     mutable std::mutex mutex;
