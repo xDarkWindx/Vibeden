@@ -1170,3 +1170,79 @@ filtro e o publicador reais, e `git diff --check`. As sondas controlaram a ordem
 chamadas sem executar NPad nem a janela do emulador.
 **Não rodou:** validações já registradas em 3d.14, build MSVC e controle real no Windows.
 
+### Evidências do parecer 4a.5
+
+Base `5dc61cf`. Foram executados os 22 casos existentes de `schema_check.py`, que tinham ficado
+pendentes, e duas sondas no leitor C++20 com nlohmann/json 3.11.3 e sanitizadores de comportamento
+indefinido e conversão de ponto flutuante. Os caminhos Qt abaixo foram conferidos por leitura.
+
+- **[B] 4a-B1:** `ReadLayer` (`src/yuzu/theme/manifest.cpp:786–797,851–868`) aceita um
+  carrossel com dois grupos, um cuja escolha troca `view` para `tree` e outro cuja escolha
+  define `tilt`. As escolhas são válidas isoladamente. Na sonda, selecionar as duas fez
+  `ResolveLayout` lançar `Error` em `$.layout.tilt`. `ThemeHost::Apply` e `OnResized`
+  chamam o resolvedor sem converter essa falha em diagnóstico e preservação da composição.
+  Há outra perda no mesmo caminho: `RecordStylePackageSources` grava recursos de opção em
+  chaves `package:<caminho>`, mas `LoadIcons` e `files_of` (`theme_host.cpp:252,439`)
+  consultam chaves do estilo base. Uma opção pode selecionar um ícone diferente e validar
+  seu arquivo, mas a janela ainda usa o arquivo base ou deixa o ícone vazio. Fecha quando
+  a combinação efetiva inválida retornar erro com contexto antes da troca e o recurso
+  validado da opção escolhida for o que chega ao widget. Cobrir a combinação dos dois
+  grupos e uma escolha fora do padrão com ícone próprio.
+- **[B] 4a-B2:** `MainWindow::ApplyTheme` (`main_window.cpp:1054`) e `ThemeHost::OnResized`
+  (`theme_host.cpp:205–230`) passam o mesmo tamanho às duas camadas. Uma biblioteca alocada
+  numa coluna estreita pode continuar na faixa larga da janela. `ShowFilterMenu` (:107–120)
+  ainda usa a sobrecarga de largura que constrói um quadrado, podendo selecionar breakpoint
+  de aspecto diferente ao trocar a variante sem redimensionar. Fecha quando cada entrada
+  normal consulta tamanho real da camada, inclusive menu e reaplicação. Cobrir biblioteca
+  estreita dentro de janela larga, altura que cruza apenas a faixa interna e troca de
+  variante em janela não quadrada.
+- **[B] 4a-B3:** `ReadSizePair` (`manifest.cpp:127–145`) estreita para `int` antes do
+  clamp. A sonda leu `minSize: [4294967296,0]` como zero sem aviso. `ClampedNumber`
+  (:72–85) converte o valor original, já em `double`, para `long long` ao montar o aviso
+  de inteiro. `radius: 18446744073709551615` acusou conversão fora da faixa no sanitizador
+  e registrou um número negativo. As opções em :790 e :818 também chamam validadores sem
+  coletor de avisos. Fecha com clamp antes do estreitamento, valor lido fiel no log e
+  avisos para escolhas fora do padrão. Cobrir os dois inteiros e um clamp em opção.
+- **[B] 4a-B4:** `OnReloadTheme` (`main_window.cpp:1071`) usa a mesma recuperação de abertura.
+  Ao invalidar o pacote ativo no disco, `SetPackages` troca o catálogo e
+  `ApplyWithLayerRecovery` pode aplicar Clássico, embora 4.0e exija preservar a composição
+  numa troca inválida. `warning_counts` fica no catálogo local e só os avisos individuais
+  chegam ao log. Na mídia, `ValidatePackageSources` (`package.cpp:348`) valida cabeçalho,
+  então um arquivo `package:` com dimensões legíveis e pixels corrompidos pode ser aceito.
+  `MediaProvider` (:450–459) trata a falha posterior como mídia opcional. Fecha com
+  recarga transacional, recuperação por camada só na abertura, falha do recurso obrigatório
+  chegando à carga e contagem consultável por Aparência. Cobrir recarga inválida com tema
+  ativo, os dois fallbacks de abertura e imagem obrigatória com cabeçalho válido e decode
+  inválido.
+- **[B] 4a-B5:** `MediaProvider::Request` (`media_provider.cpp:379–414`) só avança
+  `latest_seq_by_slot` no caminho assíncrono. Se A está pendente e B para o mesmo
+  receptor/slot retorna vazio ou do cache, `OnTaskFinished` (:501–509) ainda aceita A,
+  que sobrescreve B. A chave inclui dimensão física, mas `QPixmap::fromImage` (:398,518)
+  publica com DPR padrão porque a imagem não recebe o DPR solicitado. Fecha quando toda
+  resposta imediata invalidar a anterior e o resultado carregar a escala lógica correta.
+  Testar cache hit e cadeia vazia seguidos de conclusão antiga, com 150% e o mesmo slot.
+- **[B] 4a-B6:** `DecodeWithReader` (`media_provider.cpp:83–98`) calcula o intermediário
+  de `cover` antes do recorte. Uma fonte PNG 4096×1 e saída 2048×2048 resultam em escala
+  para 8388608×2048. Qt 6.4.2 aplica a escala no handler PNG e só depois copia o recorte,
+  pois PNG não suporta `ScaledClipRect`. O teto da saída e o LRU não limitam esse
+  intermediário. O pedido também pode entrar na fila com bytes acima de 16 MiB antes de
+  `DecodeBytesBounded` recusar o tamanho. Fecha com limites aplicados antes de escalar,
+  alocar e enfileirar. Cobrir PNG extremo e entrada grande com dois workers e fila cheia.
+  [Qt PNG](https://github.com/qt/qtbase/blob/v6.4.2/src/gui/image/qpnghandler.cpp#L700)
+  [Qt ImageReader](https://github.com/qt/qtbase/blob/v6.4.2/src/gui/image/qimagereader.cpp#L1254)
+- **[B] 4a-B7:** `GameListItemPath::data(DecorationRole)`
+  (`src/qt_common/game_list/game_list_p.h:152–196`) decodifica na chamada do modelo, no
+  caminho de pintura, e mantém um pixmap por item fora do teto do provedor. Nenhum
+  consumidor de produção instancia `MediaProvider`. `GameListModel::AddFavorite`
+  (`model.cpp:121–137`) usa `clone()`; `GameListItemPath` herda o clone que retorna
+  `QStandardItem` e perde o método que agora fornece o ícone. O pixmap antes era um papel
+  armazenado e era copiado. Fecha com o fluxo legado alimentado pelo provedor, atualização
+  do ícone nos favoritos e zero decodificação na vista textual. Cobrir favorito com ícone,
+  duas cópias, ID zero e mídia acima de 64 px a 150% com cache de disco desligado.
+  [Qt QStandardItem](https://github.com/qt/qtbase/blob/v6.4.2/src/gui/itemmodels/qstandarditemmodel.cpp#L2012)
+- **[D] 4a-D1:** `MediaProvider` (:461–463) extrai acento da primeira fonte decodificada,
+  inclusive `icon`. Para `accentFrom: "cover"` sem capa, preservar `style.accent` e testar
+  capa ausente com ícone válido.
+- **[D] 4a-D2:** largura zero de `fade` ou `fog` vira faixa de um pixel (:180). O parser
+  usa `#RRGGBBAA` e `ParseHexColor` (:62) entrega a string ao Qt, que interpreta oito dígitos
+  como `#AARRGGBB`. Fixar a semântica de zero e conferir um efeito com cor e alfa distintos.

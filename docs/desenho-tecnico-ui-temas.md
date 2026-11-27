@@ -140,7 +140,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
-| 4a | Manifesto, política de carga e provedor de mídia | entregue (relato 4a.4). |
+| 4a | Manifesto, política de carga e provedor de mídia | bloqueado (parecer 4a.5). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -305,6 +305,24 @@ Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4
 - **Pendente:** revisão do diff de `8654174..5dc61cf`.
 
 **Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 8 commits separados e limpos (`8654174..5dc61cf`), `theme-manifest-harness` rodado aqui (158 asserções + `path_lint` 31 arquivos), `qt_lint.py` (267 RTTI / 28 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (9 commits) e `code_index.py --check` com 0 problemas; todas as 8 mutações (`4a-B1..B7`, `4a-D1`) constam derrubadas no relato. Discordo de: nada que bloqueie.
+
+### 4a.5 Parecer do diff sobre `5dc61cf` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
+
+- **[B] 4a-B1:** combinação aceita lança no resolvedor.
+- **[B] 4a-B2:** tamanho da janela substitui o da biblioteca.
+- **[B] 4a-B3:** aviso de clamp causa conversão indefinida.
+- **[B] 4a-B4:** recarga inválida substitui o tema ativo.
+- **[B] 4a-B5:** resposta antiga sobrescreve cache hit novo.
+- **[B] 4a-B6:** cover pode alocar antes do recorte além do teto.
+- **[B] 4a-B7:** ícone legado tem decode síncrono e some nos favoritos.
+- **[D] 4a-D1/D2:** acento sem capa e efeitos de imagem.
+- **Fora do diff:** nada.
+
+[Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5).
+
+**Rodou:** leitura, 22 casos de esquema e 2 sondas C++. **Não rodou:** validações de 4a.4 e Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
