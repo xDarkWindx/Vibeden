@@ -368,6 +368,13 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
                                                           : *vm.big_page_allocator};
 
     if ((params.flags & MappingFlags::Fixed) != MappingFlags::None) {
+        // 10.32 (closes 10.26): in the shutdown's unmap window, a fixed reservation over a range whose release is held
+        // is refused before anything changes (the held Free or GMMU request would erase it at the drain). A non-fixed
+        // one cannot overlap: the allocator keeps a held range until the drain.
+        const u64 fixed_size{static_cast<u64>(params.pages) * params.page_size};
+        if (RefusesVaReuseLocked(params.offset, fixed_size) || gmmu->RefusesRemap(params.offset, fixed_size)) {
+            return NvResult::Busy;
+        }
         allocator.AllocateFixed(static_cast<u32>(params.offset >> page_size_bits), params.pages);
     } else {
         params.offset = static_cast<u64>(allocator.Allocate(params.pages)) << page_size_bits;
@@ -401,6 +408,15 @@ void nvhost_as_gpu::FreeVaLocked(bool big_page, u32 page_offset, u32 page_count)
         return;
     }
     FreeVaNow(big_page, page_offset, page_count);
+}
+
+bool nvhost_as_gpu::RefusesVaReuseLocked(u64 offset, u64 size) {
+    return deferred_va_frees.RefuseOverlap(
+        [this, offset, size](const VaFreeRequest& held) {
+            const u32 bits{held.is_big_page ? vm.big_page_size_bits : VM::PAGE_SIZE_BITS};
+            return Core::RangesOverlap(u64{held.page_offset} << bits, u64{held.page_count} << bits, offset, size);
+        },
+        "GPU VA reservation", offset, size);
 }
 
 void nvhost_as_gpu::FreeVaNow(bool big_page, u32 page_offset, u32 page_count) {
@@ -545,6 +561,8 @@ NvResult nvhost_as_gpu::ModifyKind(IoctlModifyKind& params) {
     const auto& mapping = it->second;
     const u64 delta = address - it->first;
     if (delta >= mapping.size || size > mapping.size - delta) { return NvResult::BadParameter; }
+    // 10.32: refused over a held GMMU request in the shutdown's unmap window (the drain would erase it).
+    if (gmmu->RefusesRemap(address, size)) { return NvResult::Busy; }
     gmmu->Map(address, mapping.ptr + delta, size, static_cast<Tegra::PTEKind>(kind->backend),
               mapping.big_page);
     return NvResult::Success;
@@ -575,6 +593,8 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
         }
         NativeMemoryKind kind{};
         if (range->handle) {
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before any state changes.
+            if (gmmu->RefusesRemap(range->address, range->size)) return NvResult::Busy;
             const auto handle = nvmap.GetHandle(range->handle);
             const auto* session = handle ? container.GetSession(handle->session_id) : nullptr;
             if (!handle || !handle->allocated || !session || session->process != m_owner_process ||
@@ -658,6 +678,11 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
             if (!handle) {
                 return NvResult::BadValue;
             }
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before the pin (as BadValue
+            // above, the entries before this one stay applied).
+            if (gmmu->RefusesRemap(virtual_address, size)) {
+                return NvResult::Busy;
+            }
 
             DAddr base = nvmap.PinHandle(entry.handle, false);
             DAddr device_address{static_cast<DAddr>(
@@ -694,6 +719,10 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
             }
             u64 gpu_address = u64(params.offset + params.buffer_offset);
             VAddr device_address{mapping.ptr + params.buffer_offset};
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window (the drain would erase it).
+            if (gmmu->RefusesRemap(gpu_address, params.mapping_size)) {
+                return NvResult::Busy;
+            }
             gmmu->Map(gpu_address, device_address, params.mapping_size, Tegra::PTEKind(params.kind), mapping.big_page);
             return NvResult::Success;
         } else {
@@ -707,8 +736,14 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
         return NvResult::BadValue;
     }
 
-    DAddr device_address = DAddr(nvmap.PinHandle(params.handle, false) + params.buffer_offset);
     u64 size{params.mapping_size ? params.mapping_size : handle->orig_size};
+    // 10.32 (closes 10.26): in the shutdown's unmap window, a fixed mapping over a held GMMU request is refused before
+    // the pin (the drain would erase it). A non-fixed one cannot overlap (the VA allocator keeps a held range); Map's own
+    // refusal backs it.
+    if ((params.flags & MappingFlags::Fixed) != MappingFlags::None && gmmu->RefusesRemap(params.offset, size)) {
+        return NvResult::Busy;
+    }
+    DAddr device_address = DAddr(nvmap.PinHandle(params.handle, false) + params.buffer_offset);
 
     bool big_page{[&]() {
         if (Common::IsAligned(handle->align, vm.big_page_size)) {

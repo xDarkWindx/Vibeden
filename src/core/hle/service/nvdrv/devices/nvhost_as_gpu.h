@@ -269,6 +269,10 @@ private:
     /// is held, so that no Map takes it while the GMMU unmap of its old mapping is held too.
     void FreeVaLocked(bool big_page, u32 page_offset, u32 page_count);
     void FreeVaNow(bool big_page, u32 page_offset, u32 page_count);
+    /// docs/critical-path-study.md 10.32 (closes 10.26): true, counted and warned, when the unmap window is open and
+    /// the byte range [offset, +size) overlaps a held Free of either allocator (with `mutex` held). A fixed reservation
+    /// there would be released by the drain.
+    [[nodiscard]] bool RefusesVaReuseLocked(u64 offset, u64 size);
     struct VaFreeRequest {
         bool is_big_page;
         u32 page_offset;
