@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.11). |
+| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.13). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -186,19 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.11 Parecer do delta sobre `9b64da9` (revisor, 2026-11-26)
-
-**Veredito:** bloqueado. [B] abertos: `3d-B1`, `3d-B2` e `3d-B4`.
-
-- **[B] 3d-B1:** captura anterior ao mutex pode ganhar versão nova. Fecha com ordem na origem e resets publicados.
-- **[B] 3d-B2:** foco ainda pausa e retoma em `Stopping`. Fecha com pausa e retomada subordinadas ao estado.
-- **[B] 3d-B4:** desarme conserva máscara suprimida. Fecha com leitura inerte imediata, mesmo sem nova amostra.
-- **Fora do diff:** nada.
-
-[Evidências e critérios](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d11).
-
-**Rodou:** leitura, 2 sondas C++23 e `git diff --check`. **Não rodou:** validações de 3d.10 e build/controle real (Windows).
-
 ### 3d.12 Relato: fechamento de 3d-B1, 3d-B2 e 3d-B4 (planejador com autorização do usuário, 2026-11-26; `4db8d9f..b8c067f`)
 
 ```text
@@ -212,6 +199,34 @@ Custo esperado: um mutex leve em atualizações de botão/conexão de `EmulatedC
 Lacunas locais decididas: `OrderedButtonPublisher` em `return_to_frontend_filter.h` serializa mutação + captura + versão na origem (`SetButton`, `SetStick`, `SetTrigger`, `Connect`, `Disconnect`, `DisableSystemButtons`, `ResetSystemButtons`, `DisableConfiguration`); `PublishSample` agora é de trava única; `ShouldAutoPause`/`ShouldAutoResume`/`AllowsPauseToggle` em `FrontendReturnMachine` usados por `OnAppFocusStateChanged`, `OnPrepareForSleep` e `OnPauseContinueGame`; `ClearCallback`/`SetSessionGeneration`/`Configure` (nova sessão) sincronizam `last_filtered` e `ReadFiltered` devolve bruto quando `!armed`.
 Parei por: fim da entrega (`3d.9` e `3d.10` arquivadas no registro).
 ```
+
+### 3d.13 Parecer do delta sobre `b8c067f` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`. `3d-B2` fechado.
+
+- **[B] 3d-B1 (tardio):** `NPad::RequestPadStateUpdate` (`src/hid_core/resources/npad/npad.cpp:427–429`)
+  ainda chama `OnDisconnected` no filtro com base numa leitura de conexão anterior. Se a origem
+  reconecta entre a leitura e a limpeza, o consumidor pode apagar a máscara e a guarda da
+  publicação nova sem passar pela ordenação. A sonda publicou A conectado e aplicou a limpeza
+  atrasada. A leitura seguinte perdeu A. Os resets de Home/Capture já passam por
+  `OrderedButtonPublisher` (`emulated_controller.cpp:624–640`). Fecha quando a desconexão no
+  consumidor respeitar a ordem da origem, com caso de reconexão entre observação e limpeza.
+- **[B] 3d-B4:** `ButtonSnapshot` (`return_to_frontend_filter.h:38`) tem versão de amostra, mas
+  sem identidade da sessão. `Update` e `Publish` são operações separadas (:293–304).
+  `ClearCallback` e `SetSessionGeneration` restauram a máscara imediatamente (:59–74), mas uma
+  combinação capturada antes de parar pode ser publicada depois de rearmar no segundo boot,
+  antes de outra amostra. A sonda capturou Plus na geração 21 e confirmou que a publicação
+  tardia pede menu na geração 22. A checagem na fila da UI recebe essa geração nova.
+  Fecha quando amostras anteriores ao rearme preservarem os botões físicos sem disparar a ação
+  da nova sessão, com teste de publicação em voo além do callback já enfileirado.
+- **3d-B2 fechado.** Foco, suspensão e pausa manual consultam `FrontendReturnMachine`
+  (`main_window.cpp:1583,1870,3233`). O caso de `Stopping` cobre os três predicados
+  (`tools/qt-library-harness/theme.cpp`, `ExerciseReturnToFrontendFilter`, execução em 3d.12).
+- **Fora do diff:** a chamada do consumidor registrada em `3d-B1` pertence à entrega 3d.
+
+**Rodou:** leitura de `4db8d9f^..b8c067f`, duas sondas C++23 com o filtro real e `git diff --check`.
+As sondas controlaram a ordem das chamadas. **Não rodou:** validações de 3d.12 já registradas
+e build/controle real no Windows.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
