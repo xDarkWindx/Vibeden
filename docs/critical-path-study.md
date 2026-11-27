@@ -1492,3 +1492,50 @@ duas rodadas dos quatro braços E2 e uma de cada D1. A primeira partida (`off`) 
   (ficam com o usuário), e uma segunda partida por braço no Ocarina.
 - **Logs:** zip `022aeae` no branch `logs` (`2026-11-27/vibeden-logs-20261127-171919.zip`, 17 partidas, inclusive a
   descartada).
+
+### 10.53 Fechamento de `10.52` e experimento 1: `EXP35` (`held_write_answer=collect-clean|collect-all`) (Neon, 2026-11-27; sobre `1fc6639`)
+
+Decisão com o usuário (2026-11-27): **sem estudo novo e sem ETL novo** (o ETL e o perfil de CPU de `a8e735f` em `9.5` já
+mostram o gargalo). Ordem direta: limpeza de `10.52` → experimento **1** (`EXP35`, ataca o gargalo do FE e a disputa de
+trava que comeu ganhos da `GPUBack`) → experimento **2** (tirar trabalho real dos 3 blocos grandes da `GPUBack` no
+Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128 ms/s`, ponte `E→R` `111 ms/s`).
+
+1. **Limpeza de `10.52` (antes ou junto do experimento 1):**
+   - Apagar `E2-3` (`e2_buffer_handoff`) e `e2-1-state` (`e2_draw_path`): 0 ms de ganho medido (`10.52`).
+   - Manter `E2-2` (`e2_samples_budget`, padrão `off`) desligado como fundação (corta emprestados sem custo).
+   - **D1:** apagar a chave temporária `EDEN_D1_TICKFRAME_INVALIDATE` e o `InvalidateGPUCache` de fim de quadro em
+     `TickFrame` (`10.52`: sem redução de descartes ou `raced` sobre `D1-0`, e `differing 0 reads, 0 bytes` nos 4 braços).
+     Manter a proteção `D1-0` (`pending_applies_` + contador `raced_after_check`, que pegou 1 corrida de ~1,5 KiB numa
+     aterrissagem `early` de 368 KiB sem divergência de bytes).
+2. **Experimento 1 — `EXP35` ampliando `held_write_answer` (`AGENTS.md` 2 e 4.1; reaproveita `HeldWriteMirror` + `SessionGpuWrittenPages`):**
+   - **Política (`src/core/policy_registry.h`):** ampliar `held_write_answer` de `lock|mirror` para
+     `lock|mirror|collect-clean|collect-all`, **mantendo `mirror` (índice 1) como padrão**. Com `lock` ou `mirror`, o
+     caminho atual fica 100% intacto (`held_write_answer_mirror` segue `true` em `mirror`, `collect-clean` e
+     `collect-all`, preservando `HeldWriteMirror`, `gpu_list_reads` e `CompleteGuestCpuWrite`).
+   - **Caminho sem trava (`src/video_core/buffer_cache/held_write_mirror.h`, `buffer_cache_base.h`, `vk_rasterizer.cpp`):**
+     - `collect-clean` (`EXP35=1` do `xFritchx`, `core/memory.cpp:1329`): se `AnswerHeld(addr, size)` for `true`, igual a
+       `mirror`; senão, se `gpu_written_lists` estiver ativo e `addr != 0 && size != 0 && !SessionGpuWrittenPages().Any(addr, size)`,
+       registra `(addr, size)` em `PendingHeldAnswers()` (preservando o recheck `acq_rel` de `listed` em
+       `CompleteHeldAnswers` / `LW-B1`) e retorna `Covered`.
+     - `collect-all` (`EXP35=2` do `xFritchx`): se `addr != 0 && size != 0 && !listed.Any(addr, size)` (qualquer página
+       dentro do espaço de endereços fora das páginas de lista conhecidas), registra em `PendingHeldAnswers()` e retorna
+       `Covered`. Só páginas em `listed` caem em `OnCPUWrite` com `buffer_cache.mutex`.
+     - **Atenção:** `HandleRasterizerWrite` coleta normalmente em `gpu_dirty_managers[core]` e `InvalidateGPUCache` →
+       `OnCachedWrites` aplica em lote (`texture_cache.WriteMemory`, `buffer_cache.CachedWriteMemory` que já delega páginas
+       limpas para `WriteMemory`, `pipeline_cache.InvalidateRegion`). `VerifyHeldMirror` (`verify`) só confere respostas do
+       espelho `held`, não as coletas limpas. Não gravar `last_address` (a leitura de `SessionGpuWrittenPages`/`listed` é
+       um load relaxado e evita erro se a página virar lista depois).
+   - **Rastro (`AGENTS.md` 4.1 e 5.6):** linha única `[HeldWriteAnswer]` com o modo ativo na abertura; contador atômico de
+     escritas coletadas sem trava por este modo impresso em `medio` (na linha `Held write answers` ou própria), junto ao
+     `OnCPUWrite` e ao `E waited for R` (`invalidate`, pois `OnCachedWrites` chama `CatchUpRender` em
+     `vk_rasterizer.cpp:4257`).
+   - **Previsão e derrubada:**
+     - **FE:** no ETL (`9.5`), `OnCPUWrite` trava `GPU` (`132 ms/s` → `GPUBack` parada `120 ms/s`) + `GPUBack` direto
+       (`44 ms/s`) = teto `~164 ms/s`. Previsto: `OnCPUWrite` cai de `~800 ms/s` para `< 100 ms/s` e o quadro cai **−2 a
+       −5 ms** (2 rodadas `medio`: `mirror` vs `collect-clean` vs `collect-all`).
+     - **Ocarina:** teto `~65 ms/s` no ETL; previsto **−0,5 a −2 ms**, sem regressão.
+     - **Derruba:** imagem errada, travamento, regressão > 1 ms em qualquer jogo, ou FE sem queda clara de `OnCPUWrite` e
+       sem ganho de quadro/`1% low` nos dois modos (nesse caso, apaga os modos novos no commit seguinte).
+3. **Passo 2 (após o A/B de 1):** experimento direto num dos 3 blocos da `GPUBack` no Ocarina (`DispatchCompute` postado
+   na `GPURender` — `63–128 ms/s` — ou corte real dentro de `ConfigureSplitImpl` `204 ms/s`).
+
