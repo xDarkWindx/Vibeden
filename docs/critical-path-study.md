@@ -1581,3 +1581,56 @@ Parei por: fim da entrega.
 - **Lacuna decidida (D1):** apagou-se também o comentário e a chamada de `InvalidateGPUCache` do `TickFrame` (com a chave em 0 ela já não rodava, 10.50); a proteção do pouso (`pending_applies_`, `raced after check`) não foi tocada.
 - **Teste novo:** `policy e2_draw_path and e2_buffer_handoff are retired` (nomear qualquer um é política desconhecida, erro); o mutante `retired-e2-draw-path-named` o derruba por asserção (7 casos caem com o nome de volta, entre eles o dele).
 - **Não apagado:** `e2_samples_budget` (E2-2) intacto; `findings.md` e `handoff-tester.md` seguem citando os braços medidos em 10.52 (histórico, não vigente); `docs/plan.md`, `docs/inbox/*` e `docs/handoff-planner.md` não foram editados.
+
+### 10.56 Conferência anti-patinação de `EXP35` e do Passo 2 contra `10.52`, `9.5` e o preset real do `xFritchx` v6.2 (Neon, 2026-11-27; sobre `55c5742`)
+
+Três armadilhas concretas encontradas antes da rodada do `EXP35`, mais o retrato real do Passo 2 lido direto de
+`xFritchx/src/yuzu/main.cpp:280–350`, `fritchii_switch_defaults.cpp` e `fritchii_occl_lean.h`:
+
+1. **Armadilha A em `EXP35` — `CatchUpRender(MemoryInvalidate)` em todo lote de `OnCachedWrites` (`vk_rasterizer.cpp:4257`):**
+   - Hoje (`mirror`), `InvalidateGPUCache` roda `1.920/s` no Ocarina (`32.35`), mas ~95% dos lotes vêm vazios (`memory
+     invalidate` só alcança `R` `85/s` no FE e `96/s` no Ocarina em `10.52`). Com `collect-clean`/`collect-all`, as
+     `~34.736/s` escritas limpas do FE (`~12.380/s` no Ocarina) entram nos coletores e quase todo `InvalidateGPUCache`
+     fica não-vazio: chamar `CatchUpRender(MemoryInvalidate)` na entrada de `OnCachedWrites` drenaria a `GPURender` a cada
+     command list, comendo o ganho (mesmo defeito que `PD2-E5-I2` corrigiu).
+   - **Correção obrigatória junto ao `EXP35` (com `collect-*` ativo, ou geral):** `texture_cache.WriteMemory`,
+     `pipeline_cache.InvalidateRegion` e o ramo limpo de `CachedWriteMemory` (`WriteMemory`, `buffer_cache.h:235`) não
+     gravam comando Vulkan (`InnerInvalidation` em `vk_rasterizer.cpp:4080` já os roda sem `CatchUpRender`). Só o ramo
+     `IsRegionGpuModified(aligned_start, aligned_end - aligned_start)` (`InlineMemoryImplementation`, `:243`) toca o
+     `scheduler`: em `OnCachedWrites`, aplicar primeiro `texture_cache` e os ranges limpos de `buffer_cache` sob
+     `buffer_cache.mutex`, guardar num vetor local só os ranges com `IsRegionGpuModified` na página, e **só se esse vetor
+     não for vazio** soltar `buffer_cache.mutex`, chamar `CatchUpRender(MemoryInvalidate)`, retravar `buffer_cache.mutex`
+     e aplicar os restantes (`apply_guard` do D1 em `gpu.cpp:215` cobre a função inteira).
+2. **Armadilha B no contador do STOP de `10.54` (`55c5742`) — não usar `ForEachHeld` no acquire de semáforo:**
+   - `ForEachHeld` (`gpu_dirty_memory_manager.h:396`) trava `guard` nos 6 `GPUDirtyMemoryManager`s e varre `back_buffer`
+     (milhares de entradas em `grain-4`) a cada acquire (`1.109/s` no FE), criando nova contenção entre Frente, `Collect`
+     da CPU e `Gather` da `GPUBack`.
+   - **Correção:** testar sem trava `HasWrites(current.load(std::memory_order_acquire))` em cada manager (exato: só
+     `Gather` grava `default_transform` com `mask == 0`, como `NothingCollected` em `xFritchx`
+     `gpu_dirty_memory_manager.h:109`), somado a `PendingApplies() != 0`.
+3. **Armadilha C em `EXP35` — amplificação de faltas de fastmem (`slow writes/s`):**
+   - Pular `OnCPUWrite` adia o `UpdatePagesCachedCount(-1)` (restauração do fastmem da página) até o próximo
+     `InvalidateGPUCache`, então escritas repetidas na mesma página continuam caindo em `HandleRasterizerWrite`. O
+     `xFritchx` v6.2 liga junto `FRITCHII_STORE_MEMO=2` (`main.cpp:300`, memo por linha de 64 B antes de
+     `ApplyOpOnPointer`). No A/B do `EXP35`, olhar `slow writes/s` na linha `Guest callbacks by core`: se saltar muito e
+     comer o ganho da CPU, entra o memo de 64 B como delta curto; se já ganhar sem ele, não precisa.
+4. **Passo 2 conferido contra a árvore da `GPUBack` (`9.5`) e o preset real do `xFritchx` v6.2 (`main.cpp:280–350`):**
+   - Não existe função única de 300 ms na `GPUBack` (`875 ms/s` Ocarina): são ~3.000 draws/quadro (`88k/s`) espalhados em
+     `BindHostGraphicsUniformBuffer` (`70 ms/s`), `DoUpdateGraphicsBuffers` (`45 ms/s`), `CaptureHandles` (`47 ms/s`),
+     `Fill`+`Pack` (`36 ms/s`), `KeplerCompute` (`108 ms/s`, sendo `DispatchCompute` `63 ms/s`) e `CatchUpRender`/`Park`
+     (`62–80 ms/s`).
+   - O `xFritchx` v6.2 baixa a trás com **quatro cortes ativos juntos** (verificados no código):
+     (a) **`FRITCHII_OCCL_LEAN=1`** (`fritchii_occl_lean.h`, regra geral de hardware sem `if` por jogo): ~75% dos draws do
+         Ocarina em Kakariko (~2.570 de ~3.420/quadro) têm `zpass_pixel_count_enable=1` e máscara de cor 0; quando o
+         fragmento não tem `discard`, saída de depth/sample-mask, stores nem alpha-test, usa pipeline irmão sem pixel
+         shader, cortando de uma vez uniforms, storage e `CaptureHandles` do pixel stage na `GPUBack` **e** texturas +
+         execução do fragment shader na `GPURender`;
+     (b) **`FRITCHII_ONEF_OP_DISPATCH=7`** (`main.cpp:326`: dispatches postados na `GPURender` **vêm ligados** no v6.2;
+         alvo `63–108 ms/s`);
+     (c) **`EXP9=3` + `FRITCHII_BANK_FLAGGED=1` + `FRITCHII_ONEF_CB_LEAN=3`** (`fritchii_switch_defaults.cpp:29`,
+         `main.cpp:288,329`: compara páginas de uniform bank só quando sinalizadas como escritas; alvo `70 ms/s`);
+     (d) **`FRITCHII_ONEF_POST_FENCE=1` + `POST_FENCE_REPORT=1` + `POST_IDLE=2` + `FLUSH_E=1` + `OP_DMA=1`**
+         (`main.cpp:321–330`: corta `E waited for R` em `query` `33 ms/s`, `memory flush` `28 ms/s`, `wait for idle` `8 ms/s`).
+   - Ordem dos experimentos do Passo 2 (maior alavanca limpa primeiro no Ocarina): **(2a) `OCCL_LEAN`** → **(2b) uniform
+     bank flagged (`EXP9`/`BANK_FLAGGED`)** → **(2c) postar `DispatchCompute` / esperas `query`+`flush`**.
+
