@@ -247,3 +247,32 @@ TEST_CASE("policy native_read_back, D1: a dropped entry leaves no fresh bytes fo
     CHECK(fresh.empty());
     CHECK(queue.NewestOver(0x1000, 0x100).tick == 0);
 }
+
+TEST_CASE("policy native_read_back, D1: held writes out of order, overlapping and touching are merged once", "[policy-pure]") {
+    // The copies are not in address order. Held: [0x1000, 0x1020) from two touching writes, [0x1050, 0x1068) from two
+    // overlapping ones, [0x1070, 0x1090) from two touching ones, and a write of no size.
+    const Entry entry = MakeEntry(5, 1, {{0x3000, 0x20}, {0x1000, 0x100}});
+    const Held held{{0x1080, 0x10}, {0x1050, 0x10}, {0x1000, 0x10}, {0x1058, 0x10}, {0x1070, 0x10}, {0x1010, 0x10}, {0x1004, 4}, {0x2000, 0}};
+    const auto merged = RD::MergeHeld(held);
+    REQUIRE(merged.size() == 3);
+    CHECK(merged[0].lower == 0x1000);
+    CHECK(merged[0].upper == 0x1020);
+    CHECK(merged[1].lower == 0x1050);
+    CHECK(merged[1].upper == 0x1068);
+    CHECK(merged[2].lower == 0x1070);
+    CHECK(merged[2].upper == 0x1090);
+    const Landed landed = LandHeld(entry, held);
+    CHECK_FALSE(landed.result.dropped);
+    CHECK(landed.writes == Writes{{0x3000, 0, 0x20}, {0x1020, 0x40 + 0x20, 0x30}, {0x1068, 0x40 + 0x68, 8},
+                                  {0x1090, 0x40 + 0x90, 0x70}});
+    CHECK(landed.result.written == 0x20 + 0x30 + 8 + 0x70);
+    CHECK(landed.result.over_held == 0x20 + 0x18 + 0x20);
+    CHECK(landed.result.first_over_held == 0x1000);
+    // An early entry over the same writes is dropped, its bytes counted once.
+    Entry early = MakeEntry(5, 1, {{0x3000, 0x20}, {0x1000, 0x100}});
+    early.early = true;
+    const Landed dropped = LandHeld(early, held);
+    CHECK(dropped.result.dropped);
+    CHECK(dropped.result.over_held == 0x58);
+    CHECK(dropped.result.dropped_bytes == 0x120);
+}

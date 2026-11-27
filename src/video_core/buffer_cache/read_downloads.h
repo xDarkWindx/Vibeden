@@ -197,46 +197,54 @@ struct GuardedLanding {
     u64 dropped_bytes{};
 };
 
-/// Calls `visit(lower, upper, held)` for the pieces of [lower, upper) in address order, each wholly held by one of `held`
-/// (pairs of address and size, any order, may overlap) or by none.
-template <class Held, class Visit>
-void SplitByHeld(DAddr lower, DAddr upper, const Held& held, Visit&& visit) {
+/// One held byte range, [lower, upper).
+struct HeldRange {
+    DAddr lower;
+    DAddr upper;
+};
+
+/// The held writes (pairs of address and size, any order, may overlap or touch) as sorted ranges that neither overlap nor
+/// touch, built once per landing: every byte is then in one range or in none, and counted once.
+template <class Held>
+[[nodiscard]] std::vector<HeldRange> MergeHeld(const Held& held) {
+    std::vector<HeldRange> ranges;
+    ranges.reserve(held.size());
+    for (const auto& [addr, size] : held) {
+        if (size != 0) {
+            ranges.push_back(HeldRange{addr, addr + size});
+        }
+    }
+    std::sort(ranges.begin(), ranges.end(), [](const HeldRange& a, const HeldRange& b) { return a.lower < b.lower; });
+    std::size_t out = 0;
+    for (const HeldRange& range : ranges) {
+        if (out != 0 && range.lower <= ranges[out - 1].upper) {
+            ranges[out - 1].upper = (std::max)(ranges[out - 1].upper, range.upper);
+        } else {
+            ranges[out++] = range;
+        }
+    }
+    ranges.resize(out);
+    return ranges;
+}
+
+/// Calls `visit(lower, upper, held)` for the pieces of [lower, upper) in address order, each wholly held (by one range of
+/// `merged`, from MergeHeld) or by none. A binary search for the first range, then one sweep: the copies of an entry are
+/// not in address order.
+template <class Visit>
+void SplitByHeld(DAddr lower, DAddr upper, const std::vector<HeldRange>& merged, Visit&& visit) {
+    auto it = std::partition_point(merged.begin(), merged.end(), [lower](const HeldRange& r) { return r.upper <= lower; });
     DAddr cursor = lower;
-    while (cursor < upper) {
-        // The held range that starts first at or after the cursor (or covers it).
-        bool found = false;
-        DAddr best_lower = 0;
-        DAddr best_upper = 0;
-        for (const auto& [held_addr, held_size] : held) {
-            const DAddr h_lower = (std::max)(cursor, held_addr);
-            const DAddr h_upper = (std::min)(upper, held_addr + held_size);
-            if (h_lower < h_upper && (!found || h_lower < best_lower)) {
-                found = true;
-                best_lower = h_lower;
-                best_upper = h_upper;
-            }
+    for (; it != merged.end() && it->lower < upper; ++it) {
+        const DAddr begin = (std::max)(it->lower, cursor);
+        const DAddr end = (std::min)(it->upper, upper);
+        if (begin > cursor) {
+            visit(cursor, begin, false);
         }
-        if (!found) {
-            visit(cursor, upper, false);
-            return;
-        }
-        // Extend over held ranges that touch the piece found, so overlapping ranges count once.
-        for (bool grown = true; grown;) {
-            grown = false;
-            for (const auto& [held_addr, held_size] : held) {
-                const DAddr h_lower = (std::max)(cursor, held_addr);
-                const DAddr h_upper = (std::min)(upper, held_addr + held_size);
-                if (h_lower < h_upper && h_lower <= best_upper && h_upper > best_upper) {
-                    best_upper = h_upper;
-                    grown = true;
-                }
-            }
-        }
-        if (best_lower > cursor) {
-            visit(cursor, best_lower, false);
-        }
-        visit(best_lower, best_upper, true);
-        cursor = best_upper;
+        visit(begin, end, true);
+        cursor = end;
+    }
+    if (cursor < upper) {
+        visit(cursor, upper, false);
     }
 }
 
@@ -249,6 +257,7 @@ void SplitByHeld(DAddr lower, DAddr upper, const Held& held, Visit&& visit) {
 template <class Staging, class Held, class Write, class Clean>
 GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&& write, Clean&& clean) {
     GuardedLanding result;
+    const std::vector<HeldRange> merged = MergeHeld(held);
     const auto count_over_held = [&](DAddr lower, DAddr upper, bool is_held) {
         if (is_held) {
             result.first_over_held = result.over_held == 0 ? lower : result.first_over_held;
@@ -259,7 +268,7 @@ GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&
         for (const Copy& copy : entry.copies) {
             entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
                 result.dropped_bytes += upper - lower;
-                SplitByHeld(lower, upper, held, count_over_held);
+                SplitByHeld(lower, upper, merged, count_over_held);
             });
         }
         if (result.over_held != 0) {
@@ -271,7 +280,7 @@ GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&
     }
     for (const Copy& copy : entry.copies) {
         entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
-            SplitByHeld(lower, upper, held, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
+            SplitByHeld(lower, upper, merged, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
                 count_over_held(piece_lower, piece_upper, is_held);
                 if (!is_held) {
                     write(piece_lower, copy.offset + (piece_lower - copy.addr), piece_upper - piece_lower);
