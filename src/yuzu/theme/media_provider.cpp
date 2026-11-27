@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 
@@ -60,11 +61,32 @@ std::string HashEffects(const std::vector<ImageEffect>& effects, double dpr) {
 }
 
 std::optional<QColor> ParseHexColor(const std::string& hex) {
-    if (hex.size() != 7 && hex.size() != 9) {
+    if ((hex.size() != 7 && hex.size() != 9) || hex[0] != '#') {
         return std::nullopt;
     }
-    const QColor c(QString::fromStdString(hex));
-    return c.isValid() ? std::optional<QColor>{c} : std::nullopt;
+    const auto parse_byte = [&](std::size_t pos) -> std::optional<int> {
+        unsigned int val = 0;
+        const auto res = std::from_chars(hex.data() + pos, hex.data() + pos + 2, val, 16);
+        if (res.ec != std::errc{} || res.ptr != hex.data() + pos + 2) {
+            return std::nullopt;
+        }
+        return static_cast<int>(val);
+    };
+    const auto r = parse_byte(1);
+    const auto g = parse_byte(3);
+    const auto b = parse_byte(5);
+    if (!r || !g || !b) {
+        return std::nullopt;
+    }
+    int a = 255;
+    if (hex.size() == 9) {
+        const auto parsed_a = parse_byte(7);
+        if (!parsed_a) {
+            return std::nullopt;
+        }
+        a = *parsed_a;
+    }
+    return QColor(*r, *g, *b, a);
 }
 
 QImage DecodeWithReader(QImageReader& reader, int phys_w, int phys_h, Fit fit,
@@ -86,19 +108,43 @@ QImage DecodeWithReader(QImageReader& reader, int phys_w, int phys_h, Fit fit,
     const int scaled_w = std::max(1, static_cast<int>(std::lround(orig.width() * scale)));
     const int scaled_h = std::max(1, static_cast<int>(std::lround(orig.height() * scale)));
 
-    reader.setScaledSize(QSize(scaled_w, scaled_h));
-    if (fit == Fit::Cover && (scaled_w > phys_w || scaled_h > phys_h)) {
-        const int crop_w = std::min(scaled_w, phys_w);
-        const int crop_h = std::min(scaled_h, phys_h);
-        const int crop_x = std::max(0, (scaled_w - crop_w) / 2);
-        const int crop_y = std::max(0, (scaled_h - crop_h) / 2);
-        reader.setScaledClipRect(QRect(crop_x, crop_y, crop_w, crop_h));
+    const bool extreme_cover =
+        fit == Fit::Cover &&
+        (scaled_w > MediaProvider::MaxOutputDimension || scaled_h > MediaProvider::MaxOutputDimension);
+
+    if (!extreme_cover) {
+        reader.setScaledSize(QSize(scaled_w, scaled_h));
+        if (fit == Fit::Cover && (scaled_w > phys_w || scaled_h > phys_h)) {
+            const int crop_w = std::min(scaled_w, phys_w);
+            const int crop_h = std::min(scaled_h, phys_h);
+            const int crop_x = std::max(0, (scaled_w - crop_w) / 2);
+            const int crop_y = std::max(0, (scaled_h - crop_h) / 2);
+            reader.setScaledClipRect(QRect(crop_x, crop_y, crop_w, crop_h));
+        }
     }
 
     QImage img = reader.read();
     if (img.isNull()) {
         error = reader.errorString().toStdString();
         return {};
+    }
+    if (extreme_cover) {
+        const double target_aspect = static_cast<double>(phys_w) / static_cast<double>(phys_h);
+        const double orig_aspect =
+            static_cast<double>(img.width()) / static_cast<double>(img.height());
+        int crop_w = img.width();
+        int crop_h = img.height();
+        if (orig_aspect > target_aspect) {
+            crop_w = std::clamp(static_cast<int>(std::lround(img.height() * target_aspect)), 1,
+                                img.width());
+        } else {
+            crop_h = std::clamp(static_cast<int>(std::lround(img.width() / target_aspect)), 1,
+                                img.height());
+        }
+        const int crop_x = std::max(0, (img.width() - crop_w) / 2);
+        const int crop_y = std::max(0, (img.height() - crop_h) / 2);
+        img = img.copy(crop_x, crop_y, crop_w, crop_h)
+                  .scaled(phys_w, phys_h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     }
     if (img.format() != QImage::Format_ARGB32 && img.format() != QImage::Format_ARGB32_Premultiplied) {
         img = img.convertToFormat(QImage::Format_ARGB32);
@@ -177,6 +223,9 @@ void ApplyStaticEffects(QImage& img, const std::vector<ImageEffect>& effects, do
             continue;
         }
 
+        if (ef.width <= 0) {
+            continue;
+        }
         const int band = std::max(1, static_cast<int>(std::lround(ef.width * dpr)));
         bool left = false;
         bool right = false;
@@ -367,6 +416,15 @@ void MediaProvider::Request(MediaRequest request) {
         ++discarded_count;
         return;
     }
+    if (request.encoded_icon_bytes.size() > MaxInputBytes) {
+        LOG_WARNING(Frontend, "Media request '{}' rejected: encoded icon exceeds 16 MiB limit",
+                    request.slot_id.toStdString());
+        ++discarded_count;
+        return;
+    }
+
+    const u64 seq = ++next_seq;
+    latest_seq_by_slot[{request.receiver.data(), request.slot_id}] = seq;
 
     const int phys_w = std::clamp(
         static_cast<int>(std::lround(std::max(1, request.logical_width) * request.dpr)), 1,
@@ -395,7 +453,9 @@ void MediaProvider::Request(MediaRequest request) {
     if (const auto it = cache_index.find(primary_key); it != cache_index.end()) {
         lru.splice(lru.begin(), lru, it->second);
         MediaResult hit;
-        hit.pixmap = QPixmap::fromImage(it->second->image);
+        QPixmap pm = QPixmap::fromImage(it->second->image);
+        pm.setDevicePixelRatio(request.dpr);
+        hit.pixmap = std::move(pm);
         hit.resolved_source = it->second->resolved_source;
         hit.from_cache = true;
         if (request.wants_accent) {
@@ -409,9 +469,6 @@ void MediaProvider::Request(MediaRequest request) {
         request.callback(hit);
         return;
     }
-
-    const u64 seq = ++next_seq;
-    latest_seq_by_slot[{request.receiver.data(), request.slot_id}] = seq;
 
     if (queue.size() >= MaxQueueSize) {
         queue.pop_front();
@@ -455,13 +512,20 @@ void MediaProvider::PumpQueue() {
                                  : DecodeFileBounded(cand.file_path, task.phys_w, task.phys_h,
                                                      task.request.fit, err);
                 if (img.isNull()) {
-                    LOG_WARNING(Frontend, "Media source '{}' skipped: {}", cand.source_name, err);
+                    if (cand.source_name.starts_with("package:")) {
+                        LOG_ERROR(Frontend, "Mandatory package media source '{}' failed: {}",
+                                  cand.source_name, err);
+                    } else {
+                        LOG_WARNING(Frontend, "Media source '{}' skipped: {}", cand.source_name,
+                                    err);
+                    }
                     continue;
                 }
-                if (task.request.wants_accent) {
+                if (task.request.wants_accent && cand.source_name == "cover") {
                     dominant = ExtractDominantColor(img);
                 }
                 ApplyStaticEffects(img, task.request.effects, task.request.dpr);
+                img.setDevicePixelRatio(task.request.dpr);
                 decoded = std::move(img);
                 resolved_source = cand.source_name;
                 cache_key = fmt::format("{}|{}x{}|{}|{}|{}", cand.identity, task.phys_w,
