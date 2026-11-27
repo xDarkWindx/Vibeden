@@ -156,9 +156,6 @@ public:
     void FlushCommandsBatched();
     /// Synchronizes CPU writes with Host GPU memory.
     void InvalidateGPUCache();
-    /// docs/critical-path-study.md 10.47 item 3 (D1-D1): whether the calling thread is the one that runs TickWork (inventory 7.8);
-    /// asked without counting. Only the frame-end InvalidateGPUCache of the Vulkan rasterizer asks.
-    [[nodiscard]] bool IsCompositeOnOwnerThread() const;
     /// Signal the ending of command list.
     void OnCommandListEnd();
 

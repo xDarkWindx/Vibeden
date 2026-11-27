@@ -14,7 +14,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
-| D1 (`landings over held CPU writes`) | delta `entregue` (`10.50`, sobre o desenho `10.47`; fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`), aguarda revisão e o Windows | 10.42, 10.44, 10.46, 10.47, 10.50 |
+| D1 (`landings over held CPU writes`) | delta `entregue` (`10.50`, sobre o desenho `10.47`; fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`), aguarda revisão e o Windows; a chave `EDEN_D1_TICKFRAME_INVALIDATE` e o `InvalidateGPUCache` do `TickFrame` apagados (`10.55`, sem ganho em `10.52`), fica a proteção do pouso | 10.42, 10.44, 10.46, 10.47, 10.50, 10.52, 10.55 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 

@@ -841,21 +841,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                     VideoCommon::DiagSkip::Name(diag_skip), VideoCommon::DiagSkip::What(diag_skip),
                     VideoCommon::DiagSkip::PresentationNote(diag_skip));
     }
-    // docs/critical-path-study.md 10.47 item 3 and 10.50 (D1-D1), temporary key (AGENTS.md 5.7): the frame-end apply of the held
-    // CPU writes. Read once; only "0" and "1" are valid, anything else is an error and counts as 0 (nothing fails silently).
-    if (Core::Policy::NativeReadBackEarly(Core::Policy::Session().native_read_back)) {
-        const char* const raw = std::getenv("EDEN_D1_TICKFRAME_INVALIDATE");
-        const std::string_view text = raw != nullptr ? std::string_view{raw} : std::string_view{};
-        if (raw != nullptr && text != "0" && text != "1") {
-            LOG_ERROR(Render_Vulkan, "[D1] EDEN_D1_TICKFRAME_INVALIDATE='{}' is not 0 or 1: taken as 0", text);
-        }
-        d1_tickframe_invalidate = text == "1";
-        LOG_INFO(Render_Vulkan,
-                 "[D1] EDEN_D1_TICKFRAME_INVALIDATE={} ({}): the frame end {} the CPU writes held so far (temporary key, "
-                 "critical-path-study.md 10.47; the landing's own protection is always on)",
-                 d1_tickframe_invalidate ? 1 : 0, raw != nullptr ? "from the environment" : "default",
-                 d1_tickframe_invalidate ? "applies, on the TickWork thread," : "does not apply");
-    }
     // docs/critical-path-study.md 10.3: a diagnostic that leaves out the submit the early read-back copies force. Read once.
     diag_ceiling = static_cast<VideoCommon::DiagCeiling::Mode>(Core::Policy::Session().diag_ceiling);
     if (diag_ceiling != VideoCommon::DiagCeiling::Mode::Off) {
@@ -4624,26 +4609,6 @@ void RasterizerVulkan::TickFrame() {
         std::scoped_lock lock{texture_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.TickFrame();
-    }
-    // docs/critical-path-study.md 10.37.3, 10.42, 10.47 item 3 and 10.50 (D1, D1-D1): the CPU writes held so far go to the
-    // caches once a frame, before the early copies are recorded and landed below, so those bytes are not older than the
-    // guest's. Only with the early copies (the other modes pay nothing), only with the temporary key, and only on the thread
-    // that runs TickWork (inventory 7.8: a syncpoint action can run Composite elsewhere, and two Gathers at once on one
-    // manager are a race): off it the call is skipped and counted; the landing's own protection does not depend on this call.
-    // No cache lock is held here (the texture cache's scope ended above): OnCachedWrites takes the buffer cache's.
-    if (d1_tickframe_invalidate) {
-        if (gpu.IsCompositeOnOwnerThread()) {
-            gpu.InvalidateGPUCache();
-        } else {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.d1_tickframe_invalidate_off_owner, 1);
-            static Common::LogBudget off_owner_budget{4};
-            if (const auto note = off_owner_budget.Next(); note.log) {
-                LOG_WARNING(Render_Vulkan,
-                            "[D1] the frame-end InvalidateGPUCache was skipped: TickFrame ran off the thread that runs "
-                            "TickWork (critical-path-study 10.47 D1-D1); {} in this session",
-                            note.total);
-            }
-        }
     }
     bool flush_early = false;
     {
