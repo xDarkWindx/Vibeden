@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
-| E1 Parte A | `bloqueado` por confirmação indevida de remapeamento em lote durante o fechamento (E1-A-B2) | 10.33 |
+| E1 Parte A | `bloqueado` por sucesso indevido quando o fechamento começa durante um pedido em lote (E1-A-B2) | 10.36 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `desenho` ajustado em `10.31` fechando `10.30`; pronto para experimento `E2-1` (`e2_draw_path=e2-1-state\|e2-1`) | 10.29, 10.30, 10.31 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
@@ -972,3 +972,11 @@ Parei por: um ponto de STOP (despejo de `NvMap::PinHandle`, abaixo); fim da entr
 - **Observação, fora do escopo:** `Remap` lê `allocation_map` sem o `mutex` do dispositivo (de antes); `AllocateSpace` esparso em janela registra a reserva e retém o `MapSparse` (a GPU vê a faixa livre, não reservada, até o dreno; de 10.23).
 - **Testes (modelos, com a fila, o `SessionLifecycle` e `RequestReleases` reais; `Remap` e `NativeRemap` modelados com o portão escrito como o real; registros só gravados em sucesso):** (a) lote que devolve a esparso e mapeia no mesmo endereço, e o mesmo com o mapa em parte e um mapa sem conflito antes: recusados inteiros, nada retido, pinos iguais, registros iguais ao que a GPU vê antes e depois do dreno, 2 avisos com `GPU VA map batch refused`; (b) lote misto com a última entrada sobre liberação retida de pedido anterior: recusado inteiro, as entradas anteriores não aplicadas; (c) lote sem conflito na janela, com mapas vizinhos de liberação do próprio lote e uma liberação depois de um mapa da mesma faixa: aplicado inteiro, as duas liberações retidas, registros iguais à GPU depois do dreno; (d) fora da janela: aplicado de uma vez. Mutação da correção: `batch-no-prepass` (o `Deferring` falso: sem pré-passagem nem liberações) derruba (a) e (b); `batch-releases-ignored` e `batch-release-not-added`, (a); `batch-skips-held` (com liberações, sem olhar a fila), (b); `batch-always-refused`, (c); `refuse-outside-window`, os casos de 10.32 (d).
 - **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.36 Parecer do delta de E1-A-B2 sobre `af6a0b81` (revisor, 2026-11-27)
+
+**O E1 segue aberto.** Com o fechamento já em curso, os dois tipos de pedido recusam o lote conflitante antes de mudar a memória. Ainda há um caso quando o fechamento começa entre a validação e a aplicação. A liberação fica pendente e o novo mapa é recusado. O serviço ainda pode registrar o novo mapa e informar sucesso. A GPU continua enxergando a memória antiga. No outro tipo de pedido, a mesma mudança de fase pode deixar parte do lote aplicada e devolver erro.
+
+Para fechar, o pedido inteiro precisa seguir a mesma regra do início ao fim. Eu encerraria a entrada de novos pedidos de remapeamento e deixaria os já aceitos terminarem sob a regra anterior antes de começar a reter liberações. O caso decisivo é iniciar o fechamento depois de validar o lote e antes de aplicar a primeira alteração. A resposta e o estado da memória precisam concordar.
+
+A sonda usou a fila e o registro de mapeamentos reais com a execução do pedido modelada. Confirmou a divergência, ainda sem confirmação em jogo. O defeito anterior na tentativa de recuperar espaço quando a memória de endereçamento encheu fica para investigação separada.

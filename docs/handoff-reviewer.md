@@ -1,13 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-26. Delta de E1 Parte A revisto sobre `9dfe1576` (critical-path-study.md 10.33).
+Atualizado em 2026-11-27. Delta de E1 Parte A revisto sobre `af6a0b81` (critical-path-study.md 10.36).
 
 ## 1. Agora
 
 - E2-1 despachado como experimento após os ajustes em `critical-path-study.md` 10.31.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- E1 Parte A aguarda correção de um pedido em lote que informa sucesso depois de recusar o remapeamento.
-  Resumo para o planejador em `critical-path-study.md` 10.33.
+- E1 Parte A aguarda a correção dos pedidos que atravessam o início do fechamento. Resumo em `critical-path-study.md` 10.36.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).
