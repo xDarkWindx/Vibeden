@@ -5,7 +5,7 @@
 // registry and its violations) and the SyncpointManager steps of the shutdown (CancelWaits, ClearPendingActions,
 // FlushHostActions), with the real manager (video_core/host1x/syncpoint_manager.cpp), and the unmaps held from phase 1
 // to the drain after phase 4 (10.19 and 10.23, core/deferred_unmaps.h, over models of the SMMU, a GPU address space, its VA
-// allocator and the heap mapper). Run by
+// allocator and the heap mapper), with the maps refused in the window (10.32) and the batches refused whole (10.35). Run by
 // tools/frame-stats-harness (-O2, TSan, ASan+UBSan) and its session-lifecycle-mutants.py. A wait that does not end fails
 // by assertion after a bound; its thread is detached with its state on the heap, never destroyed under it.
 
@@ -917,13 +917,14 @@ struct ModelGpuVa {
     ModelGpuVa(const ModelGpuVa&) = delete;
     ModelGpuVa& operator=(const ModelGpuVa&) = delete;
 
-    /// As Tegra::MemoryManager::RefusesRemap and Map (10.32).
-    [[nodiscard]] bool RefusesRemap(std::size_t gpu_addr, std::size_t size) {
+    /// As Tegra::MemoryManager::RefusesRemap and Map (10.32; `released`: 10.35).
+    [[nodiscard]] bool RefusesRemap(std::size_t gpu_addr, std::size_t size,
+                                    const Core::RequestReleases* released = nullptr) {
         return deferred.RefuseOverlap(
             [gpu_addr, size](const Request& held) {
                 return Core::RangesOverlap(held.gpu_addr, held.size, gpu_addr, size);
             },
-            "GPU VA map", gpu_addr, size);
+            released == nullptr ? "GPU VA map" : "GPU VA map batch", gpu_addr, size, released);
     }
     bool Map(std::size_t gpu_addr, std::size_t device_addr, std::size_t size) {
         if (RefusesRemap(gpu_addr, size)) {
@@ -2068,4 +2069,296 @@ TEST_CASE("session lifecycle: outside the window nothing is refused, held reques
     CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
     CHECK(sink.Warnings() == 0);
     CHECK(lifecycle.Violations() == 1);
+}
+
+// ---- docs/critical-path-study.md 10.35 (E1-A-B2, closes 10.33): a batch that conflicts in the window is refused whole --
+
+namespace {
+
+/// One entry of nvhost_as_gpu's Remap or NativeRemap: `device` 0 returns the range to sparse (MapSparse, a release that
+/// the window holds); otherwise the range maps to a pinned handle's device pages.
+struct RemapEntry {
+    std::size_t gpu_addr;
+    std::size_t size;
+    std::size_t device;
+};
+
+/// What nvhost_as_gpu keeps of these batches next to the GPU VA: the pins it takes and its records (NativeRemap's
+/// native_sparse_mappings; for Remap, what the guest was told), per page the device page or kSparse, written only when
+/// the batch reports success.
+struct ModelRemapService {
+    static constexpr std::size_t kNone = 0;
+    static constexpr std::size_t kSparse = ModelGpuVa::kReserved;
+
+    explicit ModelRemapService(ModelGpuVa& gpu_) : gpu{gpu_} {}
+
+    /// As nvhost_as_gpu::Remap: in the window the whole batch first (10.35), then each entry, with 10.32's gate before
+    /// each pin. Returns whether the batch reports success.
+    bool Remap(const std::vector<RemapEntry>& entries) {
+        if (gpu.deferred.Deferring()) {
+            Core::RequestReleases released;
+            for (const RemapEntry& entry : entries) {
+                if (entry.device == 0) {
+                    released.Add(entry.gpu_addr, entry.size);
+                } else if (gpu.RefusesRemap(entry.gpu_addr, entry.size, &released)) {
+                    return false;
+                }
+            }
+        }
+        for (const RemapEntry& entry : entries) {
+            if (entry.device == 0) {
+                gpu.MapSparse(entry.gpu_addr, entry.size);
+            } else {
+                if (gpu.RefusesRemap(entry.gpu_addr, entry.size)) {
+                    return false;
+                }
+                ++pins;
+                gpu.Map(entry.gpu_addr, entry.device, entry.size);
+            }
+        }
+        Commit(entries);
+        return true;
+    }
+
+    /// As nvhost_as_gpu::NativeRemap: every entry validated (10.32's gate, with the batch's releases: 10.35) before the
+    /// pins and the first change.
+    bool NativeRemap(const std::vector<RemapEntry>& entries) {
+        const bool deferring = gpu.deferred.Deferring();
+        Core::RequestReleases released;
+        for (const RemapEntry& entry : entries) {
+            if (entry.device != 0) {
+                if (gpu.RefusesRemap(entry.gpu_addr, entry.size, &released)) {
+                    return false;
+                }
+            } else if (deferring) {
+                released.Add(entry.gpu_addr, entry.size);
+            }
+        }
+        for (const RemapEntry& entry : entries) {
+            pins += entry.device != 0 ? 1 : 0;
+        }
+        for (const RemapEntry& entry : entries) {
+            if (entry.device == 0) {
+                gpu.MapSparse(entry.gpu_addr, entry.size);
+            } else {
+                gpu.Map(entry.gpu_addr, entry.device, entry.size);
+            }
+        }
+        Commit(entries);
+        return true;
+    }
+
+    bool Run(bool native, const std::vector<RemapEntry>& entries) {
+        return native ? NativeRemap(entries) : Remap(entries);
+    }
+
+    void Commit(const std::vector<RemapEntry>& entries) {
+        for (const RemapEntry& entry : entries) {
+            for (std::size_t i = 0; i < entry.size; ++i) {
+                records[entry.gpu_addr + i] = entry.device == 0 ? kSparse : entry.device + i;
+            }
+        }
+    }
+
+    /// Whether, on every page the service has a record of, the GPU sees what the record says.
+    [[nodiscard]] bool RecordsSeenByGpu() const {
+        for (std::size_t page = 0; page < ModelGpuVa::kPages; ++page) {
+            const std::size_t record = records[page];
+            if (record == kNone) {
+                continue;
+            }
+            const bool seen = record == kSparse ? gpu.Reserved(page) : gpu.Mapped(page) && gpu.Translate(page) == record;
+            if (!seen) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    ModelGpuVa& gpu;
+    std::size_t pins = 0;
+    std::array<std::size_t, ModelGpuVa::kPages> records{};
+};
+
+/// The address space of these cases: two sparse reservations, [8, 16) and [40, 48) (AllocateSpace(Sparse), run before
+/// the shutdown), and a buffer of device pages 30.. mapped over [8, 16) by a first batch.
+constexpr std::size_t kSparseA = 8;
+constexpr std::size_t kSparseB = 40;
+constexpr std::size_t kSparseSize = 8;
+constexpr std::size_t kFirstDevice = 30;
+
+void PrepareSparse(ModelGpuVa& gpu, ModelRemapService& service, bool native) {
+    gpu.MapSparse(kSparseA, kSparseSize);
+    gpu.MapSparse(kSparseB, kSparseSize);
+    service.Commit({{kSparseA, kSparseSize, 0}, {kSparseB, kSparseSize, 0}});
+    REQUIRE(service.Run(native, {{kSparseA, kSparseSize, kFirstDevice}}));
+    REQUIRE(service.RecordsSeenByGpu());
+    REQUIRE(gpu.deferred.Pending() == 0);
+}
+
+} // namespace
+
+TEST_CASE("session lifecycle: in the window a batch that releases a range and maps it again is refused whole; nothing "
+          "applies and the records stay what the GPU sees (10.35 a)",
+          "[session-lifecycle]") {
+    for (const bool native : {false, true}) {
+        INFO((native ? "NativeRemap" : "Remap"));
+        SessionLifecycle lifecycle;
+        ScopedSink sink{lifecycle};
+        Ledger ledger;
+        ModelGpuVa::Owners owners;
+        ModelGpuVa gpu{lifecycle, owners, ledger};
+        ModelRemapService service{gpu};
+        PrepareSparse(gpu, service, native);
+        const std::size_t pins = service.pins;
+        REQUIRE(lifecycle.UnmapBodiesInFlight() == 0);
+        REQUIRE(lifecycle.Begin());
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                // Back to sparse, then other memory at the same address; and the same with the map partly over it,
+                // after a map elsewhere that does not conflict.
+                CHECK_FALSE(service.Run(native, {{kSparseA, 4, 0}, {kSparseA, 4, 50}}));
+                CHECK_FALSE(service.Run(native, {{kSparseA, 4, 0}, {kSparseB, 2, 56}, {kSparseA + 3, 2, 50}}));
+                CHECK(gpu.deferred.Pending() == 0);
+                CHECK(service.pins == pins);
+                CHECK(gpu.Translate(kSparseA) == kFirstDevice);
+                CHECK(gpu.Reserved(kSparseB));
+                CHECK(service.RecordsSeenByGpu());
+                CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 2);
+            },
+            [] {}, [] {},
+            [&] {
+                lifecycle.EndUnmapDeferral();
+                CHECK(ModelGpuVa::DrainDeferredUnmaps(owners) == 0);
+            }));
+        CHECK(service.RecordsSeenByGpu());
+        CHECK(gpu.Translate(kSparseA + 3) == kFirstDevice + 3);
+        // Never silent: the 1st and the 2nd refusal warned, naming the batch.
+        CHECK(sink.Warnings() == 2);
+        REQUIRE_FALSE(sink.log.lines.empty());
+        CHECK(sink.log.lines.front().second.find("GPU VA map batch refused") != std::string::npos);
+        CHECK(lifecycle.Summary().find(" refused_remaps=2 ") != std::string::npos);
+        CHECK(lifecycle.Violations() == 0);
+    }
+}
+
+TEST_CASE("session lifecycle: in the window a batch with one entry over a held release is refused whole, the entries "
+          "before it included (10.35 b)",
+          "[session-lifecycle]") {
+    for (const bool native : {false, true}) {
+        INFO((native ? "NativeRemap" : "Remap"));
+        SessionLifecycle lifecycle;
+        ScopedSink sink{lifecycle};
+        Ledger ledger;
+        ModelGpuVa::Owners owners;
+        ModelGpuVa gpu{lifecycle, owners, ledger};
+        ModelRemapService service{gpu};
+        PrepareSparse(gpu, service, native);
+        REQUIRE(service.Run(native, {{kSparseB, 2, 60}}));
+        const std::size_t pins = service.pins;
+        REQUIRE(lifecycle.UnmapBodiesInFlight() == 0);
+        REQUIRE(lifecycle.Begin());
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                // An earlier request returned [40, 42) to sparse: held.
+                CHECK(service.Run(native, {{kSparseB, 2, 0}}));
+                CHECK(gpu.deferred.Pending() == 1);
+                // A map and a release that do not conflict, then a map over the held release.
+                CHECK_FALSE(service.Run(native, {{kSparseA, 2, 50}, {kSparseA + 4, 2, 0}, {kSparseB + 1, 2, 56}}));
+                CHECK(gpu.deferred.Pending() == 1);
+                CHECK(service.pins == pins);
+                CHECK(gpu.Translate(kSparseA) == kFirstDevice);
+                CHECK(gpu.Translate(kSparseA + 4) == kFirstDevice + 4);
+                CHECK(gpu.Translate(kSparseB) == 60);
+                CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 1);
+            },
+            [] {}, [] {},
+            [&] {
+                lifecycle.EndUnmapDeferral();
+                CHECK(ModelGpuVa::DrainDeferredUnmaps(owners) == 1);
+            }));
+        // The held release ran once; every record is what the GPU sees.
+        CHECK(service.RecordsSeenByGpu());
+        CHECK(gpu.Reserved(kSparseB));
+        CHECK(gpu.Translate(kSparseA + 4) == kFirstDevice + 4);
+        CHECK(sink.Warnings() == 1);
+        CHECK(lifecycle.Violations() == 0);
+    }
+}
+
+TEST_CASE("session lifecycle: in the window a batch with no conflict applies whole; its releases are held and the "
+          "records are what the GPU sees after the drain (10.35 c)",
+          "[session-lifecycle]") {
+    for (const bool native : {false, true}) {
+        INFO((native ? "NativeRemap" : "Remap"));
+        SessionLifecycle lifecycle;
+        ScopedSink sink{lifecycle};
+        Ledger ledger;
+        ModelGpuVa::Owners owners;
+        ModelGpuVa gpu{lifecycle, owners, ledger};
+        ModelRemapService service{gpu};
+        PrepareSparse(gpu, service, native);
+        const std::size_t pins = service.pins;
+        REQUIRE(lifecycle.UnmapBodiesInFlight() == 0);
+        REQUIRE(lifecycle.Begin());
+        REQUIRE(lifecycle.Shutdown(
+            [&] {
+                REQUIRE(lifecycle.BeginUnmapDeferral());
+                // Maps next to a release of the same batch, on either side, one in the other reservation, and a release
+                // after a map of the same range (the drain runs it after the map: the right order).
+                CHECK(service.Run(native, {{kSparseA, 2, 50},
+                                           {kSparseA + 2, 2, 0},
+                                           {kSparseA + 4, 2, 54},
+                                           {kSparseB, 2, 60},
+                                           {kSparseB + 4, 2, 62},
+                                           {kSparseB + 4, 2, 0}}));
+                CHECK(service.pins == pins + 4);
+                CHECK(gpu.Translate(kSparseA) == 50);
+                CHECK(gpu.Translate(kSparseA + 4) == 54);
+                CHECK(gpu.Translate(kSparseB) == 60);
+                // The releases are held: the GPU sees the old pages until the drain.
+                CHECK(gpu.deferred.Pending() == 2);
+                CHECK(gpu.Translate(kSparseA + 2) == kFirstDevice + 2);
+                CHECK(gpu.Translate(kSparseB + 4) == 62);
+            },
+            [] {}, [] {},
+            [&] {
+                lifecycle.EndUnmapDeferral();
+                CHECK(ModelGpuVa::DrainDeferredUnmaps(owners) == 2);
+            }));
+        CHECK(service.RecordsSeenByGpu());
+        CHECK(gpu.Reserved(kSparseA + 2));
+        CHECK(gpu.Reserved(kSparseB + 4));
+        CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
+        CHECK(sink.Warnings() == 0);
+        CHECK(lifecycle.Violations() == 0);
+    }
+}
+
+TEST_CASE("session lifecycle: outside the window a batch that releases a range and maps it again applies at once "
+          "(10.35 d)",
+          "[session-lifecycle]") {
+    for (const bool native : {false, true}) {
+        INFO((native ? "NativeRemap" : "Remap"));
+        SessionLifecycle lifecycle;
+        ScopedSink sink{lifecycle};
+        Ledger ledger;
+        ModelGpuVa::Owners owners;
+        ModelGpuVa gpu{lifecycle, owners, ledger};
+        ModelRemapService service{gpu};
+        REQUIRE(lifecycle.Begin());
+        PrepareSparse(gpu, service, native);
+        const std::size_t pins = service.pins;
+        CHECK(service.Run(native, {{kSparseA, 4, 0}, {kSparseA, 4, 50}, {kSparseB, 2, 0}}));
+        CHECK(service.pins == pins + 1);
+        CHECK(gpu.deferred.Pending() == 0);
+        CHECK(gpu.Translate(kSparseA) == 50);
+        CHECK(gpu.Reserved(kSparseB));
+        CHECK(service.RecordsSeenByGpu());
+        CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
+        CHECK(sink.Warnings() == 0);
+        CHECK(lifecycle.Violations() == 0);
+    }
 }

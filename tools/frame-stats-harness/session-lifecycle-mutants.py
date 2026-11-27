@@ -3,8 +3,8 @@
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
 src/video_core/session_lifecycle.h, the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
 ClearPendingActions, FlushHostActions, the action IDs) and the queue of unmaps held during the shutdown,
-src/core/deferred_unmaps.h (10.19, 10.23, 10.32). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
-include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
+src/core/deferred_unmaps.h (10.19, 10.23, 10.32, 10.35). Mutates a COPY of one of the three files (the headers' copies
+precede src/ on the include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
 (tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
 and hangs are executor errors (exit 2), a mutant nobody kills is a survivor (exit 1).
@@ -188,6 +188,16 @@ MUTATIONS = {
     "refused-uncounted": (H, ".fetch_add(1, std::memory_order_relaxed) + 1;", ".load(std::memory_order_relaxed) + 1;"),
     "refused-silent": (H, "        if ((count & (count - 1)) == 0) {", "        if (false) {"),
     "refused-not-rate-limited": (H, "        if ((count & (count - 1)) == 0) {", "        if (true) {"),
+    # 10.35: a batch refused whole when an entry maps over a range an earlier entry releases.
+    "batch-releases-ignored": (D, "        if (released == nullptr || !released->Overlaps(address, size)) {",
+                               "        if (released == nullptr || true) {"),
+    "batch-always-refused": (D, "        if (released == nullptr || !released->Overlaps(address, size)) {",
+                             "        if (released == nullptr) {"),
+    "batch-skips-held": (D, "        if (released == nullptr || !released->Overlaps(address, size)) {",
+                         "        if (released != nullptr && !released->Overlaps(address, size)) {\n"
+                         "            return false;\n        }\n        if (released == nullptr) {"),
+    "batch-release-not-added": (D, "            ranges.push_back({address, size});", "            (void)address;"),
+    "batch-no-prepass": (D, "        return lifecycle->IsDeferringUnmaps();", "        return false;"),
     "summary-refused-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::RefusedRemaps)),\n",
                                 "                      0ULL,\n"),
 }
