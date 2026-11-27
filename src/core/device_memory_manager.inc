@@ -233,8 +233,17 @@ size_t DeviceMemoryManager<Traits>::DrainDeferredUnmaps() {
 }
 
 template <typename Traits>
-void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size_t size, Asid asid,
+bool DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size_t size, Asid asid,
                                       bool track) {
+    // 10.32: before the mapping guard (the queue's lock is a leaf; nothing is taken under it).
+    if (deferred_unmaps.RefuseOverlap(
+            [address, size](const DeferredRequest& held) {
+                return held.kind != DeferredRequest::Kind::UnregisterProcess &&
+                       Core::RangesOverlap(held.address, held.size, address, size);
+            },
+            "SMMU map", address, size)) [[unlikely]] {
+        return false;
+    }
     Core::Memory::Memory* process_memory = registered_processes[asid.id];
     size_t start_page_d = address >> Memory::YUZU_PAGEBITS;
     size_t num_pages = Common::AlignUp(size, Memory::YUZU_PAGESIZE) >> Memory::YUZU_PAGEBITS;
@@ -272,6 +281,7 @@ void DeviceMemoryManager<Traits>::Map(DAddr address, VAddr virtual_address, size
     if (track) {
         TrackContinuityImpl(address, virtual_address, size, asid);
     }
+    return true;
 }
 
 template <typename Traits>

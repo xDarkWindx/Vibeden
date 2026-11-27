@@ -58,7 +58,10 @@ public:
     void AllocateFixed(DAddr start, size_t size);
     void Free(DAddr start, size_t size);
 
-    void Map(DAddr address, VAddr virtual_address, size_t size, Asid asid, bool track = false);
+    /// False when refused: docs/critical-path-study.md 10.32 (closes 10.26), in the shutdown's unmap window, a range
+    /// that overlaps a held Unmap or Free (the drain would erase the new mapping, or the device pages accepted GPU work
+    /// reads would change memory). Counted and warned; the old translation stays until the drain.
+    bool Map(DAddr address, VAddr virtual_address, size_t size, Asid asid, bool track = false);
 
     void Unmap(DAddr address, size_t size);
 

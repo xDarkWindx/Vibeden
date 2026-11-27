@@ -168,8 +168,14 @@ public:
     boost::container::small_vector<std::pair<GPUVAddr, std::size_t>, 32> GetSubmappedRange(
         GPUVAddr gpu_addr, std::size_t size) const;
 
+    /// Returns gpu_addr, or 0 when refused (RefusesRemap: only in the shutdown's unmap window).
     GPUVAddr Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size,
                  PTEKind kind = PTEKind::INVALID, bool is_big_pages = true);
+    /// docs/critical-path-study.md 10.32 (closes 10.26): true, counted and warned, when the unmap window is open and
+    /// [gpu_addr, +size) overlaps one of this manager's held Unmap/MapSparse requests (the drain would erase a Map
+    /// there). Map refuses through it; nvhost_as_gpu asks first, so that its ioctl fails before it changes any state.
+    /// Outside the window: one acquire load.
+    [[nodiscard]] bool RefusesRemap(GPUVAddr gpu_addr, std::size_t size);
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
@@ -291,8 +297,7 @@ private:
         bool is_big_pages;
     };
     /// 10.19: this manager's held Unmap and MapSparse requests, under the queue's own leaf mutex (the page tables are
-    /// not touched until the drain). A Map of a range whose Unmap is held writes its entry normally; the held request
-    /// still runs at the drain, over it, with no GPU thread left to read it.
+    /// not touched until the drain). 10.32: a Map over a held request's range is refused (RefusesRemap).
     Core::DeferredUnmapQueue<DeferredUnmap> deferred_unmaps;
 
     GPUVAddr PageTableOp(GPUVAddr gpu_addr, [[maybe_unused]] DAddr dev_addr, size_t size, PTEKind kind, EntryType entry_type);

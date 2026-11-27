@@ -282,7 +282,19 @@ private:
     std::size_t size;
 };
 
+bool MemoryManager::RefusesRemap(GPUVAddr gpu_addr, std::size_t size) {
+    return deferred_unmaps.RefuseOverlap(
+        [gpu_addr, size](const DeferredUnmap& held) {
+            return Core::RangesOverlap(held.gpu_addr, held.size, gpu_addr, size);
+        },
+        "GPU VA map", gpu_addr, size);
+}
+
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {
+    // 10.32: the held request would erase this mapping at the drain; refused, the table stays as the GPU reads it.
+    if (RefusesRemap(gpu_addr, size)) [[unlikely]] {
+        return 0;
+    }
     std::unique_lock<std::shared_mutex> command_lock;
     if (command_map_mutex) command_lock = std::unique_lock{*command_map_mutex};
     // Inventory 7.9.37 (P1): declared after the lock, so the exit bump happens before it is released.
