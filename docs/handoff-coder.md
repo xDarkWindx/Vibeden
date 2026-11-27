@@ -8,6 +8,8 @@ Atualizado: 2026-11-27 · branch `dev`
 
 - **E1-A-B2 (fecho de 10.36)** entregue em 10.41 e **D1** em 10.42, os dois no `dev` e pré-revisados (10.40); aguardam o revisor e o Windows. Próximo: **E2-2** (`inbox/coder.md`).
 
+- **E2-2** (`e2_samples_budget=off|e2-2a|e2-2`, padrão `off`) entregue em `critical-path-study.md` 10.45 (branch `coder/e2-2-samples-budget`, sem push); aguarda a pré-revisão, o revisor e o A/B (`windows-pending.md`).
+
 - **E2-1** (`e2_draw_path=off|e2-1-state|e2-1`, padrão `off`) entregue em `critical-path-study.md` 10.34 (branch `e2-1-experiment`, sem push); aguarda revisão do diff e o A/B de 10.31 item 5. `E2-2` e `E2-3` não foram feitos.
 
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
