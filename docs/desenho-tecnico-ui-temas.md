@@ -293,19 +293,6 @@ Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4
    - `GameListItemPath` guarda `DescriptionRole` e `IconSourceRole` (caminho customizado ou bytes codificados originais `QByteArray` do loader/cache) sem criar `QPixmap` no construtor; `DecorationRole` atende consumidores legados sob demanda (lazy) via provedor. Coleção textual / `game_icon_size == 0` faz **zero** decodificações.
 7. **Testes (`theme-manifest-harness` e `qt-library-harness`):** cobrir todos os critérios de `4a-B1..B7` e `4a-D1` (fixture `vitrine`, `options` com conflito em `style` e alvo ausente em variante, breakpoint por altura, clamps representáveis, recuperação de camada + `classic` inválido, duas respostas invertidas, arte gigante/fora da raiz, zero decodificações na coleção textual e arte `> 64 px` a 150% com cache desligado/duas cópias/ID zero, contraste `accentFrom`). Mutações caem.
 
-### 4a.4 Relato: manifesto 4.0, política 4.0e e provedor de mídia (codador, 2026-11-27)
-
-- **Commits:** `8654174` (`4a-B1`/`4a-B2` + `theme-v1.schema.json`), `9ff07dc` (`4.0e` + recuperação por camada + catálogo), `e565ff1` (`4a-B7` origem codificada/`DecorationRole` lazy), `e6bb59c` (`MediaProvider` `4a-B5`/`4a-B6`/`4a-D1`), `ad1fe38`, `313866f`, `0330a61`, `5dc61cf` (testes e ajustes), nesta ponta (`ui/temas-v1`).
-- **O que mudou:** `Layer::options` com `nlohmann::ordered_json`, validação de conflito em `patches`/`style`, composição em `ResolveLayout`/`ResolveLayerStyle`, `ThemeChoice::ui_options`/`library_options` e `Breakpoint` com `minAspect`/`maxAspect` + `QSize` em `ThemeHost` (`4a-B1`/`4a-B2`); `ParsedManifest` com `Warning` de clamps `4.0e`, `Catalog::warnings`/`warning_counts` e `ThemeHost::ApplyWithLayerRecovery` (`4a-B3`/`4a-B4`); `LibraryMetadata::description`/`icon_path` sem decodificação na varredura e `GameListItemPath` com `DescriptionRole`/`IconSourceRole` e `DecorationRole` lazy (`4a-B7`); `DesktopTheme::MediaProvider` com `QThreadPool(2)`, fila `≤ 64`, entrada `≤ 4096×4096`/`16 MiB`, saída `≤ 2048×2048`, LRU `≤ 64 MiB`, efeitos estáticos e contraste `accentFrom` `≥ 4.5:1` (`4a-B5`/`4a-B6`/`4a-D1`).
-- **Reaproveitado:** `ParseManifest`, `ThemeChoice`, `ThemeHost`, `BuildCatalog`, `LibraryMetadata` e `GameListItemPath`, sem caminho paralelo.
-- **Rodou:** `sh tools/theme-manifest-harness/run.sh`: `158 assertions passed`, `path_lint: 31 files clean, self-test passed` (schema não checado por falta de `jsonschema` na nuvem); `CXX=/tmp/cxx-fmt10 sh tools/qt-library-harness/run.sh`: `qt_lint` (`267 files RTTI-clean, 28 files C5245-clean, self-test passed`), 100% `9 cases / 1026 assertions passed`, 150% `9 cases / 1040 assertions passed`; `sh tools/msvc-check/run.sh 775d7b8`: `17 file(s): 8 checked, 0 partial, 9 not checked, 0 failed; 0 finding(s)`.
-- **Mutações:** `4a-B1` (conflito de `style`) falhou em `manifest.cpp`; `4a-B2` (desempate por `span`) falhou em `manifest.cpp`; `4a-B3` (`minSize` > `maxSize`) falhou em `manifest.cpp`; `4a-B4` (recuperação de `library`) falhou em `theme.cpp:2020`; `4a-B5` (entrega superssedida) falhou em `theme.cpp:2178`; `4a-B6` (avanço na cadeia após falha) falhou em `theme.cpp:2096`; `4a-B7` (`size == 0` em `DecorationRole`) falhou em `theme.cpp:2041`; `4a-D1` (limiar `4.5:1`) falhou em `theme.cpp:2123`. Todas revertidas.
-- **Não rodou:** os 9 arquivos Qt no `msvc-check` (sem headers Qt do ambiente no checker), compilação completa do alvo `yuzu`, `schema_check.py` com `jsonschema` e teste visual com jogos reais.
-- **Windows:** pendente build MSVC e validação da biblioteca/mídia em tempo de execução.
-- **Pendente:** revisão do diff de `8654174..5dc61cf`.
-
-**Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 8 commits separados e limpos (`8654174..5dc61cf`), `theme-manifest-harness` rodado aqui (158 asserções + `path_lint` 31 arquivos), `qt_lint.py` (267 RTTI / 28 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (9 commits) e `code_index.py --check` com 0 problemas; todas as 8 mutações (`4a-B1..B7`, `4a-D1`) constam derrubadas no relato. Discordo de: nada que bloqueie.
-
 ### 4a.5 Parecer do diff sobre `5dc61cf` (revisor, 2026-11-27)
 
 **Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
@@ -323,6 +310,19 @@ Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4
 [Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5).
 
 **Rodou:** leitura, 22 casos de esquema e 2 sondas C++. **Não rodou:** validações de 4a.4 e Windows.
+
+### 4a.6 Fechamento do parecer 4a.5 (planejador, 2026-11-27)
+
+Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferidos e aceitos; `4a.4` arquivada no registro. Delta em commits pequenos por item, seguindo as [evidências de 4a.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5):
+
+1. **`4a-B1`:** `ResolveLayout` nunca lança sem tratamento em `ThemeHost::Apply`/`OnResized` — erro de combinação efetiva (ex.: `view: tree` + `tilt`) retorna diagnóstico e preserva composição anterior; `LoadIcons`/`files_of` usam o estilo resolvido com as opções ativas (cobrindo ícone fora do padrão).
+2. **`4a-B2`:** cada camada usa seu próprio tamanho real (`QSize` da janela para UI, `QSize` do host da biblioteca para `library`), inclusive em `MainWindow::ApplyTheme`, `ThemeHost::OnResized` e `ShowFilterMenu` (sem overload quadrado).
+3. **`4a-B3`:** em `ReadSizePair`/`ClampedNumber`, fazer clamp antes de estreitar para `int`/`long long` (sem UB em `4294967296` ou `uint64_max`), registrar valor lido fiel no `Warning` e passar o coletor de avisos também na validação das opções.
+4. **`4a-B4`:** `OnReloadTheme` é transacional (recarga inválida preserva o catálogo e o tema ativo; recuperação por camada fica só na abertura); expor `warning_counts` do catálogo para Aparência; `ValidatePackageSources` valida decodificação real de `package:` (não só cabeçalho).
+5. **`4a-B5`:** `MediaProvider::Request` avança `latest_seq_by_slot` também em cache hit e cadeia vazia (invalidando pendentes antigos), e aplica `setDevicePixelRatio(dpr)` na imagem/pixmap devolvidos.
+6. **`4a-B6`:** em `MediaProvider`, recusar bytes `> 16 MiB` antes de enfileirar; em `cover`, limitar o intermediário antes de escalar/recortar (sem escala de 8 milhões de pixels em PNG 4096×1).
+7. **`4a-B7`:** `GameListItemPath::clone()` preserva tipo/papéis nos Favoritos; alimentar o fluxo legado de ícones pelo `MediaProvider` (sem decode síncrono fora do teto na pintura), mantendo zero decodificações na vista textual.
+8. **`4a-D1`/`4a-D2`:** `accentFrom: "cover"` extrai só da fonte `cover` (sem capa, preserva `style.accent`); `fade`/`fog` com `width == 0` é no-op; `ParseHexColor` interpreta `#RRGGBBAA` corretamente (não `#AARRGGBB` do Qt).
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
