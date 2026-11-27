@@ -150,6 +150,30 @@ private:
     SessionLifecycle* lifecycle{};
 };
 
+/// docs/critical-path-study.md 10.38: a map or remap request running at once (SessionLifecycle::EnterMapRequest). While
+/// it is engaged the request counts as in flight and BeginUnmapDeferral waits for it before it opens the window, so the
+/// request runs whole under the normal rule; it leaves when destroyed. Disengaged: the shutdown began and the caller
+/// refuses the request (nothing was touched).
+class MapRequestGuard {
+public:
+    MapRequestGuard() noexcept = default;
+    explicit MapRequestGuard(SessionLifecycle* lifecycle_) noexcept : lifecycle{lifecycle_} {}
+    MapRequestGuard(MapRequestGuard&& other) noexcept : lifecycle{other.lifecycle} {
+        other.lifecycle = nullptr;
+    }
+    MapRequestGuard& operator=(MapRequestGuard&&) = delete;
+    MapRequestGuard(const MapRequestGuard&) = delete;
+    MapRequestGuard& operator=(const MapRequestGuard&) = delete;
+    inline ~MapRequestGuard();
+
+    [[nodiscard]] explicit operator bool() const noexcept {
+        return lifecycle != nullptr;
+    }
+
+private:
+    SessionLifecycle* lifecycle{};
+};
+
 class SessionLifecycle {
 public:
     enum class Level : std::uint8_t { Warning, Error };
@@ -205,6 +229,9 @@ public:
         owner_fallbacks.store(0, std::memory_order_relaxed);
         repeated_shutdowns = 0;
         started_from = SessionState::Idle;
+        defer_unmaps.store(false, std::memory_order_release);
+        block_map_requests.store(false, std::memory_order_release);
+        in_flight_map_requests.store(0, std::memory_order_relaxed);
         owner.store(nullptr, std::memory_order_relaxed);
         state.store(SessionState::Idle, std::memory_order_release);
         return true;
@@ -251,6 +278,7 @@ public:
         if (IsDeferringUnmaps()) {
             Violation("unmap deferral still on after phase 4: ended now, its requests left queued");
             defer_unmaps.store(false, std::memory_order_release);
+            block_map_requests.store(false, std::memory_order_release);
         }
         state.store(SessionState::Stopped, std::memory_order_release);
         return true;
@@ -334,6 +362,13 @@ public:
             Violation("BeginUnmapDeferral during %s (only at phase 1's entry): refused", SessionStateName(State()));
             return false;
         }
+        // 10.38 step 1: no new map request starts, and the ones accepted finish under the normal rule (the window is
+        // still closed). Step 2, only after that: the window opens, so no request ever changes rule in the middle.
+        block_map_requests.store(true, std::memory_order_seq_cst);
+        for (std::uint32_t running = in_flight_map_requests.load(std::memory_order_seq_cst); running != 0;
+             running = in_flight_map_requests.load(std::memory_order_seq_cst)) {
+            in_flight_map_requests.wait(running, std::memory_order_seq_cst);
+        }
         defer_unmaps.store(true, std::memory_order_seq_cst);
         for (std::uint32_t running = in_flight_unmaps.load(std::memory_order_seq_cst); running != 0;
              running = in_flight_unmaps.load(std::memory_order_seq_cst)) {
@@ -359,6 +394,34 @@ public:
             defer_unmaps.load(std::memory_order_seq_cst)) {
             in_flight_unmaps.notify_all();
         }
+    }
+
+    /// 10.38, at a map or remap entry point (any thread), before it touches anything: engaged when the request runs
+    /// whole under the normal rule (counted in flight until the result is destroyed); disengaged once the shutdown
+    /// began, and the caller refuses the request (NvResult::Busy). Same protocol as EnterUnmapBody.
+    [[nodiscard]] MapRequestGuard EnterMapRequest() noexcept {
+        in_flight_map_requests.fetch_add(1, std::memory_order_seq_cst);
+        if (block_map_requests.load(std::memory_order_seq_cst)) {
+            LeaveMapRequest();
+            return MapRequestGuard{};
+        }
+        return MapRequestGuard{this};
+    }
+
+    /// A map request's end (MapRequestGuard's destructor): wakes BeginUnmapDeferral when it was the last one in flight.
+    void LeaveMapRequest() noexcept {
+        if (in_flight_map_requests.fetch_sub(1, std::memory_order_seq_cst) == 1 &&
+            block_map_requests.load(std::memory_order_seq_cst)) {
+            in_flight_map_requests.notify_all();
+        }
+    }
+
+    [[nodiscard]] std::uint32_t MapRequestsInFlight() const noexcept {
+        return in_flight_map_requests.load(std::memory_order_acquire);
+    }
+
+    [[nodiscard]] bool IsBlockingMapRequests() const noexcept {
+        return block_map_requests.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] std::uint32_t UnmapBodiesInFlight() const noexcept {
@@ -410,6 +473,7 @@ public:
             Violation("EndUnmapDeferral during %s (only in phase 4): ended anyway", SessionStateName(State()));
         }
         defer_unmaps.store(false, std::memory_order_release);
+        block_map_requests.store(false, std::memory_order_release);
     }
 
     /// Read at each unmap entry point (any thread): one acquire load, false outside the shutdown.
@@ -561,6 +625,9 @@ private:
     std::atomic<std::uint64_t> owner_fallbacks{};
     std::atomic<bool> defer_unmaps{};
     std::atomic<std::uint32_t> in_flight_unmaps{};
+    // 10.38: the first step of the barrier, ahead of defer_unmaps.
+    std::atomic<bool> block_map_requests{};
+    std::atomic<std::uint32_t> in_flight_map_requests{};
     // Control thread only.
     std::array<std::uint64_t, kSessionPhases> phase_ns{};
     std::uint64_t repeated_shutdowns{};
@@ -572,6 +639,12 @@ inline constinit SessionLifecycle session_lifecycle{};
 
 inline SessionLifecycle& SessionLifecycle::Current() noexcept {
     return session_lifecycle;
+}
+
+inline MapRequestGuard::~MapRequestGuard() {
+    if (lifecycle != nullptr) {
+        lifecycle->LeaveMapRequest();
+    }
 }
 
 inline UnmapBody::~UnmapBody() {

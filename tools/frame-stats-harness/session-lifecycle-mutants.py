@@ -200,6 +200,23 @@ MUTATIONS = {
     "batch-no-prepass": (D, "        return lifecycle->IsDeferringUnmaps();", "        return false;"),
     "summary-refused-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::RefusedRemaps)),\n",
                                 "                      0ULL,\n"),
+    # 10.38: the barrier in two steps for map and remap requests.
+    "map-barrier-no-wait": (H, "        for (std::uint32_t running = in_flight_map_requests.load(std::memory_order_seq_cst); running != 0;",
+                            "        for (std::uint32_t running = 0; running != 0;"),
+    "map-barrier-window-first": (H, "        block_map_requests.store(true, std::memory_order_seq_cst);\n",
+                                 "        block_map_requests.store(true, std::memory_order_seq_cst);\n"
+                                 "        defer_unmaps.store(true, std::memory_order_seq_cst);\n"),
+    "map-enter-ignores-block": (H, "        if (block_map_requests.load(std::memory_order_seq_cst)) {\n            LeaveMapRequest();",
+                                "        if (false) {\n            LeaveMapRequest();"),
+    "map-end-keeps-block": (H, "        defer_unmaps.store(false, std::memory_order_release);\n"
+                               "        block_map_requests.store(false, std::memory_order_release);\n    }",
+                            "        defer_unmaps.store(false, std::memory_order_release);\n    }"),
+    "map-leave-no-notify": (H, "            in_flight_map_requests.notify_all();\n", ""),
+    "map-refused-keeps-count": (H, "            LeaveMapRequest();\n            return MapRequestGuard{};",
+                                "            return MapRequestGuard{};"),
+    "map-shutdown-keeps-block": (H, "            defer_unmaps.store(false, std::memory_order_release);\n"
+                                    "            block_map_requests.store(false, std::memory_order_release);\n",
+                                 "            defer_unmaps.store(false, std::memory_order_release);\n"),
 }
 
 

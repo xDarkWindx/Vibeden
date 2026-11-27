@@ -2105,6 +2105,9 @@ struct ModelRemapService {
                 }
             }
         }
+        if (after_validation) {
+            after_validation();
+        }
         for (const RemapEntry& entry : entries) {
             if (entry.device == 0) {
                 gpu.MapSparse(entry.gpu_addr, entry.size);
@@ -2134,6 +2137,9 @@ struct ModelRemapService {
                 released.Add(entry.gpu_addr, entry.size);
             }
         }
+        if (after_validation) {
+            after_validation();
+        }
         for (const RemapEntry& entry : entries) {
             pins += entry.device != 0 ? 1 : 0;
         }
@@ -2151,6 +2157,22 @@ struct ModelRemapService {
     bool Run(bool native, const std::vector<RemapEntry>& entries) {
         return native ? NativeRemap(entries) : Remap(entries);
     }
+
+    enum class Outcome : std::uint8_t { Success, Busy, Refused };
+
+    /// As the entry of each map or remap method of nvhost_as_gpu (10.38): the guard first, `Busy` with nothing touched when
+    /// the shutdown began, otherwise the whole request under the rule the guard saw.
+    Outcome Guarded(SessionLifecycle& lifecycle, bool native, const std::vector<RemapEntry>& entries) {
+        const VideoCommon::MapRequestGuard request = lifecycle.EnterMapRequest();
+        if (!request) {
+            lifecycle.NoteRefusedRemap("GPU VA map request", 0, 0);
+            return Outcome::Busy;
+        }
+        return Run(native, entries) ? Outcome::Success : Outcome::Refused;
+    }
+
+    /// Called once a request has validated its batch and before it applies the first change (10.36's decisive point).
+    std::function<void()> after_validation;
 
     void Commit(const std::vector<RemapEntry>& entries) {
         for (const RemapEntry& entry : entries) {
@@ -2359,6 +2381,184 @@ TEST_CASE("session lifecycle: outside the window a batch that releases a range a
         CHECK(service.RecordsSeenByGpu());
         CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
         CHECK(sink.Warnings() == 0);
+        CHECK(lifecycle.Violations() == 0);
+    }
+}
+
+TEST_CASE("session lifecycle: a map request is counted in flight while its guard lives; after the shutdown began no guard "
+          "engages, and the end of the window opens the gate again (10.38 a)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    REQUIRE(lifecycle.Begin());
+    CHECK_FALSE(lifecycle.IsBlockingMapRequests());
+    {
+        VideoCommon::MapRequestGuard outer = lifecycle.EnterMapRequest();
+        REQUIRE(outer);
+        // Moved, as the guard returned by value: still one count.
+        const VideoCommon::MapRequestGuard moved{std::move(outer)};
+        CHECK_FALSE(outer);
+        CHECK(moved);
+        CHECK(lifecycle.MapRequestsInFlight() == 1);
+        // The unmap side is untouched by a map request.
+        CHECK(lifecycle.UnmapBodiesInFlight() == 0);
+    }
+    REQUIRE(lifecycle.MapRequestsInFlight() == 0);
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            CHECK(lifecycle.IsBlockingMapRequests());
+            CHECK(lifecycle.IsDeferringUnmaps());
+            // Refused entries leave no count behind (a left one would hold the next shutdown forever).
+            const VideoCommon::MapRequestGuard refused = lifecycle.EnterMapRequest();
+            CHECK_FALSE(refused);
+            CHECK(lifecycle.MapRequestsInFlight() == 0);
+        },
+        [] {}, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            CHECK_FALSE(lifecycle.IsBlockingMapRequests());
+            CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+        }));
+    CHECK(lifecycle.Violations() == 0);
+    // After Stopped, Reset takes the session back to Idle with the gate open.
+    REQUIRE(lifecycle.Reset());
+    const VideoCommon::MapRequestGuard again = lifecycle.EnterMapRequest();
+    CHECK(again);
+    CHECK(lifecycle.MapRequestsInFlight() == 1);
+}
+
+TEST_CASE("session lifecycle: a window left open after phase 4 ends with its map gate, counted (10.38 b)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown([&] { REQUIRE(lifecycle.BeginUnmapDeferral()); }, [] {}, [] {}, [] {}));
+    // The drain never called EndUnmapDeferral: ended by the shutdown itself, with a violation, and neither flag is left on.
+    CHECK(lifecycle.Violations() == 1);
+    CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+    CHECK_FALSE(lifecycle.IsBlockingMapRequests());
+    REQUIRE(lifecycle.Reset());
+    CHECK_FALSE(lifecycle.IsBlockingMapRequests());
+    CHECK(lifecycle.EnterMapRequest());
+}
+
+TEST_CASE("session lifecycle: a request that began before the shutdown runs whole under the normal rule; the window opens "
+          "after it ends, and a request that arrives meanwhile is refused with nothing touched (10.38 c, TSan)",
+          "[session-lifecycle]") {
+    for (const bool native : {false, true}) {
+        INFO((native ? "NativeRemap" : "Remap"));
+        // On the heap: a thread stuck in a wait that never ends is detached with its state, never destroyed under it.
+        struct State {
+            SessionLifecycle lifecycle;
+            ScopedSink sink{lifecycle};
+            Ledger ledger;
+            ModelGpuVa::Owners owners;
+            ModelGpuVa gpu{lifecycle, owners, ledger};
+            ModelRemapService service{gpu};
+            std::promise<void> entered;
+            std::promise<void> release;
+            std::shared_future<void> released{release.get_future().share()};
+            std::atomic<bool> begin_returned{false};
+            std::atomic<bool> stopped{false};
+            std::atomic<bool> a_done{false};
+            std::atomic<bool> hooked{false};
+            std::atomic<int> a_outcome{-1};
+        };
+        const auto state = std::make_shared<State>();
+        SessionLifecycle& lifecycle = state->lifecycle;
+        ModelGpuVa& gpu = state->gpu;
+        ModelRemapService& service = state->service;
+        PrepareSparse(gpu, service, native);
+        const std::size_t pins = service.pins;
+        std::future<void> entered = state->entered.get_future();
+        REQUIRE(lifecycle.Begin());
+        // The decisive point of 10.36: validated under the closed window, stopped before the first change.
+        service.after_validation = [s = state.get()] {
+            if (s->hooked.exchange(true)) {
+                return; // only the request under test stops here
+            }
+            s->entered.set_value();
+            s->released.wait();
+        };
+        bool released = false;
+        std::thread request_a;
+        std::thread control;
+        struct Cleanup {
+            State& state;
+            bool& released;
+            std::thread& request_a;
+            std::thread& control;
+            ~Cleanup() {
+                if (!released) {
+                    state.release.set_value();
+                }
+                if (request_a.joinable()) {
+                    request_a.join();
+                }
+                if (control.joinable()) {
+                    if (state.stopped.load()) {
+                        control.join();
+                    } else {
+                        control.detach();
+                    }
+                }
+            }
+        } cleanup{*state, released, request_a, control};
+        // Thread A: a batch that returns a range to sparse and maps the same range again.
+        request_a = std::thread([s = state, native] {
+            const auto outcome = s->service.Guarded(s->lifecycle, native, {{kSparseA, 4, 0}, {kSparseA, 4, 50}});
+            s->a_outcome.store(static_cast<int>(outcome));
+            s->a_done.store(true);
+        });
+        REQUIRE(entered.wait_for(kBound) == std::future_status::ready);
+        CHECK(lifecycle.MapRequestsInFlight() == 1);
+        // Thread B: the shutdown's first step.
+        control = std::thread([s = state] {
+            s->lifecycle.Shutdown(
+                [&] {
+                    s->lifecycle.BeginUnmapDeferral();
+                    s->begin_returned.store(true);
+                },
+                [] {}, [] {},
+                [&] {
+                    s->lifecycle.EndUnmapDeferral();
+                    ModelGpuVa::DrainDeferredUnmaps(s->owners);
+                });
+            s->stopped.store(true);
+        });
+        REQUIRE(WaitUntil([&] { return lifecycle.IsBlockingMapRequests(); }));
+        // B waits for A with the window still closed.
+        CHECK_FALSE(WaitUntil([&] { return state->begin_returned.load(); }, 100ms));
+        CHECK_FALSE(lifecycle.IsDeferringUnmaps());
+        CHECK(lifecycle.State() == SessionState::StoppingProducers);
+        // Thread C (this one): a new batch is refused at once, nothing mapped, pinned, held or recorded.
+        const auto records = service.records;
+        CHECK(service.Guarded(lifecycle, native, {{kSparseB, 2, 56}}) == ModelRemapService::Outcome::Busy);
+        CHECK(service.pins == pins);
+        CHECK(gpu.Reserved(kSparseB));
+        CHECK(gpu.deferred.Pending() == 0);
+        CHECK(service.records == records);
+        CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 1);
+        CHECK(lifecycle.MapRequestsInFlight() == 1);
+        CHECK_FALSE(state->a_done.load());
+        // A goes on and applies its whole batch under the normal rule: the release ran, then the map.
+        state->release.set_value();
+        released = true;
+        request_a.join();
+        CHECK(state->a_outcome.load() == static_cast<int>(ModelRemapService::Outcome::Success));
+        CHECK(gpu.deferred.Pending() == 0);
+        CHECK(gpu.Translate(kSparseA) == 50);
+        CHECK(gpu.Translate(kSparseA + 3) == 53);
+        CHECK(gpu.Translate(kSparseA + 4) == kFirstDevice + 4);
+        CHECK(service.RecordsSeenByGpu());
+        // Only now does B go on and open the window.
+        REQUIRE(WaitUntil([&] { return state->stopped.load(); }));
+        control.join();
+        CHECK(state->begin_returned.load());
+        CHECK(lifecycle.MapRequestsInFlight() == 0);
+        CHECK_FALSE(lifecycle.IsBlockingMapRequests());
+        CHECK(service.RecordsSeenByGpu());
+        CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 1);
+        CHECK(state->sink.Warnings() == 1);
         CHECK(lifecycle.Violations() == 0);
     }
 }
