@@ -19,6 +19,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/path_util.h"
 
 namespace DesktopTheme {
 namespace {
@@ -276,7 +277,7 @@ std::vector<SourceCandidate> BuildCandidates(
     std::vector<SourceCandidate> candidates;
     const QString id_dir =
         program_id != 0
-            ? QStringFromPath(media_dir / fmt::format("{:016X}", program_id))
+            ? QStringFromPath(media_dir / PathFromUtf8(fmt::format("{:016X}", program_id)))
             : QString{};
 
     for (const auto& src : sources) {

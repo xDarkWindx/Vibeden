@@ -282,8 +282,8 @@ QWidget* ThemeHost::HostWidget() const {
     return ui_root ? ui_root.data() : static_cast<QWidget*>(&library);
 }
 
-std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_width,
-                                             int library_width) {
+std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui_size,
+                                             QSize library_size) {
     if (applying) {
         return ApplyProblem{choice.ui_id, "$", "A theme change is already in progress"};
     }
