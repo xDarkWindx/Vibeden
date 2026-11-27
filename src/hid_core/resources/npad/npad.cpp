@@ -425,7 +425,6 @@ void NPad::RequestPadStateUpdate(Kernel::KernelCore& kernel, u64 aruid, Core::HI
     const auto controller_type = controller.device->GetNpadStyleIndex();
 
     if (!controller.device->IsConnected() && controller.is_connected) {
-        controller.device->ReturnFilter().OnDisconnected();
         DisconnectNpad(kernel, aruid, npad_id);
         return;
     }
