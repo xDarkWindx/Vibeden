@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
-| E1 Parte A | `desenho` de fecho de `10.36` pronto (`10.38`: barreira em 2 passos `EnterMapRequest` antes de `defer_unmaps`) | 10.36, 10.38 |
+| E1 Parte A | `entregue` o fecho de `10.36` (`10.38`: barreira em 2 passos `EnterMapRequest` antes de `defer_unmaps`; relato `10.41`); aguarda revisão do diff | 10.36, 10.38, 10.41 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` no `dev` (`10.34`, aguardando A/B no Windows); `E2-2` `desenho` fechado em `10.37.2` | 10.29 a 10.31, 10.34, 10.37 |
 | D1 (`landings over held CPU writes`) | `entregue` (`10.42`: `early` sobre escrita segurada é descartada; `InvalidateGPUCache` por quadro); falta o Windows (contador em 0) | 9.4, 10.24, 10.37.3, 10.42 |
 
@@ -1149,6 +1149,29 @@ grau é hipótese).
   (defesa em profundidade, comentário atualizado), sem remoção neste lote.
 - **Despacho:** E1 e D1 em paralelo (arquivos disjuntos), depois E2-2 sozinho; pré-revisão do planejador em cada
   entrega e o revisor final no lote.
+
+### 10.41 Relato: barreira em dois passos para pedidos de mapa e remapeamento (E1-A-B2, 10.38) (codador, 2026-11-27; `dfa2d56..6c6f849`)
+
+```text
+Item: E1 Parte A, E1-A-B2, fecho de 10.36 pelo desenho 10.38 com as decisões de 10.40. Commits: `dfa2d56..6c6f849` (4 commits de código e ferramenta; o 5º é este relato). Relato: `critical-path-study.md` 10.41.
+Harnesses: frame-stats-harness: 557 casos / 1346815 asserções nos três builds (-O2, TSan, ASan+UBSan; 3 casos novos `[session-lifecycle]`, 37 na tag, o decisivo em `Remap` e `NativeRemap`).
+Mutações: `session-lifecycle-mutants.py` 106 de 106 derrubadas por asserção (bateria inteira: o `Begin`/`Reset`/fim da janela mudaram; 7 novas); controle 0 de 37; controles do executor 11 de 11.
+msvc-check: 3 arquivos, 2 verificados, 0 parciais, 0 não verificados, 1 falha (`nvhost_as_gpu.cpp`: o clang cai como na base, 10.35), 0 achados; `g++ -fsyntax-only -Wall -Wextra -Wshadow -Wconversion` com o fmt 12 da pasta do `msvc-check`: 0 erros e nenhum aviso nas linhas tocadas.
+Não compilou na nuvem: `nvhost_as_gpu.cpp` (só `g++ -fsyntax-only`).
+Só o Windows confirma: `refused_remaps=` na linha `[SessionLifecycle]` (esperado 0 num fechamento sem pedido de mapa na janela); havendo recusa, `GPU VA map request refused during the shutdown`; nenhum fechamento preso na Fase 1 (a espera por pedido em voo não deve passar de uma ioctl).
+Custo esperado: nenhum caminho por draw tocado. Cada um dos 5 pedidos faz um `fetch_add` e um `load` seq_cst e, ao sair, um `fetch_sub` seq_cst (mais um `load` no `1 → 0`); só em ioctl de mapa. Não medido.
+Lacunas locais decididas: nomes `MapRequestGuard`, `MapRequestsInFlight`, `IsBlockingMapRequests`; instância `SessionLifecycle::Current()` (o desenho dizia `Global()`, que não existe); aviso `GPU VA map request`.
+Parei por: fim da entrega.
+```
+
+- **Sem reentrada do guarda (verificado por leitura):** nenhum dos 5 corpos chama outro dos 5 nem a si mesmo (`AllocateSpace` `nvhost_as_gpu.cpp:346–462`, `ModifyKind` `:541–573`, `NativeRemap` `:574–658`, `Remap` `:659–727`, `MapBufferEx` `:728–820`, antes da edição; só chamam `RefusesRemap`, `Map`, `MapSparse`, `PinHandle`). `MapNative4K`, `ReserveNativeSparse4K`, `MapNativeImage`, `GetNativeSyncpointShim` e `ModifyNativeKind` chamam um deles de cada vez, em sequência, sem guarda própria: cada chamada toma e solta o seu.
+- **Sem deadlock (verificado por leitura):** `BeginUnmapDeferral` é a primeira instrução da Fase 1 (`core.cpp:525`, dentro do lambda de `ShutdownMainProcess`); antes dela não há trava de dispositivo ou serviço, e `suspend_guard` só é tomado em `core.cpp:556`, depois. Os guardas são tomados antes do `mutex` do dispositivo e soltos depois dele (destrutor de variável local declarada antes do `scoped_lock`), então a espera do passo 1 só depende de pedidos que já correm sem esperar pela Fase 1.
+- **Desvios do desenho:** (1) `Reset()` também zera `defer_unmaps` e `in_flight_map_requests` (o desenho dizia `block_map_requests` e o contador; `defer_unmaps` não era zerado antes e fica coerente com o resto); (2) o ramo de violação de `Shutdown` ("janela ainda ligada depois da Fase 4") também zera `block_map_requests`, senão uma janela encerrada à força deixaria a barreira fechada para a próxima sessão (caso (b) abaixo); (3) pré-passagem e portão por entrada mantidos (10.40), só os comentários mudaram.
+- **Testes (modelos, com `SessionLifecycle` e a fila reais; `Remap` e `NativeRemap` modelados como em 10.35, com um ponto de parada depois da validação):** (a) guarda: contado em voo enquanto vive, movido sem contar duas vezes, desengajado na janela e sem deixar contagem, `EndUnmapDeferral` e `Reset` reabrem o portão; (b) janela deixada aberta depois da Fase 4: violação contada, as duas chaves desligadas; (c) o caso de 10.38 item 3, em threads reais: A entra, valida o lote que libera e remapeia a mesma faixa e para; B inicia o fechamento e fica bloqueado com `IsDeferringUnmaps() == false`; C recebe `Busy` (`refused_remaps == 1`, sem pino, sem retido, registros iguais); A aplica o lote inteiro com sucesso, registro igual à GPU; só então B abre a janela.
+- **Mutação (temporária, desfeita, resultado dito):** `map-barrier-no-wait` e `map-barrier-window-first` derrubam (c) (A aplica com a janela aberta: liberação retida, mapa recusado, `Refused`); `map-enter-ignores-block` derruba (a) e (c); `map-end-keeps-block` derruba (a) e (c); `map-leave-no-notify` derruba (c) (B não acorda; a asserção de fim falha depois de 5 s); `map-refused-keeps-count` derruba (a) e (c); `map-shutdown-keeps-block` derruba (b). Sem mutante para a limpeza em `Reset()`: é redundante com o ramo de violação e com `EndUnmapDeferral`, e nenhum estado público leva `block_map_requests` ligado até um `Reset` (hipótese: equivalente).
+- **Tentado e não serviu:** o primeiro `map-barrier-no-wait` (tirar só o `wait`) sobreviveu: o laço virava espera ocupada e continuava certo; o mutante agora zera a leitura inicial do contador. O gancho de parada do modelo disparava para o pedido C do mutante `map-enter-ignores-block` (`promise` com dois valores, exceção): agora só o primeiro pedido para.
+- **Resíduo declarado [D]:** `FreeSpace`, `UnmapBuffer` e `UnmapNative4K` não entram na barreira (são o lado do desmapeamento, já cobertos por `EnterUnmapBody`); um pedido de mapa aceito antes do fechamento atrasa o início da Fase 1 pelo tempo de uma ioctl (sem medida).
+- **Não reproduzido nem medido:** nada roda o fechamento nem o `nvhost_as_gpu` real na nuvem.
 
 ### 10.42 Relato: D1, o pouso `early` sobre escrita segurada e o `InvalidateGPUCache` por quadro (codador, 2026-11-27; sobre `dfa2d56`)
 
