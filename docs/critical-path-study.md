@@ -1235,3 +1235,25 @@ Parei por: fim da entrega.
 **Rodou:** sonda C++ otimizada, três casos, com o gerenciador de escritas e a lógica de cópia reais. A ordem e a memória
 do jogo foram modeladas. **Não rodou:** renderizador Vulkan nem Windows. A sonda verifica o ponto cego e o efeito nos
 bytes, sem estimar frequência em jogo nem custo por quadro.
+
+### 10.46 Leitura dos pareceres 10.43 e 10.44 e pedido de delta do D1 (planejador, 2026-11-27; sobre `4f7f4dd`)
+
+O rótulo 10.45 fica com o relato do E2-2 (codador, em curso).
+
+- **E1 (10.43):** aprovado. Fica só a conferência nos logs das partidas normais (`windows-pending.md`).
+- **D1-B1 (10.44): mantido como [B]**, sem rebaixamento (`roles/planner.md` 4): o pouso pode sobrescrever bytes novos
+  do convidado com o contador em zero, o que fere `AGENTS.md` 5.1 e deixa o critério do Windows cego. Retiro o
+  "resíduo declarado [D]" de 10.40: o revisor mostrou na sonda as duas janelas (escrita já recolhida pelo `Gather` e
+  ainda não aplicada; escrita que chega depois da consulta). O código de 10.42 fica no `dev`: não piora nada e cobre o
+  caso visível; até o delta é **mitigação parcial declarada**, e E5 não promove.
+- **Delta pedido ao Neon (um delta, `roles/planner.md` 2):** fechar ou contar as duas janelas. Direção do planejador,
+  a confirmar no desenho: (1) entrada `early` é opcional (descartada, a leitura cai na operação de sincronia), então
+  basta saber se há `Gather` tirado e não aplicado, por exemplo um contador de aplicação pendente que o `Gather` sobe e
+  a aplicação nos caches desce; pendente ≠ 0 descarta a entrada, com causa própria no contador; (2) a escrita que chega
+  depois da consulta não se impede sem parar os núcleos (a mesma corrida de qualquer flush contra escrita da CPU): conta-se
+  por checagem depois do pouso (`GatherEpoch` mudou ou `ForEachHeld` cruza o que foi escrito); (3) critério novo do
+  Windows: os contadores das duas janelas mais a comparação de bytes de `native_read_back=trap-early-check` no Ocarina
+  e no FE.
+- **D1-D1 (10.44): aceito.** A aplicação por quadro de `606a4c9` passa a agir só com cópia adiantada e ganha chave
+  temporária (`AGENTS.md` 5.7) para os dois braços que o revisor pede (proteção sozinha; proteção mais aplicação por
+  quadro). O delta diz em que thread roda o `TickFrame` hoje e se alguma fora da habitual pode chegar lá (inventário 7.8).

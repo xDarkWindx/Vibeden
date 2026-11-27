@@ -30,14 +30,14 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
-- **D1:** fechamento bloqueado em 10.44. A validação precisa detectar sobrescritas mesmo quando os contadores atuais ficam em zero. E5 continua sem promoção.
+- **D1:** fechamento bloqueado em 10.44 (D1-B1 mantido, 10.46); o código de 10.42 fica como mitigação parcial; delta de desenho com o Neon. E5 continua sem promoção.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador | D1-B1, ajustar a validação de integridade. E2-2 segue com o codador | `critical-path-study.md` 10.44 e `inbox/coder.md` |
-| Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
+| Neon | (1) Delta de desenho do D1 (D1-B1 e D1-D1 de 10.44), na direção de 10.46; (2) depois, desenho de **E5 enxuto** | `critical-path-study.md` 10.44, 10.46; 9.5, 10.2 |
+| Planejador (subagentes) | E2-2 com o codador (relato em 10.45); depois, o delta do D1 | `inbox/coder.md` |
 | Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
