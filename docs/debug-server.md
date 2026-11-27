@@ -238,6 +238,9 @@ Parei por: fim da entrega.
   1, a praça 138 a 184 no primeiro). Depois espera 5 s para os NPCs e só então chama o `wait_stable`; a hora do
   relatório vai a `markers.txt`. Isso foi provado em quatro partidas, e a janela caiu de 12 a 15 s depois da
   chegada. Um piso de draws/s no `wait_stable` resolveria isso no servidor (hipótese).
+  Com `e2_samples_budget=e2-2` a linha `Back thread` só conta os draws emprestados (~70/s na praça do FE), e o
+  portão esperou 180 s em vão (2026-11-27, `critical-path-study.md` 10.52). Ele aceita agora também `draws posted` ≥
+  50.000/s na linha `Render thread` (praça ~83.000/s; título, menus e carga até 24.000/s), provado em 9 partidas.
 
 ## 5. Parecer do diff DS-1 sobre `52a8d3af` no `dev` `e267b99d` (revisor, 2026-11-26)
 

@@ -1420,3 +1420,75 @@ Parei por: fim da entrega.
 - **O que ficou sem trava e por quê (experimento):** o registro é escrito por E antes do post e lido por R depois de pegar o pacote (a publicação do anel). A retenção corre sob `buffer_cache.mutex` (E, ou R num corpo emprestado com E parado). Com fila cheia, o `Acquire` agora corre em R e pode chamar `WaitWorker` segurando só `texture_cache.mutex` (antes era E, que alcançava R antes, PD2-E4-B2); a realocação da fila não tem mais draw postado apontando para ela.
 - **Testes (puros, o header real, buffers e relógios modelo):** quem toca a fila por metade e slot; registro com estágios vazios e cheios em ordem, binds de vértice esparsos (`0–1`, `5`, `9`) com e sem estado dinâmico estendido e o último índice valendo, recusa de mais de 32 vínculos e de spans desiguais, dois slots alternados sem nada do draw anterior, capacidade fixa depois do aquecimento em 1000 draws; retenção com R parado abaixo do pacote por 25 quadros e a GPU 30 quadros atrasada, o tick lido depois do progresso de R (na coleta e na retenção), cada transição na fronteira, quatro buffers livres numa coleta só, e a limpeza só depois de `Stop` e `WaitIdle`.
 - **Não reproduzido nem medido:** ganho, imagem, erros de validação e espera dos núcleos dependem do Windows.
+
+### 10.52 Relato: A/B do E2-2, do E2-3 e do D1 no Ocarina e no FE (testador, 2026-11-27; build `ee9a6731`)
+
+Rodada de `handoff-tester.md` 1. Release `ee9a6731`, `medio`, Ocarina embaixo da sacada (`arm.py`) e FE na praça
+(`fe_arm.py`). Janela de 30 s, do `quit` − 36 ao − 6, com `perf_report --from/--to`; médias das linhas de relatório na
+mesma janela. Braços: `off`; `e2-2` = `e2_samples_budget=e2-2`; `+state` = `e2-2` com `e2_draw_path=e2-1-state`;
+`+handoff` = `e2-2` com `e2_buffer_handoff=on`; `D1-0` e `D1-1` = `native_read_back=trap-early-check` com
+`EDEN_D1_TICKFRAME_INVALIDATE=0` e `=1` (sem `e2_samples_budget`). Ocarina: uma partida por braço, 12:54 a 13:05. FE:
+duas rodadas dos quatro braços E2 e uma de cada D1. A primeira partida (`off`) foi às 13:08; as outras, de 17:01 a
+17:15, depois da pausa da conta. Uma partida `e2-2` das 13:10 foi descartada: o portão do `fe_arm.py` não viu a praça
+(ressalvas). Medido; nenhum braço foi repetido no Ocarina, então o ruído dele não foi medido.
+
+**Ocarina** (`back`/`render` = `Threads:`, % da janela; espera = `E waited for R` por sítio, ms/s; recusas =
+`run on E for samples room`, /s):
+
+| Braço | Quadro (média / mediana) | `1% low` | >40 ms/min | `back` / `render` | emprestados/s (`Back thread`) | recusas/s | espera `query` / `lend draw` / `parked` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 34,2 / 33,2 ms | 21,8 | 86 | 75,8 / 36,2 | 560 | 1.532 | 31,4 / 0,8 / 9,7 |
+| `e2-2` | 33,6 / 32,8 | 22,5 | 96 | 75,4 / 35,5 | 3,8 | 652 | 33,3 / 0,1 / 0,1 |
+| `+state` | 32,9 / 32,1 | 23,5 | 64 | 75,3 / 37,0 | 5,3 | 696 | 36,5 / 0,1 / 0,2 |
+| `+handoff` | 33,4 / 32,5 | 22,5 | 76 | 75,9 / 36,9 | 3,5 | 666 | 33,9 / 0,1 / 0,1 |
+| `D1-0` | 48,5 / 48,2 | 17,4 | 1.238 | 55,9 / 23,4 | — | — | — |
+| `D1-1` | 47,6 / 47,5 | 18,8 | 1.257 | 55,8 / 22,7 | — | — | — |
+
+**FE** (rodada 1 / rodada 2):
+
+| Braço | Quadro (média) | `1% low` | >40 ms/min | `back` / `render` | emprestados/s | recusas/s | `E waited for R` total, ms/s | `OnCPUWrite`, ms/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 37,6 / 36,7 ms | 18,9 / 19,7 | 322 / 232 | 71,0 / 28,8; 70,8 / 28,2 | 268 / 254 | 243 / 228 | 94,6 / 89,1 | 807 / 804 |
+| `e2-2` | 37,1 / 36,9 | 21,0 / 20,3 | 272 / 252 | 69,3 / 28,4; 68,8 / 27,7 | 69 / 68 | 43 / 42 | 92,8 / 85,9 | 771 / 777 |
+| `+state` | 36,4 / 36,6 | 19,0 / 18,2 | 244 / 266 | 67,5 / 28,1; 67,2 / 28,1 | 72 / 71 | 45 / 44 | 88,0 / 89,6 | 916 / 908 |
+| `+handoff` | 36,6 / 36,6 | 18,2 / 19,8 | 258 / 260 | 68,1 / 28,8; 69,1 / 28,9 | 74 / 72 | 47 / 45 | 91,9 / 89,8 | 844 / 825 |
+| `D1-0` | 36,9 | 20,1 | 318 | 70,6 / 27,7 | 289 | 263 | 86,0 | 747 |
+| `D1-1` | 37,0 | 20,3 | 304 | 70,5 / 28,0 | 283 | 258 | 90,0 | 772 |
+
+- **Ruído no FE:** entre as rodadas, o `off` variou 0,9 ms e os braços E2, até 0,7 ms. A primeira partida `off` (13:08)
+  é de outro lote, quatro horas antes das demais; a do mesmo lote é a da rodada 2. A janela do `off` da rodada 1 caiu
+  em 73 a 103 s de log (carga lenta, chegada aos 57,9 s); as outras, em 48 a 78 s (chegada aos ~33 s).
+- **E2-2:** `[E2SamplesBudget]` sai uma vez nos braços com a política e não sai nos outros. Em todos os braços com `e2-2`:
+  `other` 0, `zpass bit against R's register` 0, `samples drains in a posted packet` 0, nenhuma linha `the samples counter
+  drained`, `uncharged draws 0/s, clears 0/s`. Pacotes pagos por cauda de passos: Ocarina 456 a 496/s, de relatórios
+  2,5 a 10/s; FE 128 a 138/s e 0/s. Selos pagos por relatório de 4 s no Ocarina: `full` 0, `slices` ~1.250 a 1.415,
+  `reset` ~250 a 400. Os emprestados caem (Ocarina ~560 → ~4/s; FE ~260 → ~70/s, `lent by reason: handle tables`), e
+  `parked for lent body` cai a ~0. A espera em `query` (Ocarina 31 a 37 ms/s) não cai. No Ocarina, a linha
+  `Back thread` passa a contar ~4 draws/s com `e2-2` (são os emprestados), e o `perf_report` dá `draws per frame 0`.
+- **E2-3 (`+handoff`):** `[E2BufferHandoff]` sai uma vez. `record faults` 0; `descriptor room` 0/s; draws com registro
+  ~82.000/s no Ocarina (descritores escritos por R ~700.000/s). Buffers retidos: Ocarina 2/s, FE 0,4/s, todos
+  destruídos no mesmo ritmo; `waiting now for R` no máximo 2 e `for the GPU` no máximo 1. Nenhuma linha com `VUID` ou
+  `Validation Error` no log (a camada de validação não estava ligada). Nenhuma queda nem travamento. **A linha dos
+  retidos destruídos depois do `WaitIdle` não aparece no fechamento** (procurado de `Debug server quit` ao fim do log,
+  Ocarina). Contra `e2-2`: `back` 75,4 → 75,9 % no Ocarina e 69,1 → 68,6 % no FE (média das rodadas); quadro −0,2 ms no
+  Ocarina (uma partida) e −0,4 ms no FE (37,0 → 36,6, média das rodadas).
+- **D1:** `[D1] EDEN_D1_TICKFRAME_INVALIDATE=0 (from the environment)` e `=1` uma vez cada, e `=0 (default)` nos outros
+  braços. `differing 0 reads, 0 bytes` em todos os relatórios dos quatro braços D1. **`raced after check` deu 1 no
+  Ocarina nas duas chaves**: `D1-0` aos 92,7 s (1.480 bytes) e `D1-1` aos 84,7 s (1.792 bytes), as duas na janela. No
+  FE, 0. `frame-end InvalidateGPUCache skipped off the TickWork thread` 0. Na janela do Ocarina (`D1-0` / `D1-1`):
+  `gather during landing` 15 / 21,6 por relatório; `landings over writes a Gather took` 2,6 / 4,7; `early copies dropped
+  over held CPU writes` 4,4 / 5,3; `over writes a Gather took` 15,4 / 15,9; `Back thread waits: Finish` 1.350 / 1.384/s,
+  319 / 325 ms/s. No FE: `Finish` 44/s, ~33 ms/s nas duas chaves, contra 27/s e ~15 ms/s nos braços sem D1.
+- **`[SessionLifecycle]`:** `refused_remaps=0`, `owner_fallbacks=0` e `violations=0` nas 16 partidas; `audio renderer
+  manager stopped` uma vez em cada.
+- **Imagem:** certa nos 16 prints (Ocarina `step-09`; FE o `step-01` da rota da cena). Sombras e oclusão iguais ao
+  `off` a olho.
+- **Ressalvas:** o `off` do Ocarina deu 34,2 ms, contra 30,2 ms no 10.39 (`130b9023`), às 06:46. A causa não foi
+  investigada; a hipótese é a máquina, como o patamar do FE no 10.39. Com `e2-2`, a linha `Back thread` conta só os
+  emprestados (~70/s na praça), e o portão do `fe_arm.py` (≥ 100 draws/s) não viu a praça. Ele agora aceita também
+  `draws posted` ≥ 50.000/s na linha `Render thread` (praça ~83.000/s; menus e carga até 24.000/s), provado em 9
+  partidas (`debug-server.md` 4.9).
+- **Não rodou:** a suíte `tests.exe`, o Bananza, o Pokopia (pedidos antes de promover o E2-3), o perfil de CPU e o ETL
+  (ficam com o usuário), e uma segunda partida por braço no Ocarina.
+- **Logs:** zip `022aeae` no branch `logs` (`2026-11-27/vibeden-logs-20261127-171919.zip`, 17 partidas, inclusive a
+  descartada).
