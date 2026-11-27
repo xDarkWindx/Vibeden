@@ -208,6 +208,11 @@ struct GPU::Impl {
         if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held, VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.invalidate_total, 1);
         }
+        // docs/critical-path-study.md 10.47 and 10.50 (D1): until the caches applied what the Gathers below take out, a landing
+        // of the buffer cache cannot see those writes (ForEachHeld does not); it reads this count instead. The one place a
+        // Gather happens (System::GatherGPUDirtyMemory and the diagnostic's GatherAll are called only here), held to the end,
+        // the early return included.
+        const auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply();
         // Collected first and applied as one batch: every region used to lock the texture and
         // buffer caches on its own, and each unlock woke a guest CPU thread waiting for them.
         // Per thread: fences can also apply them (fence_manager.h).

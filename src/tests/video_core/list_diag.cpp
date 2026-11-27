@@ -3453,6 +3453,41 @@ TEST_CASE("O1: the report reads during an increment, and no count is lost or com
     registry.Unregister(serial);
 }
 
+// docs/critical-path-study.md 10.47 and 10.50 (D1): the count a landing reads for the writes a Gather took and the caches did not
+// apply yet, which ForEachHeld cannot see.
+TEST_CASE("D1: the pending-apply count covers the window between a Gather and the end of its apply", "[list-diag][d1]") {
+    Core::DirtyGuardRegistry registry;
+    Manager m{k4, true};
+    constexpr u64 kBase = 0x900000;
+    m.Collect(kBase, 4);
+    const auto held_runs = [&] {
+        size_t runs = 0;
+        m.ForEachHeld([&](PAddr, size_t) { ++runs; });
+        return runs;
+    };
+    CHECK(registry.PendingApplies() == 0);
+    CHECK(held_runs() == 1);
+    const u64 epoch_before = m.GatherEpoch();
+    {
+        const auto outer = registry.BeginGatherApply();
+        CHECK(registry.PendingApplies() == 1);
+        std::vector<std::pair<PAddr, size_t>> got;
+        std::function<void(PAddr, size_t)> cb = [&](PAddr a, size_t s) { got.emplace_back(a, s); };
+        m.Gather(cb);
+        // The window: the write is out of the manager (ForEachHeld no longer sees it) and not applied yet.
+        CHECK(held_runs() == 0);
+        CHECK(registry.PendingApplies() == 1);
+        CHECK(m.GatherEpoch() != epoch_before);
+        REQUIRE_FALSE(got.empty());
+        {
+            const auto inner = registry.BeginGatherApply(); // another thread's operation, nested in time
+            CHECK(registry.PendingApplies() == 2);
+        }
+        CHECK(registry.PendingApplies() == 1);
+    }
+    CHECK(registry.PendingApplies() == 0);
+}
+
 TEST_CASE("O1: managers created and destroyed with an older one alive do not mix the counts", "[list-diag][o1]") {
     Core::DirtyGuardRegistry registry;
     Core::DirtyGuardReader reader;

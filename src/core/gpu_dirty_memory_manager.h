@@ -201,7 +201,9 @@ public:
     /// Bumped by every Gather: what a writer remembered about pages it collected before is stale
     /// once their writes were applied (core/memory.cpp, the held-page statistics).
     [[nodiscard]] u64 GatherEpoch() const {
-        return gather_epoch.load(std::memory_order_relaxed);
+        // acquire: pairs with the release bump in GatherT (docs/critical-path-study.md 10.47 item 1, 10.50): a reader that sees
+        // the new epoch also sees what the Gather took out of the guarded state.
+        return gather_epoch.load(std::memory_order_acquire);
     }
 
     void Gather(std::function<void(PAddr, size_t)>& callback) {
@@ -258,7 +260,7 @@ public:
             }
             Hooks::At("g.after_inc");
         }
-        gather_epoch.fetch_add(1, std::memory_order_relaxed);
+        gather_epoch.fetch_add(1, std::memory_order_release);
         {
             std::scoped_lock lk(guard);
             TransformAddress t = current.exchange(default_transform, exchange_order);
@@ -417,6 +419,34 @@ public:
         std::erase_if(entries_, [serial](const Entry& entry) { return entry.serial == serial; });
     }
 
+    /// docs/critical-path-study.md 10.47 item 1 and 10.50 (D1): a Gather has taken writes out of the managers and the caches have
+    /// not applied them yet. GPU::Impl::InvalidateGPUCache opens the guard BEFORE its Gathers and lets it go AFTER
+    /// OnCachedWrites returned, so a reader that holds the buffer cache's mutex (OnCachedWrites takes it) and sees the
+    /// managers without a taken write also sees this count not zero.
+    class GatherApplyGuard {
+    public:
+        explicit GatherApplyGuard(std::atomic<std::uint32_t>& count) noexcept : count_{count} {
+            count_.fetch_add(1, std::memory_order_seq_cst);
+        }
+        ~GatherApplyGuard() {
+            count_.fetch_sub(1, std::memory_order_release);
+        }
+        GatherApplyGuard(const GatherApplyGuard&) = delete;
+        GatherApplyGuard& operator=(const GatherApplyGuard&) = delete;
+
+    private:
+        std::atomic<std::uint32_t>& count_;
+    };
+
+    [[nodiscard]] GatherApplyGuard BeginGatherApply() noexcept {
+        return GatherApplyGuard{pending_applies_};
+    }
+
+    /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
+    [[nodiscard]] std::uint32_t PendingApplies() const noexcept {
+        return pending_applies_.load(std::memory_order_seq_cst);
+    }
+
     /// `visit(serial, index, manager)` for every registered manager, under the registry's lock.
     template <class Visit>
     void ForEach(Visit&& visit) const {
@@ -436,6 +466,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<Entry> entries_;
     u64 next_serial_{1};
+    std::atomic<std::uint32_t> pending_applies_{0};
 };
 
 /// The registry of the session: the System registers its array here.
