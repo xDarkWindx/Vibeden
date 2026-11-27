@@ -1633,16 +1633,27 @@ void ExerciseReturnToFrontendFilter() {
             };
         };
         p1.Configure(seq, 11, make_cb(delivered));
+        // 3d-B4: Disarming while locked immediately makes ReadFiltered() inert without a new sample.
+        CHECK(p1.FilterButtons(8, NpadButton::Plus | NpadButton::A, 1, 1, true).npad.raw ==
+              NpadButton::None);
+        CHECK(p1.IsLocked() && p1.ReadFiltered().npad.raw == NpadButton::None);
         p1.ClearCallback();
-        const auto idle_out = p1.FilterButtons(8, NpadButton::Plus | NpadButton::A, 1, 1, true);
-        CHECK(idle_out.npad.raw == (NpadButton::Plus | NpadButton::A) && idle_out.home.raw == 1 &&
-              idle_out.capture.raw == 1 && !p1.IsLocked());
-        QApplication::processEvents();
-        CHECK(delivered == 0);
-
-        // Second session re-arms filter and delivers normal inputs.
+        const auto read_after_clear = p1.ReadFiltered();
+        CHECK(read_after_clear.npad.raw == (NpadButton::Plus | NpadButton::A) &&
+              read_after_clear.home.raw == 1 && read_after_clear.capture.raw == 1 &&
+              !p1.IsLocked());
         p1.SetSessionGeneration(12);
+        const auto read_after_gen = p1.ReadFiltered();
+        CHECK(read_after_gen.npad.raw == (NpadButton::Plus | NpadButton::A) &&
+              read_after_gen.home.raw == 1 && read_after_gen.capture.raw == 1);
+        // Re-arming for the second boot preserves un-suppressed buttons without waiting for a new sample.
         p1.Configure(seq, 12, make_cb(delivered));
+        const auto read_boot2 = p1.ReadFiltered();
+        CHECK(read_boot2.npad.raw == (NpadButton::Plus | NpadButton::A) &&
+              read_boot2.home.raw == 1 && read_boot2.capture.raw == 1 && !p1.IsLocked());
+        QApplication::processEvents();
+        delivered = 0;
+
         CHECK(p1.FilterNpad(NpadButton::A, 0, 0, true, 9).raw == NpadButton::A);
         // Simulate in-flight queued callback posted before receiver destruction.
         CHECK(p1.FilterNpad(NpadButton::Plus, 1, 1, true, 10).raw == NpadButton::None);
@@ -1653,26 +1664,95 @@ void ExerciseReturnToFrontendFilter() {
         p1.ClearCallback();
     }
 
+    // 3d-B1: OrderedButtonPublisher serializes source updates so delayed older snapshots cannot
+    // open a lock, and system button resets / disconnects publish immediately.
+    {
+        Core::HID::OrderedButtonPublisher pub;
+        Core::HID::ReturnToFrontendFilter ordered;
+        int ordered_triggers = 0;
+        const Core::HID::ReturnToFrontendFilter::Sequence plus_only{.npad = NpadButton::Plus};
+        ordered.Configure(plus_only, 20, [&](u64) { ++ordered_triggers; });
+
+        // Capture older sample (seq 1, no Plus) before pressing Plus (seq 2), then publish out of order.
+        const auto snap_before = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::A, .home = 0, .capture = 0, .connected = true};
+        });
+        const auto snap_plus = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::Plus, .home = 0, .capture = 0, .connected = true};
+        });
+        CHECK(pub.Publish(ordered, snap_plus).npad.raw == NpadButton::None);
+        CHECK(ordered.IsLocked() && ordered_triggers == 1);
+        ordered.ArmReleaseGuard();
+        // Delayed older capture arrives after ArmReleaseGuard: must NOT unlock or allow re-trigger.
+        CHECK(pub.Publish(ordered, snap_before).npad.raw == NpadButton::None);
+        CHECK(ordered.IsLocked());
+        const auto snap_plus_again = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::Plus, .home = 0, .capture = 0, .connected = true};
+        });
+        CHECK(pub.Publish(ordered, snap_plus_again).npad.raw == NpadButton::None);
+        CHECK(ordered_triggers == 1);
+
+        // Release and press Home/Capture, then reset system buttons without another physical event.
+        const auto snap_release = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::None, .home = 1, .capture = 1, .connected = true};
+        });
+        const auto sys_down = pub.Publish(ordered, snap_release);
+        CHECK(!ordered.IsLocked() && sys_down.home.raw == 1 && sys_down.capture.raw == 1);
+        const auto snap_sys_reset = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::None, .home = 0, .capture = 0, .connected = true};
+        });
+        (void)pub.Publish(ordered, snap_sys_reset);
+        const auto after_reset = ordered.ReadFiltered();
+        CHECK(after_reset.home.raw == 0 && after_reset.capture.raw == 0);
+
+        // Disconnect publishes zeros and rejects stale pre-disconnect samples.
+        const auto snap_pre_disc = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::A, .home = 1, .capture = 0, .connected = true};
+        });
+        const auto snap_disc = pub.Update([] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .npad = NpadButton::None, .home = 0, .capture = 0, .connected = false};
+        });
+        (void)pub.Publish(ordered, snap_disc);
+        CHECK(pub.Publish(ordered, snap_pre_disc).npad.raw == NpadButton::None);
+        CHECK(ordered.ReadFiltered().npad.raw == NpadButton::None &&
+              ordered.ReadFiltered().home.raw == 0);
+    }
+
     // FrontendReturnMachine state transitions, prior pause preservation, Stopping, and session gen.
     DesktopTheme::FrontendReturnMachine machine;
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::Idle);
+    CHECK(!machine.ShouldAutoPause(true) && !machine.ShouldAutoResume(false, true) &&
+          !machine.AllowsPauseToggle());
     machine.BeginSession();
     const u64 gen1 = machine.SessionGen();
+    CHECK(machine.ShouldAutoPause(true) && machine.ShouldAutoResume(false, true) &&
+          machine.AllowsPauseToggle());
     // Already paused by user: entering menu must not mark paused_by_return.
     CHECK(machine.TryEnterMenu(gen1, false, true, true));
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::InFrontendMenu);
-    CHECK(machine.State() != DesktopTheme::FrontendReturnState::InGame);
+    CHECK(!machine.ShouldAutoPause(true) && !machine.ShouldAutoResume(false, true) &&
+          !machine.AllowsPauseToggle());
     CHECK(!machine.PausedByReturn() && machine.WasFullscreen() && machine.SingleWindow());
     const auto leave1 = machine.LeaveMenu(true);
     CHECK(leave1.transitioned && leave1.restore_fullscreen && !leave1.should_resume);
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::InGame);
 
-    // 3d-B2: Running game enters menu, then BeginStopping blocks menu entry/leave and sleep resume.
+    // 3d-B2: Running game enters menu; cancelled stop preserves InFrontendMenu; confirmed stop
+    // enters Stopping and blocks focus/sleep auto-pause, auto-resume, and manual pause toggle.
     CHECK(machine.TryEnterMenu(gen1, true, false, false));
     CHECK(machine.PausedByReturn() && !machine.WasFullscreen());
+    CHECK(machine.State() == DesktopTheme::FrontendReturnState::InFrontendMenu);
     machine.BeginStopping();
     CHECK(machine.State() == DesktopTheme::FrontendReturnState::Stopping);
-    CHECK(machine.State() != DesktopTheme::FrontendReturnState::InGame);
+    CHECK(!machine.ShouldAutoPause(true) && !machine.ShouldAutoResume(false, true) &&
+          !machine.AllowsPauseToggle());
     CHECK(!machine.TryEnterMenu(gen1, true, false, false));
     CHECK(!machine.LeaveMenu(true).transitioned);
     machine.EndSession();
