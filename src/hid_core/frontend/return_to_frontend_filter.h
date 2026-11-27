@@ -35,6 +35,14 @@ public:
         CaptureButtonState capture{};
     };
 
+    struct ButtonSnapshot {
+        u64 sample_seq{0};
+        NpadButton npad{NpadButton::None};
+        u64 home{0};
+        u64 capture{0};
+        bool connected{false};
+    };
+
     void Configure(Sequence seq, u64 session_generation, TriggerCallback on_trigger) {
         std::scoped_lock lock{mutex};
         const bool same_session = (session_gen == session_generation);
@@ -100,17 +108,23 @@ public:
         return locked;
     }
 
-    // Publishes a coherent snapshot from EmulatedController under the filter mutex with an
-    // internally assigned strictly monotonic version.
+    // Publishes a snapshot under a single mutex acquisition with a strictly monotonic version.
     FilteredButtons PublishSample(NpadButton npad_raw, u64 home_raw, u64 capture_raw,
                                   bool connected,
                                   NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
-        u64 seq = 0;
+        TriggerCallback fire;
+        u64 fire_gen = 0;
+        FilteredButtons result{};
         {
             std::scoped_lock lock{mutex};
-            seq = ++next_published_seq;
+            const u64 seq = ++next_published_seq;
+            result = FilterButtonsLocked(seq, npad_raw, home_raw, capture_raw, connected,
+                                         turbo_mask, fire, fire_gen);
         }
-        return FilterButtons(seq, npad_raw, home_raw, capture_raw, connected, turbo_mask);
+        if (fire) {
+            fire(fire_gen);
+        }
+        return result;
     }
 
     // Reads the latest coherently published filtered snapshot (used by NPad and ButtonPoller).
@@ -140,82 +154,8 @@ public:
         FilteredButtons result{};
         {
             std::scoped_lock lock{mutex};
-            if (sample_seq != 0 && sample_seq <= last_sample_seq) {
-                FilteredButtons stale = last_filtered;
-                stale.npad.raw = stale.npad.raw & turbo_mask;
-                return stale;
-            }
-            if (sample_seq != 0) {
-                last_sample_seq = sample_seq;
-                if (sample_seq > next_published_seq) {
-                    next_published_seq = sample_seq;
-                }
-            }
-            last_npad_raw = npad_raw;
-            last_home_raw = home_raw;
-            last_capture_raw = capture_raw;
-
-            if (!connected) {
-                ClearLockStateLocked();
-                last_npad_raw = NpadButton::None;
-                last_home_raw = 0;
-                last_capture_raw = 0;
-                last_filtered = {};
-                return {};
-            }
-
-            if (!armed) {
-                ClearLockStateLocked();
-                result.npad.raw = npad_raw;
-                result.home.raw = home_raw;
-                result.capture.raw = capture_raw;
-                last_filtered = result;
-                result.npad.raw = result.npad.raw & turbo_mask;
-                return result;
-            }
-
-            if (locked) {
-                const bool held_still_down =
-                    (npad_raw & held_npad) != NpadButton::None ||
-                    (home_raw & held_home) != 0 ||
-                    (capture_raw & held_capture) != 0;
-                if (reopen_on_release && !held_still_down) {
-                    ClearLockStateLocked();
-                    result.npad.raw = npad_raw;
-                    result.home.raw = home_raw;
-                    result.capture.raw = capture_raw;
-                    last_filtered = result;
-                    result.npad.raw = result.npad.raw & turbo_mask;
-                    return result;
-                }
-                last_filtered = {};
-                return {};
-            }
-
-            if (!sequence.Empty()) {
-                const bool chord_complete =
-                    (npad_raw & sequence.npad) == sequence.npad &&
-                    (home_raw & sequence.home) == sequence.home &&
-                    (capture_raw & sequence.capture) == sequence.capture;
-                if (chord_complete) {
-                    locked = true;
-                    reopen_on_release = false;
-                    held_npad = npad_raw;
-                    held_home = home_raw;
-                    held_capture = capture_raw;
-                    fire = callback;
-                    fire_gen = session_gen;
-                    last_filtered = {};
-                    result = {};
-                }
-            }
-            if (!locked) {
-                result.npad.raw = npad_raw;
-                result.home.raw = home_raw;
-                result.capture.raw = capture_raw;
-                last_filtered = result;
-                result.npad.raw = result.npad.raw & turbo_mask;
-            }
+            result = FilterButtonsLocked(sample_seq, npad_raw, home_raw, capture_raw, connected,
+                                         turbo_mask, fire, fire_gen);
         }
         if (fire) {
             fire(fire_gen);
@@ -231,6 +171,88 @@ public:
     }
 
 private:
+    FilteredButtons FilterButtonsLocked(u64 sample_seq, NpadButton npad_raw, u64 home_raw,
+                                        u64 capture_raw, bool connected, NpadButton turbo_mask,
+                                        TriggerCallback& fire, u64& fire_gen) {
+        if (sample_seq != 0 && sample_seq <= last_sample_seq) {
+            FilteredButtons stale = last_filtered;
+            stale.npad.raw = stale.npad.raw & turbo_mask;
+            return stale;
+        }
+        if (sample_seq != 0) {
+            last_sample_seq = sample_seq;
+            if (sample_seq > next_published_seq) {
+                next_published_seq = sample_seq;
+            }
+        }
+        last_npad_raw = npad_raw;
+        last_home_raw = home_raw;
+        last_capture_raw = capture_raw;
+
+        if (!connected) {
+            ClearLockStateLocked();
+            last_npad_raw = NpadButton::None;
+            last_home_raw = 0;
+            last_capture_raw = 0;
+            last_filtered = {};
+            return {};
+        }
+
+        if (!armed) {
+            ClearLockStateLocked();
+            FilteredButtons result{};
+            result.npad.raw = npad_raw;
+            result.home.raw = home_raw;
+            result.capture.raw = capture_raw;
+            last_filtered = result;
+            result.npad.raw = result.npad.raw & turbo_mask;
+            return result;
+        }
+
+        if (locked) {
+            const bool held_still_down = (npad_raw & held_npad) != NpadButton::None ||
+                                         (home_raw & held_home) != 0 ||
+                                         (capture_raw & held_capture) != 0;
+            if (reopen_on_release && !held_still_down) {
+                ClearLockStateLocked();
+                FilteredButtons result{};
+                result.npad.raw = npad_raw;
+                result.home.raw = home_raw;
+                result.capture.raw = capture_raw;
+                last_filtered = result;
+                result.npad.raw = result.npad.raw & turbo_mask;
+                return result;
+            }
+            last_filtered = {};
+            return {};
+        }
+
+        if (!sequence.Empty()) {
+            const bool chord_complete = (npad_raw & sequence.npad) == sequence.npad &&
+                                        (home_raw & sequence.home) == sequence.home &&
+                                        (capture_raw & sequence.capture) == sequence.capture;
+            if (chord_complete) {
+                locked = true;
+                reopen_on_release = false;
+                held_npad = npad_raw;
+                held_home = home_raw;
+                held_capture = capture_raw;
+                fire = callback;
+                fire_gen = session_gen;
+                last_filtered = {};
+                return {};
+            }
+        }
+
+        FilteredButtons result{};
+        result.npad.raw = npad_raw;
+        result.home.raw = home_raw;
+        result.capture.raw = capture_raw;
+        last_filtered = result;
+        result.npad.raw = result.npad.raw & turbo_mask;
+        return result;
+    }
+
     void ClearLockStateLocked() {
         locked = false;
         reopen_on_release = false;
@@ -261,6 +283,30 @@ private:
     u64 last_home_raw{0};
     u64 last_capture_raw{0};
     FilteredButtons last_filtered{};
+};
+
+// Serializes mutations to a controller's raw button fields and connection flag with strictly
+// increasing sequence numbers so capture, ordering and publication match one update (3d-B1).
+class OrderedButtonPublisher {
+public:
+    template <typename MutateFn>
+    ReturnToFrontendFilter::ButtonSnapshot Update(MutateFn&& mutate) {
+        std::scoped_lock lock{source_mutex};
+        ReturnToFrontendFilter::ButtonSnapshot snap = mutate();
+        snap.sample_seq = ++next_seq;
+        return snap;
+    }
+
+    ReturnToFrontendFilter::FilteredButtons Publish(
+        ReturnToFrontendFilter& filter, const ReturnToFrontendFilter::ButtonSnapshot& snap,
+        NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) const {
+        return filter.FilterButtons(snap.sample_seq, snap.npad, snap.home, snap.capture,
+                                    snap.connected, turbo_mask);
+    }
+
+private:
+    mutable std::mutex source_mutex;
+    u64 next_seq{0};
 };
 
 } // namespace Core::HID

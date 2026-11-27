@@ -610,7 +610,11 @@ void EmulatedController::DisableConfiguration() {
             return;
         }
         Disconnect();
+        return;
     }
+
+    const auto snapshot = button_publisher.Update([this] { return CurrentButtonSnapshotLocked(); });
+    PublishButtonSnapshot(snapshot);
 }
 
 void EmulatedController::EnableSystemButtons() {
@@ -618,14 +622,22 @@ void EmulatedController::EnableSystemButtons() {
 }
 
 void EmulatedController::DisableSystemButtons() {
-    system_buttons_enabled = false;
-    controller.home_button_state.raw = 0;
-    controller.capture_button_state.raw = 0;
+    const auto snapshot = button_publisher.Update([this] {
+        system_buttons_enabled = false;
+        controller.home_button_state.raw = 0;
+        controller.capture_button_state.raw = 0;
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 void EmulatedController::ResetSystemButtons() {
-    controller.home_button_state.home.Assign(false);
-    controller.capture_button_state.capture.Assign(false);
+    const auto snapshot = button_publisher.Update([this] {
+        controller.home_button_state.home.Assign(false);
+        controller.capture_button_state.capture.Assign(false);
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 bool EmulatedController::IsConfiguring() const {
@@ -806,10 +818,14 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
     }
 
     if (is_configuring) {
-        controller.npad_button_state.raw = NpadButton::None;
-        controller.debug_pad_button_state.raw = 0;
-        controller.home_button_state.raw = 0;
-        controller.capture_button_state.raw = 0;
+        const auto snapshot = button_publisher.Update([this] {
+            controller.npad_button_state.raw = NpadButton::None;
+            controller.debug_pad_button_state.raw = 0;
+            controller.home_button_state.raw = 0;
+            controller.capture_button_state.raw = 0;
+            return CurrentButtonSnapshotLocked();
+        });
+        PublishButtonSnapshot(snapshot);
         TriggerOnChange(ControllerTriggerType::Button, false);
         return;
     }
@@ -824,100 +840,104 @@ void EmulatedController::SetButton(const Common::Input::CallbackStatus& callback
         }
     }
 
-    switch (index) {
-    case Settings::NativeButton::A:
-        controller.npad_button_state.a.Assign(current_status.value);
-        controller.debug_pad_button_state.a.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::B:
-        controller.npad_button_state.b.Assign(current_status.value);
-        controller.debug_pad_button_state.b.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::X:
-        controller.npad_button_state.x.Assign(current_status.value);
-        controller.debug_pad_button_state.x.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::Y:
-        controller.npad_button_state.y.Assign(current_status.value);
-        controller.debug_pad_button_state.y.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::LStick:
-        controller.npad_button_state.stick_l.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::RStick:
-        controller.npad_button_state.stick_r.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::L:
-        controller.npad_button_state.l.Assign(current_status.value);
-        controller.debug_pad_button_state.l.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::R:
-        controller.npad_button_state.r.Assign(current_status.value);
-        controller.debug_pad_button_state.r.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::ZL:
-        controller.npad_button_state.zl.Assign(current_status.value);
-        controller.debug_pad_button_state.zl.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::ZR:
-        controller.npad_button_state.zr.Assign(current_status.value);
-        controller.debug_pad_button_state.zr.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::Plus:
-        controller.npad_button_state.plus.Assign(current_status.value);
-        controller.debug_pad_button_state.plus.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::Minus:
-        controller.npad_button_state.minus.Assign(current_status.value);
-        controller.debug_pad_button_state.minus.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::DLeft:
-        controller.npad_button_state.left.Assign(current_status.value);
-        controller.debug_pad_button_state.d_left.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::DUp:
-        controller.npad_button_state.up.Assign(current_status.value);
-        controller.debug_pad_button_state.d_up.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::DRight:
-        controller.npad_button_state.right.Assign(current_status.value);
-        controller.debug_pad_button_state.d_right.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::DDown:
-        controller.npad_button_state.down.Assign(current_status.value);
-        controller.debug_pad_button_state.d_down.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::SLLeft:
-        controller.npad_button_state.left_sl.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::SLRight:
-        controller.npad_button_state.right_sl.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::SRLeft:
-        controller.npad_button_state.left_sr.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::SRRight:
-        controller.npad_button_state.right_sr.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::Home:
-        if (!system_buttons_enabled) {
-            break;
-        }
-        controller.home_button_state.home.Assign(current_status.value);
-        break;
-    case Settings::NativeButton::Screenshot:
-        if (!system_buttons_enabled) {
-            break;
-        }
-        controller.capture_button_state.capture.Assign(current_status.value);
-        break;
-    }
-
     const auto player_index = Service::HID::NpadIdTypeToIndex(npad_id_type);
     const auto& player = Settings::values.players.GetValue()[player_index];
     if (player.connected) {
         Connect();
     }
+
+    const auto snapshot = button_publisher.Update([this, index, value = current_status.value] {
+        switch (index) {
+        case Settings::NativeButton::A:
+            controller.npad_button_state.a.Assign(value);
+            controller.debug_pad_button_state.a.Assign(value);
+            break;
+        case Settings::NativeButton::B:
+            controller.npad_button_state.b.Assign(value);
+            controller.debug_pad_button_state.b.Assign(value);
+            break;
+        case Settings::NativeButton::X:
+            controller.npad_button_state.x.Assign(value);
+            controller.debug_pad_button_state.x.Assign(value);
+            break;
+        case Settings::NativeButton::Y:
+            controller.npad_button_state.y.Assign(value);
+            controller.debug_pad_button_state.y.Assign(value);
+            break;
+        case Settings::NativeButton::LStick:
+            controller.npad_button_state.stick_l.Assign(value);
+            break;
+        case Settings::NativeButton::RStick:
+            controller.npad_button_state.stick_r.Assign(value);
+            break;
+        case Settings::NativeButton::L:
+            controller.npad_button_state.l.Assign(value);
+            controller.debug_pad_button_state.l.Assign(value);
+            break;
+        case Settings::NativeButton::R:
+            controller.npad_button_state.r.Assign(value);
+            controller.debug_pad_button_state.r.Assign(value);
+            break;
+        case Settings::NativeButton::ZL:
+            controller.npad_button_state.zl.Assign(value);
+            controller.debug_pad_button_state.zl.Assign(value);
+            break;
+        case Settings::NativeButton::ZR:
+            controller.npad_button_state.zr.Assign(value);
+            controller.debug_pad_button_state.zr.Assign(value);
+            break;
+        case Settings::NativeButton::Plus:
+            controller.npad_button_state.plus.Assign(value);
+            controller.debug_pad_button_state.plus.Assign(value);
+            break;
+        case Settings::NativeButton::Minus:
+            controller.npad_button_state.minus.Assign(value);
+            controller.debug_pad_button_state.minus.Assign(value);
+            break;
+        case Settings::NativeButton::DLeft:
+            controller.npad_button_state.left.Assign(value);
+            controller.debug_pad_button_state.d_left.Assign(value);
+            break;
+        case Settings::NativeButton::DUp:
+            controller.npad_button_state.up.Assign(value);
+            controller.debug_pad_button_state.d_up.Assign(value);
+            break;
+        case Settings::NativeButton::DRight:
+            controller.npad_button_state.right.Assign(value);
+            controller.debug_pad_button_state.d_right.Assign(value);
+            break;
+        case Settings::NativeButton::DDown:
+            controller.npad_button_state.down.Assign(value);
+            controller.debug_pad_button_state.d_down.Assign(value);
+            break;
+        case Settings::NativeButton::SLLeft:
+            controller.npad_button_state.left_sl.Assign(value);
+            break;
+        case Settings::NativeButton::SLRight:
+            controller.npad_button_state.right_sl.Assign(value);
+            break;
+        case Settings::NativeButton::SRLeft:
+            controller.npad_button_state.left_sr.Assign(value);
+            break;
+        case Settings::NativeButton::SRRight:
+            controller.npad_button_state.right_sr.Assign(value);
+            break;
+        case Settings::NativeButton::Home:
+            if (!system_buttons_enabled) {
+                break;
+            }
+            controller.home_button_state.home.Assign(value);
+            break;
+        case Settings::NativeButton::Screenshot:
+            if (!system_buttons_enabled) {
+                break;
+            }
+            controller.capture_button_state.capture.Assign(value);
+            break;
+        }
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 
     TriggerOnChange(ControllerTriggerType::Button, true);
 }
@@ -960,22 +980,26 @@ void EmulatedController::SetStick(const Common::Input::CallbackStatus& callback,
         .y = static_cast<s32>(controller.stick_values[index].y.value * HID_JOYSTICK_MAX),
     };
 
-    switch (index) {
-    case Settings::NativeAnalog::LStick:
-        controller.analog_stick_state.left = stick;
-        controller.npad_button_state.stick_l_left.Assign(controller.stick_values[index].left);
-        controller.npad_button_state.stick_l_up.Assign(controller.stick_values[index].up);
-        controller.npad_button_state.stick_l_right.Assign(controller.stick_values[index].right);
-        controller.npad_button_state.stick_l_down.Assign(controller.stick_values[index].down);
-        break;
-    case Settings::NativeAnalog::RStick:
-        controller.analog_stick_state.right = stick;
-        controller.npad_button_state.stick_r_left.Assign(controller.stick_values[index].left);
-        controller.npad_button_state.stick_r_up.Assign(controller.stick_values[index].up);
-        controller.npad_button_state.stick_r_right.Assign(controller.stick_values[index].right);
-        controller.npad_button_state.stick_r_down.Assign(controller.stick_values[index].down);
-        break;
-    }
+    const auto snapshot = button_publisher.Update([this, index, stick] {
+        switch (index) {
+        case Settings::NativeAnalog::LStick:
+            controller.analog_stick_state.left = stick;
+            controller.npad_button_state.stick_l_left.Assign(controller.stick_values[index].left);
+            controller.npad_button_state.stick_l_up.Assign(controller.stick_values[index].up);
+            controller.npad_button_state.stick_l_right.Assign(controller.stick_values[index].right);
+            controller.npad_button_state.stick_l_down.Assign(controller.stick_values[index].down);
+            break;
+        case Settings::NativeAnalog::RStick:
+            controller.analog_stick_state.right = stick;
+            controller.npad_button_state.stick_r_left.Assign(controller.stick_values[index].left);
+            controller.npad_button_state.stick_r_up.Assign(controller.stick_values[index].up);
+            controller.npad_button_state.stick_r_right.Assign(controller.stick_values[index].right);
+            controller.npad_button_state.stick_r_down.Assign(controller.stick_values[index].down);
+            break;
+        }
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 void EmulatedController::SetTrigger(const Common::Input::CallbackStatus& callback,
@@ -1012,17 +1036,22 @@ void EmulatedController::SetTrigger(const Common::Input::CallbackStatus& callbac
 
     const auto& trigger = controller.trigger_values[index];
 
-    switch (index) {
-    case Settings::NativeTrigger::LTrigger:
-        controller.gc_trigger_state.left = static_cast<s32>(trigger.analog.value * HID_TRIGGER_MAX);
-        controller.npad_button_state.zl.Assign(trigger.pressed.value);
-        break;
-    case Settings::NativeTrigger::RTrigger:
-        controller.gc_trigger_state.right =
-            static_cast<s32>(trigger.analog.value * HID_TRIGGER_MAX);
-        controller.npad_button_state.zr.Assign(trigger.pressed.value);
-        break;
-    }
+    const auto snapshot = button_publisher.Update([this, index, &trigger] {
+        switch (index) {
+        case Settings::NativeTrigger::LTrigger:
+            controller.gc_trigger_state.left =
+                static_cast<s32>(trigger.analog.value * HID_TRIGGER_MAX);
+            controller.npad_button_state.zl.Assign(trigger.pressed.value);
+            break;
+        case Settings::NativeTrigger::RTrigger:
+            controller.gc_trigger_state.right =
+                static_cast<s32>(trigger.analog.value * HID_TRIGGER_MAX);
+            controller.npad_button_state.zr.Assign(trigger.pressed.value);
+            break;
+        }
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 void EmulatedController::SetMotion(const Common::Input::CallbackStatus& callback,
@@ -1681,7 +1710,11 @@ void EmulatedController::Connect(bool use_temporary_value) {
         trigger_guard.Cancel();
         return;
     }
-    is_connected = true;
+    const auto snapshot = button_publisher.Update([this] {
+        is_connected = true;
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 void EmulatedController::Disconnect() {
@@ -1696,7 +1729,11 @@ void EmulatedController::Disconnect() {
         trigger_guard.Cancel();
         return;
     }
-    is_connected = false;
+    const auto snapshot = button_publisher.Update([this] {
+        is_connected = false;
+        return CurrentButtonSnapshotLocked();
+    });
+    PublishButtonSnapshot(snapshot);
 }
 
 bool EmulatedController::IsConnected(bool get_temporary_value) const {
@@ -1882,17 +1919,21 @@ NpadColor EmulatedController::GetNpadColor(u32 color) {
     };
 }
 
+ReturnToFrontendFilter::ButtonSnapshot EmulatedController::CurrentButtonSnapshotLocked() const {
+    return {
+        .npad = controller.npad_button_state.raw,
+        .home = controller.home_button_state.raw,
+        .capture = controller.capture_button_state.raw,
+        .connected = is_connected.load(),
+    };
+}
+
+void EmulatedController::PublishButtonSnapshot(
+    const ReturnToFrontendFilter::ButtonSnapshot& snapshot) {
+    (void)button_publisher.Publish(return_filter, snapshot);
+}
+
 void EmulatedController::TriggerOnChange(ControllerTriggerType type, bool is_npad_service_update) {
-    if (type == ControllerTriggerType::Disconnected) {
-        return_filter.OnDisconnected();
-    } else if (!is_configuring &&
-               (type == ControllerTriggerType::Button || type == ControllerTriggerType::Stick ||
-                type == ControllerTriggerType::Trigger ||
-                type == ControllerTriggerType::Connected)) {
-        (void)return_filter.PublishSample(controller.npad_button_state.raw,
-                                            controller.home_button_state.raw,
-                                            controller.capture_button_state.raw, IsConnected());
-    }
     std::unique_lock lock{callback_mutex};
     for (auto const& p : callback_list) {
         auto const& poller = p.second;

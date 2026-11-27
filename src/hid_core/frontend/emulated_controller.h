@@ -650,9 +650,13 @@ private:
     ::Common::unordered_map<int, ControllerUpdateCallback> callback_list;
     int last_callback_key = 0;
 
+    ReturnToFrontendFilter::ButtonSnapshot CurrentButtonSnapshotLocked() const;
+    void PublishButtonSnapshot(const ReturnToFrontendFilter::ButtonSnapshot& snapshot);
+
     // Stores the current status of all controller input
     ControllerStatus controller;
     ReturnToFrontendFilter return_filter;
+    OrderedButtonPublisher button_publisher;
 };
 
 } // namespace Core::HID
