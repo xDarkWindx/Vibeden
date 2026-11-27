@@ -1758,3 +1758,19 @@ Parei por: fim da rodada.
 - **Hipótese (não medida):** é a Armadilha C de 10.56 item 3. O salto de `slow writes/s` acompanha a queda de `OnCPUWrite` e come o ganho no FE.
 - **Não rodou:** a linha `Held write answers (11.3…)` (só no nível `Full`, fora do `medio`); Bananza e Pokopia; segunda partida do Ocarina por braço; perfil de CPU e ETL (com o usuário).
 - **Logs:** zip `cdabbb4` no branch `logs`.
+
+### 10.62 Leitura de `10.61`: o EXP35 sem o memo de escrita perde no FE (planejador, 2026-11-27; logs `cdabbb4`)
+
+- **Veredito: os dois modos `collect-*` reprovam como estão.** FE +5,9 ms (37,9 → 43,8 ms, ruído ≤ 0,2 ms, duas
+  rodadas), `>40 ms/min` de ~410 para ~1365; Ocarina sem diferença numa partida. Previsto −2 a −5 ms no FE: errado.
+- **O mecanismo previsto aconteceu, e o custo apareceu ao lado:** a espera do `OnCPUWrite` caiu de ~850 para 0–4 ms/s no
+  FE (de 119 para 5–20 no Ocarina), mas `slow writes/s` subiu de 1,2 M para 10,4 M no FE (×8,7) e de 0,82 para 1,9 M no
+  Ocarina. É a armadilha C de `10.56` item 3: sem o `OnCPUWrite`, a página não volta ao fastmem até o próximo
+  `InvalidateGPUCache`, e cada escrita repetida cai no caminho lento (hipótese do mecanismo, com a correlação medida).
+- **No Ocarina o `OnCPUWrite` não estava no caminho crítico:** −114 ms/s de espera sem mudar o quadro.
+- **Sem acquire de semáforo nos dois jogos** (`semaphore acquires` 0/s): a janela declarada em 10.54 não apareceu.
+- **Decisão (anti-pingue-pongue, `roles/planner.md` 2: um delta):** um delta só, desenhado pelo Neon, que ataque o custo
+  das escritas lentas: o memo de 64 B por núcleo do `xFritchx` (`FRITCHII_STORE_MEMO=2`, `src/common/fritchii_page_flags.h`
+  `g_store_memo_epoch`, `src/core/memory.cpp` ~1169, ligado no preset `src/yuzu/main.cpp:300`) ou devolver a página ao
+  fastmem na coleta, o que for mais barato e exato. Derruba: o FE com `collect-*` não ficar ≥ 1,0 ms abaixo do `mirror`
+  na mesma sessão; aí os dois modos saem no commit seguinte.
