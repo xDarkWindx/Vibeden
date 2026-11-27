@@ -266,7 +266,7 @@ private:
     void InitializeWidgets();
     void InitializeTheme();
     // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
-    void ApplyTheme(bool reload_catalog);
+    void ApplyTheme(bool reload_catalog, bool allow_layer_recovery = true);
     // The widget that stands for the whole library surface (the theme host, or the game list itself).
     QWidget* LibrarySurface() const;
     void InitializeDebugWidgets();

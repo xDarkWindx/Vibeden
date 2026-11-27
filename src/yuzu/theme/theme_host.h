@@ -53,7 +53,23 @@ public:
     // `resources` holds, per package ID, the validated canonical paths of its local files (package.h);
     // icons are loaded only from there, never from a path composed with the package folder.
     void SetPackages(std::vector<Manifest> packages,
-                     std::map<std::string, ResourceMap> resources = {});
+                     std::map<std::string, ResourceMap> resources = {},
+                     std::map<std::string, std::size_t, std::less<>> warning_counts = {});
+
+    // Transactional reload: applies `choice` against the new catalog; on failure, restores the
+    // previous packages, resources, warning counts, and live composition untouched.
+    [[nodiscard]] std::optional<ApplyProblem> ReloadTransactional(
+        std::vector<Manifest> packages, std::map<std::string, ResourceMap> resources,
+        std::map<std::string, std::size_t, std::less<>> warning_counts, const ThemeChoice& choice,
+        QSize ui_size, QSize library_size);
+
+    [[nodiscard]] const std::map<std::string, std::size_t, std::less<>>& WarningCounts() const {
+        return warning_counts;
+    }
+    [[nodiscard]] std::size_t WarningCountFor(std::string_view package_id) const {
+        const auto it = warning_counts.find(package_id);
+        return it == warning_counts.end() ? 0 : it->second;
+    }
 
     // On success returns nullopt. `ui_size` and `library_size` select width+aspect breakpoints.
     [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, QSize ui_size,
@@ -129,6 +145,7 @@ private:
     // The resolution keys the live composition was built from; a resize rebuilds only when these change.
     std::string applied_ui_key;
     std::string applied_library_key;
+    std::map<std::string, std::size_t, std::less<>> warning_counts;
 };
 
 } // namespace DesktopTheme

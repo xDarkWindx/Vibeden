@@ -49,9 +49,12 @@ struct DiscoveryResult {
     std::vector<PackageProblem> problems;
 };
 
-[[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadPackage(
-    const std::filesystem::path& package_dir);
+using ImageDecodeValidator = bool (*)(const std::filesystem::path&, std::string& error);
 
-[[nodiscard]] DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir);
+[[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadPackage(
+    const std::filesystem::path& package_dir, ImageDecodeValidator image_validator = nullptr);
+
+[[nodiscard]] DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir,
+                                               ImageDecodeValidator image_validator = nullptr);
 
 } // namespace DesktopTheme

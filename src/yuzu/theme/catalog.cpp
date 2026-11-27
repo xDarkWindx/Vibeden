@@ -7,7 +7,8 @@
 
 namespace DesktopTheme {
 
-Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path& themes_dir) {
+Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path& themes_dir,
+                     ImageDecodeValidator image_validator) {
     Catalog catalog;
     auto classic = ParseManifest(classic_bytes);
     if (auto* error = std::get_if<Error>(&classic)) {
@@ -23,7 +24,7 @@ Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path
         }
         catalog.manifests.push_back(std::move(parsed.manifest));
     }
-    auto discovered = DiscoverPackages(themes_dir);
+    auto discovered = DiscoverPackages(themes_dir, image_validator);
     catalog.problems = std::move(discovered.problems);
     for (auto& entry : discovered.packages) {
         if (!entry.warnings.empty()) {

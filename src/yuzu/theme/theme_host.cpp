@@ -268,12 +268,14 @@ void ThemeHost::OnResized() {
 ThemeHost::~ThemeHost() = default;
 
 void ThemeHost::SetPackages(std::vector<Manifest> list,
-                            std::map<std::string, ResourceMap> resource_index) {
+                            std::map<std::string, ResourceMap> resource_index,
+                            std::map<std::string, std::size_t, std::less<>> counts) {
     packages = std::move(list);
     // The keys from the old catalog are invalid; the next Apply sets them again.
     applied_ui_key.clear();
     applied_library_key.clear();
     resources = std::move(resource_index);
+    warning_counts = std::move(counts);
 }
 
 namespace {
@@ -568,6 +570,29 @@ std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice&
         }
     }
     return problem;
+}
+
+std::optional<ApplyProblem> ThemeHost::ReloadTransactional(
+    std::vector<Manifest> list, std::map<std::string, ResourceMap> resource_index,
+    std::map<std::string, std::size_t, std::less<>> counts, const ThemeChoice& choice,
+    QSize ui_size, QSize library_size) {
+    auto old_packages = std::move(packages);
+    auto old_resources = std::move(resources);
+    auto old_warnings = std::move(warning_counts);
+    auto old_ui_key = applied_ui_key;
+    auto old_library_key = applied_library_key;
+
+    SetPackages(std::move(list), std::move(resource_index), std::move(counts));
+    auto problem = Apply(choice, ui_size, library_size);
+    if (problem) {
+        packages = std::move(old_packages);
+        resources = std::move(old_resources);
+        warning_counts = std::move(old_warnings);
+        applied_ui_key = std::move(old_ui_key);
+        applied_library_key = std::move(old_library_key);
+        return problem;
+    }
+    return std::nullopt;
 }
 
 } // namespace DesktopTheme

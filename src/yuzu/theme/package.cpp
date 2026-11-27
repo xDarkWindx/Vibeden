@@ -226,7 +226,8 @@ bool ValidateFontFile(const std::filesystem::path& file_path) {
            head == "ttcf" || head == "wOFF" || head == "wOF2";
 }
 
-bool ValidateImageFile(const std::filesystem::path& file_path) {
+bool ValidateImageFile(const std::filesystem::path& file_path,
+                       ImageDecodeValidator image_validator = nullptr) {
     const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
     if (ext == ".svg") {
         return LooksLikeSvg(file_path);
@@ -235,13 +236,20 @@ bool ValidateImageFile(const std::filesystem::path& file_path) {
     if (!file.is_open()) {
         return false;
     }
+    bool header_ok = false;
     if (ext == ".png") {
-        return CheckPngDimensions(file);
+        header_ok = CheckPngDimensions(file);
+    } else if (ext == ".jpg" || ext == ".jpeg") {
+        header_ok = CheckJpegDimensions(file);
     }
-    if (ext == ".jpg" || ext == ".jpeg") {
-        return CheckJpegDimensions(file);
+    if (!header_ok) {
+        return false;
     }
-    return false;
+    if (image_validator != nullptr) {
+        std::string decode_error;
+        return image_validator(file_path, decode_error);
+    }
+    return true;
 }
 
 bool LooksLikeFontPath(std::string_view font) {
@@ -265,7 +273,8 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
                                                      const std::string& layer_path,
                                                      const std::filesystem::path& canonical_root,
                                                      const std::string& package_label,
-                                                     ResourceMap& resources) {
+                                                     ResourceMap& resources,
+                                                     ImageDecodeValidator image_validator) {
     for (const auto& [icon_id, rel] : style.icons) {
         const auto json_path = layer_path + ".style.icons." + icon_id;
         if (!IsSafeRelativePath(rel)) {
@@ -278,7 +287,7 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
             return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Icon resource is missing or outside the package directory"};
         }
-        if (!ValidateImageFile(*resolved)) {
+        if (!ValidateImageFile(*resolved, image_validator)) {
             return PackageProblem{package_label, *resolved, json_path,
                                   InvalidImageMessage(*resolved, "Icon image")};
         }
@@ -305,7 +314,7 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
             return PackageProblem{package_label, canonical_root / PathFromUtf8(*rel), json_path,
                                   "Image is missing or outside the package directory"};
         }
-        if (!ValidateImageFile(*resolved)) {
+        if (!ValidateImageFile(*resolved, image_validator)) {
             return PackageProblem{package_label, *resolved, json_path,
                                   InvalidImageMessage(*resolved, "Image")};
         }
@@ -348,7 +357,8 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
 std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
                                                      const std::filesystem::path& canonical_root,
                                                      const std::string& package_label,
-                                                     ResourceMap& resources) {
+                                                     ResourceMap& resources,
+                                                     ImageDecodeValidator image_validator) {
     for (const auto& [json_path, rel] : layer.package_sources) {
         const auto key = "package:" + rel;
         if (resources.contains(key)) {
@@ -364,7 +374,7 @@ std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
             return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Image source is missing or outside the package directory"};
         }
-        if (!ValidateImageFile(*resolved)) {
+        if (!ValidateImageFile(*resolved, image_validator)) {
             return PackageProblem{package_label, *resolved, json_path,
                                   InvalidImageMessage(*resolved, "Image source")};
         }
@@ -379,7 +389,8 @@ bool IsBuiltinId(std::string_view id) {
     return std::ranges::find(BuiltinIds, id) != BuiltinIds.end();
 }
 
-std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::path& package_dir) {
+std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::path& package_dir,
+                                                     ImageDecodeValidator image_validator) {
     const std::string fallback_label = Utf8FromPath(package_dir.filename());
     std::error_code ec;
     const auto canonical_root = std::filesystem::canonical(package_dir, ec);
@@ -426,7 +437,7 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
     const auto validate_layer = [&](const Layer& layer, const std::string& layer_path)
         -> std::optional<PackageProblem> {
         if (auto problem = ValidateStyleResources(layer.style, layer_path, canonical_root,
-                                                  manifest.id, resources)) {
+                                                  manifest.id, resources, image_validator)) {
             return problem;
         }
         for (const auto& group : layer.options) {
@@ -435,13 +446,15 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                     const auto opt_path =
                         layer_path + ".options." + group.id + ".choices." + choice.id;
                     if (auto problem = ValidateStyleResources(*choice.style, opt_path, canonical_root,
-                                                              manifest.id, resources)) {
+                                                              manifest.id, resources,
+                                                              image_validator)) {
                         return problem;
                     }
                 }
             }
         }
-        return ValidatePackageSources(layer, canonical_root, manifest.id, resources);
+        return ValidatePackageSources(layer, canonical_root, manifest.id, resources,
+                                      image_validator);
     };
 
     if (manifest.ui) {
@@ -459,7 +472,8 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                         std::move(resources), std::move(warnings)};
 }
 
-DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir) {
+DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir,
+                                   ImageDecodeValidator image_validator) {
     DiscoveryResult result;
     std::error_code ec;
     if (!std::filesystem::exists(themes_dir, ec) ||
@@ -478,7 +492,7 @@ DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir) {
     std::vector<PackageEntry> candidates;
     std::map<std::string, int, std::less<>> counts;
     for (const auto& child : children) {
-        auto loaded = LoadPackage(child);
+        auto loaded = LoadPackage(child, image_validator);
         if (auto* problem = std::get_if<PackageProblem>(&loaded)) {
             result.problems.push_back(std::move(*problem));
         } else {

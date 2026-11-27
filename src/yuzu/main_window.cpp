@@ -1001,13 +1001,17 @@ void MainWindow::InitializeTheme() {
             &DesktopTheme::ControllerRouter::Press);
 }
 
-void MainWindow::ApplyTheme(bool reload_catalog) {
+void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
+    std::optional<DesktopTheme::Catalog> reloaded_catalog;
     if (reload_catalog) {
         QFile classic(QStringLiteral(":/themes/classic/theme.json"));
         const QByteArray bytes = classic.open(QIODevice::ReadOnly) ? classic.readAll() : QByteArray{};
+        auto image_validator = +[](const std::filesystem::path& path, std::string& error) {
+            return !DesktopTheme::ReadPackageImage(path, error).isNull();
+        };
         auto catalog = DesktopTheme::BuildCatalog(
             std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
-            Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes");
+            Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes", image_validator);
         if (catalog.builtin_error) {
             LOG_ERROR(Frontend, "Built-in theme 'classic' is invalid: {} {}",
                       catalog.builtin_error->path, catalog.builtin_error->message);
@@ -1027,8 +1031,13 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
                      Common::FS::PathToUTF8String(entry.listed_dir),
                      Common::FS::PathToUTF8String(entry.root));
         }
-        auto resources = DesktopTheme::ResourceIndex(catalog);
-        theme_host->SetPackages(std::move(catalog.manifests), std::move(resources));
+        if (allow_layer_recovery) {
+            auto resources = DesktopTheme::ResourceIndex(catalog);
+            theme_host->SetPackages(std::move(catalog.manifests), std::move(resources),
+                                    std::move(catalog.warning_counts));
+        } else {
+            reloaded_catalog = std::move(catalog);
+        }
     }
 
     DesktopTheme::ThemeChoice choice;
@@ -1049,14 +1058,27 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
     case Settings::GameListMode::TreeView:
         break;
     }
-    choice = DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
+    const auto& mode_manifests =
+        reloaded_catalog ? reloaded_catalog->manifests : theme_host->Packages();
+    choice = DesktopTheme::ChoiceForMode(choice, mode_name, mode_manifests);
 
     const QSize ui_size = ui->centralwidget->size();
     const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
-    if (const auto problem = theme_host->ApplyWithLayerRecovery(choice, ui_size, library_size)) {
-        // Classic itself failed or no layer could recover: keep direct GameList with error in log.
-        LOG_ERROR(Frontend, "Theme '{}' not applied (direct GameList fallback): {} {}",
-                  problem->package, problem->json_path, problem->message);
+    std::optional<DesktopTheme::ApplyProblem> problem;
+    if (reloaded_catalog) {
+        auto resources = DesktopTheme::ResourceIndex(*reloaded_catalog);
+        problem = theme_host->ReloadTransactional(
+            std::move(reloaded_catalog->manifests), std::move(resources),
+            std::move(reloaded_catalog->warning_counts), choice, ui_size, library_size);
+    } else if (allow_layer_recovery) {
+        problem = theme_host->ApplyWithLayerRecovery(choice, ui_size, library_size);
+    } else {
+        problem = theme_host->Apply(choice, ui_size, library_size);
+    }
+    if (problem) {
+        // Opening fallback keeps direct GameList; reload/switch preserves the active composition.
+        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
+                  problem->message);
         QMessageBox::warning(
             this, tr("Theme"),
             tr("The theme \"%1\" could not be applied (%2): %3")
@@ -1070,7 +1092,7 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
 }
 
 void MainWindow::OnReloadTheme() {
-    ApplyTheme(true);
+    ApplyTheme(true, false);
 }
 
 void MainWindow::InitializeWidgets() {

@@ -37,7 +37,8 @@ struct Catalog {
 // `classic_bytes` is the shipped theme.json of the built-in Classic package; `themes_dir` is the
 // user's themes/ folder (missing is fine).
 [[nodiscard]] Catalog BuildCatalog(std::string_view classic_bytes,
-                                   const std::filesystem::path& themes_dir);
+                                   const std::filesystem::path& themes_dir,
+                                   ImageDecodeValidator image_validator = nullptr);
 
 // With no saved variant, the saved list mode picks one: "grid" and "carousel" name a variant of the
 // library layer when the package has one; "tree" (and any other mode) is the base layout.
