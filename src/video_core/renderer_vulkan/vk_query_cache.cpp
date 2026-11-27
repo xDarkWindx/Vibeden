@@ -529,7 +529,9 @@ private:
             namespace RV = VideoCommon::RenderView;
             const u64 seen = RV::checks.samples_seals_posted[static_cast<std::size_t>(cause)].fetch_add(
                 1, std::memory_order_relaxed);
-            if (RV::SealOnRenderIsDefect(cause, t_wfi_sync_targets != nullptr) && seen < 8) {
+            if (RV::SealOnRenderIsDefect(cause, t_wfi_sync_targets != nullptr,
+                                         VideoCommon::E2SamplesBudget::seals_paid.load(std::memory_order_relaxed)) &&
+                seen < 8) {
                 LOG_ERROR(Render_Vulkan,
                           "[RenderThread] the samples counter sealed ({}) inside posted packet {} (render_thread=on): "
                           "the samples budget should have kept it on E",

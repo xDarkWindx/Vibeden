@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "common/scope_exit.h"
+#include "video_core/e2_samples_budget.h"
 #include "video_core/map_generation.h"
 #include "video_core/mesh_draw.h"
 #include "video_core/query_cache/sample_segments.h"
@@ -1586,6 +1587,26 @@ public:
     void Invalidate() {
         valid = false;
     }
+    /// docs/critical-path-study.md 10.37.2 item 2 (E2-2b, e2_samples_budget=e2-2, never with EDEN_QUERY_SEGMENT_VALUES=1):
+    /// at a tail's limit of steps (a step or a reset's zeroing) or of reports, instead of refusing, the budget pays one
+    /// packet and gives the limit back whole; R then seals there (SealOnRenderIsDefect lets slices, reset and full). It
+    /// keeps the reports, the regions and `tail_has_report` (a superset). The real tail seals one step (one report) after
+    /// the budget paid at the latest, and each later one at most every MaxSlices (MaxReports) while the budget pays every
+    /// MaxSlices - 1 (MaxReports - 1): the seals on R never outnumber the packets paid, so the ring keeps a free slot and
+    /// R never drains. Set once, before anything is posted. Off: every limit refuses as before.
+    void SetRecharge(bool on) noexcept {
+        recharge = on;
+    }
+    [[nodiscard]] bool Recharging() const noexcept {
+        return recharge;
+    }
+    /// The packets paid by a recharge so far (E's; the statistics count them in E2SamplesBudget::counters).
+    [[nodiscard]] std::uint64_t RechargedSlices() const noexcept {
+        return recharged_slices;
+    }
+    [[nodiscard]] std::uint64_t RechargedReports() const noexcept {
+        return recharged_reports;
+    }
     [[nodiscard]] bool TryReserveClear() {
         return TryReserveStep();
     }
@@ -1596,6 +1617,7 @@ public:
     /// A report of [address, address + width): a packet only when it may seal (it may cross the superset, or the regions
     /// are not known); one report always. The region is added to the superset once (L4-D15).
     [[nodiscard]] bool TryReserveQuery(std::uint64_t address, std::uint64_t width) {
+        RechargeReports();
         if (QueryWouldFail()) {
             return false;
         }
@@ -1627,6 +1649,7 @@ public:
         if (room.last_is_zeroing) {
             return true; // AlreadyZero: no step
         }
+        RechargeSlices(); // E2-2b: a zeroing on a full tail seals it on R (ResetTail), paid here
         if (room.slices <= Margin) {
             return false;
         }
@@ -1686,6 +1709,7 @@ private:
         return TryReserveStep();
     }
     [[nodiscard]] bool TryReserveStep() {
+        RechargeSlices();
         if (!HasStepRoom()) {
             return false;
         }
@@ -1694,10 +1718,36 @@ private:
         room.last_is_zeroing = false;
         return true;
     }
+    /// E2-2b: one packet for a whole tail of steps, with strict room left for the step itself (more than Margin packets
+    /// after the payment) and a bank slot for it.
+    void RechargeSlices() {
+        if (!recharge || !valid || needs_refresh || room.slices > Margin || room.packets <= Margin + 1 ||
+            room.bank_slots <= Margin) {
+            return;
+        }
+        --room.packets;
+        room.slices = Samples::MaxSlices;
+        ++recharged_slices;
+        E2SamplesBudget::Counters::Add(E2SamplesBudget::counters.recharged_slices, 1);
+    }
+    /// E2-2b: one packet for a whole tail of reports (a report takes no bank slot); the report may still spend its own
+    /// packet for a crossing after it.
+    void RechargeReports() {
+        if (!recharge || !valid || needs_refresh || room.reports > Margin || room.packets <= Margin + 1) {
+            return;
+        }
+        --room.packets;
+        room.reports = Samples::MaxReports;
+        ++recharged_reports;
+        E2SamplesBudget::Counters::Add(E2SamplesBudget::counters.recharged_reports, 1);
+    }
     SamplesPressure room{};
     bool valid{};
     bool needs_refresh{};
     bool last_query_spent_packet{true};
+    bool recharge{};
+    std::uint64_t recharged_slices{};
+    std::uint64_t recharged_reports{};
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1770,8 +1820,14 @@ enum class AcrPath : std::uint8_t { SlowCatchUp, FastSkipNoOp, FastPostEnd };
 enum class SealCause : std::uint8_t { Cross, Full, Slices, Reset, Other, Sync, Count };
 inline constexpr std::array<const char*, 6> SealCauseNames{"cross", "full", "slices", "reset", "other", "sync"};
 static_assert(SealCauseNames.size() == static_cast<std::size_t>(SealCause::Count));
-/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged).
-[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause, bool posted_wfi = false) noexcept {
+/// Whether a seal of this cause inside a posted packet breaks the contract (it is logged). `seals_paid`: E2-2b in effect
+/// (E2SamplesBudget::seals_paid, docs/critical-path-study.md 10.37.2): a seal at a tail's limit of steps (a step or a
+/// reset) or of reports was paid by the budget; any other cause still breaks it.
+[[nodiscard]] constexpr bool SealOnRenderIsDefect(SealCause cause, bool posted_wfi = false,
+                                                  bool seals_paid = false) noexcept {
+    if (seals_paid && (cause == SealCause::Slices || cause == SealCause::Reset || cause == SealCause::Full)) {
+        return false;
+    }
     return cause != SealCause::Cross && !(posted_wfi && cause == SealCause::Sync);
 }
 /// L4-0 (docs/draw-path-plan.md 32.49 item 2, 32.53): the places E waits for R besides a catch-up entry.
@@ -2140,7 +2196,9 @@ inline CheckCounters checks;
 
 /// The samples seals part of the "Render thread" line: cross per second, the others as counts (must be 0). Empty with
 /// none in the window and the policy not on.
-[[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always) {
+/// `seals_paid` (E2-2b in effect): full, slices and reset are said as paid, and only other must be 0.
+[[nodiscard]] inline std::string FormatSamplesSeals(const CheckSnapshot& c, double seconds, bool always,
+                                                    bool seals_paid = false) {
     std::uint64_t total = c.samples_reports_no_packet;
     for (const std::uint64_t value : c.samples_seals_posted) {
         total += value;
@@ -2150,6 +2208,14 @@ inline CheckCounters checks;
     }
     using ShaderBuildStats::Fixed;
     const auto at = [&](SealCause cause) { return c.samples_seals_posted[static_cast<std::size_t>(cause)]; };
+    if (seals_paid) {
+        return "; samples seals in a posted packet: cross " +
+               Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
+               "/s; paid by e2_samples_budget: full " + std::to_string(at(SealCause::Full)) + ", slices " +
+               std::to_string(at(SealCause::Slices)) + ", reset " + std::to_string(at(SealCause::Reset)) +
+               "; must be 0: other " + std::to_string(at(SealCause::Other)) + "; reports without packet " +
+               Fixed(seconds > 0.0 ? static_cast<double>(c.samples_reports_no_packet) / seconds : 0.0, 0) + "/s";
+    }
     return "; samples seals in a posted packet: cross " +
            Fixed(seconds > 0.0 ? static_cast<double>(at(SealCause::Cross)) / seconds : 0.0, 0) +
            "/s; must be 0: full " + std::to_string(at(SealCause::Full)) + ", slices " +

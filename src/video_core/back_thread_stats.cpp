@@ -369,10 +369,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const std::uint64_t run_ahead_writes =
             RenderPages::counters.run_ahead_writes.exchange(0, std::memory_order_relaxed);
         // L4-1: a samples seal on R other than a crossing breaks the budget's contract (must be 0): the line's alarm.
+        // docs/critical-path-study.md 10.37.2: with e2_samples_budget=e2-2 in effect, full, slices and reset were paid.
+        const bool seals_paid = E2SamplesBudget::seals_paid.load(std::memory_order_relaxed);
         bool seal_alarm = false;
         for (std::size_t i = 0; i < static_cast<std::size_t>(RenderView::SealCause::Count); ++i) {
-            seal_alarm = seal_alarm || (RenderView::SealOnRenderIsDefect(static_cast<RenderView::SealCause>(i)) &&
-                                        view.samples_seals_posted[i] != 0);
+            seal_alarm = seal_alarm ||
+                         (RenderView::SealOnRenderIsDefect(static_cast<RenderView::SealCause>(i), false, seals_paid) &&
+                          view.samples_seals_posted[i] != 0);
         }
         // docs/critical-path-study.md 10.40: E's zpass bit against R's register (must be 0) is an alarm of the line too.
         const E2SamplesBudget::Snapshot e2_samples = E2SamplesBudget::counters.Take();
@@ -388,7 +391,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        : std::string{},
                    RenderView::FormatAcr(view, seconds, render.mode == RenderThread::Mode::On),
                    RenderView::FormatWaits(view, seconds, ticks_per_us, render.mode == RenderThread::Mode::On),
-                   RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On),
+                   RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On, seals_paid),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On),
                    // docs/critical-path-study.md 10.31: empty with e2_draw_path=off.
@@ -399,8 +402,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,
                        static_cast<E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget),
-                       render.mode == RenderThread::Mode::On,
-                       E2SamplesBudget::seals_paid.load(std::memory_order_relaxed)));
+                       render.mode == RenderThread::Mode::On, seals_paid));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

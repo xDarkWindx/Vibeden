@@ -1022,6 +1022,11 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         if (render_thread_on) {
             e2_samples_budget = selected;
             const bool diagnose_values = query_cache_runtime.SamplesDiagnoseValues();
+            // E2-2b: before any packet is posted (the budget is E's; the flag is read by the query cache's seal alarm and
+            // the statistics).
+            const bool recharges = E2SB::Recharges(selected, diagnose_values);
+            samples_budget.SetRecharge(recharges);
+            E2SB::seals_paid.store(recharges, std::memory_order_relaxed);
             LOG_INFO(Render_Vulkan,
                      "[E2SamplesBudget] e2_samples_budget={} (experiment, docs/critical-path-study.md 10.37.2; origin: "
                      "EDEN_POLICY, the default is off): a posted draw or clear with its zpass counter off is not charged to the samples budget{}; "

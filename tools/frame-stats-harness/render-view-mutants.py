@@ -205,7 +205,7 @@ MUTATIONS = {
     "l41-seal-cross-is-defect": ("    return cause != SealCause::Cross;", "    return ((void)cause, true);"),
     "l41-seal-other-not-defect": ("    return cause != SealCause::Cross;", "    return cause != SealCause::Cross && cause != SealCause::Other;"),
     "l41-seal-take-keeps": ("            s.samples_seals_posted[i] = take(samples_seals_posted[i]);", "            s.samples_seals_posted[i] = samples_seals_posted[i].load(std::memory_order_relaxed);"),
-    "l41-seal-line-reset-as-slices": ("std::to_string(at(SealCause::Reset))", "std::to_string(at(SealCause::Slices))"),
+    "l41-seal-line-reset-as-slices": ("std::to_string(at(SealCause::Reset)) + \", other \"", "std::to_string(at(SealCause::Slices)) + \", other \""),
     # L4-0: E's timed waits and their line.
     "l40-no-end-stamp": ("            const std::uint64_t end = clock();\n            counter->fetch_add(end > start ? end - start : 0, std::memory_order_relaxed);",
                          "            counter->fetch_add(0, std::memory_order_relaxed);"),
@@ -327,7 +327,7 @@ MUTATIONS = {
     "sd-discard-restores-too-much": ("            room.slices = Samples::MaxSlices; // Discard", "            room.slices = Samples::MaxSlices + 1; // Discard"),
     "sd-already-zero-spends": ("        if (room.last_is_zeroing) {\n            return true; // AlreadyZero: no step\n        }\n", ""),
     "sd-zeroing-not-recorded": ("        --room.slices;\n        room.last_is_zeroing = true;", "        --room.slices;"),
-    "sd-step-keeps-zeroing": ("        room.last_is_zeroing = false;\n        return true;\n    }\n    SamplesPressure room{};", "        return true;\n    }\n    SamplesPressure room{};"),
+    "sd-step-keeps-zeroing": ("        --room.bank_slots;\n        room.last_is_zeroing = false;\n        return true;\n    }", "        --room.bank_slots;\n        return true;\n    }"),
     "sd-query-keeps-zeroing": ("        room.tail_has_report = true;\n        room.last_is_zeroing = false;", "        room.tail_has_report = true;"),
     "sd-query-tail-not-set": ("        room.tail_has_report = true;\n        room.last_is_zeroing = false;", "        room.last_is_zeroing = false;"),
     "sd-region-duplicated": ("        if (!HasRegion(address, width)) {", "        if (true) {"),
