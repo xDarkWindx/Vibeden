@@ -1029,8 +1029,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             E2SB::seals_paid.store(recharges, std::memory_order_relaxed);
             LOG_INFO(Render_Vulkan,
                      "[E2SamplesBudget] e2_samples_budget={} (experiment, docs/critical-path-study.md 10.37.2; origin: "
-                     "EDEN_POLICY, the default is off): a posted draw or clear with its zpass counter off is not charged to the samples budget{}; "
-                     "counted on the Render thread line",
+                     "EDEN_POLICY, the default is off): a posted draw or clear with its zpass counter off is not charged "
+                     "to the samples budget{}; counted on the Render thread line",
                      E2SB::Name(selected),
                      selected != E2SB::Mode::Full ? ""
                      : diagnose_values
@@ -2077,7 +2077,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget
     }
-    if (!zpass_charged) {
+    if (!zpass_charged && VideoCommon::BackStats::Enabled()) {
         VideoCommon::E2SamplesBudget::Counters::Add(VideoCommon::E2SamplesBudget::counters.uncharged_draws, 1);
     }
     v.synced_at_catchup = false; // PD2-SYNC-DIRTY: the packet carries the view's next move
@@ -2556,7 +2556,7 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
         return false;
     }
     slot->zpass_charged = zpass_charged;
-    if (!zpass_charged) {
+    if (!zpass_charged && VideoCommon::BackStats::Enabled()) {
         VideoCommon::E2SamplesBudget::Counters::Add(VideoCommon::E2SamplesBudget::counters.uncharged_clears, 1);
     }
     // E's part of the legacy entry: its memory manager's cache; the periodic submission is R's (MaybeSubmitAfterPlay).
@@ -3156,10 +3156,10 @@ bool RasterizerVulkan::PreparesZpass(bool slot_bit, bool register_enabled, std::
         static std::atomic<std::uint64_t> seen{};
         if (const std::uint64_t count = seen.fetch_add(1, std::memory_order_relaxed); count < 8) {
             LOG_ERROR(Render_Vulkan,
-                      "[E2SamplesBudget] posted packet {}: E charged the samples budget {} but R's zpass register is {} "
-                      "(must not differ); PrepareCounter runs {} ({} so far)",
-                      packet, slot_bit ? "(zpass on)" : "nothing (zpass off)", register_enabled ? "on" : "off",
-                      E2SB::RenderPrepares(slot_bit, register_enabled) ? "anyway" : "not", count + 1);
+                      "[E2SamplesBudget] posted packet {}: E saw zpass {} (charged the samples budget: {}) but R's "
+                      "zpass register is {} (must not differ); PrepareCounter runs ({} so far)",
+                      packet, slot_bit ? "on" : "off", slot_bit ? "yes" : "no", register_enabled ? "on" : "off",
+                      count + 1);
         }
     }
     return E2SB::RenderPrepares(slot_bit, register_enabled);
