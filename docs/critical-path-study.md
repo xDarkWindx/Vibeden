@@ -1554,6 +1554,13 @@ Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128
 - **Leitura da limpeza (10.55): aprovada.** Conferido: `maxwell_3d.cpp`/`.h` voltaram idênticos ao de antes do E2-1
   (`9dfe157`); o que difere em `render_view.h` e `vk_rasterizer.cpp` contra essa base é do E2-2 e posterior. O planejador
   acertou `handoff-tester.md` 1 e a linha do D1 em `findings.md`, que citavam o que saiu.
+- **STOP do EXP35 decidido: relaxado declarado (opção a; `AGENTS.md` 4.1).** O codador mostrou que, com
+  `collect-clean`/`collect-all`, uma página limpa escrita pela CPU no meio de uma lista já em execução só chega aos
+  caches no próximo `InvalidateGPUCache` (submit, fence, sync de leitura, `MemOpB`); o acquire de semáforo do
+  `puller.cpp` não aplica as seguradas. É a janela que o `mirror` já aceita para páginas da GPU, agora também para as
+  limpas, e o `EXP35` da referência roda assim. Não se fecha com custo no acquire. Rastro: com um modo `collect-*`
+  ativo, o acquire de semáforo conta quando há escrita coletada e não aplicada (`ForEachHeld` não vazio ou
+  `PendingApplies` ≠ 0), na linha `Held write answers`; o que derruba inclui esse contador acompanhar imagem errada.
 
 ### 10.55 Relato: limpeza de 10.52 (E2-3, E2-1 e a chave do D1 apagados) (codador, 2026-11-27; `a765c36..3430221`)
 
