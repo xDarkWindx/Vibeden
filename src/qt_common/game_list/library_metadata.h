@@ -6,7 +6,6 @@
 #include <filesystem>
 #include <string>
 
-#include <QImage>
 #include <QString>
 
 #include "common/common_types.h"
@@ -15,7 +14,8 @@ namespace QtCommon::GameList {
 
 struct LibraryMetadata {
     QString title;
-    QImage icon;
+    QString description;
+    QString icon_path;
 };
 
 [[nodiscard]] bool IsExtractedNCAMain(const std::string& file_name);

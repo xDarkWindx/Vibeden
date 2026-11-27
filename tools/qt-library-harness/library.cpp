@@ -411,7 +411,7 @@ void ExercisePokopiaMetadata() {
     // Baseline without overrides: loader title -> 16-hex ID -> folder name ("exefs")
     const auto empty_meta =
         QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
-    CHECK(empty_meta.title.isEmpty() && empty_meta.icon.isNull());
+    CHECK(empty_meta.title.isEmpty() && empty_meta.icon_path.isEmpty());
     CHECK(QtCommon::GameList::ResolveDisplayName(main_utf8, launch_path, empty_meta.title,
                                                    "Loader Title", pokopia_id) ==
           QStringLiteral("Loader Title"));
@@ -433,7 +433,7 @@ void ExercisePokopiaMetadata() {
         f.write("not-a-png");
     }
     const auto by_id = QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
-    CHECK(by_id.title == QStringLiteral("Pokopia By ID") && by_id.icon.isNull());
+    CHECK(by_id.title == QStringLiteral("Pokopia By ID") && by_id.icon_path.isEmpty());
 
     // Per-copy vibeden-game.json overrides title and supplies a valid PNG icon
     QImage valid_icon(16, 16, QImage::Format_ARGB32);
@@ -446,7 +446,8 @@ void ExercisePokopiaMetadata() {
     }
     const auto override_meta =
         QtCommon::GameList::FindLibraryMetadata(main_utf8, pokopia_id, config_dir);
-    CHECK(override_meta.title == QStringLiteral("Pokémon Pokopia") && !override_meta.icon.isNull());
+    CHECK(override_meta.title == QStringLiteral("Pokémon Pokopia") &&
+          override_meta.icon_path.endsWith(QStringLiteral("pokopia.png")));
     const QString custom_display = QtCommon::GameList::ResolveDisplayName(
         main_utf8, launch_path, override_meta.title, "Loader Title", pokopia_id);
     CHECK(custom_display == QStringLiteral("Pokémon Pokopia"));
@@ -533,7 +534,7 @@ void ExerciseZeroId() {
     }
     const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
     const auto zero = QtCommon::GameList::FindLibraryMetadata(main_path.toStdString(), 0, config_dir);
-    CHECK(zero.title.isEmpty() && zero.icon.isNull());
+    CHECK(zero.title.isEmpty() && zero.icon_path.isEmpty());
     // A real ID still finds its own directory, so the zero guard is the only difference.
     const QString own_dir = root.filePath(QStringLiteral("config/library-metadata/0000000000000001"));
     CHECK(QDir().mkpath(own_dir));
@@ -600,26 +601,28 @@ void ExerciseMetadataChain() {
     const QString copy_json = QDir(exefs).filePath(QStringLiteral("vibeden-game.json"));
     const QString id_json = QDir(by_id).filePath(QStringLiteral("metadata.json"));
     const auto find = [&] { return QtCommon::GameList::FindLibraryMetadata(main_path, id, config_dir); };
-    const auto top_left = [](const QImage& image) { return image.pixelColor(0, 0).name(); };
 
     // The copy supplies only a title, the ID file supplies title and icon: field by field.
     WritePng(QDir(by_id).filePath(QStringLiteral("blue.png")), Qt::blue);
     WriteText(id_json, R"({"title":"ID Title","icon":"blue.png"})");
     WriteText(copy_json, R"({"title":"Copy Title"})");
     auto result = find();
-    CHECK(result.title == QStringLiteral("Copy Title") && top_left(result.icon) == QStringLiteral("#0000ff"));
+    CHECK(result.title == QStringLiteral("Copy Title") &&
+          result.icon_path.endsWith(QStringLiteral("blue.png")));
 
     // A valid copy icon wins over a valid ID icon.
     WritePng(QDir(exefs).filePath(QStringLiteral("red.png")), Qt::red);
     WriteText(copy_json, R"({"icon":"red.png"})");
     result = find();
-    CHECK(result.title == QStringLiteral("ID Title") && top_left(result.icon) == QStringLiteral("#ff0000"));
+    CHECK(result.title == QStringLiteral("ID Title") &&
+          result.icon_path.endsWith(QStringLiteral("red.png")));
 
     // Wrongly typed fields are ignored with a warning naming the file and the field.
     logged_warnings.clear();
     WriteText(copy_json, R"({"title":123,"icon":["red.png"]})");
     result = find();
-    CHECK(result.title == QStringLiteral("ID Title") && top_left(result.icon) == QStringLiteral("#0000ff"));
+    CHECK(result.title == QStringLiteral("ID Title") &&
+          result.icon_path.endsWith(QStringLiteral("blue.png")));
     CHECK(WarnedAbout("vibeden-game.json: field 'title' must be text"));
     CHECK(WarnedAbout("vibeden-game.json: field 'icon' must be text"));
 

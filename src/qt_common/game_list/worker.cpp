@@ -223,8 +223,9 @@ QList<QStandardItem*> MakeGameListEntry(const std::string& path, const std::stri
 
     u64 play_time = play_time_manager.GetPlayTime(program_id);
     return QList<QStandardItem*>{
-        new GameListItemPath(launch_path, icon, display_name,
-                             file_type_string, program_id, play_time, patch_versions, metadata.icon),
+        new GameListItemPath(launch_path, icon, display_name, file_type_string, program_id,
+                             play_time, patch_versions, metadata.icon_path,
+                             metadata.description),
         new GameListItem(file_type_string),
         new GameListItemSize(size),
         new GameListItemPlayTime(play_time),

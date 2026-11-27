@@ -58,6 +58,13 @@ LibraryMetadata ReadLibraryMetadata(const QString& path) {
         LOG_WARNING(Frontend, "Library metadata {}: field 'title' must be text, ignored",
                     path.toStdString());
     }
+    const auto desc_value = metadata.value(QStringLiteral("description"));
+    if (desc_value.isString()) {
+        result.description = desc_value.toString().trimmed();
+    } else if (!desc_value.isUndefined()) {
+        LOG_WARNING(Frontend, "Library metadata {}: field 'description' must be text, ignored",
+                    path.toStdString());
+    }
     const auto icon_value = metadata.value(QStringLiteral("icon"));
     if (!icon_value.isString()) {
         if (!icon_value.isUndefined()) {
@@ -83,15 +90,16 @@ LibraryMetadata ReadLibraryMetadata(const QString& path) {
         !icon_path.isEmpty() &&
         QFileInfo(icon_path).absolutePath() == manifest.dir().canonicalPath() &&
         icon_file.isFile() && icon_file.size() <= max_image_bytes) {
-        // The extension was checked above: fix the decoder by it so the content cannot pick another.
+        // Validate header dimensions only; defer pixel decode to MediaProvider on demand.
         QImageReader reader(icon_path, suffix == QStringLiteral("png") ? "png" : "jpeg");
         reader.setDecideFormatFromContent(false);
         const auto size = reader.size();
-        if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
-            result.icon = reader.read();
+        if (size.isValid() && size.width() > 0 && size.height() > 0 && size.width() <= 4096 &&
+            size.height() <= 4096) {
+            result.icon_path = icon_path;
         }
     }
-    if (result.icon.isNull()) {
+    if (result.icon_path.isEmpty()) {
         LOG_WARNING(Frontend, "Invalid library icon in {}", path.toStdString());
     }
     return result;
@@ -105,7 +113,9 @@ LibraryMetadata FindLibraryMetadata(const std::string& path, u64 program_id,
         metadata =
             ReadLibraryMetadata(main_file.dir().filePath(QStringLiteral("vibeden-game.json")));
     }
-    if (program_id != 0 && (metadata.title.isEmpty() || metadata.icon.isNull())) {
+    if (program_id != 0 &&
+        (metadata.title.isEmpty() || metadata.description.isEmpty() ||
+         metadata.icon_path.isEmpty())) {
         const auto directory =
             config_dir / "library-metadata" / fmt::format("{:016X}", program_id);
         auto by_id = ReadLibraryMetadata(
@@ -113,8 +123,11 @@ LibraryMetadata FindLibraryMetadata(const std::string& path, u64 program_id,
         if (metadata.title.isEmpty()) {
             metadata.title = std::move(by_id.title);
         }
-        if (metadata.icon.isNull()) {
-            metadata.icon = std::move(by_id.icon);
+        if (metadata.description.isEmpty()) {
+            metadata.description = std::move(by_id.description);
+        }
+        if (metadata.icon_path.isEmpty()) {
+            metadata.icon_path = std::move(by_id.icon_path);
         }
     }
     return metadata;
