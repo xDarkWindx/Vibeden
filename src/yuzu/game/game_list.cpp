@@ -26,6 +26,7 @@
 #include <qlayoutitem.h>
 
 #include "common/common_types.h"
+#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/file_sys/patch_manager.h"
@@ -42,6 +43,7 @@
 #include "yuzu/game/game_tree.h"
 #include "yuzu/game/search_field.h"
 #include "yuzu/main_window.h"
+#include "yuzu/theme/media_provider.h"
 #include "yuzu/util/controller_navigation.h"
 
 GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvider* provider_,
@@ -51,6 +53,8 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
       play_time_manager{play_time_manager_}, system{system_} {
 
     this->main_window = parent;
+    media_provider = std::make_unique<DesktopTheme::MediaProvider>(
+        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media", this);
     layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
@@ -237,6 +241,9 @@ bool GameList::IsEmpty() const {
 }
 
 void GameList::OnPopulate() {
+    if (media_provider) {
+        media_provider->CancelAll();
+    }
     if (!populating) {
         population_cursor = CaptureCursor();
         populating = true;
@@ -281,6 +288,7 @@ void GameList::UnloadController() {
 void GameList::ResetViewMode() {
     const auto mode = mode_override.value_or(UISettings::values.game_list_mode.GetValue());
     if (m_currentView && game_list_mode == mode) {
+        ScheduleLegacyIcons();
         return;
     }
     auto cursor = populating ? population_cursor : CaptureCursor();
@@ -441,6 +449,7 @@ void GameList::OnPopulatingCompleted(const QStringList& watch_list) {
     populating = false;
     m_currentView->setEnabled(true);
     OnTextChanged(search_field->filterText());
+    ScheduleLegacyIcons();
     const auto cursor = std::exchange(population_cursor, LibraryCursor{});
     emit ShowList(!IsEmpty());
     RestoreCursor(cursor);
@@ -710,6 +719,66 @@ void GameList::ToggleFavorite(u64 program_id) {
                          tree_view->header()->sortIndicatorOrder());
     }
     OnTextChanged(search_field->filterText());
+    ScheduleLegacyIcons();
+}
+
+void GameList::ScheduleLegacyIcons() {
+    if (!media_provider || !item_model) {
+        return;
+    }
+    const u32 size = UISettings::values.game_icon_size.GetValue();
+    if (size == 0) {
+        media_provider->CancelAll();
+        last_legacy_icon_size = 0;
+        return;
+    }
+    const bool size_changed = (size != last_legacy_icon_size);
+    last_legacy_icon_size = size;
+    const double dpr = devicePixelRatioF() > 0.0 ? devicePixelRatioF() : 1.0;
+
+    auto* root = item_model->invisibleRootItem();
+    for (int folder_row = 0; folder_row < root->rowCount(); ++folder_row) {
+        auto* folder = root->child(folder_row);
+        if (folder == nullptr) {
+            continue;
+        }
+        for (int child_row = 0; child_row < folder->rowCount(); ++child_row) {
+            auto* child = folder->child(child_row, 0);
+            if (child == nullptr ||
+                child->type() != static_cast<int>(GameListItemType::Game)) {
+                continue;
+            }
+            if (!size_changed) {
+                const auto existing = child->QStandardItem::data(Qt::DecorationRole);
+                if (existing.isValid() && !existing.isNull()) {
+                    continue;
+                }
+            }
+            const auto src =
+                child->data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
+            if (src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
+                continue;
+            }
+            QPersistentModelIndex persistent_idx(child->index());
+            DesktopTheme::MediaRequest req;
+            req.receiver = this;
+            req.slot_id = QStringLiteral("legacy:%1:%2").arg(folder_row).arg(child_row);
+            req.program_id = child->data(GameListItemPath::ProgramIdRole).toULongLong();
+            req.custom_icon_path = src.file_path;
+            req.encoded_icon_bytes = src.encoded_bytes;
+            req.sources = {"icon"};
+            req.logical_width = static_cast<int>(size);
+            req.logical_height = static_cast<int>(size);
+            req.dpr = dpr;
+            req.fit = DesktopTheme::Fit::Contain;
+            req.callback = [this, persistent_idx](const DesktopTheme::MediaResult& result) {
+                if (persistent_idx.isValid() && !result.pixmap.isNull()) {
+                    item_model->setData(persistent_idx, result.pixmap, Qt::DecorationRole);
+                }
+            };
+            media_provider->Request(std::move(req));
+        }
+    }
 }
 
 void GameList::PopupContextMenu(const QPoint& menu_location) {

@@ -53,6 +53,10 @@ class ManualContentProvider;
 class VfsFilesystem;
 } // namespace FileSys
 
+namespace DesktopTheme {
+class MediaProvider;
+} // namespace DesktopTheme
+
 enum class GameListOpenTarget {
     SaveData,
     ModData,
@@ -222,11 +226,14 @@ private:
     void AddFavoritesPopup(QMenu& context_menu);
 
     void RetranslateUI();
+    void ScheduleLegacyIcons();
 
     friend class GameListSearchField;
 
     std::shared_ptr<FileSys::VfsFilesystem> vfs;
     FileSys::ManualContentProvider* provider;
+    std::unique_ptr<DesktopTheme::MediaProvider> media_provider;
+    u32 last_legacy_icon_size = 0;
     GameListSearchField* search_field = nullptr;
     QAction* play_action = nullptr;
     QAction* properties_action = nullptr;

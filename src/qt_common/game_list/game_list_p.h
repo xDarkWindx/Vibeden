@@ -96,6 +96,9 @@ public:
     static constexpr int IconSourceRole = SortRole + 6;
 
     GameListItemPath() = default;
+    GameListItemPath(const GameListItemPath& other)
+        : GameListItem(other), cached_icon(other.cached_icon),
+          cached_icon_size(other.cached_icon_size) {}
     GameListItemPath(const QString& game_path, const std::vector<u8>& picture_data,
                      const QString& game_name, const QString& game_type, u64 program_id,
                      u64 play_time, const QString& patch_versions,
@@ -141,57 +144,35 @@ public:
         return static_cast<int>(GameListItemType::Game);
     }
 
+    QStandardItem* clone() const override {
+        return new GameListItemPath(*this);
+    }
+
     void setData(const QVariant& value, int role = Qt::UserRole + 1) override {
         if (role == IconSourceRole || role == Qt::DecorationRole) {
             cached_icon.reset();
             cached_icon_size = 0;
+        }
+        if (role == IconSourceRole) {
+            GameListItem::setData({}, Qt::DecorationRole);
         }
         GameListItem::setData(value, role);
     }
 
     QVariant data(int role) const override {
         if (role == Qt::DecorationRole) {
-            const auto explicit_deco = GameListItem::data(Qt::DecorationRole);
-            if (explicit_deco.isValid() && !explicit_deco.isNull()) {
-                return explicit_deco;
-            }
             const u32 size = UISettings::values.game_icon_size.GetValue();
             if (size == 0) {
                 return {};
             }
+            const auto explicit_deco = GameListItem::data(Qt::DecorationRole);
+            if (explicit_deco.isValid() && !explicit_deco.isNull()) {
+                return explicit_deco;
+            }
             if (cached_icon && cached_icon_size == size) {
                 return *cached_icon;
             }
-            const auto src = GameListItem::data(IconSourceRole).value<GameListIconSource>();
-            QPixmap picture;
-            if (!src.file_path.isEmpty()) {
-                const QString suffix = QFileInfo(src.file_path).suffix().toLower();
-                if (suffix == QStringLiteral("png") || suffix == QStringLiteral("jpg") ||
-                    suffix == QStringLiteral("jpeg")) {
-                    QImageReader reader(src.file_path,
-                                        suffix == QStringLiteral("png") ? "png" : "jpeg");
-                    reader.setDecideFormatFromContent(false);
-                    const QImage img = reader.read();
-                    if (!img.isNull()) {
-                        picture = QPixmap::fromImage(
-                            img.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-                    }
-                }
-            }
-            if (picture.isNull() && !src.encoded_bytes.isEmpty()) {
-                if (picture.loadFromData(
-                        reinterpret_cast<const uchar*>(src.encoded_bytes.constData()),
-                        static_cast<u32>(src.encoded_bytes.size()))) {
-                    picture = picture.scaled(size, size, Qt::IgnoreAspectRatio,
-                                             Qt::SmoothTransformation);
-                } else {
-                    picture = {};
-                }
-            }
-            if (picture.isNull()) {
-                picture = GetDefaultIcon(size);
-            }
-            cached_icon = picture;
+            cached_icon = GetDefaultIcon(size);
             cached_icon_size = size;
             return *cached_icon;
         }
