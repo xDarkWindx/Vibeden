@@ -1092,3 +1092,34 @@ Lacunas locais decididas: `OrderedButtonPublisher` em `return_to_frontend_filter
 Parei por: fim da entrega (`3d.9` e `3d.10` arquivadas no registro).
 ```
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.13 Parecer do delta sobre `b8c067f` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`. `3d-B2` fechado.
+
+- **[B] 3d-B1 (tardio):** `NPad::RequestPadStateUpdate` (`src/hid_core/resources/npad/npad.cpp:427–429`)
+  ainda chama `OnDisconnected` no filtro com base numa leitura de conexão anterior. Se a origem
+  reconecta entre a leitura e a limpeza, o consumidor pode apagar a máscara e a guarda da
+  publicação nova sem passar pela ordenação. A sonda publicou A conectado e aplicou a limpeza
+  atrasada. A leitura seguinte perdeu A. Os resets de Home/Capture já passam por
+  `OrderedButtonPublisher` (`emulated_controller.cpp:624–640`). Fecha quando a desconexão no
+  consumidor respeitar a ordem da origem, com caso de reconexão entre observação e limpeza.
+- **[B] 3d-B4:** `ButtonSnapshot` (`return_to_frontend_filter.h:38`) tem versão de amostra, mas
+  sem identidade da sessão. `Update` e `Publish` são operações separadas (:293–304).
+  `ClearCallback` e `SetSessionGeneration` restauram a máscara imediatamente (:59–74), mas uma
+  combinação capturada antes de parar pode ser publicada depois de rearmar no segundo boot,
+  antes de outra amostra. A sonda capturou Plus na geração 21 e confirmou que a publicação
+  tardia pede menu na geração 22. A checagem na fila da UI recebe essa geração nova.
+  Fecha quando amostras anteriores ao rearme preservarem os botões físicos sem disparar a ação
+  da nova sessão, com teste de publicação em voo além do callback já enfileirado.
+- **3d-B2 fechado.** Foco, suspensão e pausa manual consultam `FrontendReturnMachine`
+  (`main_window.cpp:1583,1870,3233`). O caso de `Stopping` cobre os três predicados
+  (`tools/qt-library-harness/theme.cpp`, `ExerciseReturnToFrontendFilter`, execução em 3d.12).
+- **Fora do diff:** a chamada do consumidor registrada em `3d-B1` pertence à entrega 3d.
+
+**Rodou:** leitura de `4db8d9f^..b8c067f`, duas sondas C++23 com o filtro real e `git diff --check`.
+As sondas controlaram a ordem das chamadas. **Não rodou:** validações de 3d.12 já registradas
+e build/controle real no Windows.
+

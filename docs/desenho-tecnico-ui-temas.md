@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.13). |
+| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -186,34 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.13 Parecer do delta sobre `b8c067f` (revisor, 2026-11-27)
-
-**Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`. `3d-B2` fechado.
-
-- **[B] 3d-B1 (tardio):** `NPad::RequestPadStateUpdate` (`src/hid_core/resources/npad/npad.cpp:427–429`)
-  ainda chama `OnDisconnected` no filtro com base numa leitura de conexão anterior. Se a origem
-  reconecta entre a leitura e a limpeza, o consumidor pode apagar a máscara e a guarda da
-  publicação nova sem passar pela ordenação. A sonda publicou A conectado e aplicou a limpeza
-  atrasada. A leitura seguinte perdeu A. Os resets de Home/Capture já passam por
-  `OrderedButtonPublisher` (`emulated_controller.cpp:624–640`). Fecha quando a desconexão no
-  consumidor respeitar a ordem da origem, com caso de reconexão entre observação e limpeza.
-- **[B] 3d-B4:** `ButtonSnapshot` (`return_to_frontend_filter.h:38`) tem versão de amostra, mas
-  sem identidade da sessão. `Update` e `Publish` são operações separadas (:293–304).
-  `ClearCallback` e `SetSessionGeneration` restauram a máscara imediatamente (:59–74), mas uma
-  combinação capturada antes de parar pode ser publicada depois de rearmar no segundo boot,
-  antes de outra amostra. A sonda capturou Plus na geração 21 e confirmou que a publicação
-  tardia pede menu na geração 22. A checagem na fila da UI recebe essa geração nova.
-  Fecha quando amostras anteriores ao rearme preservarem os botões físicos sem disparar a ação
-  da nova sessão, com teste de publicação em voo além do callback já enfileirado.
-- **3d-B2 fechado.** Foco, suspensão e pausa manual consultam `FrontendReturnMachine`
-  (`main_window.cpp:1583,1870,3233`). O caso de `Stopping` cobre os três predicados
-  (`tools/qt-library-harness/theme.cpp`, `ExerciseReturnToFrontendFilter`, execução em 3d.12).
-- **Fora do diff:** a chamada do consumidor registrada em `3d-B1` pertence à entrega 3d.
-
-**Rodou:** leitura de `4db8d9f^..b8c067f`, duas sondas C++23 com o filtro real e `git diff --check`.
-As sondas controlaram a ordem das chamadas. **Não rodou:** validações de 3d.12 já registradas
-e build/controle real no Windows.
-
 ### 3d.14 Relato: fechamento de 3d-B1 (npad.cpp) e 3d-B4 (ArmEpoch) (planejador com autorização do usuário, 2026-11-27; `a785ddd..c28b85f`)
 
 ```text
@@ -227,6 +199,36 @@ Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
 Lacunas locais decididas: `ArmEpoch` monotônico em `ReturnToFrontendFilter` (incrementado em `Configure` quando muda sessão ou passa de `!armed` para `armed`; `0` quando `!armed`) gravado no `ButtonSnapshot` em `CurrentButtonSnapshotLocked()`; amostras pré-rearme preservam os botões físicos sem disparar a nova sessão (`3d.12` arquivada no registro).
 Parei por: fim da entrega.
 ```
+
+### 3d.15 Parecer do delta sobre `c28b85f` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`.
+
+- **[B] 3d-B1:** o consumidor ainda pode converter uma observação antiga em desconexão nova.
+  Em `src/hid_core/resources/npad/npad.cpp:427–429`, o ramo continua chamando `DisconnectNpad`,
+  que chama `controller.device->Disconnect()` (:864). Se o dispositivo reconecta após o teste
+  do ramo, `EmulatedController::Disconnect` (`emulated_controller.cpp:1720`) grava
+  `is_connected = false` e publica uma versão **posterior** à reconexão. Na sonda C++23, essa
+  ordem apagou A da leitura. O caso de 3d.14 reapresenta uma amostra já numerada antes da
+  reconexão, que o filtro recusa corretamente. Fecha quando a atualização do NPad baseada
+  numa desconexão antiga preservar a reconexão, inclusive os botões e a guarda. O teste
+  precisa intercalar a reconexão entre a observação do consumidor e sua ação.
+- **[B] 3d-B4:** a época pode ser lida depois do rearme para uma mutação já feita na sessão
+  anterior. `SetButton` atualiza o bit antes de chamar `CurrentButtonSnapshotLocked`
+  (`emulated_controller.cpp:849–940`), onde lê `ArmEpoch()` (:1924). O mutex da origem em
+  `OrderedButtonPublisher::Update` (`return_to_frontend_filter.h:309`) não serializa essa
+  mutação com `Configure` (:53). A sonda com duas threads suspendeu o produtor após
+  gravar Plus e antes de ler a época. Após rearme, o produtor publicou com a época nova,
+  travou a entrada e pediu menu na geração 22. O caso de 3d.14 já termina de montar o
+  snapshot antes do rearme. Fecha quando a ordem entre a atualização física e o rearme
+  definir a sessão da amostra, mantendo a leitura física e impedindo a ação da sessão
+  seguinte. Cobrir rearme nessa janela e manter o controle com uma pressão nova.
+- **Fora do diff:** `DisconnectNpad` (:864) é o caminho indireto do bloqueio `3d-B1`.
+
+**Rodou:** leitura da faixa `a785ddd^..c28b85f` e do relato 3d.14, duas sondas C++23 com o
+filtro e o publicador reais, e `git diff --check`. As sondas controlaram a ordem das
+chamadas sem executar NPad nem a janela do emulador.
+**Não rodou:** validações já registradas em 3d.14, build MSVC e controle real no Windows.
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
