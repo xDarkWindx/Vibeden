@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) is the last on every line.
-const std::string e2_samples_budget_default = ", e2_samples_budget=off (origin: default; compat; boundary: process)";
+// flush_clean_on_e (docs/critical-path-study.md 10.60) at its default (off) is the last on every line.
+const std::string flush_clean_on_e_default = ", flush_clean_on_e=off (origin: default; compat; boundary: process)";
+// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
+const std::string e2_samples_budget_default =
+    ", e2_samples_budget=off (origin: default; compat; boundary: process)" + flush_clean_on_e_default;
 // diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
 const std::string diag_ceiling_default =
     ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
@@ -992,7 +995,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 26);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy held_write_answer: collect-clean and collect-all (EXP35) keep the mirror, are named in the line, and the "
@@ -1961,7 +1964,8 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2a (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a posted "
-            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)"));
+            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)" +
+            flush_clean_on_e_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2"}});
@@ -1970,14 +1974,14 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; experimental: experiment: e2-2a plus a packet paid at the "
             "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread; "
-            "boundary: process)"));
+            "boundary: process)" + flush_clean_on_e_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=off"}});
         CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
         CHECK(P::Sel(s.resolution, "e2_samples_budget").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)" + flush_clean_on_e_default));
     }
     for (const char* raw : {"e2_samples_budget=e2-2b", "e2_samples_budget=E2-2", "e2_samples_budget=e2_2",
                             "e2_samples_budget=", "e2_samples_budget=on",
@@ -2001,9 +2005,68 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 2);
     // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).
     CHECK(static_cast<int>(P::E2SamplesBudget::Off) == 0);
     CHECK(static_cast<int>(P::E2SamplesBudget::Zpass) == 1);
     CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
+}
+
+TEST_CASE("policy flush_clean_on_e: off by default, on selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.60: an experiment whose default changes nothing.
+    CHECK(Resolve().flush_clean_on_e == P::FlushCleanOnE::Off);
+    CHECK(P::Sel(Resolve().resolution, "flush_clean_on_e").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "flush_clean_on_e").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "flush_clean_on_e=on"}});
+        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::On);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "flush_clean_on_e").origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
+        CHECK(s.gpu_written_lists_cut);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", flush_clean_on_e=on (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a flush E finds "
+            "clean (no GPU-written page, no report, no image with R caught up) is answered without catching R up; a page "
+            "the GPU is about to write is marked by E first; boundary: process)"));
+    }
+    {
+        // Combinable with the other experiment: each keeps its own mode.
+        const auto s = Resolve({{"EDEN_POLICY", "flush_clean_on_e=on,e2_samples_budget=e2-2"}});
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::On);
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "flush_clean_on_e=off"}});
+        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::Off);
+        CHECK(P::Sel(s.resolution, "flush_clean_on_e").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", flush_clean_on_e=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"flush_clean_on_e=On", "flush_clean_on_e=true", "flush_clean_on_e=", "flush_clean_on_e=verify",
+                            "flush_clean_on_e=on,flush_clean_on_e=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("flush_clean_on_e")];
+    CHECK(entry.name == "flush_clean_on_e");
+    REQUIRE(entry.modes.size() == 2);
+    CHECK(entry.modes[0].name == "off");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "on");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(P::IndexOf("flush_clean_on_e") == P::kEntries.size() - 1);
+    // The projection takes the mode's index (video_core/flush_clean_on_e.h Mode has the same values).
+    CHECK(static_cast<int>(P::FlushCleanOnE::Off) == 0);
+    CHECK(static_cast<int>(P::FlushCleanOnE::On) == 1);
 }

@@ -426,6 +426,7 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/read_traps.cpp"),
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
+               str(ROOT / "src/tests/video_core/flush_clean_on_e.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)
