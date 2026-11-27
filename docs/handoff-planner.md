@@ -10,11 +10,10 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), reordenado pelos tetos (`9.4`, `9.5`,
   `10.24`, `10.28`): **E2** (`30,3 → 21,6 ms` teto; `~192–194 ms/s` de imposto `E↔R` nos dois jogos) em #1; **E5
   enxuto** (`36,6`/`44,2 ms/s` no ETL) em #2; **E3** e **E4** `parado` (`0,0 ms`). Cortes de 1 a 2 ms e PGO `parado`.
-- **E1:** `diag_ceiling` (`10.10`) e Parte B (`10.11`) aprovadas e conferidas em jogo (`10.24`); Parte A bloqueada só
-  no último resíduo de endereço fixo reutilizado (`E1-A-B2`, `10.26`).
-- **E2 (`10.29`, `10.31` fecha `10.30`):** `e2_draw_path=off|e2-1-state|e2-1|e2-2|e2-3` (`off` padrão, `AGENTS.md` 4.1);
-  pronto para **`E2-1`** (trava única separável, `cbuf_dirty_mask`, `draw_topology`, página 4 KiB, sem memo de tabela).
+- **E1:** só falta o parecer do lote recusado inteiro (`10.35`, na caixa do revisor). **E2-1** no `dev` como
+  experimento (`10.34`); A/B de três braços em `windows-pending.md`; promoção passa pelo revisor depois da medida.
 - **D1:** `landings over held CPU writes` deu 45–110/relatório (`9.4`, `10.24`); checar antes de promover E5.
+- **Defeito deduzido:** `nvmap.cpp:211–222` (`front()` em lista vazia, `d_address` do handle errado), do upstream.
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 9.5, 10.26, 10.28 a 10.31; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
