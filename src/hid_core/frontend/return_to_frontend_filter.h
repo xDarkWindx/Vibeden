@@ -37,19 +37,30 @@ public:
 
     struct ButtonSnapshot {
         u64 sample_seq{0};
+        u64 captured_arm_epoch{0};
+        bool has_arm_epoch{false};
         NpadButton npad{NpadButton::None};
         u64 home{0};
         u64 capture{0};
         bool connected{false};
     };
 
+    [[nodiscard]] u64 ArmEpoch() const {
+        std::scoped_lock lock{mutex};
+        return armed ? arm_epoch : 0;
+    }
+
     void Configure(Sequence seq, u64 session_generation, TriggerCallback on_trigger) {
         std::scoped_lock lock{mutex};
         const bool same_session = (session_gen == session_generation);
+        const bool was_armed = armed;
         armed = true;
         sequence = seq;
         session_gen = session_generation;
         callback = std::move(on_trigger);
+        if (!same_session || !was_armed) {
+            ++arm_epoch;
+        }
         if (!same_session) {
             ClearLockStateLocked();
             SyncUnarmedFilteredLocked();
@@ -119,7 +130,7 @@ public:
             std::scoped_lock lock{mutex};
             const u64 seq = ++next_published_seq;
             result = FilterButtonsLocked(seq, npad_raw, home_raw, capture_raw, connected,
-                                         turbo_mask, fire, fire_gen);
+                                         turbo_mask, false, 0, fire, fire_gen);
         }
         if (fire) {
             fire(fire_gen);
@@ -148,14 +159,16 @@ public:
     // (`sample_seq <= last_sample_seq`) are ignored.
     FilteredButtons FilterButtons(u64 sample_seq, NpadButton npad_raw, u64 home_raw,
                                   u64 capture_raw, bool connected,
-                                  NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) {
+                                  NpadButton turbo_mask = static_cast<NpadButton>(~u64{0}),
+                                  bool has_arm_epoch = false, u64 captured_arm_epoch = 0) {
         TriggerCallback fire;
         u64 fire_gen = 0;
         FilteredButtons result{};
         {
             std::scoped_lock lock{mutex};
             result = FilterButtonsLocked(sample_seq, npad_raw, home_raw, capture_raw, connected,
-                                         turbo_mask, fire, fire_gen);
+                                         turbo_mask, has_arm_epoch, captured_arm_epoch, fire,
+                                         fire_gen);
         }
         if (fire) {
             fire(fire_gen);
@@ -173,6 +186,7 @@ public:
 private:
     FilteredButtons FilterButtonsLocked(u64 sample_seq, NpadButton npad_raw, u64 home_raw,
                                         u64 capture_raw, bool connected, NpadButton turbo_mask,
+                                        bool has_arm_epoch, u64 captured_arm_epoch,
                                         TriggerCallback& fire, u64& fire_gen) {
         if (sample_seq != 0 && sample_seq <= last_sample_seq) {
             FilteredButtons stale = last_filtered;
@@ -227,7 +241,8 @@ private:
             return {};
         }
 
-        if (!sequence.Empty()) {
+        const bool can_trigger = !has_arm_epoch || captured_arm_epoch == arm_epoch;
+        if (can_trigger && !sequence.Empty()) {
             const bool chord_complete = (npad_raw & sequence.npad) == sequence.npad &&
                                         (home_raw & sequence.home) == sequence.home &&
                                         (capture_raw & sequence.capture) == sequence.capture;
@@ -270,6 +285,7 @@ private:
     mutable std::mutex mutex;
     Sequence sequence{};
     u64 session_gen{0};
+    u64 arm_epoch{0};
     TriggerCallback callback;
     bool armed{false};
     bool locked{false};
@@ -301,7 +317,8 @@ public:
         ReturnToFrontendFilter& filter, const ReturnToFrontendFilter::ButtonSnapshot& snap,
         NpadButton turbo_mask = static_cast<NpadButton>(~u64{0})) const {
         return filter.FilterButtons(snap.sample_seq, snap.npad, snap.home, snap.capture,
-                                    snap.connected, turbo_mask);
+                                    snap.connected, turbo_mask, snap.has_arm_epoch,
+                                    snap.captured_arm_epoch);
     }
 
 private:

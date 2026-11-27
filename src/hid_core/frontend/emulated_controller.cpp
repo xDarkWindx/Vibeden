@@ -1921,6 +1921,8 @@ NpadColor EmulatedController::GetNpadColor(u32 color) {
 
 ReturnToFrontendFilter::ButtonSnapshot EmulatedController::CurrentButtonSnapshotLocked() const {
     return {
+        .captured_arm_epoch = return_filter.ArmEpoch(),
+        .has_arm_epoch = true,
         .npad = controller.npad_button_state.raw,
         .home = controller.home_button_state.raw,
         .capture = controller.capture_button_state.raw,
