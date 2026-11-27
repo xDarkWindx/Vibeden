@@ -1005,6 +1005,38 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         VideoCommon::E2DrawPath::Name(selected));
         }
     }
+    // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on),
+    // independent of e2_draw_path; said once either way when it is not off. Off: nothing is said and every path runs as
+    // before.
+    static_assert(static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Zpass) ==
+                      static_cast<int>(Core::Policy::E2SamplesBudget::Zpass) &&
+                  static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Full) ==
+                      static_cast<int>(Core::Policy::E2SamplesBudget::Full));
+    if (const auto selected =
+            static_cast<VideoCommon::E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget);
+        selected != VideoCommon::E2SamplesBudget::Mode::Off) {
+        namespace E2SB = VideoCommon::E2SamplesBudget;
+        if (render_thread_on) {
+            e2_samples_budget = selected;
+            const bool diagnose_values = query_cache_runtime.SamplesDiagnoseValues();
+            LOG_INFO(Render_Vulkan,
+                     "[E2SamplesBudget] e2_samples_budget={} (experiment, docs/critical-path-study.md 10.37.2; origin: "
+                     "EDEN_POLICY, the default is off): a posted draw or clear with its zpass counter off is not charged to the samples budget{}; "
+                     "counted on the Render thread line",
+                     E2SB::Name(selected),
+                     selected != E2SB::Mode::Full ? ""
+                     : diagnose_values
+                         ? "; the packet paid at a tail's limit is off (EDEN_QUERY_SEGMENT_VALUES=1: that seal downloads "
+                           "on E), the budget refuses there as before"
+                         : "; at a tail's limit of steps or reports the budget pays a packet and the samples counter seals "
+                           "on the render thread");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[E2SamplesBudget] e2_samples_budget={} is inactive: it acts only with render_thread=on (here "
+                        "render_thread is not running posted draws); every draw runs as with off",
+                        E2SB::Name(selected));
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {

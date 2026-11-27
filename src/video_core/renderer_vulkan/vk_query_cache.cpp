@@ -411,6 +411,7 @@ public:
         return VideoCommon::Samples::SyncPending(ledger, !pending_sync.empty());
     }
     [[nodiscard]] bool CpuOnly() const noexcept { return cpu_only; }
+    [[nodiscard]] bool DiagnoseValues() const noexcept { return diagnose_values; }
     void PresyncWrites() override {
         // A synchronization seals the tail if, and only if, it has a report (inventory 7.5.32, which replaces
         // 7.5.23's "no synchronization seals"): a tail without one is left open. HasUnsyncedQueries said so
@@ -1443,6 +1444,10 @@ VideoCommon::RenderView::SamplesPressure QueryCacheRuntime::SamplesPressure(bool
 
 std::uint64_t QueryCacheRuntime::UnbudgetedLedgerMutations() const {
     return impl->sample_streamer.UnbudgetedLedgerMutations();
+}
+
+bool QueryCacheRuntime::SamplesDiagnoseValues() const noexcept {
+    return impl->sample_streamer.DiagnoseValues();
 }
 
 bool QueryCacheRuntime::SamplesCpuOnly() const noexcept {

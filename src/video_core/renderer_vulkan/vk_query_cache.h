@@ -67,6 +67,9 @@ public:
     [[nodiscard]] VideoCommon::RenderView::SamplesPressure SamplesPressure(bool with_regions);
     /// BC1-B3: the count of samples-ledger mutations made outside a posted packet (one relaxed load).
     [[nodiscard]] std::uint64_t UnbudgetedLedgerMutations() const;
+    /// docs/critical-path-study.md 10.37.2 (e2_samples_budget=e2-2): EDEN_QUERY_SEGMENT_VALUES=1, whose seals download
+    /// (a staging request) and so are not paid on the render thread.
+    [[nodiscard]] bool SamplesDiagnoseValues() const noexcept;
 
     template <typename Func>
     void View3DRegs(Func&& func);

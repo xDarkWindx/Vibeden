@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// e2_draw_path (docs/critical-path-study.md 10.31) at its default (off) is the last on every line.
-const std::string e2_draw_path_default = ", e2_draw_path=off (origin: default; compat; boundary: process)";
+// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) is the last on every line.
+const std::string e2_samples_budget_default = ", e2_samples_budget=off (origin: default; compat; boundary: process)";
+// e2_draw_path (docs/critical-path-study.md 10.31) at its default (off) comes before it.
+const std::string e2_draw_path_default =
+    ", e2_draw_path=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
 // diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
 const std::string diag_ceiling_default =
     ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_draw_path_default;
@@ -990,7 +993,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 26);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1918,7 +1921,7 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_draw_path=e2-1-state (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; constant "
             "buffer bindings by dirty mask, the topology alone in a posted draw's packet, handle words through a page "
-            "pointer; boundary: process)"));
+            "pointer; boundary: process)" + e2_samples_budget_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=e2-1"}});
@@ -1926,14 +1929,14 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
         CHECK(s.resolution.problems.empty());
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_draw_path=e2-1 (origin: EDEN_POLICY; experimental: experiment: e2-1-state plus one buffer cache lock "
-            "per posted draw instead of three; guest writes may wait longer for that lock; boundary: process)"));
+            "per posted draw instead of three; guest writes may wait longer for that lock; boundary: process)" + e2_samples_budget_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=off"}});
         CHECK(s.e2_draw_path == P::E2DrawPath::Off);
         CHECK(P::Sel(s.resolution, "e2_draw_path").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_draw_path=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", e2_draw_path=off (origin: EDEN_POLICY; compat; boundary: process)" + e2_samples_budget_default));
     }
     // The later steps of 10.29 are not modes yet; neither are spellings of these.
     for (const char* raw : {"e2_draw_path=e2-2", "e2_draw_path=e2-3", "e2_draw_path=E2-1", "e2_draw_path=e2_1",
@@ -1957,9 +1960,80 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_draw_path") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("e2_draw_path") == P::kEntries.size() - 2);
     // The projection takes the mode's index (video_core/e2_draw_path.h Mode has the same values).
     CHECK(static_cast<int>(P::E2DrawPath::Off) == 0);
     CHECK(static_cast<int>(P::E2DrawPath::State) == 1);
     CHECK(static_cast<int>(P::E2DrawPath::SingleLock) == 2);
+}
+
+TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.37.2 and 10.40: an experiment whose default changes nothing, independent of
+    // e2_draw_path.
+    CHECK(Resolve().e2_samples_budget == P::E2SamplesBudget::Off);
+    CHECK(P::Sel(Resolve().resolution, "e2_samples_budget").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "e2_samples_budget").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2a"}});
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Zpass);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "e2_samples_budget").origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.e2_draw_path == P::E2DrawPath::Off);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_samples_budget=e2-2a (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a posted "
+            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2"}});
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; experimental: experiment: e2-2a plus a packet paid at the "
+            "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread; "
+            "boundary: process)"));
+    }
+    {
+        // Combinable with e2_draw_path: each keeps its own mode.
+        const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2,e2_draw_path=e2-1-state"}});
+        CHECK(s.resolution.problems.empty());
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
+        CHECK(s.e2_draw_path == P::E2DrawPath::State);
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=off"}});
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
+        CHECK(P::Sel(s.resolution, "e2_samples_budget").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    for (const char* raw : {"e2_samples_budget=e2-2b", "e2_samples_budget=E2-2", "e2_samples_budget=e2_2",
+                            "e2_samples_budget=", "e2_samples_budget=on",
+                            "e2_samples_budget=e2-2,e2_samples_budget=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("e2_samples_budget")];
+    CHECK(entry.name == "e2_samples_budget");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "off");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "e2-2a");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "e2-2");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 1);
+    // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).
+    CHECK(static_cast<int>(P::E2SamplesBudget::Off) == 0);
+    CHECK(static_cast<int>(P::E2SamplesBudget::Zpass) == 1);
+    CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
 }
