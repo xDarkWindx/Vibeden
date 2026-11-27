@@ -2122,7 +2122,10 @@ void ExerciseMediaProviderAndRecovery() {
         QApplication::processEvents();
         CHECK(done_shot && got_shot.accent == QColor(0x12, 0x34, 0x56));
 
-        // ID 0 skips per-title media folder and falls back to encoded icon bytes.
+        // ID 0 skips per-title media folder even if media/0000000000000000/ exists.
+        const QString zero_dir = root.filePath(QStringLiteral("media/0000000000000000"));
+        CHECK(QDir().mkpath(zero_dir));
+        CHECK(rect_cover.save(QDir(zero_dir).filePath(QStringLiteral("cover.png")), "PNG"));
         QImage icon_img(48, 48, QImage::Format_ARGB32);
         icon_img.fill(Qt::green);
         QByteArray icon_bytes;
