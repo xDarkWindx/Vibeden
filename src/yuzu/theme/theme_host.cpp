@@ -140,12 +140,12 @@ void ThemeHost::ShowMainMenu() {
     menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
 }
 
-std::optional<ApplyProblem> ThemeHost::Preview(const ThemeChoice& choice, int ui_width,
-                                               int library_width) {
+std::optional<ApplyProblem> ThemeHost::Preview(const ThemeChoice& choice, QSize ui_size,
+                                               QSize library_size) {
     const bool first = !preview_active;
     const ThemeChoice previous = current;
     auto view = std::make_shared<GameList::ViewState>(library.SaveViewState());
-    auto problem = Apply(choice, ui_width, library_width);
+    auto problem = Apply(choice, ui_size, library_size);
     if (problem) {
         return problem; // nothing changed, so a first preview does not start
     }
@@ -162,8 +162,8 @@ void ThemeHost::Cancel() {
         return;
     }
     preview_active = false;
-    const auto width = HostWidget()->width();
-    if (const auto problem = Apply(preview_previous, width, width)) {
+    const auto size = HostWidget()->size();
+    if (const auto problem = Apply(preview_previous, size, size)) {
         LOG_ERROR(Frontend, "Theme '{}' not restored after a preview: {} {}", problem->package,
                   problem->json_path, problem->message);
     }
@@ -182,11 +182,11 @@ bool ThemeHost::Commit() {
 }
 
 void ThemeHost::Reapply() {
-    if (applied_ui_node == nullptr) {
+    if (applied_ui_key.empty()) {
         return;
     }
-    const auto width = HostWidget()->width();
-    if (const auto problem = Apply(current, width, width)) {
+    const auto size = HostWidget()->size();
+    if (const auto problem = Apply(current, size, size)) {
         LOG_ERROR(Frontend, "Theme '{}' not reapplied: {} {}", problem->package, problem->json_path,
                   problem->message);
     }
@@ -203,31 +203,33 @@ bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {
         });
     }
     if (event->type() == QEvent::Resize && watched == ui_layout.parentWidget()) {
-        OnWidthChanged(ui_layout.parentWidget()->width());
+        OnResized(ui_layout.parentWidget()->size());
     }
     return QObject::eventFilter(watched, event);
 }
 
-void ThemeHost::OnWidthChanged(int width) {
-    if (applying || applied_ui_node == nullptr) {
+void ThemeHost::OnResized(QSize size) {
+    if (applying || applied_ui_key.empty()) {
         return;
     }
-    // Compare the layouts the width selects with the ones built, so a drag rebuilds once per
-    // breakpoint crossed and not once per pixel.
+    // Compare the resolution keys the size selects with the ones built, so a drag rebuilds once
+    // per breakpoint crossed (width or aspect) and not once per pixel.
     const auto* ui_package = Find(current.ui_id);
     const auto* library_package = Find(current.library_id);
     if (ui_package == nullptr || library_package == nullptr || !ui_package->ui ||
         !library_package->library) {
         return;
     }
-    if (ResolveLayout(*ui_package->ui, current.ui_variant, width) == applied_ui_node &&
-        ResolveLayout(*library_package->library, current.library_variant, width) ==
-            applied_library_node) {
+    const auto ui_res = ResolveLayout(*ui_package->ui, current.ui_variant, current.ui_options,
+                                      size.width(), size.height());
+    const auto lib_res = ResolveLayout(*library_package->library, current.library_variant,
+                                       current.library_options, size.width(), size.height());
+    if (ui_res.key == applied_ui_key && lib_res.key == applied_library_key) {
         return;
     }
-    if (const auto problem = Apply(current, width, width)) {
-        LOG_ERROR(Frontend, "Theme '{}' not rebuilt for width {}: {} {}", problem->package, width,
-                  problem->json_path, problem->message);
+    if (const auto problem = Apply(current, size, size)) {
+        LOG_ERROR(Frontend, "Theme '{}' not rebuilt for size {}x{}: {} {}", problem->package,
+                  size.width(), size.height(), problem->json_path, problem->message);
         emit ResizeApplyFailed(*problem);
     }
 }
@@ -237,9 +239,9 @@ ThemeHost::~ThemeHost() = default;
 void ThemeHost::SetPackages(std::vector<Manifest> list,
                             std::map<std::string, ResourceMap> resource_index) {
     packages = std::move(list);
-    // The pointers into the old catalog are dead; the next Apply sets them again.
-    applied_ui_node = nullptr;
-    applied_library_node = nullptr;
+    // The keys from the old catalog are invalid; the next Apply sets them again.
+    applied_ui_key.clear();
+    applied_library_key.clear();
     resources = std::move(resource_index);
 }
 
@@ -312,37 +314,49 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     if (!library_package->library) {
         return problem(choice.library_id, "$.library", "Package has no library layer");
     }
-    if (const auto wanted = ui_package->ui->style.widget_style;
+    const auto ui_style = ResolveLayerStyle(*ui_package->ui, choice.ui_options);
+    const auto library_style =
+        ResolveLayerStyle(*library_package->library, choice.library_options);
+    if (const auto wanted = ui_style.widget_style;
         wanted && style != nullptr && !style->HasWidgetStyle(*wanted)) {
         // An unavailable Qt style is a package error, not a silent fallback: the layer stays as it was.
         return problem(choice.ui_id, "$.ui.style.widgetStyle",
                        "The widget style is not available in this Qt build");
     }
-    const Node* ui_node = ResolveLayout(*ui_package->ui, choice.ui_variant, ui_width);
-    if (ui_node == nullptr) {
+    const auto ui_res = ResolveLayout(*ui_package->ui, choice.ui_variant, choice.ui_options,
+                                      ui_size.width(), ui_size.height());
+    if (ui_res.node == nullptr) {
         return problem(choice.ui_id, "$.ui.variants." + choice.ui_variant,
                        "Unknown variant or layer without a layout");
     }
-    const Node* library_node =
-        ResolveLayout(*library_package->library, choice.library_variant, library_width);
-    if (library_node == nullptr) {
+    const auto library_res =
+        ResolveLayout(*library_package->library, choice.library_variant, choice.library_options,
+                      library_size.width(), library_size.height());
+    if (library_res.node == nullptr) {
         return problem(choice.library_id, "$.library.variants." + choice.library_variant,
                        "Unknown variant or layer without a layout");
+    }
+    for (const auto& msg : ui_res.fallback_logs) {
+        LOG_WARNING(Frontend, "Theme '{}': {}", choice.ui_id, msg);
+    }
+    for (const auto& msg : library_res.fallback_logs) {
+        LOG_WARNING(Frontend, "Theme '{}': {}", choice.library_id, msg);
     }
 
     // 2. Build both trees hidden. A failure in either discards both.
     const auto ui_files = resources.find(choice.ui_id);
     const auto library_files = resources.find(choice.library_id);
-    const auto ui_icons = LoadIcons(ui_package->ui->style, "$.ui", choice.ui_id,
+    const auto ui_icons = LoadIcons(ui_style, "$.ui", choice.ui_id,
                                     ui_files != resources.end() ? &ui_files->second : nullptr);
     const auto library_icons =
-        LoadIcons(library_package->library->style, "$.library", choice.library_id,
+        LoadIcons(library_style, "$.library", choice.library_id,
                   library_files != resources.end() ? &library_files->second : nullptr);
-    auto ui_built = BuildHost(*ui_node, "$.ui.layout", commands, ui_icons);
+    auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
     }
-    auto library_built = BuildHost(*library_node, "$.library.layout", commands, library_icons);
+    auto library_built =
+        BuildHost(*library_res.node, "$.library.layout", commands, library_icons);
     if (auto* failure = std::get_if<BuildProblem>(&library_built)) {
         delete std::get<BuiltLayer>(ui_built).root;
         return problem(choice.library_id, failure->json_path, failure->message);
@@ -444,15 +458,14 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
             }
             return files;
         };
-        style->ApplyUi(resolve(ui_package->ui->style),
-                       files_of(choice.ui_id, "$.ui", ui_package->ui->style));
-        style->ApplyLibrary(library_layer.root, resolve(library_package->library->style),
-                            files_of(choice.library_id, "$.library", library_package->library->style));
+        style->ApplyUi(resolve(ui_style), files_of(choice.ui_id, "$.ui", ui_style));
+        style->ApplyLibrary(library_layer.root, resolve(library_style),
+                            files_of(choice.library_id, "$.library", library_style));
     }
 
     current = choice;
-    applied_ui_node = ui_node;
-    applied_library_node = library_node;
+    applied_ui_key = ui_res.key;
+    applied_library_key = library_res.key;
     ++applied_count;
     for (const auto* layer : {&ui_layer, &library_layer}) {
         for (const auto& note : layer->notes) {

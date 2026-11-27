@@ -9,9 +9,10 @@
 #include <vector>
 
 #include <QList>
-#include <QObject>
 #include <QMetaType>
+#include <QObject>
 #include <QPointer>
+#include <QSize>
 
 #include <memory>
 
@@ -54,9 +55,13 @@ public:
     void SetPackages(std::vector<Manifest> packages,
                      std::map<std::string, ResourceMap> resources = {});
 
-    // On success returns nullopt. `ui_width` and `library_width` select breakpoints.
+    // On success returns nullopt. `ui_size` and `library_size` select width+aspect breakpoints.
+    [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, QSize ui_size,
+                                                    QSize library_size);
     [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, int ui_width,
-                                                    int library_width);
+                                                    int library_width) {
+        return Apply(choice, QSize(ui_width, ui_width), QSize(library_width, library_width));
+    }
 
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;
@@ -74,8 +79,12 @@ public:
     // view state; Cancel puts both back (and the style with them), Commit keeps the previewed choice
     // and announces it once, for both layers together, so the owner can save it. Nothing is saved
     // by a preview.
+    [[nodiscard]] std::optional<ApplyProblem> Preview(const ThemeChoice& choice, QSize ui_size,
+                                                      QSize library_size);
     [[nodiscard]] std::optional<ApplyProblem> Preview(const ThemeChoice& choice, int ui_width,
-                                                      int library_width);
+                                                      int library_width) {
+        return Preview(choice, QSize(ui_width, ui_width), QSize(library_width, library_width));
+    }
     [[nodiscard]] bool IsPreviewing() const {
         return preview_active;
     }
@@ -86,7 +95,7 @@ public:
     // and the search text stay): a language change does this so labels and names are the new ones.
     void Reapply();
 
-    // How many compositions were built (a change of width across a breakpoint builds a new one).
+    // How many compositions were built (a change of width or aspect across a breakpoint builds a new one).
     [[nodiscard]] int AppliedCount() const {
         return applied_count;
     }
@@ -96,12 +105,12 @@ public:
 
 signals:
     void Committed(const DesktopTheme::ThemeChoice& choice);
-    // A width change re-resolved the layouts and the new composition failed to build.
+    // A resize re-resolved the layouts and the new composition failed to build.
     void ResizeApplyFailed(const DesktopTheme::ApplyProblem& problem);
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
-    void OnWidthChanged(int width);
+    void OnResized(QSize size);
     const Manifest* Find(const std::string& id) const;
 
     GameList& library;
@@ -118,9 +127,9 @@ private:
     bool preview_active = false;
     ThemeChoice preview_previous;
     std::shared_ptr<GameList::ViewState> preview_view;
-    // The layouts the live composition was built from; a resize rebuilds only when these change.
-    const Node* applied_ui_node = nullptr;
-    const Node* applied_library_node = nullptr;
+    // The resolution keys the live composition was built from; a resize rebuilds only when these change.
+    std::string applied_ui_key;
+    std::string applied_library_key;
 };
 
 } // namespace DesktopTheme

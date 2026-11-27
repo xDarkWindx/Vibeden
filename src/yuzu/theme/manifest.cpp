@@ -4,6 +4,7 @@
 #include "yuzu/theme/manifest.h"
 
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <utility>
 
@@ -14,7 +15,7 @@
 namespace DesktopTheme {
 namespace {
 
-using Json = nlohmann::json;
+using Json = nlohmann::ordered_json;
 
 [[noreturn]] void Fail(const std::string& path, std::string message) {
     throw Error{path, std::move(message)};
@@ -82,6 +83,111 @@ std::vector<std::string> Strings(const Json& object, const char* key, const std:
     return result;
 }
 
+bool ValidHexColor(std::string_view color, bool allow_alpha, bool require_alpha = false) {
+    const bool length_ok = require_alpha ? color.size() == 9
+                                         : (color.size() == 7 || (allow_alpha && color.size() == 9));
+    const auto hex = [](char c) {
+        return std::string_view("0123456789abcdefABCDEF").find(c) != std::string_view::npos;
+    };
+    return length_ok && !color.empty() && color.front() == '#' &&
+           std::ranges::all_of(color.substr(1), hex);
+}
+
+Align ParseAlignValue(const std::string& name, const std::string& path) {
+    if (name == "start") {
+        return Align::Start;
+    }
+    if (name == "center") {
+        return Align::Center;
+    }
+    if (name == "end") {
+        return Align::End;
+    }
+    Fail(path, "Unknown align value");
+}
+
+std::array<int, 2> ReadSizePair(const Json& object, const char* key, const std::string& path) {
+    const auto where = path + "." + key;
+    const auto it = object.find(key);
+    Require(it != object.end() && it->is_array() && it->size() == 2, where,
+            "Expected [width, height]");
+    std::array<int, 2> out{};
+    for (std::size_t i = 0; i < 2; ++i) {
+        const auto& v = (*it)[i];
+        Require(v.is_number_integer(), where + "[" + std::to_string(i) + "]",
+                "Expected an integer");
+        const int val = v.get<int>();
+        Require(val >= 0 && val <= 32767, where + "[" + std::to_string(i) + "]",
+                "Value out of range");
+        out[i] = val;
+    }
+    return out;
+}
+
+ImageEffect ReadImageEffect(const Json& object, const std::string& path) {
+    Require(object.is_object(), path, "Expected an effect object");
+    ImageEffect effect;
+    effect.type = Choice<ImageEffect::Type>(
+        object, "type", path,
+        {{"fade", ImageEffect::Type::Fade},
+         {"fog", ImageEffect::Type::Fog},
+         {"dim", ImageEffect::Type::Dim}});
+    const auto read_sides = [&]() {
+        auto sides = Strings(object, "sides", path);
+        for (std::size_t i = 0; i < sides.size(); ++i) {
+            const auto& s = sides[i];
+            Require(s == "left" || s == "right" || s == "top" || s == "bottom",
+                    path + ".sides[" + std::to_string(i) + "]", "Unknown side");
+        }
+        return sides;
+    };
+    switch (effect.type) {
+    case ImageEffect::Type::Fade:
+        CheckKeys(object, {"type", "sides", "width"}, path);
+        effect.sides = read_sides();
+        Require(object.contains("width"), path + ".width", "Missing width");
+        effect.width = static_cast<int>(Number(object, "width", path, 0, 512, true));
+        break;
+    case ImageEffect::Type::Fog:
+        CheckKeys(object, {"type", "color", "sides", "width"}, path);
+        effect.sides = read_sides();
+        Require(object.contains("width"), path + ".width", "Missing width");
+        effect.width = static_cast<int>(Number(object, "width", path, 0, 512, true));
+        effect.color = String(object, "color", path);
+        Require(ValidHexColor(effect.color, true), path + ".color", "Invalid hexadecimal color");
+        break;
+    case ImageEffect::Type::Dim:
+        CheckKeys(object, {"type", "amount"}, path);
+        Require(object.contains("amount"), path + ".amount", "Missing amount");
+        effect.amount = Number(object, "amount", path, 0.0, 1.0, false);
+        break;
+    }
+    return effect;
+}
+
+RowField ReadRowField(const Json& object, const std::string& path) {
+    CheckKeys(object, {"field", "line", "align", "size"}, path);
+    RowField rf;
+    rf.field = String(object, "field", path);
+    static constexpr std::string_view allowed[] = {
+        "title", "programId", "fileType", "size", "playTime", "icon", "ordinal",
+    };
+    Require(std::ranges::find(allowed, rf.field) != std::end(allowed), path + ".field",
+            "Unknown row field");
+    if (object.contains("line")) {
+        rf.line = static_cast<int>(Number(object, "line", path, 1, 2, true));
+    }
+    if (object.contains("align")) {
+        rf.align = Choice<Align>(object, "align", path,
+                                 {{"start", Align::Start}, {"end", Align::End}});
+    }
+    if (object.contains("size")) {
+        Require(rf.field == "icon", path + ".size", "Size requires icon row field");
+        rf.size = static_cast<int>(Number(object, "size", path, 16, 64, true));
+    }
+    return rf;
+}
+
 struct LayoutReader {
     bool library;
     std::vector<PackageSource>* package_sources;
@@ -111,11 +217,25 @@ struct LayoutReader {
         if (object.contains("grow")) {
             node.grow = integer("grow", 32767);
         }
+        if (object.contains("minSize")) {
+            node.min_size = ReadSizePair(object, "minSize", path);
+        }
+        if (object.contains("maxSize")) {
+            node.max_size = ReadSizePair(object, "maxSize", path);
+        }
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            if (node.max_size[axis] > 0) {
+                Require(node.min_size[axis] <= node.max_size[axis], path + ".minSize",
+                        "minSize exceeds maxSize");
+            }
+        }
         switch (node.kind) {
         case Kind::Row:
         case Kind::Column:
         case Kind::Stack: {
-            CheckKeys(object, {"type", "id", "grow", "children", "gap", "padding"}, path);
+            CheckKeys(object,
+                      {"type", "id", "grow", "minSize", "maxSize", "children", "gap", "padding"},
+                      path);
             const auto children = object.find("children");
             Require(children != object.end() && children->is_array() && !children->empty(),
                     path + ".children", "Expected a nonempty array");
@@ -137,14 +257,19 @@ struct LayoutReader {
                     "Component is not allowed in this layer");
             Require(++required_nodes == 1, path + ".type", "Duplicate required component");
             if (node.kind == Kind::LibraryHost) {
-                CheckKeys(object, {"type", "id", "grow"}, path);
+                CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize"}, path);
                 break;
             }
-            CheckKeys(object, {"type", "id", "grow", "view", "focusAnchor", "neighborScale",
-                               "overlap", "visibleNeighbors"}, path);
+            CheckKeys(object,
+                      {"type", "id", "grow", "minSize", "maxSize", "view", "focusAnchor",
+                       "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
+                       "tilt", "tiltStep"},
+                      path);
             node.view = Choice<View>(object, "view", path, {{"tree", View::Tree}, {"list", View::List},
                                                           {"grid", View::Grid}, {"carousel", View::Carousel}});
-            for (const char* field : {"focusAnchor", "neighborScale", "overlap", "visibleNeighbors"}) {
+            for (const char* field :
+                 {"focusAnchor", "neighborScale", "overlap", "visibleNeighbors", "tilt",
+                  "tiltStep"}) {
                 Require(!object.contains(field) || node.view == View::Carousel, path + "." + field,
                         "Property requires a carousel");
             }
@@ -162,9 +287,29 @@ struct LayoutReader {
             if (object.contains("visibleNeighbors")) {
                 node.visible_neighbors = integer("visibleNeighbors", 12);
             }
+            if (object.contains("tilt")) {
+                node.tilt = Number(object, "tilt", path, -45.0, 45.0, false);
+            }
+            if (object.contains("tiltStep")) {
+                node.tilt_step = Number(object, "tiltStep", path, -45.0, 45.0, false);
+            }
+            if (object.contains("cardRows")) {
+                const auto& cr = object.at("cardRows");
+                Require(cr.is_boolean(), path + ".cardRows", "Expected a boolean");
+                node.card_rows = cr.get<bool>();
+            }
+            if (const auto rfs = object.find("rowFields"); rfs != object.end()) {
+                Require(rfs->is_array() && rfs->size() <= 16, path + ".rowFields",
+                        "Expected an array of up to 16 row fields");
+                for (std::size_t i = 0; i < rfs->size(); ++i) {
+                    node.row_fields.push_back(
+                        ReadRowField((*rfs)[i], path + ".rowFields[" + std::to_string(i) + "]"));
+                }
+            }
             break;
         case Kind::Actions:
-            CheckKeys(object, {"type", "id", "grow", "items", "presentation"}, path);
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "items",
+                               "presentation", "emphasis"}, path);
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
                 static constexpr std::string_view commands[] = {
@@ -179,17 +324,26 @@ struct LayoutReader {
                     object, "presentation", path, {{"buttons", Presentation::Buttons},
                     {"menu", Presentation::Menu}, {"iconButtons", Presentation::IconButtons}});
             }
+            if (object.contains("emphasis")) {
+                node.emphasis = Choice<Emphasis>(
+                    object, "emphasis", path,
+                    {{"normal", Emphasis::Normal}, {"primary", Emphasis::Primary}});
+            }
             break;
         case Kind::Text:
             Require(library, path + ".type", "Text requires a library layer");
-            CheckKeys(object, {"type", "id", "grow", "field"}, path);
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "field"}, path);
             node.field = String(object, "field", path);
-            Require(node.field == "title" || node.field == "playTime", path + ".field",
-                    "Unknown text field");
+            Require(node.field == "title" || node.field == "playTime" ||
+                        node.field == "description",
+                    path + ".field", "Unknown text field");
             break;
         case Kind::Image:
             Require(library, path + ".type", "Image requires a library layer");
-            CheckKeys(object, {"type", "id", "grow", "fit", "sources"}, path);
+            CheckKeys(object,
+                      {"type", "id", "grow", "minSize", "maxSize", "fit", "sources", "align",
+                       "effects"},
+                      path);
             node.sources = Strings(object, "sources", path);
             for (std::size_t i = 0; i < node.sources.size(); ++i) {
                 const auto& source = node.sources[i];
@@ -199,11 +353,37 @@ struct LayoutReader {
                     package_sources->push_back({where, source.substr(8)});
                     continue;
                 }
-                Require(source == "cover" || source == "screenshot" || source == "icon", where,
-                        "Unknown image source");
+                Require(source == "cover" || source == "screenshot" || source == "logo" ||
+                            source == "icon",
+                        where, "Unknown image source");
             }
             if (object.contains("fit")) {
                 node.fit = Choice<Fit>(object, "fit", path, {{"contain", Fit::Contain}, {"cover", Fit::Cover}});
+            }
+            if (const auto align_it = object.find("align"); align_it != object.end()) {
+                const auto where = path + ".align";
+                if (align_it->is_string()) {
+                    const auto a = ParseAlignValue(align_it->get<std::string>(), where);
+                    node.align = {a, a};
+                } else if (align_it->is_array() && align_it->size() == 2) {
+                    for (std::size_t i = 0; i < 2; ++i) {
+                        const auto& item = (*align_it)[i];
+                        const auto item_path = where + "[" + std::to_string(i) + "]";
+                        Require(item.is_string(), item_path, "Expected an align string");
+                        node.align[i] = ParseAlignValue(item.get<std::string>(), item_path);
+                    }
+                } else {
+                    Fail(where, "Expected align string or [horizontal, vertical]");
+                }
+            }
+            if (const auto effects_it = object.find("effects"); effects_it != object.end()) {
+                const auto where = path + ".effects";
+                Require(effects_it->is_array() && effects_it->size() <= 8, where,
+                        "Expected an array of up to 8 effects");
+                for (std::size_t i = 0; i < effects_it->size(); ++i) {
+                    node.effects.push_back(
+                        ReadImageEffect((*effects_it)[i], where + "[" + std::to_string(i) + "]"));
+                }
             }
             break;
         case Kind::Search:
@@ -211,7 +391,7 @@ struct LayoutReader {
             Require(library, path + ".type", "Component requires a library layer");
             [[fallthrough]];
         case Kind::Hints:
-            CheckKeys(object, {"type", "id", "grow"}, path);
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize"}, path);
             break;
         }
         return node;
@@ -287,10 +467,28 @@ std::string PackageRef(const Json& object, const char* key, const std::string& p
     return text.substr(8);
 }
 
+void RecordStylePackageSources(const Style& style, const std::string& path,
+                               std::vector<PackageSource>& package_sources) {
+    for (const auto& [id, res] : style.icons) {
+        if (res.starts_with("package:") && res.size() > 8) {
+            package_sources.push_back({path + ".icons." + id, res.substr(8)});
+        }
+    }
+    if (style.background && !style.background->image.empty()) {
+        package_sources.push_back({path + ".background.image", style.background->image});
+    }
+    if (style.frame && !style.frame->image.empty()) {
+        package_sources.push_back({path + ".frame.image", style.frame->image});
+    }
+    if (!style.font.empty() && style.font.starts_with("package:") && style.font.size() > 8) {
+        package_sources.push_back({path + ".font", style.font.substr(8)});
+    }
+}
+
 Style ReadStyle(const Json& object, const std::string& path, bool library) {
     std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
                                        "textMuted", "scrim", "radius", "font", "density", "icons",
-                                       "frame"};
+                                       "frame", "accentGradient", "focusGlow", "accentFrom"};
     if (!library) {
         keys.insert(keys.end(), {"widgetStyle", "fontAntialias", "background", "statusChips"});
     }
@@ -308,15 +506,30 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
         // The surfaces may be translucent (#RRGGBBAA); the scrim always carries its alpha.
         const std::string_view name = role;
         const bool alpha_ok = name == "surface" || name == "surfaceAlt" || name == "border";
-        const bool length_ok = name == "scrim" ? color.size() == 9
-                                               : (color.size() == 7 || (alpha_ok && color.size() == 9));
-        const auto hex = [](char c) {
-            return std::string_view("0123456789abcdefABCDEF").find(c) != std::string_view::npos;
-        };
-        Require(length_ok && color.front() == '#' &&
-                    std::ranges::all_of(std::string_view(color).substr(1), hex),
-                path + "." + role, "Invalid hexadecimal color");
+        Require(ValidHexColor(color, alpha_ok, name == "scrim"), path + "." + role,
+                "Invalid hexadecimal color");
         style.colors.emplace(role, color);
+    }
+    if (const auto grad = object.find("accentGradient"); grad != object.end()) {
+        const auto where = path + ".accentGradient";
+        Require(grad->is_array() && grad->size() == 2, where, "Expected two hex colors");
+        std::array<std::string, 2> pair;
+        for (std::size_t i = 0; i < 2; ++i) {
+            const auto& c = (*grad)[i];
+            const auto item_path = where + "[" + std::to_string(i) + "]";
+            Require(c.is_string(), item_path, "Expected a color string");
+            pair[i] = c.get<std::string>();
+            Require(ValidHexColor(pair[i], false), item_path, "Invalid hexadecimal color");
+        }
+        style.accent_gradient = std::move(pair);
+    }
+    if (object.contains("focusGlow")) {
+        style.focus_glow = static_cast<int>(Number(object, "focusGlow", path, 0, 64, true));
+    }
+    if (object.contains("accentFrom")) {
+        const auto from = String(object, "accentFrom", path);
+        Require(from == "cover", path + ".accentFrom", "Unknown accentFrom source");
+        style.accent_from = from;
     }
     if (const auto frame = object.find("frame"); frame != object.end()) {
         const auto where = path + ".frame";
@@ -337,9 +550,6 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
     if (const auto chips = object.find("statusChips"); chips != object.end()) {
         const auto where = path + ".statusChips";
         Require(chips->is_object(), where, "Expected an object");
-        const auto hex = [](char c) {
-            return std::string_view("0123456789abcdefABCDEF").find(c) != std::string_view::npos;
-        };
         for (const auto& [id, value] : chips->items()) {
             const auto chip_path = where + "." + id;
             Require(std::ranges::find(StatusChipIds, std::string_view(id)) != StatusChipIds.end(),
@@ -351,9 +561,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
                     continue;
                 }
                 const auto color = String(value, key, chip_path);
-                Require((color.size() == 7 || color.size() == 9) && color.front() == '#' &&
-                            std::ranges::all_of(std::string_view(color).substr(1), hex),
-                        chip_path + "." + key, "Invalid hexadecimal color");
+                Require(ValidHexColor(color, true), chip_path + "." + key,
+                        "Invalid hexadecimal color");
                 (std::string_view(key) == "border" ? chip.border : chip.text) = color;
             }
             Require(chip.border || chip.text, chip_path, "Expected a border or a text color");
@@ -372,7 +581,7 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
         style.background = std::move(result);
     }
     if (object.contains("radius")) {
-        style.radius = static_cast<int>(Number(object, "radius", path, 0, 32767, true));
+        style.radius = static_cast<int>(Number(object, "radius", path, 0, 64, true));
     }
     if (object.contains("density")) {
         style.density = Choice<Density>(object, "density", path,
@@ -404,39 +613,74 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
     return style;
 }
 
+std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
+                                        const std::string& path, bool library,
+                                        std::vector<PackageSource>& package_sources) {
+    std::vector<Breakpoint> result;
+    Require(points.is_array() && points.size() <= 8, path, "Expected up to eight breakpoints");
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const auto point_path = path + "[" + std::to_string(i) + "]";
+        const auto& point = points[i];
+        CheckKeys(point, {"maxWidth", "minAspect", "maxAspect", "patches"}, point_path);
+        Breakpoint bp;
+        if (point.contains("maxWidth")) {
+            bp.max_width = static_cast<int>(Number(point, "maxWidth", point_path, 1, 32767, true));
+        }
+        if (point.contains("minAspect")) {
+            bp.min_aspect = Number(point, "minAspect", point_path, 0.01, 1000.0, false);
+        }
+        if (point.contains("maxAspect")) {
+            bp.max_aspect = Number(point, "maxAspect", point_path, 0.01, 1000.0, false);
+        }
+        Require(bp.max_width || bp.min_aspect || bp.max_aspect, point_path,
+                "Breakpoint requires maxWidth, minAspect, or maxAspect");
+        if (bp.min_aspect && bp.max_aspect) {
+            Require(*bp.min_aspect <= *bp.max_aspect, point_path + ".minAspect",
+                    "minAspect exceeds maxAspect");
+        }
+        Require(point.contains("patches"), point_path + ".patches", "Missing patches");
+        auto adjusted = base;
+        ApplyPatches(adjusted, point.at("patches"), point_path + ".patches");
+        bp.layout = ReadLayout(adjusted, point_path, library, package_sources);
+        result.push_back(std::move(bp));
+    }
+    return result;
+}
+
+LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::string& where,
+                         const std::string& bp_path, bool library,
+                         std::vector<PackageSource>& package_sources) {
+    LayoutSet result{ReadLayout(base, where, library, package_sources), {}};
+    if (breakpoints != nullptr) {
+        result.breakpoints = ReadBreakpoints(*breakpoints, base, bp_path, library, package_sources);
+    }
+    return result;
+}
+
 Layer ReadLayer(const Json& object, const std::string& path, bool library) {
-    CheckKeys(object, {"layout", "variants", "breakpoints", "style"}, path);
+    CheckKeys(object, {"layout", "variants", "breakpoints", "options", "style"}, path);
     Layer layer;
     if (object.contains("style")) {
         layer.style = ReadStyle(object.at("style"), path + ".style", library);
     }
     const auto layout = object.find("layout");
     if (layout == object.end()) {
-        Require(!object.contains("variants") && !object.contains("breakpoints"), path,
-                "Variants and breakpoints require a base layout");
+        Require(!object.contains("variants") && !object.contains("breakpoints") &&
+                    !object.contains("options"),
+                path, "Variants, breakpoints and options require a base layout");
         return layer;
     }
-    const auto build = [&](const Json& base, const std::string& where) {
-        LayoutSet result{ReadLayout(base, where, library, layer.package_sources), {}};
-        if (const auto points = object.find("breakpoints"); points != object.end()) {
-            Require(points->is_array() && points->size() <= 8, path + ".breakpoints",
-                    "Expected up to eight breakpoints");
-            for (std::size_t i = 0; i < points->size(); ++i) {
-                const auto point_path = path + ".breakpoints[" + std::to_string(i) + "]";
-                const auto& point = (*points)[i];
-                CheckKeys(point, {"maxWidth", "patches"}, point_path);
-                Require(point.contains("maxWidth"), point_path + ".maxWidth", "Missing width");
-                const auto width = static_cast<int>(Number(point, "maxWidth", point_path, 1, 32767, true));
-                Require(!result.narrow.contains(width), point_path + ".maxWidth", "Duplicate width");
-                Require(point.contains("patches"), point_path + ".patches", "Missing patches");
-                auto adjusted = base;
-                ApplyPatches(adjusted, point.at("patches"), point_path + ".patches");
-                result.narrow.emplace(width, ReadLayout(adjusted, point_path, library, layer.package_sources));
-            }
-        }
-        return result;
-    };
-    layer.layout = build(*layout, path + ".layout");
+    const Json* breakpoints = nullptr;
+    if (const auto bp_it = object.find("breakpoints"); bp_it != object.end()) {
+        breakpoints = &(*bp_it);
+        layer.breakpoints_json = breakpoints->dump();
+    }
+    layer.base_layout_json = layout->dump();
+    layer.layout = BuildLayoutSet(*layout, breakpoints, path + ".layout", path + ".breakpoints",
+                                  library, layer.package_sources);
+
+    std::vector<std::pair<std::string, Json>> variant_layouts;
+    std::vector<std::pair<std::string, Json>> custom_variant_layouts;
     if (const auto variants = object.find("variants"); variants != object.end()) {
         Require(variants->is_object() && variants->size() <= 16, path + ".variants",
                 "Expected an object with up to sixteen variants");
@@ -446,15 +690,216 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
             if (value.is_array()) {
                 auto adjusted = *layout;
                 ApplyPatches(adjusted, value, where);
-                layer.variants.emplace(key, build(adjusted, where));
+                layer.variant_layout_json.emplace(key, adjusted.dump());
+                variant_layouts.emplace_back(key, adjusted);
+                layer.variants.emplace(
+                    key, BuildLayoutSet(adjusted, breakpoints, where, path + ".breakpoints",
+                                        library, layer.package_sources));
             } else {
                 CheckKeys(value, {"layout"}, where);
                 Require(value.contains("layout"), where + ".layout", "Missing variant layout");
-                layer.variants.emplace(key, build(value.at("layout"), where + ".layout"));
+                const auto& vlayout = value.at("layout");
+                layer.variant_layout_json.emplace(key, vlayout.dump());
+                custom_variant_layouts.emplace_back(key, vlayout);
+                variant_layouts.emplace_back(key, vlayout);
+                layer.variants.emplace(
+                    key, BuildLayoutSet(vlayout, breakpoints, where + ".layout",
+                                        path + ".breakpoints", library, layer.package_sources));
             }
         }
     }
+
+    if (const auto opts = object.find("options"); opts != object.end()) {
+        const auto opts_path = path + ".options";
+        Require(opts->is_object() && opts->size() <= 16, opts_path,
+                "Expected an object with up to 16 option groups");
+        std::map<std::pair<std::string, std::string>, std::string> claimed_patches;
+        std::map<std::string, std::string> claimed_style_keys;
+
+        for (const auto& [group_id, group_val] : opts->items()) {
+            const auto group_path = opts_path + "." + group_id;
+            Require(ValidId(group_id), group_path, "Invalid option group ID");
+            CheckKeys(group_val, {"default", "choices"}, group_path);
+            const auto choices_it = group_val.find("choices");
+            Require(choices_it != group_val.end() && choices_it->is_object() &&
+                        !choices_it->empty() && choices_it->size() <= 16,
+                    group_path + ".choices", "Expected 1 to 16 choices");
+
+            OptionGroup group;
+            group.id = group_id;
+            std::map<std::pair<std::string, std::string>, std::string> group_patches;
+            std::map<std::string, std::string> group_style_keys;
+
+            for (const auto& [choice_id, choice_val] : choices_it->items()) {
+                const auto choice_path = group_path + ".choices." + choice_id;
+                Require(ValidId(choice_id), choice_path, "Invalid option choice ID");
+                CheckKeys(choice_val, {"patches", "style"}, choice_path);
+                OptionChoice choice;
+                choice.id = choice_id;
+
+                if (const auto p_it = choice_val.find("patches"); p_it != choice_val.end()) {
+                    const auto patches_path = choice_path + ".patches";
+                    auto base_copy = *layout;
+                    ApplyPatches(base_copy, *p_it, patches_path);
+                    (void)BuildLayoutSet(base_copy, breakpoints, patches_path,
+                                         path + ".breakpoints", library, layer.package_sources);
+                    for (const auto& [vname, vlayout] : custom_variant_layouts) {
+                        auto vcopy = vlayout;
+                        ApplyPatches(vcopy, *p_it,
+                                     patches_path + " (variant " + vname + ")");
+                        (void)ReadLayout(vcopy, patches_path, library, layer.package_sources);
+                    }
+                    for (std::size_t pi = 0; pi < p_it->size(); ++pi) {
+                        const auto& patch = (*p_it)[pi];
+                        const auto target = patch.at("target").get<std::string>();
+                        const auto& set = patch.at("set");
+                        for (const auto& [prop, _] : set.items()) {
+                            const auto key = std::make_pair(target, prop);
+                            const auto field_path =
+                                patches_path + "[" + std::to_string(pi) + "].set." + prop;
+                            if (const auto prev = claimed_patches.find(key);
+                                prev != claimed_patches.end()) {
+                                Fail(field_path, "Option conflicts with " + prev->second);
+                            }
+                            group_patches.try_emplace(key, field_path);
+                        }
+                    }
+                    choice.patches_json = p_it->dump();
+                }
+
+                if (const auto s_it = choice_val.find("style"); s_it != choice_val.end()) {
+                    const auto style_path = choice_path + ".style";
+                    choice.style = ReadStyle(*s_it, style_path, library);
+                    RecordStylePackageSources(*choice.style, style_path, layer.package_sources);
+                    for (const auto& [sk, _] : s_it->items()) {
+                        const auto sk_path = style_path + "." + sk;
+                        if (const auto prev = claimed_style_keys.find(sk);
+                            prev != claimed_style_keys.end()) {
+                            Fail(sk_path, "Option style conflicts with " + prev->second);
+                        }
+                        group_style_keys.try_emplace(sk, sk_path);
+                    }
+                }
+                group.choices.push_back(std::move(choice));
+            }
+
+            for (auto& [k, v] : group_patches) {
+                claimed_patches.try_emplace(std::move(k), std::move(v));
+            }
+            for (auto& [k, v] : group_style_keys) {
+                claimed_style_keys.try_emplace(std::move(k), std::move(v));
+            }
+
+            if (group_val.contains("default")) {
+                group.default_choice = String(group_val, "default", group_path);
+                const bool found = std::ranges::any_of(
+                    group.choices,
+                    [&](const OptionChoice& c) { return c.id == group.default_choice; });
+                Require(found, group_path + ".default", "Default choice does not exist");
+            } else {
+                group.default_choice = group.choices.front().id;
+            }
+            layer.options.push_back(std::move(group));
+        }
+
+        // Validate default option composition on base and every variant before any live swap.
+        const auto validate_defaults = [&](const Json& start_layout, const std::string& where) {
+            auto composed = start_layout;
+            for (const auto& g : layer.options) {
+                const auto it = std::ranges::find_if(
+                    g.choices, [&](const OptionChoice& c) { return c.id == g.default_choice; });
+                if (it != g.choices.end() && !it->patches_json.empty()) {
+                    const auto parsed = Json::parse(it->patches_json);
+                    ApplyPatches(composed, parsed, where + ".options." + g.id);
+                }
+            }
+            (void)BuildLayoutSet(composed, breakpoints, where, path + ".breakpoints", library,
+                                 layer.package_sources);
+        };
+        validate_defaults(*layout, path + ".layout");
+        for (const auto& [vname, vlayout] : variant_layouts) {
+            validate_defaults(vlayout, path + ".variants." + vname);
+        }
+    }
     return layer;
+}
+
+const Node& SelectBreakpoint(const LayoutSet& set, int width, int height, std::size_t& out_index) {
+    const double aspect =
+        static_cast<double>(std::max(width, 1)) / static_cast<double>(std::max(height, 1));
+    std::optional<std::size_t> best_idx;
+    int best_width = std::numeric_limits<int>::max();
+    double best_span = std::numeric_limits<double>::infinity();
+
+    for (std::size_t i = 0; i < set.breakpoints.size(); ++i) {
+        const auto& bp = set.breakpoints[i];
+        if (bp.max_width && width > *bp.max_width) {
+            continue;
+        }
+        if (bp.min_aspect && aspect < *bp.min_aspect) {
+            continue;
+        }
+        if (bp.max_aspect && aspect > *bp.max_aspect) {
+            continue;
+        }
+        const int w = bp.max_width.value_or(std::numeric_limits<int>::max());
+        const double span = (bp.min_aspect && bp.max_aspect)
+                                ? (*bp.max_aspect - *bp.min_aspect)
+                                : std::numeric_limits<double>::infinity();
+        if (!best_idx || w < best_width || (w == best_width && span < best_span)) {
+            best_idx = i;
+            best_width = w;
+            best_span = span;
+        }
+    }
+    if (!best_idx) {
+        out_index = std::numeric_limits<std::size_t>::max();
+        return set.base;
+    }
+    out_index = *best_idx;
+    return set.breakpoints[*best_idx].layout;
+}
+
+void MergeStyle(Style& target, const Style& overlay) {
+    for (const auto& [k, v] : overlay.colors) {
+        target.colors[k] = v;
+    }
+    for (const auto& [k, v] : overlay.icons) {
+        target.icons[k] = v;
+    }
+    if (!overlay.font.empty()) {
+        target.font = overlay.font;
+    }
+    if (overlay.radius) {
+        target.radius = overlay.radius;
+    }
+    if (overlay.density) {
+        target.density = overlay.density;
+    }
+    if (overlay.widget_style) {
+        target.widget_style = overlay.widget_style;
+    }
+    if (overlay.font_antialias) {
+        target.font_antialias = overlay.font_antialias;
+    }
+    if (overlay.background) {
+        target.background = overlay.background;
+    }
+    if (overlay.frame) {
+        target.frame = overlay.frame;
+    }
+    for (const auto& [k, v] : overlay.status_chips) {
+        target.status_chips[k] = v;
+    }
+    if (overlay.accent_gradient) {
+        target.accent_gradient = overlay.accent_gradient;
+    }
+    if (overlay.focus_glow) {
+        target.focus_glow = overlay.focus_glow;
+    }
+    if (overlay.accent_from) {
+        target.accent_from = overlay.accent_from;
+    }
 }
 
 } // namespace
@@ -490,20 +935,119 @@ std::variant<Manifest, Error> ParseManifest(std::string_view bytes) {
     }
 }
 
-const Node* ResolveLayout(const Layer& layer, std::string_view variant, int width) {
-    const LayoutSet* layouts = layer.layout ? &*layer.layout : nullptr;
+ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
+                             const std::map<std::string, std::string>& selected_options,
+                             int width, int height) {
+    ResolvedLayout out;
+    const LayoutSet* base_set = layer.layout ? &*layer.layout : nullptr;
     if (!variant.empty()) {
         const auto selected = layer.variants.find(variant);
         if (selected == layer.variants.end()) {
-            return nullptr;
+            return out;
         }
-        layouts = &selected->second;
+        base_set = &selected->second;
     }
-    if (!layouts) {
-        return nullptr;
+    if (!base_set) {
+        return out;
     }
-    const auto narrow = layouts->narrow.lower_bound(width);
-    return narrow == layouts->narrow.end() ? &layouts->base : &narrow->second;
+
+    if (layer.options.empty()) {
+        std::size_t bp_idx = 0;
+        out.node = &SelectBreakpoint(*base_set, width, height, bp_idx);
+        out.key = std::string(variant) + "|" + std::to_string(bp_idx);
+        return out;
+    }
+
+    std::string combo_key(variant);
+    combo_key.push_back('|');
+    std::vector<const OptionChoice*> active_choices;
+    active_choices.reserve(layer.options.size());
+
+    for (const auto& group : layer.options) {
+        std::string wanted = group.default_choice;
+        if (const auto it = selected_options.find(group.id); it != selected_options.end()) {
+            const bool exists = std::ranges::any_of(
+                group.choices, [&](const OptionChoice& c) { return c.id == it->second; });
+            if (exists) {
+                wanted = it->second;
+            } else {
+                out.fallback_logs.push_back("Option '" + group.id + "' choice '" + it->second +
+                                            "' not found, using default '" + group.default_choice +
+                                            "'");
+            }
+        }
+        combo_key.append(group.id);
+        combo_key.push_back('=');
+        combo_key.append(wanted);
+        combo_key.push_back(';');
+        const auto choice_it = std::ranges::find_if(
+            group.choices, [&](const OptionChoice& c) { return c.id == wanted; });
+        if (choice_it != group.choices.end()) {
+            active_choices.push_back(&(*choice_it));
+        }
+    }
+
+    auto cache_it = layer.resolved_cache.find(combo_key);
+    if (cache_it == layer.resolved_cache.end()) {
+        const std::string* start_json = &layer.base_layout_json;
+        if (!variant.empty()) {
+            if (const auto v_it = layer.variant_layout_json.find(variant);
+                v_it != layer.variant_layout_json.end()) {
+                start_json = &v_it->second;
+            }
+        }
+        auto composed = Json::parse(*start_json);
+        for (const auto* choice : active_choices) {
+            if (!choice->patches_json.empty()) {
+                ApplyPatches(composed, Json::parse(choice->patches_json), "$.options");
+            }
+        }
+        std::optional<Json> bps;
+        const Json* bps_ptr = nullptr;
+        if (!layer.breakpoints_json.empty()) {
+            bps = Json::parse(layer.breakpoints_json);
+            bps_ptr = &(*bps);
+        }
+        std::vector<PackageSource> ignored_sources;
+        const bool is_library =
+            composed.value("type", std::string{}) == "collection" ||
+            (composed.dump().find("\"collection\"") != std::string::npos && !layer.variants.empty()
+                 ? true
+                 : false);
+        // `ReadLayout` needs `library` flag; infer from whether base has `libraryHost`.
+        const bool has_library_host =
+            layer.base_layout_json.find("\"libraryHost\"") != std::string::npos;
+        auto built = BuildLayoutSet(composed, bps_ptr, "$.layout", "$.breakpoints",
+                                    !has_library_host, ignored_sources);
+        (void)is_library;
+        cache_it = layer.resolved_cache.emplace(combo_key, std::move(built)).first;
+    }
+
+    std::size_t bp_idx = 0;
+    out.node = &SelectBreakpoint(cache_it->second, width, height, bp_idx);
+    out.key = combo_key + "#" + std::to_string(bp_idx);
+    return out;
+}
+
+Style ResolveLayerStyle(const Layer& layer,
+                        const std::map<std::string, std::string>& selected_options) {
+    Style out = layer.style;
+    for (const auto& group : layer.options) {
+        std::string wanted = group.default_choice;
+        if (const auto it = selected_options.find(group.id); it != selected_options.end()) {
+            const bool exists = std::ranges::any_of(
+                group.choices, [&](const OptionChoice& c) { return c.id == it->second; });
+            if (exists) {
+                wanted = it->second;
+            }
+        }
+        const auto choice_it = std::ranges::find_if(
+            group.choices, [&](const OptionChoice& c) { return c.id == wanted; });
+        if (choice_it != group.choices.end() && choice_it->style) {
+            MergeStyle(out, *choice_it->style);
+        }
+    }
+    return out;
 }
 
 } // namespace DesktopTheme

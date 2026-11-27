@@ -21,12 +21,18 @@ bool ValidId(std::string_view id) {
 } // namespace
 
 std::string FormatChoice(const ThemeChoice& choice) {
-    return Json{{"v", 1},
+    Json object{{"v", 1},
                 {"ui", choice.ui_id},
                 {"uiVariant", choice.ui_variant},
                 {"library", choice.library_id},
-                {"libraryVariant", choice.library_variant}}
-        .dump();
+                {"libraryVariant", choice.library_variant}};
+    if (!choice.ui_options.empty()) {
+        object["uiOptions"] = choice.ui_options;
+    }
+    if (!choice.library_options.empty()) {
+        object["libraryOptions"] = choice.library_options;
+    }
+    return object.dump();
 }
 
 std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
@@ -50,12 +56,35 @@ std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
         out = it->get<std::string>();
         return !required_id || ValidId(out);
     };
+    const auto read_options = [&](const char* key,
+                                  std::map<std::string, std::string>& out) -> bool {
+        const auto it = json.find(key);
+        if (it == json.end()) {
+            return true;
+        }
+        if (!it->is_object()) {
+            return false;
+        }
+        for (const auto& [group, value] : it->items()) {
+            if (!ValidId(group) || !value.is_string()) {
+                return false;
+            }
+            const auto selected = value.get<std::string>();
+            if (!ValidId(selected)) {
+                return false;
+            }
+            out.emplace(group, selected);
+        }
+        return true;
+    };
     // Variants may be empty (the base layout) but must be valid IDs when present.
     if (!read("ui", choice.ui_id, true) || !read("library", choice.library_id, true) ||
         !read("uiVariant", choice.ui_variant, false) ||
         !read("libraryVariant", choice.library_variant, false) ||
         (!choice.ui_variant.empty() && !ValidId(choice.ui_variant)) ||
-        (!choice.library_variant.empty() && !ValidId(choice.library_variant))) {
+        (!choice.library_variant.empty() && !ValidId(choice.library_variant)) ||
+        !read_options("uiOptions", choice.ui_options) ||
+        !read_options("libraryOptions", choice.library_options)) {
         return ChoiceError{"Appearance preference has a missing or invalid field"};
     }
     return choice;

@@ -112,22 +112,28 @@ int main() {
     check(std::holds_alternative<Manifest>(parsed), "fixture parses");
     const auto& package = std::get<Manifest>(parsed);
     check(package.ui->style.density == Density::Large, "typed style");
-    check(ResolveLayout(*package.ui, "", 800)->children[0].presentation == Presentation::Menu,
+    check(ResolveLayout(*package.ui, "", {}, 800, 800).node->children[0].presentation ==
+              Presentation::Menu,
           "context menu layout");
-    check(ResolveLayout(*package.library, "", 800)->children[0].view == View::Grid, "wide default");
-    check(ResolveLayout(*package.library, "text", 600)->children[1].view == View::List,
+    check(ResolveLayout(*package.library, "", {}, 800, 800).node->children[0].view == View::Grid,
+          "wide default");
+    check(ResolveLayout(*package.library, "text", {}, 600, 600).node->children[1].view ==
+              View::List,
           "variant survives breakpoint reorder");
-    check(ResolveLayout(*package.library, "text", 400)->gap == 4, "smallest applicable width");
-    check(ResolveLayout(*package.library, "compact-alt", 800)->children[0].view == View::Tree,
+    check(ResolveLayout(*package.library, "text", {}, 400, 400).node->gap == 4,
+          "smallest applicable width");
+    check(ResolveLayout(*package.library, "compact-alt", {}, 800, 800).node->children[0].view ==
+              View::Tree,
           "full-layout variant");
-    check(ResolveLayout(*package.library, "absent", 600) == nullptr, "missing variant");
+    check(ResolveLayout(*package.library, "absent", {}, 600, 600).node == nullptr,
+          "missing variant");
 
     const auto style_only = ParseManifest(R"json({
         "formatVersion": 1, "id": "style-only", "name": "Style Only",
         "ui": {"style": {"surface": "#101010", "accent": "#336699"}}
     })json");
     check(std::holds_alternative<Manifest>(style_only), "style-only layer parses");
-    check(ResolveLayout(*std::get<Manifest>(style_only).ui, "", 800) == nullptr,
+    check(ResolveLayout(*std::get<Manifest>(style_only).ui, "", {}, 800, 800).node == nullptr,
           "style-only layer inherits base layout");
 
     const auto reject = [&](const Json& input, std::string_view path) {

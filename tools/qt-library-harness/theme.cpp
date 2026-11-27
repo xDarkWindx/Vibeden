@@ -230,7 +230,8 @@ void ExerciseBuildHost() {
             {{"id", "layers"}, {"type", "stack"}, {"grow", 2}, {"children", Json::array({
                 {{"id", "back"}, {"type", "actions"}, {"items", Json::array({"play"})}},
                 {{"id", "host"}, {"type", "libraryHost"}, {"grow", 4}}})}}})}}));
-    auto layer = BuildOrDie(*DesktopTheme::ResolveLayout(*manifest.ui, "", 800), "$.ui.layout", registry);
+    auto layer = BuildOrDie(*DesktopTheme::ResolveLayout(*manifest.ui, "", {}, 800, 800).node,
+                            "$.ui.layout", registry);
     std::unique_ptr<QWidget> root(layer.root);
     CHECK(layer.library_slot && layer.library_slot->objectName() == QStringLiteral("host"));
     CHECK(!layer.collection_slot && !layer.search_slot);
@@ -287,7 +288,7 @@ void ExerciseBuildLibrary() {
         }
         const auto manifest = ParseOrDie({{"formatVersion", 1}, {"id", "t"}, {"name", "T"},
             {"library", {{"layout", {{"type", "column"}, {"children", children}}}}}});
-        auto layer = BuildOrDie(*DesktopTheme::ResolveLayout(*manifest.library, "", 800),
+        auto layer = BuildOrDie(*DesktopTheme::ResolveLayout(*manifest.library, "", {}, 800, 800).node,
                                 "$.library.layout", registry);
         std::unique_ptr<QWidget> root(layer.root);
         CHECK(layer.collection_slot && layer.search_slot && !layer.library_slot);

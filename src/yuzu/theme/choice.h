@@ -3,18 +3,22 @@
 
 #pragma once
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <variant>
 
 namespace DesktopTheme {
 
-// The two layers a window shows. Variants are optional; an empty variant means the base layout.
+// The two layers a window shows. Variants and per-group options are optional; an empty variant
+// means the base layout, and omitted options fall back to each group's default.
 struct ThemeChoice {
     std::string ui_id = "classic";
     std::string ui_variant;
     std::string library_id = "classic";
     std::string library_variant;
+    std::map<std::string, std::string> ui_options{};
+    std::map<std::string, std::string> library_options{};
     bool operator==(const ThemeChoice&) const = default;
 };
 

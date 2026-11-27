@@ -36,6 +36,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -76,6 +96,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -116,6 +156,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -161,6 +221,32 @@
                 "menu",
                 "iconButtons"
               ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "emphasis": {
+              "enum": [
+                "normal",
+                "primary"
+              ]
             }
           },
           "required": [
@@ -183,6 +269,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -234,6 +340,79 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 12
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "tilt": {
+              "type": "number",
+              "minimum": -45,
+              "maximum": 45
+            },
+            "tiltStep": {
+              "type": "number",
+              "minimum": -45,
+              "maximum": 45
+            },
+            "cardRows": {
+              "type": "boolean"
+            },
+            "rowFields": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "enum": [
+                      "title",
+                      "programId",
+                      "fileType",
+                      "size",
+                      "playTime",
+                      "icon",
+                      "ordinal"
+                    ]
+                  },
+                  "line": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 2
+                  },
+                  "align": {
+                    "enum": [
+                      "start",
+                      "end"
+                    ]
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 16,
+                    "maximum": 64
+                  }
+                },
+                "required": [
+                  "field"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [
@@ -256,6 +435,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -277,6 +476,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -302,8 +521,29 @@
             "field": {
               "enum": [
                 "title",
-                "playTime"
+                "playTime",
+                "description"
               ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -332,7 +572,7 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^(cover|screenshot|icon|package:.+)$"
+                "pattern": "^(cover|screenshot|logo|icon|package:.+)$"
               },
               "minItems": 1
             },
@@ -341,6 +581,142 @@
                 "contain",
                 "cover"
               ]
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "align": {
+              "oneOf": [
+                {
+                  "enum": [
+                    "start",
+                    "center",
+                    "end"
+                  ]
+                },
+                {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "enum": [
+                      "start",
+                      "center",
+                      "end"
+                    ]
+                  }
+                }
+              ]
+            },
+            "effects": {
+              "type": "array",
+              "maxItems": 8,
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "fade"
+                      },
+                      "sides": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "enum": [
+                            "left",
+                            "right",
+                            "top",
+                            "bottom"
+                          ]
+                        }
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 512
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "sides",
+                      "width"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "fog"
+                      },
+                      "color": {
+                        "type": "string",
+                        "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+                      },
+                      "sides": {
+                        "type": "array",
+                        "minItems": 1,
+                        "items": {
+                          "enum": [
+                            "left",
+                            "right",
+                            "top",
+                            "bottom"
+                          ]
+                        }
+                      },
+                      "width": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 512
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "color",
+                      "sides",
+                      "width"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "const": "dim"
+                      },
+                      "amount": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "amount"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
             }
           },
           "required": [
@@ -363,6 +739,26 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "minSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
+            },
+            "maxSize": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              }
             }
           },
           "required": [
@@ -376,156 +772,7 @@
       "type": "object",
       "properties": {
         "style": {
-          "type": "object",
-          "properties": {
-            "surface": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-            },
-            "text": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
-            },
-            "accent": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
-            },
-            "focus": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
-            },
-            "surfaceAlt": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-            },
-            "border": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-            },
-            "textMuted": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{6}$"
-            },
-            "scrim": {
-              "type": "string",
-              "pattern": "^#[0-9a-fA-F]{8}$"
-            },
-            "radius": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 32767
-            },
-            "font": {
-              "type": "string",
-              "minLength": 1
-            },
-            "density": {
-              "enum": [
-                "compact",
-                "normal",
-                "large"
-              ]
-            },
-            "icons": {
-              "type": "object",
-              "propertyNames": {
-                "type": "string",
-                "pattern": "^[a-z0-9-]+$"
-              },
-              "additionalProperties": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "widgetStyle": {
-              "enum": [
-                "native",
-                "fusion",
-                "windows"
-              ],
-              "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one."
-            },
-            "fontAntialias": {
-              "type": "boolean",
-              "description": "UI layer only: false asks for non-antialiased text (bitmap fonts)."
-            },
-            "frame": {
-              "type": "object",
-              "properties": {
-                "image": {
-                  "type": "string",
-                  "pattern": "^package:.+"
-                },
-                "slice": {
-                  "type": "array",
-                  "minItems": 4,
-                  "maxItems": 4,
-                  "items": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 4096
-                  }
-                }
-              },
-              "required": [
-                "image",
-                "slice"
-              ],
-              "additionalProperties": false,
-              "description": "Nine-slice frame for menus, buttons and tooltips: the image and the top, right, bottom and left cuts."
-            },
-            "background": {
-              "type": "object",
-              "properties": {
-                "image": {
-                  "type": "string",
-                  "pattern": "^package:.+"
-                },
-                "fit": {
-                  "enum": [
-                    "contain",
-                    "cover"
-                  ]
-                }
-              },
-              "required": [
-                "image"
-              ],
-              "additionalProperties": false,
-              "description": "UI layer only: image painted behind the window."
-            },
-            "statusChips": {
-              "type": "object",
-              "propertyNames": {
-                "enum": [
-                  "renderer",
-                  "gpu-accuracy",
-                  "dock-mode",
-                  "filter",
-                  "aa",
-                  "volume"
-                ]
-              },
-              "additionalProperties": {
-                "type": "object",
-                "properties": {
-                  "border": {
-                    "type": "string",
-                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                  },
-                  "text": {
-                    "type": "string",
-                    "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
-                  }
-                },
-                "minProperties": 1,
-                "additionalProperties": false
-              },
-              "description": "UI layer only: colors of the status bar indicators, by their public IDs."
-            }
-          },
-          "required": [],
-          "additionalProperties": false
+          "$ref": "#/$defs/style"
         },
         "layout": {
           "$ref": "#/$defs/node"
@@ -540,126 +787,7 @@
           "additionalProperties": {
             "oneOf": [
               {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "target": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9-]+$"
-                    },
-                    "set": {
-                      "type": "object",
-                      "properties": {
-                        "order": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9-]+$"
-                          },
-                          "minItems": 1,
-                          "uniqueItems": true
-                        },
-                        "grow": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "gap": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "padding": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "enum": [
-                              "open-file",
-                              "add-directory",
-                              "settings",
-                              "play",
-                              "properties",
-                              "filter-favorites",
-                              "sort-title",
-                              "sort-playtime"
-                            ]
-                          },
-                          "minItems": 1
-                        },
-                        "presentation": {
-                          "enum": [
-                            "buttons",
-                            "menu",
-                            "iconButtons"
-                          ]
-                        },
-                        "view": {
-                          "enum": [
-                            "tree",
-                            "list",
-                            "grid",
-                            "carousel"
-                          ]
-                        },
-                        "focusAnchor": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1
-                        },
-                        "neighborScale": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1,
-                          "exclusiveMinimum": 0
-                        },
-                        "overlap": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1,
-                          "exclusiveMaximum": 1
-                        },
-                        "visibleNeighbors": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 12
-                        },
-                        "field": {
-                          "enum": [
-                            "title",
-                            "playTime"
-                          ]
-                        },
-                        "sources": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1,
-                            "pattern": "^(cover|screenshot|icon|package:.+)$"
-                          },
-                          "minItems": 1
-                        },
-                        "fit": {
-                          "enum": [
-                            "contain",
-                            "cover"
-                          ]
-                        }
-                      },
-                      "required": [],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "target",
-                    "set"
-                  ],
-                  "additionalProperties": false
-                }
+                "$ref": "#/$defs/patches"
               },
               {
                 "type": "object",
@@ -687,135 +815,84 @@
                 "maximum": 32767
               },
               "patches": {
-                "type": "array",
-                "items": {
+                "$ref": "#/$defs/patches"
+              },
+              "minAspect": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000
+              },
+              "maxAspect": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "maximum": 1000
+              }
+            },
+            "required": [
+              "patches"
+            ],
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "maxWidth"
+                ]
+              },
+              {
+                "required": [
+                  "minAspect"
+                ]
+              },
+              {
+                "required": [
+                  "maxAspect"
+                ]
+              }
+            ]
+          },
+          "maxItems": 8
+        },
+        "options": {
+          "type": "object",
+          "maxProperties": 16,
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "default": {
+                "type": "string",
+                "pattern": "^[a-z0-9-]+$"
+              },
+              "choices": {
+                "type": "object",
+                "minProperties": 1,
+                "maxProperties": 16,
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                "additionalProperties": {
                   "type": "object",
                   "properties": {
-                    "target": {
-                      "type": "string",
-                      "pattern": "^[a-z0-9-]+$"
+                    "patches": {
+                      "$ref": "#/$defs/patches"
                     },
-                    "set": {
-                      "type": "object",
-                      "properties": {
-                        "order": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "pattern": "^[a-z0-9-]+$"
-                          },
-                          "minItems": 1,
-                          "uniqueItems": true
-                        },
-                        "grow": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "gap": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "padding": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 32767
-                        },
-                        "items": {
-                          "type": "array",
-                          "items": {
-                            "enum": [
-                              "open-file",
-                              "add-directory",
-                              "settings",
-                              "play",
-                              "properties",
-                              "filter-favorites",
-                              "sort-title",
-                              "sort-playtime"
-                            ]
-                          },
-                          "minItems": 1
-                        },
-                        "presentation": {
-                          "enum": [
-                            "buttons",
-                            "menu",
-                            "iconButtons"
-                          ]
-                        },
-                        "view": {
-                          "enum": [
-                            "tree",
-                            "list",
-                            "grid",
-                            "carousel"
-                          ]
-                        },
-                        "focusAnchor": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1
-                        },
-                        "neighborScale": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1,
-                          "exclusiveMinimum": 0
-                        },
-                        "overlap": {
-                          "type": "number",
-                          "minimum": 0,
-                          "maximum": 1,
-                          "exclusiveMaximum": 1
-                        },
-                        "visibleNeighbors": {
-                          "type": "integer",
-                          "minimum": 0,
-                          "maximum": 12
-                        },
-                        "field": {
-                          "enum": [
-                            "title",
-                            "playTime"
-                          ]
-                        },
-                        "sources": {
-                          "type": "array",
-                          "items": {
-                            "type": "string",
-                            "minLength": 1,
-                            "pattern": "^(cover|screenshot|icon|package:.+)$"
-                          },
-                          "minItems": 1
-                        },
-                        "fit": {
-                          "enum": [
-                            "contain",
-                            "cover"
-                          ]
-                        }
-                      },
-                      "required": [],
-                      "additionalProperties": false
+                    "style": {
+                      "$ref": "#/$defs/style"
                     }
                   },
-                  "required": [
-                    "target",
-                    "set"
-                  ],
                   "additionalProperties": false
                 }
               }
             },
             "required": [
-              "maxWidth",
-              "patches"
+              "choices"
             ],
             "additionalProperties": false
-          },
-          "maxItems": 8
+          }
         }
       },
       "required": [],
@@ -826,7 +903,341 @@
         ],
         "breakpoints": [
           "layout"
+        ],
+        "options": [
+          "layout"
         ]
+      }
+    },
+    "style": {
+      "type": "object",
+      "properties": {
+        "surface": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "accent": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "focus": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "surfaceAlt": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        "border": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+        },
+        "textMuted": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "scrim": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{8}$"
+        },
+        "radius": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "font": {
+          "type": "string",
+          "minLength": 1
+        },
+        "density": {
+          "enum": [
+            "compact",
+            "normal",
+            "large"
+          ]
+        },
+        "icons": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "widgetStyle": {
+          "enum": [
+            "native",
+            "fusion",
+            "windows"
+          ],
+          "description": "UI layer only: Qt widget style of the whole application; native keeps the platform one."
+        },
+        "fontAntialias": {
+          "type": "boolean",
+          "description": "UI layer only: false asks for non-antialiased text (bitmap fonts)."
+        },
+        "frame": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^package:.+"
+            },
+            "slice": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "items": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4096
+              }
+            }
+          },
+          "required": [
+            "image",
+            "slice"
+          ],
+          "additionalProperties": false,
+          "description": "Nine-slice frame for menus, buttons and tooltips: the image and the top, right, bottom and left cuts."
+        },
+        "background": {
+          "type": "object",
+          "properties": {
+            "image": {
+              "type": "string",
+              "pattern": "^package:.+"
+            },
+            "fit": {
+              "enum": [
+                "contain",
+                "cover"
+              ]
+            }
+          },
+          "required": [
+            "image"
+          ],
+          "additionalProperties": false,
+          "description": "UI layer only: image painted behind the window."
+        },
+        "statusChips": {
+          "type": "object",
+          "propertyNames": {
+            "enum": [
+              "renderer",
+              "gpu-accuracy",
+              "dock-mode",
+              "filter",
+              "aa",
+              "volume"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "border": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+              },
+              "text": {
+                "type": "string",
+                "pattern": "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"
+              }
+            },
+            "minProperties": 1,
+            "additionalProperties": false
+          },
+          "description": "UI layer only: colors of the status bar indicators, by their public IDs."
+        },
+        "accentGradient": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "string",
+            "pattern": "^#[0-9a-fA-F]{6}$"
+          }
+        },
+        "focusGlow": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "accentFrom": {
+          "const": "cover"
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "patches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^[a-z0-9-]+$"
+          },
+          "set": {
+            "type": "object",
+            "properties": {
+              "order": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9-]+$"
+                },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "grow": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "gap": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "padding": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 32767
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "open-file",
+                    "add-directory",
+                    "settings",
+                    "play",
+                    "properties",
+                    "filter-favorites",
+                    "sort-title",
+                    "sort-playtime"
+                  ]
+                },
+                "minItems": 1
+              },
+              "presentation": {
+                "enum": [
+                  "buttons",
+                  "menu",
+                  "iconButtons"
+                ]
+              },
+              "view": {
+                "enum": [
+                  "tree",
+                  "list",
+                  "grid",
+                  "carousel"
+                ]
+              },
+              "focusAnchor": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "neighborScale": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "exclusiveMinimum": 0
+              },
+              "overlap": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "exclusiveMaximum": 1
+              },
+              "visibleNeighbors": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 12
+              },
+              "field": {
+                "enum": [
+                  "title",
+                  "playTime",
+                  "description"
+                ]
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^(cover|screenshot|logo|icon|package:.+)$"
+                },
+                "minItems": 1
+              },
+              "fit": {
+                "enum": [
+                  "contain",
+                  "cover"
+                ]
+              },
+              "emphasis": {
+                "enum": [
+                  "normal",
+                  "primary"
+                ]
+              },
+              "tilt": {
+                "type": "number",
+                "minimum": -45,
+                "maximum": 45
+              },
+              "tiltStep": {
+                "type": "number",
+                "minimum": -45,
+                "maximum": 45
+              },
+              "cardRows": {
+                "type": "boolean"
+              },
+              "minSize": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32767
+                }
+              },
+              "maxSize": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 32767
+                }
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "target",
+          "set"
+        ],
+        "additionalProperties": false
       }
     }
   },

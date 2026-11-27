@@ -19,6 +19,24 @@ enum class Kind {
 enum class View { Tree, List, Grid, Carousel };
 enum class Presentation { Buttons, Menu, IconButtons };
 enum class Fit { Contain, Cover };
+enum class Align { Start, Center, End };
+enum class Emphasis { Normal, Primary };
+
+struct ImageEffect {
+    enum class Type { Fade, Fog, Dim };
+    Type type{};
+    std::vector<std::string> sides;
+    int width{0};
+    std::string color;
+    double amount{0.0};
+};
+
+struct RowField {
+    std::string field;
+    int line{1};
+    Align align{Align::Start};
+    int size{24};
+};
 
 struct Node {
     Kind kind{};
@@ -29,19 +47,35 @@ struct Node {
     int padding{};
     std::vector<std::string> items;
     Presentation presentation{Presentation::Buttons};
+    Emphasis emphasis{Emphasis::Normal};
     View view{View::Tree};
     std::string field;
     std::vector<std::string> sources;
     Fit fit{Fit::Contain};
+    std::array<Align, 2> align{Align::Center, Align::Center};
+    std::vector<ImageEffect> effects;
+    std::vector<RowField> row_fields;
+    bool card_rows{false};
     double focus_anchor{0.5};
     double neighbor_scale{1.0};
     double overlap{};
     int visible_neighbors{5};
+    double tilt{0.0};
+    double tilt_step{0.0};
+    std::array<int, 2> min_size{0, 0};
+    std::array<int, 2> max_size{0, 0};
+};
+
+struct Breakpoint {
+    std::optional<int> max_width;
+    std::optional<double> min_aspect;
+    std::optional<double> max_aspect;
+    Node layout;
 };
 
 struct LayoutSet {
     Node base;
-    std::map<int, Node> narrow;
+    std::vector<Breakpoint> breakpoints;
 };
 
 enum class Density { Compact, Normal, Large };
@@ -77,13 +111,28 @@ struct Style {
     std::optional<Background> background; // UI layer only
     std::optional<Frame> frame;
     std::map<std::string, StatusChip, std::less<>> status_chips; // UI layer only
+    std::optional<std::array<std::string, 2>> accent_gradient;
+    std::optional<int> focus_glow;
+    std::optional<std::string> accent_from;
 };
 
-// Image node sources are a closed vocabulary: "cover", "screenshot" and "icon" name the entry media chain,
-// and "package:<relative path>" names a replacement file inside the package.
+// Image node sources are a closed vocabulary: "cover", "screenshot", "logo" and "icon" name the
+// entry media chain, and "package:<relative path>" names a replacement file inside the package.
 struct PackageSource {
     std::string json_path;
     std::string resource;
+};
+
+struct OptionChoice {
+    std::string id;
+    std::string patches_json;
+    std::optional<Style> style;
+};
+
+struct OptionGroup {
+    std::string id;
+    std::string default_choice;
+    std::vector<OptionChoice> choices;
 };
 
 struct Layer {
@@ -91,6 +140,11 @@ struct Layer {
     std::vector<PackageSource> package_sources;
     std::optional<LayoutSet> layout;
     std::map<std::string, LayoutSet, std::less<>> variants;
+    std::vector<OptionGroup> options;
+    std::string base_layout_json;
+    std::map<std::string, std::string, std::less<>> variant_layout_json;
+    std::string breakpoints_json;
+    mutable std::map<std::string, LayoutSet, std::less<>> resolved_cache;
 };
 
 struct Manifest {
@@ -105,9 +159,21 @@ struct Error {
     std::string message;
 };
 
+struct ResolvedLayout {
+    const Node* node = nullptr;
+    std::string key;
+    std::vector<std::string> fallback_logs;
+};
+
 [[nodiscard]] std::variant<Manifest, Error> ParseManifest(std::string_view bytes);
 
-// A null result indicates a missing variant or a layer that inherits its base layout.
-[[nodiscard]] const Node* ResolveLayout(const Layer& layer, std::string_view variant, int width);
+// Resolves base -> variant -> declared option groups -> breakpoints -> accessibility.
+// A null `node` indicates a missing variant or a layer that inherits its base layout.
+[[nodiscard]] ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
+                                           const std::map<std::string, std::string>& selected_options,
+                                           int width, int height);
+
+[[nodiscard]] Style ResolveLayerStyle(const Layer& layer,
+                                      const std::map<std::string, std::string>& selected_options);
 
 } // namespace DesktopTheme

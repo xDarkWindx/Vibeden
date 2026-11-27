@@ -1046,8 +1046,8 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
     }
     choice = DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
 
-    const int width = ui->centralwidget->width();
-    if (const auto problem = theme_host->Apply(choice, width, width)) {
+    const QSize size = ui->centralwidget->size();
+    if (const auto problem = theme_host->Apply(choice, size, size)) {
         // The window keeps the composition it had; say which package and which JSON path failed.
         LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
                   problem->message);
