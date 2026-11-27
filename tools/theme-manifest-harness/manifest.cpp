@@ -837,5 +837,63 @@ int main() {
                "$.library.layout.tilt");
     }
 
+    // 4a-B1 / 4a-B3 delta: ResolveLayout option error, ResolveLayerStyleWithKeys, 64-bit clamp, option warnings
+    {
+        const auto err_doc = ParseManifest(R"json({
+            "formatVersion": 1, "id": "opterr", "name": "OptErr",
+            "library": {
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "options": [
+                    {"id": "bad", "name": "Bad", "choices": [
+                        {"id": "a", "name": "A", "add": {"after": "missing-id", "node": {"id": "x", "type": "spacer"}}}
+                    ]}
+                ]
+            }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(err_doc), "option parse succeeds");
+        const auto& m = std::get<ParsedManifest>(err_doc).manifest;
+        const auto res = ResolveLayout(*m.library, "", {{"bad", "a"}}, 800, 600);
+        check(res.error.has_value() && res.error->json_path.find("options") != std::string::npos,
+              "4a-B1: ResolveLayout returns error instead of throwing on invalid option patch");
+
+        const auto style_doc = ParseManifest(R"json({
+            "formatVersion": 1, "id": "optstyle", "name": "OptStyle",
+            "library": {
+                "style": {"font": "package:fonts/base.ttf"},
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "options": [
+                    {"id": "theme", "name": "Theme", "choices": [
+                        {"id": "dark", "name": "Dark", "style": {"background": "package:bg/dark.png", "icons": {"play": "package:icons/play.svg"}}}
+                    ]}
+                ]
+            }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(style_doc), "option style parse succeeds");
+        const auto& sm = std::get<ParsedManifest>(style_doc).manifest;
+        const auto sk = ResolveLayerStyleWithKeys(*sm.library, "", {{"theme", "dark"}});
+        check(sk.font_key == "fonts/base.ttf" &&
+                  sk.background_key == "bg/dark.png" &&
+                  sk.icon_keys.at("play") == "icons/play.svg",
+              "4a-B1: ResolveLayerStyleWithKeys tracks option resource keys");
+
+        const auto big_doc = ParseManifest(R"json({
+            "formatVersion": 1, "id": "big64", "name": "Big64",
+            "library": {
+                "style": {"radius": 4294967296},
+                "layout": {"type": "column", "children": [{"id": "g", "type": "collection", "view": "grid"}]},
+                "options": [
+                    {"id": "opt", "name": "Opt", "choices": [
+                        {"id": "c", "name": "C", "style": {"focusGlow": 999}}
+                    ]}
+                ]
+            }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(big_doc), "64-bit int and option warnings parse");
+        const auto& bm = std::get<ParsedManifest>(big_doc);
+        check(bm.manifest.library->style.radius == 64 && bm.warnings.size() == 2 &&
+                  bm.warnings[0].message.find("4294967296") != std::string::npos,
+              "4a-B3: 64-bit integer clamped without UB and option warnings collected");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

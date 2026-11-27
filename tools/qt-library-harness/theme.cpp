@@ -2219,6 +2219,187 @@ void ExerciseMediaProviderAndRecovery() {
         provider.Resume();
         CHECK(!provider.IsSuspended());
     }
+
+    // 4a delta tests: B2 (per-layer sizes & option error), B4 (ReloadTransactional & image decode),
+    // B5 (DPR & seq on hit), B6 (oversized bytes & extreme cover ratio), B7 (clone & lazy deco),
+    // D1 (cover-only accent), D2 (width=0 no-op & #RRGGBBAA).
+    {
+        // 4a-B7: clone preserves GameListItemPath & lazy DecorationRole.
+        UISettings::values.game_icon_size.SetValue(64);
+        const std::vector<u8> raw_bytes{'n', 'o', 't', '-', 'p', 'n', 'g'};
+        auto* orig = new GameListItemPath(QStringLiteral("/games/fav.nsp"), raw_bytes,
+                                          QStringLiteral("Fav"), QStringLiteral("NSP"),
+                                          0x0100000000000002ULL, 5, QStringLiteral(""),
+                                          QString(), QStringLiteral("FavDesc"));
+        std::unique_ptr<QStandardItem> cloned(orig->clone());
+        CHECK(cloned->type() == static_cast<int>(GameListItemType::Game));
+        CHECK(cloned->data(GameListItemPath::DescriptionRole).toString() == QStringLiteral("FavDesc"));
+        CHECK(cloned->data(GameListItemPath::IconSourceRole)
+                  .value<GameListIconSource>()
+                  .encoded_bytes == QByteArray("not-png"));
+        const QVariant default_deco = cloned->data(Qt::DecorationRole);
+        CHECK(default_deco.isValid() && !default_deco.isNull());
+        QPixmap custom_px(32, 32);
+        custom_px.fill(Qt::green);
+        cloned->setData(custom_px, Qt::DecorationRole);
+        CHECK(cloned->data(Qt::DecorationRole).value<QPixmap>().size() == QSize(32, 32));
+        delete orig;
+
+        // 4a-B5, B6, D1, D2 on MediaProvider.
+        QTemporaryDir temp;
+        CHECK(temp.isValid());
+        const QDir root(temp.path());
+        const std::filesystem::path media_root = root.filePath(QStringLiteral("media")).toStdString();
+        const QString title_dir = root.filePath(QStringLiteral("media/0400A3A01EE4C001"));
+        CHECK(QDir().mkpath(title_dir));
+
+        QImage wide_cover(2000, 1, QImage::Format_ARGB32);
+        wide_cover.fill(QColor(10, 20, 120));
+        CHECK(wide_cover.save(QDir(title_dir).filePath(QStringLiteral("cover.png")), "PNG"));
+
+        QImage dark_shot(64, 64, QImage::Format_ARGB32);
+        dark_shot.fill(QColor(10, 20, 120));
+        CHECK(dark_shot.save(QDir(title_dir).filePath(QStringLiteral("screenshot.png")), "PNG"));
+
+        DesktopTheme::MediaProvider provider(media_root);
+        QObject receiver;
+
+        // 4a-B6: extreme aspect ratio Fit::Cover does not allocate >MaxOutputDimension.
+        DesktopTheme::MediaResult got_wide;
+        bool done_wide = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("wide"),
+            .program_id = 0x0400A3A01EE4C001ULL,
+            .sources = {"cover"},
+            .logical_width = 100,
+            .logical_height = 100,
+            .dpr = 1.5,
+            .fit = DesktopTheme::Fit::Cover,
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_wide = res;
+                done_wide = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_wide && !got_wide.pixmap.isNull());
+        CHECK(got_wide.pixmap.width() == 150 && got_wide.pixmap.height() == 150);
+        CHECK(got_wide.pixmap.devicePixelRatio() == 1.5); // 4a-B5 DPR
+
+        // 4a-B6: >16 MiB encoded_icon_bytes rejected before queuing.
+        const auto before_discard = provider.DiscardedCount();
+        const auto before_decode = provider.DecodeCount();
+        QByteArray huge(DesktopTheme::MediaProvider::MaxInputBytes + 1, 'x');
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("huge"),
+            .encoded_icon_bytes = huge,
+            .sources = {"icon"},
+            .logical_width = 64,
+            .logical_height = 64,
+            .callback = [](const DesktopTheme::MediaResult&) {},
+        });
+        CHECK(provider.DiscardedCount() == before_discard + 1 &&
+              provider.DecodeCount() == before_decode);
+
+        // 4a-D1: dark screenshot does not produce extracted accent (only cover does).
+        DesktopTheme::MediaResult got_shot_accent;
+        bool done_shot_accent = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("shot_accent"),
+            .program_id = 0x0400A3A01EE4C001ULL,
+            .sources = {"screenshot"},
+            .logical_width = 64,
+            .logical_height = 64,
+            .wants_accent = true,
+            .text_color = QColor(Qt::white),
+            .fallback_accent = QColor(0x11, 0x22, 0x33),
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_shot_accent = res;
+                done_shot_accent = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_shot_accent && got_shot_accent.accent == QColor(0x11, 0x22, 0x33));
+
+        // 4a-D2: width=0 Fade is a no-op; Fog #RRGGBBAA parses red with 50% alpha.
+        QImage white_img(32, 32, QImage::Format_ARGB32);
+        white_img.fill(Qt::white);
+        const QString white_path = root.filePath(QStringLiteral("white.png"));
+        CHECK(white_img.save(white_path, "PNG"));
+
+        DesktopTheme::MediaResult got_fade0;
+        bool done_fade0 = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("fade0"),
+            .custom_icon_path = white_path,
+            .sources = {"icon"},
+            .logical_width = 32,
+            .logical_height = 32,
+            .effects = {{.type = DesktopTheme::ImageEffect::Type::Fade,
+                         .sides = {"left"},
+                         .width = 0}},
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_fade0 = res;
+                done_fade0 = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_fade0 && got_fade0.pixmap.toImage().pixelColor(0, 0).alpha() == 255);
+
+        DesktopTheme::MediaResult got_fog;
+        bool done_fog = false;
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("fog"),
+            .custom_icon_path = white_path,
+            .sources = {"icon"},
+            .logical_width = 32,
+            .logical_height = 32,
+            .effects = {{.type = DesktopTheme::ImageEffect::Type::Fog,
+                         .sides = {"left"},
+                         .width = 16,
+                         .color = "#FF000080"}},
+            .callback = [&](const DesktopTheme::MediaResult& res) {
+                got_fog = res;
+                done_fog = true;
+            },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(done_fog);
+        const QColor fog_px = got_fog.pixmap.toImage().pixelColor(0, 16);
+        CHECK(fog_px.red() > 240 && fog_px.green() >= 110 && fog_px.green() <= 145 &&
+              fog_px.blue() >= 110 && fog_px.blue() <= 145);
+
+        // 4a-B4: ReloadTransactional keeps previous catalog on failure.
+        QWidget host_win;
+        auto* host_layout = new QVBoxLayout(&host_win);
+        host_win.resize(900, 700);
+        auto list = MakeSampleList(&host_win);
+        host_layout->addWidget(list);
+        DesktopTheme::ThemeHost thost(host_win, *host_layout, *list);
+
+        auto m_ok = MakeMinimalManifest("okpkg");
+        auto m_bad = MakeMinimalManifest("badpkg");
+        m_bad.library->layout->base.children.push_back(
+            {.id = "bad_slot", .type = DesktopTheme::NodeType::Slot, .name = "unknown"});
+        thost.SetPackages({m_ok}, {}, {{"okpkg", 3}});
+        CHECK(!thost.Apply({"okpkg", {}, {}, "okpkg", {}, {}}, QSize(900, 700), QSize(900, 700))
+                   .has_value());
+        CHECK(thost.WarningCountFor("okpkg") == 3);
+        const auto reload_err = thost.ReloadTransactional(
+            {m_bad}, {}, {{"badpkg", 1}}, {"badpkg", {}, {}, "badpkg", {}, {}},
+            QSize(900, 700), QSize(900, 700));
+        CHECK(reload_err.has_value());
+        CHECK(thost.Packages().size() == 1 && thost.Packages()[0].id == "okpkg");
+        CHECK(thost.WarningCountFor("okpkg") == 3);
+    }
 }
 
 } // namespace
