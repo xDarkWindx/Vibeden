@@ -1118,3 +1118,34 @@ relatório `Back thread` com 100 draws/s ou mais; ele cobre os 4 s anteriores. L
   janela na tela de dica do carregamento e uma do `e2-1` com a janela 42 s depois da chegada (`debug-server.md` 4.9).
 - **Não rodou:** a suíte `tests.exe` (fora do pedido desta rodada); o Bananza e o Pokopia (o pedido cita só Ocarina e
   FE).
+
+### 10.40 Pré-revisão do planejador sobre `10.37` e `10.38`, com a leitura de `10.39` (planejador, 2026-11-27; sobre `38ce8ac`)
+
+Veredito: os três desenhos do Neon seguem para o código com as decisões abaixo (conferidas no código; o que não diz
+grau é hipótese).
+
+- **Leitura de `10.39` (E2-1):** sem ganho demonstrado (Ocarina dentro de uma partida; FE 40,1 / 39,2 / 39,0 ms com
+  ruído de 1,7 ms) e a espera de `OnCPUWrite` sobe nos dois braços com a sonda (FE 778–826 → 873–942 ms/s). E2-1 fica
+  desligado; não se apaga agora porque o imposto que ele corta está escondido atrás do empréstimo por `samples_budget`
+  (`10.37.1`): mede-se **E2-2 sozinho e E2-2 com `e2-1-state`** na próxima rodada; se E2-1 não somar, sai então.
+- **E2-2 em política própria:** `e2_samples_budget=off|e2-2a|e2-2` (padrão `off`; `e2-2` = `e2-2a` + `e2-2b`), não
+  dentro de `e2_draw_path`, para medir sem confundir com E2-1 (`roles/planner.md` 2: uma política por experimento).
+- **[B] em `E2-2a` (crash alcançável):** E decide pelo `zpass_pixel_count_enable` da sua vista; R não pode decidir de
+  novo pela dele. Se divergirem, R chama `StartCounter` sem `PrepareCounter` e `Ledger::Begin` lança `logic_error`
+  com a cauda cheia (`sample_segments.h:107–109`). A decisão vai no slot do draw (e do clear), R pula o
+  `PrepareCounter` só pelo bit, e a divergência entre o bit e o registro que o `CounterEnable` lê é contada e logada.
+  Os caminhos síncronos (`vk_rasterizer.cpp:1446`, `:3036`, `:3106`) não mudam.
+- **`E2-2b`:** aceito como desenho; a prova de `10.37.2` é hipótese até o caso adversarial do harness (R atrasado,
+  selo depois da volta do orçamento) e os mutantes passarem. `samples_drains_in_posted_packet` e `SealCause::Other`
+  seguem erro duro. Classe contrato: codador Opus, sozinho.
+- **D1 (`10.37.3`):** aceito. Item 2 (descartar o pouso `early` sobre escrita segurada, inteiro; pular a interseção no
+  não `early`) é a correção e vai sem política, com a consulta ao registro sempre ligada. Conferido: o descarte deixa
+  os bytes `gpu_modified`, então a leitura que viria do pouso (`ReadTrapFlushArea`, `buffer_cache.h:832`) cai na
+  operação de sincronia, que chama `InvalidateGPUCache` antes (`gpu.cpp:487`). Item 1 (`InvalidateGPUCache` por quadro
+  no `TickFrame`) muda custo, não exatidão: commit separado. **Resíduo declarado [D]:** `ForEachHeld` não vê o que um
+  `Gather` já tirou e ainda não aplicou (`gpu_dirty_memory_manager.h:210–214`); um pouso de `ReadTrapFlushArea` (thread
+  do convidado) nessa janela ainda sobrescreve. Sem caso medido; o contador novo de descartes não o vê.
+- **E1 (`10.38`):** aceito. A pré-passagem `RequestReleases` e o portão por entrada em `Remap`/`NativeRemap` ficam
+  (defesa em profundidade, comentário atualizado), sem remoção neste lote.
+- **Despacho:** E1 e D1 em paralelo (arquivos disjuntos), depois E2-2 sozinho; pré-revisão do planejador em cada
+  entrega e o revisor final no lote.

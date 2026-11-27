@@ -1,25 +1,13 @@
 # Pedido em aberto ao codador
 
-A sonda `diag_ceiling` entrou (`critical-path-study.md` 10.4); o teto medido depende do Windows. E1 entregue nas duas
-partes (relatos 10.8 e 10.9); nada em aberto para o codador até a revisão.
+Lote de três itens, despachado pelo planejador a subagentes (`critical-path-study.md` 10.40 tem as decisões que valem
+sobre os desenhos). Um relato por item, no rótulo 10.x livre seguinte do `dev`, e uma linha em `validation-log.md`.
 
-## E1 — Ciclo de vida em 4 fases + poda de políticas (desenho fechado em `critical-path-study.md` 10.7)
+1. **E1-A-B2, fecho de `10.36`** (contrato): desenho `critical-path-study.md` 10.38, com 10.40 (pré-passagem e portão
+   por entrada ficam). Testes e mutantes de 10.38 item 3.
+2. **D1** (contrato/coerência): desenho 10.37.3, com 10.40 (item 2 sem política, item 1 em commit separado, resíduo
+   declarado). Contador `read_early_dropped_over_held` na linha `Read back early`.
+3. **E2-2** (experimento, `AGENTS.md` 4.1): desenho 10.37.2, com 10.40 (política `e2_samples_budget=off|e2-2a|e2-2`,
+   decisão no slot, caso adversarial). Depois dos itens 1 e 2.
 
-Classe: **contrato** (`AGENTS.md` 2 e 4.2; revisão do desenho em `10.6`, fechamento em `10.7`). Fazer logo após
-`diag_ceiling` (ou Parte A em paralelo, pois Parte B toca `policy_registry.h`). Dividir em commits pequenos,
-independentes e compiláveis:
-
-- **Parte A (`10.7.2`): entregue** (relato em `critical-path-study.md` 10.9). `src/video_core/session_lifecycle.h` (`SessionLifecycle` + `SessionHooks`), as 4 fases em
-  `System::Impl::ShutdownMainProcess` (`CpuManager::Shutdown()` na Fase 1, `SyncpointManager::CancelWaits()` na Fase 1
-  e `ClearPendingActions()` na Fase 2, `is_powered_on=false` só no fim da Fase 1, `split.Stop(/*session_end=*/true)`,
-  `Hooks().ClearFrontBack()` na Fase 2 vs `ClearRender()` na Fase 3, `fence_manager.Stop()`, `frame_stats.End` no fim
-  da Fase 3, `WaitWorker` → `WaitPresent` → `present_manager.Stop()` → `Finish` → `WaitIdle` na Fase 4, sem o hack
-  `get_deleter()`/`release()` em `gpu.cpp:124–127`, log resumo `[SessionLifecycle]`).
-- **Parte B (`10.7.3`): entregue** (poda de 45 para 25 políticas, relato em `critical-path-study.md` 10.8).
-- **Verificação (`10.7.4`):** `src/tests/video_core/session_lifecycle.cpp` (`frame-stats-harness`, `-O2`, TSan,
-  ASan+UBSan + `session-lifecycle-mutants.py`), `policy-harness`, `back-stats-harness`, `command-list-harness`,
-  `gpu-written-lists-harness`, `sh tools/msvc-check/run.sh <base>` com 0 achados. Relato em `critical-path-study.md`
-  `10.9` (o 10.8 é da Parte B) e linha em `validation-log.md`. Não toque em `src/yuzu/`.
-
-Antes de numerar um relato, traga o topo do `dev`. Harnesses em paralelo: cada codador usa a sua pasta de saída
-(`FRAME_STATS_OUT`, `POLICY_OUT`, ...).
+Não toque em `src/yuzu/`. Preserve CRLF onde existe.
