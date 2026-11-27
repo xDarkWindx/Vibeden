@@ -4,6 +4,7 @@
 #include "yuzu/theme/manifest.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <set>
 #include <utility>
@@ -76,13 +77,39 @@ double ClampedNumber(std::vector<Warning>* warnings, const Json& object, const c
     const auto prop = path + "." + key;
     Require(value.is_number() && (!integer || value.is_number_integer()), prop,
             "Expected a number of the required type");
+    if (integer) {
+        std::string raw_str;
+        const auto min_i = static_cast<std::int64_t>(minimum);
+        const auto max_i = static_cast<std::int64_t>(maximum);
+        std::int64_t clamped_i = 0;
+        if (value.is_number_unsigned()) {
+            const auto uval = value.get<std::uint64_t>();
+            raw_str = std::to_string(uval);
+            const auto umax = max_i > 0 ? static_cast<std::uint64_t>(max_i) : 0ULL;
+            const auto umin = min_i > 0 ? static_cast<std::uint64_t>(min_i) : 0ULL;
+            if (uval > umax) {
+                clamped_i = max_i;
+            } else if (uval < umin) {
+                clamped_i = min_i;
+            } else {
+                clamped_i = static_cast<std::int64_t>(uval);
+            }
+        } else {
+            const auto ival = value.get<std::int64_t>();
+            raw_str = std::to_string(ival);
+            clamped_i = std::clamp(ival, min_i, max_i);
+        }
+        const std::string used_str = std::to_string(clamped_i);
+        if (raw_str != used_str && warnings != nullptr) {
+            warnings->push_back(Warning{prop, raw_str, used_str, message});
+        }
+        return static_cast<double>(clamped_i);
+    }
     const double number = value.get<double>();
     const double clamped = std::clamp(number, minimum, maximum);
     if (clamped != number && warnings != nullptr) {
-        const auto fmt_val = [integer](double v) {
-            return integer ? std::to_string(static_cast<long long>(v)) : std::to_string(v);
-        };
-        warnings->push_back(Warning{prop, fmt_val(number), fmt_val(clamped), message});
+        warnings->push_back(
+            Warning{prop, std::to_string(number), std::to_string(clamped), message});
     }
     return clamped;
 }
@@ -135,11 +162,21 @@ std::array<int, 2> ReadSizePair(std::vector<Warning>* warnings, const Json& obje
         const auto& v = (*it)[i];
         const auto item_path = where + "[" + std::to_string(i) + "]";
         Require(v.is_number_integer(), item_path, "Expected an integer");
-        const int val = v.get<int>();
-        const int clamped = std::clamp(val, 0, 32767);
-        if (clamped != val && warnings != nullptr) {
-            warnings->push_back(Warning{item_path, std::to_string(val), std::to_string(clamped),
-                                        "Size clamped to [0, 32767]"});
+        std::string raw_str;
+        int clamped = 0;
+        if (v.is_number_unsigned()) {
+            const auto uval = v.get<std::uint64_t>();
+            raw_str = std::to_string(uval);
+            clamped = uval > 32767ULL ? 32767 : static_cast<int>(uval);
+        } else {
+            const auto ival = v.get<std::int64_t>();
+            raw_str = std::to_string(ival);
+            clamped = static_cast<int>(std::clamp<std::int64_t>(ival, 0, 32767));
+        }
+        const std::string used_str = std::to_string(clamped);
+        if (raw_str != used_str && warnings != nullptr) {
+            warnings->push_back(
+                Warning{item_path, raw_str, used_str, "Size clamped to [0, 32767]"});
         }
         out[i] = clamped;
     }
@@ -505,24 +542,6 @@ std::string PackageRef(const Json& object, const char* key, const std::string& p
     return text.substr(8);
 }
 
-void RecordStylePackageSources(const Style& style, const std::string& path,
-                               std::vector<PackageSource>& package_sources) {
-    for (const auto& [id, res] : style.icons) {
-        if (res.starts_with("package:") && res.size() > 8) {
-            package_sources.push_back({path + ".icons." + id, res.substr(8)});
-        }
-    }
-    if (style.background && !style.background->image.empty()) {
-        package_sources.push_back({path + ".background.image", style.background->image});
-    }
-    if (style.frame && !style.frame->image.empty()) {
-        package_sources.push_back({path + ".frame.image", style.frame->image});
-    }
-    if (!style.font.empty() && style.font.starts_with("package:") && style.font.size() > 8) {
-        package_sources.push_back({path + ".font", style.font.substr(8)});
-    }
-}
-
 Style ReadStyle(const Json& object, const std::string& path, bool library,
                 std::vector<Warning>* warnings = nullptr) {
     std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
@@ -788,7 +807,8 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
                     auto base_copy = *layout;
                     ApplyPatches(base_copy, *p_it, patches_path);
                     (void)BuildLayoutSet(base_copy, breakpoints, patches_path,
-                                         path + ".breakpoints", library, layer.package_sources);
+                                         path + ".breakpoints", library, layer.package_sources,
+                                         warnings);
                     for (const auto& [vname, vlayout] : custom_variant_layouts) {
                         auto vcopy = vlayout;
                         ApplyPatches(vcopy, *p_it,
@@ -815,8 +835,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library,
 
                 if (const auto s_it = choice_val.find("style"); s_it != choice_val.end()) {
                     const auto style_path = choice_path + ".style";
-                    choice.style = ReadStyle(*s_it, style_path, library);
-                    RecordStylePackageSources(*choice.style, style_path, layer.package_sources);
+                    choice.style = ReadStyle(*s_it, style_path, library, warnings);
                     for (const auto& [sk, _] : s_it->items()) {
                         const auto sk_path = style_path + "." + sk;
                         if (const auto prev = claimed_style_keys.find(sk);
