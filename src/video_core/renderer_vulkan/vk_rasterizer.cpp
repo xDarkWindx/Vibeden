@@ -4651,6 +4651,10 @@ void RasterizerVulkan::TickFrame() {
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.TickFrame();
     }
+    // docs/critical-path-study.md 10.37.3 and 10.42 (D1): the CPU writes held so far go to the caches once a frame, before
+    // the early copies are recorded and landed below, so those bytes are not older than the guest's. No cache lock is
+    // held here (the texture cache's scope ended above): OnCachedWrites takes the buffer cache's.
+    gpu.InvalidateGPUCache();
     bool flush_early = false;
     {
         std::scoped_lock lock{buffer_cache.mutex};
