@@ -59,6 +59,7 @@ src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_con
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {	render thread checks
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	return VideoCommon::BackStats::Enabled() ? &counter : nullptr;	render thread: E waiting for R
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	} else if (BackStats::Enabled()) {	render thread: views kept (sync skipped)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	if (!zpass_charged && VideoCommon::BackStats::Enabled()) {	e2_samples_budget: posted draws and clears not charged (Render thread line)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 busy_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker busy and idle (per chunk)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 recorded = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker: record to submit (per submission)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	if (!VideoCommon::BackStats::Enabled()) {	Back thread waits: the queue at a wait
