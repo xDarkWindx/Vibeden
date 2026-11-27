@@ -29,16 +29,17 @@ Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
-- **D1:** fechamento bloqueado em 10.44 (D1-B1 mantido, 10.46); o código de 10.42 fica como mitigação parcial; delta de desenho com o Neon. E5 continua sem promoção.
+- **E2 (`10.37`, `10.40`, `10.48`, eixo #1 nos dois jogos):** `E2-1` medido em `10.39` (trava única `e2-1` piorou `OnCPUWrite` e sai; `e2-1-state` fica para medir com `E2-2`); **`E2-2`** (`e2_samples_budget`) em implementação (`10.40`); **`E2-3`** (`e2_buffer_handoff=off|on`: `BufferDrawRecord`, `guest_descriptor_queue` só em `GPURender` e `render_buffer_retention` por `scheduler.IsFree`) com contrato pronto (`10.48`).
+- **D1 (`10.46`, `10.47`):** mitigação parcial no `dev` (`10.42`); delta de desenho fechando `D1-B1` (duas janelas) e `D1-D1` (chave temporária + dono do `TickFrame`) pronto em `10.47`. E5 só promove após fechar D1.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Neon | (1) Delta de desenho do D1 (D1-B1 e D1-D1 de 10.44), na direção de 10.46; (2) depois, desenho de **E5 enxuto** | `critical-path-study.md` 10.44, 10.46; 9.5, 10.2 |
-| Planejador (subagentes) | E2-2 com o codador (relato em 10.45); depois, o delta do D1 | `inbox/coder.md` |
-| Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
+| Planejador (subagentes) | (1) Fechar `E2-2` em curso (`10.45`); (2) despachar delta de `D1` (`10.47`); (3) despachar **`E2-3`** (`10.48`, não depende de D1/E5) | `inbox/coder.md`; `critical-path-study.md` 10.40, 10.47, 10.48 |
+| Neon | Desenho de **E5 enxuto** (`OnCPUWrite` `800–940 ms/s` no FE / `110–150 ms/s` no Ocarina) após rodar `E2-2` e fechar `D1` | `critical-path-study.md` 9.5, 10.2, 10.39 |
+| Revisor | Sem diff aberto (`inbox/reviewer.md`); próximos: delta de `D1` (`10.47`) e promoção de `E2` após A/B | `inbox/reviewer.md` |
+| Testador | Após `E2-2` + `D1` (`10.47`): A/B de `E2-2` (sozinho e com `e2-1-state`) + conferência `D1` (`trap-early-check` e chave temporária de `TickFrame`); `tests.exe` após corrigir link de `native_interpolation` (`9af8682`) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
@@ -74,6 +75,7 @@ Conclusões que caíram e ainda enganam quem chega no trabalho de hoje. As demai
 
 | Conclusão | Por que caiu |
 | --- | --- |
+| "Consolidar `buffer_cache.mutex` em 1 trava em `TryPostDraw` (`e2_draw_path=e2-1`) corta disputa" (`10.29.1`) | medido em `10.39`: segurar o mutex contínuo ao redor de `CaptureHandles` + `EHalf` subiu a espera de `OnCPUWrite` nos dois jogos (Ocarina `110 → 148 ms/s`; FE `800 → 934 ms/s`) sem ganho de `GPUBack` sobre `e2-1-state` (`66,8%` vs `66,9%` no FE). A trava única sai; só `e2-1-state` segue para o A/B com `E2-2` |
 | "Teto de E2 é pequeno (`29,2 ms`, −1,3 ms) na base nova" (`9.4`) | artefato de `diag_skip=draws` com `render_thread=on`: `facts.diagnostic` recusava todo post e mandava todos os draws por `LendDraw` síncrono. Corrigido em `10.27`, o teto real é **30,3 → 21,6 ms (−8,7 ms)** e `18,6 ms` com dispatches (`10.28`) |
 | "Fazer E3 e E4 antes de E2 para desentupir as pontas do pipe" (`3de4744`) | tetos limpos medidos deram `0,0 ms` em E3 (FE, `9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE em E4 (`10.24`); no ETL (`9.5`), a frente passa `365–431 ms/s` esperando a trás. E2 vai primeiro; E5 enxuto vem em #2 |
 | "As cópias adiantadas são 98% desperdício" como regra geral (leitura do Neon, 2026-11-26) | vale no FE (1.601 cópias/s para 25 leituras); no Ocarina elas servem (`nrte` 35,0 contra `nrta` 37,9 ms, 32.189). E4 agrupa envios e esquece páginas frias, não corta cópias. O `landed before` do Ocarina (1.746/s) é teto, não leituras servidas (`critical-path-study.md` 9.3, H3) |

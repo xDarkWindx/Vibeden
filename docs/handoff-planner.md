@@ -1,30 +1,29 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-27 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega lendo o código e rodando sondas, e passo ao revisor final.
 - **Regras (`AGENTS.md` 4.1):** desempenho começa por experimento desligado por padrão; rigor na promoção.
-- **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~31 ms com a base nova no `dev` e no `main` (32.221).
-- **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), reordenado pelos tetos (`9.4`, `9.5`,
-  `10.24`, `10.28`): **E2** (`30,3 → 21,6 ms` teto; `~192–194 ms/s` de imposto `E↔R` nos dois jogos) em #1; **E5
-  enxuto** (`36,6`/`44,2 ms/s` no ETL) em #2; **E3** e **E4** `parado` (`0,0 ms`). Cortes de 1 a 2 ms e PGO `parado`.
-- **E1:** desenho de fecho de `10.36` pronto em `10.38` (barreira `EnterMapRequest` em 2 passos antes de `defer_unmaps`).
-- **E2-1** no `dev` (`10.34`, A/B em `windows-pending.md`); **`E2-2`** fechado em `10.37.1–2` (`samples_budget`: ~55 ms/s FE, ~35–47 ms/s Ocarina).
-- **D1 (`10.37.3`):** causa raiz fechada (100% entradas `early` sem `InvalidateGPUCache` antes) e desenho pronto.
+- **Marco:** Ocarina a ~60 FPS (16,7 ms) embaixo da sacada; hoje ~30 ms (`10.28`, `10.39`).
+- **Programa estrutural** (`critical-path-study.md` 10; `plan.md` 1): **E1** `aprovado` (`10.43`); **E2** em #1; **E5
+  enxuto** em #2 (`OnCPUWrite` `800–940 ms/s` no FE); **E3** e **E4** `parado` (`0,0 ms`). Cortes 1–2 ms e PGO `parado`.
+- **E2:** `E2-1` medido (`10.39`: trava única `e2-1` aposentada; `e2-1-state` julgado com `E2-2`); **`E2-2`** no codador
+  (`10.40`, `e2_samples_budget`); **`E2-3`** contrato pronto (`10.48`, `e2_buffer_handoff`, independe de D1/E5).
+- **D1 (`10.47`):** delta fechando `D1-B1` (duas janelas) e `D1-D1` (chave temporária + dono do `TickFrame`) pronto.
 - **Defeito deduzido:** `nvmap.cpp:211–222` (`front()` em lista vazia, `d_address` do handle errado), do upstream.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 9.5, 10.28 a 10.38; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
+- `critical-path-study.md` 9.5, 10.39 a 10.48; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: A/B de `E2-1` (Ocarina e FE); `tests.exe` (após `9af8682`); imagem do Ocarina (`capture_compat=on`);
-Etapa 1 do `32.115`; jogos secundários; por último, SL-0 (PGO).
+`windows-pending.md`: após `E2-2` + delta `D1`, A/B de `E2-2` (sozinho e com `e2-1-state`) e conferência `D1`
+(`trap-early-check` + chave temporária); `tests.exe` após link de `native_interpolation` (`9af8682`); resto da lista.
 
 ## 4. Passagens em aberto
-- Planejador (subagentes): despachar fecho `E1` (`10.38`) e fix `D1` (`10.37.3`); após A/B de `E2-1`, despachar `E2-2` (`10.37.2`).
-- Revisor: sem desenho/diff aberto (`inbox/reviewer.md`; próximos: diff de `10.38` fechando `E1`, `D1` e promoção de `E2`).
+- Planejador (subagentes): receber `E2-2` (`10.45`), despachar delta `D1` (`10.47`) e **`E2-3`** (`10.48`).
+- Revisor: sem diff aberto (`inbox/reviewer.md`; próximos: delta de `D1` `10.47` e promoção de `E2` após A/B).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,

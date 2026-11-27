@@ -13,8 +13,8 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
-| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` no `dev` (`10.34`, aguardando A/B no Windows); `E2-2` `desenho` fechado em `10.37.2` | 10.29 a 10.31, 10.34, 10.37 |
-| D1 (`landings over held CPU writes`) | `bloqueado` para fechamento. A proteção cobre as escritas visíveis, e o contador em zero ainda admite sobrescrita | 9.4, 10.24, 10.42, 10.44 |
+| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido (`10.39`, trava única `e2-1` aposentada; `e2-1-state` julgado com `E2-2`); `E2-2` no codador (`10.40`); `E2-3` contrato pronto (`10.48`) | 10.37, 10.39, 10.40, 10.48 |
+| D1 (`landings over held CPU writes`) | `desenho` do delta pronto (`10.47`, fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`); mitigação parcial no `dev` (`10.42`) | 10.42, 10.44, 10.46, 10.47 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -1257,3 +1257,71 @@ O rótulo 10.45 fica com o relato do E2-2 (codador, em curso).
 - **D1-D1 (10.44): aceito.** A aplicação por quadro de `606a4c9` passa a agir só com cópia adiantada e ganha chave
   temporária (`AGENTS.md` 5.7) para os dois braços que o revisor pede (proteção sozinha; proteção mais aplicação por
   quadro). O delta diz em que thread roda o `TickFrame` hoje e se alguma fora da habitual pode chegar lá (inventário 7.8).
+
+### 10.47 Delta de desenho do D1 (fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`) (Neon, 2026-11-27; sobre `997ca02`)
+
+Fecha as duas janelas de `D1-B1` e a questão de thread/custo de `D1-D1` numa única rodada, mantendo `LandGuarded` puro e testável no `policy-harness`:
+
+1. **Janela 1 de `D1-B1` (escrita já recolhida pelo `Gather` e ainda não aplicada aos caches) — fechamento exato:**
+   - Em `Core::DirtyGuardRegistry` (`src/core/gpu_dirty_memory_manager.h:415–445`), acrescentar `std::atomic<std::uint32_t> pending_applies_{0}` com RAII `GatherApplyGuard BeginGatherApply() noexcept` (`fetch_add(1, seq_cst)` na entrada; `fetch_sub(1, release)` no destrutor) e `[[nodiscard]] std::uint32_t PendingApplies() const noexcept` (`load(seq_cst)`).
+   - Em `Core::GPUDirtyMemoryManager` (`gpu_dirty_memory_manager.h:203–261`): subir `gather_epoch` para `fetch_add(1, release)` em `GatherT` e `load(acquire)` em `GatherEpoch()`.
+   - Em `GPU::Impl::InvalidateGPUCache()` (`src/video_core/gpu.cpp:204–276`): abrir `const auto apply_guard = Core::SessionDirtyGuardRegistry().BeginGatherApply();` **antes** de `GatherAll` / `GatherGPUDirtyMemory` (`:227`, `:232`); o guarda só sai **depois** de `renderer->ReadRasterizer()->OnCachedWrites(cached_writes)` (`:270`, `:275`) retornar (ou no retorno antecipado quando `cached_writes.empty()`).
+   - **Prova de cobertura (zero ponto cego na Janela 1):** em `BufferCache::LandReadDownload()` (`buffer_cache.h:633`), o chamador já segura `buffer_cache.mutex`. Ele lê `pending_before`, coleta `ForEachHeld` + soma dos `GatherEpoch()` (`epoch_before`), e lê **`pending_after_snap = registry.PendingApplies()`** logo **depois** de `ForEachHeld`. Se qualquer `Gather` retirou escritas antes de `ForEachHeld` e ainda não terminou `OnCachedWrites`, `OnCachedWrites` está bloqueado esperando `buffer_cache.mutex`, logo `apply_guard` **não pode sair** enquanto `LandReadDownload` segura o mutex → **`pending_after_snap != 0` é garantido**.
+   - **Ação quando `pending_before != 0 || pending_after_snap != 0`:**
+     - Se `entry.early == true`: **descartar a entrada inteira** (sem `WriteBlockUnsafe`, sem `gpu_modified_ranges.Subtract`, sem `early_landed.Add`; staging vai ao `async_buffers_death_ring`), contado em **`read_early_dropped_pending_apply`** (e bytes) + aviso limitado por potência de dois. A leitura cai na operação de sincronia, que chama `InvalidateGPUCache()` antes.
+     - Se `entry.early == false` (leitura sob demanda em `FinishRead`): não pode descartar sem perder os bytes esperados pelo leitor, então segue `LandGuarded`, mas **conta e avisa** em **`read_back_landed_pending_apply`** (nunca silencioso, `AGENTS.md` 5.1).
+
+2. **Janela 2 de `D1-B1` (escrita da CPU chegando depois de `ForEachHeld`, durante `WriteBlockUnsafe`) — detecção explícita:**
+   - Sem parar os núcleos do convidado, qualquer flush pode correr contra um store simultâneo da CPU. Para eliminar o ponto cego no contador:
+   - Logo **após** `LandGuarded(...)` terminar (ainda sob `buffer_cache.mutex`, só quando `!landing.dropped && landing.written != 0`), `LandReadDownload` faz uma **checagem pós-pouso**:
+     - Recoleta `held_after`, `epoch_after` (soma dos `GatherEpoch()`) e `pending_after_write = registry.PendingApplies()`.
+     - Verifica se (a) qualquer subfaixa efetivamente escrita (`entry.land` menos o que já foi pulado por `held_before`) agora cruza `held_after`, **ou** (b) `epoch_after != epoch_before || pending_after_write != 0` (um `Gather` abriu durante a escrita).
+     - Se positivo: incrementa **`read_back_landed_raced_after_check`** (e bytes sobrepostos, ou `landing.written` quando `Gather` mudou o epoch), emite aviso limitado (`[ReadBack] ... CPU write arrived during landing`), e **se `entry.early == true`, remove a faixa de `early_landed`** (não a declara íntegra).
+   - **Separação clara dos contadores na linha de log (sem reaproveitar nome antigo para ocultar caso):**
+     - `Read back early`: `early copies dropped over held CPU writes N (B bytes), over pending apply M (C bytes)`
+     - `Read back wait`: `skipped over held CPU writes N (B bytes), over pending apply M, raced after check R (D bytes)`
+
+3. **`D1-D1` (thread do `TickFrame` pelo inventário 7.8 + isolamento de custo com chave temporária `AGENTS.md` 5.7):**
+   - **Thread verificada no código (`gpu.cpp:615–641`, `renderer_vulkan.cpp:303`, `vk_rasterizer.cpp:4640–4665`, `gpu-contract-inventory.md` 7.8):** `RasterizerVulkan::TickFrame()` só é chamado por `RendererVulkan::Composite()` → `GPU::Impl::RunComposite()`. No caminho habitual roda na thread dona do `TickWork` (`GPUBack` com split, `GPU` sem split) — a mesma que já roda `InvalidateGPUCache()`. Porém, pelo inventário 7.8, uma ação de syncpoint pode chamar `RunComposite()` **fora da thread dona** (`composite_owner.Check() != Verdict::Owner`), o que criaria corrida em `GPUDirtyMemoryManager::front_buffer`.
+   - **Mudança exata em `RasterizerVulkan::TickFrame()` (`vk_rasterizer.cpp:4657`):** só chamar `gpu.InvalidateGPUCache()` quando **todas** as três condições valerem:
+     1. `read_back_early` está ativo (`Core::Policy::NativeReadBackEarly(...)` — zero custo nos modos sem cópia adiantada);
+     2. Chave temporária **`EDEN_D1_TICKFRAME_INVALIDATE=1`** está ligada (padrão `0`, registrada em `docs/env-switches.md` com destino: apagar logo após o A/B de D1 que compara proteção sozinha vs proteção + `TickFrame` no Ocarina e no FE);
+     3. A chamada está na thread dona do `TickWork` (`gpu.IsCompositeOnOwnerThread()`, lendo `composite_owner.IsCurrentOwner()`); se cair fora do dono, pula `InvalidateGPUCache()` e conta em `d1_tickframe_invalidate_off_owner` (a proteção das Janelas 1 e 2 em `LandReadDownload` continua garantindo integridade!).
+
+4. **Verificação na nuvem (`policy-harness`, `-O2` e ASan+UBSan + mutantes + `msvc-check`):**
+   - Estender `LandGuarded` / helper puro em `read_downloads.h` para aceitar `pending_apply` e `post_check` (puro e mutável), cobrindo exatamente os 3 casos da sonda do revisor em `10.44`: (a) escrita visível em `ForEachHeld` → `early` descartada; (b) escrita já recolhida por `Gather` (`pending_apply > 0`) → `early` descartada com `dropped_pending_apply`, não `early` conta `landed_pending_apply`; (c) escrita chegando após a consulta (`held_after` ou `epoch_after != epoch_before`) → `raced_after_check > 0` e não entra em `early_landed`.
+   - **Critério de fechamento de D1 no Windows:** no Ocarina e no FE (`medio` + `native_read_back=trap-early-check`, comparando `EDEN_D1_TICKFRAME_INVALIDATE=0` vs `=1` na mesma sessão): `differ_reads == 0` e `differ_bytes == 0` no `trap-early-check`, `raced_after_check == 0` (ou investigado se > 0), imagem certa, e comparação de cauda do quadro, espera da `GPUBack` pela `GPURender`, custo de leituras e volume descartado entre os dois braços.
+
+### 10.48 Contrato de implementação de `E2-3` (`e2_buffer_handoff=off|on`) e aposentadoria da trava única `e2-1` (Neon, 2026-11-27; sobre `997ca02`)
+
+**Aposentadoria de `e2_draw_path=e2-1` (trava única):** medido em `10.39`, segurar `buffer_cache.mutex` de `CaptureHandles` até `EHalf` elevou a espera de `OnCPUWrite` nos dois jogos (Ocarina `110 → 148 ms/s`; FE `800 → 934 ms/s`) sem reduzir `GPUBack` além de `e2-1-state` (`66,8%` vs `66,9%` no FE). A consolidação da trava está **retirada** (`plan.md` 5); no A/B de `E2-2`, testa-se apenas `e2_samples_budget` sozinho e com `e2_draw_path=e2-1-state` (que cortou `−37 ms/s` na `GPUBack` do FE e `−11 ms/s` no Ocarina).
+
+**Contrato de `E2-3` (experimento em política própria `e2_buffer_handoff=off|on`, padrão `off`, `AGENTS.md` 4.1; independe de D1/E5):**
+Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5 ms/s` no Ocarina e `161,1 ms/s` no FE, com `GPURender` ~67% ociosa):
+
+1. **Registro plano imutável `BufferDrawRecord` no `PostedSlot` (zero alocação em regime permanente):**
+   - Struct reutilizada por slot (`std::vector` pré-reservado por slot, `clear()` sem liberar memória):
+     - `index_bind`: `{bool valid; PrimitiveTopology topology; IndexFormat format; u32 num_indices; u32 base_vertex; VkBuffer buffer; u32 offset; u32 size;}`
+     - `vertex_binds`: `{u32 first; u32 count; std::array<VkBuffer, 32> buffers; std::array<u64, 32> offsets; std::array<u64, 32> sizes; std::array<u64, 32> strides;}` (cobre `BindVertexBuffers` e `BindVertexBuffer`, `vk_buffer_cache.h:195–197`).
+     - `stage_ranges[Maxwell::MaxShaderStage]`: `{u16 begin; u16 count;}` indexando `descriptors` (`std::vector<BufferDescEntry>` com `{VkBuffer handle; VkDeviceAddress address; u32 offset; u32 size;}` — 24–32 B por entrada).
+   - Em `EHalf` (`vk_graphics_pipeline.cpp:2585–2771`), sob `e2_buffer_handoff=on`:
+     - `E` **não** chama `guest_descriptor_queue.Acquire`, `SeekInDraw` nem `AddBuffer`, e `TryPostDraw` pula `guest_descriptor_queue.Fits` / `CatchUpSite::DescriptorRoom` (`vk_rasterizer.cpp:2020–2023`).
+     - `BufferCacheRuntime` redireciona `BindBuffer` (`vk_buffer_cache.h:369`), `BindMappedUniformBuffer` (`:203`), `BindMultiRangeStorageBuffer` (`vk_buffer_cache.cpp:1114, 1144`), `BindIndexBuffer` (`:190`) e `BindVertexBuffers` (`:197`) para gravar direto no `BufferDrawRecord*` do slot. `DrawCommandsScope` só acumula comandos reais de cópia/upload/barreira (`CopyBuffer`, `PostCopyBarrier`) quando há upload (~5% dos draws); nos ~95% restantes `slot.cont.commands.Empty() == true`.
+   - Em `RHalf` (`PlayDraw` em `GPURender`, zero `buffer_cache.mutex`!):
+     - `GPURender` é o único escritor ativo de `guest_descriptor_queue` (acesso serializado verificado em `10.31` item 4: `LendDraw`, `DispatchCompute` e `TickFrame` já fazem `CatchUpRender` antes!): chama `Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer)`, grava texturas + descritores de buffer de `slot.buffer_record` nos offsets de `descriptor_ranges` e fecha com `EndDrawRanges(descriptor_ranges.total)`.
+     - Só chama `ReplayDetached` se `!slot.cont.commands.Empty()`; grava `BindIndexBuffer` e `BindVertexBuffers` direto no `scheduler` a partir de `slot.buffer_record`.
+
+2. **Retenção real por tick da GPU (`render_buffer_retention` em `BufferCacheRuntime`, fechando `10.30`):**
+   - **Nunca usar `DelayedDestructionRing`** (que limpa após 8 `TickFrame()` sem checar conclusão da GPU).
+   - Em `BufferCache::DeleteBuffer` (`buffer_cache.h:4013–4020`), sob `e2_buffer_handoff=on`, `runtime.RetainCommandBuffer(buffer)` move o `Vulkan::Buffer` para `render_buffer_retention` (e qualquer `vk::Buffer` destruído por `multi_range_buffers` entra na mesma retenção se não for já guardado por `scheduler.IsFree`):
+     - Se `!render_thread->CaughtUp()`: estado `WaitingRender { retire_packet = render_thread->Posted(), buffer }`.
+     - Se `CaughtUp()`: estado `WaitingGpu { gpu_tick = scheduler.CurrentTick(), buffer }`.
+   - Na coleta em `TickFrame()` (após `CatchUpRender(Submit)` e `scheduler.RefreshCommandCapture()`) e periodicamente em `E`:
+     - Toda entrada `WaitingRender` com `render_thread->Played() >= retire_packet` lê `tick = scheduler.CurrentTick()` **depois** de observar `Played() >= retire_packet` e transita para `WaitingGpu { gpu_tick = tick }`.
+     - Toda entrada `WaitingGpu` só é destruída quando `scheduler.IsFree(entry.gpu_tick)` (`KnownGpuTick() >= gpu_tick`) retorna `true`.
+   - No fechamento (E1 Fases 3 → 4): Fase 3 (`render_thread->Stop()`) esgota os pacotes; Fase 4 (`WaitIdle()`) espera a GPU; só **depois** do `WaitIdle()` `render_buffer_retention.ClearAfterIdle()` destrói o restante.
+   - `StagingBufferRef` de `BindMappedUniformBuffer` já é guardado por `staging_pool` com `scheduler.IsFree(tick)` + `capped_ticks`.
+
+3. **Verificação na nuvem (`frame-stats-harness`, `-O2`, TSan, ASan+UBSan + mutantes + `policy-harness` + `msvc-check`):**
+   - Casos puros para `render_buffer_retention` (relógio sintético de GPU atrasada > 20 `TickFrame()`, provando retenção enquanto `Played() < retire_packet`, retenção após `Played() >= retire_packet` enquanto `IsFree(gpu_tick) == false`, liberação só em `IsFree == true` ou após `Stop() + WaitIdle()`) e para `BufferDrawRecord` (múltiplos estágios, bindings esparsos de vértice e índice, zero vazamento entre slots).
+   - **Alvo previsto (hipótese):** `GPUBack` `−55` a `−90 ms/s` transferidos para `GPURender` (medido no Windows contra `E2-2`, conferindo quadro, cauda, espera dos núcleos e imagem no Ocarina e no FE; antes de promover, Bananza e Pokopia). **O que derruba:** `GPURender` subir sem `GPUBack` cair ≥ metade, qualquer erro de validação/imagem/UAF, ou ganho de quadro < 2 ms no Ocarina sobre `E2-2`.
