@@ -34,8 +34,8 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Sem codador em curso; próximo: `OCCL_LEAN` + `ONEF_FLUSH_E` quando o Neon fechar o desenho curto | `inbox/coder.md` |
-| Neon | Desenho curto de **`OCCL_LEAN` + `ONEF_FLUSH_E`** (item 2), depois o do reuso de fast-UBO (item 3) | `critical-path-study.md` 10.56, 10.57 |
+| Planejador (subagentes) | `ONEF_FLUSH_E` como `flush_clean_on_e` (`10.60`) com o codador | `inbox/coder.md` |
+| Neon | Desenho curto de **`OCCL_LEAN`** (item 2; o `ONEF_FLUSH_E` saiu como pedido curto, `10.60`), depois o do reuso de fast-UBO (item 3) | `critical-path-study.md` 10.56, 10.57 |
 | Revisor | Delta do D1 (`10.50`), com a evidência de `10.52`, para fechar ou não o D1 | `inbox/reviewer.md` |
 | Testador | A/B do EXP35 quando entrar no `dev` | `handoff-tester.md` |
 | Usuário (Windows) | PGO (SL-0) quando puder; imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |

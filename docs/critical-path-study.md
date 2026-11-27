@@ -1711,3 +1711,24 @@ Parei por: fim da entrega.
 - **O que ficou sem trava e por quê (experimento):** `listed` e `SessionGpuWrittenPages` lidos relaxados na decisão (página que vira lista depois é coberta pelo recheck de `CompleteHeldAnswers`; página que ganha bit de GPU depois só atrasa a aplicação, como a segurada); `HasCollected` e `PendingApplies` são contadores de observação, não de decisão.
 - **Reaproveitado:** `HeldWriteMirror`/`PendingHeldAnswers`/`CompleteHeldAnswers`, `SessionGpuWrittenPages`, `OnCachedWrites`/`CachedWriteMemory`, o caso de LW-B1 do `cache_hooks.cpp`, o caso `policy-lines` do back-stats-harness.
 - **Não rodou:** build integrado e jogo (nuvem não roda); mutante do caso novo de `cache_hooks.cpp` (o recheck é derrubado pelo mutante `hwa-collect-not-rechecked` do policy-harness); `mutants.py` e `hooks_mutants.py` do gpu-written-lists-harness inteiros.
+
+### 10.60 Pedido curto: `ONEF_FLUSH_E` como experimento `flush_clean_on_e` (planejador, 2026-11-27; sobre `7c932b6`)
+
+Item 2 de `plan.md`, metade pequena; experimento (`AGENTS.md` 4.1), sem rodada de desenho. O `OCCL_LEAN` segue com o Neon.
+
+- **Referência:** `xFritchx` `RasterizerVulkan::OneFollowerFlushClean` e o começo de `FlushRegion`/`MustFlushRegion`
+  (`src/video_core/renderer_vulkan/vk_rasterizer.cpp:6709–6747`, `:6870`; clone em `/home/user/xfritchx`). E responde
+  sozinho a um flush limpo: metade de buffer limpa se nenhuma página foi escrita pela GPU; de query, se nenhum report
+  marcado; de textura, só com R alcançado e o filtro de páginas sem imagem.
+- **Aqui:** `RasterizerVulkan::FlushRegion` (`vk_rasterizer.cpp:3575`) chama `CatchUpRender(MemoryFlush)` antes de tudo:
+  610/s e 28,2 ms/s no Ocarina (`10.52`). Política `flush_clean_on_e=off|on`, padrão `off`; com `on`, o teste limpo vem
+  antes do `CatchUpRender`, em `FlushRegion` e `MustFlushRegion`.
+- **Armadilha (checagem de 2 minutos, `roles/planner.md` 2):** o lado de textura do draw e as queries rodam em R
+  (`PlayDraw`), como na referência; com `TextureCache` no `which`, só se pula com R alcançado. Se a maioria dos flushes
+  pede textura com R atrasado, o ganho some. O experimento conta os flushes por resultado: pulados, presos na metade de
+  buffer, de query, de textura com R atrasado, de textura com página de imagem.
+- **Conferir antes do código, com `arquivo:linha`:** quem marca `SessionGpuWrittenPages` e quando (tem de ser E, antes
+  do pacote que grava a página; se for R, STOP); qual filtro de páginas de imagem e de reports existe aqui e quem o
+  escreve.
+- **Grandeza e faixa:** `memory flush` em `E waited for R` no Ocarina, 28,2 ms/s; previsto −10 a −25 ms/s, ~0,3 a 0,8 ms
+  por quadro. **Derruba:** imagem errada, leitura de dado velho (`trap-early-check` com diferença), ou queda < 5 ms/s.
