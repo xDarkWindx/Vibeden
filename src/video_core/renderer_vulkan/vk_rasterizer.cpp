@@ -1954,7 +1954,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
-        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
+        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture,
+                                                                VideoCommon::E2DrawPath::CompactState(e2_draw_path));
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {

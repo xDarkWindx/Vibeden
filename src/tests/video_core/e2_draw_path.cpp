@@ -302,3 +302,116 @@ TEST_CASE("e2_draw_path: posted draws alternating topologies update the view's t
     CHECK(render.view.inline_index_draw_indexes == bound.inline_index_draw_indexes);
     CHECK(render.view.topology == Topology::TriangleStrip);
 }
+
+namespace {
+// A model of the GPU memory a capture reads: 4 KiB pages, each backed by its own host buffer (so two neighbouring GPU
+// pages are not neighbours on the host, as device pages need not be), one page unmapped (no pointer; the word read
+// returns 0, as Read<u32>'s assert path does) and one page that is the syncpoint shim (its words come from elsewhere:
+// the word read answers them, the pointer must not be used).
+constexpr std::uint64_t kPage = 4096;
+struct PagedMemory {
+    static constexpr std::uint64_t kBase = 0x10000;
+    static constexpr std::size_t kPages = 4;
+    static constexpr std::size_t kUnmapped = 2;
+    static constexpr std::size_t kShim = 3;
+    std::array<std::vector<std::uint8_t>, kPages> host;
+    std::uint64_t word_calls{};
+    std::uint64_t pointer_lookups{};
+    std::uint64_t pointer_notes{};
+
+    PagedMemory() {
+        for (std::size_t page = 0; page < kPages; ++page) {
+            host[page].resize(kPage);
+            for (std::size_t byte = 0; byte < kPage; ++byte) {
+                host[page][byte] = static_cast<std::uint8_t>((page * 131 + byte * 7 + (byte >> 8)) & 0xff);
+            }
+        }
+    }
+    [[nodiscard]] std::uint8_t Byte(std::uint64_t address) const {
+        const std::size_t page = static_cast<std::size_t>((address - kBase) / kPage);
+        if (page == kUnmapped) {
+            return 0;
+        }
+        return host[page][(address - kBase) % kPage];
+    }
+    /// The reference: the word read of before (byte by byte across the pages; the shim's words are synthesised).
+    [[nodiscard]] std::uint32_t Reference(std::uint64_t address) const {
+        if ((address - kBase) / kPage == kShim) {
+            return 0x5000'0000u + static_cast<std::uint32_t>(address & 0xfff);
+        }
+        std::uint32_t word = 0;
+        for (std::uint64_t i = 0; i < 4; ++i) {
+            word |= std::uint32_t{Byte(address + i)} << (8 * i);
+        }
+        return word;
+    }
+    std::uint32_t ReadWord(std::uint64_t address) {
+        ++word_calls;
+        return Reference(address);
+    }
+    const std::uint8_t* PagePointer(std::uint64_t page) {
+        ++pointer_lookups;
+        const std::size_t index = static_cast<std::size_t>((page - kBase) / kPage);
+        return index == kUnmapped || index == kShim ? nullptr : host[index].data();
+    }
+    void NotePointerRead() {
+        ++pointer_notes;
+    }
+};
+} // namespace
+
+TEST_CASE("e2_draw_path: the page pointer reader reads the same words as word reads, across page boundaries",
+          "[e2-draw-path]") {
+    PagedMemory memory;
+    E2::PageWordReader<PagedMemory, kPage> reader{memory};
+    std::uint64_t reads = 0;
+    // Every byte offset of the first two pages and into the unmapped and shim pages: aligned and unaligned words, the
+    // last words of a page and the words that cross into the next one.
+    for (std::uint64_t address = PagedMemory::kBase; address + 4 <= PagedMemory::kBase + PagedMemory::kPages * kPage;
+         address += (address % kPage) < kPage - 16 && (address % kPage) > 16 ? 13 : 1) {
+        INFO("address " << address);
+        CHECK(reader.Read(address) == memory.Reference(address));
+        ++reads;
+    }
+    CHECK(reader.PointerReads() + reader.WordReads() == reads);
+    CHECK(reader.PointerReads() == memory.pointer_notes);
+    CHECK(reader.WordReads() == memory.word_calls);
+    CHECK(reader.PointerReads() > 0);
+    // A word crossing a page end is a word read, never the pointer.
+    E2::PageWordReader<PagedMemory, kPage> cross{memory};
+    const std::uint64_t word_calls = memory.word_calls;
+    CHECK(cross.Read(PagedMemory::kBase + kPage - 2) == memory.Reference(PagedMemory::kBase + kPage - 2));
+    CHECK(cross.WordReads() == 1);
+    CHECK(memory.word_calls == word_calls + 1);
+    // The last whole word of a page goes through the pointer.
+    CHECK(cross.Read(PagedMemory::kBase + kPage - 4) == memory.Reference(PagedMemory::kBase + kPage - 4));
+    CHECK(cross.PointerReads() == 1);
+}
+
+TEST_CASE("e2_draw_path: the page pointer reader looks a page up once while it stays on it, again when it moves",
+          "[e2-draw-path]") {
+    PagedMemory memory;
+    E2::PageWordReader<PagedMemory, kPage> reader{memory};
+    const std::uint64_t first = PagedMemory::kBase;
+    const std::uint64_t second = PagedMemory::kBase + kPage;
+    for (std::uint64_t i = 0; i < 64; ++i) {
+        CHECK(reader.Read(first + 4 * i) == memory.Reference(first + 4 * i));
+    }
+    CHECK(memory.pointer_lookups == 1);
+    CHECK(reader.Read(second + 8) == memory.Reference(second + 8));
+    CHECK(memory.pointer_lookups == 2);
+    // Back to the first page: looked up again (one page is kept), still the right words.
+    CHECK(reader.Read(first + 12) == memory.Reference(first + 12));
+    CHECK(memory.pointer_lookups == 3);
+    // The unmapped page and the shim page: no pointer, every word a word read.
+    const std::uint64_t unmapped = PagedMemory::kBase + PagedMemory::kUnmapped * kPage;
+    const std::uint64_t shim = PagedMemory::kBase + PagedMemory::kShim * kPage;
+    const std::uint64_t before = reader.WordReads();
+    CHECK(reader.Read(unmapped + 16) == 0);
+    CHECK(reader.Read(shim + 16) == memory.Reference(shim + 16));
+    CHECK(reader.Read(shim + 20) == memory.Reference(shim + 20));
+    CHECK(reader.WordReads() == before + 3);
+    // A memory write between two reads of one page is seen: the reader keeps a pointer, never a copy of the words.
+    memory.host[0][100] ^= 0xff;
+    CHECK(reader.Read(first + 100) == memory.Reference(first + 100));
+}

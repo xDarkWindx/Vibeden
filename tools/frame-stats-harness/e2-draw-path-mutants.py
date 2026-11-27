@@ -49,6 +49,18 @@ MUTATIONS = {
                                          "    if (true) {\n        view = update.draw_state;"),
     "topology-only-still-full": ("    update.draw_state_full = !topology_only;", "    update.draw_state_full = true;"),
     "topology-full-never-copied": ("    } else {\n        update.draw_state = bound;\n    }", "    } else {\n        (void)bound;\n    }"),
+    # The page pointer reader of CaptureHandles (item (c) of the task).
+    "page-crossing-word-by-pointer": ("if ((address & mask) > PageSize - sizeof(std::uint32_t)) {", "if ((address & mask) > PageSize) {"),
+    "page-pointer-kept-across-pages": ("        if (const std::uint64_t base = address & ~mask; base != page) {",
+                                       "        if (const std::uint64_t base = address & ~mask; page == ~std::uint64_t{0}) {"),
+    "page-offset-dropped": ("std::memcpy(&word, pointer + (address & mask), sizeof(word));", "std::memcpy(&word, pointer + (address & mask & ~std::uint64_t{0xf}), sizeof(word));"),
+    "page-lookup-every-word": ("        if (const std::uint64_t base = address & ~mask; base != page) {",
+                               "        if (const std::uint64_t base = address & ~mask; true) {"),
+    "page-null-pointer-read": ("        if (pointer == nullptr) {\n            ++word_reads;\n            return memory.ReadWord(address);\n        }\n        std::uint32_t word;",
+                               "        if (pointer == nullptr) {\n            ++word_reads;\n            return 0;\n        }\n        std::uint32_t word;"),
+    "page-pointer-read-not-noted": ("        memory.NotePointerRead();\n", ""),
+    "page-word-reads-uncounted": ("            ++word_reads;\n            return memory.ReadWord(address);\n        }\n        if (const",
+                                  "            return memory.ReadWord(address);\n        }\n        if (const"),
     # The Render thread line part.
     "line-said-with-off": ("    if (mode == Mode::Off) {\n        return {};", "    if (false) {\n        return {};"),
     "line-active-without-render-thread": ("    if (!render_thread_on) {\n        return line", "    if (!render_thread_on && false) {\n        return line"),

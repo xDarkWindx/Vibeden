@@ -149,9 +149,12 @@ public:
     /// Posted when everything was captured; HandleTableGpuModified when a table or record reads bytes the GPU wrote (R
     /// must not download them: the draw is lent); HandleTables when a path cannot be captured (an array past 32-bit
     /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
+    /// `page_pointer` (e2_draw_path not off, docs/critical-path-study.md 10.31): the single handle words are read through
+    /// the host pointer of their 4 KiB page (VideoCommon::E2DrawPath::PageWordReader) instead of one translation each.
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture) const;
+                                                                     VideoCommon::RenderView::HandleCapture& capture,
+                                                                     bool page_pointer = false) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }

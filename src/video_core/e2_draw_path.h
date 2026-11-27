@@ -12,6 +12,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <string>
 
 #include "video_core/shader_build_stats.h"
@@ -145,6 +146,55 @@ void ApplyDrawState(const Update& update, DrawState& view) {
         view.topology = update.draw_topology;
     }
 }
+
+/// The handle words of one capture (GraphicsPipeline::CaptureHandles) read through the host pointer of their page, the
+/// pattern of ConfigureSplitImpl's read_handle_word, instead of a translation per word (critical-path-study.md 10.31
+/// item 2: no memo across draws, every word is read from live memory). Lives for one capture: the pointer of a page is
+/// looked up at its first word and dropped with the reader. A word that crosses the page end, a page without a pointer
+/// and a page the memory refuses (`PagePointer` returns null: unmapped, or the syncpoint shim, whose words are not
+/// memory) are read word by word, as before. `Memory`: `ReadWord(address)` (the word read of before),
+/// `PagePointer(page)`, `NotePointerRead()` (the read statistics the word read keeps).
+template <class Memory, std::uint64_t PageSize>
+class PageWordReader {
+    static_assert(std::has_single_bit(PageSize) && PageSize >= sizeof(std::uint32_t));
+
+public:
+    explicit PageWordReader(Memory& memory_) : memory{memory_} {}
+
+    [[nodiscard]] std::uint32_t Read(std::uint64_t address) {
+        constexpr std::uint64_t mask = PageSize - 1;
+        if ((address & mask) > PageSize - sizeof(std::uint32_t)) {
+            ++word_reads;
+            return memory.ReadWord(address);
+        }
+        if (const std::uint64_t base = address & ~mask; base != page) {
+            page = base;
+            pointer = memory.PagePointer(base);
+        }
+        if (pointer == nullptr) {
+            ++word_reads;
+            return memory.ReadWord(address);
+        }
+        std::uint32_t word;
+        std::memcpy(&word, pointer + (address & mask), sizeof(word));
+        memory.NotePointerRead();
+        ++pointer_reads;
+        return word;
+    }
+    [[nodiscard]] std::uint64_t PointerReads() const noexcept {
+        return pointer_reads;
+    }
+    [[nodiscard]] std::uint64_t WordReads() const noexcept {
+        return word_reads;
+    }
+
+private:
+    Memory& memory;
+    std::uint64_t page{~std::uint64_t{0}};
+    const std::uint8_t* pointer{};
+    std::uint64_t pointer_reads{};
+    std::uint64_t word_reads{};
+};
 
 /// The window counts of the "Render thread" line's e2_draw_path part (E, relaxed; taken by the statistics report).
 struct Snapshot {
