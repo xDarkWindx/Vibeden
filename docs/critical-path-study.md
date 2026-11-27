@@ -1281,3 +1281,8 @@ O rótulo 10.45 fica com o relato do E2-2 (codador, em curso).
 - **D1-D1 (10.44): aceito.** A aplicação por quadro de `606a4c9` passa a agir só com cópia adiantada e ganha chave
   temporária (`AGENTS.md` 5.7) para os dois braços que o revisor pede (proteção sozinha; proteção mais aplicação por
   quadro). O delta diz em que thread roda o `TickFrame` hoje e se alguma fora da habitual pode chegar lá (inventário 7.8).
+- **Leitura do E2-2 (10.45):** aprovado na pré-revisão. A recarga só age com `e2-2` e sem `diagnose_values`
+  (`e2_samples_budget.h`, `Recharges`); a de passos exige folga de pacote e de slot de banco, como 10.37.2. R decide
+  pelo bit do slot; na divergência para "ligado" prepara mesmo assim e conta (troca a queda de `Ledger::Begin` por um
+  possível dreno contado: aceito para o experimento). Os desvios de 10.45 ficam. Sai do `dev` direto ao A/B
+  (`handoff-tester.md` 1) e ao revisor; promover pede o A/B com ganho e o parecer.

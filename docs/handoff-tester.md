@@ -1,18 +1,20 @@
 # Handoff: testador
 
-Atualizado: 2026-11-26 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
+Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o teto do E2, medido de novo (`critical-path-study.md` 10.27)
+## 1. Agora: A/B do E2-2 (`critical-path-study.md` 10.45; linha do E2-2 em `windows-pending.md`)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- O teto de 9.4 com `diag_skip=draws` não vale: os draws pulados iam emprestados à render (10.27). Build do `dev` em
-  `1fe42bf5` ou depois. Ocarina embaixo da sacada, `medio`, dois pares alternados, como em 10.24: padrão contra
-  `EDEN_POLICY=diag_skip=draws`; depois um par padrão contra `diag_skip=draws-dispatches`. Imagem preta de propósito.
-- Na linha `Back thread` do braço com a sonda, `prepare draw` tem de dar 0, e na `Threads:` o **trabalho** da render cair
-  (o giro, ~+36 a +39%, é a render esperando e fica igual ao padrão); se não der, pare e diga.
-- Na mesma sessão: `vibeden.ps1 tests` (a suíte, `windows-pending.md`); se não compilar, mande o primeiro erro.
-- **Mande:** os logs pelo `logs -Push`; o relato numa subseção nova de `critical-path-study.md`, no rótulo 10.x livre
-  seguinte do `origin/dev`: quadro, `1% low`, `Threads:`, `Back thread`, por braço. Sem leitura: ela é do planejador.
+- Build do `dev` em `3061f80` ou depois, `Release`. Ocarina embaixo da sacada e FE na praça (`fe_arm.py`), `medio`,
+  três braços na mesma sessão: `off`, `EDEN_POLICY=e2_samples_budget=e2-2` e
+  `EDEN_POLICY=e2_samples_budget=e2-2,e2_draw_path=e2-1-state`; no FE, duas rodadas alternadas, como em 10.39.
+- Por braço: quadro, `1% low`, `>40 ms/min`, `Threads:`, a linha `Render thread` (`E waited for R` por sítio,
+  `samples_budget_refused`, o trecho `e2_samples_budget=`), `Cache locks` e a imagem a olho.
+- **Pare e diga** se num braço com a sonda aparecer `other` diferente de 0 nos selos, dreno em pacote postado, a
+  linha de divergência do bit do zpass, ou imagem errada (sombra, oclusão).
+- Na mesma build, só leitura dos logs: a linha `[SessionLifecycle]` (`refused_remaps=`, `violations=0`) e as linhas
+  `Read back early`/`Read back` (descartes do D1). O D1 não se valida por elas (10.44); só se copiam os números.
+- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

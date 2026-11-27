@@ -19,7 +19,7 @@ Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (nosso build com admin no Ocarina e no FE + tetos limpos) | `encerrado` para o nosso build (`9.4`, `9.5`, `10.24`, `10.28`); fechou o peso real de E2, E3, E4 e E5 | — | `critical-path-study.md` 9.4, 9.5, 10.28 |
 | 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `aprovado`; Parte A com parecer final em 10.43. Parte B conferida em jogo em 10.24 | planejador, nos logs das partidas normais | `critical-path-study.md` 10.24, 10.43 |
-| 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` orçamento de amostras sem empréstimo fantasma, `E2-3` descritores de buffer e geometria na `GPURender`) | `E2-1` medido sem ganho demonstrado (`10.39`), desligado e julgado junto com `E2-2`; `E2-2` (`10.37.2`, política `e2_samples_budget`, `10.40`) com o codador depois de E1 e D1 | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 10.37, 10.39, 10.40 |
+| 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` orçamento de amostras sem empréstimo fantasma, `E2-3` descritores de buffer e geometria na `GPURender`) | `E2-1` sem ganho demonstrado (`10.39`); `E2-2` `entregue` (`10.45`, `e2_samples_budget`, padrão `off`), pré-revisado (`10.46`), no A/B e com o revisor; E2-1 julgado junto | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 10.37, 10.39, 10.40 |
 | 4 | **E5 enxuto: coerência de páginas fora de `buffer_cache.mutex`** (`OnCPUWrite` e `GetFlushArea` com mapa plano atômico, sem peso de E3/E4) | `aberto`; teto limpo confirmado no ETL (`36,6` / `44,2 ms/s` na `GPUBack` + `205 ms/s` `OnCPUWrite` no FE); desenho do Neon após `E2-1`/`E2-2` | Neon | `critical-path-study.md` 9.5, 10.2 |
 | 5 | **E3 (corte de lista)** e **E4 (envio em lote de cópias adiantadas)** | `parado`; tetos limpos medidos `0,0 ms` no FE (`9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`); só retomam se a frente ou os submits voltarem a limitar após E2 | — | `critical-path-study.md` 9.4, 10.24 |
 | 6 | Cortes de 1 a 2 ms pelo perfil (`KeplerCompute`, `BackLoopImpl`); por último, PGO (SL-0) | `parado`; retoma ao fim de E2 + E5 | — | seção 4; `windows-pending.md` |
@@ -37,8 +37,9 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Neon | (1) Delta de desenho do D1 (D1-B1 e D1-D1 de 10.44), na direção de 10.46; (2) depois, desenho de **E5 enxuto** | `critical-path-study.md` 10.44, 10.46; 9.5, 10.2 |
-| Planejador (subagentes) | E2-2 com o codador (relato em 10.45); depois, o delta do D1 | `inbox/coder.md` |
-| Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
+| Planejador (subagentes) | Delta do D1 ao codador quando o Neon fechar o desenho | `inbox/coder.md` |
+| Revisor | Diff do E2-2 (`10.45`) | `inbox/reviewer.md` |
+| Testador | A/B do E2-2 (três braços, Ocarina e FE) e leitura das linhas de E1 e D1 na mesma build; `tests.exe` quando couber | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
