@@ -788,8 +788,8 @@ int main() {
             "library": {
                 "layout": {"type": "column", "gap": 10, "children": [{"id": "g", "type": "collection", "view": "grid"}]},
                 "breakpoints": [
-                    {"maxWidth": 1000, "minAspect": 1.2, "maxAspect": 1.4, "patches": [{"target": "g", "set": {"view": "list"}}]},
-                    {"maxWidth": 1000, "minAspect": 1.0, "maxAspect": 2.0, "patches": [{"target": "g", "set": {"view": "tree"}}]}
+                    {"maxWidth": 1000, "minAspect": 1.0, "maxAspect": 2.0, "patches": [{"target": "g", "set": {"view": "tree"}}]},
+                    {"maxWidth": 1000, "minAspect": 1.2, "maxAspect": 1.4, "patches": [{"target": "g", "set": {"view": "list"}}]}
                 ]
             }
         })json");
