@@ -327,14 +327,12 @@
             "neighborScale": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1,
-              "exclusiveMinimum": 0
+              "maximum": 1
             },
             "overlap": {
               "type": "number",
               "minimum": 0,
-              "maximum": 1,
-              "exclusiveMaximum": 1
+              "maximum": 1
             },
             "visibleNeighbors": {
               "type": "integer",
@@ -1153,14 +1151,12 @@
               "neighborScale": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1,
-                "exclusiveMinimum": 0
+                "maximum": 1
               },
               "overlap": {
                 "type": "number",
                 "minimum": 0,
-                "maximum": 1,
-                "exclusiveMaximum": 1
+                "maximum": 1
               },
               "visibleNeighbors": {
                 "type": "integer",

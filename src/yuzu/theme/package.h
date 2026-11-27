@@ -34,6 +34,7 @@ struct PackageEntry {
     // example "$.ui.style.icons.play" or "$.ui.style.font"). Consumers open only files from this map and
     // never compose root / relative path again, so a swap after validation cannot widen what is read.
     ResourceMap resources;
+    std::vector<Warning> warnings;
 };
 
 struct PackageProblem {

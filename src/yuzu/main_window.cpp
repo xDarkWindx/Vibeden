@@ -1016,6 +1016,11 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
             LOG_WARNING(Frontend, "Theme package '{}' skipped: {} {} ({})", problem.package,
                         problem.json_path, problem.message, Common::FS::PathToUTF8String(problem.file));
         }
+        for (const auto& cw : catalog.warnings) {
+            LOG_WARNING(Frontend, "Theme package '{}' ({}) {} clamped {} -> {}: {}", cw.package,
+                        Common::FS::PathToUTF8String(cw.file), cw.warning.json_path,
+                        cw.warning.raw_value, cw.warning.used_value, cw.warning.message);
+        }
         for (const auto& entry : catalog.externals) {
             // A package folder may be a link: say which folder was listed and where its files are read from.
             LOG_INFO(Frontend, "Theme package '{}' listed at {}, root {}", entry.manifest.id,
@@ -1047,10 +1052,10 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
     choice = DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
 
     const QSize size = ui->centralwidget->size();
-    if (const auto problem = theme_host->Apply(choice, size, size)) {
-        // The window keeps the composition it had; say which package and which JSON path failed.
-        LOG_ERROR(Frontend, "Theme '{}' not applied: {} {}", problem->package, problem->json_path,
-                  problem->message);
+    if (const auto problem = theme_host->ApplyWithLayerRecovery(choice, size, size)) {
+        // Classic itself failed or no layer could recover: keep direct GameList with error in log.
+        LOG_ERROR(Frontend, "Theme '{}' not applied (direct GameList fallback): {} {}",
+                  problem->package, problem->json_path, problem->message);
         QMessageBox::warning(
             this, tr("Theme"),
             tr("The theme \"%1\" could not be applied (%2): %3")

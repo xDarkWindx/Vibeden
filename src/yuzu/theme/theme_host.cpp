@@ -476,4 +476,53 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, int ui_w
     return std::nullopt;
 }
 
+std::optional<ApplyProblem> ThemeHost::ApplyWithLayerRecovery(const ThemeChoice& choice,
+                                                              QSize ui_size, QSize library_size) {
+    auto problem = Apply(choice, ui_size, library_size);
+    if (!problem) {
+        return std::nullopt;
+    }
+    LOG_ERROR(Frontend, "Theme '{}' failed ({} {}): attempting per-layer recovery",
+              problem->package, problem->json_path, problem->message);
+
+    ThemeChoice recovered = choice;
+    const bool ui_failed = problem->json_path.starts_with("$.ui") ||
+                           (problem->package == choice.ui_id && choice.ui_id != choice.library_id);
+    if (ui_failed) {
+        recovered.ui_id = "classic";
+        recovered.ui_variant.clear();
+        recovered.ui_options.clear();
+        if (recovered != choice) {
+            auto retry = Apply(recovered, ui_size, library_size);
+            if (!retry) {
+                return std::nullopt;
+            }
+            problem = std::move(retry);
+        }
+    }
+
+    if (recovered.library_id != "classic" || !recovered.library_variant.empty() ||
+        !recovered.library_options.empty()) {
+        ThemeChoice lib_recovered = recovered;
+        lib_recovered.library_id = "classic";
+        lib_recovered.library_variant.clear();
+        lib_recovered.library_options.clear();
+        auto retry = Apply(lib_recovered, ui_size, library_size);
+        if (!retry) {
+            return std::nullopt;
+        }
+        problem = std::move(retry);
+    }
+
+    if (recovered.ui_id != "classic" || !recovered.ui_variant.empty() ||
+        !recovered.ui_options.empty()) {
+        if (auto retry = Apply(ThemeChoice{}, ui_size, library_size); !retry) {
+            return std::nullopt;
+        } else {
+            problem = std::move(retry);
+        }
+    }
+    return problem;
+}
+
 } // namespace DesktopTheme

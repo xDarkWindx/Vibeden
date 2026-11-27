@@ -62,6 +62,11 @@ public:
                                                     int library_width) {
         return Apply(choice, QSize(ui_width, ui_width), QSize(library_width, library_width));
     }
+    // Opening-time layer recovery (4.0e): falls back only the failing layer to Classic; if both
+    // or Classic itself fail, returns the problem so the window keeps its direct GameList.
+    [[nodiscard]] std::optional<ApplyProblem> ApplyWithLayerRecovery(const ThemeChoice& choice,
+                                                                     QSize ui_size,
+                                                                     QSize library_size);
 
     // The widget that stands for the whole library surface: show or hide it as one.
     [[nodiscard]] QWidget* HostWidget() const;

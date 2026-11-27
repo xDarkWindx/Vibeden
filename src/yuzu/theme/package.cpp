@@ -414,7 +414,9 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
                               std::move(error->message)};
     }
 
-    auto manifest = std::move(std::get<Manifest>(parsed));
+    auto parsed_manifest = std::move(std::get<ParsedManifest>(parsed));
+    auto manifest = std::move(parsed_manifest.manifest);
+    auto warnings = std::move(parsed_manifest.warnings);
     if (IsBuiltinId(manifest.id)) {
         return PackageProblem{manifest.id, *canonical_manifest, "$.id",
                               "Package ID is reserved for a built-in theme"};
@@ -443,7 +445,7 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
     }
 
     return PackageEntry{std::move(manifest), package_dir, canonical_root, *canonical_manifest,
-                        std::move(resources)};
+                        std::move(resources), std::move(warnings)};
 }
 
 DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir) {

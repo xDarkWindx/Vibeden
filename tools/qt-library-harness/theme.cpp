@@ -188,7 +188,8 @@ void ExerciseCommandRegistry() {
             {"ui", {{"layout", {{"type", "row"}, {"children", nlohmann::json::array({
                 {{"type", "actions"}, {"items", nlohmann::json::array({std::string(id)})}},
                 {{"type", "libraryHost"}}})}}}}}};
-        CHECK(std::holds_alternative<DesktopTheme::Manifest>(DesktopTheme::ParseManifest(json.dump())));
+        CHECK(std::holds_alternative<DesktopTheme::ParsedManifest>(
+            DesktopTheme::ParseManifest(json.dump())));
     }
 }
 
@@ -199,8 +200,8 @@ DesktopTheme::Manifest ParseOrDie(const Json& json) {
     if (auto* error = std::get_if<DesktopTheme::Error>(&parsed)) {
         std::fprintf(stderr, "%s: %s\n", error->path.c_str(), error->message.c_str());
     }
-    CHECK(std::holds_alternative<DesktopTheme::Manifest>(parsed));
-    return std::get<DesktopTheme::Manifest>(std::move(parsed));
+    CHECK(std::holds_alternative<DesktopTheme::ParsedManifest>(parsed));
+    return std::get<DesktopTheme::ParsedManifest>(std::move(parsed)).manifest;
 }
 
 Json UiLayer(const Json& layout) {

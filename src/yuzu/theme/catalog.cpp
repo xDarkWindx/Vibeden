@@ -13,11 +13,25 @@ Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path
     if (auto* error = std::get_if<Error>(&classic)) {
         catalog.builtin_error = std::move(*error);
     } else {
-        catalog.manifests.push_back(std::move(std::get<Manifest>(classic)));
+        auto parsed = std::move(std::get<ParsedManifest>(classic));
+        if (!parsed.warnings.empty()) {
+            catalog.warning_counts[parsed.manifest.id] += parsed.warnings.size();
+            for (auto& w : parsed.warnings) {
+                catalog.warnings.push_back({parsed.manifest.id, ":/themes/classic/theme.json",
+                                            std::move(w)});
+            }
+        }
+        catalog.manifests.push_back(std::move(parsed.manifest));
     }
     auto discovered = DiscoverPackages(themes_dir);
     catalog.problems = std::move(discovered.problems);
     for (auto& entry : discovered.packages) {
+        if (!entry.warnings.empty()) {
+            catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
+            for (const auto& w : entry.warnings) {
+                catalog.warnings.push_back({entry.manifest.id, entry.manifest_path, w});
+            }
+        }
         catalog.manifests.push_back(entry.manifest);
         catalog.externals.push_back(std::move(entry));
     }

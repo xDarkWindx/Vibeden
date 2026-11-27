@@ -16,10 +16,18 @@
 
 namespace DesktopTheme {
 
+struct CatalogWarning {
+    std::string package;
+    std::filesystem::path file;
+    Warning warning;
+};
+
 struct Catalog {
     std::vector<Manifest> manifests; // built-in first, then the external packages that loaded
     std::vector<PackageEntry> externals;
     std::vector<PackageProblem> problems;
+    std::vector<CatalogWarning> warnings;
+    std::map<std::string, std::size_t, std::less<>> warning_counts;
     std::optional<Error> builtin_error; // the shipped Classic did not parse: a build defect
 };
 

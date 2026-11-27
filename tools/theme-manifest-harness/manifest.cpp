@@ -109,8 +109,8 @@ int main() {
     if (const auto* err = std::get_if<Error>(&parsed)) {
         std::cerr << err->path << ' ' << err->message << '\n';
     }
-    check(std::holds_alternative<Manifest>(parsed), "fixture parses");
-    const auto& package = std::get<Manifest>(parsed);
+    check(std::holds_alternative<ParsedManifest>(parsed), "fixture parses");
+    const auto& package = std::get<ParsedManifest>(parsed).manifest;
     check(package.ui->style.density == Density::Large, "typed style");
     check(ResolveLayout(*package.ui, "", {}, 800, 800).node->children[0].presentation ==
               Presentation::Menu,
@@ -132,8 +132,9 @@ int main() {
         "formatVersion": 1, "id": "style-only", "name": "Style Only",
         "ui": {"style": {"surface": "#101010", "accent": "#336699"}}
     })json");
-    check(std::holds_alternative<Manifest>(style_only), "style-only layer parses");
-    check(ResolveLayout(*std::get<Manifest>(style_only).ui, "", {}, 800, 800).node == nullptr,
+    check(std::holds_alternative<ParsedManifest>(style_only), "style-only layer parses");
+    check(ResolveLayout(*std::get<ParsedManifest>(style_only).manifest.ui, "", {}, 800, 800).node ==
+              nullptr,
           "style-only layer inherits base layout");
 
     const auto reject = [&](const Json& input, std::string_view path) {
@@ -167,14 +168,39 @@ int main() {
     bad = valid_fixture;
     bad["ui"]["style"]["icons"] = Json::object({{"play", ""}});
     reject(bad, "$.ui.style.icons.play");
-    bad = valid_fixture;
-    bad["library"]["layout"]["children"][0]["view"] = "carousel";
-    bad["library"]["layout"]["children"][0]["neighborScale"] = 0.0;
-    reject(bad, "$.library.layout.children[0].neighborScale");
-    bad = valid_fixture;
-    bad["library"]["layout"]["children"][0]["view"] = "carousel";
-    bad["library"]["layout"]["children"][0]["overlap"] = 1.0;
-    reject(bad, "$.library.layout.children[0].overlap");
+    const auto carousel_doc = [](const char* prop, double val) {
+        return Json{{"formatVersion", 1},
+                    {"id", "car"},
+                    {"name", "Car"},
+                    {"library",
+                     {{"layout",
+                       {{"type", "column"},
+                        {"children",
+                         Json::array({{{"type", "collection"},
+                                       {"view", "carousel"},
+                                       {"id", "games"},
+                                       {prop, val}}})}}}}}};
+    };
+    {
+        const auto clamped = ParseManifest(carousel_doc("neighborScale", 0.0).dump());
+        check(std::holds_alternative<ParsedManifest>(clamped) &&
+                  std::get<ParsedManifest>(clamped).manifest.library->layout->base.children[0]
+                          .neighbor_scale == 0.05 &&
+                  !std::get<ParsedManifest>(clamped).warnings.empty() &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path ==
+                      "$.library.layout.children[0].neighborScale",
+              "4.0e clamps neighborScale 0 to 0.05 with warning");
+    }
+    {
+        const auto clamped = ParseManifest(carousel_doc("overlap", 1.0).dump());
+        check(std::holds_alternative<ParsedManifest>(clamped) &&
+                  std::get<ParsedManifest>(clamped).manifest.library->layout->base.children[0]
+                          .overlap == 0.95 &&
+                  !std::get<ParsedManifest>(clamped).warnings.empty() &&
+                  std::get<ParsedManifest>(clamped).warnings[0].json_path ==
+                      "$.library.layout.children[0].overlap",
+              "4.0e clamps overlap 1 to 0.95 with warning");
+    }
     bad = valid_fixture;
     std::string path = "$.ui.layout";
     for (int i = 0; i < 16; ++i) {
@@ -190,9 +216,9 @@ int main() {
                 {"type": "image", "id": "art", "sources": )json") + sources + "}]}}}");
     };
     const auto art = ParseManifest(image_manifest(R"(["cover", "screenshot", "icon", "package:art/x.png"])").dump());
-    check(std::holds_alternative<Manifest>(art) &&
-              std::get<Manifest>(art).library->package_sources.size() == 1 &&
-              std::get<Manifest>(art).library->package_sources[0].resource == "art/x.png",
+    check(std::holds_alternative<ParsedManifest>(art) &&
+              std::get<ParsedManifest>(art).manifest.library->package_sources.size() == 1 &&
+              std::get<ParsedManifest>(art).manifest.library->package_sources[0].resource == "art/x.png",
           "closed image source vocabulary parses");
     reject(image_manifest(R"(["cover", "wallpaper"])"), "$.library.layout.children[1].sources[1]");
     reject(image_manifest(R"(["package:"])"), "$.library.layout.children[1].sources[0]");
@@ -216,9 +242,10 @@ int main() {
                                            : "tools/theme-manifest-harness/fixtures/" + id + ".json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         const auto official = ParseManifest(bytes);
-        check(std::holds_alternative<Manifest>(official) &&
-                  std::get<Manifest>(official).id == id &&
-                  std::get<Manifest>(official).ui && std::get<Manifest>(official).library,
+        check(std::holds_alternative<ParsedManifest>(official) &&
+                  std::get<ParsedManifest>(official).manifest.id == id &&
+                  std::get<ParsedManifest>(official).manifest.ui &&
+                  std::get<ParsedManifest>(official).manifest.library,
               id);
     }
 
@@ -520,13 +547,15 @@ int main() {
         return doc;
     };
     const auto ws = ParseManifest(styled("ui", {{"widgetStyle", "windows"}, {"fontAntialias", false}}).dump());
-    check(std::holds_alternative<Manifest>(ws) &&
-              std::get<Manifest>(ws).ui->style.widget_style == WidgetStyle::Windows &&
-              std::get<Manifest>(ws).ui->style.font_antialias == false,
+    check(std::holds_alternative<ParsedManifest>(ws) &&
+              std::get<ParsedManifest>(ws).manifest.ui->style.widget_style == WidgetStyle::Windows &&
+              std::get<ParsedManifest>(ws).manifest.ui->style.font_antialias == false,
           "widgetStyle and fontAntialias parse in the ui layer");
-    check(DeclaresLook(std::get<Manifest>(ws).ui->style), "a widget style alone declares a look");
-    check(ResolveStyle(std::get<Manifest>(ws).ui->style, base).widget_style == WidgetStyle::Windows &&
-              !ResolveStyle(std::get<Manifest>(ws).ui->style, base).font_antialias,
+    check(DeclaresLook(std::get<ParsedManifest>(ws).manifest.ui->style),
+          "a widget style alone declares a look");
+    check(ResolveStyle(std::get<ParsedManifest>(ws).manifest.ui->style, base).widget_style ==
+                  WidgetStyle::Windows &&
+              !ResolveStyle(std::get<ParsedManifest>(ws).manifest.ui->style, base).font_antialias,
           "widget style and antialias resolve");
     check(ResolveStyle(Style{}, base).widget_style == WidgetStyle::Native && ResolveStyle(Style{}, base).font_antialias,
           "native style and antialiasing by default");
@@ -542,8 +571,9 @@ int main() {
     const auto glass = parsed_style("ui", {{"surface", "#10203080"}, {"surfaceAlt", "#10203040"}, {"border", "#ffffff40"},
         {"background", {{"image", "package:art/bg.png"}, {"fit", "contain"}}},
         {"frame", {{"image", "package:art/f.png"}, {"slice", Json::array({1, 2, 3, 4})}}}});
-    check(std::holds_alternative<Manifest>(glass), "translucent surfaces, background and frame parse");
-    const auto& glass_style = std::get<Manifest>(glass).ui->style;
+    check(std::holds_alternative<ParsedManifest>(glass),
+          "translucent surfaces, background and frame parse");
+    const auto& glass_style = std::get<ParsedManifest>(glass).manifest.ui->style;
     check(glass_style.background && glass_style.background->image == "art/bg.png" &&
               glass_style.background->fit == Fit::Contain && glass_style.frame &&
               glass_style.frame->image == "art/f.png" && glass_style.frame->slice == std::array<int, 4>{1, 2, 3, 4},
@@ -562,14 +592,14 @@ int main() {
     reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3})}}}}), "$.ui.style.frame.slice");
     reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3, -1})}}}}), "$.ui.style.frame.slice[3]");
     reject(styled("ui", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 2, 3, 5000})}}}}), "$.ui.style.frame.slice[3]");
-    check(std::holds_alternative<Manifest>(parsed_style("library", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 1, 1, 1})}}}})),
+    check(std::holds_alternative<ParsedManifest>(parsed_style("library", {{"frame", {{"image", "package:a.png"}, {"slice", Json::array({1, 1, 1, 1})}}}})),
           "a library layer accepts a frame");
 
     // Status chips (3b item 4)
     const auto chips = parsed_style("ui", {{"statusChips", {{"renderer", {{"border", "#00FF00"}, {"text", "#FF00FF80"}}},
                                                            {"aa", {{"text", "#FFFFFF"}}}}}});
-    check(std::holds_alternative<Manifest>(chips), "status chips parse");
-    const auto& chip_style = std::get<Manifest>(chips).ui->style;
+    check(std::holds_alternative<ParsedManifest>(chips), "status chips parse");
+    const auto& chip_style = std::get<ParsedManifest>(chips).manifest.ui->style;
     check(chip_style.status_chips.size() == 2 && chip_style.status_chips.at("renderer").border == "#00FF00" &&
               !chip_style.status_chips.at("aa").border && DeclaresLook(chip_style),
           "chip colors and omissions");
@@ -579,7 +609,7 @@ int main() {
               !resolved_chips.status_chips.at("aa").first,
           "chip colors resolve with alpha");
     for (const auto id : StatusChipIds) {
-        check(std::holds_alternative<Manifest>(parsed_style("ui", {{"statusChips", {{std::string(id), {{"text", "#112233"}}}}}})),
+        check(std::holds_alternative<ParsedManifest>(parsed_style("ui", {{"statusChips", {{std::string(id), {{"text", "#112233"}}}}}})),
               std::string(id));
     }
     reject(styled("ui", {{"statusChips", {{"wifi", {{"text", "#112233"}}}}}}), "$.ui.style.statusChips.wifi");

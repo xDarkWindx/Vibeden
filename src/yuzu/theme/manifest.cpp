@@ -69,6 +69,24 @@ double Number(const Json& object, const char* key, const std::string& path, doub
     return number;
 }
 
+double ClampedNumber(std::vector<Warning>* warnings, const Json& object, const char* key,
+                     const std::string& path, double minimum, double maximum, bool integer,
+                     const char* message = "Value clamped to safe range") {
+    const auto& value = object.at(key);
+    const auto prop = path + "." + key;
+    Require(value.is_number() && (!integer || value.is_number_integer()), prop,
+            "Expected a number of the required type");
+    const double number = value.get<double>();
+    const double clamped = std::clamp(number, minimum, maximum);
+    if (clamped != number && warnings != nullptr) {
+        const auto fmt_val = [integer](double v) {
+            return integer ? std::to_string(static_cast<long long>(v)) : std::to_string(v);
+        };
+        warnings->push_back(Warning{prop, fmt_val(number), fmt_val(clamped), message});
+    }
+    return clamped;
+}
+
 std::vector<std::string> Strings(const Json& object, const char* key, const std::string& path) {
     const auto it = object.find(key);
     const auto property = path + "." + key;
@@ -106,7 +124,8 @@ Align ParseAlignValue(const std::string& name, const std::string& path) {
     Fail(path, "Unknown align value");
 }
 
-std::array<int, 2> ReadSizePair(const Json& object, const char* key, const std::string& path) {
+std::array<int, 2> ReadSizePair(std::vector<Warning>* warnings, const Json& object, const char* key,
+                                const std::string& path) {
     const auto where = path + "." + key;
     const auto it = object.find(key);
     Require(it != object.end() && it->is_array() && it->size() == 2, where,
@@ -114,17 +133,21 @@ std::array<int, 2> ReadSizePair(const Json& object, const char* key, const std::
     std::array<int, 2> out{};
     for (std::size_t i = 0; i < 2; ++i) {
         const auto& v = (*it)[i];
-        Require(v.is_number_integer(), where + "[" + std::to_string(i) + "]",
-                "Expected an integer");
+        const auto item_path = where + "[" + std::to_string(i) + "]";
+        Require(v.is_number_integer(), item_path, "Expected an integer");
         const int val = v.get<int>();
-        Require(val >= 0 && val <= 32767, where + "[" + std::to_string(i) + "]",
-                "Value out of range");
-        out[i] = val;
+        const int clamped = std::clamp(val, 0, 32767);
+        if (clamped != val && warnings != nullptr) {
+            warnings->push_back(Warning{item_path, std::to_string(val), std::to_string(clamped),
+                                        "Size clamped to [0, 32767]"});
+        }
+        out[i] = clamped;
     }
     return out;
 }
 
-ImageEffect ReadImageEffect(const Json& object, const std::string& path) {
+ImageEffect ReadImageEffect(std::vector<Warning>* warnings, const Json& object,
+                          const std::string& path) {
     Require(object.is_object(), path, "Expected an effect object");
     ImageEffect effect;
     effect.type = Choice<ImageEffect::Type>(
@@ -146,26 +169,28 @@ ImageEffect ReadImageEffect(const Json& object, const std::string& path) {
         CheckKeys(object, {"type", "sides", "width"}, path);
         effect.sides = read_sides();
         Require(object.contains("width"), path + ".width", "Missing width");
-        effect.width = static_cast<int>(Number(object, "width", path, 0, 512, true));
+        effect.width =
+            static_cast<int>(ClampedNumber(warnings, object, "width", path, 0, 512, true));
         break;
     case ImageEffect::Type::Fog:
         CheckKeys(object, {"type", "color", "sides", "width"}, path);
         effect.sides = read_sides();
         Require(object.contains("width"), path + ".width", "Missing width");
-        effect.width = static_cast<int>(Number(object, "width", path, 0, 512, true));
+        effect.width =
+            static_cast<int>(ClampedNumber(warnings, object, "width", path, 0, 512, true));
         effect.color = String(object, "color", path);
         Require(ValidHexColor(effect.color, true), path + ".color", "Invalid hexadecimal color");
         break;
     case ImageEffect::Type::Dim:
         CheckKeys(object, {"type", "amount"}, path);
         Require(object.contains("amount"), path + ".amount", "Missing amount");
-        effect.amount = Number(object, "amount", path, 0.0, 1.0, false);
+        effect.amount = ClampedNumber(warnings, object, "amount", path, 0.0, 1.0, false);
         break;
     }
     return effect;
 }
 
-RowField ReadRowField(const Json& object, const std::string& path) {
+RowField ReadRowField(std::vector<Warning>* warnings, const Json& object, const std::string& path) {
     CheckKeys(object, {"field", "line", "align", "size"}, path);
     RowField rf;
     rf.field = String(object, "field", path);
@@ -183,7 +208,7 @@ RowField ReadRowField(const Json& object, const std::string& path) {
     }
     if (object.contains("size")) {
         Require(rf.field == "icon", path + ".size", "Size requires icon row field");
-        rf.size = static_cast<int>(Number(object, "size", path, 16, 64, true));
+        rf.size = static_cast<int>(ClampedNumber(warnings, object, "size", path, 16, 64, true));
     }
     return rf;
 }
@@ -191,6 +216,7 @@ RowField ReadRowField(const Json& object, const std::string& path) {
 struct LayoutReader {
     bool library;
     std::vector<PackageSource>* package_sources;
+    std::vector<Warning>* warnings = nullptr;
     int count{};
     int required_nodes{};
     std::set<std::string> ids;
@@ -218,15 +244,22 @@ struct LayoutReader {
             node.grow = integer("grow", 32767);
         }
         if (object.contains("minSize")) {
-            node.min_size = ReadSizePair(object, "minSize", path);
+            node.min_size = ReadSizePair(warnings, object, "minSize", path);
         }
         if (object.contains("maxSize")) {
-            node.max_size = ReadSizePair(object, "maxSize", path);
+            node.max_size = ReadSizePair(warnings, object, "maxSize", path);
         }
         for (std::size_t axis = 0; axis < 2; ++axis) {
-            if (node.max_size[axis] > 0) {
-                Require(node.min_size[axis] <= node.max_size[axis], path + ".minSize",
-                        "minSize exceeds maxSize");
+            if (node.max_size[axis] > 0 && node.min_size[axis] > node.max_size[axis]) {
+                if (warnings != nullptr) {
+                    warnings->push_back(Warning{
+                        path + ".minSize[" + std::to_string(axis) + "]",
+                        std::to_string(node.min_size[axis]),
+                        std::to_string(node.max_size[axis]),
+                        "minSize exceeds maxSize; clamped to maxSize",
+                    });
+                }
+                node.min_size[axis] = node.max_size[axis];
             }
         }
         switch (node.kind) {
@@ -274,24 +307,27 @@ struct LayoutReader {
                         "Property requires a carousel");
             }
             if (object.contains("focusAnchor")) {
-                node.focus_anchor = Number(object, "focusAnchor", path, 0, 1, false);
+                node.focus_anchor =
+                    ClampedNumber(warnings, object, "focusAnchor", path, 0.0, 1.0, false);
             }
             if (object.contains("neighborScale")) {
-                node.neighbor_scale = Number(object, "neighborScale", path, 0, 1, false);
-                Require(node.neighbor_scale > 0, path + ".neighborScale", "Scale must be positive");
+                node.neighbor_scale =
+                    ClampedNumber(warnings, object, "neighborScale", path, 0.05, 1.0, false);
             }
             if (object.contains("overlap")) {
-                node.overlap = Number(object, "overlap", path, 0, 1, false);
-                Require(node.overlap < 1, path + ".overlap", "Overlap must be less than one");
+                node.overlap =
+                    ClampedNumber(warnings, object, "overlap", path, 0.0, 0.95, false);
             }
             if (object.contains("visibleNeighbors")) {
-                node.visible_neighbors = integer("visibleNeighbors", 12);
+                node.visible_neighbors = static_cast<int>(
+                    ClampedNumber(warnings, object, "visibleNeighbors", path, 0, 12, true));
             }
             if (object.contains("tilt")) {
-                node.tilt = Number(object, "tilt", path, -45.0, 45.0, false);
+                node.tilt = ClampedNumber(warnings, object, "tilt", path, -45.0, 45.0, false);
             }
             if (object.contains("tiltStep")) {
-                node.tilt_step = Number(object, "tiltStep", path, -45.0, 45.0, false);
+                node.tilt_step =
+                    ClampedNumber(warnings, object, "tiltStep", path, -45.0, 45.0, false);
             }
             if (object.contains("cardRows")) {
                 const auto& cr = object.at("cardRows");
@@ -302,8 +338,8 @@ struct LayoutReader {
                 Require(rfs->is_array() && rfs->size() <= 16, path + ".rowFields",
                         "Expected an array of up to 16 row fields");
                 for (std::size_t i = 0; i < rfs->size(); ++i) {
-                    node.row_fields.push_back(
-                        ReadRowField((*rfs)[i], path + ".rowFields[" + std::to_string(i) + "]"));
+                    node.row_fields.push_back(ReadRowField(
+                        warnings, (*rfs)[i], path + ".rowFields[" + std::to_string(i) + "]"));
                 }
             }
             break;
@@ -381,8 +417,8 @@ struct LayoutReader {
                 Require(effects_it->is_array() && effects_it->size() <= 8, where,
                         "Expected an array of up to 8 effects");
                 for (std::size_t i = 0; i < effects_it->size(); ++i) {
-                    node.effects.push_back(
-                        ReadImageEffect((*effects_it)[i], where + "[" + std::to_string(i) + "]"));
+                    node.effects.push_back(ReadImageEffect(
+                        warnings, (*effects_it)[i], where + "[" + std::to_string(i) + "]"));
                 }
             }
             break;
@@ -399,8 +435,10 @@ struct LayoutReader {
 };
 
 Node ReadLayout(const Json& json, const std::string& path, bool library,
-                std::vector<PackageSource>& package_sources) {
-    LayoutReader reader{.library = library, .package_sources = &package_sources, .ids = {}};
+                std::vector<PackageSource>& package_sources,
+                std::vector<Warning>* warnings = nullptr) {
+    LayoutReader reader{
+        .library = library, .package_sources = &package_sources, .warnings = warnings, .ids = {}};
     auto root = reader.Read(json, path, 1);
     Require(reader.required_nodes == 1, path, "Missing collection or library host");
     return root;
@@ -485,7 +523,8 @@ void RecordStylePackageSources(const Style& style, const std::string& path,
     }
 }
 
-Style ReadStyle(const Json& object, const std::string& path, bool library) {
+Style ReadStyle(const Json& object, const std::string& path, bool library,
+                std::vector<Warning>* warnings = nullptr) {
     std::vector<std::string_view> keys{"surface", "text", "accent", "focus", "surfaceAlt", "border",
                                        "textMuted", "scrim", "radius", "font", "density", "icons",
                                        "frame", "accentGradient", "focusGlow", "accentFrom"};
@@ -524,7 +563,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
         style.accent_gradient = std::move(pair);
     }
     if (object.contains("focusGlow")) {
-        style.focus_glow = static_cast<int>(Number(object, "focusGlow", path, 0, 64, true));
+        style.focus_glow =
+            static_cast<int>(ClampedNumber(warnings, object, "focusGlow", path, 0, 64, true));
     }
     if (object.contains("accentFrom")) {
         const auto from = String(object, "accentFrom", path);
@@ -581,7 +621,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
         style.background = std::move(result);
     }
     if (object.contains("radius")) {
-        style.radius = static_cast<int>(Number(object, "radius", path, 0, 64, true));
+        style.radius =
+            static_cast<int>(ClampedNumber(warnings, object, "radius", path, 0, 64, true));
     }
     if (object.contains("density")) {
         style.density = Choice<Density>(object, "density", path,
@@ -615,7 +656,8 @@ Style ReadStyle(const Json& object, const std::string& path, bool library) {
 
 std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
                                         const std::string& path, bool library,
-                                        std::vector<PackageSource>& package_sources) {
+                                        std::vector<PackageSource>& package_sources,
+                                        std::vector<Warning>* warnings = nullptr) {
     std::vector<Breakpoint> result;
     Require(points.is_array() && points.size() <= 8, path, "Expected up to eight breakpoints");
     for (std::size_t i = 0; i < points.size(); ++i) {
@@ -641,7 +683,7 @@ std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
         Require(point.contains("patches"), point_path + ".patches", "Missing patches");
         auto adjusted = base;
         ApplyPatches(adjusted, point.at("patches"), point_path + ".patches");
-        bp.layout = ReadLayout(adjusted, point_path, library, package_sources);
+        bp.layout = ReadLayout(adjusted, point_path, library, package_sources, warnings);
         result.push_back(std::move(bp));
     }
     return result;
@@ -649,19 +691,22 @@ std::vector<Breakpoint> ReadBreakpoints(const Json& points, const Json& base,
 
 LayoutSet BuildLayoutSet(const Json& base, const Json* breakpoints, const std::string& where,
                          const std::string& bp_path, bool library,
-                         std::vector<PackageSource>& package_sources) {
-    LayoutSet result{ReadLayout(base, where, library, package_sources), {}};
+                         std::vector<PackageSource>& package_sources,
+                         std::vector<Warning>* warnings = nullptr) {
+    LayoutSet result{ReadLayout(base, where, library, package_sources, warnings), {}};
     if (breakpoints != nullptr) {
-        result.breakpoints = ReadBreakpoints(*breakpoints, base, bp_path, library, package_sources);
+        result.breakpoints =
+            ReadBreakpoints(*breakpoints, base, bp_path, library, package_sources, warnings);
     }
     return result;
 }
 
-Layer ReadLayer(const Json& object, const std::string& path, bool library) {
+Layer ReadLayer(const Json& object, const std::string& path, bool library,
+                std::vector<Warning>* warnings = nullptr) {
     CheckKeys(object, {"layout", "variants", "breakpoints", "options", "style"}, path);
     Layer layer;
     if (object.contains("style")) {
-        layer.style = ReadStyle(object.at("style"), path + ".style", library);
+        layer.style = ReadStyle(object.at("style"), path + ".style", library, warnings);
     }
     const auto layout = object.find("layout");
     if (layout == object.end()) {
@@ -677,7 +722,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
     }
     layer.base_layout_json = layout->dump();
     layer.layout = BuildLayoutSet(*layout, breakpoints, path + ".layout", path + ".breakpoints",
-                                  library, layer.package_sources);
+                                  library, layer.package_sources, warnings);
 
     std::vector<std::pair<std::string, Json>> variant_layouts;
     std::vector<std::pair<std::string, Json>> custom_variant_layouts;
@@ -694,7 +739,7 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
                 variant_layouts.emplace_back(key, adjusted);
                 layer.variants.emplace(
                     key, BuildLayoutSet(adjusted, breakpoints, where, path + ".breakpoints",
-                                        library, layer.package_sources));
+                                        library, layer.package_sources, warnings));
             } else {
                 CheckKeys(value, {"layout"}, where);
                 Require(value.contains("layout"), where + ".layout", "Missing variant layout");
@@ -704,7 +749,8 @@ Layer ReadLayer(const Json& object, const std::string& path, bool library) {
                 variant_layouts.emplace_back(key, vlayout);
                 layer.variants.emplace(
                     key, BuildLayoutSet(vlayout, breakpoints, where + ".layout",
-                                        path + ".breakpoints", library, layer.package_sources));
+                                        path + ".breakpoints", library, layer.package_sources,
+                                        warnings));
             }
         }
     }
@@ -904,7 +950,7 @@ void MergeStyle(Style& target, const Style& overlay) {
 
 } // namespace
 
-std::variant<Manifest, Error> ParseManifest(std::string_view bytes) {
+std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes) {
     if (bytes.size() > 1024 * 1024) {
         return Error{"$", "Manifest exceeds 1 MiB"};
     }
@@ -917,17 +963,18 @@ std::variant<Manifest, Error> ParseManifest(std::string_view bytes) {
         const auto version = json.find("formatVersion");
         Require(version != json.end() && version->is_number_integer() && *version == 1,
                 "$.formatVersion", "Unsupported format version");
-        Manifest manifest{String(json, "id", "$"), String(json, "name", "$"), {}, {}};
-        Require(ValidId(manifest.id), "$.id", "Invalid package ID");
-        Require(!manifest.name.empty(), "$.name", "Missing package name");
+        ParsedManifest out;
+        out.manifest = Manifest{String(json, "id", "$"), String(json, "name", "$"), {}, {}};
+        Require(ValidId(out.manifest.id), "$.id", "Invalid package ID");
+        Require(!out.manifest.name.empty(), "$.name", "Missing package name");
         if (json.contains("ui")) {
-            manifest.ui = ReadLayer(json.at("ui"), "$.ui", false);
+            out.manifest.ui = ReadLayer(json.at("ui"), "$.ui", false, &out.warnings);
         }
         if (json.contains("library")) {
-            manifest.library = ReadLayer(json.at("library"), "$.library", true);
+            out.manifest.library = ReadLayer(json.at("library"), "$.library", true, &out.warnings);
         }
-        Require(manifest.ui || manifest.library, "$", "Missing theme layer");
-        return manifest;
+        Require(out.manifest.ui || out.manifest.library, "$", "Missing theme layer");
+        return out;
     } catch (Error& problem) {
         return std::move(problem);
     } catch (const Json::exception& problem) {

@@ -159,13 +159,25 @@ struct Error {
     std::string message;
 };
 
+struct Warning {
+    std::string json_path;
+    std::string raw_value;
+    std::string used_value;
+    std::string message;
+};
+
+struct ParsedManifest {
+    Manifest manifest;
+    std::vector<Warning> warnings;
+};
+
 struct ResolvedLayout {
     const Node* node = nullptr;
     std::string key;
     std::vector<std::string> fallback_logs;
 };
 
-[[nodiscard]] std::variant<Manifest, Error> ParseManifest(std::string_view bytes);
+[[nodiscard]] std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes);
 
 // Resolves base -> variant -> declared option groups -> breakpoints -> accessibility.
 // A null `node` indicates a missing variant or a layer that inherits its base layout.
