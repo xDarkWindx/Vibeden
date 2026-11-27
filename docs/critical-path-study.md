@@ -1539,3 +1539,15 @@ Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128
 3. **Passo 2 (após o A/B de 1):** experimento direto num dos 3 blocos da `GPUBack` no Ocarina (`DispatchCompute` postado
    na `GPURender` — `63–128 ms/s` — ou corte real dentro de `ConfigureSplitImpl` `204 ms/s`).
 
+
+### 10.54 Pré-revisão do planejador sobre `10.53` (planejador, 2026-11-27; sobre `8c1d163`)
+
+- **Limpeza (`10.53` item 1): aceita**, classe mecânica; um commit por retirada (E2-3, `e2-1-state`, chave do D1 com o
+  `InvalidateGPUCache` do `TickFrame`), testes e mutantes das partes apagadas saem junto. `e2_draw_path` fica sem modo
+  além de `off`: a política inteira sai, com a linha de `env-switches.md`.
+- **EXP35 (`10.53` item 2): aceito como experimento**, padrão `mirror`. A escrita coletada sem trava segue no
+  `gpu_dirty_managers` e é aplicada em lote no `InvalidateGPUCache`, a mesma classe das seguradas de hoje. O codador
+  confere antes, com `arquivo:linha`: que toda leitura da GPU de uma página coletada passa por uma operação que chama
+  `InvalidateGPUCache` antes (o argumento do `mirror`, agora para páginas fora de lista), e que o D1 (`10.50`) continua
+  vendo essas escritas pelo `ForEachHeld`/`PendingApplies`.
+- **Ordem:** limpeza, depois EXP35 (os dois tocam `policy_registry.h`, `vk_rasterizer.cpp` e `env-switches.md`).
