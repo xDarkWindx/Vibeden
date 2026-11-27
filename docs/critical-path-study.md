@@ -14,7 +14,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido (`10.39`, trava única `e2-1` aposentada; `e2-1-state` julgado com `E2-2`); `E2-2` no codador (`10.40`); `E2-3` contrato pronto (`10.48`) | 10.37, 10.39, 10.40, 10.48 |
-| D1 (`landings over held CPU writes`) | `desenho` do delta pronto (`10.47`, fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`); mitigação parcial no `dev` (`10.42`) | 10.42, 10.44, 10.46, 10.47 |
+| D1 (`landings over held CPU writes`) | delta `entregue` (`10.50`, sobre o desenho `10.47`; fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`), aguarda revisão e o Windows | 10.42, 10.44, 10.46, 10.47, 10.50 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -1367,3 +1367,23 @@ Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5
   coletor de lixo e os `multi_range_buffers`); (2) que nenhuma leitura de E sobre o `guest_descriptor_queue` sobra com a
   política ligada; (3) que o draw emprestado e o `DispatchCompute` seguem pelo caminho antigo. Fica `e2_draw_path=e2-1`
   retirado (`10.48`, `plan.md` 5), a apagar no mesmo lote do E2-3.
+
+### 10.50 Relato: delta do D1, aplicação pendente e corrida no pouso, chave do TickFrame (codador, 2026-11-27; `4f0b634..41eb8b9`)
+
+```text
+Item: D1 delta (10.47 itens 1 a 4, com 10.49). Commits: `4f0b634..41eb8b9` (6 commits: `60f20fc` guarda, `35bebe7` pouso, `4374edb` chave do TickFrame, `94e6c8f`, `ba9ceed` e `41eb8b9` ajustes de mutantes). Relato: `critical-path-study.md` 10.50.
+Harnesses: policy-harness: 123 casos puros (9 novos), -O2 e ASan+UBSan, 3 ordens cada; list-diag-harness: completo (-O2, TSan, ASan+UBSan, 2 grãos, ordem aleatória), 1 caso novo; back-stats-harness: 48 casos / 1278 asserções, -O2 e ASan+UBSan; composite_owner: 7 casos / 45 asserções (1 novo, compilado à parte); stats_sites.py --check: 1 problema anterior (E2-2, dois sítios `!zpass_charged`; não é deste delta).
+Mutações: 29 de 29 `rdl-d1-*` derrubadas por asserção (19 novos; os 3 `pending` e os 16 restantes em rodadas separadas, após corrigir o -Werror de 7 mutantes que davam erro do executor, não kill); controles do executor 11 de 11, baseline 0 de 125; list-diag: 3 mutantes manuais do guarda derrubados; composite_owner: 2 derrubados, 1 equivalente (`owner != 0`, o token nunca é 0).
+msvc-check: `sh tools/msvc-check/run.sh 4f0b634`, 0 achados (12 arquivos verificados, 0 parciais, 0 não verificados).
+Não compilou na nuvem: `buffer_cache.h` (templates; só `LandObserved` puro e o msvc-check), `vk_rasterizer.cpp`, `gpu.cpp`.
+Só o Windows confirma: `raced after check` em 0; `gather during landing`, `over writes a Gather took` e `dropped ... over writes a Gather took` lidos como volume; `differ_reads == 0` e `differ_bytes == 0` no `trap-early-check` em Ocarina e FE, com `EDEN_D1_TICKFRAME_INVALIDATE=0` contra `=1`; a linha `[D1] EDEN_D1_TICKFRAME_INVALIDATE=` no log.
+Custo esperado: por `InvalidateGPUCache` (todo), um `fetch_add` e um `fetch_sub`; por pouso (23 a 145/s), duas passadas do registro (4 guardas cada) e 3 leituras de `PendingApplies`, a segunda passada só se algo foi escrito, mais uma lista das peças escritas (vetor com 16 inline); por quadro, nada com a chave em 0. Não medido.
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Busca (10.49):** só `GPU::Impl::InvalidateGPUCache` chama `GatherAll` / `GatherGPUDirtyMemory` / `Gather` fora de testes (`gpu.cpp`; `core.cpp` `System::GatherGPUDirtyMemory` é a própria rotina). Nenhum outro.
+- **Desvio:** a decisão do pouso e da checagem ficou num helper puro único (`read_downloads.h` `LandObserved`, com `CheckAfterLanding`), para o `policy-harness` cobrir também a retirada de `early_landed`; o `buffer_cache.h` só passa os efeitos e a leitura do estado.
+- **Lacuna decidida:** `gather during landing` não conta quando o pouso já via aplicação pendente (evita contar duas vezes); a retirada de `early_landed` vale para todas as faixas `clean` da entrada, não só a que correu; `raced_bytes` conta duas vezes um byte de peças sobrepostas; a checagem pós-pouso só roda se algo foi escrito.
+- **Mudança de padrão (10.46):** com a chave em 0 o `TickFrame` deixa de aplicar as escritas seguradas por quadro (o `e2c8c6e` o fazia sempre); só com `trap-early`, a chave e a thread dona ele aplica.
+- **Surpresa:** mutante que só remove o uso de um parâmetro não compila com -Werror e o executor o conta como erro; 7 mutantes foram reescritos para manter o parâmetro em uso.
