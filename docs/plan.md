@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
+Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
 
 ## 1. Ordem agora
 
@@ -19,7 +19,7 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (nosso build com admin no Ocarina e no FE + tetos limpos) | `encerrado` para o nosso build (`9.4`, `9.5`, `10.24`, `10.28`); fechou o peso real de E2, E3, E4 e E5 | — | `critical-path-study.md` 9.4, 9.5, 10.28 |
 | 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `em curso`; Parte B (`10.11`) e `diag_ceiling` (`10.10`) aprovadas e conferidas em jogo (`10.24`); Parte A com o último resíduo (`10.26`) no `dev` (`10.32`), à espera do parecer final | revisor | `critical-path-study.md` 10.7, 10.26, 10.32 |
-| 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` `LendDraw`/`CatchUpRender`, `E2-3` descritores de buffer e geometria na `GPURender` com `retired_for_render`) | `E2-1` `entregue`; falta o parecer do diff e o A/B (relato `critical-path-study.md` 10.34, política `e2_draw_path`, padrão `off`; `windows-pending.md`); `E2-2` e `E2-3` seguem no desenho de 10.29 | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 9.5, 10.28, 10.29 |
+| 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` orçamento de amostras sem empréstimo fantasma, `E2-3` descritores de buffer e geometria na `GPURender`) | `E2-1` medido sem ganho demonstrado (`10.39`), desligado e julgado junto com `E2-2`; `E2-2` (`10.37.2`, política `e2_samples_budget`, `10.40`) com o codador depois de E1 e D1 | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 10.37, 10.39, 10.40 |
 | 4 | **E5 enxuto: coerência de páginas fora de `buffer_cache.mutex`** (`OnCPUWrite` e `GetFlushArea` com mapa plano atômico, sem peso de E3/E4) | `aberto`; teto limpo confirmado no ETL (`36,6` / `44,2 ms/s` na `GPUBack` + `205 ms/s` `OnCPUWrite` no FE); desenho do Neon após `E2-1`/`E2-2` | Neon | `critical-path-study.md` 9.5, 10.2 |
 | 5 | **E3 (corte de lista)** e **E4 (envio em lote de cópias adiantadas)** | `parado`; tetos limpos medidos `0,0 ms` no FE (`9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`); só retomam se a frente ou os submits voltarem a limitar após E2 | — | `critical-path-study.md` 9.4, 10.24 |
 | 6 | Cortes de 1 a 2 ms pelo perfil (`KeplerCompute`, `BackLoopImpl`); por último, PGO (SL-0) | `parado`; retoma ao fim de E2 + E5 | — | seção 4; `windows-pending.md` |
@@ -29,17 +29,17 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E1 Parte A (fechamento final):** resíduo de `10.26` entregue (`10.32`); falta o parecer final.
+- **E1 Parte A (fechamento final):** barreira em dois passos de `10.38` com o codador (`10.40`); depois, parecer final.
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
-- **D1 (`landings over held CPU writes` != 0):** deu 45–110/relatório no Ocarina e 50–70 no FE (`9.4`, `10.24`); investigar se descarta certo ou se há risco de corrupção antes de promover E5.
+- **D1 (`landings over held CPU writes` != 0):** causa fechada em `10.37.3` (pouso `early` sem aplicar as seguradas); correção com o codador (`10.40`), resíduo do `Gather` declarado.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | (1) Resíduo de `10.26` entregue (`10.32`), na caixa do revisor; (2) experimento **`E2-1`** com subagente Opus (`critical-path-study.md` 10.29.1) e conferir ranking de `LendReason`/`CatchUpSite` para `E2-2` | `critical-path-study.md` 10.26, 10.29 |
+| Planejador (subagentes) | Lote de `10.40`: E1 (`10.38`) e D1 (`10.37.3`) em paralelo, depois E2-2 (`10.37.2`); pré-revisão de cada entrega | `inbox/coder.md`; `critical-path-study.md` 10.40 |
 | Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
-| Revisor | Sem desenho aberto; próxima revisão será o delta final de `E1-A-B2` (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
+| Revisor | Parecer final do lote de `10.40` (E1, D1, E2-2) quando o planejador o passar | `inbox/reviewer.md` |
 | Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
