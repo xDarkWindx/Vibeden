@@ -1561,6 +1561,10 @@ Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128
   limpas, e o `EXP35` da referência roda assim. Não se fecha com custo no acquire. Rastro: com um modo `collect-*`
   ativo, o acquire de semáforo conta quando há escrita coletada e não aplicada (`ForEachHeld` não vazio ou
   `PendingApplies` ≠ 0), na linha `Held write answers`; o que derruba inclui esse contador acompanhar imagem errada.
+- **Sobre 10.56 (desenhista):** o contador acima usa o teste sem trava de 10.56 item 2, não `ForEachHeld` (retirado:
+  travaria os coletores a cada acquire). A reordenação de `OnCachedWrites` (10.56 item 1) vale só com `collect-*` ativo;
+  com `lock`/`mirror` a função fica como hoje. Passo 2 na ordem de 10.56 item 4: `OCCL_LEAN`, uniform bank sinalizado,
+  `DispatchCompute` postado e esperas de `query`/`flush`.
 
 ### 10.55 Relato: limpeza de 10.52 (E2-3, E2-1 e a chave do D1 apagados) (codador, 2026-11-27; `a765c36..3430221`)
 

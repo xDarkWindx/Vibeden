@@ -36,7 +36,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | **EXP35** (`10.53`, `10.54`) com o codador; limpeza de 10.52 entregue (`10.55`) | `inbox/coder.md` |
+| Planejador (subagentes) | **EXP35** (`10.53`, `10.54`, `10.56` itens 1–3) com o codador; depois, Passo 2 na ordem de `10.56` item 4 (`OCCL_LEAN` primeiro) | `inbox/coder.md` |
 | Neon | Desenho de **E5 enxuto** (`OnCPUWrite` `800–940 ms/s` no FE / `110–150 ms/s` no Ocarina) após rodar `E2-2` e fechar `D1` | `critical-path-study.md` 9.5, 10.2, 10.39 |
 | Revisor | Diffs do E2-2 (`10.45`), do delta do D1 (`10.50`) e do E2-3 (`10.51`) | `inbox/reviewer.md` |
 | Testador | Após `E2-2` + `D1` (`10.47`): A/B de `E2-2` (sozinho e com `e2-1-state`) + conferência `D1` (`trap-early-check` e chave temporária de `TickFrame`); `tests.exe` após corrigir link de `native_interpolation` (`9af8682`) | `handoff-tester.md`; `windows-pending.md` |
