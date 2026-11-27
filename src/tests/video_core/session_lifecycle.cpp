@@ -172,7 +172,7 @@ TEST_CASE("session lifecycle: the four phases run in order, each timed, and the 
     CHECK(lifecycle.Summary() ==
           "[SessionLifecycle] state=Stopped from=Running phase_ms=1.000/2.500/3.000/4.000 discards syncpoints=2 "
           "fences=3 ring=7 pipeline_tasks=4 front_queue=5 deferred_unmaps=0 dropped_unmaps=0 null_accesses=0 "
-          "owner_fallbacks=0 violations=0");
+          "refused_remaps=0 owner_fallbacks=0 violations=0");
     // The next session starts with the counts cleared.
     REQUIRE(lifecycle.Reset());
     CHECK(lifecycle.State() == SessionState::Idle);
@@ -796,11 +796,21 @@ struct ModelSmmu {
         std::scoped_lock lock{allocator_mutex};
         return allocated[page];
     }
-    void Map(std::size_t address, std::size_t size, std::uint8_t* backing) {
+    /// As DeviceMemoryManager::Map (10.32): refused over a held Unmap or Free in the window.
+    bool Map(std::size_t address, std::size_t size, std::uint8_t* backing) {
+        if (deferred.RefuseOverlap(
+                [address, size](const Request& held) {
+                    return held.kind != Request::Kind::UnregisterProcess &&
+                           Core::RangesOverlap(held.address, held.size, address, size);
+                },
+                "SMMU map", address, size)) {
+            return false;
+        }
         map_calls.fetch_add(1, std::memory_order_relaxed);
         for (std::size_t i = 0; i < size; ++i) {
             pages[address + i].store(backing + i * kPageBytes, std::memory_order_release);
         }
+        return true;
     }
     std::size_t RegisterProcess(void* memory) {
         const std::size_t asid = next_asid++;
@@ -907,10 +917,22 @@ struct ModelGpuVa {
     ModelGpuVa(const ModelGpuVa&) = delete;
     ModelGpuVa& operator=(const ModelGpuVa&) = delete;
 
-    void Map(std::size_t gpu_addr, std::size_t device_addr, std::size_t size) {
+    /// As Tegra::MemoryManager::RefusesRemap and Map (10.32).
+    [[nodiscard]] bool RefusesRemap(std::size_t gpu_addr, std::size_t size) {
+        return deferred.RefuseOverlap(
+            [gpu_addr, size](const Request& held) {
+                return Core::RangesOverlap(held.gpu_addr, held.size, gpu_addr, size);
+            },
+            "GPU VA map", gpu_addr, size);
+    }
+    bool Map(std::size_t gpu_addr, std::size_t device_addr, std::size_t size) {
+        if (RefusesRemap(gpu_addr, size)) {
+            return false;
+        }
         for (std::size_t i = 0; i < size; ++i) {
             table[gpu_addr + i].store(device_addr + i + 1, std::memory_order_release);
         }
+        return true;
     }
     /// The device page, or 0 when unmapped.
     [[nodiscard]] std::size_t Translate(std::size_t gpu_addr) const {
@@ -1185,36 +1207,50 @@ TEST_CASE("session lifecycle: the unmap window ends in phase 4; ended early or l
     }
 }
 
-TEST_CASE("session lifecycle: a Map over a held GPU VA Unmap is written; the held Unmap runs at the drain (10.19)",
+TEST_CASE("session lifecycle: a map that would swap the memory behind an address with a held release is refused and "
+          "counted; the held release runs at the drain (10.32 b)",
           "[session-lifecycle]") {
     SessionLifecycle lifecycle;
     ScopedSink sink{lifecycle};
     PinnedList list{lifecycle};
-    // Another buffer, mapped in the SMMU, that a MapBufferEx in phase 1 places at the list's VA (nvhost_as_gpu frees
-    // its VA allocator's range at once; only the GMMU unmap is held).
+    // Another buffer, mapped in the SMMU, that a MapBufferEx (Fixed) or Remap in phase 1 would place at the list's VA,
+    // and a heap or nvmap pin that would map other memory at the list's device pages.
     std::vector<std::uint8_t> other(PinnedList::kSize * kPageBytes, 0);
     other[0] = 0x77;
     const std::size_t other_device = list.smmu.Allocate(PinnedList::kSize);
-    list.smmu.Map(other_device, PinnedList::kSize, other.data());
+    REQUIRE(list.smmu.Map(other_device, PinnedList::kSize, other.data()));
     REQUIRE(lifecycle.Begin());
     REQUIRE(lifecycle.Shutdown(
         [&] {
             REQUIRE(lifecycle.BeginUnmapDeferral());
             list.gpu.Unmap(PinnedList::kVa, PinnedList::kSize);
-            CHECK(list.Read(PinnedList::kVa) == PinnedList::kMarker);
-            list.gpu.Map(PinnedList::kVa, other_device, PinnedList::kSize);
-            CHECK(list.Read(PinnedList::kVa) == 0x77);
+            // The GPU VA: the held Unmap would erase the new entry at the drain; refused, the list stays readable.
+            CHECK_FALSE(list.gpu.Map(PinnedList::kVa + 1, other_device, 2));
+            CHECK(list.Read(PinnedList::kVa + 1) == PinnedList::kMarker);
+            CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 1);
+            // The SMMU: the device pages accepted GPU work reads keep their memory.
+            list.smmu.Unmap(list.device, PinnedList::kSize);
+            CHECK_FALSE(list.smmu.Map(list.device, PinnedList::kSize, other.data()));
+            CHECK(list.smmu.Translate(list.device) == list.guest.data());
+            CHECK(list.ListReadable());
+            CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 2);
         },
-        [&] { CHECK(list.Read(PinnedList::kVa) == 0x77); }, [] {},
+        [&] { CHECK(list.ListReadable()); }, [] {},
         [&] {
             lifecycle.EndUnmapDeferral();
-            CHECK(list.Drain() == 1);
+            CHECK(list.Drain() == 2);
         }));
-    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40"});
+    // Each held release ran once, over the old mappings only.
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-unmap 40", "unmap 1"});
     CHECK(list.Read(PinnedList::kVa) == -1);
-    // The SMMU kept both buffers: only the GPU VA was unmapped.
+    CHECK(list.smmu.Translate(list.device) == nullptr);
     CHECK(list.smmu.Translate(other_device) != nullptr);
-    CHECK(list.smmu.Translate(list.device) != nullptr);
+    CHECK(list.Drain() == 0);
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 2);
+    CHECK(lifecycle.Summary().find(" refused_remaps=2 ") != std::string::npos);
+    // Never silent: one warning each (the 1st and the 2nd refusal), not an error.
+    CHECK(sink.Warnings() == 2);
+    CHECK(sink.Errors() == 0);
     CHECK(lifecycle.Violations() == 0);
 }
 
@@ -1372,6 +1408,19 @@ struct ModelVaAllocator {
     [[nodiscard]] bool Allocated(std::size_t page) {
         std::scoped_lock lock{mutex};
         return allocated[page];
+    }
+    /// FlatAllocator::AllocateFixed: marks the range, whatever it held before.
+    void AllocateFixed(std::size_t page, std::size_t count) {
+        std::scoped_lock lock{mutex};
+        for (std::size_t i = 0; i < count; ++i) {
+            allocated[page + i] = true;
+        }
+    }
+    /// As nvhost_as_gpu::RefusesVaReuseLocked (10.32).
+    [[nodiscard]] bool RefusesReuse(std::size_t page, std::size_t count) {
+        return deferred.RefuseOverlap(
+            [page, count](const Request& held) { return Core::RangesOverlap(held.page, held.count, page, count); },
+            "GPU VA reservation", page, count);
     }
     // The entry point, as nvhost_as_gpu::FreeVaLocked and Host1x::FreePinRange.
     void Free(std::size_t page, std::size_t count) {
@@ -1861,4 +1910,162 @@ TEST_CASE("session lifecycle: a GPU VA access that finds no host page reads zero
     CHECK(lifecycle.Discards(SessionDiscard::NullAccesses) == 2);
     CHECK(lifecycle.Summary().find(" null_accesses=2 ") != std::string::npos);
     CHECK(lifecycle.Violations() == 0);
+}
+
+// ---- docs/critical-path-study.md 10.32 (E1-A-B2, closes 10.26): maps and reservations refused in the window ----------
+
+namespace {
+
+/// nvhost_as_gpu::AllocateSpace (Fixed): refused when a held VA Free or GMMU request overlaps, before anything changes.
+bool AllocateSpaceFixed(ModelVaAllocator& va, ModelGpuVa& gpu, std::size_t page, std::size_t count) {
+    if (va.RefusesReuse(page, count) || gpu.RefusesRemap(page, count)) {
+        return false;
+    }
+    va.AllocateFixed(page, count);
+    return true;
+}
+
+} // namespace
+
+TEST_CASE("session lifecycle: a fixed re-reservation at an address whose release is held is refused and counted; the "
+          "held release runs once at the drain (10.32 a)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    ModelVaAllocator::Owners va_owners;
+    ModelVaAllocator va{lifecycle, va_owners, list.ledger};
+    // AllocateSpace (Fixed, Sparse) before the shutdown: the range reserved in the allocator and in the GPU VA.
+    constexpr std::size_t kPage = 20;
+    constexpr std::size_t kCount = 4;
+    REQUIRE(AllocateSpaceFixed(va, list.gpu, kPage, kCount));
+    list.gpu.MapSparse(kPage, kCount);
+    REQUIRE(list.gpu.Reserved(kPage));
+    REQUIRE(lifecycle.UnmapBodiesInFlight() == 0); // else BeginUnmapDeferral would wait forever
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            // FreeSpace: the GMMU's Unmap, then the allocator's Free; both held.
+            list.gpu.Unmap(kPage, kCount);
+            va.Free(kPage, kCount);
+            // The same fixed address asked again: refused (the held Free would release it at the drain), each time.
+            for (int attempt = 0; attempt < 5; ++attempt) {
+                CHECK_FALSE(AllocateSpaceFixed(va, list.gpu, kPage, kCount));
+            }
+            // Partly over it: refused too.
+            CHECK_FALSE(AllocateSpaceFixed(va, list.gpu, kPage + kCount - 1, kCount));
+            CHECK(va.Allocated(kPage));
+            CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 6);
+        },
+        [] {}, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            CHECK(ModelGpuVa::DrainDeferredUnmaps(list.owners) == 1);
+            CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 1);
+        }));
+    const std::string name = std::to_string(kPage);
+    CHECK(list.ledger.Ran() == std::vector<std::string>{"gpu-sparse " + name, "gpu-unmap " + name, "va-free " + name});
+    CHECK_FALSE(va.Allocated(kPage));
+    CHECK_FALSE(list.gpu.Reserved(kPage));
+    CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 0);
+    CHECK(ModelGpuVa::DrainDeferredUnmaps(list.owners) == 0);
+    // Rate-limited, never silent: the 1st, 2nd and 4th refusal warned, naming what was refused.
+    CHECK(sink.Warnings() == 3);
+    REQUIRE_FALSE(sink.log.lines.empty());
+    CHECK(sink.log.lines.front().second.find("GPU VA reservation refused") != std::string::npos);
+    CHECK(sink.log.lines.front().second.find("refused_remaps=1)") != std::string::npos);
+    CHECK(lifecycle.Summary().find(" refused_remaps=6 ") != std::string::npos);
+    CHECK(lifecycle.Discards(SessionDiscard::DeferredUnmaps) == 2);
+    // After the drain the address is free for the next session's reservation.
+    CHECK(AllocateSpaceFixed(va, list.gpu, kPage, kCount));
+    CHECK(lifecycle.Violations() == 0);
+}
+
+TEST_CASE("session lifecycle: in the window a map or reservation that does not overlap a held release is accepted "
+          "(10.32 c)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    ModelVaAllocator::Owners va_owners;
+    ModelVaAllocator va{lifecycle, va_owners, list.ledger};
+    std::vector<std::uint8_t> other(PinnedList::kSize * kPageBytes, 0);
+    other[0] = 0x77;
+    // Right after the list's device pages [1, 5).
+    const std::size_t other_device = list.smmu.Allocate(PinnedList::kSize);
+    REQUIRE(other_device == list.device + PinnedList::kSize);
+    REQUIRE(lifecycle.Begin());
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            list.gpu.Unmap(PinnedList::kVa, PinnedList::kSize);
+            list.smmu.Unmap(list.device, PinnedList::kSize);
+            va.Free(PinnedList::kVa, PinnedList::kSize);
+            CHECK(list.gpu.deferred.Pending() == 1);
+            CHECK(list.smmu.deferred.Pending() == 1);
+            CHECK(va.deferred.Pending() == 1);
+            // Next to the held ranges, on either side: accepted.
+            CHECK(list.smmu.Map(other_device, PinnedList::kSize, other.data()));
+            CHECK(list.gpu.Map(PinnedList::kVa + PinnedList::kSize, other_device, PinnedList::kSize));
+            CHECK(list.gpu.Map(PinnedList::kVa - 2, other_device, 2));
+            CHECK(AllocateSpaceFixed(va, list.gpu, PinnedList::kVa + 2 * PinnedList::kSize, 2));
+            CHECK(list.Read(PinnedList::kVa + PinnedList::kSize) == 0x77);
+            CHECK(list.Read(PinnedList::kVa - 2) == 0x77);
+            CHECK(list.ListReadable());
+        },
+        [] {}, [] {},
+        [&] {
+            lifecycle.EndUnmapDeferral();
+            CHECK(list.Drain() == 2);
+            CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 1);
+        }));
+    CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
+    CHECK(list.Read(PinnedList::kVa + PinnedList::kSize) == 0x77);
+    CHECK(list.Read(PinnedList::kVa) == -1);
+    CHECK(sink.Warnings() == 0);
+    CHECK(lifecycle.Summary().find(" refused_remaps=0 ") != std::string::npos);
+    CHECK(lifecycle.Violations() == 0);
+}
+
+TEST_CASE("session lifecycle: outside the window nothing is refused, held requests or not (10.32 d)",
+          "[session-lifecycle]") {
+    SessionLifecycle lifecycle;
+    ScopedSink sink{lifecycle};
+    PinnedList list{lifecycle};
+    ModelVaAllocator::Owners va_owners;
+    ModelVaAllocator va{lifecycle, va_owners, list.ledger};
+    std::vector<std::uint8_t> other(PinnedList::kSize * kPageBytes, 0);
+    other[0] = 0x77;
+    REQUIRE(lifecycle.Begin());
+    // Running: a remap over a live mapping is the guest's business.
+    CHECK(list.gpu.Map(PinnedList::kVa, list.device, PinnedList::kSize));
+    CHECK(AllocateSpaceFixed(va, list.gpu, PinnedList::kVa, PinnedList::kSize));
+    REQUIRE(lifecycle.Shutdown(
+        [&] {
+            REQUIRE(lifecycle.BeginUnmapDeferral());
+            list.gpu.Unmap(PinnedList::kVa, PinnedList::kSize);
+            list.smmu.Unmap(list.device, PinnedList::kSize);
+            va.Free(PinnedList::kVa, PinnedList::kSize);
+        },
+        [&] {
+            // The window ended early (a violation, the old behaviour): the held requests stay queued, and maps over
+            // them are accepted again.
+            lifecycle.EndUnmapDeferral();
+            CHECK(list.gpu.deferred.Pending() == 1);
+            CHECK(list.smmu.deferred.Pending() == 1);
+            CHECK(va.deferred.Pending() == 1);
+            CHECK(list.smmu.Map(list.device, PinnedList::kSize, other.data()));
+            CHECK(list.gpu.Map(PinnedList::kVa, list.device, PinnedList::kSize));
+            CHECK(AllocateSpaceFixed(va, list.gpu, PinnedList::kVa, PinnedList::kSize));
+            CHECK(list.Read(PinnedList::kVa) == 0x77);
+        },
+        [] {},
+        [&] {
+            CHECK(list.Drain() == 2);
+            CHECK(ModelVaAllocator::DrainDeferredFrees(va_owners) == 1);
+        }));
+    CHECK(lifecycle.Discards(SessionDiscard::RefusedRemaps) == 0);
+    CHECK(sink.Warnings() == 0);
+    CHECK(lifecycle.Violations() == 1);
 }

@@ -82,6 +82,7 @@ enum class SessionDiscard : std::uint8_t {
     DeferredUnmaps, ///< unmap/free requests held from phase 1 to the drain after phase 4 (10.19; run then, not dropped)
     DroppedUnmaps,  ///< held requests whose owner was destroyed before the drain (they go with its tables)
     NullAccesses,   ///< GPU VA reads/writes that found no host page while the window was open (10.23; zeroed/skipped)
+    RefusedRemaps,  ///< maps/reservations refused in the window: they overlapped a held request (10.32; not done)
     Count,
 };
 
@@ -385,6 +386,23 @@ public:
         return true;
     }
 
+    /// docs/critical-path-study.md 10.32 (closes 10.26): a map or reservation refused in the window because its range
+    /// overlaps a held request of the same owner (Core::DeferredUnmapQueue::RefuseOverlap). Accepted, the held release
+    /// would erase it at the drain, or the memory behind an address accepted GPU work still reads would change; the
+    /// window only has live services until StopServiceThreads and the guest is terminating, so refusing loses nothing.
+    /// Counted; warned on the 1st, 2nd, 4th, 8th... refusal of the session (rate-limited, never silent).
+    void NoteRefusedRemap(const char* where, std::uint64_t address, std::uint64_t size) {
+        const std::uint64_t count =
+            discards[static_cast<std::size_t>(SessionDiscard::RefusedRemaps)].fetch_add(1, std::memory_order_relaxed) + 1;
+        if ((count & (count - 1)) == 0) {
+            Report(Level::Warning,
+                   "[SessionLifecycle] %s refused during the shutdown: [%#llx, +%#llx) overlaps a held unmap "
+                   "(refused_remaps=%llu)",
+                   where, static_cast<unsigned long long>(address), static_cast<unsigned long long>(size),
+                   static_cast<unsigned long long>(count));
+        }
+    }
+
     /// Phase 4, after the worker drained and before the drain of the queues (control thread). Out of phase 4: a
     /// violation, and the window ends anyway (the old behaviour: unmaps run at once).
     void EndUnmapDeferral() {
@@ -433,7 +451,7 @@ public:
         std::snprintf(text, sizeof(text),
                       "[SessionLifecycle] state=%s from=%s phase_ms=%.3f/%.3f/%.3f/%.3f discards syncpoints=%llu "
                       "fences=%llu ring=%llu pipeline_tasks=%llu front_queue=%llu deferred_unmaps=%llu dropped_unmaps=%llu "
-                      "null_accesses=%llu owner_fallbacks=%llu violations=%llu",
+                      "null_accesses=%llu refused_remaps=%llu owner_fallbacks=%llu violations=%llu",
                       SessionStateName(State()), SessionStateName(started_from), Ms(phase_ns[0]), Ms(phase_ns[1]),
                       Ms(phase_ns[2]), Ms(phase_ns[3]),
                       static_cast<unsigned long long>(Discards(SessionDiscard::Syncpoints)),
@@ -444,6 +462,7 @@ public:
                       static_cast<unsigned long long>(Discards(SessionDiscard::DeferredUnmaps)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::DroppedUnmaps)),
                       static_cast<unsigned long long>(Discards(SessionDiscard::NullAccesses)),
+                      static_cast<unsigned long long>(Discards(SessionDiscard::RefusedRemaps)),
                       static_cast<unsigned long long>(OwnerFallbacks()),
                       static_cast<unsigned long long>(Violations()));
         return text;

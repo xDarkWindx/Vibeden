@@ -3,7 +3,7 @@
 """Mutation check for the session lifecycle (docs/critical-path-study.md 10.7, E1 part A): the pure header
 src/video_core/session_lifecycle.h, the shutdown steps of src/video_core/host1x/syncpoint_manager.cpp (CancelWaits,
 ClearPendingActions, FlushHostActions, the action IDs) and the queue of unmaps held during the shutdown,
-src/core/deferred_unmaps.h (10.19, 10.23). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
+src/core/deferred_unmaps.h (10.19, 10.23, 10.32). Mutates a COPY of one of the three files (the headers' copies precede src/ on the
 include path; the .cpp's copy is compiled in place of the original), builds src/tests/video_core/session_lifecycle.cpp
 against it and runs every [session-lifecycle] case alone through the shared Catch2 executor
 (tools/common/catch2_executor.py). Only a normal CHECK/REQUIRE failure kills a mutant; signals, unexpected exceptions
@@ -177,6 +177,19 @@ MUTATIONS = {
                             "        std::memset(dest, 0, size);"),
     "summary-null-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::NullAccesses)),\n",
                              "                      0ULL,\n"),
+    # 10.32 (closes 10.26): maps and reservations over a held request are refused in the window.
+    "refuse-never": (D, "        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {", "        if (true) {"),
+    "refuse-outside-window": (D, "        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {", "        if (false) {"),
+    "refuse-any-held": (D, "            if (std::none_of(requests.begin(), requests.end(), overlaps)) {",
+                        "            if (requests.empty() && std::none_of(requests.begin(), requests.end(), overlaps)) {"),
+    "refuse-unnoted": (D, "        lifecycle->NoteRefusedRemap(where, address, size);\n",
+                       "        (void)where;\n        (void)address;\n        (void)size;\n"),
+    "overlap-inclusive": (D, "a < b + b_size && b < a + a_size", "a <= b + b_size && b <= a + a_size"),
+    "refused-uncounted": (H, ".fetch_add(1, std::memory_order_relaxed) + 1;", ".load(std::memory_order_relaxed) + 1;"),
+    "refused-silent": (H, "        if ((count & (count - 1)) == 0) {", "        if (false) {"),
+    "refused-not-rate-limited": (H, "        if ((count & (count - 1)) == 0) {", "        if (true) {"),
+    "summary-refused-missing": (H, "                      static_cast<unsigned long long>(Discards(SessionDiscard::RefusedRemaps)),\n",
+                                "                      0ULL,\n"),
 }
 
 

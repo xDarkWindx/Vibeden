@@ -20,17 +20,29 @@
 // timers). The queue's mutex is a leaf: DeferOrEnter takes nothing else under it, so a caller may hold its own locks
 // (nvmap's handle and queue locks, the container's session guard, the heap mapper's guard, nvhost_as_gpu's mutex).
 //
+// 10.32 (closes 10.26): while the window is open, a new map or reservation whose range overlaps a held request of the same
+// owner is refused at its entry point (RefuseOverlap): accepted, the held release would erase it at the drain, or swap the
+// memory behind an address that accepted GPU work still reads. Outside the window RefuseOverlap is one acquire load of the
+// flag and a branch (maps are ioctls and pins, not draws).
+//
 // Pure (standard library and the pure lifecycle header); tests: src/tests/video_core/session_lifecycle.cpp
 // (tools/frame-stats-harness, -O2, TSan, ASan+UBSan, and session-lifecycle-mutants.py).
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <vector>
 
 #include "video_core/session_lifecycle.h"
 
 namespace Core {
+
+/// Whether [a, a + a_size) and [b, b + b_size) share a byte; an empty range overlaps nothing.
+[[nodiscard]] constexpr bool RangesOverlap(std::uint64_t a, std::uint64_t a_size, std::uint64_t b,
+                                           std::uint64_t b_size) noexcept {
+    return a_size != 0 && b_size != 0 && a < b + b_size && b < a + a_size;
+}
 
 template <class Request>
 class DeferredUnmapQueue {
@@ -65,6 +77,25 @@ public:
                 return {};
             }
         }
+    }
+
+    /// 10.32: at a map or reservation entry point, before it changes anything. True (refused: the caller returns its
+    /// failure value) when the window is open and `overlaps(request)` holds for a held request; counted as
+    /// RefusedRemaps and warned (rate-limited) by the lifecycle. Reads the queue under its own leaf lock only.
+    template <class Overlaps>
+    [[nodiscard]] bool RefuseOverlap(Overlaps&& overlaps, const char* where, std::uint64_t address,
+                                     std::uint64_t size) {
+        if (!lifecycle->IsDeferringUnmaps()) [[likely]] {
+            return false;
+        }
+        {
+            std::scoped_lock lock{mutex};
+            if (std::none_of(requests.begin(), requests.end(), overlaps)) {
+                return false;
+            }
+        }
+        lifecycle->NoteRefusedRemap(where, address, size);
+        return true;
     }
 
     /// Drops the held requests without running them or counting them as dropped: for an owner whose destructor already
