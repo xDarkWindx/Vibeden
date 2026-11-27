@@ -1367,6 +1367,11 @@ Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5
   coletor de lixo e os `multi_range_buffers`); (2) que nenhuma leitura de E sobre o `guest_descriptor_queue` sobra com a
   política ligada; (3) que o draw emprestado e o `DispatchCompute` seguem pelo caminho antigo. Fica `e2_draw_path=e2-1`
   retirado (`10.48`, `plan.md` 5), a apagar no mesmo lote do E2-3.
+- **Leitura do delta do D1 (10.50): aprovado na pré-revisão.** O pouso segue 10.47 com os dois contadores pedidos; os
+  desvios de 10.50 ficam. A entrega veio em partes: o planejador corrigiu três mutantes que não compilavam com `-Werror`
+  (`7bf5a68`, `5ead90f`, `c1fcf63`, erro do executor, não morte) e conferiu os 29 `rdl-d1-*` derrubados por asserção, o
+  `msvc-check` no HEAD (13 arquivos, 0 achados) e o `stats_sites` (0 problemas, depois de `7810620`, falha do E2-2 que a
+  pré-revisão de 10.46 deixou passar). Com a chave em 0, o `TickFrame` não aplica mais as seguradas por quadro.
 
 ### 10.50 Relato: delta do D1, aplicação pendente e corrida no pouso, chave do TickFrame (codador, 2026-11-27; `4f0b634..41eb8b9`)
 

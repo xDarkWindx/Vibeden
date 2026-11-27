@@ -9,3 +9,13 @@ Já rodou, não repetir: `validation-log.md`, linha de 2026-11-27 do E2-2.
 Mecânicas desde o último lote: nenhuma.
 Resposta: modelo 4.4; a resposta é o commit do parecer.
 ```
+
+```text
+Papel: revisor. Traga o topo do `dev`.
+Peça: D1, diff; delta de D1-B1 e D1-D1 (10.44).
+Faixa: `3eeab04..ee48572` (7 commits; 3 são de mutantes que não compilavam). Classe: contrato.
+Desenho ou fechamento: `critical-path-study.md` 10.47 com 10.49. Relato: 10.50 (leitura do planejador em 10.49).
+Já rodou, não repetir: `validation-log.md`, linha de 2026-11-27 do delta do D1.
+Mecânicas desde o último lote: `7810620` (tabela do `stats_sites`, dois sítios do E2-2).
+Resposta: modelo 4.4; a resposta é o commit do parecer.
+```

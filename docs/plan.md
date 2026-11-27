@@ -30,15 +30,15 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 área e aqui fica só a linha da seção 1.
 
 - **E2 (`10.37`, `10.40`, `10.48`, eixo #1 nos dois jogos):** `E2-1` medido em `10.39` (trava única `e2-1` piorou `OnCPUWrite` e sai; `e2-1-state` fica para medir com `E2-2`); **`E2-2`** (`e2_samples_budget`) entregue (`10.45`) e pré-revisado (`10.46`); **`E2-3`** (`e2_buffer_handoff=off|on`: `BufferDrawRecord`, `guest_descriptor_queue` só em `GPURender` e `render_buffer_retention` por `scheduler.IsFree`) com contrato pronto (`10.48`).
-- **D1 (`10.46`, `10.47`):** mitigação parcial no `dev` (`10.42`); delta de desenho fechando `D1-B1` (duas janelas) e `D1-D1` (chave temporária + dono do `TickFrame`) pronto em `10.47`. E5 só promove após fechar D1.
+- **D1 (`10.46`, `10.47`):** mitigação parcial no `dev` (`10.42`); delta entregue (`10.50`) e pré-revisado (`10.49`), com o revisor e no Windows. E5 só promove após fechar D1.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | (1) Delta de `D1` (`10.47`, `10.49`) com o codador; (2) depois, **`E2-3`** (`10.48`, `10.49`) | `inbox/coder.md`; `critical-path-study.md` 10.49 |
+| Planejador (subagentes) | **`E2-3`** (`10.48`, `10.49`) com o codador | `inbox/coder.md`; `critical-path-study.md` 10.49 |
 | Neon | Desenho de **E5 enxuto** (`OnCPUWrite` `800–940 ms/s` no FE / `110–150 ms/s` no Ocarina) após rodar `E2-2` e fechar `D1` | `critical-path-study.md` 9.5, 10.2, 10.39 |
-| Revisor | Diff do E2-2 (`10.45`); depois, o delta de `D1` | `inbox/reviewer.md` |
+| Revisor | Diffs do E2-2 (`10.45`) e do delta do D1 (`10.50`) | `inbox/reviewer.md` |
 | Testador | Após `E2-2` + `D1` (`10.47`): A/B de `E2-2` (sozinho e com `e2-1-state`) + conferência `D1` (`trap-early-check` e chave temporária de `TickFrame`); `tests.exe` após corrigir link de `native_interpolation` (`9af8682`) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
