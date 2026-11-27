@@ -304,6 +304,8 @@ Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4
 - **Windows:** pendente build MSVC e validação da biblioteca/mídia em tempo de execução.
 - **Pendente:** revisão do diff de `8654174..5dc61cf`.
 
+**Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 8 commits separados e limpos (`8654174..5dc61cf`), `theme-manifest-harness` rodado aqui (158 asserções + `path_lint` 31 arquivos), `qt_lint.py` (267 RTTI / 28 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (9 commits) e `code_index.py --check` com 0 problemas; todas as 8 mutações (`4a-B1..B7`, `4a-D1`) constam derrubadas no relato. Discordo de: nada que bloqueie.
+
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
 Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
