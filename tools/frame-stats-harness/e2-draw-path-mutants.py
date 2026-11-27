@@ -42,6 +42,13 @@ MUTATIONS = {
     "delta-ignores-enabled": ("info.size != last.size || info.enabled != last.enabled) {\n            changes[count++]",
                               "info.size != last.size) {\n            changes[count++]"),
     "delta-sent-not-updated": ("            last = info;\n", ""),
+    # The topology in a posted draw's packet (critical-path-study.md 10.31 item 1, item (a) of the task).
+    "topology-not-carried": ("        update.draw_topology = bound.topology;\n", ""),
+    "topology-not-applied": ("        view.topology = update.draw_topology;\n", ""),
+    "topology-only-applies-stale-full": ("    if (update.draw_state_full) {\n        view = update.draw_state;",
+                                         "    if (true) {\n        view = update.draw_state;"),
+    "topology-only-still-full": ("    update.draw_state_full = !topology_only;", "    update.draw_state_full = true;"),
+    "topology-full-never-copied": ("    } else {\n        update.draw_state = bound;\n    }", "    } else {\n        (void)bound;\n    }"),
     # The Render thread line part.
     "line-said-with-off": ("    if (mode == Mode::Off) {\n        return {};", "    if (false) {\n        return {};"),
     "line-active-without-render-thread": ("    if (!render_thread_on) {\n        return line", "    if (!render_thread_on && false) {\n        return line"),

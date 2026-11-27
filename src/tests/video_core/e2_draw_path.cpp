@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -194,4 +195,110 @@ TEST_CASE("e2_draw_path: a bind the mask cannot name is remembered as outside un
     mask.Clear();
     CHECK_FALSE(mask.Outside());
     CHECK(mask.Empty());
+}
+
+namespace {
+// Models of Maxwell3D::Regs::PrimitiveTopology (the same values), DrawManager::State and the packet (ViewUpdate's three
+// draw state fields), and of what the render thread derives from the view's topology for each posted draw
+// (vk_rasterizer.cpp: UpdateDynamicStates' StateTracker::ChangePrimitiveTopology, UpdatePrimitiveRestartEnable and
+// UpdateDepthBiasEnable, with their tables copied; a device without list restart).
+enum class Topology : std::uint32_t { Points = 0x0, Lines = 0x1, Triangles = 0x4, TriangleStrip = 0x5 };
+struct DrawStateModel {
+    Topology topology{Topology::Points};
+    std::vector<std::uint8_t> inline_index_draw_indexes;
+    std::uint32_t vertex_first{};
+    std::uint32_t vertex_count{};
+};
+struct UpdateModel {
+    bool draw_state_full{true};
+    Topology draw_topology{};
+    DrawStateModel draw_state;
+};
+struct RenderSide {
+    DrawStateModel view;
+    std::uint32_t tracker{~0u}; // StateTracker's INVALID_TOPOLOGY
+    bool restart_dirty{};
+    bool bias_dirty{};
+    bool restart_enable{};
+    bool bias_enable{};
+
+    void Play(const UpdateModel& update, bool restart_reg, bool point_bias, bool line_bias, bool fill_bias) {
+        E2::ApplyDrawState(update, view);
+        const auto topology = static_cast<std::uint32_t>(view.topology);
+        const bool changed = tracker != topology;
+        tracker = topology;
+        if (changed) {
+            restart_dirty = true;
+            bias_dirty = true;
+        }
+        if (std::exchange(restart_dirty, false)) {
+            // Lists (and patches) restart only with the device's list restart, absent here.
+            const bool list = view.topology == Topology::Points || view.topology == Topology::Lines ||
+                              view.topology == Topology::Triangles;
+            restart_enable = restart_reg && !list;
+        }
+        if (std::exchange(bias_dirty, false)) {
+            static constexpr std::array<int, 6> kClass{0, 1, 1, 1, 2, 2}; // POLYGON_OFFSET_ENABLE_LUT's first six
+            const std::array<bool, 3> enabled{point_bias, line_bias, fill_bias};
+            bias_enable = enabled[kClass[topology]];
+        }
+    }
+};
+} // namespace
+
+TEST_CASE("e2_draw_path: posted draws alternating topologies update the view's topology and its derived state every draw",
+          "[e2-draw-path]") {
+    // critical-path-study.md 10.31 item 1: with the packet carrying only the topology, each posted draw must still give R
+    // its own topology, so primitive restart and depth bias enable follow it (no draw takes the previous one's rules).
+    DrawStateModel bound;
+    bound.inline_index_draw_indexes = {1, 2, 3};
+    RenderSide render;
+    // A sync first (full state), as the seed of a view engine is.
+    UpdateModel sync;
+    E2::FillDrawState(sync, bound, false);
+    CHECK(sync.draw_state_full);
+    render.Play(sync, true, true, false, true);
+    CHECK(render.view.inline_index_draw_indexes == bound.inline_index_draw_indexes);
+
+    struct Step {
+        Topology topology;
+        bool restart;
+        bool bias;
+    };
+    // Point bias on, line bias off, fill bias on; primitive restart enabled in the registers.
+    const std::array<Step, 8> steps{{{Topology::Lines, false, false},
+                                     {Topology::Triangles, false, true},
+                                     {Topology::Points, false, true},
+                                     {Topology::TriangleStrip, true, true},
+                                     {Topology::Lines, false, false},
+                                     {Topology::Triangles, false, true},
+                                     {Topology::Points, false, true},
+                                     {Topology::TriangleStrip, true, true}}};
+    UpdateModel packet; // one slot reused, as the ring's slots are
+    std::uint32_t draw = 0;
+    for (const Step& step : steps) {
+        INFO("draw " << draw);
+        ++draw;
+        bound.topology = step.topology;
+        bound.vertex_first += 3; // E's draw parameters move too; they travel in the slot, not in the packet
+        bound.inline_index_draw_indexes.push_back(static_cast<std::uint8_t>(draw));
+        E2::FillDrawState(packet, bound, true);
+        CHECK_FALSE(packet.draw_state_full);
+        CHECK(packet.draw_topology == step.topology);
+        render.Play(packet, true, true, false, true);
+        CHECK(render.view.topology == step.topology);
+        CHECK(render.tracker == static_cast<std::uint32_t>(step.topology));
+        CHECK(render.restart_enable == step.restart);
+        CHECK(render.bias_enable == step.bias);
+        // Nothing but the topology moved on the view: the rest waits for a full update.
+        CHECK(render.view.vertex_first == 0);
+        CHECK(render.view.inline_index_draw_indexes.size() == 3);
+    }
+    // A sync or a lent draw carries the whole state again.
+    E2::FillDrawState(sync, bound, false);
+    CHECK(sync.draw_state_full);
+    render.Play(sync, true, true, false, true);
+    CHECK(render.view.vertex_first == bound.vertex_first);
+    CHECK(render.view.inline_index_draw_indexes == bound.inline_index_draw_indexes);
+    CHECK(render.view.topology == Topology::TriangleStrip);
 }

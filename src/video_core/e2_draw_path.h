@@ -121,6 +121,31 @@ std::uint32_t DeltaFromMask(Mask& mask, const Stages& now, Stages& sent, Changes
     return count;
 }
 
+/// The draw state a packet gives the render thread's view engine (critical-path-study.md 10.31 item 1). The render
+/// thread reads one field of it for a posted draw: the topology (the dynamic topology, primitive restart and depth bias
+/// enable, and the query cache's stream topology); a posted packet's draw parameters travel in the slot. `topology_only`
+/// (e2_draw_path not off, a posted draw): only the topology goes; otherwise (off, a sync, a seed, any other packet) the
+/// whole state, as before.
+template <class Update, class DrawState>
+void FillDrawState(Update& update, const DrawState& bound, bool topology_only) {
+    update.draw_state_full = !topology_only;
+    if (topology_only) {
+        update.draw_topology = bound.topology;
+    } else {
+        update.draw_state = bound;
+    }
+}
+
+/// The render thread's side (or E's, at a sync): the view engine's draw state from the packet.
+template <class Update, class DrawState>
+void ApplyDrawState(const Update& update, DrawState& view) {
+    if (update.draw_state_full) {
+        view = update.draw_state;
+    } else {
+        view.topology = update.draw_topology;
+    }
+}
+
 /// The window counts of the "Render thread" line's e2_draw_path part (E, relaxed; taken by the statistics report).
 struct Snapshot {
     std::uint64_t compact_packets{};  ///< posted draws whose packet carried only the topology of the draw state

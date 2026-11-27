@@ -159,6 +159,10 @@ struct ViewUpdate {
     bool stages_full{true};
     u32 cbuf_change_count{};
     std::array<CbufChange, kCbufBindings> cbuf_changes;
+    /// docs/critical-path-study.md 10.31 item 1 (e2_draw_path): a posted draw's packet may carry only the topology of the
+    /// draw state (draw_state_full false): the only field of it the render thread reads for a posted draw.
+    bool draw_state_full{true};
+    Maxwell::PrimitiveTopology draw_topology{};
     Tegra::Engines::Maxwell3D::DrawManager::State draw_state;
     Tegra::Engines::Maxwell3D::EngineHint engine_state{};
     bool execute_on{true};
@@ -184,7 +188,7 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
             view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
         }
     }
-    view.draw_manager.draw_state = update.draw_state;
+    VideoCommon::E2DrawPath::ApplyDrawState(update, view.draw_manager.draw_state);
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
 }
@@ -322,8 +326,9 @@ struct RasterizerVulkan::RenderViewState {
     VideoCommon::E2DrawPath::Mode e2_mode{VideoCommon::E2DrawPath::Mode::Off};
 
     /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
-    /// leave the bound engine, the shared ones stay for E's own reader).
-    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
+    /// leave the bound engine, the shared ones stay for E's own reader). `posted_draw`: the packet of a posted draw
+    /// (TryPostDraw), which e2_draw_path lets carry only the topology of the draw state.
+    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound, bool posted_draw = false) {
         VideoCommon::RenderView::PackAtDraw(
             written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
             [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
@@ -334,7 +339,11 @@ struct RasterizerVulkan::RenderViewState {
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
         FillStages(update, bound);
-        update.draw_state = bound.draw_manager.draw_state;
+        const bool topology_only = posted_draw && VideoCommon::E2DrawPath::CompactState(e2_mode);
+        VideoCommon::E2DrawPath::FillDrawState(update, bound.draw_manager.draw_state, topology_only);
+        if (topology_only) {
+            VideoCommon::E2DrawPath::Counters::Add(VideoCommon::E2DrawPath::counters.compact_packets, 1);
+        }
         update.engine_state = bound.engine_state;
         update.execute_on = bound.ShouldExecute();
         update.host_conditional = bound.HostConditionalRendering();
@@ -2056,7 +2065,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (macro_query_reads_stale) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
     }
-    v.Fill(slot.update, *maxwell3d);
+    v.Fill(slot.update, *maxwell3d, true);
     posted.NotePools(*gpu_memory, maxwell3d->regs);
     // PD2-CARRY: past every early return, the pending resets and reports ride in this packet (R plays them first).
     const bool took_carried = !posted.pending_carried.Empty();
