@@ -10,21 +10,21 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 - **Programa estrutural** (`critical-path-study.md` 10; ordem em `plan.md` 1), reordenado pelos tetos (`9.4`, `9.5`,
   `10.24`, `10.28`): **E2** (`30,3 → 21,6 ms` teto; `~192–194 ms/s` de imposto `E↔R` nos dois jogos) em #1; **E5
   enxuto** (`36,6`/`44,2 ms/s` no ETL) em #2; **E3** e **E4** `parado` (`0,0 ms`). Cortes de 1 a 2 ms e PGO `parado`.
-- **E1:** bloqueado em `10.36` (fechamento abrindo entre validação e aplicação de lote em `Remap`/`NativeRemap`).
+- **E1:** desenho de fecho de `10.36` pronto em `10.38` (barreira `EnterMapRequest` em 2 passos antes de `defer_unmaps`).
 - **E2-1** no `dev` (`10.34`, A/B em `windows-pending.md`); **`E2-2`** fechado em `10.37.1–2` (`samples_budget`: ~55 ms/s FE, ~35–47 ms/s Ocarina).
 - **D1 (`10.37.3`):** causa raiz fechada (100% entradas `early` sem `InvalidateGPUCache` antes) e desenho pronto.
 - **Defeito deduzido:** `nvmap.cpp:211–222` (`front()` em lista vazia, `d_address` do handle errado), do upstream.
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 9.5, 10.28 a 10.37; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
+- `critical-path-study.md` 9.5, 10.28 a 10.38; `draw-path-plan.md` 32.215 a 32.221; `debug-server.md`.
 
 ## 3. Aguardando validação
 `windows-pending.md`: A/B de `E2-1` (Ocarina e FE); `tests.exe` (após `9af8682`); imagem do Ocarina (`capture_compat=on`);
 Etapa 1 do `32.115`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Planejador (subagentes): fechar `E1` (`10.36`); após A/B de `E2-1`, despachar `E2-2` (`10.37.2`) e fix de `D1` (`10.37.3`).
-- Revisor: sem desenho/diff aberto (`inbox/reviewer.md`; próximos: fecho de `E1` `10.36`, `D1` e promoção de `E2`).
+- Planejador (subagentes): despachar fecho `E1` (`10.38`) e fix `D1` (`10.37.3`); após A/B de `E2-1`, despachar `E2-2` (`10.37.2`).
+- Revisor: sem desenho/diff aberto (`inbox/reviewer.md`; próximos: diff de `10.38` fechando `E1`, `D1` e promoção de `E2`).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,

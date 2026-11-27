@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
-| E1 Parte A | `bloqueado` por sucesso indevido quando o fechamento começa durante um pedido em lote (E1-A-B2) | 10.36 |
+| E1 Parte A | `desenho` de fecho de `10.36` pronto (`10.38`: barreira em 2 passos `EnterMapRequest` antes de `defer_unmaps`) | 10.36, 10.38 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` no `dev` (`10.34`, aguardando A/B no Windows); `E2-2` `desenho` fechado em `10.37.2` | 10.29 a 10.31, 10.34, 10.37 |
 | D1 (`landings over held CPU writes`) | `desenho` do fix fechado (`10.37.3`, 100% entradas `early` sem `InvalidateGPUCache` antes) | 9.4, 10.24, 10.37.3 |
 
@@ -1034,3 +1034,34 @@ Duas mudanças cirúrgicas, ambas verificadas no código:
      - **Se `entry.early == true` e qualquer subfaixa do pouso cruza `ForEachHeld`:** **descartar o pouso dessa entrada `early`** (sem `WriteBlockUnsafe` e sem `gpu_modified_ranges.Subtract`, devolvendo o staging ao `async_buffers_death_ring` e contando em `read_early_dropped_over_held`). Exato para escritas de 1 byte e qualquer `held_write_grain`: os bytes ficam `gpu_modified` e armados, e uma leitura real passa pela operação de sincronia (que chama `InvalidateGPUCache()` antes).
      - **Se `entry.early == false`** (leitura ativa em `FinishRead`, após `OnCPURead` já ter chamado `InvalidateGPUCache()`): se outra thread escreveu durante a espera da GPU (`over_held != 0`), continuar contando e logando em `read_back_landed_over_held` e pular a escrita sobre a interseção segurada (não sobrescrever os bytes novos do convidado).
 - **Verificação:** teste puro no `frame-stats-harness` provando que (a) entrada `early` sobre escrita segurada não altera a memória do convidado nem remove `gpu_modified_ranges`, liberando o staging e incrementando `read_early_dropped_over_held`; (b) entrada `early` sem sobreposição pousa normalmente; no Windows (`medio`), `landings over held CPU writes` cai para **0** (com `read_early_dropped_over_held` contado na linha `Read back early`).
+
+### 10.38 Adendo final de E1-A-B2 (fecha `10.36`): barreira em dois passos para pedidos de mapa/remapeamento (Neon, 2026-11-27; sobre `f1bf2a4`)
+
+Fecha a transição entre validação e aplicação apontada em `10.36` para **todos** os pedidos de mapa/remapeamento folha do `nvhost_as_gpu`, garantindo que nenhum pedido muda de regra no meio:
+
+1. **Barreira em dois passos em `SessionLifecycle` (`src/video_core/session_lifecycle.h:333–418`):**
+   - Acrescentar `std::atomic<bool> block_map_requests{false}` e `std::atomic<std::uint32_t> in_flight_map_requests{0}`, com o guarda RAII `MapRequestGuard EnterMapRequest() noexcept` (protocolo idêntico ao `EnterUnmapBody`: `in_flight_map_requests.fetch_add(1, seq_cst)` → se `block_map_requests.load(seq_cst)`, chama `LeaveMapRequest()` e devolve guarda desengajado; caso contrário devolve engajado, e o destrutor faz `fetch_sub(1, seq_cst)` + `notify_all()` no `1 → 0` se `block_map_requests`).
+   - Em `BeginUnmapDeferral()`:
+     1. **Passo 1 (fecha entrada de novos mapas e drena os já aceitos sob a regra normal):** `block_map_requests.store(true, seq_cst)` e espera `in_flight_map_requests == 0` (`in_flight_map_requests.wait(...)`). Enquanto espera, `defer_unmaps` **ainda é `false`**.
+     2. **Passo 2 (só depois de `in_flight_map_requests == 0`):** `defer_unmaps.store(true, seq_cst)` e espera `in_flight_unmaps == 0` (como antes).
+   - Em `EndUnmapDeferral()` e `Reset()`: zera `defer_unmaps` e `block_map_requests` (e reseta `in_flight_map_requests` em `Reset()`).
+
+2. **Entrada única nos 5 métodos folha de mapa/remapeamento em `nvhost_as_gpu.cpp` (`AllocateSpace:350`, `ModifyKind:550`, `NativeRemap:574`, `Remap:659`, `MapBufferEx:728`):**
+   - Verificado por leitura: nenhum desses 5 métodos chama outro deles (**zero recursão**). `MapNative4K` (`:130`), `ReserveNativeSparse4K` (`:182`) e `MapNativeImage` (`:209`) chamam `AllocateSpace` e `MapBufferEx` em sequência — se o fechamento abrir entre os dois, `MapBufferEx` retorna `NvResult::Busy` antes de pinar, e `:172`/`:234` já não desfazem pino inexistente e chamam `FreeSpace(release)`.
+   - No topo de cada um dos 5 métodos (antes de `scoped_lock lock{mutex}` e antes de alterar qualquer tabela/pino/GMMU):
+     ```cpp
+     const auto map_request = VideoCommon::SessionLifecycle::Global().EnterMapRequest();
+     if (!map_request) {
+         VideoCommon::SessionLifecycle::Global().NoteRefusedRemap("GPU VA map request", 0, 0);
+         return NvResult::Busy;
+     }
+     ```
+   - **Garantias:**
+     - Todo pedido que recebeu guarda engajado executa inteiro com `defer_unmaps == false` do começo ao fim (nenhuma liberação vira retida no meio, nenhum `gmmu->Map` falha em silêncio, registro do serviço e memória da GPU concordam 100%).
+     - Todo pedido novo após o início da Fase 1 recebe `NvResult::Busy` imediato, sem tocar `gmmu`, `nvmap`, alocadores ou mapas do serviço, contado em `refused_remaps` e avisado por potência de dois.
+     - **Sem deadlock:** `BeginUnmapDeferral()` (`core.cpp:525`) não segura nenhum mutex de dispositivo/serviço; os pedidos já aceitos correm com `defer_unmaps == false` (regra normal) e terminam sem esperar a Fase 1.
+     - **Simplificação segura:** os portões `RefuseOverlap` internos de `Tegra::MemoryManager::Map` e `DeviceMemoryManager::Map` permanecem como defesa em profundidade (para chamadores fora de `nvhost_as_gpu`); a pré-passagem `RequestReleases` e o portão por entrada em `Remap`/`NativeRemap` deixam de ser alcançáveis na janela (podem ser removidos ou mantidos simplificados).
+
+3. **Verificação na nuvem (`src/tests/video_core/session_lifecycle.cpp`, `-O2`, TSan, ASan+UBSan + mutantes em `session-lifecycle-mutants.py` + `msvc-check`):**
+   - **Caso decisivo de `10.36` (para `Remap` e `NativeRemap`):** thread A entra em `EnterMapRequest()`, valida lote que libera e remapeia a mesma faixa e para numa barreira antes da primeira alteração; thread B chama `BeginUnmapDeferral()` (liga `block_map_requests` e bloqueia em `in_flight_map_requests == 1` mantendo `IsDeferringUnmaps() == false`); thread C tenta novo lote e recebe `Busy` imediato (`refused_remaps == 1`, zero mutação); barreira solta thread A, que aplica todo o lote com sucesso (`Success`, estado da GPU == registro do serviço) e sai do guarda; só então thread B desbloqueia e abre `defer_unmaps == true`.
+   - Mutantes dedicados: não bloquear em `in_flight_map_requests`, abrir `defer_unmaps` antes de drenar `in_flight_map_requests`, ignorar `!map_request`, não limpar `block_map_requests` em `EndUnmapDeferral`.
