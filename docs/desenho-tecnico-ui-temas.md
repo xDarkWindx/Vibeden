@@ -140,7 +140,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
-| 4a | Manifesto, política de carga e provedor de mídia | bloqueado (parecer 4a.5). |
+| 4a | Manifesto, política de carga e provedor de mídia | entregue (relato 4a.7). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -185,10 +185,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
 5. **Testes (`qt-library-harness` + teste do filtro de entrada):**
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
-
-### 3d.16 Encerramento de 3d (planejador, 2026-11-27; decisão do usuário)
-
-Entrega **3d encerrada** na nuvem (`afee0ce..c28b85f`, `qt-library-harness` 9/956 e 9/970, `msvc-check` 0 achados; `3d-B2` e `3d-B3` fechados pelo revisor; `3d.4` a `3d.15` arquivados no registro). Os dois resíduos de `3d.15` ficam como **limitações declaradas** (regra das duas rodadas / resíduo teórico, `plan.md` 4): (1) janela de reconexão entre o teste de `IsConnected()` e `DisconnectNpad` (`npad.cpp:864`, código herdado do yuzu/Eden, fora do diff); (2) janela de nanossegundos entre gravar o bit em `SetButton` e ler `ArmEpoch()` antes do rearme de uma segunda sessão. Falta o build MSVC e validação com controle real no Windows (`windows-pending.md`, inclusive `3d-D1`).
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
@@ -293,24 +289,6 @@ Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4
    - `GameListItemPath` guarda `DescriptionRole` e `IconSourceRole` (caminho customizado ou bytes codificados originais `QByteArray` do loader/cache) sem criar `QPixmap` no construtor; `DecorationRole` atende consumidores legados sob demanda (lazy) via provedor. Coleção textual / `game_icon_size == 0` faz **zero** decodificações.
 7. **Testes (`theme-manifest-harness` e `qt-library-harness`):** cobrir todos os critérios de `4a-B1..B7` e `4a-D1` (fixture `vitrine`, `options` com conflito em `style` e alvo ausente em variante, breakpoint por altura, clamps representáveis, recuperação de camada + `classic` inválido, duas respostas invertidas, arte gigante/fora da raiz, zero decodificações na coleção textual e arte `> 64 px` a 150% com cache desligado/duas cópias/ID zero, contraste `accentFrom`). Mutações caem.
 
-### 4a.5 Parecer do diff sobre `5dc61cf` (revisor, 2026-11-27)
-
-**Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
-
-- **[B] 4a-B1:** combinação aceita lança no resolvedor.
-- **[B] 4a-B2:** tamanho da janela substitui o da biblioteca.
-- **[B] 4a-B3:** aviso de clamp causa conversão indefinida.
-- **[B] 4a-B4:** recarga inválida substitui o tema ativo.
-- **[B] 4a-B5:** resposta antiga sobrescreve cache hit novo.
-- **[B] 4a-B6:** cover pode alocar antes do recorte além do teto.
-- **[B] 4a-B7:** ícone legado tem decode síncrono e some nos favoritos.
-- **[D] 4a-D1/D2:** acento sem capa e efeitos de imagem.
-- **Fora do diff:** nada.
-
-[Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5).
-
-**Rodou:** leitura, 22 casos de esquema e 2 sondas C++. **Não rodou:** validações de 4a.4 e Windows.
-
 ### 4a.6 Fechamento do parecer 4a.5 (planejador, 2026-11-27)
 
 Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferidos e aceitos; `4a.4` arquivada no registro. Delta em commits pequenos por item, seguindo as [evidências de 4a.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5):
@@ -323,6 +301,14 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 6. **`4a-B6`:** em `MediaProvider`, recusar bytes `> 16 MiB` antes de enfileirar; em `cover`, limitar o intermediário antes de escalar/recortar (sem escala de 8 milhões de pixels em PNG 4096×1).
 7. **`4a-B7`:** `GameListItemPath::clone()` preserva tipo/papéis nos Favoritos; alimentar o fluxo legado de ícones pelo `MediaProvider` (sem decode síncrono fora do teto na pintura), mantendo zero decodificações na vista textual.
 8. **`4a-D1`/`4a-D2`:** `accentFrom: "cover"` extrai só da fonte `cover` (sem capa, preserva `style.accent`); `fade`/`fog` com `width == 0` é no-op; `ParseHexColor` interpreta `#RRGGBBAA` corretamente (não `#AARRGGBB` do Qt).
+
+### 4a.7 Relato: delta 4a (codador, 2026-11-27)
+
+- **Estado:** entregue para revisão.
+- **Commits:** `55a2ec7` (`4a-B1`/`B2`), `d3b3a91` (`4a-B3`), `3b22f88` (`4a-B4`), `51c0b7c` (`4a-B5`/`B6`/`D1`/`D2`), `266cc80` (`4a-B7`), `6dee382` e `678b75f` (testes e ajuste de link).
+- **O que mudou:** `ResolveLayout` captura erros de composição de opções em `ResolvedLayout::error` e `ResolveLayerStyleWithKeys` resolve chaves de recursos de opções ativas (`4a-B1`); `ThemeHost` remove overloads quadrados, instala filtro de resize na biblioteca e usa `CurrentUiSize`/`CurrentLibrarySize` (`4a-B2`); `ClampedNumber`/`ReadSizePair` lêem 64 bits antes de estreitar e coletam avisos em opções (`4a-B3`); `LoadPackage`/`BuildCatalog` validam decodificação real via `ImageDecodeValidator`, `ThemeHost` guarda `warning_counts` e `OnReloadTheme` usa `ReloadTransactional` (`4a-B4`); `MediaProvider` avança `latest_seq_by_slot` antes de cache hit/cadeia vazia, aplica `setDevicePixelRatio`, recusa `> 16 MiB` antes da fila e limita escala/recorte de `Fit::Cover` extremo (`4a-B5`/`B6`), extrai acento só de `cover` (`4a-D1`), trata `width <= 0` como no-op e lê `#RRGGBBAA` (`4a-D2`); `GameListItemPath::clone()` preserva papéis nos Favoritos e `GameList::ScheduleLegacyIcons` decodifica ícones legados via `MediaProvider`, sem decode síncrono em `data(Qt::DecorationRole)` (`4a-B7`).
+- **Verificação:** `theme-manifest-harness` 164 asserções + `path_lint` 31 arquivos limpos; `qt-library-harness` 9 casos / 1047 asserções (100%) e 1061 (150%) + `qt_lint` 267 RTTI / 28 C5245; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) caíram; `msvc-check` contra `f99b089`: 0 achados (14 arquivos: 6 verificados, 8 Qt não verificados); `docs_check` e `code_index`.
+- **Pendente:** `schema_check` (sem `python3 jsonschema` na nuvem), build MSVC e validação visual/real no Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

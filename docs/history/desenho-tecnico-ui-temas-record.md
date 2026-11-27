@@ -1262,3 +1262,31 @@ indefinido e conversão de ponto flutuante. Os caminhos Qt abaixo foram conferid
 
 **Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 8 commits separados e limpos (`8654174..5dc61cf`), `theme-manifest-harness` rodado aqui (158 asserções + `path_lint` 31 arquivos), `qt_lint.py` (267 RTTI / 28 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (9 commits) e `code_index.py --check` com 0 problemas; todas as 8 mutações (`4a-B1..B7`, `4a-D1`) constam derrubadas no relato. Discordo de: nada que bloqueie.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4a.5 Parecer do diff sobre `5dc61cf` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1` a `4a-B7`.
+
+- **[B] 4a-B1:** combinação aceita lança no resolvedor.
+- **[B] 4a-B2:** tamanho da janela substitui o da biblioteca.
+- **[B] 4a-B3:** aviso de clamp causa conversão indefinida.
+- **[B] 4a-B4:** recarga inválida substitui o tema ativo.
+- **[B] 4a-B5:** resposta antiga sobrescreve cache hit novo.
+- **[B] 4a-B6:** cover pode alocar antes do recorte além do teto.
+- **[B] 4a-B7:** ícone legado tem decode síncrono e some nos favoritos.
+- **[D] 4a-D1/D2:** acento sem capa e efeitos de imagem.
+- **Fora do diff:** nada.
+
+[Evidências e critérios de fechamento](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5).
+
+**Rodou:** leitura, 22 casos de esquema e 2 sondas C++. **Não rodou:** validações de 4a.4 e Windows.
+
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.16 Encerramento de 3d (planejador, 2026-11-27; decisão do usuário)
+
+Entrega **3d encerrada** na nuvem (`afee0ce..c28b85f`, `qt-library-harness` 9/956 e 9/970, `msvc-check` 0 achados; `3d-B2` e `3d-B3` fechados pelo revisor; `3d.4` a `3d.15` arquivados no registro). Os dois resíduos de `3d.15` ficam como **limitações declaradas** (regra das duas rodadas / resíduo teórico, `plan.md` 4): (1) janela de reconexão entre o teste de `IsConnected()` e `DisconnectNpad` (`npad.cpp:864`, código herdado do yuzu/Eden, fora do diff); (2) janela de nanossegundos entre gravar o bit em `SetButton` e ler `ArmEpoch()` antes do rearme de uma segunda sessão. Falta o build MSVC e validação com controle real no Windows (`windows-pending.md`, inclusive `3d-D1`).
+
