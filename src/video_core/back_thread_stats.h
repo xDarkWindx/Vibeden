@@ -533,6 +533,9 @@ struct Shared {
     std::atomic<u64> read_early_dropped_pending_apply{}, read_early_dropped_pending_apply_bytes{},
         read_back_landed_pending_apply{}, read_back_landed_pending_apply_bytes{}, read_back_raced_after_check{},
         read_back_raced_after_check_bytes{}, read_back_gather_during{}, read_back_gather_during_bytes{};
+    /// docs/critical-path-study.md 10.47 item 3 (D1-D1): the frame-end InvalidateGPUCache the TickFrame skipped because it ran
+    /// off the thread that owns TickWork (EDEN_D1_TICKFRAME_INVALIDATE=1 only).
+    std::atomic<u64> d1_tickframe_invalidate_off_owner{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

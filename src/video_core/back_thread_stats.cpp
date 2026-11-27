@@ -1350,6 +1350,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 dropped_over_held_bytes = Take(shared.read_early_dropped_over_held_bytes);
         const u64 dropped_pending = Take(shared.read_early_dropped_pending_apply);
         const u64 dropped_pending_bytes = Take(shared.read_early_dropped_pending_apply_bytes);
+        const u64 tickframe_off_owner = Take(shared.d1_tickframe_invalidate_off_owner);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             Core::Policy::NativeReadBackEarly(read_back)) {
             STATS_LINE(Storage, Medium, false,
@@ -1360,13 +1361,13 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "in flight high-water {:.2f} MiB in {} entries; checked reads {:.0f}/s ({:.2f} MiB/s), differing "
                        "{} reads, {} bytes; early-copy flushes skipped by diag_ceiling {:.0f}/s; early copies dropped "
                        "over held CPU writes {} ({} bytes), over writes a Gather took and the caches did not apply {} "
-                       "({} bytes)",
+                       "({} bytes); frame-end InvalidateGPUCache skipped off the TickWork thread {}",
                        Core::Policy::NativeReadBackName(read_back), per_s(early_entries), mib(early_bytes),
                        per_s(early_dropped), mib(early_dropped_bytes), mib(early_landed_bytes), per_s(landed_now),
                        per_s(landed_before), per_s(in_flight), per_s(read_entry), per_s(missed), per_s(late_submits),
                        static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
                        mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped), dropped_over_held,
-                       dropped_over_held_bytes, dropped_pending, dropped_pending_bytes);
+                       dropped_over_held_bytes, dropped_pending, dropped_pending_bytes, tickframe_off_owner);
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.

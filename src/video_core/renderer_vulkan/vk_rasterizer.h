@@ -424,6 +424,10 @@ private:
     u32 draw_counter = 0;
     /// Policy diag_skip, read once by the constructor (docs/draw-path-plan.md 16.1). Off: nothing below changes.
     VideoCommon::DiagSkip::Mode diag_skip{VideoCommon::DiagSkip::Mode::Off};
+    /// Temporary key EDEN_D1_TICKFRAME_INVALIDATE (docs/critical-path-study.md 10.47 item 3, 10.50; AGENTS.md 5.7), read once by
+    /// the constructor, 0 by default: with 1 and native_read_back=trap-early the frame end applies the held CPU writes
+    /// (gpu.InvalidateGPUCache) on the thread that runs TickWork. Destination: deleted after the A/B of D1.
+    bool d1_tickframe_invalidate{};
     /// Policy diag_ceiling, read once by the constructor (docs/critical-path-study.md 10.3). Off: nothing below changes.
     VideoCommon::DiagCeiling::Mode diag_ceiling{VideoCommon::DiagCeiling::Mode::Off};
     /// Policy e2_draw_path as in effect (docs/critical-path-study.md 10.31): the selection when render_thread=on runs, off

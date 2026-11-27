@@ -64,6 +64,13 @@ public:
         return out;
     }
 
+    /// Whether the calling thread is the one that last ran TickWork, asked without counting or logging (Check() does both, once
+    /// per Composite). False before any TickWork ran: with no owner nothing is proven.
+    [[nodiscard]] bool IsCurrentOwner() const noexcept {
+        const std::uint64_t owner = owner_.load(std::memory_order_acquire);
+        return owner != 0 && owner == CurrentThreadToken();
+    }
+
     [[nodiscard]] std::uint64_t OffOwnerCount() const noexcept {
         return off_owner_.load(std::memory_order_relaxed);
     }

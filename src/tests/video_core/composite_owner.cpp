@@ -118,3 +118,17 @@ TEST_CASE("composite owner: concurrent checks count every off-owner call", "[com
     REQUIRE(tracker.OffOwnerCount() == kThreads * kCalls);
     REQUIRE(firsts.load() == 1);
 }
+
+// docs/critical-path-study.md 10.47 item 3 (D1-D1): the frame-end apply asks, without counting, whether it is on the TickWork thread.
+TEST_CASE("composite owner: IsCurrentOwner answers without counting and never matches with no owner", "[composite-owner]") {
+    Tracker tracker;
+    CHECK_FALSE(tracker.IsCurrentOwner()); // no TickWork yet: nothing is proven
+    tracker.RecordOwner();
+    CHECK(tracker.IsCurrentOwner());
+    CHECK_FALSE(OnOtherThread([&] { return tracker.IsCurrentOwner(); }));
+    // Asked from the other thread it counted nothing and warned of nothing.
+    CHECK(tracker.OffOwnerCount() == 0);
+    CHECK(tracker.NoOwnerCount() == 0);
+    const auto obs = tracker.Check();
+    CHECK(obs.verdict == Verdict::Owner);
+}

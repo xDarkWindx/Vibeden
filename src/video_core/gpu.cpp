@@ -614,6 +614,10 @@ struct GPU::Impl {
         gpu_thread.TickGPU(is_async);
     }
 
+    [[nodiscard]] bool IsCompositeOnOwnerThread() const {
+        return composite_owner.IsCurrentOwner();
+    }
+
     /// Runs Composite exactly as before; first it compares the calling thread with the TickWork thread
     /// (inventory 7.8 step 1). Always on: an invalid state check, one atomic load and compare per Composite.
     void CompositeObserved(const std::vector<Tegra::FramebufferConfig>& layers, const char* path,
@@ -770,6 +774,10 @@ void GPU::FlushCommands() {
 
 void GPU::InvalidateGPUCache() {
     impl->InvalidateGPUCache();
+}
+
+bool GPU::IsCompositeOnOwnerThread() const {
+    return impl->IsCompositeOnOwnerThread();
 }
 
 void GPU::OnCommandListEnd() {
