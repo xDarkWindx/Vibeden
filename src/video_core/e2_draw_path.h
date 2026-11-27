@@ -20,16 +20,13 @@
 namespace VideoCommon::E2DrawPath {
 
 /// In the order of the policy's modes (core/policy_registry.h, kE2DrawPathModes).
-enum class Mode : unsigned char { Off = 0, State = 1, SingleLock = 2 };
+enum class Mode : unsigned char { Off = 0, State = 1 };
 
 /// The per-draw state work of E2-1 (constant buffer dirty mask, topology-only draw state, page pointer for handle words).
+/// The single buffer cache lock mode (e2-1) is retired (critical-path-study.md 10.48): it lengthened the guest cores'
+/// waits for that lock without cutting GPUBack more than this one.
 [[nodiscard]] constexpr bool CompactState(Mode mode) noexcept {
-    return mode == Mode::State || mode == Mode::SingleLock;
-}
-
-/// One buffer cache lock per posted draw instead of three.
-[[nodiscard]] constexpr bool SingleBufferLock(Mode mode) noexcept {
-    return mode == Mode::SingleLock;
+    return mode == Mode::State;
 }
 
 /// The mode as the policy spells it, for the log and the statistics line.
@@ -39,8 +36,6 @@ enum class Mode : unsigned char { Off = 0, State = 1, SingleLock = 2 };
         return "off";
     case Mode::State:
         return "e2-1-state";
-    case Mode::SingleLock:
-        return "e2-1";
     }
     return "off";
 }
@@ -204,13 +199,11 @@ struct Snapshot {
     std::uint64_t mask_full{};        ///< fills that compared every binding: a bind outside the mask's range
     std::uint64_t pointer_reads{};    ///< handle words read through the page pointer
     std::uint64_t word_reads{};       ///< handle words read word by word (page end, no pointer, syncpoint shim)
-    std::uint64_t single_locks{};     ///< posted draws prepared under one buffer cache lock
-    std::uint64_t relocks{};          ///< of those, the lock released and taken again (descriptor room, storage scatter)
 };
 
 struct Counters {
     std::atomic<std::uint64_t> compact_packets{}, mask_fills{}, mask_visits{}, mask_full{}, pointer_reads{},
-        word_reads{}, single_locks{}, relocks{};
+        word_reads{};
 
     static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
         counter.fetch_add(value, std::memory_order_relaxed);
@@ -224,8 +217,6 @@ struct Counters {
         s.mask_full = take(mask_full);
         s.pointer_reads = take(pointer_reads);
         s.word_reads = take(word_reads);
-        s.single_locks = take(single_locks);
-        s.relocks = take(relocks);
         return s;
     }
 };
@@ -252,10 +243,6 @@ inline Counters counters;
             ", full compares for a bind outside the mask " + per_second(c.mask_full) +
             "), handle words by page pointer " + per_second(c.pointer_reads) + ", by word " +
             per_second(c.word_reads);
-    if (SingleBufferLock(mode)) {
-        line += ", draws under one buffer lock " + per_second(c.single_locks) + " (relocked " +
-                per_second(c.relocks) + ")";
-    }
     return line;
 }
 

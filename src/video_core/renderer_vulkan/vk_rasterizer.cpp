@@ -1000,9 +1000,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     }
     // docs/critical-path-study.md 10.31: e2_draw_path acts only on the posted path (render_thread=on); said once either way
     // when it is not off. Off: nothing is said and every path below runs as before.
-    static_assert(static_cast<int>(VideoCommon::E2DrawPath::Mode::State) == static_cast<int>(Core::Policy::E2DrawPath::State) &&
-                  static_cast<int>(VideoCommon::E2DrawPath::Mode::SingleLock) ==
-                      static_cast<int>(Core::Policy::E2DrawPath::SingleLock));
+    static_assert(static_cast<int>(VideoCommon::E2DrawPath::Mode::State) == static_cast<int>(Core::Policy::E2DrawPath::State));
     if (const auto selected = static_cast<VideoCommon::E2DrawPath::Mode>(Core::Policy::Session().e2_draw_path);
         selected != VideoCommon::E2DrawPath::Mode::Off) {
         if (render_thread_on) {
@@ -1011,11 +1009,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
             LOG_INFO(Render_Vulkan,
                      "[E2DrawPath] e2_draw_path={} (experiment, docs/critical-path-study.md 10.31): constant buffer bindings "
                      "by dirty mask, the topology alone in a posted draw's packet, handle words through a 4 KiB page "
-                     "pointer{}; counted on the Render thread line",
-                     VideoCommon::E2DrawPath::Name(selected),
-                     VideoCommon::E2DrawPath::SingleBufferLock(selected)
-                         ? ", one buffer cache lock per posted draw (capture, E's half, storage check)"
-                         : "");
+                     "pointer; counted on the Render thread line",
+                     VideoCommon::E2DrawPath::Name(selected));
         } else {
             LOG_WARNING(Render_Vulkan,
                         "[E2DrawPath] e2_draw_path={} is inactive: it acts only with render_thread=on (here render_thread "
@@ -1992,26 +1987,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         VideoCommon::RenderThread::ThrowIfFatalHalt();
     }
     PostedSlot& slot = posted.slots[(number - 1) % posted.slots.size()];
-    // docs/critical-path-study.md 10.31 (e2_draw_path=e2-1): one buffer cache lock from the capture to the storage check,
-    // released for the waits for R on the way (descriptor room, storage scatter) and before any return. Off and
-    // e2-1-state: never taken here; each of the three places takes its own, as before.
-    namespace E2 = VideoCommon::E2DrawPath;
-    const bool single_lock = E2::SingleBufferLock(e2_draw_path);
-    struct HeldBufferLock {
-        std::unique_lock<std::recursive_mutex> lock;
-        std::optional<VideoCommon::RenderThread::CacheLockMark> mark; // released before the lock (reverse order)
-        void Take(std::recursive_mutex& mutex) {
-            lock = std::unique_lock<std::recursive_mutex>{mutex};
-            mark.emplace();
-        }
-        void Release() {
-            mark.reset();
-            lock.unlock();
-        }
-        [[nodiscard]] bool Held() const noexcept {
-            return lock.owns_lock();
-        }
-    } held;
     // E's part of PrepareDraw: the stream's invalidations, then the lookup. A shader removal may destroy a pipeline an
     // unplayed packet holds: R plays everything first.
     if (pipeline_cache.HasPendingRemovals()) {
@@ -2028,13 +2003,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (facts.pipeline_ready) {
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
-        // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups);
-        // e2-1: under the draw's one lock, taken here.
-        if (single_lock) {
-            held.Take(buffer_cache.mutex);
-        }
+        // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
         const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture,
-                                                                E2::CompactState(e2_draw_path), single_lock);
+                                                                VideoCommon::E2DrawPath::CompactState(e2_draw_path));
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
@@ -2068,16 +2039,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     // (no lock held), and the overflow then finds nothing to wait for.
     if (!guest_descriptor_queue.Fits(pipeline->NumDescriptorEntries())) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
-        // e2-1: the wait for R never runs under the lock (PD2-E4-B2); taken again after it.
-        const bool relock = held.Held();
-        if (relock) {
-            held.Release();
-            E2::Counters::Add(E2::counters.relocks, 1);
-        }
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::DescriptorRoom);
-        if (relock) {
-            held.Take(buffer_cache.mutex);
-        }
     }
     // PD2-E5-B3/B4': R's PrepareCounter for this draw must find room: with a full ring it would drain (a fence and the
     // buffer cache's mutex, with E running), with a full tail it would seal and spend a packet a report reserved. Reserved
@@ -2135,14 +2097,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     }
     slot.configured = false;
     {
-        // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot. e2-1: under
-        // the lock taken before the capture.
-        std::unique_lock<std::recursive_mutex> lock{buffer_cache.mutex, std::defer_lock};
-        std::optional<VideoCommon::RenderThread::CacheLockMark> lock_mark; // PD2-E4-B2: waits for R check it
-        if (!held.Held()) {
-            lock.lock();
-            lock_mark.emplace();
-        }
+        // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
         pipeline->SetEngine(maxwell3d, gpu_memory);
         RenderHalves::phase = RenderHalves::Phase::EHalf;
@@ -2164,19 +2121,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                           exception.what(), count);
             }
         }
-    }
-    // e2-1: the storage check in the same lock, then the lock goes before the packet is filled and posted. Without a
-    // scatter the flush only clears the batch (it records nothing), so it may come before the post; with one, the flush
-    // waits below for R to play this packet, unlocked, as before.
-    bool scatter = false;
-    const bool scatter_checked = held.Held();
-    if (scatter_checked) {
-        scatter = buffer_cache.runtime.HasStorageScatter();
-        if (!scatter) {
-            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
-        }
-        held.Release();
-        E2::Counters::Add(E2::counters.single_locks, 1);
     }
     if (macro_query_reads_stale) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
@@ -2206,7 +2150,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     RV::CheckCounters::Add(RV::checks.posted, 1);
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
-    if (!scatter_checked) {
+    bool scatter = false;
+    {
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark;
         scatter = buffer_cache.runtime.HasStorageScatter();
@@ -2216,9 +2161,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     }
     if (scatter) {
         RV::CheckCounters::Add(RV::checks.scatter_catch_ups, 1);
-        if (scatter_checked) {
-            E2::Counters::Add(E2::counters.relocks, 1);
-        }
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::StorageScatter);
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark;

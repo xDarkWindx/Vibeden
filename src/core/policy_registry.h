@@ -372,17 +372,14 @@ inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
 // "off" is the path of before. "e2-1-state": the constant buffer bindings a packet carries come from a per-stage dirty mask
 // the bind funnel sets (no compare of every binding), a posted draw carries only its topology of the draw state (the
 // rest goes at a sync or a lent draw), and the handle words of the capture are read through a 4 KiB page pointer.
-// "e2-1": e2-1-state plus one buffer cache lock per posted draw (the capture, E's half and the storage check) instead of
-// three. Destiny: promoted or removed after the A/B of 10.31 item 5. Read once when the Vulkan rasterizer is created.
-// No alias.
-inline constexpr std::array<Machine::Mode, 3> kE2DrawPathModes{{
+// "e2-1" (one buffer cache lock per posted draw) is gone (10.48, measured in 10.39: longer guest waits for that lock, no
+// GPUBack cut past e2-1-state): naming it is an invalid value, an error, and EDEN_POLICY is not applied. Destiny:
+// promoted or removed after its A/B. Read once when the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 2> kE2DrawPathModes{{
     {"off", "compat", ""},
     {"e2-1-state", "experimental",
      "experiment: render_thread=on only; constant buffer bindings by dirty mask, the topology alone in a posted draw's "
      "packet, handle words through a page pointer"},
-    {"e2-1", "experimental",
-     "experiment: e2-1-state plus one buffer cache lock per posted draw instead of three; guest writes may wait longer "
-     "for that lock"},
 }};
 // e2_samples_budget (docs/critical-path-study.md 10.37.2 and 10.40; video_core/e2_samples_budget.h), a declared
 // performance experiment (AGENTS.md 4.1), only with render_thread=on, independent of e2_draw_path: what the samples
@@ -489,7 +486,7 @@ enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
 
 /// Projection of e2_draw_path, in the order of its modes (docs/critical-path-study.md 10.31; video_core/e2_draw_path.h
 /// Mode takes the same values).
-enum class E2DrawPath : std::uint8_t { Off = 0, State = 1, SingleLock = 2 };
+enum class E2DrawPath : std::uint8_t { Off = 0, State = 1 };
 
 /// Projection of e2_samples_budget, in the order of its modes (docs/critical-path-study.md 10.37.2;
 /// video_core/e2_samples_budget.h Mode takes the same values).

@@ -25,8 +25,7 @@ TEST = ROOT / "src/tests/video_core/e2_draw_path.cpp"
 # Each pattern must occur exactly once in the header.
 MUTATIONS = {
     # The modes.
-    "mode-state-not-compact": ("return mode == Mode::State || mode == Mode::SingleLock;", "return mode == Mode::SingleLock;"),
-    "mode-state-single-lock": ("    return mode == Mode::SingleLock;\n}", "    return mode != Mode::Off;\n}"),
+    "mode-state-not-compact": ("    return mode == Mode::State;\n}", "    return mode != Mode::State;\n}"),
     "mode-name-swapped": ("        return \"e2-1-state\";", "        return \"e2-1\";"),
     # The cbuf dirty mask (critical-path-study.md 10.31, item (b) of the task).
     "mask-note-stage-zero": ("bits[stage] |= std::uint32_t{1} << slot;", "bits[0] |= std::uint32_t{1} << slot;"),
@@ -64,7 +63,7 @@ MUTATIONS = {
     # The Render thread line part.
     "line-said-with-off": ("    if (mode == Mode::Off) {\n        return {};", "    if (false) {\n        return {};"),
     "line-active-without-render-thread": ("    if (!render_thread_on) {\n        return line", "    if (!render_thread_on && false) {\n        return line"),
-    "line-take-keeps-relocks": ("        s.relocks = take(relocks);", "        s.relocks = relocks.load();"),
+    "line-take-keeps-word-reads": ("        s.word_reads = take(word_reads);", "        s.word_reads = word_reads.load();"),
 }
 
 if __name__ == "__main__":

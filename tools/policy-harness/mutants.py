@@ -155,10 +155,9 @@ MUTATIONS = [
     # e2_draw_path (docs/critical-path-study.md 10.31), the registry entry and the projection.
     ("e2-default-state", REGISTRY, r'kE2DrawPathModes, 0,', 'kE2DrawPathModes, 1,'),
     ("e2-state-classified-compat", REGISTRY, r'\{"e2-1-state", "experimental",', '{"e2-1-state", "compat",'),
-    ("e2-single-named-underscore", REGISTRY, r'\{"e2-1", "experimental",', '{"e2_1", "experimental",'),
     ("e2-state-note-missing", REGISTRY, r'"experiment: render_thread=on only; constant buffer bindings by dirty mask, the topology alone in a posted draw\'s "\n     "packet, handle words through a page pointer"', '""'),
     ("e2-projection-reads-neighbour", REGISTRY, r'static_cast<E2DrawPath>\(Sel\(resolution, "e2_draw_path"\)\.mode\)', 'static_cast<E2DrawPath>(Sel(resolution, "diag_ceiling").mode)'),
-    ("e2-enum-order-swapped", REGISTRY, r'Off = 0, State = 1, SingleLock = 2', 'Off = 0, State = 2, SingleLock = 1'),
+    ("e2-enum-order-swapped", REGISTRY, r'Off = 0, State = 1 };', 'Off = 1, State = 0 };'),
     # e2_samples_budget (docs/critical-path-study.md 10.37.2, 10.40), the registry entry and the projection.
     ("e2sb-default-zpass", REGISTRY, r'kE2SamplesBudgetModes, 0,', 'kE2SamplesBudgetModes, 1,'),
     ("e2sb-zpass-classified-compat", REGISTRY, r'\{"e2-2a", "experimental",', '{"e2-2a", "compat",'),

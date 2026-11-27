@@ -1904,7 +1904,7 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].parse_alias == nullptr);
 }
 
-TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, said in the effective line; no alias",
+TEST_CASE("policy e2_draw_path: off by default, e2-1-state selectable, e2-1 retired, said in the effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.31: an experiment whose default changes nothing.
     CHECK(Resolve().e2_draw_path == P::E2DrawPath::Off);
@@ -1924,23 +1924,16 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
             "pointer; boundary: process)" + e2_samples_budget_default));
     }
     {
-        const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=e2-1"}});
-        CHECK(s.e2_draw_path == P::E2DrawPath::SingleLock);
-        CHECK(s.resolution.problems.empty());
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_draw_path=e2-1 (origin: EDEN_POLICY; experimental: experiment: e2-1-state plus one buffer cache lock "
-            "per posted draw instead of three; guest writes may wait longer for that lock; boundary: process)" + e2_samples_budget_default));
-    }
-    {
         const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=off"}});
         CHECK(s.e2_draw_path == P::E2DrawPath::Off);
         CHECK(P::Sel(s.resolution, "e2_draw_path").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_draw_path=off (origin: EDEN_POLICY; compat; boundary: process)" + e2_samples_budget_default));
     }
-    // The later steps of 10.29 are not modes yet; neither are spellings of these.
-    for (const char* raw : {"e2_draw_path=e2-2", "e2_draw_path=e2-3", "e2_draw_path=E2-1", "e2_draw_path=e2_1",
-                            "e2_draw_path=", "e2_draw_path=on", "e2_draw_path=e2-1,e2_draw_path=off"}) {
+    // The later steps of 10.29 are not modes; neither are spellings of these, nor the retired e2-1 (10.48).
+    for (const char* raw : {"e2_draw_path=e2-1", "e2_draw_path=e2-2", "e2_draw_path=e2-3", "e2_draw_path=E2-1",
+                            "e2_draw_path=e2_1", "e2_draw_path=", "e2_draw_path=on",
+                            "e2_draw_path=e2-1-state,e2_draw_path=off"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
         // An invalid value keeps the default (off), with an error.
@@ -1950,13 +1943,11 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
     }
     const auto& entry = P::kEntries[P::IndexOf("e2_draw_path")];
     CHECK(entry.name == "e2_draw_path");
-    REQUIRE(entry.modes.size() == 3);
+    REQUIRE(entry.modes.size() == 2);
     CHECK(entry.modes[0].name == "off");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "e2-1-state");
     CHECK(entry.modes[1].classification == "experimental");
-    CHECK(entry.modes[2].name == "e2-1");
-    CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
@@ -1964,7 +1955,6 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, 
     // The projection takes the mode's index (video_core/e2_draw_path.h Mode has the same values).
     CHECK(static_cast<int>(P::E2DrawPath::Off) == 0);
     CHECK(static_cast<int>(P::E2DrawPath::State) == 1);
-    CHECK(static_cast<int>(P::E2DrawPath::SingleLock) == 2);
 }
 
 TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, said in the effective line; no alias",

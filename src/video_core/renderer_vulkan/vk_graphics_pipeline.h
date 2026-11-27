@@ -151,13 +151,10 @@ public:
     /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
     /// `page_pointer` (e2_draw_path not off, docs/critical-path-study.md 10.31): the single handle words are read through
     /// the host pointer of their 4 KiB page (VideoCommon::E2DrawPath::PageWordReader) instead of one translation each.
-    /// `caller_holds_buffer_mutex` (e2_draw_path=e2-1): the caller holds the buffer cache's mutex for the whole capture;
-    /// the GPU-modified walks do not take it again.
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
                                                                      VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool page_pointer = false,
-                                                                     bool caller_holds_buffer_mutex = false) const;
+                                                                     bool page_pointer = false) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }
