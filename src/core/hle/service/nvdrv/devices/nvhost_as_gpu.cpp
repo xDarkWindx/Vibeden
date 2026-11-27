@@ -607,6 +607,8 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
     // 10.35 (closes 10.33): in the shutdown's unmap window an entry returned to sparse is a held release, so a later
     // entry that maps over it would be erased at the drain; this loop runs before any entry applies, so the whole batch
     // is refused. Built only in the window.
+    // 10.38: not reached in the window by a guarded request (the guard keeps the window closed until it ends); kept as
+    // defence in depth (10.40).
     const bool deferring = gmmu->DefersUnmaps();
     Core::RequestReleases released;
     for (const auto& entry : entries) {
@@ -700,6 +702,8 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
     // without a handle returns its range to sparse (a held release); a later entry that maps over it, or over a held
     // GMMU request, would be erased at the drain, so the batch is refused whole: no entry applied, no handle pinned.
     // Outside the window: one acquire load.
+    // 10.38: a request holding its map-request guard started with the window closed and BeginUnmapDeferral waits for it, so
+    // this pre-pass is not reached in the window by a guarded request; it stays as defence in depth (10.40).
     if (gmmu->DefersUnmaps()) [[unlikely]] {
         Core::RequestReleases released;
         for (const auto& entry : entries) {
