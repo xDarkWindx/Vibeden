@@ -84,13 +84,20 @@ public:
         if (!AllHeld(address, size)) {
             return false;
         }
-        HeldAnswers& answers = PendingHeldAnswers();
-        if (answers.count < HeldAnswers::Slots) {
-            answers.ranges[answers.count] = {address, size};
-        }
-        answers.mirror = this;
-        ++answers.count;
+        NoteAnswered(address, size);
         return true;
+    }
+
+    /// EXP35 (collect-clean, collect-all): the guest collects a write the mirror did not cover, with no lock. Kept on this
+    /// thread exactly as a held answer is, so CompleteHeldAnswers rechecks `listed` after the store (LW-B1): the page can
+    /// become a list page between the decision and the store. Any thread, no lock.
+    void NoteCollected(std::uint64_t address, std::uint64_t size) {
+        NoteAnswered(address, size);
+    }
+
+    /// EXP35: any page of the range is a list page (relaxed loads; an out-of-space or wrapping range answers true).
+    [[nodiscard]] bool AnyListed(std::uint64_t address, std::uint64_t size) const {
+        return listed.Any(address, size);
     }
 
     /// docs/gpu-produced-data-plan.md 15.68 (LW-B1). A held answer skips OnCPUWrite, so no notice moves the CPU-overwrite
@@ -149,6 +156,14 @@ private:
         std::uint32_t count{}; ///< may pass Slots: the ranges past it are not kept
         HeldWriteMirror* mirror{};
     };
+    void NoteAnswered(std::uint64_t address, std::uint64_t size) {
+        HeldAnswers& answers = PendingHeldAnswers();
+        if (answers.count < HeldAnswers::Slots) {
+            answers.ranges[answers.count] = {address, size};
+        }
+        answers.mirror = this;
+        ++answers.count;
+    }
     [[nodiscard]] static HeldAnswers& PendingHeldAnswers() noexcept {
         thread_local HeldAnswers answers;
         return answers;

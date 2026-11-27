@@ -12,6 +12,10 @@
 // - held_write_answer=mirror: the rasterizer's mirror is asked first, without a lock. Covered (every page of the write has
 //   its bit): held, nothing is asked. Not covered: the lock is asked as before. In both, `last_address` is neither read
 //   nor written (item 5). A renderer without the mirror answers NoMirror and the write is planned as with `lock`.
+// - held_write_answer=collect-clean|collect-all (EXP35, docs/critical-path-study.md 10.53 item 2 and 10.54): a write the
+//   mirror does not cover is also answered Covered, with no lock, when CollectsWithoutLock says so; it is collected like
+//   a held write and applied at the next InvalidateGPUCache. Declared window: a page that is not GPU-modified and is
+//   written in the middle of a list is seen by the GPU only at the next InvalidateGPUCache (OnCPUWrite applied it at once).
 
 #include <cstdint>
 
@@ -23,6 +27,34 @@ enum class HeldMirrorAnswer : std::uint8_t {
     NotCovered, ///< the mirror asserts nothing for the range: ask the lock
     Covered,    ///< every page of the range has its bit: the answer of OnCPUWrite would be "held"
 };
+
+/// held_write_answer beyond `mirror`: which writes the rasterizer collects without the lock when the mirror does not
+/// cover them (Core::Policy::HeldWriteAnswer takes the same values from CollectClean on).
+enum class CollectMode : std::uint8_t {
+    Off = 0,   ///< lock and mirror: nothing is collected without the mirror's bit
+    Clean = 1, ///< collect-clean
+    All = 2,   ///< collect-all
+};
+
+/// Whether a write the mirror did not cover is collected without the lock. `gpu_written` and `listed` are called only when
+/// needed, in that order of need: `listed` first (a list page always takes the lock, in every mode: OnCPUWrite counts the
+/// overwrite of a list's words and the front's snapshot generation moves there, 15.59 and 15.66), then `gpu_written` for
+/// Clean. `addr == 0` or `size == 0` is never collected (OnCPUWrite is not asked for it either). Clean also needs the
+/// list consumer on: without lists nothing marks the GPU-written pages and the bitmap would say "clean" for every page.
+template <class GpuWritten, class Listed>
+[[nodiscard]] constexpr bool CollectsWithoutLock(CollectMode mode, bool lists_active, std::uint64_t address,
+                                                 std::uint64_t size, GpuWritten&& gpu_written, Listed&& listed) {
+    if (mode == CollectMode::Off || address == 0 || size == 0) {
+        return false;
+    }
+    if (mode == CollectMode::Clean && !lists_active) {
+        return false;
+    }
+    if (listed()) {
+        return false;
+    }
+    return mode == CollectMode::All || !gpu_written();
+}
 
 struct HeldWritePlan {
     bool ask_locked{};    ///< call OnCPUWrite (the lock); false: the write is held

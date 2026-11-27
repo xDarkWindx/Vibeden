@@ -157,12 +157,24 @@ inline constexpr std::array<Machine::Mode, 3> kGpuWrittenListsModes{{
 // and not a list page of gpu_written_lists; a guest write whose pages all have the bit is held without the lock (the
 // same Collect follows); anything else takes the lock as before. The per-core last page (last_address) is not used in
 // "mirror". Read once by the buffer cache and by Memory. No alias.
-inline constexpr std::array<Machine::Mode, 2> kHeldWriteAnswerModes{{
+inline constexpr std::array<Machine::Mode, 4> kHeldWriteAnswerModes{{
     {"lock", "compat", ""},
     {"mirror", "experimental",
      "new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "
      "owed before main"},
+    // docs/critical-path-study.md 10.53 item 2 and 10.54 (EXP35, reference: xFritchx core/memory.cpp:1329): as "mirror", and
+    // a write the mirror does not cover is also answered without the lock when the page is not a list page ("collect-all")
+    // or also not written by the GPU ("collect-clean"): it is collected as a held write and applied at the next
+    // InvalidateGPUCache. Declared window: a clean page written in the middle of a list is seen by the GPU only at the
+    // next InvalidateGPUCache.
+    {"collect-clean", "experimental",
+     "experiment EXP35: a write on a page neither written by the GPU nor a list page is collected without the lock and "
+     "applied at the next InvalidateGPUCache (window: a clean page written mid-list is seen by the GPU only then)"},
+    {"collect-all", "experimental",
+     "experiment EXP35: a write on any page that is not a list page is collected without the lock and applied at the "
+     "next InvalidateGPUCache (window: a page written mid-list is seen by the GPU only then)"},
 }};
+
 // docs/draw-path-plan.md 14 and 14.4 (MD): how a native macro's memory read is answered on the split's front. "snapshot"
 // is the default since 2026-11-16 (verify: 0 different words in 21 thousand reads/s in Ocarina; the A/B and verify on the
 // other three games are owed before main). "drain" is the behaviour before: every read drains the back, flushes the caches
@@ -473,6 +485,11 @@ enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
 /// video_core/e2_samples_budget.h Mode takes the same values).
 enum class E2SamplesBudget : std::uint8_t { Off = 0, Zpass = 1, Full = 2 };
 
+/// Projection of held_write_answer, in the order of its modes (video_core/held_write_answer.h HeldWriteMode takes the same
+/// values). Lock and Mirror are the paths of before EXP35; the two Collect modes keep the mirror (docs/critical-path-study.md
+/// 10.53 item 2).
+enum class HeldWriteAnswer : std::uint8_t { Lock = 0, Mirror = 1, CollectClean = 2, CollectAll = 3 };
+
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
 enum class GpuListReads : std::uint8_t { Entry = 0, Verify = 1, Auto = 2 };
 
@@ -496,7 +513,7 @@ struct Snapshot {
     /// gpu_written_lists: true for "cut" (docs/gpu-produced-data-plan.md 15.13) and "indirect" (it is cut with the
     /// carried kinds on top), false for "off".
     bool gpu_written_lists_cut;
-    /// held_write_answer: true for "mirror" (docs/draw-path-plan.md 11), false for "lock".
+    /// held_write_answer: true for "mirror" and the two collect modes (docs/draw-path-plan.md 11), false for "lock".
     bool held_write_answer_mirror;
     /// macro_memory_reads (docs/draw-path-plan.md 14): the mode index, 0 drain, 1 verify, 2 snapshot.
     MacroMemoryReads macro_memory_reads;
@@ -530,6 +547,8 @@ struct Snapshot {
     DiagCeiling diag_ceiling;
     /// e2_samples_budget (docs/critical-path-study.md 10.37.2): the mode (E2SamplesBudget).
     E2SamplesBudget e2_samples_budget;
+    /// held_write_answer: the mode (HeldWriteAnswer); held_write_answer_mirror above is true for every mode but Lock.
+    HeldWriteAnswer held_write_answer;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -584,7 +603,7 @@ Snapshot Resolve(Reader&& reader) {
         Sel(resolution, "vk_pipeline_cache").mode == 0 ? VkPipelineCacheOwner::Auto : VkPipelineCacheOwner::App;
     const bool gpu_written_lists_cut = Sel(resolution, "gpu_written_lists").mode != 1;
     const bool gpu_written_lists_indirect = Sel(resolution, "gpu_written_lists").mode == 2;
-    const bool held_write_answer_mirror = Sel(resolution, "held_write_answer").mode == 1;
+    const bool held_write_answer_mirror = Sel(resolution, "held_write_answer").mode >= 1;
     const MacroMemoryReads macro_memory_reads = Sel(resolution, "macro_memory_reads").mode == 0   ? MacroMemoryReads::Drain
                                                 : Sel(resolution, "macro_memory_reads").mode == 1 ? MacroMemoryReads::Verify
                                                                                     : MacroMemoryReads::Snapshot;
@@ -608,12 +627,13 @@ Snapshot Resolve(Reader&& reader) {
     const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
     const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
+    const auto held_write_answer = static_cast<HeldWriteAnswer>(Sel(resolution, "held_write_answer").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
-            diag_ceiling, e2_samples_budget};
+            diag_ceiling, e2_samples_budget, held_write_answer};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

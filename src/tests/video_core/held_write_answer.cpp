@@ -6,8 +6,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/held_write_answer.h"
 
+using VideoCommon::CollectMode;
+using VideoCommon::CollectsWithoutLock;
 using VideoCommon::HeldMirrorAnswer;
 using VideoCommon::HeldWritePlan;
 using VideoCommon::PlanHeldWrite;
@@ -51,4 +54,111 @@ TEST_CASE("policy held write answer: with the policy at mirror the mirror decide
               HeldWritePlan{.ask_locked = !same_page, .remember_page = true});
         CHECK(queries == 3);
     }
+}
+
+// EXP35 (docs/critical-path-study.md 10.53 item 2 and 10.54): what each collect mode collects without the lock.
+namespace {
+struct CollectProbe {
+    bool gpu_written{};
+    bool listed{};
+    int gpu_written_calls{};
+    int listed_calls{};
+    bool Decide(CollectMode mode, bool lists_active, std::uint64_t address, std::uint64_t size) {
+        gpu_written_calls = 0;
+        listed_calls = 0;
+        return CollectsWithoutLock(
+            mode, lists_active, address, size,
+            [&] {
+                ++gpu_written_calls;
+                return gpu_written;
+            },
+            [&] {
+                ++listed_calls;
+                return listed;
+            });
+    }
+};
+constexpr std::uint64_t Addr = 0x12340000;
+} // namespace
+
+TEST_CASE("policy held write answer: lock and mirror never collect, and the queries are not made",
+          "[policy-pure][held-write-answer]") {
+    for (const bool gpu_written : {false, true}) {
+        for (const bool listed : {false, true}) {
+            CollectProbe probe{.gpu_written = gpu_written, .listed = listed};
+            CHECK_FALSE(probe.Decide(CollectMode::Off, true, Addr, 64));
+            CHECK(probe.gpu_written_calls == 0);
+            CHECK(probe.listed_calls == 0);
+        }
+    }
+}
+
+TEST_CASE("policy held write answer: collect-clean collects a page that is neither a list page nor written by the GPU, "
+          "with the lists on", "[policy-pure][held-write-answer]") {
+    CollectProbe probe;
+    CHECK(probe.Decide(CollectMode::Clean, true, Addr, 64));
+    // Written by the GPU: the lock.
+    probe.gpu_written = true;
+    CHECK_FALSE(probe.Decide(CollectMode::Clean, true, Addr, 64));
+    // A list page: the lock, and the GPU-written bits are not even read.
+    probe = CollectProbe{.gpu_written = false, .listed = true};
+    CHECK_FALSE(probe.Decide(CollectMode::Clean, true, Addr, 64));
+    CHECK(probe.gpu_written_calls == 0);
+    // Lists off (nothing marks the GPU-written pages): never.
+    probe = CollectProbe{};
+    CHECK_FALSE(probe.Decide(CollectMode::Clean, false, Addr, 64));
+    CHECK(probe.listed_calls == 0);
+    CHECK(probe.gpu_written_calls == 0);
+}
+
+TEST_CASE("policy held write answer: collect-all collects any page that is not a list page, GPU-written or not, lists on "
+          "or off", "[policy-pure][held-write-answer]") {
+    for (const bool lists_active : {false, true}) {
+        for (const bool gpu_written : {false, true}) {
+            CollectProbe probe{.gpu_written = gpu_written};
+            CHECK(probe.Decide(CollectMode::All, lists_active, Addr, 64));
+            CHECK(probe.gpu_written_calls == 0); // collect-all never reads the GPU-written pages
+            CHECK(probe.listed_calls == 1);
+        }
+        CollectProbe listed{.listed = true};
+        CHECK_FALSE(listed.Decide(CollectMode::All, lists_active, Addr, 64));
+    }
+}
+
+TEST_CASE("policy held write answer: an empty write or address zero is never collected, in any mode",
+          "[policy-pure][held-write-answer]") {
+    for (const CollectMode mode : {CollectMode::Clean, CollectMode::All}) {
+        CollectProbe probe;
+        CHECK_FALSE(probe.Decide(mode, true, Addr, 0));
+        CHECK_FALSE(probe.Decide(mode, true, 0, 64));
+        CHECK(probe.listed_calls == 0);
+        CHECK(probe.gpu_written_calls == 0);
+        CHECK(probe.Decide(mode, true, Addr, 1));
+    }
+}
+
+TEST_CASE("held write mirror: a collected write is rechecked after its store, like a held answer (LW-B1)",
+          "[policy-pure][held-write-answer]") {
+    constexpr std::uint64_t Page = VideoCommon::HeldWriteMirror::PageSize;
+    VideoCommon::HeldWriteMirror mirror;
+    (void)VideoCommon::HeldWriteMirror::CompleteHeldAnswers(); // nothing pending from another case
+    // Collected on a page that stays clean: nothing to bump.
+    CHECK_FALSE(mirror.AnyListed(Addr, 64));
+    mirror.NoteCollected(Addr, 64);
+    CHECK_FALSE(VideoCommon::HeldWriteMirror::CompleteHeldAnswers());
+    // The page becomes a list page between the decision and the store: the recheck says so, once.
+    mirror.NoteCollected(Addr, 64);
+    mirror.ListPages(Addr, Page);
+    CHECK(mirror.AnyListed(Addr, 64));
+    CHECK(VideoCommon::HeldWriteMirror::CompleteHeldAnswers());
+    CHECK_FALSE(VideoCommon::HeldWriteMirror::CompleteHeldAnswers());
+    // Another page of the mirror is not a list page.
+    CHECK_FALSE(mirror.AnyListed(Addr + 4 * Page, 64));
+    // A range past the address space cannot be ruled out.
+    CHECK(mirror.AnyListed(~std::uint64_t{0} - 8, 64));
+    // More collected writes than the thread keeps: conservative, as for held answers.
+    for (int i = 0; i < 6; ++i) {
+        mirror.NoteCollected(Addr + 8 * Page + static_cast<std::uint64_t>(i) * Page, 64);
+    }
+    CHECK(VideoCommon::HeldWriteMirror::CompleteHeldAnswers());
 }
