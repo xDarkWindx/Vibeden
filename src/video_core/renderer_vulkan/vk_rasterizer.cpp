@@ -979,6 +979,31 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         E2SB::Name(selected));
         }
     }
+    // docs/critical-path-study.md 10.60: flush_clean_on_e acts only on the posted path (render_thread=on) and only with the
+    // GPU-written page bits fed (gpu_written_lists cut or indirect: their writer is NoteGpuWrite); said once either way
+    // when it is not off. Off: nothing is said and every flush runs as before.
+    static_assert(static_cast<int>(VideoCommon::FlushCleanOnE::Mode::On) ==
+                  static_cast<int>(Core::Policy::FlushCleanOnE::On));
+    if (const auto selected = static_cast<VideoCommon::FlushCleanOnE::Mode>(Core::Policy::Session().flush_clean_on_e);
+        selected != VideoCommon::FlushCleanOnE::Mode::Off) {
+        namespace FC = VideoCommon::FlushCleanOnE;
+        if (render_thread_on && Core::Policy::Session().gpu_written_lists_cut) {
+            flush_clean_on_e = selected;
+            query_cache.EnableReportPages(); // before any report is registered
+            LOG_INFO(Render_Vulkan,
+                     "[FlushCleanOnE] flush_clean_on_e={} (experiment, docs/critical-path-study.md 10.60; origin: "
+                     "EDEN_POLICY, the default is off): a flush E tests clean (no GPU-written page, no report page, no "
+                     "image page with R caught up) is answered without catching R up; counted on the Flush clean on E line "
+                     "(medium)",
+                     FC::Name(selected));
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[FlushCleanOnE] flush_clean_on_e={} is inactive: it acts only with render_thread=on (here {}) and "
+                        "gpu_written_lists=cut or indirect (here {}); every flush runs as with off",
+                        FC::Name(selected), render_thread_on ? "on" : "not running posted draws",
+                        Core::Policy::Session().gpu_written_lists_cut ? "on" : "off");
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {
@@ -3572,6 +3597,43 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
 }
 
+bool RasterizerVulkan::FlushIsCleanOnE(DAddr addr, u64 size, VideoCommon::CacheType which, bool must) {
+    namespace FC = VideoCommon::FlushCleanOnE;
+    using VideoCommon::CacheType;
+    const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf,
+                                                      VideoCommon::BackStatsSelection::Level::Medium);
+    // E's own filters only: R (a draw's image upload reading guest memory) and any other thread take the path of before.
+    const bool on_engine = render_thread->OnLender() && !render_thread->OnRender();
+    if (!on_engine) {
+        if (stats) {
+            FC::Counters::Add(FC::counters.other_thread, 1);
+        }
+        return false;
+    }
+    FC::Halves halves;
+    halves.buffer = True(which & CacheType::BufferCache);
+    // MustFlushRegion answers false for the queries without looking, and for textures without the TextureFlush part.
+    halves.query = !must && True(which & CacheType::QueryCache);
+    halves.texture = True(which & CacheType::TextureCache) &&
+                     (!must || VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush));
+    const auto& marks = posted_draws->marks;
+    const FC::Verdict verdict = FC::Decide(
+        flush_clean_on_e, on_engine, addr, size, halves,
+        // E marks the pages of the buffers a draw, dispatch or DMA is about to write when it fills the buffer side, before
+        // the packet that writes them (buffer_cache.h NoteGpuWrite); R marks nothing, but for a draw lent to it with E
+        // parked. A range past the address space answers true.
+        [](u64 at, u64 length) { return VideoCommon::SessionGpuWrittenPages().Any(at, length); },
+        // E's marks of the reports it posted (at the post) and the query cache's own filter (every registered report).
+        [&](u64 at, u64 length) { return marks.AnyQuery(at, length) || query_cache.AnyReportPage(at, length); },
+        // R registers images when it plays the draws that render to them: only an R that played everything E posted (and
+        // everything E carried) has no image E cannot see in the pages.
+        [&] { return HasUnplayedWork(); }, [&](u64 at, u64 length) { return marks.AnyImage(at, length); });
+    if (stats) {
+        FC::counters.Note(verdict);
+    }
+    return verdict == FC::Verdict::Skip;
+}
+
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     // PD2-E5-M1: a macro's read of a counter report's page goes on without catching R up (macro_query_reads=stale). The
     // cheap tests first: nothing here runs with the policy exact (the default).
@@ -3582,6 +3644,11 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         }
         // R can publish the halt after the predicate took its snapshot.
         VideoCommon::RenderThread::ThrowIfFatalHalt();
+        return;
+    }
+    // docs/critical-path-study.md 10.60 (flush_clean_on_e=on): a flush E tests clean does nothing at R's place.
+    if (flush_clean_on_e != VideoCommon::FlushCleanOnE::Mode::Off && FlushIsCleanOnE(addr, size, which, false))
+        [[unlikely]] {
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
@@ -3767,6 +3834,11 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
+    // docs/critical-path-study.md 10.60 (flush_clean_on_e=on): clean as FlushRegion tests it: nothing to flush.
+    if (flush_clean_on_e != VideoCommon::FlushCleanOnE::Mode::Off && FlushIsCleanOnE(addr, size, which, true))
+        [[unlikely]] {
+        return false;
+    }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};

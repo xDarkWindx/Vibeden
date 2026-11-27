@@ -19,6 +19,7 @@
 #include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
 #include "video_core/e2_samples_budget.h"
+#include "video_core/flush_clean_on_e.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -449,6 +450,14 @@ private:
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};
+    /// Policy flush_clean_on_e as in effect (docs/critical-path-study.md 10.60): the selection when render_thread=on runs and
+    /// gpu_written_lists is not off, off otherwise. Read once by the constructor; off: FlushRegion and MustFlushRegion run as
+    /// before.
+    VideoCommon::FlushCleanOnE::Mode flush_clean_on_e{VideoCommon::FlushCleanOnE::Mode::Off};
+    /// docs/critical-path-study.md 10.60: E's test of a flush before CatchUpRender(MemoryFlush). True: the flush is clean
+    /// (every half `which` asks of it) and the caller answers without catching R up. `must`: MustFlushRegion, which
+    /// never looks at queries, nor at textures with the TextureFlush part off. Counted per outcome.
+    [[nodiscard]] bool FlushIsCleanOnE(DAddr addr, u64 size, VideoCommon::CacheType which, bool must);
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};
