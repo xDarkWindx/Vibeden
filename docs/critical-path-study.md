@@ -1354,3 +1354,16 @@ Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5
 3. **Verificação na nuvem (`frame-stats-harness`, `-O2`, TSan, ASan+UBSan + mutantes + `policy-harness` + `msvc-check`):**
    - Casos puros para `render_buffer_retention` (relógio sintético de GPU atrasada > 20 `TickFrame()`, provando retenção enquanto `Played() < retire_packet`, retenção após `Played() >= retire_packet` enquanto `IsFree(gpu_tick) == false`, liberação só em `IsFree == true` ou após `Stop() + WaitIdle()`) e para `BufferDrawRecord` (múltiplos estágios, bindings esparsos de vértice e índice, zero vazamento entre slots).
    - **Alvo previsto (hipótese):** `GPUBack` `−55` a `−90 ms/s` transferidos para `GPURender` (medido no Windows contra `E2-2`, conferindo quadro, cauda, espera dos núcleos e imagem no Ocarina e no FE; antes de promover, Bananza e Pokopia). **O que derruba:** `GPURender` subir sem `GPUBack` cair ≥ metade, qualquer erro de validação/imagem/UAF, ou ganho de quadro < 2 ms no Ocarina sobre `E2-2`.
+
+### 10.49 Pré-revisão do planejador sobre `10.47` e `10.48` (planejador, 2026-11-27; sobre `708bce1`)
+
+- **10.47 (delta do D1): aceito.** Conferido: todo `Gather` das escritas seguradas passa por `GPU::Impl::InvalidateGPUCache`
+  (`gpu.cpp:227`, `:232`); o `fence_manager.h:191`, o `vk_rasterizer.cpp` e o `gpu_thread.cpp` chamam essa função, então o
+  guarda de aplicação pendente ali cobre todos os aplicadores. **[D] aceito:** a checagem pós-pouso separa dois
+  contadores, `raced after check` (cruzamento visto em `ForEachHeld`) e `gather during landing` (época mudou, sem saber se
+  cruzou); o critério do Windows exige 0 no primeiro e lê o segundo como volume. Codador Sonnet.
+- **10.48 (E2-3): aceito como experimento** (`e2_buffer_handoff`, padrão `off`), codador Opus sozinho, depois do D1. O
+  codador confere antes: (1) que toda destruição de `VkBuffer` que um slot pode citar passa pela retenção (inclusive o
+  coletor de lixo e os `multi_range_buffers`); (2) que nenhuma leitura de E sobre o `guest_descriptor_queue` sobra com a
+  política ligada; (3) que o draw emprestado e o `DispatchCompute` seguem pelo caminho antigo. Fica `e2_draw_path=e2-1`
+  retirado (`10.48`, `plan.md` 5), a apagar no mesmo lote do E2-3.

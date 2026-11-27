@@ -1,4 +1,7 @@
 # Pedido em aberto ao codador
 
-Nada em aberto. O lote de `critical-path-study.md` 10.40 foi entregue (10.41, 10.42, 10.45). O próximo pedido é o delta
-do D1, depois que o Neon fechar o desenho (10.44, 10.46).
+1. **Delta do D1** (contrato/coerência): desenho `critical-path-study.md` 10.47, com 10.49 (dois contadores na checagem
+   pós-pouso). Agora.
+2. **E2-3** (experimento `e2_buffer_handoff`): desenho 10.48, com 10.49. Depois do item 1.
+
+Relato no rótulo 10.x livre seguinte do `dev`, linha em `validation-log.md`. Não toque em `src/yuzu/`.
