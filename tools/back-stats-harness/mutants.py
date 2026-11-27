@@ -258,7 +258,7 @@ MUTATIONS = [
      'STATS_LINE(Perf, Basic, false,\n                   "Held write collect', [POLICY]),
     ('collect-hits-not-taken', 'Take(shared.held_collected)', 'shared.held_collected.load()', [POLICY]),
     ('collect-acquires-not-taken', 'Take(shared.held_acquires_unapplied)', 'shared.held_acquires_unapplied.load()', [POLICY]),
-    ('collect-unapplied-is-acquires', 'per_s(acquires), per_s(acquires_unapplied));', 'per_s(acquires), per_s(acquires));', [POLICY]),
+    ('collect-unapplied-is-acquires', 'per_s(acquires), per_s(acquires_unapplied),', 'per_s(acquires), per_s(acquires),', [POLICY]),
     ('collect-skipped-not-taken', 'Take(shared.held_apply_skipped)', 'shared.held_apply_skipped.load()', [POLICY]),
     ('collect-caught-up-is-skipped', 'per_s(apply_skipped), per_s(apply_caught_up));', 'per_s(apply_skipped), per_s(apply_skipped));', [POLICY]),
     ('collect-hits-not-per-second', 'per_s(collected),\n                   per_s(acquires)', 'static_cast<double>(collected),\n                   per_s(acquires)', [POLICY]),
