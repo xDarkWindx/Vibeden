@@ -1055,42 +1055,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         E2SB::Name(selected));
         }
     }
-    // docs/critical-path-study.md 10.48 and 10.49: e2_buffer_handoff acts only on the posted path (render_thread=on),
-    // independent of the other E2 policies; said once either way when it is not off. Off: nothing is said and every path
-    // runs as before.
-    static_assert(static_cast<int>(VideoCommon::E2BufferHandoff::Mode::On) ==
-                  static_cast<int>(Core::Policy::E2BufferHandoff::On));
-    if (const auto selected =
-            static_cast<VideoCommon::E2BufferHandoff::Mode>(Core::Policy::Session().e2_buffer_handoff);
-        selected != VideoCommon::E2BufferHandoff::Mode::Off) {
-        namespace E2BH = VideoCommon::E2BufferHandoff;
-        if (E2BH::Active(selected, render_thread_on)) {
-            e2_buffer_handoff = true;
-            // Before any draw: the records of the ring's slots take their usual size now (no allocation per draw), and
-            // from here deleted buffers go to the GPU-guarded retention, which follows R through the channel.
-            for (PostedSlot& slot : posted_draws->slots) {
-                slot.cont.buffer_record.Reserve(256);
-            }
-            namespace RT = VideoCommon::RenderThread;
-            buffer_cache_runtime.StartBufferHandoff(
-                render_thread.get(),
-                [](const void* channel) { return static_cast<const RT::Channel<>*>(channel)->PostedPublished(); },
-                [](const void* channel) { return static_cast<const RT::Channel<>*>(channel)->Played(); });
-            LOG_INFO(Render_Vulkan,
-                     "[E2BufferHandoff] e2_buffer_handoff={} (experiment, docs/critical-path-study.md 10.48; origin: "
-                     "EDEN_POLICY, the default is off): a posted draw's buffer descriptors and index and vertex binds go "
-                     "from E's half into the slot and the render thread writes them (the guest descriptor queue is the "
-                     "render thread's during posted draws); deleted buffers are kept until the render thread passed "
-                     "every packet that may cite them and the GPU completed that tick; counted on the Render thread "
-                     "line",
-                     E2BH::Name(selected));
-        } else {
-            LOG_WARNING(Render_Vulkan,
-                        "[E2BufferHandoff] e2_buffer_handoff={} is inactive: it acts only with render_thread=on (here "
-                        "render_thread is not running posted draws); every draw runs as with off",
-                        E2BH::Name(selected));
-        }
-    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {
@@ -1262,14 +1226,6 @@ void RasterizerVulkan::StopThreads() {
     }
 }
 
-void RasterizerVulkan::ClearRenderBufferRetention() {
-    if (!e2_buffer_handoff) {
-        return;
-    }
-    std::scoped_lock lock{buffer_cache.mutex};
-    buffer_cache_runtime.ClearRenderBufferRetention();
-}
-
 RasterizerVulkan::~RasterizerVulkan() {
     // The shutdown phases stop everything before the renderer goes (docs/critical-path-study.md 10.7.2). Without them (a
     // renderer whose construction failed, or one destroyed outside System's shutdown) the destructor does it in the old
@@ -1282,7 +1238,6 @@ RasterizerVulkan::~RasterizerVulkan() {
         StopThreads();
         scheduler.WaitWorker();
         scheduler.Finish();
-        ClearRenderBufferRetention(); // after the last submission completed
         return;
     }
     // Phases 2 and 3 disarmed the hooks: nothing to do here unless one is still armed by this rasterizer (counted).
@@ -2081,10 +2036,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     }
     // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
     // queue's slice overflow is the one wait in it that is known in advance: R is caught up before the half instead
-    // (no lock held), and the overflow then finds nothing to wait for. docs/critical-path-study.md 10.48
-    // (e2_buffer_handoff): E's half does not acquire the queue (R does, in its half), so E neither reads it here.
-    if (VideoCommon::E2BufferHandoff::EChecksQueueRoom(e2_buffer_handoff) &&
-        !guest_descriptor_queue.Fits(pipeline->NumDescriptorEntries())) [[unlikely]] {
+    // (no lock held), and the overflow then finds nothing to wait for.
+    if (!guest_descriptor_queue.Fits(pipeline->NumDescriptorEntries())) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.room_catch_ups, 1);
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::DescriptorRoom);
     }
@@ -2136,11 +2089,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.cont.replayed = false;
     slot.cont.descriptor_data = nullptr;
     slot.cont.draw_start = nullptr;
-    // docs/critical-path-study.md 10.48: nothing of the slot's previous draw stays in its record.
-    slot.cont.buffer_handoff = e2_buffer_handoff;
-    if (e2_buffer_handoff) {
-        slot.cont.buffer_record.Clear();
-    }
     slot.is_indexed = is_indexed;
     slot.is_mesh = facts.mesh;
     slot.mesh_groups = mesh_launch.groups;
@@ -2157,13 +2105,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         RenderHalves::phase = RenderHalves::Phase::EHalf;
         RenderHalves::continuation = &slot.cont;
         buffer_cache.runtime.SetDeferRetireWaits(true); // PD2-E4-B3: nothing in the half waits for a tick
-        // docs/critical-path-study.md 10.48 item 1: the half's buffer descriptors and geometry binds go to the slot.
-        buffer_cache.runtime.SetDrawRecord(e2_buffer_handoff ? &slot.cont.buffer_record : nullptr);
         SCOPE_EXIT {
             RenderHalves::phase = RenderHalves::Phase::Whole;
             RenderHalves::continuation = nullptr;
             buffer_cache.runtime.SetDeferRetireWaits(false);
-            buffer_cache.runtime.SetDrawRecord(nullptr);
         };
         BackStats::Mark(BackStats::PostEntry); // L4-0
         try {
@@ -2203,9 +2148,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         }
     }
     RV::CheckCounters::Add(RV::checks.posted, 1);
-    if (e2_buffer_handoff && BackStats::Enabled()) {
-        VideoCommon::E2BufferHandoff::Counters::Add(VideoCommon::E2BufferHandoff::counters.records, 1);
-    }
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
     bool scatter = false;
@@ -2293,7 +2235,6 @@ RasterizerVulkan::PostedSlot* RasterizerVulkan::BeginPostedPacket() {
     slot.cont.retained_wfi_joins.clear();
     slot.cont.number = number;
     slot.cont.replayed = false;
-    slot.cont.buffer_handoff = false; // docs/critical-path-study.md 10.48: only a posted draw has a record
     slot.configured = false;
     return &slot;
 }

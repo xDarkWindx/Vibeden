@@ -165,12 +165,6 @@ MUTATIONS = [
     ("e2sb-full-note-missing", REGISTRY, r'"experiment: e2-2a plus a packet paid at the limit of a tail\'s steps or reports instead of a lend; the samples "\n     "counter then seals on the render thread"', '""'),
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "e2_draw_path").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
-    # e2_buffer_handoff (docs/critical-path-study.md 10.48), the registry entry and the projection.
-    ("e2bh-default-on", REGISTRY, r'kE2BufferHandoffModes, 0,', 'kE2BufferHandoffModes, 1,'),
-    ("e2bh-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "experiment: render_thread=on only; a posted draw\'s buffer', '{"on", "compat",\n     "experiment: render_thread=on only; a posted draw\'s buffer'),
-    ("e2bh-on-note-missing", REGISTRY, r'"experiment: render_thread=on only; a posted draw\'s buffer descriptors and index and vertex binds are written by "\n     "the render thread from the slot, deleted buffers kept until the GPU is done with them"', '""'),
-    ("e2bh-projection-reads-neighbour", REGISTRY, r'static_cast<E2BufferHandoff>\(Sel\(resolution, "e2_buffer_handoff"\)\.mode\)', 'static_cast<E2BufferHandoff>(Sel(resolution, "e2_samples_budget").mode)'),
-    ("e2bh-enum-order-swapped", REGISTRY, r'enum class E2BufferHandoff : std::uint8_t \{ Off = 0, On = 1 \};', 'enum class E2BufferHandoff : std::uint8_t { Off = 1, On = 0 };'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),

@@ -36,7 +36,6 @@ src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	const boo
 src/video_core/renderer_vulkan/vk_compute_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
 src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	const bool timed = VideoCommon::BackStats::Enabled();	driver compile
 src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	shader-builds	if (VideoCommon::BackStats::Enabled() && !is_built.load(std::memory_order::relaxed)) {	wait for a build
-src/video_core/renderer_vulkan/vk_graphics_pipeline.cpp	1	policy-line	if (VideoCommon::BackStats::Enabled()) {	e2_buffer_handoff: descriptors R wrote from records (Render thread line)
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	shader-builds	VideoCommon::ShaderBuildStats::Scope measure{VideoCommon::BackStats::Enabled(),	loads and builds
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	2	frame-stats	const bool timed = frame_stats != nullptr && VideoCommon::BackStats::Enabled();	D2 build time
 src/video_core/renderer_vulkan/vk_pipeline_cache.cpp	5	alarm	if (VideoCommon::BackStats::Enabled()) {	deferred draw reason (Work outcomes), mesh pipelines and refusals (rare)
@@ -51,17 +50,16 @@ src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_b
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	const u64 apply_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	GPU-written lists: applying held CPU writes
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	basic-line	const u64 prepare_start = BackStats::Enabled() ? BackStats::Stamp() : 0;	Back thread: draws and prepare (two stamps per draw)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (!samples_budget.LastQuerySpentPacket() && VideoCommon::BackStats::Enabled()) {	render thread checks
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	if (!zpass_charged && VideoCommon::BackStats::Enabled()) {	e2_samples_budget: posted draws and clears not charged (Render thread line)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (skipped && VideoCommon::BackStats::Enabled()) {	diag_ceiling=early-no-flush: counts the early-copy flushes not made (only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	alarm	if (BackStats::Enabled() && !outcome_noted) {	Work outcomes: exceptions
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	8	basic-line+alarm+policy-line+verify	if (BackStats::Enabled()) {	draws of skipped diagnostics; Work outcomes and mesh refusals (alarm); render thread checks; held mirror verify
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	9	basic-line+policy-line	if (VideoCommon::BackStats::Enabled()) {	Vulkan worker: empty flushes skipped; render thread checks (carried packets, WFI, conditional rendering, macro reads)
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (e2_buffer_handoff && BackStats::Enabled()) {	e2_buffer_handoff: posted draws with a buffer record (Render thread line)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (posted_draws->wfi_sync_pages.Note(address, width) && VideoCommon::BackStats::Enabled()) {	render thread checks
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_conversion && BackStats::Enabled()) {	render thread checks
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (raw_index_conversion && facts.pipeline_ready && !facts.mesh && BackStats::Enabled()) {	render thread checks
-src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	if (skipped && VideoCommon::BackStats::Enabled()) {	diag_ceiling=early-no-flush: counts the early-copy flushes not made (only with the policy on)
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	return VideoCommon::BackStats::Enabled() ? &counter : nullptr;	render thread: E waiting for R
 src/video_core/renderer_vulkan/vk_rasterizer.cpp	1	policy-line	} else if (BackStats::Enabled()) {	render thread: views kept (sync skipped)
+src/video_core/renderer_vulkan/vk_rasterizer.cpp	2	policy-line	if (!zpass_charged && VideoCommon::BackStats::Enabled()) {	e2_samples_budget: posted draws and clears not charged (Render thread line)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 busy_start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker busy and idle (per chunk)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	const u64 recorded = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;	Vulkan worker: record to submit (per submission)
 src/video_core/renderer_vulkan/vk_scheduler.cpp	1	basic-wait	if (!VideoCommon::BackStats::Enabled()) {	Back thread waits: the queue at a wait

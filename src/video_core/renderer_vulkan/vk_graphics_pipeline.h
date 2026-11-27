@@ -56,11 +56,6 @@ struct Continuation {
     std::vector<VkBuffer> retained_wfi_joins;
     std::uint64_t number{};
     bool replayed{}; ///< R's half replayed them (an exception after the join must not replay them again)
-    /// docs/critical-path-study.md 10.48 (e2_buffer_handoff): E's half wrote the buffer side into `buffer_record` and did
-    /// not touch the guest descriptor queue; R's half acquires the queue and writes it (descriptor_data and draw_start are
-    /// then R's). Reused by the slot: no allocation once the largest draw passed.
-    bool buffer_handoff{};
-    BufferDrawRecord buffer_record;
 };
 inline thread_local Phase phase{Phase::Whole};
 inline thread_local Continuation* continuation{};

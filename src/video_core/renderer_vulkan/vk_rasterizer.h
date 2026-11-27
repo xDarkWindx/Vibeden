@@ -18,7 +18,6 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
-#include "video_core/e2_buffer_handoff.h"
 #include "video_core/e2_draw_path.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
@@ -101,10 +100,6 @@ public:
     /// render thread, disarms the render hook, joins the fence thread, stops the pipeline workers and retires a command
     /// capture. Idempotent; the destructor runs it as a fallback, with a warning, when the phases did not.
     void StopThreads();
-
-    /// Shutdown phase 4, after the device idled (renderer DrainWorker), or the destructor's fallback after its Finish:
-    /// destroys the buffers e2_buffer_handoff still retains (docs/critical-path-study.md 10.48 item 2). A no-op with off.
-    void ClearRenderBufferRetention();
 
     void Draw(bool is_indexed, u32 instance_count) override;
     void DrawIndirect() override;
@@ -441,9 +436,6 @@ private:
     /// Policy e2_samples_budget as in effect (docs/critical-path-study.md 10.37.2, 10.40): the selection when
     /// render_thread=on runs, off otherwise. Read once by the constructor; off: every path runs as before.
     VideoCommon::E2SamplesBudget::Mode e2_samples_budget{VideoCommon::E2SamplesBudget::Mode::Off};
-    /// Policy e2_buffer_handoff in effect (docs/critical-path-study.md 10.48): selected and render_thread=on. Read once by
-    /// the constructor; false: every path runs as before.
-    bool e2_buffer_handoff{};
     std::chrono::steady_clock::time_point last_list_flush{};
     u32 last_written_color_targets = 0xff;
 

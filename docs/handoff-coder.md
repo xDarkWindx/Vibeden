@@ -10,8 +10,6 @@ Atualizado: 2026-11-27 · branch `dev`
 
 - **E2-2** (`e2_samples_budget=off|e2-2a|e2-2`, padrão `off`) entregue em `critical-path-study.md` 10.45 (branch `coder/e2-2-samples-budget`, sem push); aguarda a pré-revisão, o revisor e o A/B (`windows-pending.md`).
 
-- **E2-3** (`e2_buffer_handoff=off|on`, padrão `off`) entregue em `critical-path-study.md` 10.51 (branch `coder/e2-3-buffer-handoff`, sem push; `fc09d39..a694bde`), com a trava única `e2-1` apagada; aguarda a pré-revisão, o revisor e o A/B (`windows-pending.md`).
-
 - **E2-1** (`e2_draw_path=off|e2-1-state`, padrão `off`; `e2-1` apagado em 10.51) entregue em `critical-path-study.md` 10.34 (branch `e2-1-experiment`, sem push); aguarda revisão do diff e o A/B de 10.31 item 5.
 
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).

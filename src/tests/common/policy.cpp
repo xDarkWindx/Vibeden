@@ -64,11 +64,8 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// e2_buffer_handoff (docs/critical-path-study.md 10.48) at its default (off) is the last on every line.
-const std::string e2_buffer_handoff_default = ", e2_buffer_handoff=off (origin: default; compat; boundary: process)";
-// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
-const std::string e2_samples_budget_default =
-    ", e2_samples_budget=off (origin: default; compat; boundary: process)" + e2_buffer_handoff_default;
+// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) is the last on every line.
+const std::string e2_samples_budget_default = ", e2_samples_budget=off (origin: default; compat; boundary: process)";
 // e2_draw_path (docs/critical-path-study.md 10.31) at its default (off) comes before it.
 const std::string e2_draw_path_default =
     ", e2_draw_path=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
@@ -996,7 +993,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 28);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1954,7 +1951,7 @@ TEST_CASE("policy e2_draw_path: off by default, e2-1-state selectable, e2-1 reti
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_draw_path") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("e2_draw_path") == P::kEntries.size() - 2);
     // The projection takes the mode's index (video_core/e2_draw_path.h Mode has the same values).
     CHECK(static_cast<int>(P::E2DrawPath::Off) == 0);
     CHECK(static_cast<int>(P::E2DrawPath::State) == 1);
@@ -1977,8 +1974,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(s.e2_draw_path == P::E2DrawPath::Off);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2a (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a posted "
-            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)" +
-            e2_buffer_handoff_default));
+            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)"));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2"}});
@@ -1987,8 +1983,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; experimental: experiment: e2-2a plus a packet paid at the "
             "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread; "
-            "boundary: process)" +
-            e2_buffer_handoff_default));
+            "boundary: process)"));
     }
     {
         // Combinable with e2_draw_path: each keeps its own mode.
@@ -2002,7 +1997,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
         CHECK(P::Sel(s.resolution, "e2_samples_budget").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)" + e2_buffer_handoff_default));
+            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)"));
     }
     for (const char* raw : {"e2_samples_budget=e2-2b", "e2_samples_budget=E2-2", "e2_samples_budget=e2_2",
                             "e2_samples_budget=", "e2_samples_budget=on",
@@ -2026,70 +2021,9 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 1);
     // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).
     CHECK(static_cast<int>(P::E2SamplesBudget::Off) == 0);
     CHECK(static_cast<int>(P::E2SamplesBudget::Zpass) == 1);
     CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
-}
-
-TEST_CASE("policy e2_buffer_handoff: off by default, on selectable, said in the effective line; no alias", "[policy-pure]") {
-    // docs/critical-path-study.md 10.48 and 10.49: an experiment whose default changes nothing, independent of
-    // e2_draw_path and e2_samples_budget.
-    CHECK(Resolve().e2_buffer_handoff == P::E2BufferHandoff::Off);
-    CHECK(P::Sel(Resolve().resolution, "e2_buffer_handoff").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "e2_buffer_handoff").mode == 0);
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "e2_buffer_handoff=on"}});
-        CHECK(s.e2_buffer_handoff == P::E2BufferHandoff::On);
-        CHECK(s.resolution.problems.empty());
-        CHECK(P::Sel(s.resolution, "e2_buffer_handoff").origin == M::Origin::Policy);
-        // It moves no other policy.
-        CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.e2_draw_path == P::E2DrawPath::Off);
-        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_buffer_handoff=on (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a posted "
-            "draw's buffer descriptors and index and vertex binds are written by the render thread from the slot, "
-            "deleted buffers kept until the GPU is done with them; boundary: process)"));
-    }
-    {
-        // Combinable with the other E2 experiments: each keeps its own mode.
-        const auto s =
-            Resolve({{"EDEN_POLICY", "e2_buffer_handoff=on,e2_samples_budget=e2-2,e2_draw_path=e2-1-state"}});
-        CHECK(s.resolution.problems.empty());
-        CHECK(s.e2_buffer_handoff == P::E2BufferHandoff::On);
-        CHECK(s.e2_samples_budget == P::E2SamplesBudget::Full);
-        CHECK(s.e2_draw_path == P::E2DrawPath::State);
-    }
-    {
-        const auto s = Resolve({{"EDEN_POLICY", "e2_buffer_handoff=off"}});
-        CHECK(s.e2_buffer_handoff == P::E2BufferHandoff::Off);
-        CHECK(P::Sel(s.resolution, "e2_buffer_handoff").origin == M::Origin::Policy);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_buffer_handoff=off (origin: EDEN_POLICY; compat; boundary: process)"));
-    }
-    for (const char* raw : {"e2_buffer_handoff=e2-3", "e2_buffer_handoff=On", "e2_buffer_handoff=1",
-                            "e2_buffer_handoff=", "e2_draw_path=e2-3", "e2_buffer_handoff=on,e2_buffer_handoff=off"}) {
-        INFO(raw);
-        const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.e2_buffer_handoff == P::E2BufferHandoff::Off);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems.front().level == M::Level::Error);
-    }
-    const auto& entry = P::kEntries[P::IndexOf("e2_buffer_handoff")];
-    CHECK(entry.name == "e2_buffer_handoff");
-    REQUIRE(entry.modes.size() == 2);
-    CHECK(entry.modes[0].name == "off");
-    CHECK(entry.modes[0].classification == "compat");
-    CHECK(entry.modes[1].name == "on");
-    CHECK(entry.modes[1].classification == "experimental");
-    CHECK(entry.default_mode == 0);
-    CHECK(entry.alias.empty());
-    CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_buffer_handoff") == P::kEntries.size() - 1);
-    // The projection takes the mode's index (video_core/e2_buffer_handoff.h Mode has the same values).
-    CHECK(static_cast<int>(P::E2BufferHandoff::Off) == 0);
-    CHECK(static_cast<int>(P::E2BufferHandoff::On) == 1);
 }

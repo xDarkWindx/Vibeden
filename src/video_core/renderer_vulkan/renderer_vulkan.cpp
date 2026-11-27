@@ -230,9 +230,6 @@ void RendererVulkan::DrainWorker() {
     scheduler.Finish();
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
-    // docs/critical-path-study.md 10.48 item 2 (e2_buffer_handoff): the render thread stopped in phase 3 (every packet
-    // played) and the device is idle: what the retention still holds goes now, never before.
-    rasterizer.ClearRenderBufferRetention();
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {
