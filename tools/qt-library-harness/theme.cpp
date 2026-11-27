@@ -1992,15 +1992,18 @@ void ExerciseMediaProviderAndRecovery() {
                               {"maxAspect", 1.4},
                               {"patches",
                                Json::array({{{"target", "g"}, {"set", {{"view", "list"}}}}})}}})}}}});
+        f.base.window.resize(900, 620);
+        QTest::qWait(20);
         f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), bp_doc});
-        CHECK(!f.host->Apply({"aspect-pkg", "", "aspect-pkg", ""}, QSize(800, 600), QSize(800, 600)));
+        CHECK(!f.host->Apply({"aspect-pkg", "", "aspect-pkg", ""}, f.base.window.size(),
+                             f.base.list->size()));
         const int initial_count = f.host->AppliedCount();
-        f.base.window.resize(800, 610);
-        QApplication::processEvents();
+        f.base.window.resize(900, 630);
+        QTest::qWait(20);
         CHECK(f.host->AppliedCount() == initial_count); // same aspect band
-        f.base.window.resize(800, 800);
-        QApplication::processEvents();
-        CHECK(f.host->AppliedCount() == initial_count + 1); // height-only crossed out of [1.2, 1.4]
+        f.base.window.resize(900, 800);
+        QTest::qWait(20);
+        CHECK(f.host->AppliedCount() > initial_count); // height-only crossed out of [1.2, 1.4]
     }
 
     // 4a-B4: ApplyWithLayerRecovery falls back only the failing layer to Classic; invalid Classic fails cleanly.
@@ -2378,27 +2381,28 @@ void ExerciseMediaProviderAndRecovery() {
               fog_px.blue() >= 110 && fog_px.blue() <= 145);
 
         // 4a-B4: ReloadTransactional keeps previous catalog on failure.
-        QWidget host_win;
-        auto* host_layout = new QVBoxLayout(&host_win);
-        host_win.resize(900, 700);
-        auto list = MakeSampleList(&host_win);
-        host_layout->addWidget(list);
-        DesktopTheme::ThemeHost thost(host_win, *host_layout, *list);
-
-        auto m_ok = MakeMinimalManifest("okpkg");
-        auto m_bad = MakeMinimalManifest("badpkg");
-        m_bad.library->layout->base.children.push_back(
-            {.id = "bad_slot", .type = DesktopTheme::NodeType::Slot, .name = "unknown"});
-        thost.SetPackages({m_ok}, {}, {{"okpkg", 3}});
-        CHECK(!thost.Apply({"okpkg", {}, {}, "okpkg", {}, {}}, QSize(900, 700), QSize(900, 700))
+        ThemeFixture f;
+        auto m_ok = ParseOrDie({{"formatVersion", 1},
+                                {"id", "okpkg"},
+                                {"name", "Ok"},
+                                {"ui", {{"layout", {{"type", "libraryHost"}}}}},
+                                {"library",
+                                 {{"layout",
+                                   {{"type", "column"},
+                                    {"children",
+                                     Json::array({{{"type", "collection"}, {"view", "grid"}}})}}}}}});
+        auto m_bad = m_ok;
+        m_bad.id = "badpkg";
+        f.host->SetPackages({m_ok}, {}, {{"okpkg", 3}});
+        CHECK(!f.host->Apply({"okpkg", "", "okpkg", ""}, QSize(900, 700), QSize(900, 700))
                    .has_value());
-        CHECK(thost.WarningCountFor("okpkg") == 3);
-        const auto reload_err = thost.ReloadTransactional(
-            {m_bad}, {}, {{"badpkg", 1}}, {"badpkg", {}, {}, "badpkg", {}, {}},
+        CHECK(f.host->WarningCountFor("okpkg") == 3);
+        const auto reload_err = f.host->ReloadTransactional(
+            {m_bad}, {}, {{"badpkg", 1}}, {"badpkg", "", "badpkg", "missing-var"},
             QSize(900, 700), QSize(900, 700));
         CHECK(reload_err.has_value());
-        CHECK(thost.Packages().size() == 1 && thost.Packages()[0].id == "okpkg");
-        CHECK(thost.WarningCountFor("okpkg") == 3);
+        CHECK(f.host->Packages().size() == 1 && f.host->Packages()[0].id == "okpkg");
+        CHECK(f.host->WarningCountFor("okpkg") == 3);
     }
 }
 

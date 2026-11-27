@@ -26,7 +26,6 @@
 #include <qlayoutitem.h>
 
 #include "common/common_types.h"
-#include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "core/core.h"
 #include "core/file_sys/patch_manager.h"
@@ -53,8 +52,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
       play_time_manager{play_time_manager_}, system{system_} {
 
     this->main_window = parent;
-    media_provider = std::make_unique<DesktopTheme::MediaProvider>(
-        Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media", this);
+    media_provider = std::make_unique<DesktopTheme::MediaProvider>(std::filesystem::path{}, this);
     layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
