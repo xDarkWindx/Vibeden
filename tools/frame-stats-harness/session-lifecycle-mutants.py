@@ -136,8 +136,9 @@ MUTATIONS = {
     # E1-A-B2 (10.19): the unmap window and the held requests.
     "unmap-window-any-state": (H, "        if (State() != SessionState::StoppingProducers) {", "        if (false) {"),
     "unmap-window-not-opened": (H, "        defer_unmaps.store(true, std::memory_order_seq_cst);\n", ""),
-    "unmap-window-not-closed": (H, "        defer_unmaps.store(false, std::memory_order_release);\n    }\n\n    /// Read",
-                                "    }\n\n    /// Read"),
+    "unmap-window-not-closed": (H, "        defer_unmaps.store(false, std::memory_order_release);\n"
+                                   "        block_map_requests.store(false, std::memory_order_release);\n    }\n\n    /// Read",
+                                "        block_map_requests.store(false, std::memory_order_release);\n    }\n\n    /// Read"),
     "unmap-window-end-silent": (H, "        if (State() != SessionState::DrainingWorker) {\n            Violation(\"EndUnmapDeferral",
                                 "        if (false) {\n            Violation(\"EndUnmapDeferral"),
     "unmap-window-left-open": (H, "        if (IsDeferringUnmaps()) {\n            Violation(\"unmap deferral still on",
