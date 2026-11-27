@@ -1681,6 +1681,11 @@ Conferência de `docs/plan.md`, `inbox/reviewer.md`, `windows-pending.md`, dos l
   antes dos cortes pequenos" (2026-11-26) caiu.
 - `inbox/reviewer.md` só com o delta do D1 e a evidência de `10.52`, para o revisor decidir se o D1 fecha;
   `windows-pending.md` sem o A/B do E2-2 e sem a bateria do D1 (rodados em `10.52`).
+- **Leitura do EXP35 (10.59): aprovado na pré-revisão.** `OnCachedWritesCollected` segue `10.56` item 1 e só entra com
+  `collect-*`; com `lock`/`mirror`, `OnCachedWrites` sai pelo caminho de antes. O contador do acquire usa `HasCollected`
+  sem trava (`10.56` item 2). Desvio aceito: `collect-clean` também exclui página de lista. Conferido no branch juntado:
+  `msvc-check` (base `eccf830`) 14 arquivos, 0 achados; `policy-harness` 129 casos nas 6 execuções; `stats_sites`, docs
+  e índice limpos. O relato saiu como 10.57 e foi renumerado para 10.59 (10.57 e 10.58 já existiam).
 
 ### 10.59 Relato: `EXP35`, `held_write_answer=collect-clean|collect-all` (codador, 2026-11-27; `c5a55bc..`, 8 commits; sobre `c5a55bc`)
 

@@ -5,9 +5,10 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 
 ## 1. Agora: A/B do EXP35, quando entrar no `dev` (`critical-path-study.md` 10.53 item 2, 10.54)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Ainda não: espere o relato do EXP35 no `critical-path-study.md` e a linha dele em `windows-pending.md`, que dizem o
-  commit mínimo. Braços: `held_write_answer=mirror` (padrão), `=collect-clean` e `=collect-all`; FE na praça, duas
-  rodadas alternadas, e Ocarina embaixo da sacada, `medio`.
+- Pronto: relato `critical-path-study.md` 10.59 e a linha do EXP35 em `windows-pending.md` (commit mínimo), build do `dev`
+  atual. Braços: `held_write_answer=mirror` (padrão), `=collect-clean` e `=collect-all`; FE na praça, duas
+  rodadas alternadas, e Ocarina embaixo da sacada, `medio`. Ler também `slow writes/s` (`Guest callbacks by core`)
+  e a linha `Held write collect`; pare se a imagem errar.
 - Na mesma build, conferir que a limpeza de 10.55 vale no log: nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` ou
   `[D1] EDEN_D1_TICKFRAME_INVALIDATE`, e a linha `Render thread` sem os trechos `e2_draw_path=` e `e2_buffer_handoff=`.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.

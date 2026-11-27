@@ -14,7 +14,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 1 | **EXP35** (`held_write_answer=collect-clean\|collect-all`; `OnCPUWrite` do FE `~800 ms/s`) | `em curso` com o codador, com as correções de `10.56` itens 1–3; depois A/B (testador) | planejador (subagente), testador | `critical-path-study.md` 10.53, 10.54, 10.56 |
+| 1 | **EXP35** (`held_write_answer=collect-clean\|collect-all`; `OnCPUWrite` do FE `~800 ms/s`) | `entregue` (`10.59`), padrão `mirror`; A/B com o testador | planejador (subagente), testador | `critical-path-study.md` 10.53, 10.54, 10.56 |
 | 2 | **`OCCL_LEAN`** (pipeline irmão sem pixel stage para draw sem escrita de cor e fragmento elegível; sensor já mede 47% dos draws do FE e 37% do Ocarina) + **`ONEF_FLUSH_E`** (`FlushRegion` limpo sem `CatchUpRender`, `28,2 ms/s` no Ocarina) | `aberto`; desenho curto do Neon; o `OCCL_LEAN` conta UBOs e texturas pulados para separar ganho de CPU e de GPU | Neon, depois codador | `critical-path-study.md` 10.56 item 4, 10.57 |
 | 3 | **Reuso O(1) do slice de fast-UBO** (`UniformRangeKept` do `xLichx` / `EXP92` do `xFritchx`) + LRU tocada 1× por quadro (`EXP18=4`), contra os `70 ms/s` de `BindHostGraphicsUniformBuffer` | `aberto`; o `EXP9`/`BANK_FLAGGED` não se aplica aqui (`10.57`) | Neon, depois codador | `critical-path-study.md` 10.57 |
 | 4 | **`DispatchCompute` postado na `GPURender`** (`OP_DISPATCH`, `63–108 ms/s`) e **PGO (SL-0)** | `aberto`; o PGO pode rodar antes, quando o usuário estiver no PC (só build) | Neon / usuário | `critical-path-study.md` 10.56; `windows-pending.md` |
@@ -34,7 +34,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | **EXP35** com o codador | `inbox/coder.md`; `critical-path-study.md` 10.54, 10.56 |
+| Planejador (subagentes) | Sem codador em curso; próximo: `OCCL_LEAN` + `ONEF_FLUSH_E` quando o Neon fechar o desenho curto | `inbox/coder.md` |
 | Neon | Desenho curto de **`OCCL_LEAN` + `ONEF_FLUSH_E`** (item 2), depois o do reuso de fast-UBO (item 3) | `critical-path-study.md` 10.56, 10.57 |
 | Revisor | Delta do D1 (`10.50`), com a evidência de `10.52`, para fechar ou não o D1 | `inbox/reviewer.md` |
 | Testador | A/B do EXP35 quando entrar no `dev` | `handoff-tester.md` |
