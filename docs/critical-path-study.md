@@ -1732,3 +1732,29 @@ Item 2 de `plan.md`, metade pequena; experimento (`AGENTS.md` 4.1), sem rodada d
   escreve.
 - **Grandeza e faixa:** `memory flush` em `E waited for R` no Ocarina, 28,2 ms/s; previsto −10 a −25 ms/s, ~0,3 a 0,8 ms
   por quadro. **Derruba:** imagem errada, leitura de dado velho (`trap-early-check` com diferença), ou queda < 5 ms/s.
+
+### 10.61 Relato: A/B do `EXP35` (`held_write_answer=mirror|collect-clean|collect-all`) no FE e no Ocarina (testador, 2026-11-27; build `7c932b65`)
+
+```text
+Item: EXP35 (10.53 item 2, 10.54, 10.59), A/B de três braços; build `7c932b65` (dev), perfil `medio`, mesma sessão. Ocarina embaixo da sacada, uma partida por braço (19:45–19:50); FE na praça, duas rodadas alternadas (mir, cc, ca | ca, cc, mir; 19:50–20:00). Janela: `quit` − 36 a − 6, `perf_report --from/--to`; médias das linhas de relatório na mesma janela.
+Logs: zip `cdabbb4` no branch `logs`.
+Parei por: fim da rodada.
+```
+
+| Jogo, braço | Quadro médio / mediana / p95 (ms) | `1% low` (FPS) | `>40 ms` (/min) | `OnCPUWrite` (n/s; espera ms/s) | `slow writes/s` (soma dos núcleos) | Coletadas sem trava/s | Lotes sem / com `CatchUpRender`/s | Imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ocarina `mirror` | 31,8 / 30,9 / 38,0 | 23,8 | 22 | 24 338; 118,7 | 0,82 M | — | — | certa |
+| Ocarina `collect-clean` | 31,9 / 30,8 / 37,8 | 24,2 | 24 | 13 937; 20,3 | 1,90 M | 1,10 M | 784 / 337 | certa |
+| Ocarina `collect-all` | 32,4 / 31,3 / 38,8 | 23,7 | 40 | 3 106; 5,1 | 1,87 M | 1,09 M | 715 / 318 | certa |
+| FE `mirror` (r1 / r2) | 38,0 / 37,8 (med 37,3 / 37,2) | 17,8 / 19,3 | 392 / 430 | 65 311 / 67 103; 847 / 859 | 1,19 M / 1,20 M | — | — | certa |
+| FE `collect-clean` (r1 / r2) | 43,7 / 43,8 (med 43,4 / 43,3) | 19,7 / 18,5 | 1365 / 1365 | 10 005 / 9 878; 3,6 / 3,8 | 10,41 M / 10,38 M | 9,62 M / 9,59 M | 853 / 235; 877 / 202 | certa |
+| FE `collect-all` (r1 / r2) | 43,9 / 43,8 (med 43,5 / 43,5) | 19,7 / 20,3 | 1371 / 1368 | 0 / 0; 0 / 0 | 10,42 M / 10,38 M | 9,64 M / 9,61 M | 851 / 185; 847 / 238 | certa |
+
+- **FE:** com os dois `collect-*`, o quadro sobe ~6 ms (37,9 → 43,8 ms, média das rodadas), e a mediana vai a ~43,4 ms, quase todo quadro acima de 40 ms (`>40 ms/min` de ~410 a ~1365). A espera do `OnCPUWrite` cai como previsto (de ~850 ms/s para 3,7 ms/s no `collect-clean` e 0 no `collect-all`). Na mesma janela, `slow writes/s` vai de 1,2 M para 10,4 M (×8,7); `back` cai de ~70 % para ~61 %, `render` de ~28 % para ~24 %. Ruído entre as rodadas: ≤ 0,2 ms de quadro em cada braço.
+- **Ocarina:** sem diferença de quadro na janela de uma partida (31,8 / 31,9 / 32,4 ms); a espera do `OnCPUWrite` cai de 119 para 20 e 5 ms/s; `slow writes/s` de 0,82 M para ~1,9 M (×2,3). `collect-all` com `>40 ms/min` 40 contra 22 a 24 (uma partida só; não separado do ruído).
+- **Linha `Held write collect`:** `semaphore acquires` 0/s e `with a collected write not applied` 0/s nos 7 braços `collect-*`, em todas as janelas lidas (não vi acquire de semáforo nenhum nos dois jogos).
+- **Conferências:** `[HeldWriteAnswer] held_write_answer=collect-*` uma vez em cada log `collect-*`; `the mirror said held` 0; `[SessionLifecycle]` `refused_remaps=0`, `violations=0` nos 9 logs; nenhuma linha de validação (camada não ligada). **Limpeza de 10.55:** nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` nem `[D1] EDEN_D1_TICKFRAME_INVALIDATE`, e nenhum `e2_draw_path=` nem `e2_buffer_handoff=` em nenhum dos 9 logs.
+- **Imagem:** certa nos 9 braços, a olho no print da rota (`step-09.png` no Ocarina, `step-01.png` no FE); nenhum travamento.
+- **Hipótese (não medida):** é a Armadilha C de 10.56 item 3. O salto de `slow writes/s` acompanha a queda de `OnCPUWrite` e come o ganho no FE.
+- **Não rodou:** a linha `Held write answers (11.3…)` (só no nível `Full`, fora do `medio`); Bananza e Pokopia; segunda partida do Ocarina por braço; perfil de CPU e ETL (com o usuário).
+- **Logs:** zip `cdabbb4` no branch `logs`.
