@@ -3,14 +3,14 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: A/B do EXP35, quando entrar no `dev` (`critical-path-study.md` 10.53 item 2, 10.54)
+## 1. Agora: A/B do `flush_clean_on_e` (`critical-path-study.md` 10.60, 10.63, 10.64)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Pronto: relato `critical-path-study.md` 10.59 e a linha do EXP35 em `windows-pending.md` (commit mínimo), build do `dev`
-  atual. Braços: `held_write_answer=mirror` (padrão), `=collect-clean` e `=collect-all`; FE na praça, duas
-  rodadas alternadas, e Ocarina embaixo da sacada, `medio`. Ler também `slow writes/s` (`Guest callbacks by core`)
-  e a linha `Held write collect`; pare se a imagem errar.
-- Na mesma build, conferir que a limpeza de 10.55 vale no log: nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` ou
-  `[D1] EDEN_D1_TICKFRAME_INVALIDATE`, e a linha `Render thread` sem os trechos `e2_draw_path=` e `e2_buffer_handoff=`.
+- Build do `dev` em `b4f935e` ou depois, `Release`, `medio`. Ocarina embaixo da sacada (duas partidas por braço,
+  alternadas) e FE na praça (duas rodadas): `off` contra `EDEN_POLICY=flush_clean_on_e=on`. Uma partida extra de cada
+  jogo com `on` e `native_read_back=trap-early-check`.
+- Por braço: quadro, `1% low`, `>40 ms/min`, `Threads:`, `E waited for R` por sítio (`memory flush` é o alvo: 28,2 ms/s no
+  Ocarina em 10.52) e a linha `Flush clean on E` (pulados e presos por motivo). No braço com check: `differing` deve dar 0.
+- **Pare e diga** se a imagem errar ou o check achar diferença.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta

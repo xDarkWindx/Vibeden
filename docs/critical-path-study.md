@@ -1826,3 +1826,12 @@ Parei por: fim da entrega.
 - **Não rodou:** build integrado, jogo e A/B (nuvem não roda); `frame-stats-harness` e `gpu-written-lists-harness` (o código
   tocado não entra neles); mutante da fiação em `vk_rasterizer.cpp` (nenhum harness a cobre; a cobre só a medida e o
   `trap-early-check`).
+
+### 10.64 Leitura de `10.63` (`flush_clean_on_e`) e a rodada seguinte (planejador, 2026-11-27; sobre `b4f935e`)
+
+- **Aprovado na pré-revisão.** A marca de `SessionGpuWrittenPages` é de E antes do pacote (`10.63`, com `arquivo:linha`);
+  a metade de textura só pula com R sem trabalho pendente, como na referência; o filtro novo de páginas de report só é
+  alocado com `on`. Conferido no `dev`: `msvc-check` (base `54c38eb`) 9 arquivos, 0 achados; `stats_sites`, docs e
+  índice limpos. A fiação no rasterizador não tem caso (não compila na nuvem): o `trap-early-check` da rodada cobre.
+- **Rodada do testador já pode rodar** (`handoff-tester.md` 1): `off` contra `on`, sem esperar o delta do EXP35.
+
