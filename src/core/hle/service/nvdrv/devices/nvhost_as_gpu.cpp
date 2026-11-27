@@ -167,7 +167,9 @@ NvResult nvhost_as_gpu::MapNative4K(u32 handle_id, u64 address, u64 buffer_offse
     mapping.offset = static_cast<s64>(address);
     const auto result = MapBufferEx(mapping);
     if (result != NvResult::Success) {
-        nvmap.UnpinHandle(handle_id);
+        // 10.35: MapBufferEx's Busy (10.32's refusal in the shutdown's unmap window) comes before its pin; unpinning
+        // then would drop a pin this request never took.
+        if (result != NvResult::Busy) nvmap.UnpinHandle(handle_id);
         IoctlFreeSpace release{};
         release.offset = address;
         release.pages = reservation.pages;
@@ -228,7 +230,8 @@ NvResult nvhost_as_gpu::MapNativeImage(u32 handle_id, u64 buffer_offset, u64 siz
     if (result == NvResult::Success) {
         address = reservation.offset;
     } else {
-        nvmap.UnpinHandle(handle_id);
+        // 10.35: as in MapNative4K, Busy comes before MapBufferEx's pin.
+        if (result != NvResult::Busy) nvmap.UnpinHandle(handle_id);
         IoctlFreeSpace release{};
         release.offset = reservation.offset;
         release.pages = reservation.pages;
