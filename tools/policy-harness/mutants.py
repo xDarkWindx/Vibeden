@@ -377,7 +377,7 @@ MUTATIONS = [
     ("rdl-d1-merge-shrinks", RDL, r'ranges\[out - 1\]\.upper = \(std::max\)\(ranges\[out - 1\]\.upper, range\.upper\);', 'ranges[out - 1].upper = range.upper;'),
     ("rdl-d1-early-always-dropped", RDL, r'if \(result\.over_held != 0\) \{\n            result\.dropped = true;', 'if (true) {\n            result.dropped = true;'),
     # D1-B1 (critical-path-study.md 10.47, 10.50): the writes a Gather took and the caches did not apply, and the check after the landing.
-    ("rdl-d1-pending-ignored", RDL, r'if \(!pending_apply\) \{\n        return LandGuarded', 'if (true) {\n        return LandGuarded'),
+    ("rdl-d1-pending-ignored", RDL, r'if \(!pending_apply\) \{\n        return LandGuarded', 'if ((void)pending_apply, true) {\n        return LandGuarded'),
     ("rdl-d1-pending-not-dropped", RDL, r'result\.dropped = true;\n        result\.dropped_pending_apply = true;\n        return result;', 'result.dropped_pending_apply = true;\n        return result;'),
     ("rdl-d1-pending-read-dropped", RDL, r'    if \(entry\.early\) \{\n        for \(const Copy& copy', '    if (true) {\n        for (const Copy& copy'),
     ("rdl-d1-pending-bytes-zero", RDL, r'\{ result\.dropped_bytes \+= upper - lower; \}', '{ result.dropped_bytes += 0; }'),
