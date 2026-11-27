@@ -1551,3 +1551,23 @@ Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128
   `InvalidateGPUCache` antes (o argumento do `mirror`, agora para páginas fora de lista), e que o D1 (`10.50`) continua
   vendo essas escritas pelo `ForEachHeld`/`PendingApplies`.
 - **Ordem:** limpeza, depois EXP35 (os dois tocam `policy_registry.h`, `vk_rasterizer.cpp` e `env-switches.md`).
+
+### 10.55 Relato: limpeza de 10.52 (E2-3, E2-1 e a chave do D1 apagados) (codador, 2026-11-27; `a765c36..3430221`)
+
+```text
+Item: limpeza de 10.53 item 1 (aceita em 10.54). Commits: `a765c36..3430221` (3 commits: `e5d4510` E2-3, `9bc06e2` E2-1, `3430221` chave do D1). Branch `coder/cleanup-10-52`, sem push. Relato: `critical-path-study.md` 10.55.
+Harnesses: frame-stats-harness: 560 casos / 6008446 asserções, três builds (580 antes; saem 12 do E2-3, 7 do E2-1, 1 do composite_owner); policy-harness: 123 casos / 1876 asserções, seis execuções (124 antes; sai 1 do E2-3, entra 1 de política aposentada); back-stats-harness: 48 casos / 1278 asserções; stats_sites.py --check: 122 sítios, 0 problemas. list-diag-harness: não rodou (nada que ele cobre foi tocado).
+Mutações: policy-harness/mutants.py por nome, 9 de 9 derrubadas (`e2sb-*` x6, `dce-default-early-no-flush`, `dce-projection-reads-neighbour`, `retired-e2-draw-path-named` novo; controles do executor 11 de 11); composite-owner-mutants 5 de 5 (controle 0 de 6). Apagados com a política: `e2bh-*`, `e2-*` (5) e os dois scripts `e2-*-mutants.py`.
+msvc-check: `sh tools/msvc-check/run.sh a765c36`: 18 arquivos, 18 verificados, 0 parciais, 0 não verificados, 0 falhas; 0 achados.
+Não compilou na nuvem: `vk_rasterizer.cpp`, `vk_graphics_pipeline.cpp`, `vk_buffer_cache.cpp`, `renderer_vulkan.cpp`, `gpu.cpp`, `back_thread_stats.cpp` (este, pelo back-stats-harness), templates do `buffer_cache_base.h`; só `msvc-check`.
+Só o Windows confirma: build; a linha `Render thread` sem os trechos `e2_draw_path=` e `e2_buffer_handoff=`; nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` nem `[D1] EDEN_D1_TICKFRAME_INVALIDATE`; `EDEN_POLICY` com um dos dois nomes dá erro de política desconhecida.
+Custo esperado: nenhum (cada retirada deixa o caminho exatamente como estava com `off`/chave em 0; sai um teste de modo por draw postado, um OR por `ProcessCBBind` e os bools do slot).
+Lacunas locais decididas: nenhuma de contrato; ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Busca antes de apagar (0 referências em `src/` e `tools/` depois):** `e2_buffer_handoff`, `E2BufferHandoff`, `BufferDrawRecord`, `RenderBufferRetention`, `RetainForRender`, `StartBufferHandoff`, `ReplayBufferRecord`, `RecordsOnE`, `WritesOnR`, `AcquiresQueue`, `EChecksQueueRoom`; `e2_draw_path`, `E2DrawPath`, `CbufDirtyMask`, `cbuf_dirty`, `PageWordReader`, `CompactState`, `e2_mode`, `kE2DrawPathModes`; `d1_tickframe_invalidate`, `EDEN_D1_TICKFRAME_INVALIDATE`, `d1_tickframe_invalidate_off_owner`, `IsCompositeOnOwnerThread`, `IsCurrentOwner`. As duas últimas só o `TickFrame` usava; saíram com o teste de `composite_owner.cpp`.
+- **Forma:** E2-3 por reversão dos dois commits dele (`fee6b5a`, `962ca9a`, limpa); E2-1 à mão (os cinco commits dele têm vizinhos de E2-2 e E2-3 no mesmo código); `FillStages` volta a `const`, `Fill` e `CaptureHandles` perdem o parâmetro e o pacote leva o `draw_state` inteiro.
+- **Lacuna decidida (D1):** apagou-se também o comentário e a chamada de `InvalidateGPUCache` do `TickFrame` (com a chave em 0 ela já não rodava, 10.50); a proteção do pouso (`pending_applies_`, `raced after check`) não foi tocada.
+- **Teste novo:** `policy e2_draw_path and e2_buffer_handoff are retired` (nomear qualquer um é política desconhecida, erro); o mutante `retired-e2-draw-path-named` o derruba por asserção (7 casos caem com o nome de volta, entre eles o dele).
+- **Não apagado:** `e2_samples_budget` (E2-2) intacto; `findings.md` e `handoff-tester.md` seguem citando os braços medidos em 10.52 (histórico, não vigente); `docs/plan.md`, `docs/inbox/*` e `docs/handoff-planner.md` não foram editados.
