@@ -13,7 +13,8 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `bloqueado` por sucesso indevido quando o fechamento começa durante um pedido em lote (E1-A-B2) | 10.36 |
-| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `desenho` ajustado em `10.31` fechando `10.30`; pronto para experimento `E2-1` (`e2_draw_path=e2-1-state\|e2-1`) | 10.29, 10.30, 10.31 |
+| E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` no `dev` (`10.34`, aguardando A/B no Windows); `E2-2` `desenho` fechado em `10.37.2` | 10.29 a 10.31, 10.34, 10.37 |
+| D1 (`landings over held CPU writes`) | `desenho` do fix fechado (`10.37.3`, 100% entradas `early` sem `InvalidateGPUCache` antes) | 9.4, 10.24, 10.37.3 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -980,3 +981,56 @@ Parei por: um ponto de STOP (despejo de `NvMap::PinHandle`, abaixo); fim da entr
 Para fechar, o pedido inteiro precisa seguir a mesma regra do início ao fim. Eu encerraria a entrada de novos pedidos de remapeamento e deixaria os já aceitos terminarem sob a regra anterior antes de começar a reter liberações. O caso decisivo é iniciar o fechamento depois de validar o lote e antes de aplicar a primeira alteração. A resposta e o estado da memória precisam concordar.
 
 A sonda usou a fila e o registro de mapeamentos reais com a execução do pedido modelada. Confirmou a divergência, ainda sem confirmação em jogo. O defeito anterior na tentativa de recuperar espaço quando a memória de endereçamento encheu fica para investigação separada.
+
+### 10.37 Desenho fechado de `E2-2` (pelos `ms/s` de `10.24`) e diagnóstico + desenho do fix de `D1` (Neon, 2026-11-27; sobre `7d5026f`)
+
+#### 10.37.1 Ranking real de `E waited for R (spin + sleep)` em `10.24` (`226a9cf`, Ocarina `140111` e FE `140806`)
+
+Medido nas linhas `Render thread` de `10.24` (sem dupla contagem):
+
+| Sítio (`E waited for R`, spin + sleep, `ms/s`) | Ocarina (`140111`) | FE (`140806`) | Chamadas/s (Ocarina / FE) | Causa raiz verificada no código |
+| --- | --- | --- | --- | --- |
+| `lend draw` + `parked for lent body` | `1,8 + 13,7–15,9` (**`15,5–17,7`**) | `45,1–46,1 + 23,0–23,5` (**`68,6–69,1`**) | `845–951/s` / `252–293/s` | **91% no FE (`267/s`) e ~99% no Ocarina são `samples_budget_refused`!** (`27/s` no FE são `handle table GPU-modified` com `Finish` `14,6 ms/s`) |
+| `query` catch-ups | **`19,7–29,1`** (`2,5–8,0` sono) | `0,4–0,5` | `1.635–1.724/s` / `132–134/s` | **`samples_budget_refused` (`2.016–2.033/s` no Ocarina!)** — trava no limite de `256` passos embora `Sample segments` tenha **`0/s` drenos** |
+| `memory flush` catch-ups | **`21,2–22,6`** (`4,5–5,1` sono) | `0,0` | `594–600/s` / `2–3/s` | `FlushRegion` / `FlushRegionForRead` / leituras de lista em `E` |
+| `blit or copy` catch-ups | `0,5–0,8` | **`13,1–13,8`** (`0,9–1,0` sono) | `143–148/s` / `298–302/s` | `AccelerateSurfaceCopy` / `AccessAccelerateDMA` / `AccelerateInlineToMemory` (`vk_rasterizer.cpp:4724, 4733, 4782`) |
+| `wait for idle` catch-ups | `5,1–5,3` | `0,0` | `966–993/s` / `0/s` | `WFI refused other sync` (`1.402–1.457/s`) |
+| `draw slot` + `packet slot` | `2,0–2,9` | `2,8–2,9` | high-water `63/64` | Anel de 64 slots (menor que o topo) |
+| **Total `E waited for R`** | **`66,5–80,0 ms/s`** | **`85,6–87,1 ms/s`** | | **`DrawIndirect`, `DescriptorRoom` e `StorageScatter`: `0/s` nos dois jogos!** |
+
+**Retirada sobre `10.29.2`:** `DrawIndirect` e `DescriptorRoom` deram **`0/s` em Ocarina e FE** (`10.24`), então saem da prioridade de `E2-2`. O grande gargalo comum de `E → R` nos dois jogos é **`samples_budget`** (**`~55 ms/s` no FE** e **`~35–47 ms/s` no Ocarina**!).
+
+#### 10.37.2 Desenho de `E2-2` (atrás de `e2_draw_path=e2-2`, incluindo `e2-1` ou `e2-1-state` conforme o A/B de `E2-1`)
+
+Duas mudanças cirúrgicas, ambas verificadas no código:
+
+1. **`E2-2a` — Não cobrar nem preparar `ZPassPixelCount64` quando `zpass_pixel_count_enable == 0` (`vk_rasterizer.cpp:2030, 2495, 2587, 3036`):**
+   - Hoje `TryPostDraw` (`:2030`) cobra `-1 slice` e `-1 bank_slot` em `samples_budget` em **100% dos draws** (`102.533/s` no FE, onde `Sample segments` só tem `110/s` reports, `1/s` pacote de 256 passos e `0/s` drenos!), fazendo `room.slices` bater em `Margin (1)` `267 vezes/s` no FE e mandando draws comuns por `LendDraw` (`45,1 ms/s` + `~15 ms/s` parked!).
+   - Verificado em `query_cache.h:204–216` e `vk_query_cache.cpp:332–339`: quando `regs.zpass_pixel_count_enable == 0`, `CounterEnable(ZPassPixelCount64, false)` chama apenas `PauseCounter()` (`EndQuery` + `ledger.Pause()`), que **nunca aloca fatia, nunca aloca slot de banco, nunca sela e nunca drena**. O mesmo vale para `Clear` (`TryPostClear:2495` / `ClearOn:3036`).
+   - **Mudança:** sob `e2-2`, só chamar `samples_budget.TryReserveDraw` / `TryReserveClear` em `E` e `query_cache.PrepareCounter(ZPassPixelCount64)` em `R` quando `regs.zpass_pixel_count_enable != 0`. `CounterEnable(..., false)` continua rodando em `R` normalmente para pausar se o draw anterior estava ativo.
+   - **Alvo previsto (hipótese):** **FE** `samples_budget_refused` `267/s → ~0/s` (**`−45` a `−55 ms/s` em `GPUBack`**, ~1,5–2,0 ms/quadro no FE); **Ocarina** elimina a cobrança fantasma nos ~60% de draws com `zpass_pixel_count_enable == 0`.
+
+2. **`E2-2b` — `SamplesPostBudget` antecipa e paga selos por limite de `256` passos/relatórios em `R` (`render_view.h:1535–1696, 1774–1776`, `vk_query_cache.cpp:526–589`):**
+   - No Ocarina (`10.24`), `414/s` selos por `256` passos e `65/s` por reset em cauda cheia ocorrem com `0/s` drenos, mas `SamplesPostBudget` recusa em `room.slices <= 1` e dispara `1.700/s` `CatchUpRender(Query)` (`19,7–29,1 ms/s`) + `LendDraw`.
+   - Verificado em `vk_query_cache.cpp:540–589`: quando `ledger.InFlight() < MaxPackets` e `!diagnose_values`, `Checkpoint()` em `R` **não toma `buffer_cache.mutex` nem `texture_cache.mutex`, não chama `Drain()` nem `Finish()`, e usa só `scheduler` + `compute_pass_descriptor_queue`** (ambos de posse exclusiva de `R` enquanto `R` roda, e executando antes do lock de `texture_cache` em `vk_rasterizer.cpp:2580–2589`).
+   - **Prova do invariante (zero dreno em `R`):**
+     - Quando `!diagnose_values`, `room.packets > Margin + 1` e `room.bank_slots > Margin`: se `room.slices <= Margin` (em `TryReserveStep` ou `TryReserveReset`), o orçamento **paga 1 pacote (`--room.packets`) e recarrega `room.slices = MaxSlices`**, **sem** zerar `room.reports`, **sem** limpar `room.regions` (mantido como superconjunto) e **sem** desligar `room.tail_has_report` (conservador). Análogo para `room.reports <= Margin` em `TryReserveQuery`: paga `--room.packets` e recarrega `room.reports = MaxReports` (sem mexer em `room.slices` nem `room.regions`).
+     - Pela desigualdade `floor((init + R_steps) / 256) <= floor((init + B_steps) / 255)` (e `257` vs `256` em relatórios), o número real de selos em `R` nunca excede os pacotes pagos pelo orçamento → `ledger.InFlight()` nunca atinge `MaxPackets (64)` e `samples_drains_in_posted_packet` permanece **estritamente 0**.
+     - `SealOnRenderIsDefect` (`render_view.h:1774`) passa a aceitar `SealCause::Slices`, `SealCause::Reset` e `SealCause::Full` sob `e2-2` (mantendo `SealCause::Other` e `samples_drains_in_posted_packet == 0` como erro duro!). Com `diagnose_values == true`, o orçamento mantém o comportamento conservador antigo.
+   - **Alvo previsto (hipótese):** **Ocarina** derruba os `1.700/s` `CatchUpRender(Query)` e `845–951/s` `LendDraw` (**`−30` a `−40 ms/s` em `GPUBack`**, ~1,0–1,5 ms/quadro no Ocarina).
+   - **O que derruba `E2-2`:** qualquer `samples_drains_in_posted_packet > 0`, `SealCause::Other > 0`, erro de occlusion/queries/imagem, ou queda de `E waited for R` < 30 ms/s nos dois jogos.
+   - **Verificação na nuvem:** casos puros de `SamplesPostBudget` em `frame-stats-harness` (incluindo o caso adversarial onde `R` está atrasado nos passos reais e sela só depois do wrap do orçamento, provando `real_seals <= budget_paid_packets` e `in_flight < MaxPackets`, mais o caso `zpass_pixel_count_enable == 0` consumindo 0 fatias/slots e `diagnose_values == true` recusando no limite) + mutantes + `msvc-check` (0 achados).
+
+*(Após `E2-2a+b`: se ainda restar parada relevante em `E → R`, os alvos seguintes medidos são `memory flush` `21–23 ms/s` no Ocarina e `blit or copy` `13–14 ms/s` + `handle table GPU-modified` `14,6 ms/s` no FE.)*
+
+#### 10.37.3 Diagnóstico e desenho do fix de `D1` (`landings over held CPU writes` ≠ 0, `draw-path-plan.md` 32.216)
+
+- **Causa raiz verificada nos logs (`10.24`) e no código (`buffer_cache.h:175, 633–692, 832`):**
+  - **100%** dos avisos `[ReadBack] landed ... bytes over CPU writes still held` no Ocarina (`40–66`/relatório, até `51 KB`) e no FE (`60–65`/relatório, até `27 KB`) são de entradas **`early`** pousadas fora da operação de sincronia (`BufferCache::TickFrame:175` e `BufferCache::ReadTrapFlushArea:832`) **sem aplicar antes as escritas seguradas da CPU (`Core::GPUDirtyMemoryManager`)**.
+  - Como `held_write_answer=mirror` (e `last_address` em `memory.cpp:967`) segura a escrita da CPU sem chamar `OnCPUWrite` → `read_downloads.Replace`, `LandReadDownload` grava bytes mais velhos da GPU por cima dos bytes novos da CPU em memória do convidado (`buffer_cache.h:662`).
+- **Correção exata (classe: contrato/coerência, sem custo por draw):**
+  1. Em `RasterizerVulkan::TickFrame()` (`vk_rasterizer.cpp:4535`, fora dos locks de cache), chamar `gpu.InvalidateGPUCache()` uma vez por quadro **antes** do bloco de `buffer_cache.mutex` (`RecordEarlyDownloads` + `buffer_cache.TickFrame`), aplicando as escritas seguradas (via `OnCPUWrite` → `read_downloads.Replace`) antes de pousar ou gravar cópias `early`.
+  2. Em `BufferCache::LandReadDownload()` (`buffer_cache.h:633–691`), consultar `SessionDirtyGuardRegistry()` **sempre** (não apenas com estatísticas `medio` ligadas; só roda nos ~23–145 pousos/s, 4 guardas sem disputa):
+     - **Se `entry.early == true` e qualquer subfaixa do pouso cruza `ForEachHeld`:** **descartar o pouso dessa entrada `early`** (sem `WriteBlockUnsafe` e sem `gpu_modified_ranges.Subtract`, devolvendo o staging ao `async_buffers_death_ring` e contando em `read_early_dropped_over_held`). Exato para escritas de 1 byte e qualquer `held_write_grain`: os bytes ficam `gpu_modified` e armados, e uma leitura real passa pela operação de sincronia (que chama `InvalidateGPUCache()` antes).
+     - **Se `entry.early == false`** (leitura ativa em `FinishRead`, após `OnCPURead` já ter chamado `InvalidateGPUCache()`): se outra thread escreveu durante a espera da GPU (`over_held != 0`), continuar contando e logando em `read_back_landed_over_held` e pular a escrita sobre a interseção segurada (não sobrescrever os bytes novos do convidado).
+- **Verificação:** teste puro no `frame-stats-harness` provando que (a) entrada `early` sobre escrita segurada não altera a memória do convidado nem remove `gpu_modified_ranges`, liberando o staging e incrementando `read_early_dropped_over_held`; (b) entrada `early` sem sobreposição pousa normalmente; no Windows (`medio`), `landings over held CPU writes` cai para **0** (com `read_early_dropped_over_held` contado na linha `Read back early`).
