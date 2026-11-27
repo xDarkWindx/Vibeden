@@ -12,7 +12,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
-| E1 Parte A | `bloqueado` pelo reaproveitamento de endereços fixos durante o fechamento (E1-A-B2) | 10.26 |
+| E1 Parte A | `bloqueado` por confirmação indevida de remapeamento em lote durante o fechamento (E1-A-B2) | 10.33 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `desenho` ajustado em `10.31` fechando `10.30`; pronto para experimento `E2-1` (`e2_draw_path=e2-1-state\|e2-1`) | 10.29, 10.30, 10.31 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
@@ -916,3 +916,11 @@ Parei por: um ponto de STOP (`HeapMapper::Map`, abaixo); fim da entrega.
 - **Retirada (teste):** o caso de 10.19 "a Map over a held GPU VA Unmap is written; the held Unmap runs at the drain" afirmava o comportamento que 10.26 condenou; virou o caso (b).
 - **Testes:** reais o `SessionLifecycle`, a fila e a lista de donos; modelos da SMMU, do VA da GPU e do alocador de VA com o portão escrito como o real. (a) `AllocateSpace` fixo no mesmo endereço e por cima dele, com o `Free` retido: 6 recusas, 3 avisos, o `Free` roda uma vez no dreno e o endereço volta a valer depois; (b) `Map` no VA da GPU e na SMMU sobre liberação retida: recusados, a lista segue lida e o dreno desmapeia só o antigo; (c) mapas e reserva vizinhos, dos dois lados: aceitos; (d) fora da janela (rodando, e com a janela fechada cedo e pedidos ainda na fila): nada recusado. Mutação da correção (`refuse-never`) derruba (a) e (b); `refuse-outside-window`, (d); `refuse-any-held` e `overlap-inclusive`, (c). Mutantes novos: `refuse-never`, `refuse-outside-window`, `refuse-any-held`, `refuse-unnoted`, `overlap-inclusive`, `refused-uncounted`, `refused-silent`, `refused-not-rate-limited`, `summary-refused-missing`. Surpresa: um `REQUIRE` dentro da fase, sob o `REQUIRE(Shutdown(...))`, vira exceção e erro do executor (não morte por asserção); trocado por `CHECK`. E um caso novo que roda um `MapSparse` antes da janela sem conferir `UnmapBodiesInFlight() == 0` travava sob `enter-not-counted` (contador negativo, `BeginUnmapDeferral` espera para sempre); entrou o `REQUIRE` que os casos de 10.23 já usam. Não determinístico, fora do tocado: numa execução inteira, `disarm-keeps-draw-thread` saiu como erro do executor (abort -6 depois de 3 asserções falhas no caso concorrente de TSan de 10.7), e nas outras duas inteiras e em 3 de 3 sozinho foi derrubado por asserção; a lista seguinte rodou por nome (70 de 70).
 - **Não reproduzido nem medido:** nada roda o fechamento na nuvem.
+
+### 10.33 Parecer do último delta de E1-A-B2 sobre `9dfe1576` (revisor, 2026-11-26)
+
+**O E1 segue aberto.** A proteção recusa a nova reserva quando já existe uma liberação pendente. Falta o caso em que um único pedido libera uma faixa e logo pede outro mapeamento para o mesmo endereço.
+
+Nesse caso, a validação inicial aceita o lote. A primeira operação deixa a liberação pendente, a segunda é recusada, e o serviço pode confirmar o pedido inteiro como concluído. O jogo pode usar o endereço acreditando que a memória nova está disponível, enquanto a GPU ainda enxerga a antiga. Uma sonda confirmou a divergência entre o registro do serviço e a memória que estaria visível. O efeito em jogo segue sem confirmação.
+
+Para completar o fechamento, eu recusaria o lote conflitante inteiro antes que ele altere qualquer faixa ou referência. O critério é simples: o pedido só pode informar sucesso se o mapeamento aceito for o que a GPU de fato enxergará. Conferir um lote que libera e remapeia a mesma faixa e outro que modifica faixas vizinhas.
