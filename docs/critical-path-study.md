@@ -1638,3 +1638,39 @@ Três armadilhas concretas encontradas antes da rodada do `EXP35`, mais o retrat
    - Ordem dos experimentos do Passo 2 (maior alavanca limpa primeiro no Ocarina): **(2a) `OCCL_LEAN`** → **(2b) uniform
      bank flagged (`EXP9`/`BANK_FLAGGED`)** → **(2c) postar `DispatchCompute` / esperas `query`+`flush`**.
 
+### 10.57 Revisão do plano e ajuste fino do Passo 2 (Neon, 2026-11-27; sobre `5e83cad`)
+
+Conferência de `docs/plan.md`, `inbox/reviewer.md`, `windows-pending.md`, dos logs `10.52` e do código real de
+`BindHostGraphicsUniformBuffer` e `FlushRegion`:
+
+1. **`OCCL_LEAN` já medido nos nossos logs (`10.52`, linha `Draw ends (D4)`, sensor `NoteOcclLeanCandidate` em `vk_rasterizer.cpp:3546`):**
+   - **FE na praça:** `41.035 / 87.314` draws/s (**47,0%** elegíveis).
+   - **Ocarina embaixo da sacada:** `29.712 / 79.577` draws/s (**37,3%** elegíveis).
+   - **Ressalva:** no `xFritchx`, `FRITCHII_OCCL_LEAN` vem `default 0` (`switches.md:2838`). O experimento aqui deve
+     incluir o contador de UBOs/texturas do estágio 4 realmente pulados por draw elegível, para medir se o ganho está na
+     CPU (`GPUBack`/`GPURender`) ou na GPU.
+2. **Retirada de `EXP9` / `BANK_FLAGGED` da fila `2b` — trocado por `UniformRangeKept` (`EXP92`) + `EXP18=4`:**
+   - Verificado no código (`buffer_cache.h:1941–2045`): não temos o loop de comparação por página de `native_bank`
+     (`0x10000`) que o `EXP9` otimiza no `xFritchx`. Os `70 ms/s` do nosso `BindHostGraphicsUniformBuffer` vêm do ramo
+     `use_fast_buffer` (`ReadBlockUnsafe` `26,4 ms/s`, `StagingBufferPool::Request` `5,8 ms/s`) e `TouchBuffer`
+     (`5,9 ms/s`).
+   - O porte aplicável aqui é o reuso O(1) de slice fast-UBO (`UniformRangeKept`, `xLichx` `buffer_cache.h:2619`,
+     invalidação por bitmap de página escrita, **sem** hash por draw) + `EXP18=4` (tocar LRU 1× por quadro).
+3. **`ONEF_FLUSH_E` sobe para junto de `OCCL_LEAN` (antes de `OP_DISPATCH`):**
+   - Em `10.52` (Ocarina), `FlushRegion` (`vk_rasterizer.cpp:3587`) chama `CatchUpRender(MemoryFlush)` `610/s`
+     (**`28,2 ms/s`** na `GPUBack`). Pular `CatchUpRender` quando `!SessionGpuWrittenPages().Any(addr, size)` e sem
+     imagem/query marcada em `R` (como `OneFollowerFlushClean`, `xFritchx` `vk_rasterizer.cpp:6709`) custa ~30 linhas e
+     ataca `28,2 ms/s` antes do porte grande de `OP_DISPATCH` (`63–108 ms/s`).
+4. **Ordem revisada do Passo 2 e critério de acúmulo:**
+   - **(2a) `OCCL_LEAN`** (47% FE / 37% Ocarina) + **(2b) `ONEF_FLUSH_E`** (`28,2 ms/s` Ocarina, ~30 linhas) →
+     **(2c) `UniformRangeKept` + `EXP18=4`** (`70 ms/s` Ocarina / `44 ms/s` FE) → **(2d) `OP_DISPATCH`** (`63–108 ms/s`)
+     + **teste do PGO (`SL-0`)** mais cedo (única alavanca que encolhe todas as fatias da `GPUBack` de uma vez).
+   - Como a `GPUBack` está pulverizada em ~8 fatias de `25–108 ms/s`, o salto de ~30 para ~18–20 ms virá da **soma** de
+     cortes de 1,5–3 ms (manter ganho limpo ≥ 1,0–1,5 ms acima do ruído; apagar ~0 ms).
+5. **Limpeza de caixas/docs para o planejador:**
+   - `docs/inbox/reviewer.md`: remover Peça 3 (`E2-3`, apagado em `10.55`) e Peça 1 (`E2-2`, experimento `off` sem
+     promoção); deixar só o delta do `D1` (ativo no padrão).
+   - `docs/plan.md` (§1–§3) e `docs/windows-pending.md`: tirar referências velhas a `E2-1`, `E2-3`, A/B já rodado do
+     `E2-2` e chave apagada do `D1`; alinhar §1/§2/§3 com `EXP35` → Passo 2 (`10.57`).
+
+
