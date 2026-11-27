@@ -1065,3 +1065,56 @@ Fecha a transição entre validação e aplicação apontada em `10.36` para **t
 3. **Verificação na nuvem (`src/tests/video_core/session_lifecycle.cpp`, `-O2`, TSan, ASan+UBSan + mutantes em `session-lifecycle-mutants.py` + `msvc-check`):**
    - **Caso decisivo de `10.36` (para `Remap` e `NativeRemap`):** thread A entra em `EnterMapRequest()`, valida lote que libera e remapeia a mesma faixa e para numa barreira antes da primeira alteração; thread B chama `BeginUnmapDeferral()` (liga `block_map_requests` e bloqueia em `in_flight_map_requests == 1` mantendo `IsDeferringUnmaps() == false`); thread C tenta novo lote e recebe `Busy` imediato (`refused_remaps == 1`, zero mutação); barreira solta thread A, que aplica todo o lote com sucesso (`Success`, estado da GPU == registro do serviço) e sai do guarda; só então thread B desbloqueia e abre `defer_unmaps == true`.
    - Mutantes dedicados: não bloquear em `in_flight_map_requests`, abrir `defer_unmaps` antes de drenar `in_flight_map_requests`, ignorar `!map_request`, não limpar `block_map_requests` em `EndUnmapDeferral`.
+
+### 10.39 Relato: A/B do experimento `e2_draw_path` (E2-1, 10.34) no Ocarina e no FE (testador, 2026-11-27; build `130b9023`)
+
+Build `130b9023`, Release, perfil `medio`. Os braços com a sonda rodaram com `EDEN_POLICY=e2_draw_path=e2-1-state` e
+`=e2-1` (log `custom`). Ocarina embaixo da sacada (`ocarina-under-balcony.json`), uma partida por braço. FE na praça
+(`fe-plaza.json` pelo `fe_arm.py`, `debug-server.md` 4.9), duas rodadas alternadas `off`, `e2-1-state`, `e2-1`.
+Janela de 30 s, do `quit` − 36 ao `quit` − 6 (5 a 35 s depois do `wait_stable`); `perf_report.py --from/--to`. As
+linhas de relatório são a média dos 7 ou 8 relatórios da janela. Tempos em segundos de log. "Chegada" é o primeiro
+relatório `Back thread` com 100 draws/s ou mais; ele cobre os 4 s anteriores. Logs `20261127-0646..0731` no zip
+`9795ade` do branch `logs` (`2026-11-27/vibeden-logs-20261127-073726.zip`).
+
+**Ocarina** (06:46 a 06:51):
+
+| Braço | janela (s de log) | quadro (ms, média / mediana / p95) | `1% low` | `>40 ms/min` | `Threads:` trabalho front / back / render (+giro render) | game | `OnCPUWrite` espera (us/s) | imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 59,8–89,8 | 30,2 / 30,0 / 33,3 | 25,9 | 2 | 46,9 / 79,2 / 36,5 (+37,4) | 88,9 | 109 524 | certa |
+| `e2-1-state` | 55,4–85,4 | 30,0 / 29,7 / 33,2 | 26,8 | 0 | 48,0 / 78,8 / 37,4 (+36,6) | 87,8 | 113 009 | certa |
+| `e2-1` | 56,4–86,4 | 30,5 / 30,2 / 33,5 | 25,5 | 6 | 47,0 / 78,2 / 37,0 (+36,6) | 87,6 | 148 113 | certa |
+
+**FE** (07:19 a 07:31; a 1ª linha de cada braço é a rodada 1):
+
+| Braço | chegada → janela (s de log) | quadro (ms, média / mediana / p95) | `1% low` | `>40 ms/min` | `Threads:` trabalho front / back / render (+giro render) | game | `OnCPUWrite` espera (us/s) | imagem |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `off` | 33,9 → 46,3–76,3 | 39,2 / 39,0 / 44,6 | 21,5 | 654 | 40,9 / 70,2 / 28,9 (+38,7) | 64,5 | 825 610 | certa |
+| `off` | 33,7 → 48,4–78,4 | 40,9 / 40,5 / 49,9 | 15,7 | 776 | 41,9 / 70,7 / 28,5 (+38,9) | 65,4 | 777 526 | certa |
+| `e2-1-state` | 33,1 → 46,1–76,1 | 38,8 / 39,3 / 43,5 | 21,6 | 677 | 41,7 / 67,7 / 28,2 (+36,7) | 64,6 | 892 138 | certa |
+| `e2-1-state` | 33,6 → 48,4–78,4 | 39,6 / 40,4 / 43,6 | 21,3 | 860 | 41,6 / 65,8 / 28,1 (+34,6) | 63,9 | 872 867 | certa |
+| `e2-1` | 33,3 → 48,1–78,1 | 39,0 / 39,5 / 43,5 | 21,9 | 699 | 42,9 / 67,1 / 28,2 (+36,5) | 64,0 | 926 483 | certa |
+| `e2-1` | 33,3 → 47,9–77,9 | 38,9 / 39,5 / 43,3 | 22,1 | 712 | 42,4 / 66,6 / 28,4 (+36,2) | 64,1 | 941 782 | certa |
+
+- **Ruído no FE (mesmo braço, duas partidas):** quadro médio 1,7 ms no `off` (o `off` da rodada 2 teve um trecho a
+  ~43 ms de +25 a +29 s da chegada; `1% low` 15,7), 0,8 ms no `e2-1-state` e 0,1 ms no `e2-1`. Médias por braço:
+  40,1 / 39,2 / 39,0 ms. O `>40 ms/min` acompanha a mediana colada em 40 ms e muda centenas por partida.
+- **`OnCPUWrite`:** ~63 000 a 65 000/s no FE, igual nos três braços. A espera fica em 778 a 826 ms/s no `off`, 873 a
+  892 no `e2-1-state` e 926 a 942 no `e2-1`, a mesma ordem nas duas rodadas. No Ocarina, 110 / 113 / 148 ms/s, em uma
+  partida. `prepare draw` por draw no FE: 91 a 95 us (`off`), 104 a 109 (`e2-1-state`), 111 a 112 (`e2-1`).
+- **Conferências pedidas (verificado nos logs):** `[E2DrawPath]` sai uma vez em cada braço com a sonda, com o modo
+  certo, e não sai no `off`. Na linha `Render thread` dos braços com a sonda, `full compares for a bind outside the
+  mask` fica em 0/s em todos os relatórios das janelas; `relocked` em 0/s no `e2-1`; `E waited for R holding a cache
+  lock` em 0 em todos os braços. `draws under one buffer lock` é igual aos `topology-only packets` no `e2-1`.
+- **Imagem:** a olho, no `step-09` (Ocarina) e no `step-01` da cena (FE), igual entre os braços de cada jogo.
+- **O FE mudou de patamar entre 06:59 e 07:10 (medido; causa não achada):** os braços da 1ª tentativa (06:51 a 06:59,
+  descartados por janela desigual) rodaram a 36,8 (`e2-1-state`), 37,5 (`e2-1`) e 37,0 ms (`off`, janela 41 s depois
+  da chegada). Tudo desde 07:10 roda a 38,8 a 40,9 ms, inclusive um `e2-1` com a janela 42 s depois da chegada (39,0).
+  Não é o ponto da cena: em todas as partidas a mediana a cada 4 s fica plana de ~13 s depois da chegada até o
+  `quit`, dentro de ~1 ms. As linhas `Threads:` (front, back, render, game, em % da janela) são as mesmas nos dois
+  lotes com o quadro ~2,5 ms mais longo; todas as threads mais lentas na mesma proporção sugerem a máquina (clock,
+  temperatura ou processo de fundo), não o emulador (hipótese; sem medida de clock). Entre os dois lotes só houve
+  edição de arquivos e leitura de logs, nada rodando.
+- **Ressalvas:** Ocarina com uma partida por braço (sem ruído medido). Partidas descartadas no FE: duas do `off` com a
+  janela na tela de dica do carregamento e uma do `e2-1` com a janela 42 s depois da chegada (`debug-server.md` 4.9).
+- **Não rodou:** a suíte `tests.exe` (fora do pedido desta rodada); o Bananza e o Pokopia (o pedido cita só Ocarina e
+  FE).
