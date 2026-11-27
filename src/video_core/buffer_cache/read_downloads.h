@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <deque>
 #include <utility>
@@ -181,6 +182,106 @@ u64 Land(const Entry<Staging>& entry, Write&& write, Clean&& clean) {
     }
     entry.clean.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });
     return written;
+}
+
+/// What LandGuarded did with an entry (docs/critical-path-study.md 10.37.3, 10.40, 10.42; draw-path-plan.md 32.216 D1).
+struct GuardedLanding {
+    /// Bytes handed to `write`.
+    u64 written{};
+    /// Bytes of the landing that lie over CPU writes still held (each byte once), and the lowest address of the first piece.
+    u64 over_held{};
+    DAddr first_over_held{};
+    /// An early entry with any byte over a held write: nothing was written or cleaned, the entry's bytes stay GPU-modified.
+    bool dropped{};
+    /// With `dropped`: the bytes the entry would have landed.
+    u64 dropped_bytes{};
+};
+
+/// Calls `visit(lower, upper, held)` for the pieces of [lower, upper) in address order, each wholly held by one of `held`
+/// (pairs of address and size, any order, may overlap) or by none.
+template <class Held, class Visit>
+void SplitByHeld(DAddr lower, DAddr upper, const Held& held, Visit&& visit) {
+    DAddr cursor = lower;
+    while (cursor < upper) {
+        // The held range that starts first at or after the cursor (or covers it).
+        bool found = false;
+        DAddr best_lower = 0;
+        DAddr best_upper = 0;
+        for (const auto& [held_addr, held_size] : held) {
+            const DAddr h_lower = (std::max)(cursor, held_addr);
+            const DAddr h_upper = (std::min)(upper, held_addr + held_size);
+            if (h_lower < h_upper && (!found || h_lower < best_lower)) {
+                found = true;
+                best_lower = h_lower;
+                best_upper = h_upper;
+            }
+        }
+        if (!found) {
+            visit(cursor, upper, false);
+            return;
+        }
+        // Extend over held ranges that touch the piece found, so overlapping ranges count once.
+        for (bool grown = true; grown;) {
+            grown = false;
+            for (const auto& [held_addr, held_size] : held) {
+                const DAddr h_lower = (std::max)(cursor, held_addr);
+                const DAddr h_upper = (std::min)(upper, held_addr + held_size);
+                if (h_lower < h_upper && h_lower <= best_upper && h_upper > best_upper) {
+                    best_upper = h_upper;
+                    grown = true;
+                }
+            }
+        }
+        if (best_lower > cursor) {
+            visit(cursor, best_lower, false);
+        }
+        visit(best_lower, best_upper, true);
+        cursor = best_upper;
+    }
+}
+
+/// Land() with the CPU writes still held (GPUDirtyMemoryManager::ForEachHeld) taken into account: a landing outside the sync
+/// operation does not apply them first, so its older GPU bytes could go over the guest's newer ones.
+///  - `entry.early` with any byte over a held write: the entry is dropped whole (no `write`, no `clean`): its bytes stay
+///    GPU-modified, so a read of them goes through the sync operation, which applies the held writes first.
+///  - otherwise every piece lands except the bytes over a held write (the guest's newer bytes stay); `clean` as in Land.
+/// Residue (10.40, declared): a write a Gather already took and the caches have not applied yet is not in `held`.
+template <class Staging, class Held, class Write, class Clean>
+GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&& write, Clean&& clean) {
+    GuardedLanding result;
+    const auto count_over_held = [&](DAddr lower, DAddr upper, bool is_held) {
+        if (is_held) {
+            result.first_over_held = result.over_held == 0 ? lower : result.first_over_held;
+            result.over_held += upper - lower;
+        }
+    };
+    if (entry.early && !held.empty()) {
+        for (const Copy& copy : entry.copies) {
+            entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
+                result.dropped_bytes += upper - lower;
+                SplitByHeld(lower, upper, held, count_over_held);
+            });
+        }
+        if (result.over_held != 0) {
+            result.dropped = true;
+            result.written = 0;
+            return result;
+        }
+        result = GuardedLanding{};
+    }
+    for (const Copy& copy : entry.copies) {
+        entry.land.ForEachInRange(copy.addr, copy.size, [&](DAddr lower, DAddr upper) {
+            SplitByHeld(lower, upper, held, [&](DAddr piece_lower, DAddr piece_upper, bool is_held) {
+                count_over_held(piece_lower, piece_upper, is_held);
+                if (!is_held) {
+                    write(piece_lower, copy.offset + (piece_lower - copy.addr), piece_upper - piece_lower);
+                    result.written += piece_upper - piece_lower;
+                }
+            });
+        });
+    }
+    entry.clean.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });
+    return result;
 }
 
 } // namespace VideoCommon::ReadDownloads

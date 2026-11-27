@@ -358,6 +358,13 @@ MUTATIONS = [
     ("rdl-budget-no-entry-bound", RDL, r'entries_in_flight < kMaxEntries && ', 'entries_in_flight <= kMaxEntries && '),
     ("rdl-budget-ignores-frame", RDL, r'bytes <= kBytesPerFrame - frame_bytes', 'bytes <= kBytesPerFrame'),
     ("rdl-budget-not-reset", RDL, r'void NewFrame\(\) \{\n        frame_bytes = 0;', 'void NewFrame() {\n        frame_bytes = frame_bytes;'),
+    # D1 (critical-path-study.md 10.42): the landing over CPU writes still held.
+    ("rdl-d1-early-ignores-held", RDL, r'if \(entry\.early && !held\.empty\(\)\) \{', 'if (false) {'),
+    ("rdl-d1-early-lands-anyway", RDL, r'result\.dropped = true;\n            result\.written = 0;\n            return result;', 'result.dropped = true;'),
+    ("rdl-d1-held-written", RDL, r'if \(!is_held\) \{\n                    write\(', 'if (true) {\n                    write('),
+    ("rdl-d1-drop-bytes-zero", RDL, r'result\.dropped_bytes \+= upper - lower;', 'result.dropped_bytes += 0;'),
+    ("rdl-d1-held-offset", RDL, r'write\(piece_lower, copy\.offset \+ \(piece_lower - copy\.addr\), ', 'write(piece_lower, copy.offset, '),
+    ("rdl-d1-held-skips-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return result;', 'return result;'),
 
 
 ]

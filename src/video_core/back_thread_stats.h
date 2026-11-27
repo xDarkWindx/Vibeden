@@ -522,6 +522,9 @@ struct Shared {
         read_early_check_differ_bytes{}, read_early_check_differ_reads{};
     /// docs/critical-path-study.md 10.3 (diag_ceiling=early-no-flush): the submits the early copies asked for and did not get.
     std::atomic<u64> read_early_flush_skipped{};
+    /// docs/critical-path-study.md 10.42 (D1): by whoever lands a read download, the early entries dropped whole because a
+    /// byte of them lay over a CPU write still held (always counted), and their bytes; they stay GPU-modified.
+    std::atomic<u64> read_early_dropped_over_held{}, read_early_dropped_over_held_bytes{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

@@ -164,3 +164,86 @@ TEST_CASE("policy native_read_back, early downloads: the staging bound per frame
     CHECK(budget.frame_bytes == 0);
     CHECK(budget.Admits(0x101, 0));
 }
+
+namespace {
+using Held = std::vector<std::pair<u64, u64>>; // addr, size
+
+struct Landed {
+    RD::GuardedLanding result;
+    Writes writes;
+    Cleans cleans;
+};
+
+Landed LandHeld(const Entry& entry, const Held& held) {
+    Landed landed;
+    landed.result = RD::LandGuarded(
+        entry, held, [&](u64 addr, u64 offset, u64 size) { landed.writes.emplace_back(addr, offset, size); },
+        [&](u64 addr, u64 size) { landed.cleans.emplace_back(addr, size); });
+    return landed;
+}
+} // namespace
+
+// docs/critical-path-study.md 10.37.3 and 10.42 (D1): a landing that does not apply the held CPU writes first.
+TEST_CASE("policy native_read_back, D1: an early entry over a held write is dropped whole", "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    entry.early = true;
+    // One byte of the second copy is held (the grain does not matter: any byte drops the entry).
+    const Landed landed = LandHeld(entry, Held{{0x3010, 1}});
+    CHECK(landed.result.dropped);
+    CHECK(landed.writes.empty());
+    CHECK(landed.cleans.empty()); // the bytes stay GPU-modified
+    CHECK(landed.result.written == 0);
+    CHECK(landed.result.over_held == 1);
+    CHECK(landed.result.first_over_held == 0x3010);
+    CHECK(landed.result.dropped_bytes == 0x120);
+}
+
+TEST_CASE("policy native_read_back, D1: an early entry with no held byte over it lands as before", "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    entry.early = true;
+    // Held writes beside it, touching its edges but not over it, and none at all.
+    for (const Held& held : {Held{}, Held{{0x0f00, 0x100}, {0x1100, 0x100}, {0x2fe0, 0x20}, {0x3020, 0x40}}}) {
+        const Landed landed = LandHeld(entry, held);
+        CHECK_FALSE(landed.result.dropped);
+        CHECK(landed.writes == Writes{{0x1000, 0, 0x100}, {0x3000, 0x100, 0x20}});
+        CHECK(landed.cleans == Cleans{{0x1000, 0x100}, {0x3000, 0x20}});
+        CHECK(landed.result.written == 0x120);
+        CHECK(landed.result.over_held == 0);
+    }
+}
+
+TEST_CASE("policy native_read_back, D1: a read's entry keeps the held bytes and writes the rest", "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    // Two held writes inside the first copy (one overlapping the other, listed out of order) and one over the second's edge.
+    const Landed landed = LandHeld(entry, Held{{0x1050, 0x20}, {0x1010, 0x10}, {0x1060, 0x20}, {0x2ff0, 0x20}});
+    CHECK_FALSE(landed.result.dropped);
+    CHECK(landed.writes == Writes{{0x1000, 0, 0x10}, {0x1020, 0x20, 0x30}, {0x1080, 0x80, 0x80}, {0x3010, 0x110, 0x10}});
+    CHECK(landed.result.written == 0x10 + 0x30 + 0x80 + 0x10);
+    CHECK(landed.result.over_held == 0x10 + 0x30 + 0x10); // 0x1010..0x1020, 0x1050..0x1080 (once), 0x3000..0x3010
+    CHECK(landed.result.first_over_held == 0x1010);
+    // The ranges still leave the GPU-modified ranges, as Land does.
+    CHECK(landed.cleans == Cleans{{0x1000, 0x100}, {0x3000, 0x20}});
+}
+
+TEST_CASE("policy native_read_back, D1: nothing held lands as Land does", "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x10}, {0x3000, 0x20}});
+    const Landed landed = LandHeld(entry, Held{});
+    const auto [writes, cleans] = LandAll(entry);
+    CHECK(landed.writes == writes);
+    CHECK(landed.cleans == cleans);
+}
+
+TEST_CASE("policy native_read_back, D1: a dropped entry leaves no fresh bytes for a later read", "[policy-pure]") {
+    // The queue gave the entry up when it was popped; nothing of it stays to be found as fresh or as landing.
+    RD::Queue<int> queue;
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    entry.early = true;
+    REQUIRE(queue.Push(entry));
+    bool dropped = false;
+    CHECK(queue.PopUpTo(5, [&](Entry& popped) { dropped = LandHeld(popped, Held{{0x1080, 4}}).result.dropped; }) == 1);
+    CHECK(dropped);
+    Cleans fresh;
+    queue.ForEachFresh(0x0, 0x4000, [&](u64 lower, u64 upper) { fresh.emplace_back(lower, upper - lower); });
+    CHECK(fresh.empty());
+    CHECK(queue.NewestOver(0x1000, 0x100).tick == 0);
+}

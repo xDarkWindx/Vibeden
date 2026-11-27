@@ -1326,6 +1326,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 differ_bytes = Take(shared.read_early_check_differ_bytes);
         const u64 differ_reads = Take(shared.read_early_check_differ_reads);
         const u64 flush_skipped = Take(shared.read_early_flush_skipped);
+        const u64 dropped_over_held = Take(shared.read_early_dropped_over_held);
+        const u64 dropped_over_held_bytes = Take(shared.read_early_dropped_over_held_bytes);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             Core::Policy::NativeReadBackEarly(read_back)) {
             STATS_LINE(Storage, Medium, false,
@@ -1334,12 +1336,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "landed before {:.0f}/s, an early copy in flight {:.0f}/s, an earlier read's download in flight "
                        "{:.0f}/s, missed (a copy of their own) {:.0f}/s, early ticks submitted by a read {:.0f}/s; staging "
                        "in flight high-water {:.2f} MiB in {} entries; checked reads {:.0f}/s ({:.2f} MiB/s), differing "
-                       "{} reads, {} bytes; early-copy flushes skipped by diag_ceiling {:.0f}/s",
+                       "{} reads, {} bytes; early-copy flushes skipped by diag_ceiling {:.0f}/s; early copies dropped "
+                       "over held CPU writes {} ({} bytes)",
                        Core::Policy::NativeReadBackName(read_back), per_s(early_entries), mib(early_bytes),
                        per_s(early_dropped), mib(early_dropped_bytes), mib(early_landed_bytes), per_s(landed_now),
                        per_s(landed_before), per_s(in_flight), per_s(read_entry), per_s(missed), per_s(late_submits),
                        static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
-                       mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped));
+                       mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped), dropped_over_held,
+                       dropped_over_held_bytes);
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.

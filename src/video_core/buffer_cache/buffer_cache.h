@@ -634,31 +634,23 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
         // The device reached the entry's tick (the reader waited for it, or a later one).
         const u8* const base = VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data();
-        // docs/draw-path-plan.md 32.216 (D1), with the medium storage line only: the CPU writes still held when the entry
-        // lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so its bytes may
-        // go over the guest's newer ones; counted and the first ones logged. Nothing held: four uncontended guards.
+        // docs/draw-path-plan.md 32.216 (D1), docs/critical-path-study.md 10.37.3 and 10.42: the CPU writes still held when
+        // the entry lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so its
+        // older bytes would go over the guest's newer ones. Always asked (about 23 to 145 landings a second: four
+        // uncontended guards, under the cache's mutex; a manager's guard is a leaf, no Gather callback runs under it).
+        // An early entry over a held write is dropped whole and its bytes stay GPU-modified (a read of them goes through the
+        // sync operation, which applies the held writes first); any other landing skips the held bytes
+        // (VideoCommon::ReadDownloads::LandGuarded). Declared residue (10.40): what a Gather already took and the caches
+        // have not applied yet is not seen by ForEachHeld, so a landing in that window still goes over it.
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
         boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
-        if (stats) {
-            Core::SessionDirtyGuardRegistry().ForEach(
-                [&held](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
-                    manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
-                });
-        }
-        u64 over_held = 0;
-        DAddr first_over_held = 0;
-        const u64 written = VideoCommon::ReadDownloads::Land(
-            entry,
+        Core::SessionDirtyGuardRegistry().ForEach([&held](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+            manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
+        });
+        const VideoCommon::ReadDownloads::GuardedLanding landing = VideoCommon::ReadDownloads::LandGuarded(
+            entry, held,
             [&](DAddr addr, u64 offset, u64 length) {
-                for (const auto& [held_addr, held_size] : held) {
-                    const DAddr lower = (std::max)(addr, held_addr);
-                    const DAddr upper = (std::min)(addr + length, held_addr + held_size);
-                    if (lower < upper) {
-                        first_over_held = over_held == 0 ? lower : first_over_held;
-                        over_held += upper - lower;
-                    }
-                }
                 device_memory.WriteBlockUnsafe(addr, base + offset, length);
                 NoteGuestWrite(addr, length);
             },
@@ -671,21 +663,40 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
             });
         async_buffers_death_ring.emplace_back(entry.staging);
         read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
+        if (landing.dropped) [[unlikely]] {
+            // Counted always (nothing is discarded silently, AGENTS.md 5.1); the entry left read_downloads when it was
+            // popped and no range of it was cleaned, so the next read finds nothing fresh and the bytes stay GPU-modified.
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held_bytes,
+                                        landing.dropped_bytes);
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[ReadBack] an early download (tick {}) dropped: {} of its {} bytes lie over CPU writes "
+                            "still held, the first at {:#x}; they stay GPU-modified for a read's sync operation "
+                            "(draw-path-plan 32.216 D1); {} in this session",
+                            entry.tick, landing.over_held, landing.dropped_bytes, landing.first_over_held, note.total);
+            }
+            return;
+        }
         if (stats) {
             VideoCommon::BackStats::Add(entry.early ? VideoCommon::BackStats::shared.read_early_landed_bytes
                                                     : VideoCommon::BackStats::shared.read_back_landed_bytes,
-                                        written);
-            if (over_held != 0) [[unlikely]] {
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held, 1);
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held_bytes, over_held);
-                static Common::LogBudget budget{4};
-                if (const auto note = budget.Next(); note.log) {
-                    LOG_WARNING(HW_GPU,
-                                "[ReadBack] a read download (tick {}, {}) landed {} bytes over CPU writes still held, "
-                                "the first at {:#x}: the guest's newer bytes there may be lost (draw-path-plan 32.216 "
-                                "D1); {} in this session",
-                                entry.tick, entry.early ? "early" : "a read's", over_held, first_over_held, note.total);
-                }
+                                        landing.written);
+        }
+        if (landing.over_held != 0) [[unlikely]] {
+            // A read's landing (FinishRead): another thread wrote while the device ran. The held bytes were skipped.
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_over_held_bytes,
+                                        landing.over_held);
+            static Common::LogBudget budget{4};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[ReadBack] a read download (tick {}, {}) skipped {} bytes over CPU writes still held, "
+                            "the first at {:#x}: the guest's newer bytes there were kept (draw-path-plan 32.216 D1); "
+                            "{} in this session",
+                            entry.tick, entry.early ? "early" : "a read's", landing.over_held, landing.first_over_held,
+                            note.total);
             }
         }
     }
