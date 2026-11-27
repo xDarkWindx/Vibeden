@@ -15,6 +15,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
+#include "core/gpu_dirty_memory_manager.h"
 #include "core/policy_registry.h"
 #include "video_core/video_core.h"
 #include "video_core/control/channel_state.h"
