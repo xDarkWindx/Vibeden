@@ -231,6 +231,14 @@ public:
         }
     }
 
+    /// docs/critical-path-study.md 10.56 item 2 (EXP35), for the statistics: a write is collected and no Gather has taken it
+    /// yet. No guard, one acquire load: exact, because only a Gather stores `default_transform` (mask zero) back, and a
+    /// transformation queued in `back_buffer` is always preceded by a current one that holds writes. A write a Gather took
+    /// and the caches have not applied is not seen here (the registry's PendingApplies is).
+    [[nodiscard]] bool HasCollected() const noexcept {
+        return HasWrites(current.load(std::memory_order_acquire));
+    }
+
     /// `Diag = false` is the Gather of before the diagnostic (`lots` and `lot_out` unused).
     /// `Diag = true` adds the lot bookkeeping of docs/list-diag-design.md, 3.3: `lot_started`
     /// before the guard, `lot_done` after the swap and still under it, `gather_active` around the
@@ -445,6 +453,21 @@ public:
     /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
     [[nodiscard]] std::uint32_t PendingApplies() const noexcept {
         return pending_applies_.load(std::memory_order_seq_cst);
+    }
+
+    /// docs/critical-path-study.md 10.54 and 10.56 item 2 (EXP35), for the statistics: a write is collected and not applied
+    /// yet, that is a manager has one no Gather took (HasCollected, no guard) or a Gather-and-apply is in flight
+    /// (PendingApplies not zero). Never ForEachHeld: that takes every guard and walks the queued transformations at each
+    /// semaphore acquire. Takes the registry's lock only (the registrations change at a session's start and end).
+    [[nodiscard]] bool AnyCollectedUnapplied() const {
+        if (PendingApplies() != 0) {
+            return true;
+        }
+        bool any = false;
+        ForEach([&any](std::uint64_t, size_t, const GPUDirtyMemoryManager& manager) {
+            any = any || manager.HasCollected();
+        });
+        return any;
     }
 
     /// `visit(serial, index, manager)` for every registered manager, under the registry's lock.

@@ -2144,8 +2144,11 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Read back (native_read_back=trap-early)")); // trap-early by default (32.215)
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
+        CHECK_FALSE(Has(lines, "Held write collect (EXP35;")); // held_write_answer=mirror by default
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
-        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence"}) {
+        for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence",
+                                "3 EDEN_POLICY=held_write_answer=collect-clean",
+                                "4 EDEN_POLICY=held_write_answer=collect-all"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2160,6 +2163,42 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
             CHECK(Contains(output, "All tests passed"));
         }
         NewGame("3");
+        return;
+    }
+    if (std::string_view{child} == "3" || std::string_view{child} == "4") {
+        // docs/critical-path-study.md 10.53 item 2 and 10.54 (EXP35): the line is printed only with a collect mode, at the
+        // medium level, with the counters of the window (collected writes, acquires, acquires with an unapplied write).
+        const bool clean = std::string_view{child} == "3";
+        REQUIRE(Core::Policy::Session().held_write_answer ==
+                (clean ? Core::Policy::HeldWriteAnswer::CollectClean : Core::Policy::HeldWriteAnswer::CollectAll));
+        NewGame("2");
+        shared.held_collected.store(250'000);
+        shared.held_acquires.store(2'000);
+        shared.held_acquires_unapplied.store(500);
+        shared.held_apply_skipped.store(1'900);
+        shared.held_apply_caught_up.store(100);
+        std::vector<std::string> lines = Window();
+        const std::string line = Find(lines, "Held write collect (EXP35;");
+        REQUIRE_FALSE(line.empty());
+        CHECK(Contains(line, clean ? "held_write_answer=collect-clean)" : "held_write_answer=collect-all)"));
+        std::smatch rates;
+        REQUIRE(std::regex_search(line, rates, std::regex{"collected without the lock ([0-9]+)/s; semaphore acquires ([0-9]+)/s, "
+                                                          "of them with a collected write not applied ([0-9]+)/s; applied batches without catching R up "
+                                                          "([0-9]+)/s, with it ([0-9]+)/s"}));
+        CHECK(std::abs(std::stoi(rates[1]) - 25000) <= 250);
+        CHECK(std::abs(std::stoi(rates[2]) - 200) <= 2);
+        CHECK(std::abs(std::stoi(rates[3]) - 50) <= 1);
+        CHECK(std::abs(std::stoi(rates[4]) - 190) <= 2);
+        CHECK(std::abs(std::stoi(rates[5]) - 10) <= 1);
+        // Taken by the window.
+        CHECK(shared.held_collected.load() == 0);
+        CHECK(shared.held_acquires.load() == 0);
+        CHECK(shared.held_acquires_unapplied.load() == 0);
+        CHECK(shared.held_apply_skipped.load() == 0);
+        CHECK(shared.held_apply_caught_up.load() == 0);
+        // Below the medium level the line is not printed.
+        NewGame("1");
+        CHECK_FALSE(Has(Window(), "Held write collect (EXP35;"));
         return;
     }
     if (std::string_view{child} == "2") {

@@ -387,6 +387,7 @@ TEST_CASE("list diag: ForEachHeld sees what the next Gather delivers, and nothin
             if (rng() % 9 == 0) {
                 Bytes held;
                 manager.ForEachHeld([&](PAddr x, size_t y) { add(held, x, y); });
+                CHECK(manager.HasCollected() == !held.empty()); // 10.56 item 2: the guard-free test gives the same answer
                 Bytes gathered;
                 std::function<void(PAddr, size_t)> take = [&](PAddr x, size_t y) { add(gathered, x, y); };
                 manager.Gather(take);
@@ -394,6 +395,7 @@ TEST_CASE("list diag: ForEachHeld sees what the next Gather delivers, and nothin
                 Bytes after;
                 manager.ForEachHeld([&](PAddr x, size_t y) { add(after, x, y); });
                 CHECK(after.empty());
+                CHECK_FALSE(manager.HasCollected());
                 ++compared;
                 non_empty += held.empty() ? 0 : 1;
             } else {
@@ -3486,6 +3488,37 @@ TEST_CASE("D1: the pending-apply count covers the window between a Gather and th
         CHECK(registry.PendingApplies() == 1);
     }
     CHECK(registry.PendingApplies() == 0);
+}
+
+// docs/critical-path-study.md 10.54 and 10.56 item 2 (EXP35): the semaphore acquire asks, without a guard, whether a collected
+// write is not applied yet: a manager holds one no Gather took, or a Gather-and-apply is in flight.
+TEST_CASE("EXP35: a collected write not applied is seen without a guard, from Collect to the end of the apply",
+          "[list-diag][exp35]") {
+    Core::DirtyGuardRegistry registry;
+    std::array<Manager, 3> managers{Manager{k4, true}, Manager{k4, true}, Manager{k64, true}};
+    const u64 serial = registry.Register(std::span<const Manager>{managers.data(), managers.size()});
+    constexpr u64 kBase = 0xA00000;
+    CHECK_FALSE(registry.AnyCollectedUnapplied());
+    for (const Manager& m : managers) {
+        CHECK_FALSE(m.HasCollected());
+    }
+    // A write on any manager, a second transformation queued behind it, and the page of another core.
+    managers[2].Collect(kBase, 4);
+    CHECK(managers[2].HasCollected());
+    CHECK_FALSE(managers[0].HasCollected());
+    CHECK(registry.AnyCollectedUnapplied());
+    managers[2].Collect(kBase + 0x4000, 4); // a new transformation: the first goes to the queue, current holds writes
+    CHECK(managers[2].HasCollected());
+    {
+        const auto apply = registry.BeginGatherApply();
+        std::function<void(PAddr, size_t)> cb = [](PAddr, size_t) {};
+        managers[2].Gather(cb);
+        // Out of the manager, not applied: the count says so.
+        CHECK_FALSE(managers[2].HasCollected());
+        CHECK(registry.AnyCollectedUnapplied());
+    }
+    CHECK_FALSE(registry.AnyCollectedUnapplied());
+    registry.Unregister(serial);
 }
 
 TEST_CASE("O1: managers created and destroyed with an older one alive do not mix the counts", "[list-diag][o1]") {
