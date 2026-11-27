@@ -18,7 +18,7 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (nosso build com admin no Ocarina e no FE + tetos limpos) | `encerrado` para o nosso build (`9.4`, `9.5`, `10.24`, `10.28`); fechou o peso real de E2, E3, E4 e E5 | — | `critical-path-study.md` 9.4, 9.5, 10.28 |
-| 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `em curso`; Parte B (`10.11`) e `diag_ceiling` (`10.10`) aprovadas e conferidas em jogo (`10.24`); Parte A bloqueada só no último resíduo de endereço fixo reutilizado (`E1-A-B2`, `10.26`) | planejador (subagentes) e revisor | `critical-path-study.md` 10.7, 10.26 |
+| 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `em curso`; Parte B (`10.11`) e `diag_ceiling` (`10.10`) aprovadas e conferidas em jogo (`10.24`); Parte A com o último resíduo (`10.26`) no `dev` (`10.32`), à espera do parecer final | revisor | `critical-path-study.md` 10.7, 10.26, 10.32 |
 | 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` `LendDraw`/`CatchUpRender`, `E2-3` descritores de buffer e geometria na `GPURender` com `retired_for_render`) | `desenho curto` escrito em `critical-path-study.md` 10.29; experimento desligado por padrão (`AGENTS.md` 4.1), pronto para o planejador despachar `E2-1` | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 9.5, 10.28, 10.29 |
 | 4 | **E5 enxuto: coerência de páginas fora de `buffer_cache.mutex`** (`OnCPUWrite` e `GetFlushArea` com mapa plano atômico, sem peso de E3/E4) | `aberto`; teto limpo confirmado no ETL (`36,6` / `44,2 ms/s` na `GPUBack` + `205 ms/s` `OnCPUWrite` no FE); desenho do Neon após `E2-1`/`E2-2` | Neon | `critical-path-study.md` 9.5, 10.2 |
 | 5 | **E3 (corte de lista)** e **E4 (envio em lote de cópias adiantadas)** | `parado`; tetos limpos medidos `0,0 ms` no FE (`9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`); só retomam se a frente ou os submits voltarem a limitar após E2 | — | `critical-path-study.md` 9.4, 10.24 |
@@ -29,7 +29,7 @@ Atualizado: 2026-11-26 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E1 Parte A (fechamento final):** resolver o último resíduo de endereço fixo reutilizado (`10.26`) e aprovar no revisor final.
+- **E1 Parte A (fechamento final):** resíduo de `10.26` entregue (`10.32`); falta o parecer final.
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
 - **D1 (`landings over held CPU writes` != 0):** deu 45–110/relatório no Ocarina e 50–70 no FE (`9.4`, `10.24`); investigar se descarta certo ou se há risco de corrupção antes de promover E5.
 
@@ -37,7 +37,7 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | (1) Fechar último resíduo `E1-A-B2` (`10.26`); (2) despachar experimento **`E2-1`** (`critical-path-study.md` 10.29.1) e conferir ranking de `LendReason`/`CatchUpSite` para `E2-2` | `critical-path-study.md` 10.26, 10.29 |
+| Planejador (subagentes) | (1) Resíduo de `10.26` entregue (`10.32`), na caixa do revisor; (2) experimento **`E2-1`** com subagente Opus (`critical-path-study.md` 10.29.1) e conferir ranking de `LendReason`/`CatchUpSite` para `E2-2` | `critical-path-study.md` 10.26, 10.29 |
 | Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
 | Revisor | Sem desenho aberto; próxima revisão será o delta final de `E1-A-B2` (DS-1 revisado em `f88febe`) | `inbox/reviewer.md` |
 | Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |

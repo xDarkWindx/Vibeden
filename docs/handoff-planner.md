@@ -24,7 +24,7 @@ Atualizado: 2026-11-26 · `dev` no commit deste handoff · todas as frentes fora
 Etapa 1 do `32.115`; jogos secundários; por último, SL-0 (PGO).
 
 ## 4. Passagens em aberto
-- Planejador (subagentes): fechar último resíduo `E1-A-B2` (`10.26`) e despachar experimento `E2-1` (`10.29.1`, `10.31`).
+- Planejador (subagentes): resíduo de `10.26` no `dev` (`10.32`), na caixa do revisor; `E2-1` com subagente Opus, pré-revisar quando voltar.
 - Revisor: sem desenho aberto (`inbox/reviewer.md`; próximo: delta final `E1-A-B2`; DS-1 em `f88febe`).
 
 ## 5. Armadilhas desta tarefa
