@@ -1302,6 +1302,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 replaced_bytes = Take(shared.read_back_replaced_bytes);
         const u64 over_held = Take(shared.read_back_landed_over_held);
         const u64 over_held_bytes = Take(shared.read_back_landed_over_held_bytes);
+        const u64 pending_landed = Take(shared.read_back_landed_pending_apply);
+        const u64 pending_landed_bytes = Take(shared.read_back_landed_pending_apply_bytes);
+        const u64 raced = Take(shared.read_back_raced_after_check);
+        const u64 raced_bytes = Take(shared.read_back_raced_after_check_bytes);
+        const u64 gather_during = Take(shared.read_back_gather_during);
+        const u64 gather_during_bytes = Take(shared.read_back_gather_during_bytes);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             read_back != Core::Policy::NativeReadBack::Fence) {
             const auto per_read = [&](u64 ticks) {
@@ -1312,12 +1318,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "us, operation without the host GPU {:.0f} us, host GPU {:.0f} us, wake {:.0f} us; read downloads "
                        "{:.0f}/s with {:.2f} Finish and {:.2f} buffer copies each; reads served in flight {:.0f}/s, landed "
                        "by the reader {:.2f} MiB/s, replaced before landing {:.2f} MiB/s; landings over held CPU writes "
-                       "{} ({} bytes)",
+                       "{} ({} bytes); landings over writes a Gather took and the caches did not apply {} ({} bytes); raced "
+                       "after check {} ({} bytes); gather during landing {} ({} bytes)",
                        Core::Policy::NativeReadBackName(read_back), per_read(queue_ticks), per_read(op_ticks),
                        per_read(host_ticks), per_read(wake_ticks), per_s(flushes),
                        flushes != 0 ? static_cast<double>(finishes) / static_cast<double>(flushes) : 0.0,
                        flushes != 0 ? static_cast<double>(buffer_groups) / static_cast<double>(flushes) : 0.0,
-                       per_s(async_reads), mib(landed_bytes), mib(replaced_bytes), over_held, over_held_bytes);
+                       per_s(async_reads), mib(landed_bytes), mib(replaced_bytes), over_held, over_held_bytes,
+                       pending_landed, pending_landed_bytes, raced, raced_bytes, gather_during, gather_during_bytes);
         }
         // docs/draw-path-plan.md 32.188 (trap-early): what the early copies did, and the staging they held.
         const u64 early_entries = Take(shared.read_early_entries);
@@ -1340,6 +1348,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         const u64 flush_skipped = Take(shared.read_early_flush_skipped);
         const u64 dropped_over_held = Take(shared.read_early_dropped_over_held);
         const u64 dropped_over_held_bytes = Take(shared.read_early_dropped_over_held_bytes);
+        const u64 dropped_pending = Take(shared.read_early_dropped_pending_apply);
+        const u64 dropped_pending_bytes = Take(shared.read_early_dropped_pending_apply_bytes);
         if (const auto read_back = Core::Policy::Session().native_read_back;
             Core::Policy::NativeReadBackEarly(read_back)) {
             STATS_LINE(Storage, Medium, false,
@@ -1349,13 +1359,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        "{:.0f}/s, missed (a copy of their own) {:.0f}/s, early ticks submitted by a read {:.0f}/s; staging "
                        "in flight high-water {:.2f} MiB in {} entries; checked reads {:.0f}/s ({:.2f} MiB/s), differing "
                        "{} reads, {} bytes; early-copy flushes skipped by diag_ceiling {:.0f}/s; early copies dropped "
-                       "over held CPU writes {} ({} bytes)",
+                       "over held CPU writes {} ({} bytes), over writes a Gather took and the caches did not apply {} "
+                       "({} bytes)",
                        Core::Policy::NativeReadBackName(read_back), per_s(early_entries), mib(early_bytes),
                        per_s(early_dropped), mib(early_dropped_bytes), mib(early_landed_bytes), per_s(landed_now),
                        per_s(landed_before), per_s(in_flight), per_s(read_entry), per_s(missed), per_s(late_submits),
                        static_cast<double>(staging_max) / (1024.0 * 1024.0), entries_max, per_s(checked),
                        mib(checked_bytes), differ_reads, differ_bytes, per_s(flush_skipped), dropped_over_held,
-                       dropped_over_held_bytes);
+                       dropped_over_held_bytes, dropped_pending, dropped_pending_bytes);
         }
     }
     // SL-3 (docs/critical-path-study.md 8.6): only acquire_equal=latched moves these.

@@ -195,6 +195,12 @@ struct GuardedLanding {
     bool dropped{};
     /// With `dropped`: the bytes the entry would have landed.
     u64 dropped_bytes{};
+    /// docs/critical-path-study.md 10.47 and 10.50: the landing ran while a Gather's writes were not applied yet. With
+    /// `dropped_pending_apply` an early entry was dropped whole for it (`dropped` is set too; `over_held` stays 0: the held
+    /// writes were not looked at); with `landed_pending_apply` any other entry landed anyway (the bytes it wrote may have
+    /// gone over the guest's newer ones), and the cache counts and says so.
+    bool dropped_pending_apply{};
+    bool landed_pending_apply{};
 };
 
 /// One held byte range, [lower, upper).
@@ -291,6 +297,110 @@ GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, Write&
     }
     entry.clean.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });
     return result;
+}
+
+/// LandGuarded with the writes a Gather took and the caches have not applied yet (`pending_apply`, from
+/// Core::DirtyGuardRegistry::PendingApplies read before and after ForEachHeld; critical-path-study.md 10.47 item 1): ForEachHeld
+/// cannot see those writes, so the landing cannot tell what lies over them.
+///  - `entry.early` with `pending_apply`: dropped whole, nothing written or cleaned (the bytes stay GPU-modified; a read of them
+///    goes through the sync operation, whose InvalidateGPUCache applies the writes first); `dropped_pending_apply`.
+///  - otherwise as LandGuarded, with `landed_pending_apply` set (a read's landing cannot be dropped: its reader waits for the
+///    bytes).
+template <class Staging, class Held, class Write, class Clean>
+GuardedLanding LandGuarded(const Entry<Staging>& entry, const Held& held, bool pending_apply, Write&& write, Clean&& clean) {
+    if (!pending_apply) {
+        return LandGuarded(entry, held, write, clean);
+    }
+    GuardedLanding result;
+    if (entry.early) {
+        for (const Copy& copy : entry.copies) {
+            entry.land.ForEachInRange(copy.addr, copy.size,
+                                      [&](DAddr lower, DAddr upper) { result.dropped_bytes += upper - lower; });
+        }
+        result.dropped = true;
+        result.dropped_pending_apply = true;
+        return result;
+    }
+    result = LandGuarded(entry, held, write, clean);
+    result.landed_pending_apply = true;
+    return result;
+}
+
+/// What the check after a landing found (critical-path-study.md 10.47 item 2, 10.49): the guest's cores are not stopped, so a CPU
+/// write can arrive while the bytes are written. Two answers, counted apart:
+///  - `raced`: a piece the landing wrote now lies over a write that is held (ForEachHeld after the landing); `raced_bytes` of them
+///    (a byte of two overlapping pieces counts twice). The guest's newer bytes were put under by the landing's older ones.
+///  - `gather_during`: a Gather began while the landing wrote (the epoch moved, or an apply is pending) and the landing did not
+///    already know of one (`pending_at_landing` false): a write may have been taken in the window, crossed or not. Its volume is
+///    what the landing wrote, said by the cache.
+struct PostLandCheck {
+    bool raced{};
+    u64 raced_bytes{};
+    bool gather_during{};
+    [[nodiscard]] bool Any() const {
+        return raced || gather_during;
+    }
+};
+
+/// `written` and `held_after` are lists of (address, size); `epoch_*` the sum of the managers' GatherEpoch before ForEachHeld and
+/// after the landing; `pending_after_write` the PendingApplies read after it.
+template <class Written, class HeldAfter>
+PostLandCheck CheckAfterLanding(const Written& written, const HeldAfter& held_after, bool pending_at_landing, u64 epoch_before,
+                                u64 epoch_after, u32 pending_after_write) {
+    PostLandCheck check;
+    const std::vector<HeldRange> merged = MergeHeld(held_after);
+    if (!merged.empty()) {
+        for (const auto& [addr, size] : written) {
+            SplitByHeld(addr, addr + size, merged, [&](DAddr lower, DAddr upper, bool is_held) {
+                if (is_held) {
+                    check.raced = true;
+                    check.raced_bytes += upper - lower;
+                }
+            });
+        }
+    }
+    check.gather_during = !pending_at_landing && (epoch_after != epoch_before || pending_after_write != 0);
+    return check;
+}
+
+/// What `observe()` of LandObserved returns: the state after the landing.
+template <class Held>
+struct PostState {
+    Held held;
+    u64 epoch{};
+    u32 pending{};
+};
+
+struct LandedChecked {
+    GuardedLanding landing;
+    PostLandCheck check;
+};
+
+/// The whole landing decision of BufferCache::LandReadDownload, pure: LandGuarded with `pending_apply`, and, when something was
+/// written, the check after it. `written` (a list of (address, size), empty at the call) gets the pieces `write` was given;
+/// `observe()` reads the state after the landing (the CPU writes held, the sum of the managers' GatherEpoch, the PendingApplies)
+/// and returns a PostState; `retract(addr, size)` is called for each range of `entry.clean` when an early entry's check
+/// finds anything: those bytes are not declared landed as the GPU had them (`early_landed` of the cache).
+template <class Staging, class Held, class Written, class Write, class Clean, class Observe, class Retract>
+LandedChecked LandObserved(const Entry<Staging>& entry, const Held& held, bool pending_apply, u64 epoch_before, Written& written,
+                           Write&& write, Clean&& clean, Observe&& observe, Retract&& retract) {
+    LandedChecked out;
+    out.landing = LandGuarded(
+        entry, held, pending_apply,
+        [&](DAddr addr, u64 offset, u64 length) {
+            write(addr, offset, length);
+            written.emplace_back(addr, length);
+        },
+        clean);
+    if (out.landing.dropped || out.landing.written == 0) {
+        return out;
+    }
+    const auto after = observe();
+    out.check = CheckAfterLanding(written, after.held, pending_apply, epoch_before, after.epoch, after.pending);
+    if (out.check.Any() && entry.early) {
+        entry.clean.ForEach([&](DAddr lower, DAddr upper) { retract(lower, upper - lower); });
+    }
+    return out;
 }
 
 } // namespace VideoCommon::ReadDownloads

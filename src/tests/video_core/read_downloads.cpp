@@ -276,3 +276,163 @@ TEST_CASE("policy native_read_back, D1: held writes out of order, overlapping an
     CHECK(dropped.result.over_held == 0x58);
     CHECK(dropped.result.dropped_bytes == 0x120);
 }
+
+// docs/critical-path-study.md 10.47 and 10.50 (D1-B1): the three windows of the probe of 10.44, each told apart and counted.
+namespace {
+struct Observed {
+    RD::LandedChecked checked;
+    Writes writes;
+    Cleans cleans;
+    Cleans retracted;
+    int observed = 0;
+};
+
+// `held_after`, `epoch_*` and `pending_after_write` are what the cache reads after the landing.
+Observed LandChecked(const Entry& entry, const Held& held, bool pending_apply, const Held& held_after = {},
+                     u64 epoch_before = 7, u64 epoch_after = 7, u32 pending_after_write = 0) {
+    Observed out;
+    Held written;
+    out.checked = RD::LandObserved(
+        entry, held, pending_apply, epoch_before, written,
+        [&](u64 addr, u64 offset, u64 size) { out.writes.emplace_back(addr, offset, size); },
+        [&](u64 addr, u64 size) { out.cleans.emplace_back(addr, size); },
+        [&] {
+            ++out.observed;
+            return RD::PostState<Held>{held_after, epoch_after, pending_after_write};
+        },
+        [&](u64 addr, u64 size) { out.retracted.emplace_back(addr, size); });
+    return out;
+}
+} // namespace
+
+TEST_CASE("policy native_read_back, D1-B1 window 0: a write visible to ForEachHeld drops an early entry and is not a race",
+          "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    entry.early = true;
+    const Observed out = LandChecked(entry, Held{{0x1080, 4}}, false);
+    CHECK(out.checked.landing.dropped);
+    CHECK_FALSE(out.checked.landing.dropped_pending_apply);
+    CHECK(out.checked.landing.over_held == 4);
+    CHECK(out.writes.empty());
+    CHECK(out.observed == 0); // nothing was written: nothing to check
+    CHECK_FALSE(out.checked.check.Any());
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 1: a write a Gather took and the caches did not apply drops an early entry",
+          "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    entry.early = true;
+    // ForEachHeld sees nothing (the Gather took the write): only the pending-apply count tells.
+    const Observed out = LandChecked(entry, Held{}, true);
+    const RD::GuardedLanding& landing = out.checked.landing;
+    CHECK(landing.dropped);
+    CHECK(landing.dropped_pending_apply);
+    CHECK_FALSE(landing.landed_pending_apply);
+    CHECK(landing.dropped_bytes == 0x120);
+    CHECK(landing.over_held == 0);
+    CHECK(landing.written == 0);
+    CHECK(out.writes.empty());
+    CHECK(out.cleans.empty()); // the bytes stay GPU-modified, for the read's sync operation
+    CHECK(out.observed == 0);
+    CHECK(out.retracted.empty());
+    CHECK_FALSE(out.checked.check.Any());
+    // Without the pending state the same entry lands whole, as before.
+    const Observed clear = LandChecked(entry, Held{}, false);
+    CHECK_FALSE(clear.checked.landing.dropped);
+    CHECK_FALSE(clear.checked.landing.dropped_pending_apply);
+    CHECK(clear.checked.landing.written == 0x120);
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 1: a read's entry lands over a pending apply, counted", "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    const Observed out = LandChecked(entry, Held{{0x1010, 0x10}}, true);
+    const RD::GuardedLanding& landing = out.checked.landing;
+    CHECK_FALSE(landing.dropped);
+    CHECK_FALSE(landing.dropped_pending_apply);
+    CHECK(landing.landed_pending_apply);
+    CHECK(landing.written == 0x120 - 0x10); // the visible held bytes are still skipped
+    CHECK(landing.over_held == 0x10);
+    CHECK(out.cleans == Cleans{{0x1000, 0x100}, {0x3000, 0x20}});
+    // Not pending: no flag.
+    CHECK_FALSE(LandChecked(entry, Held{{0x1010, 0x10}}, false).checked.landing.landed_pending_apply);
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: a write that arrives during the landing is a race and leaves early_landed",
+          "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}, {0x3000, 0x20}});
+    entry.early = true;
+    // ForEachHeld saw nothing; after the landing a write lies over [0x3010, 0x3018) and another beside the entry.
+    const Observed out = LandChecked(entry, Held{}, false, Held{{0x3010, 8}, {0x5000, 0x40}});
+    CHECK_FALSE(out.checked.landing.dropped);
+    CHECK(out.checked.landing.written == 0x120);
+    CHECK(out.observed == 1);
+    CHECK(out.checked.check.raced);
+    CHECK(out.checked.check.raced_bytes == 8);
+    CHECK_FALSE(out.checked.check.gather_during);
+    // The entry's bytes are not declared landed as the GPU had them.
+    CHECK(out.retracted == Cleans{{0x1000, 0x100}, {0x3000, 0x20}});
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: a Gather that began during the landing is counted apart, crossed or not",
+          "[policy-pure]") {
+    Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    entry.early = true;
+    // The epoch moved, no write held after: the write, if any, was taken by the Gather (it may have been under the entry).
+    const Observed epoch = LandChecked(entry, Held{}, false, Held{}, 7, 8, 0);
+    CHECK_FALSE(epoch.checked.check.raced);
+    CHECK(epoch.checked.check.gather_during);
+    CHECK(epoch.checked.check.Any());
+    CHECK(epoch.retracted == Cleans{{0x1000, 0x100}});
+    // An apply opened and not closed, the epoch the same.
+    const Observed pending = LandChecked(entry, Held{}, false, Held{}, 7, 7, 1);
+    CHECK_FALSE(pending.checked.check.raced);
+    CHECK(pending.checked.check.gather_during);
+    CHECK(pending.retracted == Cleans{{0x1000, 0x100}});
+    // Both at once: each counter has its own answer.
+    const Observed both = LandChecked(entry, Held{}, false, Held{{0x1000, 4}}, 7, 8, 0);
+    CHECK(both.checked.check.raced);
+    CHECK(both.checked.check.gather_during);
+    // Nothing happened: nothing counted, nothing retracted.
+    const Observed quiet = LandChecked(entry, Held{}, false, Held{}, 7, 7, 0);
+    CHECK_FALSE(quiet.checked.check.Any());
+    CHECK(quiet.retracted.empty());
+    CHECK(quiet.observed == 1);
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: a landing that already knew of a pending apply is not counted twice",
+          "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    const Observed out = LandChecked(entry, Held{}, true, Held{}, 7, 9, 2);
+    CHECK(out.checked.landing.landed_pending_apply);
+    CHECK_FALSE(out.checked.check.gather_during);
+    // A race is still seen in that state.
+    CHECK(LandChecked(entry, Held{}, true, Held{{0x1004, 4}}).checked.check.raced);
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: a read's entry that races is counted but nothing leaves early_landed",
+          "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    const Observed out = LandChecked(entry, Held{}, false, Held{{0x1000, 0x10}}, 7, 8, 0);
+    CHECK(out.checked.check.raced);
+    CHECK(out.checked.check.gather_during);
+    CHECK(out.retracted.empty()); // only an early entry ever put bytes in early_landed
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: a write held before the landing was skipped, so it is not a race",
+          "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x100}});
+    // The same write is held before and after: the landing never wrote over it.
+    const Observed out = LandChecked(entry, Held{{0x1010, 0x10}}, false, Held{{0x1010, 0x10}});
+    CHECK(out.checked.landing.over_held == 0x10);
+    CHECK_FALSE(out.checked.check.raced);
+    CHECK(out.checked.check.raced_bytes == 0);
+}
+
+TEST_CASE("policy native_read_back, D1-B1 window 2: an entry that wrote nothing is not checked", "[policy-pure]") {
+    const Entry entry = MakeEntry(5, 1, {{0x1000, 0x10}});
+    // Every byte is held: nothing written, so a Gather during the landing says nothing about it.
+    const Observed out = LandChecked(entry, Held{{0x1000, 0x10}}, false, Held{}, 7, 9, 1);
+    CHECK(out.checked.landing.written == 0);
+    CHECK(out.observed == 0);
+    CHECK_FALSE(out.checked.check.Any());
+}

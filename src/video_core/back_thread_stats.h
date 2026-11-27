@@ -525,6 +525,14 @@ struct Shared {
     /// docs/critical-path-study.md 10.42 (D1): by whoever lands a read download, the early entries dropped whole because a
     /// byte of them lay over a CPU write still held (always counted), and their bytes; they stay GPU-modified.
     std::atomic<u64> read_early_dropped_over_held{}, read_early_dropped_over_held_bytes{};
+    /// docs/critical-path-study.md 10.47 and 10.50 (D1), always counted, by whoever lands a read download: the early entries
+    /// dropped whole because a Gather had taken writes the caches had not applied (and their bytes); the other landings that
+    /// went on in that state (and the bytes written); the landings after which a written piece lay over a CPU write held
+    /// (`raced after check`, and the bytes over it); the landings during which a Gather began (`gather during landing`, and
+    /// the bytes written: a write may have been taken in the window, crossed or not).
+    std::atomic<u64> read_early_dropped_pending_apply{}, read_early_dropped_pending_apply_bytes{},
+        read_back_landed_pending_apply{}, read_back_landed_pending_apply_bytes{}, read_back_raced_after_check{},
+        read_back_raced_after_check_bytes{}, read_back_gather_during{}, read_back_gather_during_bytes{};
     /// SL-3 (acquire_equal=latched): polls of a suspended equal acquire resumed by the latch, that waited, and drained by
     /// the 1 ms valve; fresh equal acquires answered by the published word and memory, and those where memory disagreed.
     std::atomic<u64> acquire_equal_latch_resumed{}, acquire_equal_poll_waits{}, acquire_equal_valve_drains{},

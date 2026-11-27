@@ -634,22 +634,37 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
     if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {
         // The device reached the entry's tick (the reader waited for it, or a later one).
         const u8* const base = VideoCommon::ReadDownload(runtime, entry.staging, [] {}).data();
-        // docs/draw-path-plan.md 32.216 (D1), docs/critical-path-study.md 10.37.3 and 10.42: the CPU writes still held when
-        // the entry lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so its
-        // older bytes would go over the guest's newer ones. Always asked (about 23 to 145 landings a second: four
-        // uncontended guards, under the cache's mutex; a manager's guard is a leaf, no Gather callback runs under it).
-        // An early entry over a held write is dropped whole and its bytes stay GPU-modified (a read of them goes through the
-        // sync operation, which applies the held writes first); any other landing skips the held bytes
-        // (VideoCommon::ReadDownloads::LandGuarded). Declared residue (10.40): what a Gather already took and the caches
-        // have not applied yet is not seen by ForEachHeld, so a landing in that window still goes over it.
+        // docs/draw-path-plan.md 32.216 (D1), docs/critical-path-study.md 10.37.3, 10.42, 10.47 and 10.50: the CPU writes still
+        // held when the entry lands. A landing outside the sync operation (the reader, TickFrame) does not apply them first, so
+        // its older bytes would go over the guest's newer ones. Always asked (about 23 to 145 landings a second: four
+        // uncontended guards, twice, under the cache's mutex; a manager's guard is a leaf, no Gather callback runs under it).
+        // Three windows, each counted (AGENTS.md 5.1):
+        //  - a write held when ForEachHeld looks: an early entry is dropped whole, any other landing skips those bytes
+        //    (VideoCommon::ReadDownloads::LandGuarded);
+        //  - a write a Gather already took and the caches have not applied (ForEachHeld does not see it): the registry's
+        //    PendingApplies, read before and after ForEachHeld. A Gather that took a write before ForEachHeld has not left
+        //    GPU::Impl::InvalidateGPUCache, whose OnCachedWrites waits for this mutex, so the second read is not zero. An early
+        //    entry is dropped whole; any other landing goes on and is counted (its reader waits for the bytes);
+        //  - a write that arrives while the bytes are written (the guest's cores are not stopped): a check after the landing
+        //    (ReadDownloads::CheckAfterLanding): `raced after check` when a written piece now lies over a held write, `gather
+        //    during landing` when a Gather began meanwhile (it may have taken a write, crossed or not). Either way an early
+        //    entry's bytes do not enter `early_landed`.
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
+        namespace RD = VideoCommon::ReadDownloads;
+        auto& registry = Core::SessionDirtyGuardRegistry();
         boost::container::small_vector<std::pair<DAddr, u64>, 16> held;
-        Core::SessionDirtyGuardRegistry().ForEach([&held](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+        const u32 pending_before = registry.PendingApplies();
+        u64 epoch_before = 0;
+        registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+            epoch_before += manager.GatherEpoch();
             manager.ForEachHeld([&held](PAddr addr, size_t size) { held.emplace_back(addr, size); });
         });
-        const VideoCommon::ReadDownloads::GuardedLanding landing = VideoCommon::ReadDownloads::LandGuarded(
-            entry, held,
+        const u32 pending_after_snap = registry.PendingApplies();
+        const bool pending_apply = pending_before != 0 || pending_after_snap != 0;
+        boost::container::small_vector<std::pair<DAddr, u64>, 16> written;
+        const RD::LandedChecked landed = RD::LandObserved(
+            entry, held, pending_apply, epoch_before, written,
             [&](DAddr addr, u64 offset, u64 length) {
                 device_memory.WriteBlockUnsafe(addr, base + offset, length);
                 NoteGuestWrite(addr, length);
@@ -660,12 +675,41 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                     // docs/draw-path-plan.md 32.188: in guest memory as the GPU has them, until a write takes them.
                     early_landed.Add(addr, length);
                 }
+            },
+            [&] {
+                RD::PostState<boost::container::small_vector<std::pair<DAddr, u64>, 16>> after;
+                registry.ForEach([&](u64, size_t, const Core::GPUDirtyMemoryManager& manager) {
+                    after.epoch += manager.GatherEpoch();
+                    manager.ForEachHeld([&after](PAddr addr, size_t size) { after.held.emplace_back(addr, size); });
+                });
+                after.pending = registry.PendingApplies();
+                return after;
+            },
+            [&](DAddr addr, u64 length) {
+                // Not declared whole: a read of these bytes does not take them for what the GPU wrote (no comparison).
+                early_landed.Subtract(addr, length);
             });
+        const RD::GuardedLanding& landing = landed.landing;
+        const RD::PostLandCheck& check = landed.check;
         async_buffers_death_ring.emplace_back(entry.staging);
         read_download_staging_bytes -= (std::min)(read_download_staging_bytes, entry.staging_bytes);
         if (landing.dropped) [[unlikely]] {
             // Counted always (nothing is discarded silently, AGENTS.md 5.1); the entry left read_downloads when it was
             // popped and no range of it was cleaned, so the next read finds nothing fresh and the bytes stay GPU-modified.
+            if (landing.dropped_pending_apply) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_pending_apply, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_pending_apply_bytes,
+                                            landing.dropped_bytes);
+                static Common::LogBudget pending_budget{4};
+                if (const auto note = pending_budget.Next(); note.log) {
+                    LOG_WARNING(HW_GPU,
+                                "[ReadBack] an early download (tick {}) dropped: {} bytes, while writes a Gather took were "
+                                "not applied to the caches yet; they stay GPU-modified for a read's sync operation "
+                                "(critical-path-study 10.47 D1); {} in this session",
+                                entry.tick, landing.dropped_bytes, note.total);
+                }
+                return;
+            }
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held, 1);
             VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_early_dropped_over_held_bytes,
                                         landing.dropped_bytes);
@@ -678,6 +722,43 @@ void BufferCache<P>::LandReadDownload(VideoCommon::ReadDownloads::Entry<Async_Bu
                             entry.tick, landing.over_held, landing.dropped_bytes, landing.first_over_held, note.total);
             }
             return;
+        }
+        if (landing.landed_pending_apply) [[unlikely]] {
+            // Not an early entry (it cannot be dropped: its reader waits for the bytes): landed while writes a Gather took
+            // were not applied, so it may have put older bytes over newer ones.
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_pending_apply, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_landed_pending_apply_bytes, landing.written);
+            static Common::LogBudget pending_budget{4};
+            if (const auto note = pending_budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[ReadBack] a read download (tick {}) landed {} bytes while writes a Gather took were not "
+                            "applied to the caches yet: it may have put older bytes over the guest's newer ones "
+                            "(critical-path-study 10.47 D1); {} in this session",
+                            entry.tick, landing.written, note.total);
+            }
+        }
+        if (check.raced) [[unlikely]] {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_raced_after_check, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_raced_after_check_bytes, check.raced_bytes);
+            static Common::LogBudget raced_budget{4};
+            if (const auto note = raced_budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[ReadBack] a read download (tick {}, {}) landed {} bytes and {} of them now lie over CPU "
+                            "writes that arrived during the landing: the guest's newer bytes may be under the GPU's "
+                            "(critical-path-study 10.47 D1); {} in this session",
+                            entry.tick, entry.early ? "early" : "a read's", landing.written, check.raced_bytes, note.total);
+            }
+        }
+        if (check.gather_during) [[unlikely]] {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_gather_during, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.read_back_gather_during_bytes, landing.written);
+            static Common::LogBudget gather_budget{4};
+            if (const auto note = gather_budget.Next(); note.log) {
+                LOG_WARNING(HW_GPU,
+                            "[ReadBack] a read download (tick {}, {}) landed {} bytes while a Gather ran: a write it took "
+                            "may have been under them, crossed or not (critical-path-study 10.47 D1); {} in this session",
+                            entry.tick, entry.early ? "early" : "a read's", landing.written, note.total);
+            }
         }
         if (stats) {
             VideoCommon::BackStats::Add(entry.early ? VideoCommon::BackStats::shared.read_early_landed_bytes
