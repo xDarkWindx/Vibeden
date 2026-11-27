@@ -615,6 +615,9 @@ struct RasterizerVulkan::PostedSlot {
     /// docs/draw-path-plan.md 32 (PD-2 E5): what R plays; a draw unless E posted an entry outside draws.
     VideoCommon::RenderView::PacketKind kind{VideoCommon::RenderView::PacketKind::Draw};
     u32 layer_count{}; ///< Clear
+    /// docs/critical-path-study.md 10.40 (e2_samples_budget): E charged this draw or clear to the samples budget (always
+    /// with off); R runs its PrepareCounter by this bit (E2SamplesBudget::RenderPrepares).
+    bool zpass_charged{true};
     std::vector<WfiSyncTarget> wfi_targets;
     struct QueryArgs {
         DAddr address{};
@@ -2059,10 +2062,18 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     // PD2-E5-B3/B4': R's PrepareCounter for this draw must find room: with a full ring it would drain (a fence and the
     // buffer cache's mutex, with E running), with a full tail it would seal and spend a packet a report reserved. Reserved
     // here, after the last wait that refreshes the budget and before anything is written, so a refusal costs nothing.
-    if (!samples_budget.TryReserveDraw(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(),
-                                       SamplesPressureSource())) {
+    // docs/critical-path-study.md 10.37.2 item 1 and 10.40 (e2_samples_budget not off): only a draw whose zpass counter is
+    // on in E's view is charged; the decision rides in the slot and R prepares by it (PlayDraw), never by its own view.
+    const bool zpass_charged = VideoCommon::E2SamplesBudget::ChargesSamples(
+        e2_samples_budget, maxwell3d->regs.zpass_pixel_count_enable != 0);
+    if (zpass_charged && !samples_budget.TryReserveDraw(!HasUnplayedWork(),
+                                                        query_cache_runtime.UnbudgetedLedgerMutations(),
+                                                        SamplesPressureSource())) {
         RV::CheckCounters::Add(RV::checks.samples_budget_refused, 1);
         return false; // lent: the caller catches R up, which refreshes the budget
+    }
+    if (!zpass_charged) {
+        VideoCommon::E2SamplesBudget::Counters::Add(VideoCommon::E2SamplesBudget::counters.uncharged_draws, 1);
     }
     v.synced_at_catchup = false; // PD2-SYNC-DIRTY: the packet carries the view's next move
     // PD2-E4-B3: a caught-up moment before E stamps for this draw (R played every packet, E not preparing yet): the cap
@@ -2088,6 +2099,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.rasterizer = this;
     slot.pipeline = pipeline;
     slot.number = number;
+    slot.zpass_charged = zpass_charged;
     // PD2-E4-B4: the slot's previous commands go; R replays only what this packet's half detached.
     slot.cont.commands.Begin(number);
     slot.cont.retained_wfi_joins.clear();
@@ -2472,7 +2484,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
         break; // nothing of its own
     case RV::PacketKind::Clear: {
         const VideoCommon::BackStats::ScopedSharedTime clear_time{VideoCommon::BackStats::shared.clear};
-        ClearOn(engine, slot.layer_count);
+        ClearOn(engine, slot.layer_count, slot.zpass_charged);
         break;
     }
     case RV::PacketKind::Query:
@@ -2524,14 +2536,23 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
 bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     // PD2-E5-B2: the clear's PrepareCounter and slice on R must never reach the samples counter's drain.
-    if (!samples_budget.TryReserveClear(!HasUnplayedWork(), query_cache_runtime.UnbudgetedLedgerMutations(),
-                                       SamplesPressureSource())) {
+    // docs/critical-path-study.md 10.40 (e2_samples_budget not off): charged only with its zpass counter on in E's view;
+    // the decision rides in the slot (ClearOn on R prepares by it).
+    const bool zpass_charged = VideoCommon::E2SamplesBudget::ChargesSamples(
+        e2_samples_budget, maxwell3d != nullptr && maxwell3d->regs.zpass_pixel_count_enable != 0);
+    if (zpass_charged && !samples_budget.TryReserveClear(!HasUnplayedWork(),
+                                                         query_cache_runtime.UnbudgetedLedgerMutations(),
+                                                         SamplesPressureSource())) {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.samples_budget_refused, 1);
         return false;
     }
     PostedSlot* const slot = BeginPostedPacket();
     if (slot == nullptr) {
         return false;
+    }
+    slot->zpass_charged = zpass_charged;
+    if (!zpass_charged) {
+        VideoCommon::E2SamplesBudget::Counters::Add(VideoCommon::E2SamplesBudget::counters.uncharged_clears, 1);
     }
     // E's part of the legacy entry: its memory manager's cache; the periodic submission is R's (MaybeSubmitAfterPlay).
     gpu_memory->FlushCaching();
@@ -2613,7 +2634,8 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     SCOPE_EXIT {
         MaybeSubmitAfterPlay(slot.number);
     };
-    {
+    // docs/critical-path-study.md 10.40: by E's bit (always set with e2_samples_budget=off), never by R's own view.
+    if (PreparesZpass(slot.zpass_charged, engine.regs.zpass_pixel_count_enable != 0, slot.number)) {
         const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
                                                                     VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
@@ -3120,7 +3142,25 @@ void RasterizerVulkan::Clear(u32 layer_count) {
     ClearOn(*RenderEngine(), layer_count);
 }
 
-void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count) {
+bool RasterizerVulkan::PreparesZpass(bool slot_bit, bool register_enabled, std::uint64_t packet) {
+    namespace E2SB = VideoCommon::E2SamplesBudget;
+    if (E2SB::Diverges(e2_samples_budget, slot_bit, register_enabled)) [[unlikely]] {
+        // E's view and R's view of zpass_pixel_count_enable differ (a view sync defect). Prepared anyway when R's register
+        // is on: its StartCounter without a preparation would throw in Ledger::Begin with a full tail.
+        E2SB::Counters::Add(E2SB::counters.divergences, 1);
+        static std::atomic<std::uint64_t> seen{};
+        if (const std::uint64_t count = seen.fetch_add(1, std::memory_order_relaxed); count < 8) {
+            LOG_ERROR(Render_Vulkan,
+                      "[E2SamplesBudget] posted packet {}: E charged the samples budget {} but R's zpass register is {} "
+                      "(must not differ); PrepareCounter runs {} ({} so far)",
+                      packet, slot_bit ? "(zpass on)" : "nothing (zpass off)", register_enabled ? "on" : "off",
+                      E2SB::RenderPrepares(slot_bit, register_enabled) ? "anyway" : "not", count + 1);
+        }
+    }
+    return E2SB::RenderPrepares(slot_bit, register_enabled);
+}
+
+void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count, std::optional<bool> posted_charged) {
     // `engine`: R's view engine under render_thread=on (posted, or E with R caught up: the same words), the bound one
     // otherwise. The texture cache, query cache and state tracker already read the view engine under on.
     auto& regs = engine.regs;
@@ -3132,7 +3172,9 @@ void RasterizerVulkan::ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_coun
         return;
     }
 
-    {
+    // docs/critical-path-study.md 10.40: a posted clear prepares by E's bit; the synchronous path always.
+    if (!posted_charged ||
+        PreparesZpass(*posted_charged, regs.zpass_pixel_count_enable != 0, VideoCommon::RenderPages::playing_packet)) {
         const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
                                                                     VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);

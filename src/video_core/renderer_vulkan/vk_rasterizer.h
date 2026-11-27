@@ -324,8 +324,12 @@ private:
     void RecordWfiBarrier();
     void NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width);
     bool TryPostFragmentBarrier();
-    /// The body of Clear on `engine` (E caught up, or R playing a posted clear).
-    void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count);
+    /// The body of Clear on `engine` (E caught up, or R playing a posted clear). `posted_charged`: a posted clear's slot
+    /// bit (e2_samples_budget, docs/critical-path-study.md 10.40); empty on the synchronous path (it always prepares).
+    void ClearOn(Tegra::Engines::Maxwell3D& engine, u32 layer_count, std::optional<bool> posted_charged = std::nullopt);
+    /// docs/critical-path-study.md 10.40, R: whether a posted draw or clear runs PrepareCounter, by E's bit in its slot;
+    /// a bit that disagrees with the register R's CounterEnable reads is counted and logged (and prepared anyway).
+    [[nodiscard]] bool PreparesZpass(bool slot_bit, bool register_enabled, std::uint64_t packet);
     /// E4d, E: the stream-write guard (render_pages.h), called by the memory manager before each write.
     void GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr address, u64 size);
     /// The invalidation entries: under render_thread=on the stream-write guard already caught the render thread up where
