@@ -227,6 +227,17 @@ Parei por: fim da entrega.
   Stop`, mas não alcança os botões da confirmação que ele abre, e as teclas enviadas não chegam nela; o `Invoke` fica
   preso até o diálogo fechar. Uma ferramenta do servidor que siga o mesmo caminho do menu (`OnStopGame` sem
   `ConfirmShutdownGame`) daria a metade "pelo menu" das contagens de fechamento sem a mão do usuário (hipótese).
+- **FE: a tela de dica do carregamento passa no `wait_stable` (testador, 2026-11-27, `critical-path-study.md`
+  10.39):** em duas partidas do mesmo braço o título demorou ~17 s (contra ~10 s), a carga da praça durou ~25 s, e o
+  `wait_stable` (25 a 60 ms) segurou na tela preta da dica, com 0 draws/s (verificado no `step-08` e na linha
+  `Back thread`). Sobraram ~28 s de praça antes do `quit`. Rodou-se a cópia `tester\routes\fe-plaza-lateload.json`,
+  com 35 s depois do Yes. A dica roda a 33,3 ms cravados e a praça a ~37 a 40 ms, então a faixa de tempo de quadro
+  não separa as duas com folga. O brilho do print também falhou: um carregamento rápido terminou antes do primeiro
+  print, e a espera pelo escuro gastou 30 s na praça. Desde então o `fe_arm.py` do testador lê o log ao vivo
+  (`user\log\eden_log.txt`) até um relatório `Back thread` com 100 draws/s ou mais (título, menus e carga dão 0 a
+  1, a praça 138 a 184 no primeiro). Depois espera 5 s para os NPCs e só então chama o `wait_stable`; a hora do
+  relatório vai a `markers.txt`. Isso foi provado em quatro partidas, e a janela caiu de 12 a 15 s depois da
+  chegada. Um piso de draws/s no `wait_stable` resolveria isso no servidor (hipótese).
 
 ## 5. Parecer do diff DS-1 sobre `52a8d3af` no `dev` `e267b99d` (revisor, 2026-11-26)
 
