@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-26. Parecer 3d.8 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
+Atualizado em 2026-11-26. Parecer 3d.11 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
 
 ## 1. Agora
 
@@ -8,7 +8,7 @@ Atualizado em 2026-11-26. Parecer 3d.8 de Temas Qt no commit deste handoff, em `
   da caixa e encaminha os deltas pendentes.
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
 - Temas Qt (`ui/temas-v1`): delta de 3d bloqueado por `3d-B1`, `3d-B2` e `3d-B4` em
-  `desenho-tecnico-ui-temas.md` 3d.8. `3d-B3` fechado. O planejador revê o pedido antes de novo delta.
+  `desenho-tecnico-ui-temas.md` 3d.11. `3d-B3` fechado. O planejador revê o pedido diante da reincidência.
   O desenho fechado de 4a está em 4a.3.
 
 ## 2. Aguardando validação

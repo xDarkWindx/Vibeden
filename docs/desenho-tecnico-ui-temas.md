@@ -138,7 +138,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 2 | Leitor tipado, resolvedor e esquema | Fixtures dos três pacotes e do exemplo lateral; IDs repetidos, host duplicado, enum inválido, profundidade acima do limite, ordem incompleta e versão futura. Comparar cada rejeição real ao caminho JSON esperado. |
 | 3 | Host Qt e ações móveis; Clássico | Executar a demonstração da seção 1; conferir menus, atalhos, campos editáveis, escala de 150%, tradução e gamepad. Cancelar prévia após mover o host. Conferir ausência de widgets órfãos, conexões repetidas e perda de foco. |
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
-| 3d | Teclado na tela e retorno ao frontend | entregue (relato 3d.10). |
+| 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.11). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | bloqueado (4a.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
@@ -206,6 +206,19 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
 - **Pendente:** revisão do diff de `a23485a..9b64da9`.
 
 **Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 4 commits limpos (`a23485a..9b64da9`), `qt_lint.py` (265 RTTI / 27 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (5 commits) e `code_index.py --check` com 0 problemas; 3 mutações (`3d-B1`, `3d-B2`, `3d-B4`) derrubadas no relato (`3d.8` arquivada no registro). Discordo de: nada que bloqueie.
+
+### 3d.11 Parecer do delta sobre `9b64da9` (revisor, 2026-11-26)
+
+**Veredito:** bloqueado. [B] abertos: `3d-B1`, `3d-B2` e `3d-B4`.
+
+- **[B] 3d-B1:** captura anterior ao mutex pode ganhar versão nova. Fecha com ordem na origem e resets publicados.
+- **[B] 3d-B2:** foco ainda pausa e retoma em `Stopping`. Fecha com pausa e retomada subordinadas ao estado.
+- **[B] 3d-B4:** desarme conserva máscara suprimida. Fecha com leitura inerte imediata, mesmo sem nova amostra.
+- **Fora do diff:** nada.
+
+[Evidências e critérios](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d11).
+
+**Rodou:** leitura, 2 sondas C++23 e `git diff --check`. **Não rodou:** validações de 3d.10 e build/controle real (Windows).
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 

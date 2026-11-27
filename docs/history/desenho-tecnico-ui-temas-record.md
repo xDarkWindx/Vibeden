@@ -995,3 +995,43 @@ Parei por: fim da entrega.
 
 **Rodou:** leitura, duas sondas C++23 do filtro e `git diff --check`. **Não rodou:** validações de 3d.7, build MSVC e controle real (Windows).
 
+### Evidências do parecer 3d.11
+
+Base `9b64da9`. As sondas usaram o cabeçalho real e controlaram a ordem das chamadas, sem executar as threads do emulador. A integração da janela foi conferida por leitura.
+
+- **3d-B1, ordenação:** `EmulatedController::TriggerOnChange`
+  (`src/hid_core/frontend/emulated_controller.cpp:1885–1896`) lê NPad, Home, Capture e conexão
+  antes de `PublishSample` adquirir o mutex (`return_to_frontend_filter.h:102–110`).
+  O mutex serializa a atribuição de versões e o cache publicado, mas fica fora das leituras
+  e das escritas dos campos de origem. Se um produtor captura a máscara antes de Plus ser
+  apertado e atrasa a publicação, a máscara antiga pode ganhar uma versão maior que a da
+  pressão. A sonda publicou Plus, armou a guarda e publicou a captura antiga. A guarda abriu
+  e uma nova leitura de Plus disparou o segundo pedido. O teste de 3d.10 usa duas chamadas
+  de `FilterButtons` com a mesma versão, enquanto `PublishSample` sempre atribui versões
+  novas. Fecha quando captura, ordenação e publicação corresponderem à mesma atualização
+  dos campos, com um caso de ordem inversa pela entrada de produção.
+- **3d-B1, cobertura das escritas:** `ResetSystemButtons` e `DisableSystemButtons`
+  (`emulated_controller.cpp:620–629`) zeram Home e Capture sem publicar. A janela chama
+  `ResetSystemButtons` ao iniciar/parar ou gravar TAS (`src/yuzu/main_window.cpp:3912,3929`).
+  Com o novo cache, `GetGameHomeButtons` e `GetGameCaptureButtons` podem continuar
+  retornando o botão que essa operação acabou de zerar até outro evento publicar.
+  Fecha quando essas escritas e desconexões passarem pelo mesmo contrato, com leitura
+  subsequente de Home/Capture sem depender de outro evento físico.
+- **3d-B2, foco durante parada:** Parar confirmado entra em `Stopping` e fecha o menu
+  (`src/yuzu/main_window.cpp:2267`), e o retorno da suspensão agora exige `InGame`
+  (:1875). A pausa automática do aplicativo ainda só exclui `InFrontendMenu` (:1583–1592).
+  Com a opção ligada, perder foco durante a saída assíncrona pausa a emulação que
+  `OnShutdownBegin` acabou de liberar para processar a saída (:2278). Ao recuperar o
+  foco, `OnStartGame` pode ser chamado em `Stopping`. Fecha quando foco e suspensão
+  preservarem a saída confirmada e só retomarem uma sessão apta. Cobrir perder/recuperar
+  foco depois de confirmar Parar e preservar o menu se a parada for cancelada. O teste
+  registrado em 3d.10 verifica a máquina pura, sem acionar esses handlers.
+- **3d-B4, desarme e leitura:** `ClearCallback` e `SetSessionGeneration`
+  (`src/hid_core/frontend/return_to_frontend_filter.h:50–63`) removem a trava e deixam
+  `last_filtered` como estava. `ReadFiltered` (:114) devolve essa máscara sem consultar
+  `armed`. Na sonda, a última amostra física continha Plus, A, Home e Capture. Depois de
+  desarmar e avançar a geração, A, Home e Capture continuaram suprimidos em Idle e no boot
+  simulado antes de nova publicação. O teste registrado primeiro injeta nova amostra em
+  Idle, o que já repopula o cache. Fecha quando desarmar tornar a próxima leitura inerte
+  sem esperar outro evento, incluindo a transição para o segundo boot.
+
