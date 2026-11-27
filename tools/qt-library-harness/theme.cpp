@@ -1723,6 +1723,61 @@ void ExerciseReturnToFrontendFilter() {
         CHECK(pub.Publish(ordered, snap_pre_disc).npad.raw == NpadButton::None);
         CHECK(ordered.ReadFiltered().npad.raw == NpadButton::None &&
               ordered.ReadFiltered().home.raw == 0);
+
+        // 3d-B1: Reconnection with A pressed cannot be wiped by an older disconnect snapshot.
+        const auto snap_reconn_a = pub.Update([&] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .captured_arm_epoch = ordered.ArmEpoch(),
+                .has_arm_epoch = true,
+                .npad = NpadButton::A,
+                .home = 0,
+                .capture = 0,
+                .connected = true};
+        });
+        CHECK(pub.Publish(ordered, snap_reconn_a).npad.raw == NpadButton::A);
+        CHECK(pub.Publish(ordered, snap_disc).npad.raw == NpadButton::A);
+        CHECK(ordered.ReadFiltered().npad.raw == NpadButton::A);
+
+        // 3d-B4: In-flight chord captured before stop or in Idle, published after re-arming the
+        // next session, preserves physical buttons without triggering the new session's menu.
+        int gen22_triggers = 0;
+        ordered.Configure(plus_only, 21, [&](u64) { ++ordered_triggers; });
+        const auto snap_gen21_plus = pub.Update([&] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .captured_arm_epoch = ordered.ArmEpoch(),
+                .has_arm_epoch = true,
+                .npad = NpadButton::Plus,
+                .home = 0,
+                .capture = 0,
+                .connected = true};
+        });
+        ordered.SetSessionGeneration(22);
+        const auto snap_idle_plus = pub.Update([&] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .captured_arm_epoch = ordered.ArmEpoch(),
+                .has_arm_epoch = true,
+                .npad = NpadButton::Plus | NpadButton::A,
+                .home = 0,
+                .capture = 0,
+                .connected = true};
+        });
+        ordered.Configure(plus_only, 22, [&](u64) { ++gen22_triggers; });
+        CHECK(pub.Publish(ordered, snap_gen21_plus).npad.raw == NpadButton::Plus);
+        CHECK(!ordered.IsLocked() && gen22_triggers == 0);
+        CHECK(pub.Publish(ordered, snap_idle_plus).npad.raw == (NpadButton::Plus | NpadButton::A));
+        CHECK(!ordered.IsLocked() && gen22_triggers == 0);
+        // A fresh chord captured in session 22 triggers normally.
+        const auto snap_gen22_plus = pub.Update([&] {
+            return Core::HID::ReturnToFrontendFilter::ButtonSnapshot{
+                .captured_arm_epoch = ordered.ArmEpoch(),
+                .has_arm_epoch = true,
+                .npad = NpadButton::Plus,
+                .home = 0,
+                .capture = 0,
+                .connected = true};
+        });
+        CHECK(pub.Publish(ordered, snap_gen22_plus).npad.raw == NpadButton::None);
+        CHECK(ordered.IsLocked() && gen22_triggers == 1);
     }
 
     // FrontendReturnMachine state transitions, prior pause preservation, Stopping, and session gen.
