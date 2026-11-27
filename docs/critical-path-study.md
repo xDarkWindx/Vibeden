@@ -12,9 +12,9 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | CP-9 | programa estrutural, fases E1 a E5; `aberto`; ordem revista (`E2` #1, `E5 enxuto` #2; `E3`/`E4` pausados por teto `0,0 ms`) em `plan.md` 1 | 10 |
 | Sonda de E4 (`diag_ceiling`) | `encerrado`; teto medido `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`) | 10.10, 10.24 |
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
-| E1 Parte A | `entregue` o fecho de `10.36` (`10.38`: barreira em 2 passos `EnterMapRequest` antes de `defer_unmaps`; relato `10.41`); aguarda revisão do diff | 10.36, 10.38, 10.41 |
+| E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` no `dev` (`10.34`, aguardando A/B no Windows); `E2-2` `desenho` fechado em `10.37.2` | 10.29 a 10.31, 10.34, 10.37 |
-| D1 (`landings over held CPU writes`) | `entregue` (`10.42`: `early` sobre escrita segurada é descartada; `InvalidateGPUCache` por quadro); falta o Windows (contador em 0) | 9.4, 10.24, 10.37.3, 10.42 |
+| D1 (`landings over held CPU writes`) | `bloqueado` para fechamento. A proteção cobre as escritas visíveis, e o contador em zero ainda admite sobrescrita | 9.4, 10.24, 10.42, 10.44 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -1202,3 +1202,36 @@ Parei por: fim da entrega.
 - **Testes (puros, `LandGuarded` real):** (a) `early` com um byte segurado: nada escrito nem limpo, `dropped_bytes` e `over_held` certos; (b) `early` com faixas seguradas encostando nas bordas mas sem sobrepor, e sem faixa: pousa como `Land`; (c) não `early`: duas faixas seguradas sobrepostas e fora de ordem mais uma na borda da segunda cópia: escreve o resto com os `offset` certos, `over_held` conta cada byte uma vez, `clean` inteiro; (d) sem faixa, igual a `Land`; (e) entrada descartada não deixa `ForEachFresh` nem `NewestOver`. Mutações: `early-ignores-held` e `early-lands-anyway` derrubam (a) e (e); `early-always-dropped`, (b); `held-written` e `held-offset`, (c); `drop-bytes-zero`, (a); `held-skips-clean`, (b), (c) e (d).
 - **Não reproduzido nem medido:** o efeito em jogo (`landings over held CPU writes` → 0) e o custo por pouso e por quadro.
 - **Delta da pré-revisão (custo, sem mudar resultado):** as faixas seguradas são ordenadas e fundidas uma vez por pouso (`read_downloads.h` `MergeHeld`, tocando e sobrepondo), e `SplitByHeld` faz uma busca binária e uma varredura sobre a lista fundida, em vez de O(peças × faixas) com crescimento O(faixas²); as `copies` não vêm em ordem de endereço, por isso a busca binária por peça. Caso novo com faixas fora de ordem, sobrepostas, contidas e encostadas (policy 115 casos nas duas builds; 113 na lista pura); mutantes `merge-unsorted`, `merge-not-touching` e `merge-shrinks` derrubados (10 de 10 `rdl-d1-*`, controle 0 de 115). Custo: uma alocação por pouso com faixa segurada (nenhuma sem faixa). Não medido.
+
+### 10.43 Parecer do delta de E1-A-B2 sobre `3243f6a6` (revisor, 2026-11-27)
+
+**Veredito:** aprovado. [B] abertos: nenhum.
+
+- Fechado o bloqueio de 10.36. Quem já foi admitido termina o lote inteiro sob a mesma regra. O fechamento espera com
+  os consumidores da GPU ainda ativos, e um pedido novo recebe recusa antes de alterar o estado. Conferido pela ordem
+  do fechamento, pelo escopo da proteção nos dois remapeamentos e pelo teste concorrente relatado em 10.41.
+
+**Rodou:** só leitura. **Não rodou:** fechamento no Windows. A conferência segue nos logs das partidas normais.
+
+### 10.44 Parecer do diff de D1 sobre `a0d9eb46` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado para fechamento. [B] abertos: D1-B1.
+
+- **[B] D1-B1. A validação pode aprovar perda de dados.** A métrica antiga contava cópias que passaram por cima
+  de escritas do jogo. A linha com o mesmo nome agora conta apenas as interseções puladas em leituras sob demanda.
+  As cópias adiantadas têm um contador de descartes próprio. Na sonda, uma cópia adiantada preservou os quatro bytes
+  quando a escrita ainda aparecia na consulta. Quando a escrita já havia sido recolhida para aplicar ou chegou
+  após a consulta, a cópia substituiu os quatro bytes mais novos, limpou o registro de alteração e devolveu zero
+  interseções e zero descartes. Esse zero pode passar pelo critério de Windows e liberar E5 sem verificar D1.
+  Fecha quando a proteção ou a validação distingue esses casos de um pouso íntegro. Para fechar D1 por medição,
+  mostrar cobertura nas duas janelas e integridade dos dados em Ocarina e FE. Até lá, o descarte é mitigação parcial.
+- **[D] D1-D1. Isolar o custo da aplicação por quadro.** Ela foi adicionada a todo quadro Vulkan apresentado, inclusive
+  nos modos sem cópia adiantada. Com escritas pendentes, pode acrescentar espera pela renderização e disputa pelos
+  caches. O inventário 7.8 também deixa em aberto quem pode executar o fim do quadro: uma execução fora da thread
+  habitual agora pode recolher escritas em paralelo. Alternativa: medir a proteção sozinha e a aplicação por quadro em
+  braços separados, mantendo esta última na thread que já aplica as escritas. Comparar cauda do quadro, espera da
+  GPUBack pela GPURender e custo das leituras nas mesmas cenas, incluindo o trabalho perdido em cópias descartadas.
+
+**Rodou:** sonda C++ otimizada, três casos, com o gerenciador de escritas e a lógica de cópia reais. A ordem e a memória
+do jogo foram modeladas. **Não rodou:** renderizador Vulkan nem Windows. A sonda verifica o ponto cego e o efeito nos
+bytes, sem estimar frequência em jogo nem custo por quadro.

@@ -18,7 +18,7 @@ Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **E0: capturas do estudo 3** (nosso build com admin no Ocarina e no FE + tetos limpos) | `encerrado` para o nosso build (`9.4`, `9.5`, `10.24`, `10.28`); fechou o peso real de E2, E3, E4 e E5 | — | `critical-path-study.md` 9.4, 9.5, 10.28 |
-| 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `em curso`; Parte B (`10.11`) e `diag_ceiling` (`10.10`) aprovadas e conferidas em jogo (`10.24`); Parte A com o último resíduo (`10.26`) no `dev` (`10.32`), à espera do parecer final | revisor | `critical-path-study.md` 10.7, 10.26, 10.32 |
+| 2 | **E1: ciclo de vida em quatro fases e poda de políticas** | `aprovado`; Parte A com parecer final em 10.43. Parte B conferida em jogo em 10.24 | planejador, nos logs das partidas normais | `critical-path-study.md` 10.24, 10.43 |
 | 3 | **E2: trás e render equilibradas** (eixo #1 nos dois jogos: `E2-1` trava única + `FillStages`/`CaptureHandles`, `E2-2` orçamento de amostras sem empréstimo fantasma, `E2-3` descritores de buffer e geometria na `GPURender`) | `E2-1` medido sem ganho demonstrado (`10.39`), desligado e julgado junto com `E2-2`; `E2-2` (`10.37.2`, política `e2_samples_budget`, `10.40`) com o codador depois de E1 e D1 | planejador (subagentes + pré-revisão), depois testador e revisor | `critical-path-study.md` 10.37, 10.39, 10.40 |
 | 4 | **E5 enxuto: coerência de páginas fora de `buffer_cache.mutex`** (`OnCPUWrite` e `GetFlushArea` com mapa plano atômico, sem peso de E3/E4) | `aberto`; teto limpo confirmado no ETL (`36,6` / `44,2 ms/s` na `GPUBack` + `205 ms/s` `OnCPUWrite` no FE); desenho do Neon após `E2-1`/`E2-2` | Neon | `critical-path-study.md` 9.5, 10.2 |
 | 5 | **E3 (corte de lista)** e **E4 (envio em lote de cópias adiantadas)** | `parado`; tetos limpos medidos `0,0 ms` no FE (`9.4`) e `0,0 ms` Ocarina / `−0,4 ms` FE (`10.24`); só retomam se a frente ou os submits voltarem a limitar após E2 | — | `critical-path-study.md` 9.4, 10.24 |
@@ -29,17 +29,15 @@ Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E1 Parte A (fechamento final):** barreira em dois passos entregue (`10.41`) e pré-revisada (`10.40`); com o revisor.
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
-- **D1 (`landings over held CPU writes` != 0):** causa fechada em `10.37.3`; correção entregue em `10.42` e pré-revisada (`10.40`); confirmar 0 no Windows antes de promover E5; resíduo do `Gather` declarado.
+- **D1:** fechamento bloqueado em 10.44. A validação precisa detectar sobrescritas mesmo quando os contadores atuais ficam em zero. E5 continua sem promoção.
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Lote de `10.40`: E1 (`10.41`) e D1 (`10.42`) entregues e pré-revisados; E2-2 (`10.37.2`) com o codador | `inbox/coder.md`; `critical-path-study.md` 10.40 |
+| Planejador | D1-B1, ajustar a validação de integridade. E2-2 segue com o codador | `critical-path-study.md` 10.44 e `inbox/coder.md` |
 | Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
-| Revisor | Parecer final dos diffs de E1 (`10.41`) e D1 (`10.42`); o E2-2 vem depois | `inbox/reviewer.md` |
 | Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
