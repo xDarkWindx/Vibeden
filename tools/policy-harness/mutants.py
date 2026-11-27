@@ -152,6 +152,13 @@ MUTATIONS = [
     ("dce-counts-in-off", DCE, r'return early_wants_flush && !other_flush && SkipsEarlyCopyFlush\(mode\);', 'return early_wants_flush && !other_flush && static_cast<int>(mode) < 100;'),
     ("dce-name-wrong", DCE, r'return "early-no-flush";', 'return "early-flush";'),
     ("dce-enum-order-swapped", DCE, r'Off = 0, EarlyNoFlush = 1', 'Off = 1, EarlyNoFlush = 0'),
+    # e2_draw_path (docs/critical-path-study.md 10.31), the registry entry and the projection.
+    ("e2-default-state", REGISTRY, r'kE2DrawPathModes, 0,', 'kE2DrawPathModes, 1,'),
+    ("e2-state-classified-compat", REGISTRY, r'\{"e2-1-state", "experimental",', '{"e2-1-state", "compat",'),
+    ("e2-single-named-underscore", REGISTRY, r'\{"e2-1", "experimental",', '{"e2_1", "experimental",'),
+    ("e2-state-note-missing", REGISTRY, r'"experiment: render_thread=on only; constant buffer bindings by dirty mask, the topology alone in a posted draw\'s "\n     "packet, handle words through a page pointer"', '""'),
+    ("e2-projection-reads-neighbour", REGISTRY, r'static_cast<E2DrawPath>\(Sel\(resolution, "e2_draw_path"\)\.mode\)', 'static_cast<E2DrawPath>(Sel(resolution, "diag_ceiling").mode)'),
+    ("e2-enum-order-swapped", REGISTRY, r'Off = 0, State = 1, SingleLock = 2', 'Off = 0, State = 2, SingleLock = 1'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),

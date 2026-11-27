@@ -1,0 +1,110 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+// docs/critical-path-study.md 10.29.1 and 10.31 (E2-1): the pure parts of the policy e2_draw_path, a declared performance
+// experiment of the posted draw path (render_thread=on). No Vulkan, no engine type: the rasterizer instantiates the
+// templates with Maxwell3D's types, src/tests/video_core/e2_draw_path.cpp (tools/frame-stats-harness) with models.
+
+#include <array>
+#include <atomic>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+#include "video_core/shader_build_stats.h"
+
+namespace VideoCommon::E2DrawPath {
+
+/// In the order of the policy's modes (core/policy_registry.h, kE2DrawPathModes).
+enum class Mode : unsigned char { Off = 0, State = 1, SingleLock = 2 };
+
+/// The per-draw state work of E2-1 (constant buffer dirty mask, topology-only draw state, page pointer for handle words).
+[[nodiscard]] constexpr bool CompactState(Mode mode) noexcept {
+    return mode == Mode::State || mode == Mode::SingleLock;
+}
+
+/// One buffer cache lock per posted draw instead of three.
+[[nodiscard]] constexpr bool SingleBufferLock(Mode mode) noexcept {
+    return mode == Mode::SingleLock;
+}
+
+/// The mode as the policy spells it, for the log and the statistics line.
+[[nodiscard]] constexpr const char* Name(Mode mode) noexcept {
+    switch (mode) {
+    case Mode::Off:
+        return "off";
+    case Mode::State:
+        return "e2-1-state";
+    case Mode::SingleLock:
+        return "e2-1";
+    }
+    return "off";
+}
+
+/// The window counts of the "Render thread" line's e2_draw_path part (E, relaxed; taken by the statistics report).
+struct Snapshot {
+    std::uint64_t compact_packets{};  ///< posted draws whose packet carried only the topology of the draw state
+    std::uint64_t mask_fills{};       ///< packets whose constant buffer bindings came from the dirty mask
+    std::uint64_t mask_visits{};      ///< bindings those fills compared (one per noted binding)
+    std::uint64_t mask_full{};        ///< fills that compared every binding: a bind outside the mask's range
+    std::uint64_t pointer_reads{};    ///< handle words read through the page pointer
+    std::uint64_t word_reads{};       ///< handle words read word by word (page end, no pointer, syncpoint shim)
+    std::uint64_t single_locks{};     ///< posted draws prepared under one buffer cache lock
+    std::uint64_t relocks{};          ///< of those, the lock released and taken again (descriptor room, storage scatter)
+};
+
+struct Counters {
+    std::atomic<std::uint64_t> compact_packets{}, mask_fills{}, mask_visits{}, mask_full{}, pointer_reads{},
+        word_reads{}, single_locks{}, relocks{};
+
+    static void Add(std::atomic<std::uint64_t>& counter, std::uint64_t value) noexcept {
+        counter.fetch_add(value, std::memory_order_relaxed);
+    }
+    [[nodiscard]] Snapshot Take() noexcept {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.compact_packets = take(compact_packets);
+        s.mask_fills = take(mask_fills);
+        s.mask_visits = take(mask_visits);
+        s.mask_full = take(mask_full);
+        s.pointer_reads = take(pointer_reads);
+        s.word_reads = take(word_reads);
+        s.single_locks = take(single_locks);
+        s.relocks = take(relocks);
+        return s;
+    }
+};
+/// The emulator's (one rasterizer).
+inline Counters counters;
+
+/// The e2_draw_path part of the "Render thread" line: empty with the policy off; with it on, always said (zeros
+/// included), so a missing segment is never read as "nothing happened". `render_thread_on`: the policy acts only on the
+/// posted path.
+[[nodiscard]] inline std::string FormatLine(const Snapshot& c, double seconds, Mode mode, bool render_thread_on) {
+    if (mode == Mode::Off) {
+        return {};
+    }
+    std::string line = std::string{"; e2_draw_path="} + Name(mode);
+    if (!render_thread_on) {
+        return line + ": inactive (render_thread is not on)";
+    }
+    using ShaderBuildStats::Fixed;
+    const auto per_second = [&](std::uint64_t value) {
+        return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
+    };
+    line += ": topology-only packets " + per_second(c.compact_packets) + ", cbuf mask fills " +
+            per_second(c.mask_fills) + " (bindings visited " + per_second(c.mask_visits) +
+            ", full compares for a bind outside the mask " + per_second(c.mask_full) +
+            "), handle words by page pointer " + per_second(c.pointer_reads) + ", by word " +
+            per_second(c.word_reads);
+    if (SingleBufferLock(mode)) {
+        line += ", draws under one buffer lock " + per_second(c.single_locks) + " (relocked " +
+                per_second(c.relocks) + ")";
+    }
+    return line;
+}
+
+} // namespace VideoCommon::E2DrawPath

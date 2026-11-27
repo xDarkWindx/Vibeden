@@ -940,6 +940,30 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "render_thread is not running posted draws); macro reads stay exact");
         }
     }
+    // docs/critical-path-study.md 10.31: e2_draw_path acts only on the posted path (render_thread=on); said once either way
+    // when it is not off. Off: nothing is said and every path below runs as before.
+    static_assert(static_cast<int>(VideoCommon::E2DrawPath::Mode::State) == static_cast<int>(Core::Policy::E2DrawPath::State) &&
+                  static_cast<int>(VideoCommon::E2DrawPath::Mode::SingleLock) ==
+                      static_cast<int>(Core::Policy::E2DrawPath::SingleLock));
+    if (const auto selected = static_cast<VideoCommon::E2DrawPath::Mode>(Core::Policy::Session().e2_draw_path);
+        selected != VideoCommon::E2DrawPath::Mode::Off) {
+        if (render_thread_on) {
+            e2_draw_path = selected;
+            LOG_INFO(Render_Vulkan,
+                     "[E2DrawPath] e2_draw_path={} (experiment, docs/critical-path-study.md 10.31): constant buffer bindings "
+                     "by dirty mask, the topology alone in a posted draw's packet, handle words through a 4 KiB page "
+                     "pointer{}; counted on the Render thread line",
+                     VideoCommon::E2DrawPath::Name(selected),
+                     VideoCommon::E2DrawPath::SingleBufferLock(selected)
+                         ? ", one buffer cache lock per posted draw (capture, E's half, storage check)"
+                         : "");
+        } else {
+            LOG_WARNING(Render_Vulkan,
+                        "[E2DrawPath] e2_draw_path={} is inactive: it acts only with render_thread=on (here render_thread "
+                        "is not running posted draws); every draw runs as with off",
+                        VideoCommon::E2DrawPath::Name(selected));
+        }
+    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {

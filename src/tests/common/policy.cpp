@@ -64,8 +64,11 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// The forty-sixth (docs/critical-path-study.md 10.3, diag_ceiling) at its default (off) is the last on every line.
-const std::string diag_ceiling_default = ", diag_ceiling=off (origin: default; compat; boundary: process)";
+// e2_draw_path (docs/critical-path-study.md 10.31) at its default (off) is the last on every line.
+const std::string e2_draw_path_default = ", e2_draw_path=off (origin: default; compat; boundary: process)";
+// diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
+const std::string diag_ceiling_default =
+    ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_draw_path_default;
 // The forty-fourth (docs/draw-path-plan.md 32.182, native_read_back) at its default (trap-early since 32.215, fence
 // before) comes before it.
 const std::string native_read_back_early_text =
@@ -987,7 +990,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 25);
+    CHECK(P::kEntries.size() == 26);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1870,14 +1873,15 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
         CHECK(s.native_read_back == P::NativeReadBack::TrapEarly);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", diag_ceiling=early-no-flush (origin: EDEN_POLICY; experimental: experiment: diagnostic only; the early "
-            "read-back copies do not force a submit, they ride the next one; read waits may grow; boundary: process)"));
+            "read-back copies do not force a submit, they ride the next one; read waits may grow; boundary: process)" +
+            e2_draw_path_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "diag_ceiling=off"}});
         CHECK(s.diag_ceiling == P::DiagCeiling::Off);
         CHECK(P::Sel(s.resolution, "diag_ceiling").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", diag_ceiling=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", diag_ceiling=off (origin: EDEN_POLICY; compat; boundary: process)" + e2_draw_path_default));
     }
     for (const char* raw : {"diag_ceiling=Early-No-Flush", "diag_ceiling=", "diag_ceiling=on", "diag_ceiling=early_no_flush",
                             "diag_ceiling=early-no-flush,diag_ceiling=off"}) {
@@ -1895,4 +1899,67 @@ TEST_CASE("policy diag_ceiling: off by default, early-no-flush selectable, said 
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].default_mode == 0);
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("diag_ceiling")].parse_alias == nullptr);
+}
+
+TEST_CASE("policy e2_draw_path: off by default, e2-1-state and e2-1 selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.31: an experiment whose default changes nothing.
+    CHECK(Resolve().e2_draw_path == P::E2DrawPath::Off);
+    CHECK(P::Sel(Resolve().resolution, "e2_draw_path").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "e2_draw_path").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=e2-1-state"}});
+        CHECK(s.e2_draw_path == P::E2DrawPath::State);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "e2_draw_path").origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.diag_ceiling == P::DiagCeiling::Off);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_draw_path=e2-1-state (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; constant "
+            "buffer bindings by dirty mask, the topology alone in a posted draw's packet, handle words through a page "
+            "pointer; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=e2-1"}});
+        CHECK(s.e2_draw_path == P::E2DrawPath::SingleLock);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_draw_path=e2-1 (origin: EDEN_POLICY; experimental: experiment: e2-1-state plus one buffer cache lock "
+            "per posted draw instead of three; guest writes may wait longer for that lock; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "e2_draw_path=off"}});
+        CHECK(s.e2_draw_path == P::E2DrawPath::Off);
+        CHECK(P::Sel(s.resolution, "e2_draw_path").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", e2_draw_path=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // The later steps of 10.29 are not modes yet; neither are spellings of these.
+    for (const char* raw : {"e2_draw_path=e2-2", "e2_draw_path=e2-3", "e2_draw_path=E2-1", "e2_draw_path=e2_1",
+                            "e2_draw_path=", "e2_draw_path=on", "e2_draw_path=e2-1,e2_draw_path=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        // An invalid value keeps the default (off), with an error.
+        CHECK(s.e2_draw_path == P::E2DrawPath::Off);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("e2_draw_path")];
+    CHECK(entry.name == "e2_draw_path");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "off");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "e2-1-state");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "e2-1");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(P::IndexOf("e2_draw_path") == P::kEntries.size() - 1);
+    // The projection takes the mode's index (video_core/e2_draw_path.h Mode has the same values).
+    CHECK(static_cast<int>(P::E2DrawPath::Off) == 0);
+    CHECK(static_cast<int>(P::E2DrawPath::State) == 1);
+    CHECK(static_cast<int>(P::E2DrawPath::SingleLock) == 2);
 }

@@ -367,12 +367,29 @@ inline constexpr std::array<Machine::Mode, 2> kDiagCeilingModes{{
      "experiment: diagnostic only; the early read-back copies do not force a submit, they ride the next one; read waits may "
      "grow"},
 }};
+// e2_draw_path (docs/critical-path-study.md 10.29.1 and 10.31 items 1, 2 and 5; video_core/e2_draw_path.h), a declared
+// performance experiment (AGENTS.md 4.1), only with render_thread=on: what the back ("GPUBack") does per posted draw.
+// "off" is the path of before. "e2-1-state": the constant buffer bindings a packet carries come from a per-stage dirty mask
+// the bind funnel sets (no compare of every binding), a posted draw carries only its topology of the draw state (the
+// rest goes at a sync or a lent draw), and the handle words of the capture are read through a 4 KiB page pointer.
+// "e2-1": e2-1-state plus one buffer cache lock per posted draw (the capture, E's half and the storage check) instead of
+// three. Destiny: promoted or removed after the A/B of 10.31 item 5. Read once when the Vulkan rasterizer is created.
+// No alias.
+inline constexpr std::array<Machine::Mode, 3> kE2DrawPathModes{{
+    {"off", "compat", ""},
+    {"e2-1-state", "experimental",
+     "experiment: render_thread=on only; constant buffer bindings by dirty mask, the topology alone in a posted draw's "
+     "packet, handle words through a page pointer"},
+    {"e2-1", "experimental",
+     "experiment: e2-1-state plus one buffer cache lock per posted draw instead of three; guest writes may wait longer "
+     "for that lock"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 25> kEntries{{
+inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -405,6 +422,7 @@ inline constexpr std::array<Machine::Entry, 25> kEntries{{
     {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"e2_draw_path", kE2DrawPathModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -452,6 +470,10 @@ enum class DiagSkip : std::uint8_t { Off = 0, DrawCalls = 1, Draws = 2, DrawsDis
 
 /// Projection of diag_ceiling, in the order of its modes (docs/critical-path-study.md 10.3).
 enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
+
+/// Projection of e2_draw_path, in the order of its modes (docs/critical-path-study.md 10.31; video_core/e2_draw_path.h
+/// Mode takes the same values).
+enum class E2DrawPath : std::uint8_t { Off = 0, State = 1, SingleLock = 2 };
 
 /// Projection of gpu_list_reads, in the order of its modes (docs/gpu-produced-data-plan.md 15.59).
 enum class GpuListReads : std::uint8_t { Entry = 0, Verify = 1, Auto = 2 };
@@ -508,6 +530,8 @@ struct Snapshot {
     NativeReadBack native_read_back;
     /// diag_ceiling (docs/critical-path-study.md 10.3): the mode (DiagCeiling).
     DiagCeiling diag_ceiling;
+    /// e2_draw_path (docs/critical-path-study.md 10.31): the mode (E2DrawPath).
+    E2DrawPath e2_draw_path;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -585,12 +609,13 @@ Snapshot Resolve(Reader&& reader) {
     const bool acquire_equal_latched = Sel(resolution, "acquire_equal").mode == 1;
     const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
+    const auto e2_draw_path = static_cast<E2DrawPath>(Sel(resolution, "e2_draw_path").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
-            diag_ceiling};
+            diag_ceiling, e2_draw_path};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {
