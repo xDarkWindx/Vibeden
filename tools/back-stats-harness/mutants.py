@@ -252,8 +252,8 @@ MUTATIONS = [
      'verify_disagree,\n               verify_disagree);', [ANSWERS]),
     # critical-path-study 10.53 item 2 and 10.54 (EXP35): the line prints with every mode, at the wrong level, and counters
     # are read and not taken or printed as counts.
-    ('collect-line-always', 'mode == Core::Policy::HeldWriteAnswer::CollectClean || mode == Core::Policy::HeldWriteAnswer::CollectAll)',
-     'mode == Core::Policy::HeldWriteAnswer::CollectClean || mode == Core::Policy::HeldWriteAnswer::CollectAll || true)', [POLICY]),
+    ('collect-line-always', 'answer_mode == Core::Policy::HeldWriteAnswer::CollectClean || answer_mode == Core::Policy::HeldWriteAnswer::CollectAll)',
+     'answer_mode == Core::Policy::HeldWriteAnswer::CollectClean || answer_mode == Core::Policy::HeldWriteAnswer::CollectAll || true)', [POLICY]),
     ('collect-line-basic', 'STATS_LINE(Perf, Medium, false,\n                   "Held write collect',
      'STATS_LINE(Perf, Basic, false,\n                   "Held write collect', [POLICY]),
     ('collect-hits-not-taken', 'Take(shared.held_collected)', 'shared.held_collected.load()', [POLICY]),
