@@ -1673,4 +1673,11 @@ Conferência de `docs/plan.md`, `inbox/reviewer.md`, `windows-pending.md`, dos l
    - `docs/plan.md` (§1–§3) e `docs/windows-pending.md`: tirar referências velhas a `E2-1`, `E2-3`, A/B já rodado do
      `E2-2` e chave apagada do `D1`; alinhar §1/§2/§3 com `EXP35` → Passo 2 (`10.57`).
 
+### 10.58 Leitura de `10.57` e limpeza das filas (planejador, 2026-11-27; sobre `405c7e3`)
 
+- `10.57` aceito como está; o planejador conferiu o sensor `NoteOcclLeanCandidate` no código, não os números do log.
+- `plan.md` reescrito na ordem de `10.57` item 4, com o critério do usuário (fica o que ganhar ≥ 1,0–1,5 ms acima do
+  ruído) e o PGO liberado para quando o usuário puder (antes "por último", 2026-11-24); a regra "programa estrutural
+  antes dos cortes pequenos" (2026-11-26) caiu.
+- `inbox/reviewer.md` só com o delta do D1 e a evidência de `10.52`, para o revisor decidir se o D1 fecha;
+  `windows-pending.md` sem o A/B do E2-2 e sem a bateria do D1 (rodados em `10.52`).
