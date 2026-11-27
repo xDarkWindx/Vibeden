@@ -555,7 +555,8 @@ struct CaptureWordMemory {
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
                                                                      VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool page_pointer) const {
+                                                                     bool page_pointer,
+                                                                     bool caller_holds_buffer_mutex) const {
     namespace RV = VideoCommon::RenderView;
     capture.Clear();
     // e2_draw_path: one capture's single words through their page's host pointer (no state kept past this call).
@@ -579,8 +580,13 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     // held only for the walk (page table lookups and IsRegionGpuModified, which downloads nothing and never waits for the
     // render thread: PD2-E4-B2). R never takes this mutex.
     const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        // e2_draw_path=e2-1: the caller (TryPostDraw) already holds it, with its own CacheLockMark.
+        std::unique_lock<std::recursive_mutex> lock{buffer_cache.mutex, std::defer_lock};
+        std::optional<VideoCommon::RenderThread::CacheLockMark> lock_mark;
+        if (!caller_holds_buffer_mutex) {
+            lock.lock();
+            lock_mark.emplace();
+        }
         GPUVAddr expected = address;
         for (const auto& [range_address, range_size] : memory.GetSubmappedRange(address, size)) {
             const auto device_address = memory.GpuToCpuAddress(range_address);
