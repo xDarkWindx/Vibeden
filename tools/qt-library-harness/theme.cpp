@@ -393,7 +393,7 @@ struct ThemeFixture {
 
     bool Apply(const char* id, const char* variant = "") {
         DesktopTheme::ThemeChoice choice{id, "", id, variant};
-        const auto problem = host->Apply(choice, 900, 900);
+        const auto problem = host->Apply(choice, QSize(900, 900), QSize(900, 900));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         QApplication::processEvents();
         if (!problem) {
@@ -504,7 +504,7 @@ void ExerciseThemeFailure() {
     const auto before = f.WidgetCounts();
     auto* host_widget = f.host->HostWidget();
     const auto apply = [&](const DesktopTheme::ThemeChoice& choice) {
-        auto problem = f.host->Apply(choice, 900, 900);
+        auto problem = f.host->Apply(choice, QSize(900, 900), QSize(900, 900));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         return problem;
     };
@@ -587,7 +587,7 @@ void ExerciseThemeImages() {
     resources["iconic"]["$.ui.style.icons.play"] = std_path("blue.png");
     f.host->SetPackages(packages, resources);
     DesktopTheme::ThemeChoice choice{"iconic", "", "classic", ""};
-    CHECK(!f.host->Apply(choice, 900, 900));
+    CHECK(!f.host->Apply(choice, QSize(900, 900), QSize(900, 900)));
     auto buttons = f.Buttons();
     CHECK(buttons.size() == 3);
     CHECK(PixelName(buttons[0]->icon()) == QStringLiteral("#0000ff"));
@@ -617,14 +617,14 @@ void ExerciseThemeImages() {
     resources["iconic"]["$.ui.style.icons.properties"] = std_path("jpeg-in.png");
     f.host->SetPackages(packages, resources);
     logged_warnings_cleared();
-    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, 900, 900));
+    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, QSize(900, 900), QSize(900, 900)));
     buttons = f.Buttons();
     CHECK(buttons[1]->icon().isNull() && WarnedAbout("icon $.ui.style.icons.properties could not be read"));
     CHECK(WarnedAbout("icon $.ui.style.icons.properties could not be read"));
     // No resource map at all for the package: nothing is loaded, and it says so.
     f.host->SetPackages(packages, {});
     logged_warnings_cleared();
-    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, 900, 900));
+    CHECK(!f.host->Apply({"iconic", "", "classic", ""}, QSize(900, 900), QSize(900, 900)));
     CHECK(f.Buttons()[0]->icon().isNull() && WarnedAbout("has no validated file"));
 }
 
@@ -742,7 +742,7 @@ void ExerciseThemeStyle() {
 
     // A library-only style is local: the application palette is untouched.
     DesktopTheme::ThemeChoice mixed{"classic", "", "lib-only", ""};
-    CHECK(!f.host->Apply(mixed, 900, 900));
+    CHECK(!f.host->Apply(mixed, QSize(900, 900), QSize(900, 900)));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(QApplication::palette() == original);
     CHECK(library_root()->palette().color(QPalette::Window).name() == QStringLiteral("#334455"));
@@ -840,7 +840,7 @@ void ExerciseThemeWidgetStyle() {
         DesktopTheme::ThemeHost host(*g.base.list, *g.base.hbox, g.registry, &fusion_only);
         host.SetPackages(packages);
         const auto g_before = g.WidgetCounts();
-        const auto problem = host.Apply({"chicago-like", "", "classic", ""}, 900, 900);
+        const auto problem = host.Apply({"chicago-like", "", "classic", ""}, QSize(900, 900), QSize(900, 900));
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         CHECK(problem && problem->package == "chicago-like" && problem->json_path == "$.ui.style.widgetStyle");
         CHECK(host.Current() == DesktopTheme::ThemeChoice{} && g.WidgetCounts() == g_before);
@@ -1384,9 +1384,9 @@ void ExerciseThemePreview() {
     const DesktopTheme::ThemeChoice start = f.host->Current();
 
     // Two previews in a row: Cancel goes back to the choice before the first one.
-    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, 900, 900));
+    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, QSize(900, 900), QSize(900, 900)));
     CHECK(f.host->IsPreviewing() && f.host->Current().ui_id == "lateral");
-    CHECK(!f.host->Preview({"night", "", "night", ""}, 900, 900));
+    CHECK(!f.host->Preview({"night", "", "night", ""}, QSize(900, 900), QSize(900, 900)));
     CHECK(f.host->Current().ui_id == "night");
     CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#101820"));
     // While previewing the user changes the view; Cancel puts the saved one back.
@@ -1410,13 +1410,13 @@ void ExerciseThemePreview() {
 
     // A preview that fails does not start one and changes nothing.
     const auto counts = f.WidgetCounts();
-    const auto problem = f.host->Preview({"missing", "", "missing", ""}, 900, 900);
+    const auto problem = f.host->Preview({"missing", "", "missing", ""}, QSize(900, 900), QSize(900, 900));
     CHECK(problem && !f.host->IsPreviewing() && f.host->Current() == start);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     CHECK(f.WidgetCounts() == counts);
 
     // Commit keeps the previewed choice and announces both layers together, once.
-    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, 900, 900));
+    CHECK(!f.host->Preview({"lateral", "", "lateral", ""}, QSize(900, 900), QSize(900, 900)));
     CHECK(f.host->Commit());
     CHECK(!f.host->IsPreviewing() && committed.size() == 1);
     CHECK(committed[0] == DesktopTheme::ThemeChoice({"lateral", "", "lateral", ""}));
@@ -1486,7 +1486,7 @@ void ExerciseThemeTranslation() {
                     {{"type", "libraryHost"}}})}}}}}});
     f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), theme},
                         {{"words", {{"$.ui.style.icons.play", std::filesystem::path(icon_file.toStdString())}}}});
-    CHECK(!f.host->Apply({"words", "", "classic", ""}, 900, 900));
+    CHECK(!f.host->Apply({"words", "", "classic", ""}, QSize(900, 900), QSize(900, 900)));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     QApplication::processEvents();
     auto* list = f.base.list.get();

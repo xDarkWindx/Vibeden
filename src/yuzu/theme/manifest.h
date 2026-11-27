@@ -175,17 +175,30 @@ struct ResolvedLayout {
     const Node* node = nullptr;
     std::string key;
     std::vector<std::string> fallback_logs;
+    std::optional<Error> error;
+};
+
+struct ResolvedStyleKeys {
+    Style style;
+    std::string font_key;
+    std::string background_key;
+    std::string frame_key;
+    std::map<std::string, std::string, std::less<>> icon_keys;
 };
 
 [[nodiscard]] std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes);
 
 // Resolves base -> variant -> declared option groups -> breakpoints -> accessibility.
-// A null `node` indicates a missing variant or a layer that inherits its base layout.
+// A null `node` indicates a missing variant, a layer without layout, or a composition error.
 [[nodiscard]] ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
                                            const std::map<std::string, std::string>& selected_options,
                                            int width, int height);
 
 [[nodiscard]] Style ResolveLayerStyle(const Layer& layer,
                                       const std::map<std::string, std::string>& selected_options);
+
+[[nodiscard]] ResolvedStyleKeys ResolveLayerStyleWithKeys(
+    const Layer& layer, std::string_view layer_path,
+    const std::map<std::string, std::string>& selected_options);
 
 } // namespace DesktopTheme

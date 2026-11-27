@@ -58,10 +58,6 @@ public:
     // On success returns nullopt. `ui_size` and `library_size` select width+aspect breakpoints.
     [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, QSize ui_size,
                                                     QSize library_size);
-    [[nodiscard]] std::optional<ApplyProblem> Apply(const ThemeChoice& choice, int ui_width,
-                                                    int library_width) {
-        return Apply(choice, QSize(ui_width, ui_width), QSize(library_width, library_width));
-    }
     // Opening-time layer recovery (4.0e): falls back only the failing layer to Classic; if both
     // or Classic itself fail, returns the problem so the window keeps its direct GameList.
     [[nodiscard]] std::optional<ApplyProblem> ApplyWithLayerRecovery(const ThemeChoice& choice,
@@ -86,10 +82,6 @@ public:
     // by a preview.
     [[nodiscard]] std::optional<ApplyProblem> Preview(const ThemeChoice& choice, QSize ui_size,
                                                       QSize library_size);
-    [[nodiscard]] std::optional<ApplyProblem> Preview(const ThemeChoice& choice, int ui_width,
-                                                      int library_width) {
-        return Preview(choice, QSize(ui_width, ui_width), QSize(library_width, library_width));
-    }
     [[nodiscard]] bool IsPreviewing() const {
         return preview_active;
     }
@@ -115,7 +107,9 @@ signals:
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
-    void OnResized(QSize size);
+    void OnResized();
+    QSize CurrentUiSize() const;
+    QSize CurrentLibrarySize() const;
     const Manifest* Find(const std::string& id) const;
 
     GameList& library;

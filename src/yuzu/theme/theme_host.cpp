@@ -56,6 +56,7 @@ ThemeHost::ThemeHost(GameList& library_, QBoxLayout& ui_layout_, CommandRegistry
     if (auto* host = ui_layout.parentWidget()) {
         host->installEventFilter(this);
     }
+    library.installEventFilter(this);
 }
 
 QList<QWidget*> ThemeHost::FocusRegions() const {
@@ -107,7 +108,7 @@ void ThemeHost::ShowFilterMenu() {
         connect(base, &QAction::triggered, this, [this] {
             auto choice = current;
             choice.library_variant.clear();
-            (void)Apply(choice, HostWidget()->width(), HostWidget()->width());
+            (void)Apply(choice, CurrentUiSize(), CurrentLibrarySize());
         });
         for (const auto& [name, layout] : package->library->variants) {
             auto* action = menu->addAction(QString::fromStdString(name));
@@ -117,7 +118,7 @@ void ThemeHost::ShowFilterMenu() {
             connect(action, &QAction::triggered, this, [this, name] {
                 auto choice = current;
                 choice.library_variant = name;
-                (void)Apply(choice, HostWidget()->width(), HostWidget()->width());
+                (void)Apply(choice, CurrentUiSize(), CurrentLibrarySize());
             });
         }
         menu->addSeparator();
@@ -162,8 +163,7 @@ void ThemeHost::Cancel() {
         return;
     }
     preview_active = false;
-    const auto size = HostWidget()->size();
-    if (const auto problem = Apply(preview_previous, size, size)) {
+    if (const auto problem = Apply(preview_previous, CurrentUiSize(), CurrentLibrarySize())) {
         LOG_ERROR(Frontend, "Theme '{}' not restored after a preview: {} {}", problem->package,
                   problem->json_path, problem->message);
     }
@@ -185,8 +185,7 @@ void ThemeHost::Reapply() {
     if (applied_ui_key.empty()) {
         return;
     }
-    const auto size = HostWidget()->size();
-    if (const auto problem = Apply(current, size, size)) {
+    if (const auto problem = Apply(current, CurrentUiSize(), CurrentLibrarySize())) {
         LOG_ERROR(Frontend, "Theme '{}' not reapplied: {} {}", problem->package, problem->json_path,
                   problem->message);
     }
@@ -202,17 +201,32 @@ bool ThemeHost::eventFilter(QObject* watched, QEvent* event) {
             Reapply();
         });
     }
-    if (event->type() == QEvent::Resize && watched == ui_layout.parentWidget()) {
-        OnResized(ui_layout.parentWidget()->size());
+    if (event->type() == QEvent::Resize &&
+        (watched == ui_layout.parentWidget() || watched == &library)) {
+        OnResized();
     }
     return QObject::eventFilter(watched, event);
 }
 
-void ThemeHost::OnResized(QSize size) {
+QSize ThemeHost::CurrentUiSize() const {
+    if (auto* host = ui_layout.parentWidget(); host != nullptr && !host->size().isEmpty()) {
+        return host->size();
+    }
+    return HostWidget()->size();
+}
+
+QSize ThemeHost::CurrentLibrarySize() const {
+    if (!library.size().isEmpty()) {
+        return library.size();
+    }
+    return CurrentUiSize();
+}
+
+void ThemeHost::OnResized() {
     if (applying || applied_ui_key.empty()) {
         return;
     }
-    // Compare the resolution keys the size selects with the ones built, so a drag rebuilds once
+    // Compare the resolution keys each layer's real size selects, so a drag rebuilds once
     // per breakpoint crossed (width or aspect) and not once per pixel.
     const auto* ui_package = Find(current.ui_id);
     const auto* library_package = Find(current.library_id);
@@ -220,16 +234,33 @@ void ThemeHost::OnResized(QSize size) {
         !library_package->library) {
         return;
     }
+    const QSize ui_size = CurrentUiSize();
+    const QSize lib_size = CurrentLibrarySize();
     const auto ui_res = ResolveLayout(*ui_package->ui, current.ui_variant, current.ui_options,
-                                      size.width(), size.height());
+                                      ui_size.width(), ui_size.height());
     const auto lib_res = ResolveLayout(*library_package->library, current.library_variant,
-                                       current.library_options, size.width(), size.height());
+                                       current.library_options, lib_size.width(), lib_size.height());
+    if (ui_res.error) {
+        LOG_ERROR(Frontend, "Theme '{}' not rebuilt for UI size {}x{}: {} {}", current.ui_id,
+                  ui_size.width(), ui_size.height(), ui_res.error->path, ui_res.error->message);
+        emit ResizeApplyFailed(
+            ApplyProblem{current.ui_id, ui_res.error->path, ui_res.error->message});
+        return;
+    }
+    if (lib_res.error) {
+        LOG_ERROR(Frontend, "Theme '{}' not rebuilt for library size {}x{}: {} {}",
+                  current.library_id, lib_size.width(), lib_size.height(), lib_res.error->path,
+                  lib_res.error->message);
+        emit ResizeApplyFailed(
+            ApplyProblem{current.library_id, lib_res.error->path, lib_res.error->message});
+        return;
+    }
     if (ui_res.key == applied_ui_key && lib_res.key == applied_library_key) {
         return;
     }
-    if (const auto problem = Apply(current, size, size)) {
+    if (const auto problem = Apply(current, ui_size, lib_size)) {
         LOG_ERROR(Frontend, "Theme '{}' not rebuilt for size {}x{}: {} {}", problem->package,
-                  size.width(), size.height(), problem->json_path, problem->message);
+                  lib_size.width(), lib_size.height(), problem->json_path, problem->message);
         emit ResizeApplyFailed(*problem);
     }
 }
@@ -249,13 +280,16 @@ namespace {
 
 // Decodes the style icons of one layer from the validated resource map. A file that fails to decode
 // despite validation (a missing svg plugin, say) is logged and left out; the button keeps its text.
-IconMap LoadIcons(const Style& style, const std::string& layer_path, const std::string& package,
+IconMap LoadIcons(const ResolvedStyleKeys& resolved, const std::string& package,
                   const ResourceMap* files) {
     IconMap icons;
-    for (const auto& [command, rel] : style.icons) {
-        const auto key = layer_path + ".style.icons." + command;
-        const auto file = files != nullptr ? files->find(key) : ResourceMap::const_iterator{};
-        if (files == nullptr || file == files->end()) {
+    for (const auto& [command, rel] : resolved.style.icons) {
+        const auto key_it = resolved.icon_keys.find(command);
+        const std::string key =
+            key_it != resolved.icon_keys.end() ? key_it->second : std::string{};
+        const auto file =
+            (files != nullptr && !key.empty()) ? files->find(key) : ResourceMap::const_iterator{};
+        if (files == nullptr || key.empty() || file == files->end()) {
             LOG_WARNING(Frontend, "Theme '{}' icon {} ({}) has no validated file, not loaded",
                         package, key, rel);
             continue;
@@ -314,9 +348,12 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     if (!library_package->library) {
         return problem(choice.library_id, "$.library", "Package has no library layer");
     }
-    const auto ui_style = ResolveLayerStyle(*ui_package->ui, choice.ui_options);
-    const auto library_style =
-        ResolveLayerStyle(*library_package->library, choice.library_options);
+    const auto ui_style_keys =
+        ResolveLayerStyleWithKeys(*ui_package->ui, "$.ui", choice.ui_options);
+    const auto library_style_keys =
+        ResolveLayerStyleWithKeys(*library_package->library, "$.library", choice.library_options);
+    const auto& ui_style = ui_style_keys.style;
+    const auto& library_style = library_style_keys.style;
     if (const auto wanted = ui_style.widget_style;
         wanted && style != nullptr && !style->HasWidgetStyle(*wanted)) {
         // An unavailable Qt style is a package error, not a silent fallback: the layer stays as it was.
@@ -325,6 +362,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     }
     const auto ui_res = ResolveLayout(*ui_package->ui, choice.ui_variant, choice.ui_options,
                                       ui_size.width(), ui_size.height());
+    if (ui_res.error) {
+        return problem(choice.ui_id, ui_res.error->path, ui_res.error->message);
+    }
     if (ui_res.node == nullptr) {
         return problem(choice.ui_id, "$.ui.variants." + choice.ui_variant,
                        "Unknown variant or layer without a layout");
@@ -332,6 +372,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const auto library_res =
         ResolveLayout(*library_package->library, choice.library_variant, choice.library_options,
                       library_size.width(), library_size.height());
+    if (library_res.error) {
+        return problem(choice.library_id, library_res.error->path, library_res.error->message);
+    }
     if (library_res.node == nullptr) {
         return problem(choice.library_id, "$.library.variants." + choice.library_variant,
                        "Unknown variant or layer without a layout");
@@ -346,11 +389,11 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     // 2. Build both trees hidden. A failure in either discards both.
     const auto ui_files = resources.find(choice.ui_id);
     const auto library_files = resources.find(choice.library_id);
-    const auto ui_icons = LoadIcons(ui_style, "$.ui", choice.ui_id,
+    const auto ui_icons = LoadIcons(ui_style_keys, choice.ui_id,
                                     ui_files != resources.end() ? &ui_files->second : nullptr);
-    const auto library_icons =
-        LoadIcons(library_style, "$.library", choice.library_id,
-                  library_files != resources.end() ? &library_files->second : nullptr);
+    const auto library_icons = LoadIcons(
+        library_style_keys, choice.library_id,
+        library_files != resources.end() ? &library_files->second : nullptr);
     auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
@@ -437,30 +480,32 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
             return ResolveStyle(declared, style->Base());
         };
         // Files of one layer, only from the validated resource map.
-        const auto files_of = [&](const std::string& package, const std::string& layer_path,
-                                  const Style& declared) {
+        const auto files_of = [&](const std::string& package, const ResolvedStyleKeys& resolved) {
             StyleFiles files;
             const auto map = resources.find(package);
             if (map == resources.end()) {
                 return files;
             }
             const auto find = [&](const std::string& key) -> std::optional<std::filesystem::path> {
+                if (key.empty()) {
+                    return std::nullopt;
+                }
                 const auto file = map->second.find(key);
                 return file == map->second.end() ? std::nullopt
                                                  : std::optional<std::filesystem::path>(file->second);
             };
-            files.font = find(layer_path + ".style.font");
-            if (declared.background) {
-                files.background = find(layer_path + ".style.background.image");
+            files.font = find(resolved.font_key);
+            if (resolved.style.background) {
+                files.background = find(resolved.background_key);
             }
-            if (declared.frame) {
-                files.frame = find(layer_path + ".style.frame.image");
+            if (resolved.style.frame) {
+                files.frame = find(resolved.frame_key);
             }
             return files;
         };
-        style->ApplyUi(resolve(ui_style), files_of(choice.ui_id, "$.ui", ui_style));
+        style->ApplyUi(resolve(ui_style), files_of(choice.ui_id, ui_style_keys));
         style->ApplyLibrary(library_layer.root, resolve(library_style),
-                            files_of(choice.library_id, "$.library", library_style));
+                            files_of(choice.library_id, library_style_keys));
     }
 
     current = choice;

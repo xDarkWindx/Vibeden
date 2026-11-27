@@ -423,23 +423,34 @@ std::variant<PackageEntry, PackageProblem> LoadPackage(const std::filesystem::pa
     }
 
     ResourceMap resources;
-    if (manifest.ui) {
-        if (auto problem = ValidateStyleResources(manifest.ui->style, "$.ui", canonical_root,
+    const auto validate_layer = [&](const Layer& layer, const std::string& layer_path)
+        -> std::optional<PackageProblem> {
+        if (auto problem = ValidateStyleResources(layer.style, layer_path, canonical_root,
                                                   manifest.id, resources)) {
-            return *problem;
+            return problem;
         }
-        if (auto problem =
-                ValidatePackageSources(*manifest.ui, canonical_root, manifest.id, resources)) {
+        for (const auto& group : layer.options) {
+            for (const auto& choice : group.choices) {
+                if (choice.style) {
+                    const auto opt_path =
+                        layer_path + ".options." + group.id + ".choices." + choice.id;
+                    if (auto problem = ValidateStyleResources(*choice.style, opt_path, canonical_root,
+                                                              manifest.id, resources)) {
+                        return problem;
+                    }
+                }
+            }
+        }
+        return ValidatePackageSources(layer, canonical_root, manifest.id, resources);
+    };
+
+    if (manifest.ui) {
+        if (auto problem = validate_layer(*manifest.ui, "$.ui")) {
             return *problem;
         }
     }
     if (manifest.library) {
-        if (auto problem = ValidateStyleResources(manifest.library->style, "$.library",
-                                                  canonical_root, manifest.id, resources)) {
-            return *problem;
-        }
-        if (auto problem = ValidatePackageSources(*manifest.library, canonical_root, manifest.id,
-                                                  resources)) {
+        if (auto problem = validate_layer(*manifest.library, "$.library")) {
             return *problem;
         }
     }

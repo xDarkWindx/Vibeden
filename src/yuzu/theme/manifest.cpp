@@ -1036,38 +1036,42 @@ ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
 
     auto cache_it = layer.resolved_cache.find(combo_key);
     if (cache_it == layer.resolved_cache.end()) {
-        const std::string* start_json = &layer.base_layout_json;
-        if (!variant.empty()) {
-            if (const auto v_it = layer.variant_layout_json.find(variant);
-                v_it != layer.variant_layout_json.end()) {
-                start_json = &v_it->second;
+        try {
+            const std::string* start_json = &layer.base_layout_json;
+            if (!variant.empty()) {
+                if (const auto v_it = layer.variant_layout_json.find(variant);
+                    v_it != layer.variant_layout_json.end()) {
+                    start_json = &v_it->second;
+                }
             }
-        }
-        auto composed = Json::parse(*start_json);
-        for (const auto* choice : active_choices) {
-            if (!choice->patches_json.empty()) {
-                ApplyPatches(composed, Json::parse(choice->patches_json), "$.options");
+            auto composed = Json::parse(*start_json);
+            for (const auto* choice : active_choices) {
+                if (!choice->patches_json.empty()) {
+                    ApplyPatches(composed, Json::parse(choice->patches_json), "$.options");
+                }
             }
+            std::optional<Json> bps;
+            const Json* bps_ptr = nullptr;
+            if (!layer.breakpoints_json.empty()) {
+                bps = Json::parse(layer.breakpoints_json);
+                bps_ptr = &(*bps);
+            }
+            std::vector<PackageSource> ignored_sources;
+            // `ReadLayout` needs `library` flag; infer from whether base has `libraryHost`.
+            const bool has_library_host =
+                layer.base_layout_json.find("\"libraryHost\"") != std::string::npos;
+            auto built = BuildLayoutSet(composed, bps_ptr, "$.layout", "$.breakpoints",
+                                        !has_library_host, ignored_sources);
+            cache_it = layer.resolved_cache.emplace(combo_key, std::move(built)).first;
+        } catch (Error& e) {
+            out.node = nullptr;
+            out.error = std::move(e);
+            return out;
+        } catch (const Json::exception& e) {
+            out.node = nullptr;
+            out.error = Error{"$.options", e.what()};
+            return out;
         }
-        std::optional<Json> bps;
-        const Json* bps_ptr = nullptr;
-        if (!layer.breakpoints_json.empty()) {
-            bps = Json::parse(layer.breakpoints_json);
-            bps_ptr = &(*bps);
-        }
-        std::vector<PackageSource> ignored_sources;
-        const bool is_library =
-            composed.value("type", std::string{}) == "collection" ||
-            (composed.dump().find("\"collection\"") != std::string::npos && !layer.variants.empty()
-                 ? true
-                 : false);
-        // `ReadLayout` needs `library` flag; infer from whether base has `libraryHost`.
-        const bool has_library_host =
-            layer.base_layout_json.find("\"libraryHost\"") != std::string::npos;
-        auto built = BuildLayoutSet(composed, bps_ptr, "$.layout", "$.breakpoints",
-                                    !has_library_host, ignored_sources);
-        (void)is_library;
-        cache_it = layer.resolved_cache.emplace(combo_key, std::move(built)).first;
     }
 
     std::size_t bp_idx = 0;
@@ -1078,7 +1082,28 @@ ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
 
 Style ResolveLayerStyle(const Layer& layer,
                         const std::map<std::string, std::string>& selected_options) {
-    Style out = layer.style;
+    return ResolveLayerStyleWithKeys(layer, "$", selected_options).style;
+}
+
+ResolvedStyleKeys ResolveLayerStyleWithKeys(
+    const Layer& layer, std::string_view layer_path,
+    const std::map<std::string, std::string>& selected_options) {
+    ResolvedStyleKeys out;
+    out.style = layer.style;
+    const std::string base_prefix = std::string(layer_path) + ".style";
+    if (!layer.style.font.empty()) {
+        out.font_key = base_prefix + ".font";
+    }
+    if (layer.style.background) {
+        out.background_key = base_prefix + ".background.image";
+    }
+    if (layer.style.frame) {
+        out.frame_key = base_prefix + ".frame.image";
+    }
+    for (const auto& [cmd, _] : layer.style.icons) {
+        out.icon_keys[cmd] = base_prefix + ".icons." + cmd;
+    }
+
     for (const auto& group : layer.options) {
         std::string wanted = group.default_choice;
         if (const auto it = selected_options.find(group.id); it != selected_options.end()) {
@@ -1091,7 +1116,21 @@ Style ResolveLayerStyle(const Layer& layer,
         const auto choice_it = std::ranges::find_if(
             group.choices, [&](const OptionChoice& c) { return c.id == wanted; });
         if (choice_it != group.choices.end() && choice_it->style) {
-            MergeStyle(out, *choice_it->style);
+            const std::string opt_prefix = std::string(layer_path) + ".options." + group.id +
+                                           ".choices." + choice_it->id + ".style";
+            MergeStyle(out.style, *choice_it->style);
+            if (!choice_it->style->font.empty()) {
+                out.font_key = opt_prefix + ".font";
+            }
+            if (choice_it->style->background) {
+                out.background_key = opt_prefix + ".background.image";
+            }
+            if (choice_it->style->frame) {
+                out.frame_key = opt_prefix + ".frame.image";
+            }
+            for (const auto& [cmd, _] : choice_it->style->icons) {
+                out.icon_keys[cmd] = opt_prefix + ".icons." + cmd;
+            }
         }
     }
     return out;

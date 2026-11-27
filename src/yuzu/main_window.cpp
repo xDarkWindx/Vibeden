@@ -1051,8 +1051,9 @@ void MainWindow::ApplyTheme(bool reload_catalog) {
     }
     choice = DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
 
-    const QSize size = ui->centralwidget->size();
-    if (const auto problem = theme_host->ApplyWithLayerRecovery(choice, size, size)) {
+    const QSize ui_size = ui->centralwidget->size();
+    const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();
+    if (const auto problem = theme_host->ApplyWithLayerRecovery(choice, ui_size, library_size)) {
         // Classic itself failed or no layer could recover: keep direct GameList with error in log.
         LOG_ERROR(Frontend, "Theme '{}' not applied (direct GameList fallback): {} {}",
                   problem->package, problem->json_path, problem->message);
