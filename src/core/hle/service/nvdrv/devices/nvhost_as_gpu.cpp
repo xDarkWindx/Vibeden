@@ -27,6 +27,7 @@
 #include "video_core/gpu.h"
 #include "video_core/memory_manager.h"
 #include "video_core/rasterizer_interface.h"
+#include "video_core/session_lifecycle.h"
 
 namespace Service::Nvidia::Devices {
 
@@ -347,6 +348,14 @@ NvResult nvhost_as_gpu::AllocateSpace(IoctlAllocSpace& params) {
     LOG_DEBUG(Service_NVDRV, "called, pages={:X}, page_size={:X}, flags={:X}", params.pages,
               params.page_size, params.flags);
 
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     std::scoped_lock lock(mutex);
 
     if (!vm.initialised) {
@@ -539,6 +548,14 @@ NvResult nvhost_as_gpu::ModifyNativeKind(u64 address, u64 size, u8 requested, u8
 }
 
 NvResult nvhost_as_gpu::ModifyKind(IoctlModifyKind& params) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     const u32 requested = params.compressed_kind;
     const u32 fallback = params.uncompressed_kind;
     const u64 base = params.mapping_base;
@@ -572,6 +589,14 @@ NvResult nvhost_as_gpu::ModifyKind(IoctlModifyKind& params) {
 }
 
 NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     const std::scoped_lock lock{mutex};
     if (!m_extended_abi || !vm.initialised || entries.empty() || entries.size() > 256) {
         return NvResult::BadParameter;
@@ -657,6 +682,14 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
 }
 
 NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
+
     LOG_DEBUG(Service_NVDRV, "called, num_entries={:#x}", entries.size());
 
     if (!vm.initialised) {
@@ -731,6 +764,14 @@ NvResult nvhost_as_gpu::MapBufferEx(IoctlMapBufferEx& params) {
               ", offset={:#x}",
               params.flags, params.handle, params.buffer_offset, params.mapping_size,
               params.offset);
+
+    // 10.38: one entry for the whole request. Once the shutdown began it is refused before it touches anything; one
+    // accepted before runs whole with the unmap window still closed (BeginUnmapDeferral waits for it).
+    const auto map_request = VideoCommon::SessionLifecycle::Current().EnterMapRequest();
+    if (!map_request) {
+        VideoCommon::SessionLifecycle::Current().NoteRefusedRemap("GPU VA map request", 0, 0);
+        return NvResult::Busy;
+    }
 
     std::scoped_lock lock(mutex);
 
