@@ -5,9 +5,10 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 
 ## 1. Agora: A/B do E2-2 (`critical-path-study.md` 10.45; linha do E2-2 em `windows-pending.md`)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Build do `dev` em `ee48572` ou depois, `Release`. Ocarina embaixo da sacada e FE na praça (`fe_arm.py`), `medio`,
+- Build do `dev` no commit desta linha ou depois, `Release`. Ocarina embaixo da sacada e FE na praça (`fe_arm.py`), `medio`,
   três braços na mesma sessão: `off`, `EDEN_POLICY=e2_samples_budget=e2-2` e
-  `EDEN_POLICY=e2_samples_budget=e2-2,e2_draw_path=e2-1-state`; no FE, duas rodadas alternadas, como em 10.39.
+  `EDEN_POLICY=e2_samples_budget=e2-2,e2_draw_path=e2-1-state` e, por último, o E2-3:
+  `EDEN_POLICY=e2_samples_budget=e2-2,e2_buffer_handoff=on` (10.51; se cair ou der erro de validação, pare e mande o log); no FE, duas rodadas alternadas, como em 10.39.
 - Por braço: quadro, `1% low`, `>40 ms/min`, `Threads:`, a linha `Render thread` (`E waited for R` por sítio,
   `samples_budget_refused`, o trecho `e2_samples_budget=`), `Cache locks` e a imagem a olho.
 - **Pare e diga** se num braço com a sonda aparecer `other` diferente de 0 nos selos, dreno em pacote postado, a

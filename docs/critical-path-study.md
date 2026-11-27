@@ -1372,6 +1372,12 @@ Ataca o maior bloco restante comum aos dois jogos (`ConfigureSplitImpl` = `204,5
   (`7bf5a68`, `5ead90f`, `c1fcf63`, erro do executor, não morte) e conferiu os 29 `rdl-d1-*` derrubados por asserção, o
   `msvc-check` no HEAD (13 arquivos, 0 achados) e o `stats_sites` (0 problemas, depois de `7810620`, falha do E2-2 que a
   pré-revisão de 10.46 deixou passar). Com a chave em 0, o `TickFrame` não aplica mais as seguradas por quadro.
+- **Leitura do E2-3 (10.51): aprovado na pré-revisão.** As três conferências de 10.49 vêm com `arquivo:linha` e os
+  desvios de 10.51 ficam. **[D] aceito, a lacuna declarada:** com a fila cheia, o `Acquire` de R chama `WaitWorker`
+  segurando `texture_cache.mutex`; o `WaitWorker` só espera o worker do Vulkan esvaziar a fila e executar
+  (`vk_scheduler.cpp`, `Scheduler::WaitWorker`), e os comandos gravados não tomam essa trava: espera, não trava mútua;
+  rara depois que a fila cresce (`vk_update_descriptor.cpp`, `Acquire`). A fiação no runtime e no pipeline não tem caso
+  (não compila na nuvem): a primeira compilação real é o build do Windows.
 
 ### 10.50 Relato: delta do D1, aplicação pendente e corrida no pouso, chave do TickFrame (codador, 2026-11-27; `4f0b634..41eb8b9`)
 
