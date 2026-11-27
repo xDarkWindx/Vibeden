@@ -29,7 +29,7 @@ Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` 
 Até três itens. O desenho de um item em foco pode morar aqui enquanto é decidido; quando fecha, desce para o doc da
 área e aqui fica só a linha da seção 1.
 
-- **E1 Parte A (fechamento final):** barreira em dois passos de `10.38` com o codador (`10.40`); depois, parecer final.
+- **E1 Parte A (fechamento final):** barreira em dois passos entregue (`10.41`) e pré-revisada (`10.40`); com o revisor.
 - **E2 (`10.29`, eixo #1 nos dois jogos):** começar como experimento (`e2_draw_path=off|e2-1|...`) pelo degrau `E2-1` (trava única em `TryPostDraw`, `cbuf_dirty_mask` em `FillStages`, cache de página/memo em `CaptureHandles`), seguido de `E2-2` (derrubar `LendDraw`/`CatchUpRender`) e `E2-3` (`BufferDrawRecord` + `guest_descriptor_queue` só em `GPURender` + `retired_for_render`).
 - **D1 (`landings over held CPU writes` != 0):** causa fechada em `10.37.3`; correção entregue em `10.42` e pré-revisada (`10.40`); confirmar 0 no Windows antes de promover E5; resíduo do `Gather` declarado.
 
@@ -37,9 +37,9 @@ Até três itens. O desenho de um item em foco pode morar aqui enquanto é decid
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Lote de `10.40`: E1 (`10.38`) e D1 (`10.37.3`) em paralelo, depois E2-2 (`10.37.2`); pré-revisão de cada entrega | `inbox/coder.md`; `critical-path-study.md` 10.40 |
+| Planejador (subagentes) | Lote de `10.40`: E1 (`10.41`) e D1 (`10.42`) entregues e pré-revisados; E2-2 (`10.37.2`) com o codador | `inbox/coder.md`; `critical-path-study.md` 10.40 |
 | Neon | Desenho de **E5 enxuto** depois que `E2-1` rodar; ajustes de desenho em E2/E1 conforme necessário | `critical-path-study.md` 9.5, 10.29 |
-| Revisor | Parecer final do lote de `10.40` (E1, D1, E2-2) quando o planejador o passar | `inbox/reviewer.md` |
+| Revisor | Parecer final dos diffs de E1 (`10.41`) e D1 (`10.42`); o E2-2 vem depois | `inbox/reviewer.md` |
 | Testador | Rodar `tests.exe` após correção de `render_view.cpp` (`a28113f`); depois A/B de `E2-1` (Ocarina e FE) | `handoff-tester.md`; `windows-pending.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca, Nsight com `capture_compat=on`), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 

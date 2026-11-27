@@ -1149,6 +1149,12 @@ grau é hipótese).
   (defesa em profundidade, comentário atualizado), sem remoção neste lote.
 - **Despacho:** E1 e D1 em paralelo (arquivos disjuntos), depois E2-2 sozinho; pré-revisão do planejador em cada
   entrega e o revisor final no lote.
+- **Leitura das entregas (planejador):** E1 (`10.41`) aprovado na pré-revisão, fiel a `10.38`; o `wait` do passo 1 só
+  acorda na transição `1 → 0`, que sempre notifica (`session_lifecycle.h`, `LeaveMapRequest`), e o guarda vem antes do
+  `mutex` do dispositivo; os desvios de `10.41` ficam. D1 (`10.42`) aprovado com um delta de custo (`SplitByHeld`
+  era O(n²) nas faixas seguradas por pouso; agora `MergeHeld` ordena e funde uma vez, `a0d9eb4`). Conferido no branch
+  juntado: `policy-harness` 113 casos nas 6 execuções. O custo do D1 (consulta sempre ligada e `InvalidateGPUCache`
+  por quadro) não foi medido: a linha `Read back` da próxima rodada diz.
 
 ### 10.41 Relato: barreira em dois passos para pedidos de mapa e remapeamento (E1-A-B2, 10.38) (codador, 2026-11-27; `dfa2d56..6c6f849`)
 
