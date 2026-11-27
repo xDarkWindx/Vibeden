@@ -1075,3 +1075,20 @@ Base `9b64da9`. As sondas usaram o cabeçalho real e controlaram a ordem das cha
 
 **Rodou:** leitura, 2 sondas C++23 e `git diff --check`. **Não rodou:** validações de 3d.10 e build/controle real (Windows).
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.12 Relato: fechamento de 3d-B1, 3d-B2 e 3d-B4 (planejador com autorização do usuário, 2026-11-26; `4db8d9f..b8c067f`)
+
+```text
+Item: 3d (delta 3d-B1, 3d-B2, 3d-B4). Commits: `4db8d9f..b8c067f` (4 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.12).
+Harnesses: `qt-library-harness` (Qt 6.4.2, fmt 12): 9 casos / 947 asserções (100%) e 9 casos / 961 asserções (150%) + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
+Mutações: 3 de 3 derrubadas por asserção (3d-B4 sem sync/bypass em `ReadFiltered` cai em `r1`; 3d-B1 `sample_seq = 0` em `OrderedButtonPublisher::Update` cai em `ordered.IsLocked()`; 3d-B2 `ShouldAutoPause` com `!= InFrontendMenu` cai em `!m.ShouldAutoPause(true)`).
+msvc-check: `msvc-check: 5 file(s): 4 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)` (incluiu `emulated_controller.{h,cpp}`).
+Não compilou na nuvem: `main_window.cpp` (sem `QWidget` no `msvc-check`; build MSVC completo no Windows).
+Só o Windows confirma: build MSVC completo; controle real no menu, parada confirmada/cancelada, foco/suspensão e dois boots.
+Custo esperado: um mutex leve em atualizações de botão/conexão de `EmulatedController`; nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: `OrderedButtonPublisher` em `return_to_frontend_filter.h` serializa mutação + captura + versão na origem (`SetButton`, `SetStick`, `SetTrigger`, `Connect`, `Disconnect`, `DisableSystemButtons`, `ResetSystemButtons`, `DisableConfiguration`); `PublishSample` agora é de trava única; `ShouldAutoPause`/`ShouldAutoResume`/`AllowsPauseToggle` em `FrontendReturnMachine` usados por `OnAppFocusStateChanged`, `OnPrepareForSleep` e `OnPauseContinueGame`; `ClearCallback`/`SetSessionGeneration`/`Configure` (nova sessão) sincronizam `last_filtered` e `ReadFiltered` devolve bruto quando `!armed`.
+Parei por: fim da entrega (`3d.9` e `3d.10` arquivadas no registro).
+```
+

@@ -186,20 +186,6 @@ Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3
    - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
    - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
 
-### 3d.12 Relato: fechamento de 3d-B1, 3d-B2 e 3d-B4 (planejador com autorização do usuário, 2026-11-26; `4db8d9f..b8c067f`)
-
-```text
-Item: 3d (delta 3d-B1, 3d-B2, 3d-B4). Commits: `4db8d9f..b8c067f` (4 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.12).
-Harnesses: `qt-library-harness` (Qt 6.4.2, fmt 12): 9 casos / 947 asserções (100%) e 9 casos / 961 asserções (150%) + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
-Mutações: 3 de 3 derrubadas por asserção (3d-B4 sem sync/bypass em `ReadFiltered` cai em `r1`; 3d-B1 `sample_seq = 0` em `OrderedButtonPublisher::Update` cai em `ordered.IsLocked()`; 3d-B2 `ShouldAutoPause` com `!= InFrontendMenu` cai em `!m.ShouldAutoPause(true)`).
-msvc-check: `msvc-check: 5 file(s): 4 checked, 0 partial, 1 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)` (incluiu `emulated_controller.{h,cpp}`).
-Não compilou na nuvem: `main_window.cpp` (sem `QWidget` no `msvc-check`; build MSVC completo no Windows).
-Só o Windows confirma: build MSVC completo; controle real no menu, parada confirmada/cancelada, foco/suspensão e dois boots.
-Custo esperado: um mutex leve em atualizações de botão/conexão de `EmulatedController`; nenhum caminho por draw, report ou dispatch tocado.
-Lacunas locais decididas: `OrderedButtonPublisher` em `return_to_frontend_filter.h` serializa mutação + captura + versão na origem (`SetButton`, `SetStick`, `SetTrigger`, `Connect`, `Disconnect`, `DisableSystemButtons`, `ResetSystemButtons`, `DisableConfiguration`); `PublishSample` agora é de trava única; `ShouldAutoPause`/`ShouldAutoResume`/`AllowsPauseToggle` em `FrontendReturnMachine` usados por `OnAppFocusStateChanged`, `OnPrepareForSleep` e `OnPauseContinueGame`; `ClearCallback`/`SetSessionGeneration`/`Configure` (nova sessão) sincronizam `last_filtered` e `ReadFiltered` devolve bruto quando `!armed`.
-Parei por: fim da entrega (`3d.9` e `3d.10` arquivadas no registro).
-```
-
 ### 3d.13 Parecer do delta sobre `b8c067f` (revisor, 2026-11-27)
 
 **Veredito:** bloqueado. [B] abertos: `3d-B1` e `3d-B4`. `3d-B2` fechado.
@@ -227,6 +213,20 @@ Parei por: fim da entrega (`3d.9` e `3d.10` arquivadas no registro).
 **Rodou:** leitura de `4db8d9f^..b8c067f`, duas sondas C++23 com o filtro real e `git diff --check`.
 As sondas controlaram a ordem das chamadas. **Não rodou:** validações de 3d.12 já registradas
 e build/controle real no Windows.
+
+### 3d.14 Relato: fechamento de 3d-B1 (npad.cpp) e 3d-B4 (ArmEpoch) (planejador com autorização do usuário, 2026-11-27; `a785ddd..c28b85f`)
+
+```text
+Item: 3d (delta 3d-B1 e 3d-B4). Commits: `a785ddd..c28b85f` (3 commits). Relato: `desenho-tecnico-ui-temas.md` 8 (3d.14).
+Harnesses: `qt-library-harness` (Qt 6.4.2, fmt 12): 9 casos / 956 asserções (100%) e 9 casos / 970 asserções (150%) + `qt_lint`: 265 RTTI / 27 C5245, auto-teste passou.
+Mutações: 3d-B4 (`can_trigger = true`) derrubada por asserção (`pub.Publish(ordered, snap_gen21_plus).npad.raw == Plus`), revertida; 3d-B1 é remoção da chamada fora de ordem `OnDisconnected()` em `npad.cpp:428` (a sonda do parecer 3d.13 era justamente a mutação que limpava `A`).
+msvc-check: `msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s); 0 non-C++ file(s) out of scope; 0 informational C4244 line(s)` (`npad.cpp`, `return_to_frontend_filter.h`, `emulated_controller.cpp`).
+Não compilou na nuvem: nenhum dos 3 arquivos no `msvc-check`; build MSVC completo no Windows.
+Só o Windows confirma: build MSVC completo e controle real (reconexão e dois boots).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado.
+Lacunas locais decididas: `ArmEpoch` monotônico em `ReturnToFrontendFilter` (incrementado em `Configure` quando muda sessão ou passa de `!armed` para `armed`; `0` quando `!armed`) gravado no `ButtonSnapshot` em `CurrentButtonSnapshotLocked()`; amostras pré-rearme preservam os botões físicos sem disparar a nova sessão (`3d.12` arquivada no registro).
+Parei por: fim da entrega.
+```
 
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
