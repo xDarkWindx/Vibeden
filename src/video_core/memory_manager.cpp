@@ -282,12 +282,12 @@ private:
     std::size_t size;
 };
 
-bool MemoryManager::RefusesRemap(GPUVAddr gpu_addr, std::size_t size) {
+bool MemoryManager::RefusesRemap(GPUVAddr gpu_addr, std::size_t size, const Core::RequestReleases* released) {
     return deferred_unmaps.RefuseOverlap(
         [gpu_addr, size](const DeferredUnmap& held) {
             return Core::RangesOverlap(held.gpu_addr, held.size, gpu_addr, size);
         },
-        "GPU VA map", gpu_addr, size);
+        released == nullptr ? "GPU VA map" : "GPU VA map batch", gpu_addr, size, released);
 }
 
 GPUVAddr MemoryManager::Map(GPUVAddr gpu_addr, DAddr dev_addr, std::size_t size, PTEKind kind, bool is_big_pages) {

@@ -25,6 +25,12 @@
 // memory behind an address that accepted GPU work still reads. Outside the window RefuseOverlap is one acquire load of the
 // flag and a branch (maps are ioctls and pins, not draws).
 //
+// 10.35 (closes 10.33): one request can release a range and map it again (a Remap or NativeRemap batch whose earlier
+// entry returns a range to sparse and a later one maps it). In the window the release is held, so the map would be
+// refused after the earlier entries applied, and the request could report success with records the GPU does not see.
+// Such a request checks all its entries first (RequestReleases with RefuseOverlap) and is refused whole, before it
+// changes anything. Outside the window it does not build the set (Deferring: one acquire load per request).
+//
 // Pure (standard library and the pure lifecycle header); tests: src/tests/video_core/session_lifecycle.cpp
 // (tools/frame-stats-harness, -O2, TSan, ASan+UBSan, and session-lifecycle-mutants.py).
 
@@ -43,6 +49,30 @@ namespace Core {
                                            std::uint64_t b_size) noexcept {
     return a_size != 0 && b_size != 0 && a < b + b_size && b < a + a_size;
 }
+
+/// 10.35: the ranges a request's earlier entries release (held in the window), for its pre-pass. Built only while the
+/// window is open; a request has at most a few hundred entries (NativeRemap: 256), so a linear scan is enough.
+class RequestReleases {
+public:
+    void Add(std::uint64_t address, std::uint64_t size) {
+        if (size != 0) {
+            ranges.push_back({address, size});
+        }
+    }
+
+    [[nodiscard]] bool Overlaps(std::uint64_t address, std::uint64_t size) const noexcept {
+        return std::any_of(ranges.begin(), ranges.end(), [address, size](const Range& released) {
+            return RangesOverlap(released.address, released.size, address, size);
+        });
+    }
+
+private:
+    struct Range {
+        std::uint64_t address;
+        std::uint64_t size;
+    };
+    std::vector<Range> ranges;
+};
 
 template <class Request>
 class DeferredUnmapQueue {
@@ -80,15 +110,17 @@ public:
     }
 
     /// 10.32: at a map or reservation entry point, before it changes anything. True (refused: the caller returns its
-    /// failure value) when the window is open and `overlaps(request)` holds for a held request; counted as
-    /// RefusedRemaps and warned (rate-limited) by the lifecycle. Reads the queue under its own leaf lock only.
+    /// failure value) when the window is open and `overlaps(request)` holds for a held request, or (10.35) the range
+    /// overlaps one that an earlier entry of the same request releases (`released`, which that entry's release would
+    /// hold); counted as RefusedRemaps and warned (rate-limited) by the lifecycle. Reads the queue under its own leaf
+    /// lock only.
     template <class Overlaps>
-    [[nodiscard]] bool RefuseOverlap(Overlaps&& overlaps, const char* where, std::uint64_t address,
-                                     std::uint64_t size) {
+    [[nodiscard]] bool RefuseOverlap(Overlaps&& overlaps, const char* where, std::uint64_t address, std::uint64_t size,
+                                     const RequestReleases* released = nullptr) {
         if (!lifecycle->IsDeferringUnmaps()) [[likely]] {
             return false;
         }
-        {
+        if (released == nullptr || !released->Overlaps(address, size)) {
             std::scoped_lock lock{mutex};
             if (std::none_of(requests.begin(), requests.end(), overlaps)) {
                 return false;
@@ -96,6 +128,12 @@ public:
         }
         lifecycle->NoteRefusedRemap(where, address, size);
         return true;
+    }
+
+    /// 10.35: whether the window is open, for a request that must check all its entries before it applies one (one
+    /// acquire load). Racy by nature: a window that opens after this read is met by each entry point's own gate.
+    [[nodiscard]] bool Deferring() const noexcept {
+        return lifecycle->IsDeferringUnmaps();
     }
 
     /// Drops the held requests without running them or counting them as dropped: for an owner whose destructor already

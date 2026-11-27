@@ -174,8 +174,15 @@ public:
     /// docs/critical-path-study.md 10.32 (closes 10.26): true, counted and warned, when the unmap window is open and
     /// [gpu_addr, +size) overlaps one of this manager's held Unmap/MapSparse requests (the drain would erase a Map
     /// there). Map refuses through it; nvhost_as_gpu asks first, so that its ioctl fails before it changes any state.
-    /// Outside the window: one acquire load.
-    [[nodiscard]] bool RefusesRemap(GPUVAddr gpu_addr, std::size_t size);
+    /// Outside the window: one acquire load. 10.35: with `released`, also when the range overlaps one an earlier entry of
+    /// the same request releases (a batch's pre-pass, before it applies any entry).
+    [[nodiscard]] bool RefusesRemap(GPUVAddr gpu_addr, std::size_t size,
+                                    const Core::RequestReleases* released = nullptr);
+    /// 10.35: whether the unmap window is open (one acquire load), for a batch that checks every entry before it applies
+    /// one.
+    [[nodiscard]] bool DefersUnmaps() const noexcept {
+        return deferred_unmaps.Deferring();
+    }
     GPUVAddr MapSparse(GPUVAddr gpu_addr, std::size_t size, bool is_big_pages = true);
     void Unmap(GPUVAddr gpu_addr, std::size_t size);
 
