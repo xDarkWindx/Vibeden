@@ -159,10 +159,6 @@ struct ViewUpdate {
     bool stages_full{true};
     u32 cbuf_change_count{};
     std::array<CbufChange, kCbufBindings> cbuf_changes;
-    /// docs/critical-path-study.md 10.31 item 1 (e2_draw_path): a posted draw's packet may carry only the topology of the
-    /// draw state (draw_state_full false): the only field of it the render thread reads for a posted draw.
-    bool draw_state_full{true};
-    Maxwell::PrimitiveTopology draw_topology{};
     Tegra::Engines::Maxwell3D::DrawManager::State draw_state;
     Tegra::Engines::Maxwell3D::EngineHint engine_state{};
     bool execute_on{true};
@@ -188,7 +184,7 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
             view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
         }
     }
-    VideoCommon::E2DrawPath::ApplyDrawState(update, view.draw_manager.draw_state);
+    view.draw_manager.draw_state = update.draw_state;
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
 }
@@ -261,48 +257,19 @@ struct RasterizerVulkan::RenderViewState {
     /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
     std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> sent_stages{};
     const Tegra::Engines::Maxwell3D* sent_engine{};
-    void FillStages(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
+    void FillStages(ViewUpdate& update, const Tegra::Engines::Maxwell3D& bound) {
         const auto& stages = bound.state.shader_stages;
-        const bool by_mask = VideoCommon::E2DrawPath::CompactState(e2_mode);
         if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
             update.stages_full = true;
             update.stages = stages;
             sent_stages = stages;
             sent_engine = engine;
-            if (by_mask) {
-                bound.cbuf_dirty.Clear(); // e2_draw_path: the whole stages went; nothing is pending against sent_stages
-            }
             if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
             }
             return;
         }
         update.stages_full = false;
-        if (by_mask && !bound.cbuf_dirty.Outside()) {
-            // docs/critical-path-study.md 10.31 (e2_draw_path): every write of a binding goes through ProcessCBBind, which
-            // notes it; the bindings not noted equal sent_stages, so only the noted ones are compared (same delta, same
-            // order as the loop below).
-            namespace E2 = VideoCommon::E2DrawPath;
-            u32 visits = 0;
-            update.cbuf_change_count = E2::DeltaFromMask(
-                bound.cbuf_dirty, stages, sent_stages, update.cbuf_changes,
-                [](std::size_t stage, std::size_t index, const Tegra::Engines::ConstBufferInfo& info) {
-                    return ViewUpdate::CbufChange{static_cast<u8>(stage), static_cast<u8>(index), info};
-                },
-                visits);
-            E2::Counters::Add(E2::counters.mask_fills, 1);
-            E2::Counters::Add(E2::counters.mask_visits, visits);
-            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, update.cbuf_change_count);
-            }
-            return;
-        }
-        if (by_mask) {
-            // A bind the mask could not name (a stage index past the array): every binding is compared, as with off.
-            bound.cbuf_dirty.Clear();
-            VideoCommon::E2DrawPath::Counters::Add(VideoCommon::E2DrawPath::counters.mask_full, 1);
-        }
         u32 count = 0;
         for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
             for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
@@ -322,13 +289,10 @@ struct RasterizerVulkan::RenderViewState {
     }
     /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
     bool render_thread_on_policy{Core::Policy::Session().render_thread == Core::Policy::RenderThread::On};
-    /// e2_draw_path as in effect (set by the rasterizer's constructor right after this view is made; off before).
-    VideoCommon::E2DrawPath::Mode e2_mode{VideoCommon::E2DrawPath::Mode::Off};
 
     /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
-    /// leave the bound engine, the shared ones stay for E's own reader). `posted_draw`: the packet of a posted draw
-    /// (TryPostDraw), which e2_draw_path lets carry only the topology of the draw state.
-    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound, bool posted_draw = false) {
+    /// leave the bound engine, the shared ones stay for E's own reader).
+    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
         VideoCommon::RenderView::PackAtDraw(
             written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
             [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
@@ -339,11 +303,7 @@ struct RasterizerVulkan::RenderViewState {
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
         FillStages(update, bound);
-        const bool topology_only = posted_draw && VideoCommon::E2DrawPath::CompactState(e2_mode);
-        VideoCommon::E2DrawPath::FillDrawState(update, bound.draw_manager.draw_state, topology_only);
-        if (topology_only) {
-            VideoCommon::E2DrawPath::Counters::Add(VideoCommon::E2DrawPath::counters.compact_packets, 1);
-        }
+        update.draw_state = bound.draw_manager.draw_state;
         update.engine_state = bound.engine_state;
         update.execute_on = bound.ShouldExecute();
         update.host_conditional = bound.HostConditionalRendering();
@@ -998,29 +958,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "render_thread is not running posted draws); macro reads stay exact");
         }
     }
-    // docs/critical-path-study.md 10.31: e2_draw_path acts only on the posted path (render_thread=on); said once either way
-    // when it is not off. Off: nothing is said and every path below runs as before.
-    static_assert(static_cast<int>(VideoCommon::E2DrawPath::Mode::State) == static_cast<int>(Core::Policy::E2DrawPath::State));
-    if (const auto selected = static_cast<VideoCommon::E2DrawPath::Mode>(Core::Policy::Session().e2_draw_path);
-        selected != VideoCommon::E2DrawPath::Mode::Off) {
-        if (render_thread_on) {
-            e2_draw_path = selected;
-            render_view->e2_mode = selected;
-            LOG_INFO(Render_Vulkan,
-                     "[E2DrawPath] e2_draw_path={} (experiment, docs/critical-path-study.md 10.31): constant buffer bindings "
-                     "by dirty mask, the topology alone in a posted draw's packet, handle words through a 4 KiB page "
-                     "pointer; counted on the Render thread line",
-                     VideoCommon::E2DrawPath::Name(selected));
-        } else {
-            LOG_WARNING(Render_Vulkan,
-                        "[E2DrawPath] e2_draw_path={} is inactive: it acts only with render_thread=on (here render_thread "
-                        "is not running posted draws); every draw runs as with off",
-                        VideoCommon::E2DrawPath::Name(selected));
-        }
-    }
-    // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on),
-    // independent of e2_draw_path; said once either way when it is not off. Off: nothing is said and every path runs as
-    // before.
+    // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on);
+    // said once either way when it is not off. Off: nothing is said and every path runs as before.
     static_assert(static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Zpass) ==
                       static_cast<int>(Core::Policy::E2SamplesBudget::Zpass) &&
                   static_cast<int>(VideoCommon::E2SamplesBudget::Mode::Full) ==
@@ -2004,8 +1943,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
-        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture,
-                                                                VideoCommon::E2DrawPath::CompactState(e2_draw_path));
+        const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
@@ -2125,7 +2063,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     if (macro_query_reads_stale) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
     }
-    v.Fill(slot.update, *maxwell3d, true);
+    v.Fill(slot.update, *maxwell3d);
     posted.NotePools(*gpu_memory, maxwell3d->regs);
     // PD2-CARRY: past every early return, the pending resets and reports ride in this packet (R plays them first).
     const bool took_carried = !posted.pending_carried.Empty();

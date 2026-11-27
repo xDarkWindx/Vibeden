@@ -152,19 +152,15 @@ MUTATIONS = [
     ("dce-counts-in-off", DCE, r'return early_wants_flush && !other_flush && SkipsEarlyCopyFlush\(mode\);', 'return early_wants_flush && !other_flush && static_cast<int>(mode) < 100;'),
     ("dce-name-wrong", DCE, r'return "early-no-flush";', 'return "early-flush";'),
     ("dce-enum-order-swapped", DCE, r'Off = 0, EarlyNoFlush = 1', 'Off = 1, EarlyNoFlush = 0'),
-    # e2_draw_path (docs/critical-path-study.md 10.31), the registry entry and the projection.
-    ("e2-default-state", REGISTRY, r'kE2DrawPathModes, 0,', 'kE2DrawPathModes, 1,'),
-    ("e2-state-classified-compat", REGISTRY, r'\{"e2-1-state", "experimental",', '{"e2-1-state", "compat",'),
-    ("e2-state-note-missing", REGISTRY, r'"experiment: render_thread=on only; constant buffer bindings by dirty mask, the topology alone in a posted draw\'s "\n     "packet, handle words through a page pointer"', '""'),
-    ("e2-projection-reads-neighbour", REGISTRY, r'static_cast<E2DrawPath>\(Sel\(resolution, "e2_draw_path"\)\.mode\)', 'static_cast<E2DrawPath>(Sel(resolution, "diag_ceiling").mode)'),
-    ("e2-enum-order-swapped", REGISTRY, r'Off = 0, State = 1 };', 'Off = 1, State = 0 };'),
     # e2_samples_budget (docs/critical-path-study.md 10.37.2, 10.40), the registry entry and the projection.
     ("e2sb-default-zpass", REGISTRY, r'kE2SamplesBudgetModes, 0,', 'kE2SamplesBudgetModes, 1,'),
     ("e2sb-zpass-classified-compat", REGISTRY, r'\{"e2-2a", "experimental",', '{"e2-2a", "compat",'),
     ("e2sb-full-named-underscore", REGISTRY, r'\{"e2-2", "experimental",', '{"e2_2", "experimental",'),
     ("e2sb-full-note-missing", REGISTRY, r'"experiment: e2-2a plus a packet paid at the limit of a tail\'s steps or reports instead of a lend; the samples "\n     "counter then seals on the render thread"', '""'),
-    ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "e2_draw_path").mode)'),
+    ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
+    # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
+    ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 26> kEntries\{\{', 'Machine::Entry, 27> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
     ("dsk-default-draws", REGISTRY, r'kDiagSkipModes, 0,', 'kDiagSkipModes, 2,'),
     ("dsk-draws-classified-compat", REGISTRY, r'\{"draws", "experimental",', '{"draws", "compat",'),

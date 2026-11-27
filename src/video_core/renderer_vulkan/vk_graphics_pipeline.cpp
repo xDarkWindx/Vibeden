@@ -21,13 +21,11 @@
 
 #include "common/bit_field.h"
 #include "common/log_budget.h"
-#include "common/scope_exit.h"
 #include "shader_recompiler/exception.h"
 #include "video_core/renderer_vulkan/maxwell_to_vk.h"
 #include "video_core/renderer_vulkan/pipeline_statistics.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/draw_split.h"
-#include "video_core/e2_draw_path.h"
 #include "video_core/render_thread.h"
 #include "shader_recompiler/index_program.h"
 #include "video_core/texture_cache/cbuf_array_read.h"
@@ -535,42 +533,11 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
     transitions.push_back(transition);
 }
 
-namespace {
-/// docs/critical-path-study.md 10.31 (e2_draw_path): the memory side of a capture's PageWordReader. A word of the native
-/// syncpoint shim comes from the syncpoint manager (MemoryManager::TryRead), never from memory: its page gets no pointer.
-struct CaptureWordMemory {
-    Tegra::MemoryManager& memory;
-    [[nodiscard]] u32 ReadWord(GPUVAddr address) const {
-        return memory.Read<u32>(address);
-    }
-    [[nodiscard]] const u8* PagePointer(GPUVAddr page) const {
-        return memory.OverlapsSyncpointShim(page, Core::DEVICE_PAGESIZE) ? nullptr : memory.GetPointer(page);
-    }
-    void NotePointerRead() const {
-        VideoCommon::DrawSides::GuestRead(); // what Read<u32> counts for itself
-    }
-};
-} // namespace
-
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture,
-                                                                     bool page_pointer) const {
+                                                                     VideoCommon::RenderView::HandleCapture& capture) const {
     namespace RV = VideoCommon::RenderView;
     capture.Clear();
-    // e2_draw_path: one capture's single words through their page's host pointer (no state kept past this call).
-    CaptureWordMemory word_memory{memory};
-    VideoCommon::E2DrawPath::PageWordReader<CaptureWordMemory, Core::DEVICE_PAGESIZE> page_words{word_memory};
-    const auto read_word = [&](GPUVAddr address) -> u32 {
-        return page_pointer ? page_words.Read(address) : memory.Read<u32>(address);
-    };
-    SCOPE_EXIT {
-        if (page_pointer) {
-            namespace E2 = VideoCommon::E2DrawPath;
-            E2::Counters::Add(E2::counters.pointer_reads, page_words.PointerReads());
-            E2::Counters::Add(E2::counters.word_reads, page_words.WordReads());
-        }
-    };
     const auto& regs{engine.regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
     // docs/draw-path-plan.md 31 (PD-2 E4e): whether the bytes of [address, address + size) were written by the GPU, walked by
@@ -615,7 +582,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                 return;
             }
             const GPUVAddr address{cbufs[bank].address + offset};
-            capture.Add(address, read_word(address));
+            capture.Add(address, memory.Read<u32>(address));
         };
         const auto bound = [&](u32 bank) { return bank < cbufs.size() && cbufs[bank].enabled; };
         for (size_t desc_index = 0; desc_index < info.texture_descriptors.size(); ++desc_index) {
@@ -641,7 +608,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         return 0U;
                     }
                     const GPUVAddr address{cbufs[bank].address + offset};
-                    const u32 word = read_word(address);
+                    const u32 word = memory.Read<u32>(address);
                     capture.Add(address, word);
                     return word;
                 })};
@@ -664,7 +631,7 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                                 return memory.IsFullyMappedRange(address, bytes) &&
                                        gpu_modified(address, bytes, modified) && !modified;
                             },
-                            [&](GPUVAddr address) -> u32 { return read_word(address); },
+                            [&](GPUVAddr address) -> u32 { return memory.Read<u32>(address); },
                             [&](u32 raw) { return TexturePair(raw, via_header_index); });
                         if (modified) {
                             return RV::LendReason::HandleTableGpuModified;

@@ -18,7 +18,6 @@
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
-#include "video_core/e2_draw_path.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
@@ -430,9 +429,6 @@ private:
     bool d1_tickframe_invalidate{};
     /// Policy diag_ceiling, read once by the constructor (docs/critical-path-study.md 10.3). Off: nothing below changes.
     VideoCommon::DiagCeiling::Mode diag_ceiling{VideoCommon::DiagCeiling::Mode::Off};
-    /// Policy e2_draw_path as in effect (docs/critical-path-study.md 10.31): the selection when render_thread=on runs, off
-    /// otherwise. Read once by the constructor; off: every path runs as before.
-    VideoCommon::E2DrawPath::Mode e2_draw_path{VideoCommon::E2DrawPath::Mode::Off};
     /// Policy e2_samples_budget as in effect (docs/critical-path-study.md 10.37.2, 10.40): the selection when
     /// render_thread=on runs, off otherwise. Read once by the constructor; off: every path runs as before.
     VideoCommon::E2SamplesBudget::Mode e2_samples_budget{VideoCommon::E2SamplesBudget::Mode::Off};

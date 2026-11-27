@@ -19,7 +19,6 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
-#include "video_core/e2_draw_path.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
@@ -380,7 +379,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         // docs/critical-path-study.md 10.40: E's zpass bit against R's register (must be 0) is an alarm of the line too.
         const E2SamplesBudget::Snapshot e2_samples = E2SamplesBudget::counters.Take();
         STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0,
-                   "{}{}{}{}{}{}{}{}",
+                   "{}{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
@@ -394,10 +393,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    RenderView::FormatSamplesSeals(view, seconds, render.mode == RenderThread::Mode::On, seals_paid),
                    RenderView::FormatMacroQueryReads(view, seconds, Core::Policy::Session().macro_query_reads_stale,
                                                      render.mode == RenderThread::Mode::On),
-                   // docs/critical-path-study.md 10.31: empty with e2_draw_path=off.
-                   E2DrawPath::FormatLine(E2DrawPath::counters.Take(), seconds,
-                                          static_cast<E2DrawPath::Mode>(Core::Policy::Session().e2_draw_path),
-                                          render.mode == RenderThread::Mode::On),
                    // docs/critical-path-study.md 10.37.2: empty with e2_samples_budget=off.
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,

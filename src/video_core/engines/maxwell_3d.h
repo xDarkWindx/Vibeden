@@ -24,7 +24,6 @@
 #include "core/policy_registry.h"
 #include "video_core/engines/engine_interface.h"
 #include "video_core/draw_end_outcomes.h"
-#include "video_core/e2_draw_path.h"
 #include "video_core/engines/engine_upload.h"
 #include "video_core/gpu.h"
 #include "video_core/gpu_written_list_indirect.h"
@@ -3176,11 +3175,6 @@ public:
     };
 
     State state{};
-    /// docs/critical-path-study.md 10.31 (e2_draw_path): the bindings of `state` written since the render thread's last
-    /// packet, noted by the one bind funnel (ProcessCBBind, register and HLE macro binds alike; nothing else writes
-    /// `state`). Set always (one OR per bind); read and cleared by the Vulkan rasterizer's packet fill under e2-1-state only.
-    /// Written and read by the thread that runs this engine.
-    VideoCommon::E2DrawPath::CbufDirtyMask<Regs::MaxShaderStage, Regs::MaxConstBuffers> cbuf_dirty;
     NativeRootTables native_root_tables;
 
     /// Reads a register value located at the input method address

@@ -104,7 +104,6 @@ add_executable(tests
     video_core/gpu_written_registry.cpp
     video_core/diag_skip.cpp
     video_core/diag_ceiling.cpp
-    video_core/e2_draw_path.cpp
     video_core/e2_samples_budget.cpp
     video_core/gpu_thread_placement.cpp
     video_core/draw_shortcuts.cpp
