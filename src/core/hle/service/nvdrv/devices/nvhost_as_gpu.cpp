@@ -576,6 +576,11 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
     std::vector<NativeSparseRange> ranges;
     std::vector<NativeMemoryKind> kinds;
     auto updated = native_sparse_mappings;
+    // 10.35 (closes 10.33): in the shutdown's unmap window an entry returned to sparse is a held release, so a later
+    // entry that maps over it would be erased at the drain; this loop runs before any entry applies, so the whole batch
+    // is refused. Built only in the window.
+    const bool deferring = gmmu->DefersUnmaps();
+    Core::RequestReleases released;
     for (const auto& entry : entries) {
         LOG_DEBUG(Service_NVDRV, "Native remap request flags={:#x}, kinds={:#x}/{:#x}, memory={}, source_pages={:#x}, destination_pages={:#x}, pages={:#x}",
                   u32{entry.flags}, u16{entry.kind}, u16{entry.fallback_kind}, u32{entry.handle},
@@ -593,8 +598,9 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
         }
         NativeMemoryKind kind{};
         if (range->handle) {
-            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before any state changes.
-            if (gmmu->RefusesRemap(range->address, range->size)) return NvResult::Busy;
+            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before any state changes; 10.35:
+            // or over a range an earlier entry of this batch releases.
+            if (gmmu->RefusesRemap(range->address, range->size, &released)) return NvResult::Busy;
             const auto handle = nvmap.GetHandle(range->handle);
             const auto* session = handle ? container.GetSession(handle->session_id) : nullptr;
             if (!handle || !handle->allocated || !session || session->process != m_owner_process ||
@@ -608,6 +614,8 @@ NvResult nvhost_as_gpu::NativeRemap(std::span<NativeSparseRemapEntry> entries) {
             const auto selected = SelectNativeMemoryKind(static_cast<u8>(requested), static_cast<u8>(fallback));
             if (!selected) return NvResult::NotImplemented;
             kind = *selected;
+        } else if (deferring) {
+            released.Add(range->address, range->size);
         }
         updated.Replace(*range);
         ranges.push_back(*range);
@@ -652,6 +660,23 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
         return NvResult::BadValue;
     }
 
+    // 10.35 (closes 10.33): in the shutdown's unmap window the whole batch is checked before any entry applies. An entry
+    // without a handle returns its range to sparse (a held release); a later entry that maps over it, or over a held
+    // GMMU request, would be erased at the drain, so the batch is refused whole: no entry applied, no handle pinned.
+    // Outside the window: one acquire load.
+    if (gmmu->DefersUnmaps()) [[unlikely]] {
+        Core::RequestReleases released;
+        for (const auto& entry : entries) {
+            const GPUVAddr virtual_address{static_cast<u64>(entry.as_offset_big_pages) << vm.big_page_size_bits};
+            const u64 size{static_cast<u64>(entry.big_pages) << vm.big_page_size_bits};
+            if (!entry.handle) {
+                released.Add(virtual_address, size);
+            } else if (gmmu->RefusesRemap(virtual_address, size, &released)) {
+                return NvResult::Busy;
+            }
+        }
+    }
+
     for (const auto& entry : entries) {
         GPUVAddr virtual_address{static_cast<u64>(entry.as_offset_big_pages)
                                  << vm.big_page_size_bits};
@@ -678,8 +703,9 @@ NvResult nvhost_as_gpu::Remap(std::span<IoctlRemapEntry> entries) {
             if (!handle) {
                 return NvResult::BadValue;
             }
-            // 10.32: refused over a held GMMU request in the shutdown's unmap window, before the pin (as BadValue
-            // above, the entries before this one stay applied).
+            // 10.32: refused over a held GMMU request, before the pin. After the pre-pass above this only fires when
+            // the window opened, or another thread's release was held, after it (Remap takes no device lock); then,
+            // as with BadValue above, the entries before this one stay applied, but the batch does not report success.
             if (gmmu->RefusesRemap(virtual_address, size)) {
                 return NvResult::Busy;
             }
