@@ -1035,3 +1035,27 @@ Base `9b64da9`. As sondas usaram o cabeçalho real e controlaram a ordem das cha
   Idle, o que já repopula o cache. Fecha quando desarmar tornar a próxima leitura inerte
   sem esperar outro evento, incluindo a transição para o segundo boot.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.9 Fechamento do parecer 3d.8 (planejador, 2026-11-26; decisão do usuário)
+
+`3d-B3` fechado. Por decisão do usuário, `3d-B1`, `3d-B2` e `3d-B4` entram num delta final curto (commits pequenos por item; [evidências de 3d.8](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-3d8); `3d.6` e `3d.7` arquivadas):
+
+1. **`3d-B1` (publicação coerente única):** em `EmulatedController`, publicar um snapshot atômico/sob mutex `{npad, home, capture, connected}` a cada atualização de bits (incluindo `SetButton`, desconexão e demais caminhos que alteram bits NPad/Home/Capture); `GetGameNpadButtons`, `GetGameHomeButtons` e `GetGameCaptureButtons` leem o mesmo snapshot filtrado (não mais campos crus + sequência solta), garantindo que duas máscaras diferentes nunca partilhem a mesma versão. Testar amostras concorrentes e retomada sem falso disparo ou fuga em NPad, Home e Capture.
+2. **`3d-B2` (encerramento confirmado e suspensão):** marcar encerramento em andamento (`Stopping` / `stopping_session`) em `OnShutdownBegin` para que `ShowFrontendReturnMenu` **não** reabra o popup durante o encerramento confirmado (mantendo intacto no cancelamento) e bloqueie ações de retomada; proteger `OnPrepareForSleep(false)` contra chamar `OnStartGame` enquanto o menu estiver aberto. Cobrir no teste de `FrontendReturnMachine` (encerramento confirmado vs. cancelado e suspensão).
+3. **`3d-B4` (filtro inerte fora de sessão + entrega em voo):** quando desarmado (`Idle` / após `ClearCallback`, e sem rearmar em `InitializeHotkeys` fora de sessão), `ReturnToFrontendFilter` é completamente inerte (nunca trava `locked` nem suprime botões), e `BeginSession` sempre limpa qualquer trava anterior. Testar ciclo completo de dois boots (parar → apertar atalho em Idle → iniciar 2ª sessão → botões funcionam) e destruição da janela com callback já enfileirado em voo.
+
+### 3d.10 Relato: delta final de 3d (codador, 2026-11-26)
+
+- **Commits:** `a23485a` (`3d-B1`), `ba92a45` (`3d-B4`), `174c1ee` (`3d-B2`), `9b64da9` (`qt-library-harness`), nesta ponta (`ui/temas-v1`).
+- **O que mudou:** `ReturnToFrontendFilter::PublishSample`, `ReadFiltered` e `sample_seq <= last_sample_seq` em `return_to_frontend_filter.h` com leitura/publicação única sob mutex em `EmulatedController` (`3d-B1`); estado `armed` em `ReturnToFrontendFilter`, limpo em `ClearCallback`/`SetSessionGeneration` e protegido fora de sessão em `MainWindow` (`3d-B4`); `FrontendReturnState::Stopping` e `BeginStopping()` em `OnShutdownBegin`, além da guarda `State() == InGame` em `OnPrepareForSleep(false)` (`3d-B2`); testes em `ExerciseReturnToFrontendFilter` (`theme.cpp`).
+- **Reaproveitado:** `ReturnToFrontendFilter`, `FrontendReturnMachine` e `ExerciseReturnToFrontendFilter`, sem estrutura paralela.
+- **Rodou:** `CXX=/tmp/cxx-fmt10 sh tools/qt-library-harness/run.sh`: `qt_lint` (`265 files RTTI-clean, 27 files C5245-clean, self-test passed`), 100% `9 cases / 931 assertions passed`, 150% `9 cases / 945 assertions passed`; `sh tools/msvc-check/run.sh 66da156`: `5 file(s): 4 checked, 0 partial, 1 not checked (main_window.cpp), 0 failed; 0 finding(s)`.
+- **Mutações:** `3d-B1` (`<=` -> `<` no código de `FilterButtons`) falhou em `theme.cpp:1591`; `3d-B2` (`BeginStopping()` sem efeito) falhou em `theme.cpp:1674`; `3d-B4` (`if (!armed)` -> `if (false)`) falhou em `theme.cpp:1638`. Todas revertidas.
+- **Não rodou:** `main_window.cpp` no `msvc-check` (sem `QWidget` na nuvem), compilação completa de `emulated_controller.cpp` e teste com controle real.
+- **Windows:** pendente build MSVC e validação com controle real (dois boots, encerramento confirmado/cancelado, suspensão).
+- **Pendente:** revisão do diff de `a23485a..9b64da9`.
+
+**Leitura do planejador (2026-11-26).** Veredito: segue ao revisor. Conferi: 4 commits limpos (`a23485a..9b64da9`), `qt_lint.py` (265 RTTI / 27 C5245, auto-teste ok), `docs_check.py --check`, `--commits` (5 commits) e `code_index.py --check` com 0 problemas; 3 mutações (`3d-B1`, `3d-B2`, `3d-B4`) derrubadas no relato (`3d.8` arquivada no registro). Discordo de: nada que bloqueie.
+
