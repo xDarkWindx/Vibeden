@@ -1551,6 +1551,9 @@ Ocarina: `ConfigureSplitImpl` `204 ms/s`, `KeplerCompute`/`DispatchCompute` `128
   `InvalidateGPUCache` antes (o argumento do `mirror`, agora para páginas fora de lista), e que o D1 (`10.50`) continua
   vendo essas escritas pelo `ForEachHeld`/`PendingApplies`.
 - **Ordem:** limpeza, depois EXP35 (os dois tocam `policy_registry.h`, `vk_rasterizer.cpp` e `env-switches.md`).
+- **Leitura da limpeza (10.55): aprovada.** Conferido: `maxwell_3d.cpp`/`.h` voltaram idênticos ao de antes do E2-1
+  (`9dfe157`); o que difere em `render_view.h` e `vk_rasterizer.cpp` contra essa base é do E2-2 e posterior. O planejador
+  acertou `handoff-tester.md` 1 e a linha do D1 em `findings.md`, que citavam o que saiu.
 
 ### 10.55 Relato: limpeza de 10.52 (E2-3, E2-1 e a chave do D1 apagados) (codador, 2026-11-27; `a765c36..3430221`)
 

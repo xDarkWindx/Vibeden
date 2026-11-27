@@ -3,20 +3,13 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: A/B do E2-2 (`critical-path-study.md` 10.45; linha do E2-2 em `windows-pending.md`)
+## 1. Agora: A/B do EXP35, quando entrar no `dev` (`critical-path-study.md` 10.53 item 2, 10.54)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Build do `dev` no commit desta linha ou depois, `Release`. Ocarina embaixo da sacada e FE na praça (`fe_arm.py`), `medio`,
-  três braços na mesma sessão: `off`, `EDEN_POLICY=e2_samples_budget=e2-2` e
-  `EDEN_POLICY=e2_samples_budget=e2-2,e2_draw_path=e2-1-state` e, por último, o E2-3:
-  `EDEN_POLICY=e2_samples_budget=e2-2,e2_buffer_handoff=on` (10.51; se cair ou der erro de validação, pare e mande o log); no FE, duas rodadas alternadas, como em 10.39.
-- Por braço: quadro, `1% low`, `>40 ms/min`, `Threads:`, a linha `Render thread` (`E waited for R` por sítio,
-  `samples_budget_refused`, o trecho `e2_samples_budget=`), `Cache locks` e a imagem a olho.
-- **Pare e diga** se num braço com a sonda aparecer `other` diferente de 0 nos selos, dreno em pacote postado, a
-  linha de divergência do bit do zpass, ou imagem errada (sombra, oclusão).
-- Na mesma build, o D1 (linha do D1 em `windows-pending.md`): no Ocarina e no FE, com `native_read_back=trap-early-check`,
-  um braço com `EDEN_D1_TICKFRAME_INVALIDATE=0` e outro com `=1`: `differ_reads`/`differ_bytes`, os contadores novos das
-  linhas `Read back early` e `Read back wait` (`raced after check` deve dar 0) e a linha `[D1]`. E a linha
-  `[SessionLifecycle]` (`refused_remaps=`, `violations=0`) de cada partida.
+- Ainda não: espere o relato do EXP35 no `critical-path-study.md` e a linha dele em `windows-pending.md`, que dizem o
+  commit mínimo. Braços: `held_write_answer=mirror` (padrão), `=collect-clean` e `=collect-all`; FE na praça, duas
+  rodadas alternadas, e Ocarina embaixo da sacada, `medio`.
+- Na mesma build, conferir que a limpeza de 10.55 vale no log: nenhuma linha `[E2DrawPath]`, `[E2BufferHandoff]` ou
+  `[D1] EDEN_D1_TICKFRAME_INVALIDATE`, e a linha `Render thread` sem os trechos `e2_draw_path=` e `e2_buffer_handoff=`.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
