@@ -87,6 +87,18 @@ public:
         }
     }
 
+    [[nodiscard]] bool ShouldAutoPause(bool emu_running) const {
+        return emu_running && state == FrontendReturnState::InGame;
+    }
+
+    [[nodiscard]] bool ShouldAutoResume(bool emu_running, bool auto_paused) const {
+        return !emu_running && auto_paused && state == FrontendReturnState::InGame;
+    }
+
+    [[nodiscard]] bool AllowsPauseToggle() const {
+        return state == FrontendReturnState::InGame;
+    }
+
     void EndSession() {
         state = FrontendReturnState::Idle;
         paused_by_return = false;

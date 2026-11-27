@@ -1580,14 +1580,14 @@ void MainWindow::OnAppFocusStateChanged(Qt::ApplicationState state) {
     if (!emulation_running) {
         return;
     }
-    if (UISettings::values.pause_when_in_background &&
-        frontend_return.State() != DesktopTheme::FrontendReturnState::InFrontendMenu) {
-        if (QtCommon::emu_thread->IsRunning() &&
-            (state & (Qt::ApplicationHidden | Qt::ApplicationInactive))) {
+    if (UISettings::values.pause_when_in_background) {
+        if ((state & (Qt::ApplicationHidden | Qt::ApplicationInactive)) &&
+            frontend_return.ShouldAutoPause(QtCommon::emu_thread->IsRunning())) {
             auto_paused = true;
             OnPauseGame();
-        } else if (!QtCommon::emu_thread->IsRunning() && auto_paused &&
-                   (state & Qt::ApplicationActive)) {
+        } else if ((state & Qt::ApplicationActive) &&
+                   frontend_return.ShouldAutoResume(QtCommon::emu_thread->IsRunning(),
+                                                    auto_paused)) {
             auto_paused = false;
             OnStartGame();
         }
@@ -1867,13 +1867,12 @@ void MainWindow::OnPrepareForSleep(bool prepare_sleep) {
         return;
 
     if (prepare_sleep) {
-        if (QtCommon::emu_thread->IsRunning()) {
+        if (frontend_return.ShouldAutoPause(QtCommon::emu_thread->IsRunning())) {
             auto_paused = true;
             OnPauseGame();
         }
     } else {
-        if (!QtCommon::emu_thread->IsRunning() && auto_paused &&
-            frontend_return.State() == DesktopTheme::FrontendReturnState::InGame) {
+        if (frontend_return.ShouldAutoResume(QtCommon::emu_thread->IsRunning(), auto_paused)) {
             auto_paused = false;
             OnStartGame();
         }
@@ -3231,7 +3230,7 @@ void MainWindow::OnPauseContinueGame() {
         LeaveFrontendMenu(true);
         return;
     }
-    if (emulation_running) {
+    if (emulation_running && frontend_return.AllowsPauseToggle()) {
         if (QtCommon::emu_thread->IsRunning()) {
             OnPauseGame();
         } else {
