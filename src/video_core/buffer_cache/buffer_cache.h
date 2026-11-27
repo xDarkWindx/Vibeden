@@ -75,6 +75,22 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
                      "[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the "
                      "lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer "
                      "cache lock; anything else takes the lock (docs/draw-path-plan.md 11)");
+            // EXP35 (docs/critical-path-study.md 10.53 item 2 and 10.54): said once, with the origin (a collect mode can only
+            // come from EDEN_POLICY: the default is mirror and the policy has no alias).
+            const auto answer_mode = Core::Policy::Session().held_write_answer;
+            if (answer_mode == Core::Policy::HeldWriteAnswer::CollectClean ||
+                answer_mode == Core::Policy::HeldWriteAnswer::CollectAll) {
+                LOG_INFO(HW_GPU,
+                         "[HeldWriteAnswer] held_write_answer={} (origin: EDEN_POLICY; experiment EXP35): a guest write the "
+                         "mirror does not cover is also answered held without the buffer cache lock when its pages are "
+                         "{}; it is collected and applied at the next InvalidateGPUCache. Declared window: a clean page "
+                         "written in the middle of a list is seen by the GPU only at the next InvalidateGPUCache "
+                         "(docs/critical-path-study.md 10.54)",
+                         answer_mode == Core::Policy::HeldWriteAnswer::CollectClean ? "collect-clean" : "collect-all",
+                         answer_mode == Core::Policy::HeldWriteAnswer::CollectClean
+                             ? "not list pages and not written by the GPU (gpu_written_lists on)"
+                             : "not list pages");
+            }
         }
     }
     // docs/draw-path-plan.md 32.30 item 2 (BC-G1, always on since E1-B): the geometry memos, said.
@@ -297,6 +313,17 @@ bool BufferCache<P>::HeldWriteAnswerLocked(DAddr device_addr, u64 size) {
     // OnCPUWrite's two questions in its order, without its effects. A list page is not asked: the mirror never holds one
     // (OnCPUWrite's list counter does not change the answer either).
     return IsRegionRegistered(device_addr, size) && memory_tracker.IsRegionGpuModified(device_addr, size);
+}
+
+template <class P>
+bool BufferCache<P>::CachedWriteRecordsCommand(DAddr device_addr, u64 size) {
+    // The two tests of CachedWriteMemory that decide its branch, in its order and with its alignment, without its effects.
+    if (!IsRegionRegistered(device_addr, size)) {
+        return false;
+    }
+    const DAddr aligned_start = Common::AlignDown(device_addr, DEVICE_PAGESIZE);
+    const DAddr aligned_end = Common::AlignUp(device_addr + size, DEVICE_PAGESIZE);
+    return IsRegionGpuModified(aligned_start, aligned_end - aligned_start);
 }
 
 template <class P>

@@ -137,7 +137,7 @@ TEST_CASE("policy held write answer: an empty write or address zero is never col
     }
 }
 
-TEST_CASE("held write mirror: a collected write is rechecked after its store, like a held answer (LW-B1)",
+TEST_CASE("policy held write mirror: a collected write is rechecked after its store, like a held answer (LW-B1)",
           "[policy-pure][held-write-answer]") {
     constexpr std::uint64_t Page = VideoCommon::HeldWriteMirror::PageSize;
     VideoCommon::HeldWriteMirror mirror;

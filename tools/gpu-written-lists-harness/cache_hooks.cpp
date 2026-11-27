@@ -35,6 +35,7 @@
 #include "video_core/buffer_cache/held_write_mirror.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/draw_sides.h"
+#include "video_core/held_write_answer.h"
 
 // The render thread's names the extracted hooks of vk_rasterizer.cpp use (PD2-E4-B2, render_thread=off here): a catch-up
 // that has nothing to wait for, and the lock mark whose only job is to be present.
@@ -481,6 +482,29 @@ struct HookCache {
         if (!held_write_mirror->AnswerHeld(address, bytes.size())) {
             return false;
         }
+        between();
+        manager.Collect(address, bytes.size());
+        for (u64 i = 0; i < bytes.size(); ++i) {
+            guest[At(address + i)] = bytes[i];
+        }
+        VideoCommon::CompleteGuestCpuWrite();
+        return true;
+    }
+    /// The same order with held_write_answer=collect-clean|collect-all (EXP35, docs/critical-path-study.md 10.53 item 2 and
+    /// 10.54): the mirror does not cover the write, CollectsWithoutLock (the real one) decides with the real filters
+    /// (the GPU-written pages and the mirror's list pages), and a collected write is kept for the recheck, collected in the
+    /// dirty manager, stored and completed. `between` runs after the decision and before the notice is collected. Returns
+    /// whether the write was collected without OnCPUWrite (false: the stand-in stops, nothing written).
+    template <typename Between>
+    bool CpuWriteCollectFirst(Core::GPUDirtyMemoryManager& manager, VideoCommon::CollectMode mode, u64 address,
+                              std::vector<u8> bytes, Between&& between) {
+        const bool collect = VideoCommon::CollectsWithoutLock(
+            mode, gpu_written_lists, address, bytes.size(), [&] { return pages->Any(address, bytes.size()); },
+            [&] { return held_write_mirror->AnyListed(address, bytes.size()); });
+        if (!collect) {
+            return false;
+        }
+        held_write_mirror->NoteCollected(address, bytes.size());
         between();
         manager.Collect(address, bytes.size());
         for (u64 i = 0; i < bytes.size(); ++i) {
@@ -1125,6 +1149,69 @@ TEST_CASE("cache hooks: a snapshot taken between the mirror's held answer and th
         const u64 settled = Generation();
         VideoCommon::CompleteGuestCpuWrite();
         CHECK(Generation() == settled);
+    }
+}
+
+TEST_CASE("cache hooks: a write collected without the lock on a clean page is applied as a CPU write at the next "
+          "InvalidateGPUCache, and a page that becomes a list page before the store moves the generation "
+          "(EXP35, collect-clean and collect-all)",
+          "[gpu-written-hooks]") {
+    for (const VideoCommon::CollectMode mode : {VideoCommon::CollectMode::Clean, VideoCommon::CollectMode::All}) {
+        INFO("mode " << (mode == VideoCommon::CollectMode::Clean ? "collect-clean" : "collect-all"));
+        {
+            // A clean page: collected, applied only by the Gather, as OnCPUWrite's own `written` branch would have.
+            HookCache c;
+            Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+            const u64 page = HookCache::Base + Page;
+            c.held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+            c.held_write_mirror->Registered(HookCache::Base, HookCache::Size);
+            REQUIRE_FALSE(c.cpu_mod[HookCache::At(page + 0x20)]);
+            const u64 before = Generation();
+            REQUIRE(c.CpuWriteCollectFirst(manager, mode, page + 0x20, {1, 2, 3, 4}, [] {}));
+            CHECK(c.guest[HookCache::At(page + 0x20)] == 1);
+            CHECK(Generation() == before); // a clean page is no list page: nothing to bump
+            CHECK_FALSE(c.cpu_mod[HookCache::At(page + 0x20)]); // the declared window: not applied yet
+            const auto ranges = c.ApplyHeld(manager);
+            REQUIRE_FALSE(ranges.empty());
+            CHECK(c.cpu_mod[HookCache::At(page + 0x20)]); // CachedWriteMemory delegated to WriteMemory
+        }
+        {
+            // The decision was taken on a page that is not a list page; the front registers it before the store.
+            HookCache c;
+            Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+            HookRasterizer rasterizer{c, manager};
+            const u64 page = HookCache::Base;
+            const u64 command = page + 0x30;
+            c.held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+            c.held_write_mirror->Registered(page, HookCache::Size);
+            c.guest[HookCache::At(command)] = 0xA0;
+            const auto submitted = c.Snapshot(command, 8);
+            VideoCommon::GpuWrittenList::ListSnapshot snapshot;
+            const VideoCommon::GpuWrittenList::Chunk chunk{0, command, 8};
+            u64 before = 0;
+            REQUIRE(c.CpuWriteCollectFirst(manager, mode, command, {0xC1, 0xC2, 0xC3, 0xC4}, [&] {
+                c.held_write_mirror->ListPages(page, Page); // what RegisterGpuWrittenListPages does first
+                REQUIRE(rasterizer.TakeGpuWrittenListSnapshot(std::span{&chunk, 1}, 1, snapshot).has_value());
+                before = Generation();
+            }));
+            // The recheck after the store moved the generation: the snapshot is not used.
+            CHECK(Generation() != before);
+            CHECK(snapshot.Decide(1, Generation(), std::span{&chunk, 1}) ==
+                  VideoCommon::GpuWrittenList::SnapshotReason::CpuGeneration);
+        }
+        {
+            // A list page already known, and a GPU-written page for collect-clean, take the lock path (the stand-in stops).
+            HookCache c;
+            Core::GPUDirtyMemoryManager manager{Core::DirtyGrain::B4, false};
+            const u64 page = HookCache::Base;
+            c.held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+            c.held_write_mirror->Registered(page, HookCache::Size);
+            c.held_write_mirror->ListPages(page, Page);
+            CHECK_FALSE(c.CpuWriteCollectFirst(manager, mode, page + 8, {1, 2, 3, 4}, [] {}));
+            c.pages->Mark(page + Page, 8);
+            CHECK(c.CpuWriteCollectFirst(manager, mode, page + Page + 8, {1, 2, 3, 4}, [] {}) ==
+                  (mode == VideoCommon::CollectMode::All));
+        }
     }
 }
 
