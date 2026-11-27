@@ -19,6 +19,7 @@
 #include "video_core/back_stats_selection.h"
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/e2_buffer_handoff.h"
 #include "video_core/e2_draw_path.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/render_thread.h"
@@ -379,8 +380,12 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         }
         // docs/critical-path-study.md 10.40: E's zpass bit against R's register (must be 0) is an alarm of the line too.
         const E2SamplesBudget::Snapshot e2_samples = E2SamplesBudget::counters.Take();
-        STATS_LINE(Perf, Basic, render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0,
-                   "{}{}{}{}{}{}{}{}",
+        // docs/critical-path-study.md 10.48: a bind or range E2-3's record could not hold (must be 0) too.
+        const E2BufferHandoff::Snapshot e2_buffers = E2BufferHandoff::counters.Take();
+        STATS_LINE(Perf, Basic,
+                   render.OwnerProblems() != 0 || view_alarm || seal_alarm || e2_samples.divergences != 0 ||
+                       e2_buffers.refused != 0,
+                   "{}{}{}{}{}{}{}{}{}",
                    RenderThread::FormatLine(render, RenderThread::RingCapacity, ticks_per_us, seconds),
                    render.mode == RenderThread::Mode::On
                        ? RenderView::FormatPosting(view, guard_catch_ups, run_ahead_writes,
@@ -402,7 +407,14 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,
                        static_cast<E2SamplesBudget::Mode>(Core::Policy::Session().e2_samples_budget),
-                       render.mode == RenderThread::Mode::On, seals_paid));
+                       render.mode == RenderThread::Mode::On, seals_paid),
+                   // docs/critical-path-study.md 10.48: empty with e2_buffer_handoff=off.
+                   E2BufferHandoff::FormatLine(
+                       e2_buffers, seconds,
+                       static_cast<E2BufferHandoff::Mode>(Core::Policy::Session().e2_buffer_handoff),
+                       render.mode == RenderThread::Mode::On,
+                       E2BufferHandoff::counters.waiting_render.load(std::memory_order_relaxed),
+                       E2BufferHandoff::counters.waiting_gpu.load(std::memory_order_relaxed)));
     }
 
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads

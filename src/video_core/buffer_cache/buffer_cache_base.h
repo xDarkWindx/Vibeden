@@ -270,6 +270,13 @@ public:
         std::scoped_lock lock{mutex};
         if constexpr (requires { runtime.command_pin; }) {
             runtime.command_pin.Release([this](Buffer&& allocation) {
+                // docs/critical-path-study.md 10.48 item 2 (e2_buffer_handoff): a slot may still cite it; the GPU-guarded
+                // retention, not the ring. Off: the ring, as before.
+                if constexpr (requires { runtime.RetainForRender(allocation); }) {
+                    if (runtime.RetainForRender(allocation)) {
+                        return;
+                    }
+                }
                 delayed_destruction_ring.Push(std::move(allocation));
             });
         }

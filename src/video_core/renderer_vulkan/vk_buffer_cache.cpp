@@ -483,7 +483,79 @@ bool BufferCacheRuntime::RetainCommandBuffer(Buffer& buffer) {
             return true;
         }
     }
-    return command_pin.Retain(buffer);
+    if (command_pin.Retain(buffer)) {
+        return true;
+    }
+    // docs/critical-path-study.md 10.48 item 2: with e2_buffer_handoff a slot's record may cite the buffer until R played
+    // it; never the delayed destruction ring. Off: false, the ring as before.
+    return RetainForRender(buffer);
+}
+
+void BufferCacheRuntime::StartBufferHandoff(const void* channel, u64 (*posted)(const void*),
+                                            u64 (*played)(const void*)) {
+    handoff_channel = channel;
+    handoff_posted = posted;
+    handoff_played = played;
+    buffer_handoff = true;
+}
+
+bool BufferCacheRuntime::RetainForRender(Buffer& buffer) {
+    if (!buffer_handoff) {
+        return false;
+    }
+    namespace E2BH = VideoCommon::E2BufferHandoff;
+    // The last packet that may cite it: the last one posted, or the draw E prepares now when the deletion happens inside
+    // its half (its copies out of this buffer, or the record, are played with that packet).
+    auto* const cont = RenderHalves::phase == RenderHalves::Phase::EHalf ? RenderHalves::continuation : nullptr;
+    const u64 posted_now = handoff_posted(handoff_channel);
+    const u64 retire_packet = cont != nullptr ? (std::max)(cont->number, posted_now) : posted_now;
+    render_buffer_retention.Retain(
+        std::move(buffer), retire_packet, [this] { return handoff_played(handoff_channel); },
+        [this] { return scheduler.CurrentTick(); });
+    E2BH::Counters::Add(E2BH::counters.retained, 1);
+    CollectRenderBuffers(false);
+    return true;
+}
+
+void BufferCacheRuntime::CollectRenderBuffers(bool refresh) {
+    namespace E2BH = VideoCommon::E2BufferHandoff;
+    if (render_buffer_retention.Size() == 0) {
+        return;
+    }
+    if (refresh) {
+        scheduler.RefreshCommandCapture(); // the GPU's progress, read now (the frame end, R caught up)
+    }
+    const auto collected = render_buffer_retention.Collect([this] { return handoff_played(handoff_channel); },
+                                                           [this] { return scheduler.CurrentTick(); },
+                                                           [this](u64 tick) { return scheduler.IsFree(tick); });
+    E2BH::Counters::Add(E2BH::counters.to_gpu, collected.to_gpu);
+    E2BH::Counters::Add(E2BH::counters.destroyed, collected.destroyed);
+    using State = decltype(render_buffer_retention)::State;
+    E2BH::counters.waiting_render.store(render_buffer_retention.Count(State::WaitingRender), std::memory_order_relaxed);
+    E2BH::counters.waiting_gpu.store(render_buffer_retention.Count(State::WaitingGpu), std::memory_order_relaxed);
+}
+
+void BufferCacheRuntime::ClearRenderBufferRetention() {
+    namespace E2BH = VideoCommon::E2BufferHandoff;
+    const std::size_t cleared = render_buffer_retention.ClearAfterIdle();
+    E2BH::Counters::Add(E2BH::counters.cleared, cleared);
+    E2BH::counters.waiting_render.store(0, std::memory_order_relaxed);
+    E2BH::counters.waiting_gpu.store(0, std::memory_order_relaxed);
+    if (cleared != 0) {
+        LOG_INFO(Render_Vulkan, "[E2BufferHandoff] {} retained buffer(s) destroyed after the device idled", cleared);
+    }
+}
+
+void BufferCacheRuntime::RefuseRecord(const char* what) {
+    namespace E2BH = VideoCommon::E2BufferHandoff;
+    E2BH::Counters::Add(E2BH::counters.refused, 1);
+    throw Shader::RuntimeError("e2_buffer_handoff: {} in a posted draw's buffer side, which its record cannot hold",
+                               what);
+}
+
+void BufferCacheRuntime::ReplayBufferRecord(const BufferDrawRecord& record) {
+    CommandExecutor executor{*this, scheduler};
+    record.EmitGeometry(executor);
 }
 
 void BufferCacheRuntime::RecordWfiTargets(std::span<const WfiSyncTarget> targets) {
@@ -895,6 +967,9 @@ void BufferCacheRuntime::TickFrame(Common::SlotVector<Buffer>& slot_buffers) noe
     if (posting) {
         wfi_retention.Collect([this](u64 tick) { return scheduler.IsFree(tick); });
     }
+    if (buffer_handoff) {
+        CollectRenderBuffers(true); // docs/critical-path-study.md 10.48 item 2: R was caught up by the frame end
+    }
     VideoCommon::UploadFlow::ResetFreeBuffers(slot_buffers.begin(), slot_buffers.end(),
                                               [this](u64 tick) { return scheduler.IsFree(tick); });
 }
@@ -1111,7 +1186,7 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written, u
         } else {
             entry->written |= is_written;
         }
-        guest_descriptor_queue.AddBuffer(entry->ref.handle, entry->ref.address, offset, size);
+        AddBufferDescriptor(entry->ref.handle, entry->ref.address, offset, size);
         return true;
     }
 
@@ -1141,7 +1216,7 @@ bool BufferCacheRuntime::BindMultiRangeStorageBuffer(u64 key, bool is_written, u
         PostCopyBarrier();
         multi_range_buffers.MarkGathered(key);
     }
-    guest_descriptor_queue.AddBuffer(ref.handle, ref.address, 0, ref.size);
+    AddBufferDescriptor(ref.handle, ref.address, 0, ref.size);
     return true;
 }
 
@@ -1152,6 +1227,9 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
     VkDeviceSize vk_offset = offset;
     VkBuffer vk_buffer = buffer;
     if (topology == PrimitiveTopology::Quads || topology == PrimitiveTopology::QuadStrip) {
+        if (draw_record != nullptr) [[unlikely]] {
+            RefuseRecord("a quad index conversion"); // a compute pass on E: such a draw stays lent
+        }
         vk_index_type = VK_INDEX_TYPE_UINT32;
         // The conversion pass records into the scheduler itself (PD-2 E1: direct): what is staged goes first.
         FlushBeforeDirect(BC::FlushReason::ComputePass);
@@ -1160,6 +1238,9 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
                                      topology == PrimitiveTopology::QuadStrip);
     } else if (vk_index_type == VK_INDEX_TYPE_UINT8_EXT && !device.IsExtIndexTypeUint8Supported()) {
         vk_index_type = VK_INDEX_TYPE_UINT16;
+        if (draw_record != nullptr) [[unlikely]] {
+            RefuseRecord("an 8-bit index conversion"); // a compute pass on E: such a draw stays lent
+        }
         if (uint8_pass) {
             FlushBeforeDirect(BC::FlushReason::ComputePass);
             std::tie(vk_buffer, vk_offset) = uint8_pass->Assemble(num_indices, buffer, offset);
@@ -1178,10 +1259,17 @@ void BufferCacheRuntime::BindIndexBuffer(PrimitiveTopology topology, IndexFormat
     // CommandExecutor::IndexBind when the bind is recorded. The assembly above, the touch and the synchronization of the
     // caller run every draw.
     const auto vk_index = static_cast<u32>(vk_index_type);
+    if (draw_record != nullptr) [[unlikely]] {
+        draw_record->BindIndex(ToHandle(vk_buffer), vk_offset, vk_index); // e2_buffer_handoff: R binds it
+        return;
+    }
     Emit([&](auto& sink) { sink.IndexBind(ToHandle(vk_buffer), vk_offset, vk_index); });
 }
 
 void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 first, u32 count) {
+    if (draw_record != nullptr) [[unlikely]] {
+        RefuseRecord("a quad index table"); // non-indexed quads stay lent
+    }
     if (count == 0) {
         ReserveNullBuffer();
         // Not remembered by the scheduler (draw-path-plan 18.2 item 2). The null buffer is created once and never replaced.
@@ -1209,6 +1297,9 @@ void BufferCacheRuntime::BindQuadIndexBuffer(PrimitiveTopology topology, u32 fir
 }
 
 void BufferCacheRuntime::BindVertexBuffer(u32 index, VkBuffer buffer, u32 offset, u32 size, u32 stride) {
+    if (draw_record != nullptr) [[unlikely]] {
+        RefuseRecord("a single vertex bind"); // the buffer cache binds vertex buffers by runs (BindVertexBuffers)
+    }
     if (index >= device.GetMaxVertexInputBindings()) {
         return;
     }
@@ -1250,6 +1341,16 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
            binding_count <= bindings.sizes.size() && binding_count <= bindings.strides.size());
     const std::span<const u64> handles{buffer_handles.data(), binding_count};
     const std::span<const u64> offsets{bindings.offsets.data(), binding_count};
+    if (draw_record != nullptr) [[unlikely]] {
+        // e2_buffer_handoff: the run as the call below would record it; R records it from the record.
+        const bool ext = device.IsExtExtendedDynamicStateSupported();
+        const std::span<const u64> sizes{bindings.sizes.data(), ext ? binding_count : 0u};
+        const std::span<const u64> strides{bindings.strides.data(), ext ? binding_count : 0u};
+        if (!draw_record->BindVertexRun(bindings.min_index, handles, offsets, sizes, strides, ext)) {
+            RefuseRecord("vertex bindings past the record's room");
+        }
+        return;
+    }
     if (device.IsExtExtendedDynamicStateSupported()) {
         const std::span<const u64> sizes{bindings.sizes.data(), binding_count};
         const std::span<const u64> strides{bindings.strides.data(), binding_count};
@@ -1261,6 +1362,9 @@ void BufferCacheRuntime::BindVertexBuffers(VideoCommon::HostBindings<Buffer>& bi
 
 void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer, u32 offset,
                                                      u32 size) {
+    if (draw_record != nullptr) [[unlikely]] {
+        RefuseRecord("a transform feedback buffer"); // transform feedback keeps the draw lent
+    }
     if (!device.IsExtTransformFeedbackSupported()) {
         // Already logged in the rasterizer
         return;
@@ -1277,6 +1381,9 @@ void BufferCacheRuntime::BindTransformFeedbackBuffer(u32 index, VkBuffer buffer,
 }
 
 void BufferCacheRuntime::BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings) {
+    if (draw_record != nullptr) [[unlikely]] {
+        RefuseRecord("transform feedback buffers"); // transform feedback keeps the draw lent
+    }
     if (!device.IsExtTransformFeedbackSupported()) {
         // Already logged in the rasterizer
         return;

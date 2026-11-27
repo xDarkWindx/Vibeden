@@ -1785,6 +1785,17 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     Tegra::Engines::Maxwell3D* const engine = RenderHalves::view_engine != nullptr ? RenderHalves::view_engine : maxwell3d;
     const bool run_texture = phase != RenderHalves::Phase::EHalf;
     const bool run_buffer = phase != RenderHalves::Phase::RHalf;
+    // docs/critical-path-study.md 10.48 (e2_buffer_handoff): the posted draw's buffer side goes through the slot's record;
+    // E never touches the guest descriptor queue in its half, R acquires and writes it in its own. False for every other
+    // draw (lent, synchronous, policy off): the path of before.
+    namespace E2BH = VideoCommon::E2BufferHandoff;
+    static_assert(static_cast<int>(E2BH::Half::E) == static_cast<int>(RenderHalves::Phase::EHalf) &&
+                  static_cast<int>(E2BH::Half::R) == static_cast<int>(RenderHalves::Phase::RHalf));
+    const auto half = static_cast<E2BH::Half>(phase);
+    const bool slot_handoff = continuation != nullptr && continuation->buffer_handoff;
+    const bool record_on_e = E2BH::RecordsOnE(half, slot_handoff);
+    const bool record_on_r = E2BH::WritesOnR(half, slot_handoff);
+    const bool acquires_queue = E2BH::AcquiresQueue(half, slot_handoff);
     const bool sides_on = VideoCommon::BackStats::SidesProbes();
     VideoCommon::BackStats::SidesDraw sides_draw{sides_on, VideoCommon::DrawSides::Path::Graphics};
     if (sides_on) {
@@ -2576,7 +2587,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     if (run_texture) {
         for_each_stage([&](size_t stage) { texture_stage(stage, true); });
     }
-    if (run_buffer) {
+    if (acquires_queue && !record_on_r) {
         guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
         if (sides_on) {
             guest_descriptor_queue.FillUnwritten(descriptor_ranges.total);
@@ -2584,6 +2595,41 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         if (phase == RenderHalves::Phase::EHalf) {
             continuation->descriptor_data = guest_descriptor_queue.UpdateData();
             continuation->draw_start = guest_descriptor_queue.DrawStart();
+        }
+    }
+    if (record_on_r) {
+        // docs/critical-path-study.md 10.48 item 1 (e2_buffer_handoff): R is the queue's one writer during posted draws (E
+        // touches it only with R caught up: compute, lent draws, the frame end). The draw's entries are R's: the buffer
+        // ranges from E's record here, the texture ranges below through the same draw_start.
+        guest_descriptor_queue.Acquire(scheduler, num_descriptor_entries, uses_descriptor_buffer);
+        continuation->descriptor_data = guest_descriptor_queue.UpdateData();
+        continuation->draw_start = guest_descriptor_queue.DrawStart();
+        const BufferDrawRecord& record = continuation->buffer_record;
+        u64 written_total = 0;
+        u32 short_or_long = 0;
+        for_each_stage([&](size_t stage) {
+            const Split::StageRange& range = descriptor_ranges.stage[stage];
+            guest_descriptor_queue.SeekInDraw(range.buffer_offset);
+            const u32 written = record.EmitStage(stage, [&](u64 handle, u64 address, u64 offset, u64 size) {
+                guest_descriptor_queue.AddBuffer(std::bit_cast<VkBuffer>(handle), address, offset, size);
+            });
+            written_total += written;
+            short_or_long += written != range.buffer_count ? 1 : 0;
+        });
+        if (short_or_long != 0) [[unlikely]] {
+            // The range E's half filled differs from the pipeline's (the legacy path would have written the same
+            // entries through the queue): counted as a fault of the record and logged, the draw goes on as before.
+            E2BH::Counters::Add(E2BH::counters.refused, short_or_long);
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(Render_Vulkan,
+                          "[E2BufferHandoff] pipeline {:016x}: {} stage range(s) of the record differ from the "
+                          "pipeline's buffer ranges; {} in this session",
+                          key.Hash(), short_or_long, note.total);
+            }
+        }
+        if (VideoCommon::BackStats::Enabled()) {
+            E2BH::Counters::Add(E2BH::counters.descriptors, written_total);
         }
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::Setup);
@@ -2757,9 +2803,18 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::Buffers);
         for_each_stage([&](size_t stage) {
             const Split::StageRange& range = descriptor_ranges.stage[stage];
-            guest_descriptor_queue.SeekInDraw(range.buffer_offset);
-            buffer_cache.BindHostStageBuffers(stage);
-            judge_range(range.buffer_count, range.buffer_offset, guest_descriptor_queue.OffsetInDraw());
+            if (record_on_e) {
+                // e2_buffer_handoff: the runtime writes this stage's descriptors into the slot's record (SetDrawRecord).
+                BufferDrawRecord& record = continuation->buffer_record;
+                record.BeginStage(stage);
+                buffer_cache.BindHostStageBuffers(stage);
+                record.EndStage(stage);
+                judge_range(range.buffer_count, range.buffer_offset, range.buffer_offset + record.Stage(stage).count);
+            } else {
+                guest_descriptor_queue.SeekInDraw(range.buffer_offset);
+                buffer_cache.BindHostStageBuffers(stage);
+                judge_range(range.buffer_count, range.buffer_offset, guest_descriptor_queue.OffsetInDraw());
+            }
             VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         });
     }};
@@ -2804,8 +2859,10 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     if (!buffer_overlay.Empty()) {
         buffer_overlay.ApplyTo(dirty_flags);
     }
-    if (run_buffer) {
+    if (acquires_queue) {
         guest_descriptor_queue.EndDrawRanges(descriptor_ranges.total);
+    }
+    if (run_buffer) {
         if (buffer_cache.any_buffer_uploaded) {
             buffer_cache.runtime.PostCopyBarrier();
             buffer_cache.any_buffer_uploaded = false;
@@ -2819,10 +2876,15 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
         continuation->replayed = true;
         buffer_cache.runtime.ReplayDetached(continuation->commands.For(continuation->number),
                                             continuation->retained_wfi_joins, continuation->number);
+        if (record_on_r) {
+            // e2_buffer_handoff: E's index and vertex binds, after its copies and their barrier (binds are command
+            // buffer state; the draw below is the first to use them).
+            buffer_cache.runtime.ReplayBufferRecord(continuation->buffer_record);
+        }
     } else {
         buffer_commands->End();
     }
-    if (sides_on) {
+    if (sides_on && !record_on_e) {
         // Payload self-check: a range a side wrote too few or too many entries into, and an entry no side wrote.
         const u64 unwritten = guest_descriptor_queue.CountUnwritten(descriptor_ranges.total);
         VideoCommon::DrawSides::tracker.NotePayload(ranges_checked, ranges_short, ranges_long, unwritten);

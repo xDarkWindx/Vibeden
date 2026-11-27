@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <bit>
 #include <limits>
 #include <optional>
 
@@ -15,6 +16,7 @@
 #include "video_core/buffer_cache/memory_tracker_base.h"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/buffer_commands.h"
+#include "video_core/e2_buffer_handoff.h"
 #include "video_core/list_diag/counters.h"
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
@@ -107,6 +109,10 @@ class QuadStripIndexBuffer;
 /// direct, it records as before.
 using WfiSyncTarget = VideoCommon::RenderView::WfiSyncTarget<VkBuffer>;
 
+/// docs/critical-path-study.md 10.48 (e2_buffer_handoff): the buffer side of one posted draw, in its slot.
+using BufferDrawRecord =
+    VideoCommon::E2BufferHandoff::BufferDrawRecord<Tegra::Engines::Maxwell3D::Regs::MaxShaderStage>;
+
 class BufferCacheRuntime final : public VideoCommon::BufferCommands::PendingHook {
     friend Buffer;
 
@@ -124,6 +130,23 @@ public:
 
     u64 CurrentTick();
     bool RetainCommandBuffer(Buffer& buffer);
+    /// docs/critical-path-study.md 10.48 item 2 (e2_buffer_handoff): moves a deleted buffer into render_buffer_retention
+    /// and returns true; false (nothing moved) with the policy off. Under the buffer cache's mutex.
+    bool RetainForRender(Buffer& buffer);
+    /// Set once by the rasterizer, before any draw, when e2_buffer_handoff is in effect (render_thread=on): from then on
+    /// deleted buffers go to the retention, which reads the render thread's progress through these.
+    void StartBufferHandoff(const void* channel, u64 (*posted)(const void*), u64 (*played)(const void*));
+    /// E, inside its half of a posted draw (e2_buffer_handoff): the buffer descriptors and the index and vertex binds go
+    /// into `record` instead of the guest descriptor queue and the draw's command packet. Null outside the half.
+    void SetDrawRecord(BufferDrawRecord* record) noexcept {
+        draw_record = record;
+    }
+    /// R, at the join of its half (e2_buffer_handoff): the index and vertex binds of E's record, through the same
+    /// recording (and index bind shortcut) as a replayed packet.
+    void ReplayBufferRecord(const BufferDrawRecord& record);
+    /// Shutdown only, after the render thread stopped and the device idled (renderer DrainWorker): destroys what the
+    /// retention still holds.
+    void ClearRenderBufferRetention();
     void PinWfiTargets(std::span<const WfiSyncTarget> targets) { wfi_retention.Pin(targets); }
     void RecordWfiTargets(std::span<const WfiSyncTarget> targets);
     VideoCommon::CmdDiag::AllocationPin<Buffer, VkBuffer> command_pin;
@@ -204,8 +227,7 @@ public:
                                           [[maybe_unused]] u32 binding_index,
                                           u32 size) {
         const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
-        guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address,
-                                         static_cast<u32>(ref.offset), size);
+        AddBufferDescriptor(ref.buffer, ref.device_address, static_cast<u32>(ref.offset), size);
         return ref.mapped_span;
     }
 
@@ -269,6 +291,10 @@ public:
 
     void BindTextureBuffer(Buffer& buffer, u32 offset, u32 size,
                            VideoCore::Surface::PixelFormat format) {
+        if (draw_record != nullptr) [[unlikely]] {
+            // A posted draw has no texel buffers (they keep the draw lent); the record has no room for one.
+            RefuseRecord("a texel buffer");
+        }
         if (buffer.Handle() == VK_NULL_HANDLE) {
             guest_descriptor_queue.AddTexelBuffer(VK_NULL_HANDLE, 0, 0, VK_WHOLE_SIZE,
                                                   VK_FORMAT_UNDEFINED);
@@ -369,11 +395,25 @@ private:
     void BindBuffer(const Buffer& buffer, u32 offset, u32 size) {
         const VkBuffer handle = buffer.Handle();
         if (handle == VK_NULL_HANDLE) {
-            guest_descriptor_queue.AddBuffer(handle, 0, 0, VK_WHOLE_SIZE);
+            AddBufferDescriptor(handle, 0, 0, VK_WHOLE_SIZE);
         } else {
-            guest_descriptor_queue.AddBuffer(handle, buffer.DeviceAddress(), offset, size);
+            AddBufferDescriptor(handle, buffer.DeviceAddress(), offset, size);
         }
     }
+
+    /// Every buffer descriptor of this runtime: into E's record inside its half of a posted draw (e2_buffer_handoff),
+    /// into the guest descriptor queue otherwise (the render thread writes the record's into the queue the same way).
+    void AddBufferDescriptor(VkBuffer handle, VkDeviceAddress address, VkDeviceSize offset, VkDeviceSize size) {
+        if (draw_record != nullptr) [[unlikely]] {
+            draw_record->AddDescriptor(std::bit_cast<u64>(handle), address, offset, size);
+            return;
+        }
+        guest_descriptor_queue.AddBuffer(handle, address, offset, size);
+    }
+    /// A bind E's record cannot hold inside a posted draw's half: counted (the line's "must be 0") and thrown, so the
+    /// draw fails loudly (TryPostDraw logs it) instead of binding through the queue R owns.
+    [[noreturn]] void RefuseRecord(const char* what);
+    void CollectRenderBuffers(bool refresh);
 
     VkFormat TexelBufferFormat(VideoCore::Surface::PixelFormat format) const;
 
@@ -411,6 +451,14 @@ private:
     u32 max_dynamic_storage_buffers = (std::numeric_limits<u32>::max)();
 
     VideoCommon::BufferCommands::Stager command_stager;
+
+    /// docs/critical-path-study.md 10.48 (e2_buffer_handoff); off: null, false and empty.
+    BufferDrawRecord* draw_record{};
+    bool buffer_handoff{};
+    const void* handoff_channel{};
+    u64 (*handoff_posted)(const void*){};
+    u64 (*handoff_played)(const void*){};
+    VideoCommon::E2BufferHandoff::RenderBufferRetention<Buffer> render_buffer_retention;
 };
 
 struct BufferCacheParams {
