@@ -257,19 +257,48 @@ struct RasterizerVulkan::RenderViewState {
     /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
     std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> sent_stages{};
     const Tegra::Engines::Maxwell3D* sent_engine{};
-    void FillStages(ViewUpdate& update, const Tegra::Engines::Maxwell3D& bound) {
+    void FillStages(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
         const auto& stages = bound.state.shader_stages;
+        const bool by_mask = VideoCommon::E2DrawPath::CompactState(e2_mode);
         if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
             update.stages_full = true;
             update.stages = stages;
             sent_stages = stages;
             sent_engine = engine;
+            if (by_mask) {
+                bound.cbuf_dirty.Clear(); // e2_draw_path: the whole stages went; nothing is pending against sent_stages
+            }
             if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
                 VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
             }
             return;
         }
         update.stages_full = false;
+        if (by_mask && !bound.cbuf_dirty.Outside()) {
+            // docs/critical-path-study.md 10.31 (e2_draw_path): every write of a binding goes through ProcessCBBind, which
+            // notes it; the bindings not noted equal sent_stages, so only the noted ones are compared (same delta, same
+            // order as the loop below).
+            namespace E2 = VideoCommon::E2DrawPath;
+            u32 visits = 0;
+            update.cbuf_change_count = E2::DeltaFromMask(
+                bound.cbuf_dirty, stages, sent_stages, update.cbuf_changes,
+                [](std::size_t stage, std::size_t index, const Tegra::Engines::ConstBufferInfo& info) {
+                    return ViewUpdate::CbufChange{static_cast<u8>(stage), static_cast<u8>(index), info};
+                },
+                visits);
+            E2::Counters::Add(E2::counters.mask_fills, 1);
+            E2::Counters::Add(E2::counters.mask_visits, visits);
+            if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
+                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, update.cbuf_change_count);
+            }
+            return;
+        }
+        if (by_mask) {
+            // A bind the mask could not name (a stage index past the array): every binding is compared, as with off.
+            bound.cbuf_dirty.Clear();
+            VideoCommon::E2DrawPath::Counters::Add(VideoCommon::E2DrawPath::counters.mask_full, 1);
+        }
         u32 count = 0;
         for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
             for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
@@ -289,6 +318,8 @@ struct RasterizerVulkan::RenderViewState {
     }
     /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
     bool render_thread_on_policy{Core::Policy::Session().render_thread == Core::Policy::RenderThread::On};
+    /// e2_draw_path as in effect (set by the rasterizer's constructor right after this view is made; off before).
+    VideoCommon::E2DrawPath::Mode e2_mode{VideoCommon::E2DrawPath::Mode::Off};
 
     /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
     /// leave the bound engine, the shared ones stay for E's own reader).
@@ -949,6 +980,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
         selected != VideoCommon::E2DrawPath::Mode::Off) {
         if (render_thread_on) {
             e2_draw_path = selected;
+            render_view->e2_mode = selected;
             LOG_INFO(Render_Vulkan,
                      "[E2DrawPath] e2_draw_path={} (experiment, docs/critical-path-study.md 10.31): constant buffer bindings "
                      "by dirty mask, the topology alone in a posted draw's packet, handle words through a 4 KiB page "

@@ -44,6 +44,83 @@ enum class Mode : unsigned char { Off = 0, State = 1, SingleLock = 2 };
     return "off";
 }
 
+/// The constant buffer bindings written since the last packet, one bit per (stage, slot): set by the engine's one bind
+/// funnel (Maxwell3D::ProcessCBBind, register and HLE macro binds alike) on the thread that runs the engine, read and
+/// cleared by the same thread when it fills a packet. A bind outside [Stages x Slots] (a slot field wider than the
+/// array) cannot be named by a bit: it is remembered as `outside`, and the next fill compares every binding.
+template <std::size_t Stages, std::size_t Slots>
+class CbufDirtyMask {
+    static_assert(Slots <= 32, "one u32 per stage");
+
+public:
+    void Note(std::size_t stage, std::size_t slot) noexcept {
+        if (stage < Stages && slot < Slots) {
+            bits[stage] |= std::uint32_t{1} << slot;
+        } else {
+            outside = true;
+        }
+    }
+    [[nodiscard]] bool Outside() const noexcept {
+        return outside;
+    }
+    [[nodiscard]] std::uint32_t Bits(std::size_t stage) const noexcept {
+        return bits[stage];
+    }
+    [[nodiscard]] bool Empty() const noexcept {
+        for (const std::uint32_t stage_bits : bits) {
+            if (stage_bits != 0) {
+                return false;
+            }
+        }
+        return !outside;
+    }
+    void Clear() noexcept {
+        bits.fill(0);
+        outside = false;
+    }
+    /// Calls `visit(stage, slot)` once per noted binding, stages in order and slots ascending (the order of a full
+    /// compare), then clears the mask. Returns the number of visits. Not to be used while Outside(): the caller compares
+    /// every binding then (and clears).
+    template <class Visit>
+    std::uint32_t TakeEach(Visit&& visit) {
+        std::uint32_t visits = 0;
+        for (std::size_t stage = 0; stage < Stages; ++stage) {
+            std::uint32_t pending = bits[stage];
+            while (pending != 0) {
+                const auto slot = static_cast<std::size_t>(std::countr_zero(pending));
+                pending &= pending - 1;
+                visit(stage, slot);
+                ++visits;
+            }
+        }
+        Clear();
+        return visits;
+    }
+
+private:
+    std::array<std::uint32_t, Stages> bits{};
+    bool outside{};
+};
+
+/// The packet's constant buffer delta from the mask: each noted binding whose (address, size, enabled) differs from what
+/// the last packet sent goes into `changes` (as `make_change(stage, slot, info)`), and `sent` takes it. With every write
+/// of a binding noted, this is the delta a compare of every binding gives, in the same order (the test pins it). Returns
+/// the number of changes; `visits` gets the number of bindings compared.
+template <class Mask, class Stages, class Changes, class MakeChange>
+std::uint32_t DeltaFromMask(Mask& mask, const Stages& now, Stages& sent, Changes& changes, MakeChange&& make_change,
+                            std::uint32_t& visits) {
+    std::uint32_t count = 0;
+    visits = mask.TakeEach([&](std::size_t stage, std::size_t slot) {
+        const auto& info = now[stage].const_buffers[slot];
+        auto& last = sent[stage].const_buffers[slot];
+        if (info.address != last.address || info.size != last.size || info.enabled != last.enabled) {
+            changes[count++] = make_change(stage, slot, info);
+            last = info;
+        }
+    });
+    return count;
+}
+
 /// The window counts of the "Render thread" line's e2_draw_path part (E, relaxed; taken by the statistics report).
 struct Snapshot {
     std::uint64_t compact_packets{};  ///< posted draws whose packet carried only the topology of the draw state
