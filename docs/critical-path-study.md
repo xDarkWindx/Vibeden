@@ -2299,3 +2299,34 @@ Desenho do usuário; o planejador conferiu as armadilhas no código. Experimento
   e `stale` + `EDEN_MACRO_COND_POST=1`. Passa se a imagem não piscar e o quadro ficar a ≤ 1 ms do `stale`. Contadores na
   linha `Render thread`: comparações postadas, recusadas por predicado não instalável (caíram no exato), quebras de render
   pass. A `gpu_accuracy` da partida vai ao relato.
+
+### 10.77 Relato: 10.76 passos 1 e 2 atrás de `EDEN_MACRO_COND_POST=1` (codador, 2026-11-28; `6ae1088b..a83dc341`)
+
+```text
+Item: 10.76 passos 1 e 2 (experimento, AGENTS.md 4.1). Commits: `6ae1088b..a83dc341` (2 commits). Relato: `critical-path-study.md` 10.77.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções, 6 execuções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, sem teste novo).
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp`, `vk_query_cache.cpp`, `back_thread_stats.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: o reconhecimento da `0x142` no log, a imagem sem piscar e o quadro contra `stale` (`windows-pending.md`).
+Custo esperado: com a chave, um WFI postado e um dispatch por chamada reconhecida e 3 execuções do interpretador na frente; sem ela, um teste de flag por macro da frente e por escrita IfEqual/IfNotEqual.
+Lacunas locais decididas: fila frente→trás casada por endereço e modo; leitores de 0x556 recusam; predicado por entrada própria; ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Desvio (onde roda):** no padrão a macro não roda em E: roda na frente do split ou vai inteira à trás (`maxwell_3d.cpp`
+  `FrontRunMacro`, `FrontRunOnBack`, `macro_on_back` On). O reconhecimento entra na frente, antes do `FrontRunOnBack`; a frente
+  manda `render_enable` = endereço lido, `IfEqual`/`IfNotEqual`, e devolve o endereço anterior; a trás casa a escrita com a
+  fila (`macro_cond_post.h` `PostQueue`) em `AccelerateConditionalRendering` e posta. Com `EDEN_GPU_SPLIT` ≠ 2 não age.
+- **Predicado (lacuna decidida):** não passa por `HostConditionalRenderingCompareValues` (o atalho abaixo de High); entrada
+  própria `HostConditionalRenderingCompareResolved` instala em qualquer `gpu_accuracy`. Recusa (cai no exato: R alcançado,
+  sem predicado, leitura do `ProcessQueryCondition`): driver Qualcomm/ARM/Turnip, sem a extensão, 24 bytes não contíguos,
+  ou recusa do WFI postado (contexto, fence `Accurate`, amostras só na CPU, TFB, outro streamer, páginas incertas, orçamento).
+- **Leitura do modo (lacuna decidida):** recusa em vez de materializar: se alguma macro da tabela de posições pode ler
+  `0x556` (ou lê endereço calculado), toda chamada recusa, com log. Resíduo declarado: `Replay` da sombra de `0x556`
+  depois de uma postagem refaz a comparação no endereço corrente; `Replay` na própria chamada recusa.
+- **Grau do reconhecimento:** sondagem, não prova (3 DMAs sintéticos por chamada, 7 na primeira de cada início e geração).
+  Conferido só numa macro equivalente à `E2C` montada à mão (scratch, sem harness): reconhecida com `p0` 0 e 1; a que só
+  compara a palavra baixa é recusada; uma escrita a mais cai no filtro. O bytecode real do Ocarina não está no repositório.
+- **Quebras:** cada postagem é um WFI (barreira fora do render pass) mais o dispatch; o contador conta o pacote que achou
+  render pass aberto. O passo 3 (reuso, fusão) não entrou.
