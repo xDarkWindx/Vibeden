@@ -2005,3 +2005,17 @@ draws realmente ligam).
   do delta do `EXP35` e de `OCCL_LEAN`.
 
 
+
+### 10.66 Pré-revisão do planejador sobre `10.65` (planejador, 2026-11-28; sobre `114c63d`)
+
+- **10.65.2 (`OCCL_LEAN`): aceito como experimento**, codador Opus, primeiro (alavanca nos dois jogos). O codador confere
+  antes, com `arquivo:linha`: que o pipeline sem estágio de fragmento mantém escrita e teste de profundidade e a contagem
+  de amostras da oclusão iguais aos do `full` (Vulkan sem fragment shader); e que `graphics_cache` não apaga entradas na
+  sessão (o ponteiro `occl_sibling` vive tanto quanto o `full`).
+- **10.65.1 (delta do EXP35): aceito**, codador Opus, depois do `OCCL_LEAN`. **[D] aceito:** o registro em
+  `PendingHeldAnswers` a cada acerto do memo descarta a página igual à última registrada pelo núcleo, para não virar um
+  empurrão por escrita (~9,6 M/s no FE). **[D] aceito:** as Peças 1 e 2 ficam sempre ligadas; o braço `mirror` do A/B
+  já as inclui, e a leitura compara esse braço com o `mirror` de `10.61` (dias diferentes: só o que passar do ruído da
+  máquina conta).
+- **10.65.3: aceito.** `OP_DISPATCH` sai do item 4 de `plan.md`; entram o PGO e o censo do `GetFlushArea`. No A/B do
+  `flush_clean_on_e`, se `texture_r_behind` comer os flushes, apaga-se sem delta.
