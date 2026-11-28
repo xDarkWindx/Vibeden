@@ -17,7 +17,12 @@
 #include "video_core/buffer_commands.h"
 #include "video_core/list_diag/counters.h"
 #include "video_core/engines/maxwell_3d.h"
+#include <array>
+#include <cstring>
+#include <vector>
+
 #include "video_core/renderer_vulkan/vk_compute_pass.h"
+#include "video_core/renderer_vulkan/vk_master_semaphore.h"
 #include "video_core/renderer_vulkan/vk_multi_range_buffer.h"
 #include "video_core/renderer_vulkan/vk_staging_buffer_pool.h"
 #include "video_core/renderer_vulkan/vk_update_descriptor.h"
@@ -122,7 +127,9 @@ public:
 
     void TickFrame(Common::SlotVector<Buffer>& slot_buffers) noexcept;
 
-    u64 CurrentTick();
+    [[nodiscard]] u64 CurrentTick() const noexcept {
+        return master_semaphore.CurrentTick();
+    }
     bool RetainCommandBuffer(Buffer& buffer);
     void PinWfiTargets(std::span<const WfiSyncTarget> targets) { wfi_retention.Pin(targets); }
     void RecordWfiTargets(std::span<const WfiSyncTarget> targets);
@@ -200,13 +207,75 @@ public:
 
     void BindTransformFeedbackBuffers(VideoCommon::HostBindings<Buffer>& bindings);
 
-    std::span<u8> BindMappedUniformBuffer([[maybe_unused]] size_t stage,
-                                          [[maybe_unused]] u32 binding_index,
-                                          u32 size) {
+    std::span<u8> BindMappedUniformBuffer(size_t stage, u32 binding_index, u32 size,
+                                          DAddr keep_device_addr = 0, u32 guest_slot = 0) {
+        (void)binding_index;
         const StagingBufferRef ref = staging_pool.Request(size, MemoryUsage::Upload);
         guest_descriptor_queue.AddBuffer(ref.buffer, ref.device_address,
                                          static_cast<u32>(ref.offset), size);
+        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off &&
+            keep_device_addr != 0 && stage < VideoCommon::NUM_STAGES &&
+            guest_slot < VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            KeptUniform& k = kept_uniforms[stage][guest_slot];
+            k.buffer = ref.buffer;
+            k.device_address = ref.device_address;
+            k.offset = static_cast<u32>(ref.offset);
+            k.size = size;
+            k.guest_device_addr = keep_device_addr;
+            k.tick = CurrentTick();
+            k.valid = true;
+        }
         return ref.mapped_span;
+    }
+
+    void RecordKeptUniformShadow(size_t stage, u32 guest_slot, std::span<const u8> bytes) {
+        if (stage >= VideoCommon::NUM_STAGES ||
+            guest_slot >= VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return;
+        }
+        KeptUniform& k = kept_uniforms[stage][guest_slot];
+        k.shadow_bytes.assign(bytes.begin(), bytes.end());
+    }
+
+    [[nodiscard]] bool RebindKeptUniform(size_t stage, u32 guest_slot, DAddr device_addr,
+                                         u32 size) {
+        if (stage >= VideoCommon::NUM_STAGES ||
+            guest_slot >= VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return false;
+        }
+        const KeptUniform& k = kept_uniforms[stage][guest_slot];
+        if (!k.valid || k.guest_device_addr != device_addr || k.size != size ||
+            k.tick != CurrentTick()) {
+            return false;
+        }
+        guest_descriptor_queue.AddBuffer(k.buffer, k.device_address, k.offset, size);
+        return true;
+    }
+
+    [[nodiscard]] bool VerifyKeptUniform(size_t stage, u32 guest_slot, DAddr device_addr,
+                                         std::span<const u8> guest_bytes,
+                                         bool& comparable) const {
+        comparable = false;
+        if (stage >= VideoCommon::NUM_STAGES ||
+            guest_slot >= VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return true;
+        }
+        const KeptUniform& k = kept_uniforms[stage][guest_slot];
+        if (!k.valid || k.guest_device_addr != device_addr || k.size != guest_bytes.size() ||
+            k.tick != CurrentTick() || k.shadow_bytes.size() != guest_bytes.size()) {
+            return true;
+        }
+        comparable = true;
+        return std::memcmp(k.shadow_bytes.data(), guest_bytes.data(), guest_bytes.size()) == 0;
+    }
+
+    void InvalidateKeptUniforms() noexcept {
+        for (auto& stage_slots : kept_uniforms) {
+            for (auto& k : stage_slots) {
+                k.valid = false;
+                k.size = 0;
+            }
+        }
     }
 
     [[nodiscard]] VkDeviceSize SparseAlignmentFor(bool sparse_compatible) const noexcept {
@@ -380,11 +449,26 @@ private:
     void ReserveNullBuffer();
     vk::Buffer CreateNullBuffer();
 
+    struct KeptUniform {
+        decltype(StagingBufferRef::buffer) buffer{};
+        decltype(StagingBufferRef::device_address) device_address{};
+        u32 offset{};
+        u32 size{};
+        DAddr guest_device_addr{};
+        u64 tick{};
+        bool valid{};
+        std::vector<u8> shadow_bytes;
+    };
+
     const Device& device;
     MemoryAllocator& memory_allocator;
     Scheduler& scheduler;
+    const MasterSemaphore& master_semaphore;
     StagingBufferPool& staging_pool;
     GuestDescriptorQueue& guest_descriptor_queue;
+    std::array<std::array<KeptUniform, VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS>,
+               VideoCommon::NUM_STAGES>
+        kept_uniforms{};
 
     std::shared_ptr<QuadArrayIndexBuffer> quad_array_index_buffer;
     std::shared_ptr<QuadStripIndexBuffer> quad_strip_index_buffer;

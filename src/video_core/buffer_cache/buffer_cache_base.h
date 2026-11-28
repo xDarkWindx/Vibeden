@@ -9,8 +9,10 @@
 #include <cstdlib>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
@@ -24,6 +26,7 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "common/literals.h"
+#include "common/log_budget.h"
 #include "common/lru_cache.h"
 #include "common/page_filtered_range_set.h"
 #include "common/range_sets.h"
@@ -559,6 +562,81 @@ public:
         } while (channel_state->has_deleted_buffers);
     }
 
+    void NoteQuietUniformWrite(DAddr addr, u64 size) {
+        if (quiet_uniform_writes_lost) {
+            return;
+        }
+        if (pending_quiet_uniform_writes.size() >= 16) {
+            quiet_uniform_writes_lost = true;
+            pending_quiet_uniform_writes.clear();
+            return;
+        }
+        pending_quiet_uniform_writes.emplace_back(addr, size);
+    }
+
+    void NoteExternalQuietUniformWrite() noexcept {
+        external_quiet_epoch.fetch_add(1, std::memory_order_release);
+    }
+
+    void InvalidateAllUniformKeeps() noexcept {
+        if (kept_uniform_count == 0) {
+            return;
+        }
+        for (auto& stage_slots : uniform_keeps) {
+            for (auto& slot : stage_slots) {
+                slot.kept = false;
+            }
+        }
+        kept_uniform_count = 0;
+    }
+
+    void ClearUniformKeep(size_t stage, u32 slot) noexcept {
+        if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return;
+        }
+        auto& k = uniform_keeps[stage][slot];
+        if (k.kept) {
+            k.kept = false;
+            --kept_uniform_count;
+        }
+    }
+
+    void SetUniformKeep(size_t stage, u32 slot, DAddr addr, u32 size) noexcept {
+        if (stage >= NUM_STAGES || slot >= NUM_GRAPHICS_UNIFORM_BUFFERS) {
+            return;
+        }
+        auto& k = uniform_keeps[stage][slot];
+        if (!k.kept) {
+            ++kept_uniform_count;
+        }
+        k.addr = addr;
+        k.size = size;
+        k.kept = true;
+    }
+
+    void NoteUniformWrite(DAddr addr, u64 size) noexcept {
+        if (kept_uniform_count == 0 || size == 0) {
+            return;
+        }
+        const DAddr write_end =
+            size > (std::numeric_limits<DAddr>::max)() - addr ? (std::numeric_limits<DAddr>::max)()
+                                                              : addr + size;
+        for (auto& stage_slots : uniform_keeps) {
+            for (auto& k : stage_slots) {
+                if (!k.kept) {
+                    continue;
+                }
+                const DAddr keep_end = k.addr + k.size;
+                if (k.addr < write_end && addr < keep_end) {
+                    k.kept = false;
+                    if (--kept_uniform_count == 0) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     std::recursive_mutex mutex;
     Runtime& runtime;
     bool any_buffer_uploaded = false;
@@ -613,6 +691,10 @@ private:
     void BindHostGraphicsUniformBuffers(size_t stage);
 
     void BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 binding_index, bool needs_bind);
+
+    void DrainQuietUniformWrites() noexcept;
+
+    [[nodiscard]] std::optional<DAddr> TranslateBindGpuAddr(GPUVAddr gpu_addr);
 
     void BindHostGraphicsStorageBuffers(size_t stage);
 
@@ -1053,6 +1135,53 @@ private:
 #ifdef YUZU_LEGACY
     bool immediately_free = false;
 #endif
+
+    static constexpr size_t FIND_PAGE_MEMO_SIZE = 256;
+    static constexpr size_t SINGLE_SEG_MEMO_SIZE = 256;
+    static constexpr size_t BIND_ADDR_MEMO_SIZE = 64;
+
+    struct FindPageMemoEntry {
+        u64 page{~u64{0}};
+        u64 epoch{};
+        BufferId buffer_id{};
+    };
+    std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
+
+    struct SingleSegMemoEntry {
+        size_t address_space{};
+        u64 generation{};
+        GPUVAddr gpu_addr{};
+        u32 size{};
+        bool valid{};
+    };
+    std::array<SingleSegMemoEntry, SINGLE_SEG_MEMO_SIZE> single_seg_memo{};
+
+    struct BindAddrMemoEntry {
+        size_t address_space{};
+        u64 generation{};
+        u64 gpu_page{~u64{0}};
+        DAddr cpu_page{};
+        bool valid{};
+    };
+    std::array<BindAddrMemoEntry, BIND_ADDR_MEMO_SIZE> bind_addr_memo{};
+
+    struct UniformKeepEntry {
+        DAddr addr{};
+        u32 size{};
+        bool kept{};
+    };
+    std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
+        uniform_keeps{};
+    u32 kept_uniform_count = 0;
+    const void* last_ubo_channel_state = nullptr;
+    const void* last_ubo_gpu_memory = nullptr;
+    u64 last_ubo_map_gen = 0;
+    std::atomic<u64> external_quiet_epoch{0};
+    u64 seen_external_quiet_epoch = 0;
+    boost::container::small_vector<std::pair<DAddr, u64>, 16> pending_quiet_uniform_writes{};
+    bool quiet_uniform_writes_lost = false;
+    u64 ubo_verify_checked = 0;
+    u64 ubo_verify_mismatches = 0;
 
     std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)> page_table;
     Common::ScratchBuffer<u8> tmp_buffer;

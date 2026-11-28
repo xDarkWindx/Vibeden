@@ -382,12 +382,25 @@ inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
      "experiment: e2-2a plus a packet paid at the limit of a tail's steps or reports instead of a lend; the samples "
      "counter then seals on the render thread"},
 }};
+// docs/perf-ledger.md 6.4: reuses fast-UBO stream slices within the open command buffer while no write hits their
+// range (tracked per guest slot and invalidated on CPU/GPU/DMA/command writes, deletes, fences and frame boundaries).
+// "on" is the default; "off" restores per-draw stream copy; "verify" compares guest bytes against a CPU shadow copy on
+// every kept fast-UBO bind and logs mismatches under [UniformKeep]. Read once when buffer/rasterizer run. No alias.
+inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
+    {"on", "experimental",
+     "new default (perf-ledger 6.4): reuses fast-UBO stream slices within the open command buffer while no write hits "
+     "their range"},
+    {"off", "compat", ""},
+    {"verify", "experimental",
+     "compares guest bytes against a CPU shadow copy on every kept fast-UBO bind and logs mismatches under "
+     "[UniformKeep]"},
+}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 26> kEntries{{
+inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -421,6 +434,7 @@ inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -482,6 +496,9 @@ enum class AcquireAnswer : std::uint8_t { Drain = 0, Noted = 1, Verify = 2 };
 /// Projection of native_acquire_fences, in the order of its modes (docs/speed-round.md V1.2 and V9.1).
 enum class NativeAcquireFences : std::uint8_t { Idle = 0, Force = 1, Quiet = 2 };
 
+/// Projection of uniform_keep_reuse, in the order of its modes (docs/perf-ledger.md 6.4).
+enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2 };
+
 struct Snapshot {
     Machine::Resolution resolution;
     HeldWriteGrain held_write_grain;
@@ -530,6 +547,8 @@ struct Snapshot {
     DiagCeiling diag_ceiling;
     /// e2_samples_budget (docs/critical-path-study.md 10.37.2): the mode (E2SamplesBudget).
     E2SamplesBudget e2_samples_budget;
+    /// uniform_keep_reuse (docs/perf-ledger.md 6.4): the mode (UniformKeepReuse).
+    UniformKeepReuse uniform_keep_reuse;
 };
 
 /// Index of a policy in kEntries by name; the position of an entry is not a contract, its name is.
@@ -608,12 +627,13 @@ Snapshot Resolve(Reader&& reader) {
     const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
     const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
+    const auto uniform_keep_reuse = static_cast<UniformKeepReuse>(Sel(resolution, "uniform_keep_reuse").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
-            diag_ceiling, e2_samples_budget};
+            diag_ceiling, e2_samples_budget, uniform_keep_reuse};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

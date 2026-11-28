@@ -44,6 +44,7 @@
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/word_manager.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/control/channel_state.h"
 #include "video_core/engines/maxwell_3d.h"
@@ -4072,8 +4073,18 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
     if (!bits_say_quiet()) {
         return false;
     }
+    const auto note_quiet_uniform = [&] {
+        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+            if (!render_thread || (render_thread->OnLender() && !render_thread->OnRender())) {
+                buffer_cache.NoteQuietUniformWrite(addr, size);
+            } else {
+                buffer_cache.NoteExternalQuietUniformWrite();
+            }
+        }
+    };
     if (!VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Held,
                                         VideoCommon::BackStatsSelection::Level::Full)) {
+        note_quiet_uniform();
         return true;
     }
     // The self-check (declared interference of the statistics: these queries and their locks): what each cache would find in
@@ -4110,7 +4121,11 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
         }
         quiet_pages->Arm(addr, size);
     }
-    return first == VideoCommon::DrawShortcuts::FirstChange::None;
+    if (first == VideoCommon::DrawShortcuts::FirstChange::None) {
+        note_quiet_uniform();
+        return true;
+    }
+    return false;
 }
 
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {
@@ -4201,14 +4216,28 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
 bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     DEBUG_ASSERT(addr != 0 || size != 0);
+    device_memory.BeginDeferredCachedUpdates();
+    SCOPE_EXIT {
+        device_memory.EndDeferredCachedUpdates();
+    };
+    VideoCommon::DeferredPageCaching deferred;
+    bool handled = false;
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         lock_timer.Acquired();
-        if (buffer_cache.OnCPUWrite(addr, size)) {
-            return true;
-        }
+        VideoCommon::t_deferred_page_caching = &deferred;
+        SCOPE_EXIT {
+            VideoCommon::t_deferred_page_caching = nullptr;
+        };
+        handled = buffer_cache.OnCPUWrite(addr, size);
+    }
+    if (!deferred.Empty()) {
+        deferred.ApplyAll();
+    }
+    if (handled) {
+        return true;
     }
     {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cpu_write};
@@ -4315,41 +4344,65 @@ void RasterizerVulkan::ModifyGPUMemory(size_t as_id, GPUVAddr addr, u64 size) {
 
 void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalFence(std::move(func));
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalFenceCoalesced(std::move(func));
 }
 
 void RasterizerVulkan::SignalFenceCoalescedDeferred(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalFenceCoalescedDeferred(std::move(func));
 }
 
 void RasterizerVulkan::SignalFenceBehind(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalFence(std::move(func), true); // force_delay: the operation waits for its fence
 }
 
 void RasterizerVulkan::SyncOperation(std::function<void()>&& func) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SyncOperation(std::move(func));
 }
 
 void RasterizerVulkan::SignalSyncPoint(u32 value) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalSyncPoint(value);
 }
 
 void RasterizerVulkan::SignalReference() {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.SignalReference();
 }
 
 void RasterizerVulkan::ReleaseFences(bool force) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::ReleaseFences);
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
+    }
     fence_manager.WaitPendingFences(force);
 }
 
@@ -4479,6 +4532,9 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 void RasterizerVulkan::WaitForIdle() {
     if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium compute write order line (3.38)
         VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.wait_for_idle_calls, 1);
+    }
+    if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+        buffer_cache.NoteExternalQuietUniformWrite();
     }
     if (render_thread_on && TryPostWaitForIdle()) {
         return;
@@ -4915,18 +4971,31 @@ void RasterizerVulkan::FlushWork() {
         return draws - 1;
     }();
     u32 flush_at = custom_flush_at != 0 ? custom_flush_at : DRAWS_TO_DISPATCH;
+    const bool is_native = maxwell3d != nullptr && maxwell3d->GetNativeMacroEngine().native_turing;
 #ifndef __ANDROID__
     static constexpr u32 NATIVE_FLUSH_DRAWS = 128;
     static_assert(NATIVE_FLUSH_DRAWS % (CHECK_MASK + 1) == 0);
-    if (custom_flush_at == 0 && maxwell3d != nullptr &&
-        maxwell3d->GetNativeMacroEngine().native_turing) {
+    if (custom_flush_at == 0 && is_native) {
         flush_at = NATIVE_FLUSH_DRAWS - 1;
     }
 #endif
     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
+#ifndef __ANDROID__
+        if (is_native && scheduler.IdleGpuAwaitsWork()) {
+            scheduler.Flush();
+            draw_counter = 0;
+        }
+#endif
         return;
     }
     if (draw_counter < flush_at) {
+#ifndef __ANDROID__
+        if (is_native && scheduler.IdleGpuAwaitsWork()) {
+            scheduler.Flush();
+            draw_counter = 0;
+            return;
+        }
+#endif
         scheduler.DispatchWork();
         return;
     }
@@ -5994,6 +6063,9 @@ void RasterizerVulkan::BindChannel(Tegra::Control::ChannelState& channel) {
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.BindToChannel(channel_id);
         buffer_cache.BindToChannel(channel_id);
+        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+            buffer_cache.InvalidateAllUniformKeeps();
+        }
     }
     pipeline_cache.BindToChannel(channel_id);
     query_cache.BindToChannel(channel_id);
@@ -6013,6 +6085,9 @@ void RasterizerVulkan::ReleaseChannel(s32 channel_id) {
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         texture_cache.EraseChannel(channel_id);
         buffer_cache.EraseChannel(channel_id);
+        if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
+            buffer_cache.InvalidateAllUniformKeeps();
+        }
     }
     pipeline_cache.EraseChannel(channel_id);
     query_cache.EraseChannel(channel_id);

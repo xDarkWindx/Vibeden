@@ -64,8 +64,13 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) is the last on every line.
-const std::string e2_samples_budget_default = ", e2_samples_budget=off (origin: default; compat; boundary: process)";
+// uniform_keep_reuse (docs/perf-ledger.md 6.4) at its default (on) is the last on every line.
+const std::string uniform_keep_reuse_default =
+    ", uniform_keep_reuse=on (origin: default; experimental: new default (perf-ledger 6.4): reuses fast-UBO stream "
+    "slices within the open command buffer while no write hits their range; boundary: process)";
+// e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
+const std::string e2_samples_budget_default =
+    ", e2_samples_budget=off (origin: default; compat; boundary: process)" + uniform_keep_reuse_default;
 // diag_ceiling (docs/critical-path-study.md 10.3) at its default (off) comes before it.
 const std::string diag_ceiling_default =
     ", diag_ceiling=off (origin: default; compat; boundary: process)" + e2_samples_budget_default;
@@ -990,7 +995,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 26);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -1926,7 +1931,8 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(s.render_thread == P::RenderThread::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2a (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a posted "
-            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)"));
+            "draw or clear with its zpass counter off is not charged to the samples budget; boundary: process)" +
+            uniform_keep_reuse_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=e2-2"}});
@@ -1935,14 +1941,15 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", e2_samples_budget=e2-2 (origin: EDEN_POLICY; experimental: experiment: e2-2a plus a packet paid at the "
             "limit of a tail's steps or reports instead of a lend; the samples counter then seals on the render thread; "
-            "boundary: process)"));
+            "boundary: process)" +
+            uniform_keep_reuse_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "e2_samples_budget=off"}});
         CHECK(s.e2_samples_budget == P::E2SamplesBudget::Off);
         CHECK(P::Sel(s.resolution, "e2_samples_budget").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", e2_samples_budget=off (origin: EDEN_POLICY; compat; boundary: process)" + uniform_keep_reuse_default));
     }
     for (const char* raw : {"e2_samples_budget=e2-2b", "e2_samples_budget=E2-2", "e2_samples_budget=e2_2",
                             "e2_samples_budget=", "e2_samples_budget=on",
@@ -1966,9 +1973,62 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 1);
     // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).
     CHECK(static_cast<int>(P::E2SamplesBudget::Off) == 0);
     CHECK(static_cast<int>(P::E2SamplesBudget::Zpass) == 1);
     CHECK(static_cast<int>(P::E2SamplesBudget::Full) == 2);
+}
+
+TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/perf-ledger.md 6.4: fast-UBO stream slice reuse within the open command buffer.
+    CHECK(Resolve().uniform_keep_reuse == P::UniformKeepReuse::On);
+    CHECK(P::Sel(Resolve().resolution, "uniform_keep_reuse").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "uniform_keep_reuse").mode == 0);
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=off"}});
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Off);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "uniform_keep_reuse").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", uniform_keep_reuse=off (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=verify"}});
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", uniform_keep_reuse=verify (origin: EDEN_POLICY; experimental: compares guest bytes against a CPU "
+            "shadow copy on every kept fast-UBO bind and logs mismatches under [UniformKeep]; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "uniform_keep_reuse=on"}});
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::On);
+        CHECK(P::Sel(s.resolution, "uniform_keep_reuse").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", uniform_keep_reuse=on (origin: EDEN_POLICY; experimental: new default (perf-ledger 6.4): reuses "
+            "fast-UBO stream slices within the open command buffer while no write hits their range; boundary: "
+            "process)"));
+    }
+    for (const char* raw : {"uniform_keep_reuse=ON", "uniform_keep_reuse=true", "uniform_keep_reuse=",
+                            "uniform_keep_reuse=on,uniform_keep_reuse=off"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.uniform_keep_reuse == P::UniformKeepReuse::On);
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("uniform_keep_reuse")];
+    CHECK(entry.name == "uniform_keep_reuse");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "on");
+    CHECK(entry.modes[0].classification == "experimental");
+    CHECK(entry.modes[1].name == "off");
+    CHECK(entry.modes[1].classification == "compat");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 1);
 }
