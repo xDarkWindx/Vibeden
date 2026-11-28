@@ -2254,6 +2254,30 @@ void ExerciseMediaProviderAndRecovery() {
         QApplication::processEvents();
         CHECK(done_zero && got_zero.resolved_source == "icon" && !got_zero.pixmap.isNull());
 
+        int superseded_calls = 0;
+        int oversized_calls = 0;
+        const auto rejected_before = provider.DiscardedCount();
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("oversized-replacement"),
+            .encoded_icon_bytes = icon_bytes,
+            .sources = {"icon"},
+            .logical_width = 37,
+            .logical_height = 37,
+            .callback = [&](const DesktopTheme::MediaResult&) { ++superseded_calls; },
+        });
+        provider.Request({
+            .receiver = &receiver,
+            .slot_id = QStringLiteral("oversized-replacement"),
+            .encoded_icon_bytes = QByteArray(DesktopTheme::MediaProvider::MaxInputBytes + 1, 'x'),
+            .sources = {"icon"},
+            .callback = [&](const DesktopTheme::MediaResult&) { ++oversized_calls; },
+        });
+        provider.WaitForDone();
+        QApplication::processEvents();
+        CHECK(superseded_calls == 0 && oversized_calls == 0);
+        CHECK(provider.DiscardedCount() == rejected_before + 2);
+
         // Same slot superseded + destroyed receiver + Suspend/Resume discard stale deliveries.
         int first_calls = 0;
         int second_calls = 0;

@@ -416,15 +416,14 @@ void MediaProvider::Request(MediaRequest request) {
         ++discarded_count;
         return;
     }
+    const u64 seq = ++next_seq;
+    latest_seq_by_slot[{request.receiver.data(), request.slot_id}] = seq;
     if (request.encoded_icon_bytes.size() > MaxInputBytes) {
         LOG_WARNING(Frontend, "Media request '{}' rejected: encoded icon exceeds 16 MiB limit",
                     request.slot_id.toStdString());
         ++discarded_count;
         return;
     }
-
-    const u64 seq = ++next_seq;
-    latest_seq_by_slot[{request.receiver.data(), request.slot_id}] = seq;
 
     const int phys_w = std::clamp(
         static_cast<int>(std::lround(std::max(1, request.logical_width) * request.dpr)), 1,
