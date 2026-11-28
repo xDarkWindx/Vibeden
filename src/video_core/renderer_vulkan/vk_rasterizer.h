@@ -319,7 +319,21 @@ private:
     /// PD2-CARRY (BC1-D7), the split's front at a drain or a rasterizer entry: R plays every posted packet, and E's pending
     /// carried operations are gone (flushed by E) before the front goes on. Returns whether it waited.
     bool WaitRenderAtFrontDrain();
-    bool TryPostWaitForIdle();
+    /// docs/critical-path-study.md 10.76 (EDEN_MACRO_COND_POST): the report comparison a posted WFI resolves on R after its
+    /// sync, into the host conditional rendering predicate of the draws after it. `address`: the report's device address.
+    struct MacroCondCompare {
+        bool active{};
+        DAddr address{};
+        bool if_equal{};
+    };
+    /// `compare`: also resolve and install that comparison on R (EDEN_MACRO_COND_POST); null: a plain WFI.
+    bool TryPostWaitForIdle(const MacroCondCompare* compare = nullptr);
+    /// EDEN_MACRO_COND_POST, E: the macro's comparison posted (true), or E caught R up with no predicate and the caller
+    /// reads the report words exactly (false).
+    bool AccelerateMacroCondCompare(GPUVAddr address, bool if_equal, bool use_render_enable);
+    bool TryPostMacroCondCompare(GPUVAddr address, bool if_equal);
+    /// EDEN_MACRO_COND_POST, R: after the posted WFI's sync and barrier, the resolve and the predicate.
+    void PlayMacroCondCompare(const PostedSlot& slot);
     void RecordWfiBarrier();
     void NoteSamplesSyncRange(std::optional<DAddr> address, std::size_t width);
     bool TryPostFragmentBarrier();

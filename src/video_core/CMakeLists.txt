@@ -101,6 +101,7 @@ add_library(video_core STATIC
     host1x/vic.h
     macro.cpp
     macro.h
+    macro_cond_post.h
     macro_effects.h
     macro_on_back.h
     buffer_commands.h
