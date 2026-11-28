@@ -140,7 +140,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
-| 4a | Manifesto, política de carga e provedor de mídia | bloqueado (parecer 4a.8). |
+| 4a | Manifesto, política de carga e provedor de mídia | entregue (delta 4a.10, aguardando revisão). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -314,6 +314,20 @@ Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do us
 3. **`4a-B4` (`package.cpp:229-234`, `main_window.cpp:1043-1073`):** (a) alinhar `ValidatePackageSources` com `DecodeFileBounded` para que `package:` em `image.sources` recuse `.svg` na carga (mantendo `.svg` apenas para ícones); (b) em `MainWindow::ApplyTheme`, quando for recarga (`!allow_layer_recovery`), validar contra a escolha ativa em memória (`theme_host->Current()`) em vez de reler `appearance_choice`, recusando se a variante ativa sumiu do pacote. Cobrir SVG obrigatório e variante ativa ausente no reload.
 4. **`4a-B5` (`media_provider.cpp:419-427`):** mover o avanço de `next_seq`/`latest_seq_by_slot` para antes da recusa de `encoded_icon_bytes.size() > MaxInputBytes`, invalidando pendentes antigos do mesmo `(receiver, slot_id)`. Cobrir com teste de recusa após pedido pendente.
 5. **`4a-B7` (`game_list.cpp:723-780`):** não enfileirar toda a coleção de uma vez em `ScheduleLegacyIcons`; solicitar ícones sob demanda para os itens visíveis no viewport atual e re-solicitar ao rolar (para itens ainda sem `DecorationRole`), garantindo entrega após saturação da fila de 64 e mantendo zero pedidos quando `game_icon_size == 0` / vista textual. Cobrir coleção > 64 itens, rolagem e vista textual sem pedidos.
+
+### 4a.10 Relato: cinco bloqueios do delta 4a (codador, 2026-11-28; `f84c11e..1543ce4`)
+
+| Campo | Resultado |
+| --- | --- |
+| Item | `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`, cinco commits na `ui/temas-v1`. |
+| Harnesses | `theme-manifest-harness`: 171 asserções, 22 casos de esquema e `path_lint` em 31 arquivos. `qt-library-harness`: 9 casos por escala, 1.124 asserções a 100% e 1.138 a 150%. `qt_lint.py` passou. |
+| Mutações | 6 de 6 falharam por asserção. O controle passou. As mutações de B4 cobriram separadamente a aceitação de SVG em uma fonte obrigatória e a leitura da preferência salva na recarga. |
+| MSVC | `sh tools/msvc-check/run.sh c87b428`: 10 arquivos conferidos, 0 achados. |
+| Não compilou na nuvem | Nenhum dos arquivos do delta ficou sem conferência sintática. |
+| Só o Windows confirma | Build MSVC e comportamento visual dos temas em execução. |
+| Custo esperado | O delta se limita ao frontend e à carga de temas e ícones. |
+| Lacunas locais decididas | A biblioteca limita os pedidos próprios de ícones a dois em paralelo e usa a conclusão para voltar a verificar o viewport atual. |
+| Parei por | Fim da entrega. |
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
