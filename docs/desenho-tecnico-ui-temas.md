@@ -141,6 +141,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
+| 4b | Widgets visuais, Estúdio, Sala e Vitrine | bloqueado (parecer de desenho 4b.2). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -271,6 +272,92 @@ Classe: **contrato** (mexe no construtor de árvores `BuildHost`, na projeção/
 5. **Testes (`theme-manifest-harness` e `qt-library-harness`):**
    - `theme-manifest-harness`: validar `classic`, `studio`, `living-room` e fixture `vitrine` (0 erros; combinações de variantes, `options` e breakpoints resolvem sem conflito).
    - `qt-library-harness` (100% e 150%): (a) `details`/`text`/`image`/`hints` acompanham a seleção, `description` ausente recolhe (`!isVisible()`), `minSize`/`maxSize`, `emphasis: primary` e atalho visível em `search`; (b) `studio` variante `titles` (`list` sem `icon`) faz zero pedidos ao `MediaProvider`; (c) `living-room` carrossel em profundidade + `tilt`: ordem de pintura (focado por último), clique em área sobreposta/inclinada via `indexAt` bate com `visualRect`, movimento reduzido salta imediato mantendo hierarquia; (d) combinações cruzadas (`classic` UI + `living-room` library e `studio` UI + `classic` library) preservam seleção e foco sem reindexar; (e) troca de `options` no menu aplica e rejeita conflito com diagnóstico. Mutações caem.
+
+### 4b.2 Parecer do desenho sobre `c10e8162a` (revisor, 2026-11-28)
+
+**Veredito:** bloqueado. [B] abertos: `4b-B1` a `4b-B8`.
+
+- **[B] 4b-B1 — gramática dos detalhes.** `LayoutReader::Read` (manifest.cpp)
+  rejeita `children` em `details` e admite só `title`, `description` e `playTime`
+  em `text.field`. O Estúdio de 4b.1 usa detalhes com filhos e promete quatro campos
+  adicionais. Fecha com o contrato de filhos e campos explicitado no leitor e no
+  esquema, preservando o `details` sem filhos da v1, e com fixtures para a forma
+  usada pelo pacote e para um campo inválido.
+- **[B] 4b-B2 — publicação de mídia da seleção.** `GameList::RestoreCursor` bloqueia
+  sinais da seleção. Ligar as folhas só a `currentChanged` deixa o primeiro
+  conteúdo ou a seleção restaurada sem atualização. O provedor de `GameList` recebe
+  raiz vazia e serve ícones legados. `MediaProvider::Request` só invalida a sequência
+  por novo pedido ou cancelamento e pode descartar um pendente sem callback.
+  Fecha com fonte do snapshot canônico após encaixe/restauração, dono e raiz dos
+  pedidos, invalidação e limpeza quando a seleção some ou a composição troca, e
+  entrega para os slots ainda visíveis sob rajada de seleção/resize. Testar A → B
+  sem arte → vazio, com resposta atrasada de A, troca de tema e retorno a uma entrada.
+  Renderizar também a Vitrine offline com só título e ícone. O teste de manifesto
+  sozinho não cobre logo ausente, recolhimento da sinopse nem navegação da faixa.
+- **[B] 4b-B3 — dados e arte das vistas.** `SizeRole` e `PlayTimeRole` são o
+  mesmo papel em colunas distintas. O índice de nome não fornece os dois, e
+  na árvore `row + 1` reinicia a cada pai e inclui posições ocultas. O fluxo de
+  `RequestVisibleLegacyIcons` solicita só `icon` no tamanho global e `GameCard`
+  pinta `DecorationRole`. Isso não entrega capas, nem `rowFields.icon.size` por
+  campo. Fecha com origem de cada campo e ordem visível definidas, política de
+  capa/ícone, proporção e tamanho por vista, e atualização da demanda no viewport.
+  Cobrir árvore filtrada com dois ramos, capa e fallback por ícone em Estúdio/Sala
+  e distinguir zero pedidos da lista textual de eventuais imagens do painel.
+  Se `titles` promete zero para a composição, o painel também tem de respeitar isso.
+- **[B] 4b-B4 — geometria do carrossel.** `GameCarousel` herda navegação e
+  `scrollTo` da grade uniforme. `GameList::RestoreCursor` usa scrollbar e
+  `visualRect`, e `OpenCurrentContextMenu` aciona um hit-test no centro do
+  retângulo. Só sobrescrever `indexAt` e `visualRect` deixa esses caminhos com
+  referências diferentes. O leitor limita `tilt` e `tiltStep` isoladamente.
+  A regra do ângulo acumulado precisa cobrir a transformação degenerada (por
+  exemplo, 0° + 2 × 45°). Fecha com geometria comum a pintura, hit-test,
+  navegação, restauração e acessibilidade, incluindo empate, extremos e
+  projeção inversível. Testar teclado/controle, menu sobre a entrada alvo,
+  alternância plano/profundidade e clique dentro do retângulo envolvente mas
+  fora do cartão projetado.
+- **[B] 4b-B5 — layout estreito.** `ApplyPatches` proíbe mudar `type` e
+  `children`, e `LayoutReader::Read` não oferece visibilidade para
+  `details`. Limites duros via `setMinimumSize` também podem impedir que a
+  janela alcance o breakpoint que deveria resolver o excesso de largura.
+  Fecha com comportamento compacto expressável no formato, acesso sob
+  demanda aos detalhes e mínimos que permitam alcançar o breakpoint. Testar
+  a janela dos dois lados do limite a 150%, com foco nos detalhes antes da
+  travessia, e verificar a política de compressão e o diagnóstico.
+- **[B] 4b-B6 — catálogo dos embutidos.** A seção 7 e `BuiltinIds` reservam
+  `lounge`, enquanto 4b.1 indica `living-room`. `BuildCatalog` só recebe
+  os bytes de Clássico e `ResourceIndex` só indexa externos.
+  `LoadPackage` abre diretórios de disco e rejeita os IDs reservados.
+  Fecha com um ID público inequívoco para Sala e um caminho de carga que
+  conserve a política 4.0e e valide os recursos do Qt Resource System.
+  Verificar os dois pacotes oficiais em execução, uma colisão de ID
+  externo e um recurso obrigatório ausente ou inválido.
+- **[B] 4b-B7 — dicas e entrada.** `pad.h` enumera botões lógicos.
+  `ControllerRouter::Press` decide por foco, modal e popup se a ação existe
+  naquele contexto. Uma barra montada só com os botões pode anunciar ações
+  indisponíveis ou indicar o botão físico errado. Fecha com uma fonte
+  compartilhada de ações válidas e do mapeamento ativo. Testar mudança de
+  região e de mapeamento, e preservar a entrada no controle focado quando
+  a arte decorativa estiver sobre a coleção.
+- **[B] 4b-B8 — teste de recusa no menu de opções.** `ReadLayer` rejeita
+  conflitos entre grupos antes de publicar o catálogo, inclusive para
+  escolhas não padrão. O caso (e) de 4b.1 não pode provocar esse conflito
+  em um menu de pacote carregado. Fecha separando a rejeição na carga,
+  com os dois caminhos JSON, da falha de composição no menu. Usar no
+  menu uma escolha válida no layout base e incompatível com a variante
+  ativa, e verificar diagnóstico, item marcado e composição preservados.
+- **[D] 4b-D1 — custo de cache e pintura.** A chave proposta para o cartão
+  transformado inclui o índice, mas o rascunho não dá limite de memória
+  nem invalidação quando chega arte ou muda a paleta. Considerar cache
+  limitado à faixa ativa ou ao orçamento de bytes e conferir memória e
+  repinturas em rolagem longa a 150%.
+- **[D] 4b-D2 — contraste do botão primário.** O contraste sobre
+  `accentGradient` depende do fundo sob o texto. Exercitar também um
+  gradiente com extremos claro e escuro e considerar uma superfície
+  contínua para o texto quando uma única cor não atingir AA na área.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura de 4b.1, do plano e da base em `c10e8162a`, e `git diff --check`.
+**Não rodou:** harnesses e Windows. A peça é um rascunho de desenho.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
