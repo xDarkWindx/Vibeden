@@ -310,6 +310,8 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 - **Verificação:** `theme-manifest-harness` 164 asserções + `path_lint` 31 arquivos limpos; `qt-library-harness` 9 casos / 1047 asserções (100%) e 1061 (150%) + `qt_lint` 267 RTTI / 28 C5245; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) caíram; `msvc-check` contra `f99b089`: 0 achados (14 arquivos: 6 verificados, 8 Qt não verificados); `docs_check` e `code_index`.
 - **Pendente:** `schema_check` (sem `python3 jsonschema` na nuvem), build MSVC e validação visual/real no Windows.
 
+**Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 7 commits limpos por item (`55a2ec7..678b75f`), `theme-manifest-harness` rodado aqui (164 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (8 commits) e `code_index` com 0 problemas; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) derrubadas no relato. Discordo de: nada que bloqueie.
+
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
 Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
