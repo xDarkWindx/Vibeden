@@ -15,10 +15,10 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 1 | **EXP35** (`held_write_answer=collect-clean\|collect-all`; `OnCPUWrite` do FE `~800 ms/s`) | A/B `10.61`: FE +5,9 ms (`slow writes/s` ×8,7); delta único desenhado (`10.65.1`), com o codador depois do `OCCL_LEAN`; sai se o FE não ficar ≥ 1,0 ms abaixo do `mirror` | planejador (subagente), testador | `critical-path-study.md` 10.62, 10.65.1, 10.66 |
-| 2 | **`OCCL_LEAN`** (pipeline irmão sem estágio de fragmento; sensor: 47% dos draws do FE, 37% do Ocarina) + **`flush_clean_on_e`** (`ONEF_FLUSH_E`) | `OCCL_LEAN` desenhado (`10.65.2`), com o codador; `flush_clean_on_e` `entregue` (`10.63`), A/B com o testador | codador, testador | `critical-path-study.md` 10.63, 10.65.2, 10.66 |
+| 2 | **`OCCL_LEAN`** (pipeline irmão sem estágio de fragmento; sensor: 47% dos draws do FE, 37% do Ocarina) + **`flush_clean_on_e`** (`ONEF_FLUSH_E`) | os dois `entregue` (`10.68`, `10.63`), pré-revisados (`10.69`, `10.64`); A/B com o testador | testador | `critical-path-study.md` 10.63, 10.68, 10.69 |
 | 3 | **Reuso O(1) do slice de fast-UBO** (`UniformRangeKept` do `xLichx` / `EXP92` do `xFritchx`) + LRU tocada 1× por quadro (`EXP18=4`), contra os `70 ms/s` de `BindHostGraphicsUniformBuffer` | `aberto`; o `EXP9`/`BANK_FLAGGED` não se aplica aqui (`10.57`) | Neon, depois codador | `critical-path-study.md` 10.57 |
 | 4 | **PGO (SL-0)** e o censo do `GetFlushArea` (`Cache locks: other` 271,8 ms/s no Ocarina); `OP_DISPATCH` saiu (teto ~0,3–0,5 ms, `10.65.3`) | `aberto`; o PGO pode rodar quando o usuário estiver no PC | usuário / Neon | `critical-path-study.md` 10.65.3; `windows-pending.md` |
-| 5 | **D1** (integridade das cópias da GPU) | `bloqueado` para fechamento. Houve sobreposições no Ocarina e falta verificar o conteúdo entregue ao jogo | planejador | `critical-path-study.md` 10.67 |
+| 5 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 6 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
 Fechado nesta rodada: **E2** (`E2-1` e `E2-3` apagados em `10.55`, sem ganho; `E2-2` fica `off` como fundação, sem
@@ -34,10 +34,10 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | `OCCL_LEAN` (`10.65.2`) com o codador; depois, o delta do EXP35 (`10.65.1`) | `inbox/coder.md`; `critical-path-study.md` 10.66 |
-| Neon | Reuso de fast-UBO (item 3) e o censo do `GetFlushArea` (item 4) | `critical-path-study.md` 10.57, 10.65.3 |
+| Planejador (subagentes) | Delta do EXP35 (`10.65.1`, `10.66`) com o codador | `inbox/coder.md` |
+| Neon | (1) Desenho do D1-B1 (`10.67`, `10.69`); (2) reuso de fast-UBO (item 3); (3) censo do `GetFlushArea` (item 4) | `critical-path-study.md` 10.57, 10.65.3, 10.69 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
-| Testador | A/B do `flush_clean_on_e` (`off`/`on`, Ocarina e FE, com `trap-early-check`) | `handoff-tester.md` |
+| Testador | Uma rodada: `OCCL_LEAN` (`verify` e depois `off`/`on`) e `flush_clean_on_e` (`off`/`on`, com `trap-early-check`) | `handoff-tester.md` |
 | Usuário (Windows) | PGO (SL-0) quando puder; imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.

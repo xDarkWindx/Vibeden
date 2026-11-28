@@ -2124,3 +2124,18 @@ Parei por: fim da entrega.
 - **Não rodou:** build integrado, jogo e A/B (a nuvem não roda); `fingerprint.sh` (nada em `shader_recompiler/`);
   `frame-stats-harness` e os demais (o código tocado não entra neles); mutante da fiação em `vk_pipeline_cache.cpp` e
   `vk_rasterizer.cpp` (nenhum harness a cobre; a cobrem o `verify` e o A/B).
+
+### 10.69 Leitura de `10.67` (D1-B1) e de `10.68` (`OCCL_LEAN`) (planejador, 2026-11-28; sobre `581b76d`)
+
+- **`OCCL_LEAN` (10.68): aprovado na pré-revisão.** As três conferências de 10.66 fecharam com `arquivo:linha`; os
+  desvios ficam (`alpha_to_one` recusado, texel buffers e corpo dividido só nos estágios 0..3, contadores que só crescem).
+  Risco declarado aceito: `UsesDescriptorBuffer` pode dar `differ > 0` sem divergência de vértice; a rodada lê o log
+  `[OcclLean]` antes de derrubar. Conferido no branch: `stats_sites`, docs e índice limpos. O relato saiu como 10.67 e
+  foi renumerado para 10.68 (o parecer do revisor chegou com o mesmo rótulo).
+- **D1-B1 (10.67): mantido.** Não se rebaixa (`roles/planner.md` 4): sobreposição observada em jogo, inclusive no braço
+  de controle com a política padrão (quatro cópias adiantadas sinalizadas), e na sonda a leitura seguinte recebeu os
+  bytes antigos. Os contadores de 10.50 viram o caso, mas não o impedem. **Pedido ao Neon:** um desenho que ponha a
+  publicação dos bytes de uma cópia adiantada atrás de um limite de sincronização que já existe, ou restrinja essa
+  publicação ao caminho em que o limite vale, com o custo medido contra o `trap-early` de hoje (a base nova deve a ele
+  boa parte dos −7,5 ms do Ocarina, 32.194); e um caso com valores distintos de CPU e GPU para cópia adiantada e leitura
+  sob demanda, como o revisor pede.

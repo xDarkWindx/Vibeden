@@ -3,14 +3,17 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: A/B do `flush_clean_on_e` (`critical-path-study.md` 10.60, 10.63, 10.64)
+## 1. Agora: `OCCL_LEAN` e `flush_clean_on_e` numa build (`critical-path-study.md` 10.63, 10.68; linhas em `windows-pending.md`)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Build do `dev` em `b4f935e` ou depois, `Release`, `medio`. Ocarina embaixo da sacada (duas partidas por braço,
-  alternadas) e FE na praça (duas rodadas): `off` contra `EDEN_POLICY=flush_clean_on_e=on`. Uma partida extra de cada
-  jogo com `on` e `native_read_back=trap-early-check`.
-- Por braço: quadro, `1% low`, `>40 ms/min`, `Threads:`, `E waited for R` por sítio (`memory flush` é o alvo: 28,2 ms/s no
-  Ocarina em 10.52) e a linha `Flush clean on E` (pulados e presos por motivo). No braço com check: `differing` deve dar 0.
-- **Pare e diga** se a imagem errar ou o check achar diferença.
+- Build do `dev` atual, `Release`, `medio`. Ocarina embaixo da sacada e FE na praça.
+- **`OCCL_LEAN` primeiro:** uma partida `EDEN_POLICY=occl_lean=verify` em cada jogo: `differ` e `failed` devem dar 0 (se
+  não, mande o log `[OcclLean]`). Depois `off` contra `occl_lean=on`, duas partidas por braço, alternadas. Ler a linha
+  `Occlusion lean` (draws `lean`/s, médias do estágio 4, `drawn_lean`, `not_ready`) e `Threads:`. Imagem a olho em
+  sombras, oclusão e profundidade.
+- **`flush_clean_on_e`:** `off` contra `flush_clean_on_e=on`, duas partidas por braço no Ocarina e duas rodadas no FE;
+  uma partida extra de cada jogo com `on` e `native_read_back=trap-early-check`. Ler `memory flush` em `E waited for R` e
+  a linha `Flush clean on E` (`texture_r_behind` primeiro).
+- **Pare e diga** se a imagem errar, se o check achar diferença ou se houver queda.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
