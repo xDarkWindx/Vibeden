@@ -461,6 +461,7 @@ leitura de commit ou nota de versão, não medida nossa. Na dúvida, vale a seç
 | Por que `gpu_list_reads=verify` falhou em `094916` (`99a68c0626`)? | Entre `86,448–97,900 s` houve `>= 1.024` entradas divergentes (22 linhas logadas), todas `"snapshot of an earlier entry of this cut"` com `drained 0x00` vs snapshot antigo. Aciona "Pare se"; causa a isolar entre `824fb44e` e `99a68c06`. | medido (`094916`, `2026-11-22-blocos1-4-99a68c0/`) | `draw-path-plan.md` 32.115 |
 | O que congela `F`, `E`, `R` e `VulkanWorker` por ~9 ms/quadro no Ocarina? | `CvTrace` (preempção 0%) capturou bloqueio E/S de **`9,2612 ms`** em `MasterSemaphore::Wait` ← `WaitSubmittedListCopyTick` ← `ServeListPagesFromCopies` ← `TakeGpuWrittenListSnapshot` na `GPU Front` (`18112`), sob `split.Drain()` + `buffer_cache.mutex`, parando o pipeline em cascata. | medido (`CvTrace`, `anexo-cv-18112-wait-list-copy-9ms.png`) | `draw-path-plan.md` 32.115 |
 | Quanto rendeu o Lote 1 das pontas novas (sobre `2d18f34d`)? | `uniform_keep_reuse=on` + 6 exatos: Ocarina −1,20 ms (`>40ms` 85 → 22/min), FE −2,30 ms; `verify` 0 divergências. | medido (2×2 `medio`) | `perf-ledger.md` 6.3, 6.4 |
+| `EDEN_MACRO_COND_POST=1` tira o piscar do Ocarina (`2e02a628`)? | Não: estoura a tela já no ângulo da carga e a cena vai de 33,5 a 60,8 ms; `posted` ~11 100/s, `render pass breaks` ~10 400/s, `target misses` 0. Sem a chave, estoura a ~40 quadros de `right_stick` à direita. | medido | `critical-path-study.md` 10.80 |
 
 ## Lacunas desta versão
 

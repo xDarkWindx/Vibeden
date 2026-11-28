@@ -2370,3 +2370,22 @@ Parei por: fim da entrega.
 - **O que eram as ~520 mil recusas/s (hipótese):** contavam também as chamadas de macros fora do filtro (métodos não
   conhecidos ou DMA com mais efeitos), a cada chamada; agora só candidatas recusadas contam. Quantas macros a frente chama por
   segundo sai na linha das escritas de macro da frente (`DrawPathStats::FormatMacroWrites`, invocações), só no nível `full`.
+
+### 10.80 Relato: o piscar do Ocarina com `EDEN_MACRO_COND_POST` (testador, 2026-11-28; build `2e02a628`)
+
+```text
+Item: handoff do testador (10.75 a 10.79), três braços `medio` no Ocarina; build `2e02a628` (título da janela conferido), uma instância só. Rodou `medio` e `medio; EDEN_MACRO_COND_POST=1`; parei aí (queda e piscar com `posted` > 0). `macro_query_reads=exact` não rodou.
+Rota: `tools/debug-server/routes/oot-flicker-sweep.json` (carga, 40 s parado embaixo da sacada, depois 7 passos de 20 quadros de `right_stick` à direita, print a cada passo). `oot-sign.json`: a mesma carga e 32 quadros à direita, termina no ângulo que estoura (usuário: ~90 a 129 graus).
+Logs: zip `5759472` no branch `logs` (os 54 logs do dia; os desta rodada são `20261128-175828` e `20261128-180216`).
+Parei por: condição de parada do handoff.
+```
+
+| Braço | Quadro parado embaixo da sacada (janela de 30 s) | `1% low` | `>40 ms/min` | `Threads:` front / back / render (%) | Pisca |
+| --- | --- | --- | --- | --- | --- |
+| `medio` | 33,5 ms (mediana 32,7), log 59–89 s | 23,0 | 48 | 45 / 78 / 35 | sim: estoura no passo 2 (40 quadros à direita); brilho parcial no passo 7; os outros passos normais |
+| `medio; EDEN_MACRO_COND_POST=1` | 60,8 ms (mediana 60,5), log 80–110 s | 14,1 | 987 | 28 / 45 / 35 | sim, já no ângulo da carga, sem girar: a tela toda estoura |
+
+- **`gpu_accuracy`:** a do perfil `medio`, sem mudança.
+- **Com a chave:** a cena ficou em ~61 ms, fora do teto de 50 ms do `wait_stable`; a rota parou ali e o quadro foi medido numa janela de 30 s depois da carga, sem girar a câmera. Trecho `macro_cond_post` da linha `Render thread`: `posted` ~11 100/s, `refused (no predicate, exact read)` ~6 600/s, `refused (recognition)` ~245/s, `render pass breaks` ~10 400/s, `mode reads materialized` 0/s, `target misses` 0. Linhas `[MacroCondPost]` do começo: a macro `0x142` (geração 3828) `candidate` e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`reads memory: not a candidate, methods not known`).
+- **Hipótese (não medida):** a queda acompanha as ~10 mil quebras de render pass por segundo; o estouro com `posted` > 0 aponta para a comparação na GPU (10.79).
+- **Não rodou:** `macro_query_reads=exact`; o `Avg` do overlay (o print do servidor não pega o overlay); a varredura da câmera no braço com a chave.
