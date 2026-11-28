@@ -2176,3 +2176,37 @@ Parei por: fim da entrega.
   `[HeldWriteAnswer] a clean page held whole`). Só com `collect-*`; promover exige esse contador em 0 no A/B.
 - **As peças 1 e 2 mudam o caminho padrão** (exatas, sempre ligadas, em `memory.cpp` e no recheck do LW-B1): vão ao
   revisor agora, sem esperar o A/B do `collect-*`.
+
+### 10.72 Relato: `occl_lean`, `flush_clean_on_e` e o delta do `EXP35` numa build (testador, 2026-11-28; build `4c64b88d`)
+
+```text
+Item: rodada do handoff do testador (10.63, 10.68, 10.70): `occl_lean`, `flush_clean_on_e` e o delta do EXP35; build `4c64b88d` (dev), `Release`, `medio`, mesma sessão (07:15–08:04). Ocarina embaixo da sacada, FE na praça; 26 partidas. Ordem por jogo: `occl_lean=verify`, depois base, occl, flush, cc, ca | ca, cc, flush, occl, base (alternadas), depois `flush_clean_on_e=on` e base, os dois com `native_read_back=trap-early-check`. O braço base (`medio`, os três no padrão: `occl_lean=off`, `flush_clean_on_e=off`, `held_write_answer=mirror`) é comum aos três A/B. Janela: `quit` − 36 a − 6, `perf_report --from/--to`; médias das linhas de relatório na mesma janela.
+Logs: zip `2b7a5be` no branch `logs`.
+Parei por: fim da rodada.
+```
+
+| Jogo, braço | Quadro médio (ms), partida 1 / 2 | `1% low` (FPS) | `>40 ms` (/min) | `back` / `render` (`Threads:`, %) | Imagem |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina base | 34,4 / 34,5 | 17,0 / 22,7 | 114 / 120 | 76 / 37 | certa |
+| Ocarina `occl_lean=on` | 34,3 / 35,0 | 23,0 / 21,4 | 98 / 212 | 76 / 36 | certa |
+| Ocarina `flush_clean_on_e=on` | 34,2 / 34,9 | 22,9 / 22,2 | 118 / 168 | 77 / 35 | certa |
+| Ocarina `collect-clean` | 33,4 / 33,8 | 23,3 / 23,4 | 62 / 52 | 76 / 37 | certa |
+| Ocarina `collect-all` | 34,0 / 33,5 | 22,4 / 22,0 | 88 / 88 | 75 / 36 | certa |
+| Ocarina base + `trap-early-check` | 53,5 | 10,6 | 1125 | 55 / 25 | certa |
+| Ocarina `flush_clean_on_e=on` + `trap-early-check` | 53,1 | 16,7 | 1134 | 55 / 23 | certa |
+| FE base | 39,8 / 39,6 | 17,9 / 18,1 | 656 / 642 | 70 / 28 | certa |
+| FE `occl_lean=on` | 39,1 / 39,1 | 18,2 / 18,2 | 566 / 578 | 71 / 28 | certa |
+| FE `flush_clean_on_e=on` | 39,9 / 39,8 | 17,0 / 17,7 | 678 / 680 | 69 / 29 | certa |
+| FE `collect-clean` | 39,9 / 40,2 | 21,0 / 20,8 | 633 / 712 | 66 / 28 | certa |
+| FE `collect-all` | 39,9 / 39,9 | 21,0 / 21,6 | 600 / 618 | 66 / 29 | certa |
+| FE base + `trap-early-check` | 39,5 | 17,8 | 594 | 69 / 28 | certa |
+| FE `flush_clean_on_e=on` + `trap-early-check` | 39,4 | 17,9 | 556 | 69 / 29 | certa |
+
+- **Ruído:** entre as duas partidas do mesmo braço, até 0,7 ms no Ocarina (`occl` e `flush`) e até 0,3 ms no FE. O patamar do FE base (39,7 ms) não se compara com o `mirror` de 10.61 (37,9 ms): outro dia, outra build (o `mirror` daqui já tem as peças 1 e 2 de 10.70).
+- **`occl_lean=verify`** (uma partida por jogo): `differ 0` e `failed 0` em todas as janelas; `vertex side compared 0`; nenhuma linha `[OcclLean] the pixel-less pipeline ...`. Imagem certa.
+- **`occl_lean=on`:** Ocarina 34,65 ms contra 34,45 (base), sem diferença fora do ruído; FE 39,1 contra 39,7 (−0,6 ms nas duas partidas). Linha `Occlusion lean`: Ocarina ~28,5 mil draws `lean`/s de ~79 mil, FE ~38 mil de ~96 mil; `drawn lean` igual ao `lean`, `not ready` ~0, `failed 0`. As médias do estágio 4 por draw `lean` dão **0,00** em `pixel UBOs`, `textures`, `storage` e `index programs` nos dois jogos, e `siblings made 0, found 0`. `GPUBack`/`GPURender` não existem no log desta build: a tabela traz `back`/`render` de `Threads:`.
+- **`flush_clean_on_e=on`:** quadro igual ao base nos dois jogos. `memory flush` em `E waited for R`, na janela: Ocarina 5,3 / 6,2 ms/s contra 6,0 / 5,4 no base (não os 28,2 ms/s de 10.63: na janela da cena, o log inteiro dá ~20); FE 0,0 nos dois. Linha `Flush clean on E`, Ocarina: testados ~3440/s, pulados ~1960/s; presos por buffer ~1190/s, query ~1/s, **textura com R atrasado ~290/s**, textura com página de imagem 0/s; fora de E ~1160/s. FE: testados ~930/s, todos pulados, nenhum preso; fora de E 300 a 675/s. Com `trap-early-check`: `differing 0 reads, 0 bytes` nos 4 logs; `raced after check` 4 no Ocarina com `flush` (0 sem); o Ocarina com `trap` roda a ~53 ms nos dois braços (fora do teto de 50 ms do `wait_stable`; a partida com `flush` foi fechada à mão pelo roteiro do `LEIA-ME`, a de base usou uma cópia da rota com teto de 70 ms).
+- **Delta do EXP35:** Ocarina `collect-clean` 33,6 ms e `collect-all` 33,75 contra 34,45 (−0,7 a −0,85 ms, `>40 ms/min` de ~117 para 57 e 88); FE 40,05 e 39,9 contra 39,7 (sem ganho de quadro; `1% low` de ~18 para ~21 FPS nos quatro). Já não há a perda de ~6 ms de 10.61. `OnCPUWrite` (espera): Ocarina 116 → 18 (`clean`) e 6 ms/s (`all`); FE 845 → 5 e 0 ms/s. **`slow writes/s`** continuam altas: Ocarina 0,8 M → 1,8 M; FE 1,1 M → 11,6 M. Linha `Held write collect`, por segundo: Ocarina coletadas ~6 mil (`clean`) e ~17 mil (`all`), `clean page memo hits` ~1,05 M, `misses` ~0,79 M, páginas limpas ~5,9 mil; FE coletadas ~29 mil e ~39 mil, `hits` ~10,7 M, `misses` ~1,14 M, páginas limpas ~29 mil; `semaphore acquires` 0.
+- **`clean pages GPU-modified when applied` não deu 0:** em todas as janelas dos braços `collect-*` dos dois jogos, ~380 por janela no Ocarina e ~3 280 no FE, nos dois modos. Cada log `collect-*` tem 25 a 29 linhas `[HeldWriteAnswer] a clean page held whole at 0x... is GPU-modified when its write is applied; the whole page is uploaded from guest memory` (o resto parece não ir ao log; os endereços se repetem, por exemplo `0x14f24f000` a `0x14f26d000` no Ocarina). A imagem saiu certa nesses braços, a olho, no print da rota.
+- **Conferências:** `[OcclLean] occl_lean=...`, `[FlushCleanOnE] flush_clean_on_e=on` e `[HeldWriteAnswer] held_write_answer=collect-*` uma vez em cada log do braço; `[SessionLifecycle]` `violations=0` nos 26 logs; nenhuma queda nem travamento; camada de validação não ligada.
+- **Não rodou:** Bananza e Pokopia; perfil de CPU e ETL (com o usuário); uma só partida de cada braço com `trap-early-check`.

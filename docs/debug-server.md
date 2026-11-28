@@ -241,6 +241,10 @@ Parei por: fim da entrega.
   Com `e2_samples_budget=e2-2` a linha `Back thread` só conta os draws emprestados (~70/s na praça do FE), e o
   portão esperou 180 s em vão (2026-11-27, `critical-path-study.md` 10.52). Ele aceita agora também `draws posted` ≥
   50.000/s na linha `Render thread` (praça ~83.000/s; título, menus e carga até 24.000/s), provado em 9 partidas.
+- **Teto do `wait_stable` no Ocarina:** com `native_read_back=trap-early-check` a cena roda a ~53 ms, acima do
+  `max_ms` 50 de `ocarina-under-balcony.json`, e a rota parou em 180 s (2026-11-28, `critical-path-study.md` 10.72).
+  O testador usa uma cópia com `max_ms` 70 (`testeroutes\oot-slow.json`) nesses braços; um teto por braço na rota
+  (parâmetro da linha de comando) evitaria a cópia (hipótese).
 
 ## 5. Parecer do diff DS-1 sobre `52a8d3af` no `dev` `e267b99d` (revisor, 2026-11-26)
 
