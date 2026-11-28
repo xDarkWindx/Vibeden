@@ -224,6 +224,7 @@ public:
     std::shared_mutex* CommandMapMutex() const { return command_map_mutex.get(); }
     /// Inventory 7.9.37 (P1): see the reader protocol in video_core/map_generation.h.
     u64 CommandMapGeneration() const { return mapping_generation.Read(); }
+    [[nodiscard]] u64 PageBits() const noexcept { return page_bits; }
 private:
     std::unique_ptr<std::shared_mutex> command_map_mutex;
     template <typename FuncMapped, typename FuncReserved, typename FuncUnmapped>

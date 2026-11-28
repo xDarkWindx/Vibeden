@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
@@ -212,6 +213,10 @@ public:
         SCHEDULER_BUFFER_COMMANDS_GATE(SchedulerState);
         return record_serial != submitted_serial || deferred_clear.framebuffer != nullptr;
     }
+
+    /// True when the GPU has finished every submitted tick, >= 100 us elapsed since the last flush,
+    /// and there is recorded work outside a render pass ready to submit early.
+    [[nodiscard]] bool IdleGpuAwaitsWork();
 
     /// T4.3 M2: true for the first reordered upload copy that the WORKER records into the current upload command buffer, false for the
     /// rest until the next one is allocated. Call it ONLY from a command that runs on the worker (inside RecordWithUploadBuffer's
@@ -600,6 +605,8 @@ private:
 
     std::chrono::steady_clock::duration frame_interval{};
     std::chrono::steady_clock::time_point start_time{};
+    std::chrono::steady_clock::time_point last_flush{};
+    std::chrono::steady_clock::time_point next_idle_gpu_check{};
     double last_target_fps{};
     u64 max_frame_count{};
     u64 frame_counter{};

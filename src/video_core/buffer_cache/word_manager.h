@@ -42,6 +42,51 @@ enum class Type {
     Max
 };
 
+/// Page untracking a thread applies itself once it drops the buffer cache's lock
+/// (RasterizerVulkan::OnCPUWrite): changing a page's host protection is a system call, and every
+/// other thread drawing or reading waited for it. Only untracking waits: a page protected a little
+/// longer traps a write that then finds it untracked, but a page tracked late lets a write through
+/// unseen.
+class DeferredPageCaching {
+public:
+    using Ranges = std::vector<std::pair<VAddr, size_t>>;
+    using Apply = void (*)(void* tracker, std::span<const std::pair<VAddr, size_t>>, s32 delta);
+
+    void Add(void* tracker, Apply apply, const Ranges& ranges, s32 delta) {
+        batches.push_back(Batch{tracker, apply, delta, collected.size(), ranges.size()});
+        collected.insert(collected.end(), ranges.begin(), ranges.end());
+    }
+
+    void ApplyAll() {
+        for (const Batch& batch : batches) {
+            batch.apply(batch.tracker,
+                        std::span<const std::pair<VAddr, size_t>>(collected).subspan(batch.begin,
+                                                                                    batch.count),
+                        batch.delta);
+        }
+        batches.clear();
+        collected.clear();
+    }
+
+    [[nodiscard]] bool Empty() const {
+        return batches.empty();
+    }
+
+private:
+    struct Batch {
+        void* tracker;
+        Apply apply;
+        s32 delta;
+        size_t begin;
+        size_t count;
+    };
+    std::vector<Batch> batches;
+    Ranges collected;
+};
+
+/// Set while the calling thread collects its page tracking changes instead of applying them.
+inline thread_local DeferredPageCaching* t_deferred_page_caching{};
+
 template <class DeviceTracker, size_t stack_words, size_t size_bytes>
 struct WordManager {
     static constexpr size_t num_words = Common::DivCeil(size_bytes, BYTES_PER_WORD);
@@ -405,8 +450,17 @@ struct WordManager {
             }
         }
         coalesced.emplace_back(cur_addr, cur_size);
-        // Use batch API to reduce lock acquisitions and contention.
-        tracker->UpdatePagesCachedBatch(coalesced, delta);
+        if (t_deferred_page_caching != nullptr && delta < 0) {
+            t_deferred_page_caching->Add(
+                tracker,
+                [](void* t, std::span<const std::pair<VAddr, size_t>> batch, s32 d) {
+                    static_cast<DeviceTracker*>(t)->UpdatePagesCachedBatch(batch, d);
+                },
+                coalesced, delta);
+        } else {
+            // Use batch API to reduce lock acquisitions and contention.
+            tracker->UpdatePagesCachedBatch(coalesced, delta);
+        }
         ranges.clear();
     }
 

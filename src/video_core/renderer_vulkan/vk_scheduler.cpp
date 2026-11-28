@@ -71,6 +71,7 @@ u64 Scheduler::Flush(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore) {
     AllocateNewContext();
     // V3.1 item 1: everything recorded so far, the submission included, went with it.
     submitted_serial = record_serial;
+    last_flush = std::chrono::steady_clock::now();
     return signal_value;
 }
 
@@ -85,6 +86,25 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
     Wait(presubmit_tick);
     AllocateNewContext();
     submitted_serial = record_serial; // V3.1 item 1, as in Flush
+    last_flush = std::chrono::steady_clock::now();
+}
+
+bool Scheduler::IdleGpuAwaitsWork() {
+    static constexpr auto age = std::chrono::microseconds{100};
+    if (pending_buffer_commands != nullptr || state.renderpass || deferred_clear.framebuffer ||
+        !RecordedSinceSubmit()) {
+        return false;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_flush < age || now < next_idle_gpu_check) {
+        return false;
+    }
+    next_idle_gpu_check = now + age;
+    const u64 last_submitted = CurrentTick() - 1;
+    if (!IsFreeOnDevice(last_submitted)) {
+        master_semaphore->Refresh();
+    }
+    return IsFreeOnDevice(last_submitted);
 }
 
 void Scheduler::WaitWorker() {

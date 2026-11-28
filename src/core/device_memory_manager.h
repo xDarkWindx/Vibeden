@@ -135,6 +135,13 @@ public:
     // New batch API to update multiple ranges with a single lock acquisition.
     void UpdatePagesCachedBatch(std::span<const std::pair<DAddr, size_t>> ranges, s32 delta);
 
+    void BeginDeferredCachedUpdates() {
+        deferred_cached_updates.fetch_add(1, std::memory_order_relaxed);
+    }
+    void EndDeferredCachedUpdates() {
+        deferred_cached_updates.fetch_sub(1, std::memory_order_release);
+    }
+
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap): arms the read traps of the guest pages behind
     /// [addr, addr + size), one call per contiguous run of a process (Core::Memory::Memory::RasterizerArmReadTraps).
     void ArmReadTraps(DAddr addr, size_t size);
@@ -287,6 +294,7 @@ private:
     std::unique_ptr<CachedPages> cached_pages;
     Common::RangeMutex counter_guard;
     std::mutex mapping_guard;
+    std::atomic<u32> deferred_cached_updates{0};
     /// Its own leaf mutex, never taken with mapping_guard held (Defer runs before the bodies take it).
     DeferredUnmapQueue<DeferredRequest> deferred_unmaps;
 
