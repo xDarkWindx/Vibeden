@@ -1565,10 +1565,21 @@ OcclLean::RegsFacts OcclRegsFacts(const Maxwell& regs) {
 
 using OcclSizesRow = std::array<u32, VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS>;
 OcclLean::VertexSide<OcclSizesRow> OcclVertexSide(const GraphicsPipeline& pipeline) {
+    // Texel buffers of the vertex stages only, and the split body as the vertex side would have it: a texture or image
+    // buffer in the pixel stage turns both on for the full pipeline alone (HasTexelBuffers, and the split body refused),
+    // which is the pixel stage the sibling leaves out, not another vertex side.
+    const auto& infos = pipeline.StageInfos();
+    const auto texel = [](const Shader::Info& info) {
+        return !info.texture_buffer_descriptors.empty() || !info.image_buffer_descriptors.empty();
+    };
+    bool vertex_texel = false;
+    for (size_t stage = 0; stage < OcclLean::kVertexStages; ++stage) {
+        vertex_texel |= texel(infos[stage]);
+    }
     return OcclLean::VertexSide<OcclSizesRow>{
         .dynamic_vertex_input = pipeline.HasDynamicVertexInput(),
-        .texel_buffers = pipeline.HasTexelBuffers(),
-        .split_body = pipeline.UsesSplitBody(),
+        .texel_buffers = vertex_texel,
+        .split_body = pipeline.UsesSplitBody() || (!vertex_texel && texel(infos[OcclLean::kVertexStages])),
         .descriptor_buffer = pipeline.UsesDescriptorBuffer(),
         .mesh = pipeline.IsMeshPipeline(),
         .infos = pipeline.StageInfos(),
