@@ -1349,3 +1349,50 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 
 **Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 7 commits limpos por item (`55a2ec7..678b75f`), `theme-manifest-harness` rodado aqui (164 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (8 commits) e `code_index` com 0 problemas; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) derrubadas no relato. Discordo de: nada que bloqueie.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4a.8 Parecer do delta sobre `678b75f` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`.
+`4a-B2` e `4a-B6` fechados. `4a-D1` e `4a-D2` incorporadas.
+
+- **[B] 4a-B1:** as ações de `ThemeHost::ShowFilterMenu` (`theme_host.cpp:108–121`) descartam
+  `ApplyProblem`. A sonda confirmou um carrossel válido com a opção `tilt` ativa e
+  erro ao mudar para a variante `tree`. A composição fica intacta e o erro fica sem
+  diagnóstico no menu. As chaves de ícone agora seguem a opção efetiva.
+  Fecha quando a troca pelo menu informar o erro e preservar a composição.
+- **[B] 4a-B3:** `ResolveLayout` chama `BuildLayoutSet` sem coletor de avisos
+  (`manifest.cpp:1082`). Na sonda, com mínimo base 120, uma opção elevou o mínimo a 200
+  e outra fixou o máximo em 150. Cada opção é válida sozinha. Juntas produziram mínimo
+  150, zero avisos na carga e zero diagnósticos na resolução. As conversões inteiras
+  e os avisos de opções isoladas foram corrigidos. Fecha quando o clamp composto
+  informar valores lido e usado e o caminho da configuração, sem duplicar por resize.
+- **[B] 4a-B4:** `ValidateImageFile` (`package.cpp:229–253`) retorna pelo cabeçalho
+  em `.svg` antes do validador real. `ValidatePackageSources` aceita esse resultado
+  (:377), mas `DecodeFileBounded` (`media_provider.cpp:160–168`) recusa SVG. Um
+  `package:arte.svg` pode entrar no catálogo e falhar quando consumido, mesmo se for
+  um SVG válido. A recarga usa a preferência salva (`main_window.cpp:1039–1073`),
+  embora o menu possa ter mudado a variante em memória. Remover a variante ativa
+  pode causar troca para a salva com sucesso aparente. Fecha quando a carga e o
+  decoder concordarem sobre recurso obrigatório e a recarga validar a escolha ativa.
+  Cobrir SVG obrigatório e variante ativa ausente da nova versão do pacote.
+- **[B] 4a-B5:** a rejeição de bytes acima do teto precede a atualização da sequência
+  (`MediaProvider::Request`, `media_provider.cpp:419–427`). Um pedido antigo pendente
+  ainda pode publicar depois do novo pedido recusado para o mesmo slot. DPR, cache hit
+  e cadeia vazia já passam pela correção. Fecha quando um pedido mais recente para
+  receptor/slot válido invalidar o anterior também nessa saída. Cobrir a recusa com
+  uma resposta anterior pendente.
+- **[B] 4a-B7:** `GameList::ScheduleLegacyIcons` (`game_list.cpp:723–779`) enfileira
+  todos os jogos. Com cache frio e 67 pedidos, dois ficam ativos e a fila de 64 descarta
+  o primeiro pendente (`media_provider.cpp:473–477`). Rolagem e pintura não voltam a
+  pedir o ícone descartado, que fica vazio até outro evento global da biblioteca.
+  O clone preserva o tipo e o decode síncrono saiu. Fecha quando os itens visíveis
+  receberem seus ícones após saturação. Cobrir coleção maior que a fila, rolagem e
+  vista textual sem pedidos.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `55a2ec7^..678b75f`, duas sondas C++20 no leitor real e
+`git diff --check`. B2, B6, D1 e D2 conferidos por leitura e pelos casos registrados em 4a.7.
+**Não rodou:** validações já registradas, build MSVC e teste visual no Windows.
+

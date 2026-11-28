@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-27. Parecer 4a.8 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
+Atualizado em 2026-11-28. Parecer 4a.11 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
 
 ## 1. Agora
 
@@ -9,8 +9,6 @@ Atualizado em 2026-11-27. Parecer 4a.8 de Temas Qt no commit deste handoff, em `
 - O gatilho de MD-D2 e o limite do contador estão em `plan.md` 4. A promoção usa `drain`.
 - Temas Qt (`ui/temas-v1`): delta de 3d bloqueado por `3d-B1` e `3d-B4` em
   `desenho-tecnico-ui-temas.md` 3d.15. B2 e B3 fechados. O planejador revê o pedido diante da reincidência.
-- Temas Qt 4a bloqueado por `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7` em
-  `desenho-tecnico-ui-temas.md` 4a.8. B2 e B6 fechados, D1 e D2 incorporadas.
 
 ## 2. Aguardando validação
 
@@ -19,3 +17,4 @@ Atualizado em 2026-11-27. Parecer 4a.8 de Temas Qt no commit deste handoff, em `
 - A rodada com `render_thread=on` aguarda os bloqueios da E4. Padrão `off`.
 - A/B de `macro_on_back` e custo de LW no FE antes de promoção.
 - Temas Qt 2.1–2.5, 2.5-D1, 3a, delta 3.3, 3b, delta 3.9, 3c e delta 3.14 no Windows (`windows-pending.md`).
+- Temas Qt 4a aprovado em `desenho-tecnico-ui-temas.md` 4a.11. Faltam build MSVC e teste visual no Windows.

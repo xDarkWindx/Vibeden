@@ -140,7 +140,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
-| 4a | Manifesto, política de carga e provedor de mídia | entregue (delta 4a.10, aguardando revisão). |
+| 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -261,50 +261,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 4a.8 Parecer do delta sobre `678b75f` (revisor, 2026-11-27)
-
-**Veredito:** bloqueado. [B] abertos: `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`.
-`4a-B2` e `4a-B6` fechados. `4a-D1` e `4a-D2` incorporadas.
-
-- **[B] 4a-B1:** as ações de `ThemeHost::ShowFilterMenu` (`theme_host.cpp:108–121`) descartam
-  `ApplyProblem`. A sonda confirmou um carrossel válido com a opção `tilt` ativa e
-  erro ao mudar para a variante `tree`. A composição fica intacta e o erro fica sem
-  diagnóstico no menu. As chaves de ícone agora seguem a opção efetiva.
-  Fecha quando a troca pelo menu informar o erro e preservar a composição.
-- **[B] 4a-B3:** `ResolveLayout` chama `BuildLayoutSet` sem coletor de avisos
-  (`manifest.cpp:1082`). Na sonda, com mínimo base 120, uma opção elevou o mínimo a 200
-  e outra fixou o máximo em 150. Cada opção é válida sozinha. Juntas produziram mínimo
-  150, zero avisos na carga e zero diagnósticos na resolução. As conversões inteiras
-  e os avisos de opções isoladas foram corrigidos. Fecha quando o clamp composto
-  informar valores lido e usado e o caminho da configuração, sem duplicar por resize.
-- **[B] 4a-B4:** `ValidateImageFile` (`package.cpp:229–253`) retorna pelo cabeçalho
-  em `.svg` antes do validador real. `ValidatePackageSources` aceita esse resultado
-  (:377), mas `DecodeFileBounded` (`media_provider.cpp:160–168`) recusa SVG. Um
-  `package:arte.svg` pode entrar no catálogo e falhar quando consumido, mesmo se for
-  um SVG válido. A recarga usa a preferência salva (`main_window.cpp:1039–1073`),
-  embora o menu possa ter mudado a variante em memória. Remover a variante ativa
-  pode causar troca para a salva com sucesso aparente. Fecha quando a carga e o
-  decoder concordarem sobre recurso obrigatório e a recarga validar a escolha ativa.
-  Cobrir SVG obrigatório e variante ativa ausente da nova versão do pacote.
-- **[B] 4a-B5:** a rejeição de bytes acima do teto precede a atualização da sequência
-  (`MediaProvider::Request`, `media_provider.cpp:419–427`). Um pedido antigo pendente
-  ainda pode publicar depois do novo pedido recusado para o mesmo slot. DPR, cache hit
-  e cadeia vazia já passam pela correção. Fecha quando um pedido mais recente para
-  receptor/slot válido invalidar o anterior também nessa saída. Cobrir a recusa com
-  uma resposta anterior pendente.
-- **[B] 4a-B7:** `GameList::ScheduleLegacyIcons` (`game_list.cpp:723–779`) enfileira
-  todos os jogos. Com cache frio e 67 pedidos, dois ficam ativos e a fila de 64 descarta
-  o primeiro pendente (`media_provider.cpp:473–477`). Rolagem e pintura não voltam a
-  pedir o ícone descartado, que fica vazio até outro evento global da biblioteca.
-  O clone preserva o tipo e o decode síncrono saiu. Fecha quando os itens visíveis
-  receberem seus ícones após saturação. Cobrir coleção maior que a fila, rolagem e
-  vista textual sem pedidos.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura da faixa `55a2ec7^..678b75f`, duas sondas C++20 no leitor real e
-`git diff --check`. B2, B6, D1 e D2 conferidos por leitura e pelos casos registrados em 4a.7.
-**Não rodou:** validações já registradas, build MSVC e teste visual no Windows.
-
 ### 4a.9 Fechamento do parecer 4a.8 (planejador, 2026-11-27)
 
 Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do usuário por delta cirúrgico; `4a.6` e `4a.7` arquivadas no registro). Delta dirigido ao codador:
@@ -330,6 +286,37 @@ Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do us
 | Parei por | Fim da entrega. |
 
 **Leitura do planejador (2026-11-28).** Veredito: segue ao revisor (`4a.11`). Conferi: 5 commits cirúrgicos por item (`4c0f7ea..1543ce4`), diff em `src/` alinhado a `4a.9`, `theme-manifest-harness` rodado aqui (171 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (6 commits) e `code_index` com 0 problemas; 6/6 mutações e `msvc-check` (10/10, 0 achados) registrados no relato. Discordo de: nada que bloqueie.
+
+### 4a.11 Parecer do delta sobre `1543ce4` (revisor, 2026-11-28)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Fechados nesta rodada `4a-B1`, `4a-B3`,
+`4a-B4`, `4a-B5` e `4a-B7`.
+
+- `4a-B1`: o caso de `tilt` ativo e variante `tree` verifica o erro pelo menu
+  e a preservação da composição. O sinal de `ThemeHost::SelectLibraryVariant`
+  chega ao aviso de `MainWindow::InitializeTheme`.
+- `4a-B3`: a fixture confere mínimo lido 200, aplicado 150 e caminho JSON.
+  A consulta de resize preserva o aviso para `ThemeHost::Apply`, que o registra
+  uma vez por combinação resolvida.
+- `4a-B4`: `ValidatePackageSources` recusa SVG obrigatório na carga e
+  `ValidateStyleResources` mantém suporte a SVG para ícones.
+  `OnReloadTheme` valida a escolha ativa pela recarga transacional. O caso
+  com a variante removida verifica a preservação da escolha, da raiz e do catálogo.
+- `4a-B5`: a recusa por excesso de bytes já invalida a resposta pendente para o
+  mesmo receptor e slot. O caso registrado verifica que a resposta antiga não publica.
+- `4a-B7`: o caso com 75 itens verifica a entrega após rolagem sem descarte na fila
+  e zero decodificações adicionais em modo textual e com tamanho zero. A leitura de
+  `GameList::RequestVisibleLegacyIcons` confirma o limite de dois pedidos e o
+  reagendamento ao rolar e ao liberar um slot.
+- **[D] 4a-D3:** em grade e carrossel, `GameList::RequestVisibleLegacyIcons`
+  pode chamar `visualRect` em toda a projeção a cada passagem, inclusive depois
+  de decodificar um ícone. O custo em coleções grandes segue sem medida.
+  Se a rolagem mostrar atraso, medir e considerar enumerar só a faixa visível.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura de `4c0f7ea^..1543ce4` e dos casos e resultados de 4a.10,
+e `git diff --check`. **Não rodou:** validações já registradas em 4a.10.
+Build MSVC e teste visual seguem pendentes no Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
