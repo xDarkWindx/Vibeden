@@ -135,6 +135,18 @@ struct OptionGroup {
     std::vector<OptionChoice> choices;
 };
 
+struct Warning {
+    std::string json_path;
+    std::string raw_value;
+    std::string used_value;
+    std::string message;
+};
+
+struct CachedLayout {
+    LayoutSet layout;
+    std::vector<Warning> pending_warnings;
+};
+
 struct Layer {
     Style style;
     std::vector<PackageSource> package_sources;
@@ -144,7 +156,7 @@ struct Layer {
     std::string base_layout_json;
     std::map<std::string, std::string, std::less<>> variant_layout_json;
     std::string breakpoints_json;
-    mutable std::map<std::string, LayoutSet, std::less<>> resolved_cache;
+    mutable std::map<std::string, CachedLayout, std::less<>> resolved_cache;
 };
 
 struct Manifest {
@@ -159,13 +171,6 @@ struct Error {
     std::string message;
 };
 
-struct Warning {
-    std::string json_path;
-    std::string raw_value;
-    std::string used_value;
-    std::string message;
-};
-
 struct ParsedManifest {
     Manifest manifest;
     std::vector<Warning> warnings;
@@ -175,6 +180,7 @@ struct ResolvedLayout {
     const Node* node = nullptr;
     std::string key;
     std::vector<std::string> fallback_logs;
+    std::vector<Warning> warnings;
     std::optional<Error> error;
 };
 
@@ -189,10 +195,12 @@ struct ResolvedStyleKeys {
 [[nodiscard]] std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes);
 
 // Resolves base -> variant -> declared option groups -> breakpoints -> accessibility.
+// Resize probes may defer diagnostics until the combination is applied.
 // A null `node` indicates a missing variant, a layer without layout, or a composition error.
 [[nodiscard]] ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
                                            const std::map<std::string, std::string>& selected_options,
-                                           int width, int height);
+                                           int width, int height,
+                                           bool report_warnings = true);
 
 [[nodiscard]] Style ResolveLayerStyle(const Layer& layer,
                                       const std::map<std::string, std::string>& selected_options);

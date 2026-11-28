@@ -977,6 +977,34 @@ void ExerciseThemeStatusChips() {
 
 // 3b item 5: breakpoints are resolved again when the width crosses a limit, once per crossing.
 void ExerciseThemeBreakpoints() {
+    {
+        ThemeFixture f;
+        const auto package = ParseOrDie(Json::parse(R"json({
+          "formatVersion": 1, "id": "clamp-log", "name": "Clamp log",
+          "ui": {"layout": {"type": "libraryHost"}},
+          "library": {
+            "layout": {"type": "collection", "id": "games", "view": "grid", "minSize": [120, 0]},
+            "options": {
+              "minimum": {"default": "off", "choices": {"off": {},
+                "on": {"patches": [{"target": "games", "set": {"minSize": [200, 0]}}]}}},
+              "maximum": {"default": "off", "choices": {"off": {},
+                "on": {"patches": [{"target": "games", "set": {"maxSize": [150, 0]}}]}}}
+            }
+          }
+        })json"));
+        f.host->SetPackages({package});
+        const DesktopTheme::ThemeChoice choice{
+            .ui_id = package.id, .library_id = package.id,
+            .library_options = {{"minimum", "on"}, {"maximum", "on"}}};
+        logged_warnings_cleared();
+        CHECK(!f.host->Apply(choice, QSize(800, 600), QSize(800, 600)));
+        const char* warning = "$.library.layout.minSize[0] clamped 200 -> 150";
+        CHECK(WarnedAbout(warning));
+        logged_warnings_cleared();
+        CHECK(!f.host->Apply(choice, QSize(600, 500), QSize(600, 500)));
+        CHECK(!WarnedAbout(warning));
+    }
+
     ThemeFixture f;
     std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic()))};
     packages.push_back(ParseOrDie({{"formatVersion", 1}, {"id", "responsive"}, {"name", "Responsive"},

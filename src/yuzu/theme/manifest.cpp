@@ -1003,7 +1003,7 @@ std::variant<ParsedManifest, Error> ParseManifest(std::string_view bytes) {
 
 ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
                              const std::map<std::string, std::string>& selected_options,
-                             int width, int height) {
+                             int width, int height, bool report_warnings) {
     ResolvedLayout out;
     const LayoutSet* base_set = layer.layout ? &*layer.layout : nullptr;
     if (!variant.empty()) {
@@ -1079,9 +1079,16 @@ ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
             // `ReadLayout` needs `library` flag; infer from whether base has `libraryHost`.
             const bool has_library_host =
                 layer.base_layout_json.find("\"libraryHost\"") != std::string::npos;
-            auto built = BuildLayoutSet(composed, bps_ptr, "$.layout", "$.breakpoints",
-                                        !has_library_host, ignored_sources);
-            cache_it = layer.resolved_cache.emplace(combo_key, std::move(built)).first;
+            const std::string layer_path = has_library_host ? "$.ui" : "$.library";
+            const auto layout_path = variant.empty()
+                                         ? layer_path + ".layout"
+                                         : layer_path + ".variants." + std::string(variant);
+            std::vector<Warning> warnings;
+            auto built = BuildLayoutSet(composed, bps_ptr, layout_path, layer_path + ".breakpoints",
+                                        !has_library_host, ignored_sources, &warnings);
+            cache_it = layer.resolved_cache
+                           .emplace(combo_key, CachedLayout{std::move(built), std::move(warnings)})
+                           .first;
         } catch (Error& e) {
             out.node = nullptr;
             out.error = std::move(e);
@@ -1094,7 +1101,11 @@ ResolvedLayout ResolveLayout(const Layer& layer, std::string_view variant,
     }
 
     std::size_t bp_idx = 0;
-    out.node = &SelectBreakpoint(cache_it->second, width, height, bp_idx);
+    auto& cached = cache_it->second;
+    out.node = &SelectBreakpoint(cached.layout, width, height, bp_idx);
+    if (report_warnings) {
+        out.warnings = std::exchange(cached.pending_warnings, {});
+    }
     out.key = combo_key + "#" + std::to_string(bp_idx);
     return out;
 }

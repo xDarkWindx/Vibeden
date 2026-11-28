@@ -243,9 +243,9 @@ void ThemeHost::OnResized() {
     const QSize ui_size = CurrentUiSize();
     const QSize lib_size = CurrentLibrarySize();
     const auto ui_res = ResolveLayout(*ui_package->ui, current.ui_variant, current.ui_options,
-                                      ui_size.width(), ui_size.height());
+                                      ui_size.width(), ui_size.height(), false);
     const auto lib_res = ResolveLayout(*library_package->library, current.library_variant,
-                                       current.library_options, lib_size.width(), lib_size.height());
+                                       current.library_options, lib_size.width(), lib_size.height(), false);
     if (ui_res.error) {
         LOG_ERROR(Frontend, "Theme '{}' not rebuilt for UI size {}x{}: {} {}", current.ui_id,
                   ui_size.width(), ui_size.height(), ui_res.error->path, ui_res.error->message);
@@ -368,8 +368,15 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         return problem(choice.ui_id, "$.ui.style.widgetStyle",
                        "The widget style is not available in this Qt build");
     }
+    const auto report_clamps = [](const std::string& package, const ResolvedLayout& resolved) {
+        for (const auto& warning : resolved.warnings) {
+            LOG_WARNING(Frontend, "Theme '{}' {} clamped {} -> {}: {}", package,
+                        warning.json_path, warning.raw_value, warning.used_value, warning.message);
+        }
+    };
     const auto ui_res = ResolveLayout(*ui_package->ui, choice.ui_variant, choice.ui_options,
                                       ui_size.width(), ui_size.height());
+    report_clamps(choice.ui_id, ui_res);
     if (ui_res.error) {
         return problem(choice.ui_id, ui_res.error->path, ui_res.error->message);
     }
@@ -380,6 +387,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const auto library_res =
         ResolveLayout(*library_package->library, choice.library_variant, choice.library_options,
                       library_size.width(), library_size.height());
+    report_clamps(choice.library_id, library_res);
     if (library_res.error) {
         return problem(choice.library_id, library_res.error->path, library_res.error->message);
     }

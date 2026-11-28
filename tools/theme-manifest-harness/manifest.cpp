@@ -74,6 +74,35 @@ int main() {
             std::exit(1);
         }
     };
+    {
+        const auto composed = ParseManifest(R"json({
+          "formatVersion": 1, "id": "composed-clamp", "name": "Clamp",
+          "library": {
+            "layout": {"type": "collection", "id": "games", "view": "grid", "minSize": [120, 0]},
+            "options": {
+              "minimum": {"default": "off", "choices": {"off": {},
+                "on": {"patches": [{"target": "games", "set": {"minSize": [200, 0]}}]}}},
+              "maximum": {"default": "off", "choices": {"off": {},
+                "on": {"patches": [{"target": "games", "set": {"maxSize": [150, 0]}}]}}}
+            }
+          }
+        })json");
+        check(std::holds_alternative<ParsedManifest>(composed), "composed clamp fixture parses");
+        const auto& doc = std::get<ParsedManifest>(composed);
+        check(doc.warnings.empty(), "the individual options are valid");
+        const std::map<std::string, std::string> chosen{{"minimum", "on"}, {"maximum", "on"}};
+        const auto probe = ResolveLayout(*doc.manifest.library, "", chosen, 800, 600, false);
+        check(probe.node && probe.node->min_size[0] == 150 && probe.warnings.empty(),
+              "resize probe does not consume a composed clamp warning");
+        const auto applied = ResolveLayout(*doc.manifest.library, "", chosen, 800, 600);
+        check(applied.warnings.size() == 1, "composed clamp warning is reported");
+        const auto& warning = applied.warnings.front();
+        check(warning.json_path == "$.library.layout.minSize[0]" &&
+                  warning.raw_value == "200" && warning.used_value == "150",
+              "composed clamp warning includes path, requested and effective values");
+        const auto resized = ResolveLayout(*doc.manifest.library, "", chosen, 500, 600);
+        check(resized.warnings.empty(), "composed clamp warning is not repeated on resize");
+    }
     const auto fixture = Json::parse(R"json({
         "formatVersion": 1, "id": "lateral", "name": "Lateral",
         "ui": {"style": {"surface": "#121212", "density": "large"}, "layout": {
