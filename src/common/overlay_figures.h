@@ -234,6 +234,25 @@ struct PolicyList {
     return std::to_string(list.non_default) + " non-default";
 }
 
+/// The emulator's environment switches as the overlays show them (user, 2026-11-28): every `EDEN_*` variable but
+/// `EDEN_POLICY` (its policies are listed already), as "NAME=value", sorted, so a screenshot says which experiment keys
+/// were on. `environment` holds "NAME=value" strings (the process environment); anything without '=' is skipped.
+[[nodiscard]] inline std::vector<std::string> EnvironmentSwitches(const std::vector<std::string>& environment) {
+    constexpr std::string_view prefix = "EDEN_";
+    constexpr std::string_view policy = "EDEN_POLICY=";
+    std::vector<std::string> switches;
+    for (const std::string& entry : environment) {
+        const std::string_view view{entry};
+        if (view.substr(0, prefix.size()) != prefix || view.substr(0, policy.size()) == policy ||
+            view.find('=') == std::string_view::npos) {
+            continue;
+        }
+        switches.push_back(entry);
+    }
+    std::sort(switches.begin(), switches.end());
+    return switches;
+}
+
 /// The policies panel's columns, each up to `max_rows` entries joined by '\n': as few columns as hold every entry,
 /// balanced (rows split evenly, the last column the shortest), never cutting one, so a screenshot shows the whole list.
 /// `max_rows` is how many lines fit in the height the panel has; 0 counts as 1.

@@ -177,6 +177,15 @@ TEST_CASE("Overlay policies: the list splits one entry per line and the summary 
     REQUIRE(F::PolicySummary(broken) == "invalid registry");
 }
 
+TEST_CASE("Overlay environment switches: every EDEN_ key but EDEN_POLICY, sorted", "[overlay]") {
+    namespace F = Common::OverlayFigures;
+    REQUIRE(F::EnvironmentSwitches({}).empty());
+    const std::vector<std::string> env{"PATH=C:\\bin", "EDEN_MACRO_COND_POST=1", "EDEN_POLICY=render_thread=off",
+                                       "EDEN_BACK_THREAD_STATS=medio", "EDENX=1", "eden_lower=1", "EDEN_NOVALUE"};
+    REQUIRE(F::EnvironmentSwitches(env) ==
+            std::vector<std::string>{"EDEN_BACK_THREAD_STATS=medio", "EDEN_MACRO_COND_POST=1"});
+}
+
 TEST_CASE("Overlay policies: the panel adds columns instead of cutting, balanced", "[overlay]") {
     namespace F = Common::OverlayFigures;
     REQUIRE(F::PolicyColumns({}, 10).empty());

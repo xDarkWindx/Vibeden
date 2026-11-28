@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <string>
+#include <vector>
 
 #include <QChart>
 #include <QChartView>
@@ -24,6 +26,7 @@
 #include <QGraphicsLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QProcessEnvironment>
 #include <QLineSeries>
 #include <QMouseEvent>
 #include <QPainter>
@@ -259,12 +262,32 @@ void PerformanceOverlay::updateStats(const Core::PerfStatsResults& results,
     updateContext();
 }
 
+namespace {
+// The process environment as "NAME=value" strings, for Common::OverlayFigures::EnvironmentSwitches. Read once: the
+// emulator reads its keys at start, so a later change would not be what ran.
+const std::vector<std::string>& EnvironmentEntries() {
+    static const std::vector<std::string> entries = [] {
+        std::vector<std::string> list;
+        for (const QString& entry : QProcessEnvironment::systemEnvironment().toStringList()) {
+            list.push_back(entry.toStdString());
+        }
+        return list;
+    }();
+    return entries;
+}
+} // namespace
+
 void PerformanceOverlay::updateContext() {
     namespace F = Common::OverlayFigures;
     // Only the count here: the whole list is the policies panel's (PoliciesOverlay), so a long profile does not push
     // this overlay off the window.
-    const QString policyText = tr("policies: %1").arg(
+    // The environment switches (EDEN_* but EDEN_POLICY) are counted next to the policies: the panel lists them.
+    const std::size_t env_count = F::EnvironmentSwitches(EnvironmentEntries()).size();
+    QString policyText = tr("policies: %1").arg(
         QString::fromStdString(F::PolicySummary(F::SplitPolicies(Core::Policy::NonDefaultPolicies()))));
+    if (env_count != 0) {
+        policyText += tr(" | env: %1").arg(env_count);
+    }
     const auto up = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_gameStart);
     const QString statsText = tr("stats: %1").arg(QString::fromStdString(VideoCommon::BackStats::SelectionDescription()));
     const QString upText = tr("up %1:%2")
@@ -389,8 +412,16 @@ void PoliciesOverlay::showEvent(QShowEvent* event) {
 
 void PoliciesOverlay::updatePolicies() {
     namespace F = Common::OverlayFigures;
-    const F::PolicyList list = F::SplitPolicies(Core::Policy::NonDefaultPolicies());
-    m_title->setText(list.entries.empty() ? tr("policies: default") : tr("policies"));
+    F::PolicyList list = F::SplitPolicies(Core::Policy::NonDefaultPolicies());
+    // The EDEN_* environment switches go under the policies (user, 2026-11-28): experiment keys are not policies, and a
+    // screenshot has to show them too.
+    const std::vector<std::string> env = F::EnvironmentSwitches(EnvironmentEntries());
+    const bool no_policies = list.entries.empty();
+    list.entries.insert(list.entries.end(), env.begin(), env.end());
+    m_title->setText(list.entries.empty() ? tr("policies: default")
+                     : no_policies          ? tr("policies: default; environment")
+                     : env.empty()          ? tr("policies")
+                                            : tr("policies; environment"));
 
     // Lines that fit in the game's height under the title: more columns instead of a cut list.
     const QWidget* area = !m_anchor.isNull() && m_anchor->isVisible() ? m_anchor.data() : m_mainWindow;
