@@ -248,7 +248,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/buffer_cache/cache_buffer_size.h` | faixa de alocação de buffer do cache conferida contra estouro (`CheckedCacheBufferRange`), para a alocação e a união de sobreposições |
 | `src/video_core/buffer_cache/list_page_copies.h` | `Table<Staging>` das cópias de produtor das páginas de lista (draw-path-plan.md 32.42 LW-2): `NoteMutation` por `MutationKind`, `RecordCopy`, `CanUseCopy`, `CollectRetireable`, `TickSubmitted`; puro |
 | `src/video_core/buffer_cache/gpu_written_registry.h` | `GpuWrittenRegistry` (gpu-produced-data-plan.md 15.25): bits e proveniência pela marca, páginas de lista; `RetireCpuWrite` (15.36); puro |
-| `src/video_core/buffer_cache/held_write_mirror.h` | `HeldWriteMirror` (draw-path-plan.md 11): bits sem trava da resposta "segurada"; `NoteCollected`, `AnyListed` (EXP35) |
+| `src/video_core/buffer_cache/held_write_mirror.h` | `HeldWriteMirror` (draw-path-plan.md 11): bits sem trava da resposta "segurada"; `NoteCollected`, `AnyListed` (EXP35); `NoteCollectedBy`, `PendingMirror` e o recheck com fence (10.65.1) |
 | `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`) e `NO_TABLE_ENTRY` |
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
 
@@ -293,8 +293,8 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/gpu_wait_origins.h` | GW: esperas de GPU fora da trás por origem; puro |
 | `src/video_core/guest_callback_stats.h` | 19.1: chamadas do JIT por núcleo do jogo e sua linha; puro |
 | `src/video_core/unified_memory_eligibility.h` | UM-1 (docs/unified-memory-plan.md 4.2), só estatística: elegibilidade dos bindings à memória do jogo, tabela de páginas escritas e linha; puro |
-| `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); puro |
-| `src/video_core/held_write_answer.h` | `PlanHeldWrite`, `HeldMirrorAnswer` (draw-path-plan.md 11), `CollectMode`, `CollectsWithoutLock` (EXP35, 10.53); puro |
+| `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); `AnyAcquire`, `SessionCleanMemoGpuEpoch` (10.65.1); puro |
+| `src/video_core/held_write_answer.h` | `PlanHeldWrite`, `HeldMirrorAnswer` (draw-path-plan.md 11), `CollectMode`, `CollectsWithoutLock` (EXP35, 10.53), `CollectedIsClean`, `IsWholeCleanPage` (10.65.1); puro |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
 | `src/video_core/health.h` | R5 (docs/architecture-plan.md 12.6.6): the health signs of a session (`VIDEO_HEALTH_SIGNS`: storage, textures, rejections; `NoteHealth`, only inside failing branches), the translation degradations summed per session (`NoteProgramHealth`, a ledger that counts a program hash once), `BeginHealthSession`, `TakeHealthSnapshot` and `FormatHealth`, the text of the `[Health]` block; pure |
 | `src/video_core/health.cpp` | R5: `ReportHealth`, the `[Health]` block logged once per session (called by `System::ShutdownMainProcess`) |

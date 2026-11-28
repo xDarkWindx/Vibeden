@@ -1102,3 +1102,4 @@ Colunas: data; commit(s); item; quem; o que rodou; o que não rodou e por quê; 
 =======
 | 2026-11-27 | `ee48572c` | Parecer do delta de D1 | revisor | sonda C++ otimizada, 3 casos. A cópia sinalizada pode sobrescrever e escapar da comparação. Zip de 10.52 confirma sobreposições em Ocarina | memória da sonda modelada. Logs não determinam o valor gravado. Sem nova rodada Vulkan ou Windows | `critical-path-study.md` 10.67 |
 >>>>>>> origin/dev
+| 2026-11-28 | `605c6da..aa8e632` (4) + relato | EXP35 delta (10.65.1): host_ptr, LW-B1 com fence, `CollectPage`/`MemoEpoch`, memo de página limpa | codador | list-diag 143 nos 3 builds, gwl 100+24 (litmus), policy 146, back-stats 48/1286, stats-sites 122/0, mutantes 54/54 (controles 0), msvc-check 0 | `memory.cpp`, `vk_*` sem build nem jogo; ganho, imagem e `slow writes/s` só no Windows; fence da frente não testável no x86 | `critical-path-study.md` 10.70 |
