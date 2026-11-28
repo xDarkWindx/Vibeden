@@ -394,24 +394,12 @@ inline constexpr std::array<Machine::Mode, 3> kE2SamplesBudgetModes{{
      "experiment: e2-2a plus a packet paid at the limit of a tail's steps or reports instead of a lend; the samples "
      "counter then seals on the render thread"},
 }};
-// flush_clean_on_e (docs/critical-path-study.md 10.60; video_core/flush_clean_on_e.h), a declared performance experiment
-// (AGENTS.md 4.1), only with render_thread=on: E answers a flush (FlushRegion, MustFlushRegion) it tests clean by itself,
-// without catching R up first. "off" is the path of before. "on": the buffer half is clean when no page of the range was
-// written by the GPU (SessionGpuWrittenPages), the query half when no page holds a counter report, the texture half only
-// with R caught up and no page that ever held an image. Needs gpu_written_lists=cut or indirect (the bits are its).
-// Destiny: promoted or removed after its A/B (windows-pending.md). Read once when the Vulkan rasterizer is created. No alias.
-inline constexpr std::array<Machine::Mode, 2> kFlushCleanOnEModes{{
-    {"off", "compat", ""},
-    {"on", "experimental",
-     "experiment: render_thread=on only; a flush E finds clean (no GPU-written page, no report, no image with R caught "
-     "up) is answered without catching R up; a page the GPU is about to write is marked by E first"},
-}};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
 // native_acquire_answer (docs/draw-path-plan.md 27, C-3) is gone (28.2, C3-B1: its verify mode read the semaphore word
 // before the drain, racing a guest CPU store): an EDEN_POLICY item that names it is an unknown policy, an error, and
 // EDEN_POLICY is not applied.
-inline constexpr std::array<Machine::Entry, 27> kEntries{{
+inline constexpr std::array<Machine::Entry, 26> kEntries{{
     {"held_write_grain",
      kGrainModes,
      0,
@@ -445,7 +433,6 @@ inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"flush_clean_on_e", kFlushCleanOnEModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
@@ -497,10 +484,6 @@ enum class DiagCeiling : std::uint8_t { Off = 0, EarlyNoFlush = 1 };
 /// Projection of e2_samples_budget, in the order of its modes (docs/critical-path-study.md 10.37.2;
 /// video_core/e2_samples_budget.h Mode takes the same values).
 enum class E2SamplesBudget : std::uint8_t { Off = 0, Zpass = 1, Full = 2 };
-
-/// Projection of flush_clean_on_e, in the order of its modes (docs/critical-path-study.md 10.60;
-/// video_core/flush_clean_on_e.h Mode takes the same values).
-enum class FlushCleanOnE : std::uint8_t { Off = 0, On = 1 };
 
 /// Projection of held_write_answer, in the order of its modes (video_core/held_write_answer.h HeldWriteMode takes the same
 /// values). Lock and Mirror are the paths of before EXP35; the two Collect modes keep the mirror (docs/critical-path-study.md
@@ -564,8 +547,6 @@ struct Snapshot {
     DiagCeiling diag_ceiling;
     /// e2_samples_budget (docs/critical-path-study.md 10.37.2): the mode (E2SamplesBudget).
     E2SamplesBudget e2_samples_budget;
-    /// flush_clean_on_e (docs/critical-path-study.md 10.60): the mode (FlushCleanOnE).
-    FlushCleanOnE flush_clean_on_e;
     /// held_write_answer: the mode (HeldWriteAnswer); held_write_answer_mirror above is true for every mode but Lock.
     HeldWriteAnswer held_write_answer;
 };
@@ -646,14 +627,13 @@ Snapshot Resolve(Reader&& reader) {
     const auto native_read_back = static_cast<NativeReadBack>(Sel(resolution, "native_read_back").mode);
     const auto diag_ceiling = static_cast<DiagCeiling>(Sel(resolution, "diag_ceiling").mode);
     const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
-    const auto flush_clean_on_e = static_cast<FlushCleanOnE>(Sel(resolution, "flush_clean_on_e").mode);
     const auto held_write_answer = static_cast<HeldWriteAnswer>(Sel(resolution, "held_write_answer").mode);
     return {std::move(resolution), std::move(typed), discard_contained, native_nanoseconds, barrier_noop, float_arm_accept, table_pointers, form_bits_warn, acquire_fences, pipeline_cache, gpu_written_lists_cut, held_write_answer_mirror,
             macro_memory_reads, diag_skip, guest_counter_plain, gpu_list_reads, superseded_targets_sweep,
             render_thread, acquire_answer, gpu_thread_placement_pin,
             capture_compat, macro_query_reads_stale, collector_reach_skip_free, acquire_equal_latched,
             gpu_written_lists_indirect, native_read_back,
-            diag_ceiling, e2_samples_budget, flush_clean_on_e, held_write_answer};
+            diag_ceiling, e2_samples_budget, held_write_answer};
 }
 
 inline std::optional<std::string> ReadEnvironment(std::string_view name) {

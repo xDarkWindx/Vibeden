@@ -105,7 +105,6 @@ add_executable(tests
     video_core/diag_skip.cpp
     video_core/diag_ceiling.cpp
     video_core/e2_samples_budget.cpp
-    video_core/flush_clean_on_e.cpp
     video_core/gpu_thread_placement.cpp
     video_core/draw_shortcuts.cpp
     video_core/ring_shortcuts.cpp

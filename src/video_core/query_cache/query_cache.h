@@ -429,11 +429,6 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         if (QuietPages* const quiet = SessionQuietPages()) {
             quiet->Arm(cpu_addr, 16);
         }
-        // docs/critical-path-study.md 10.60 (flush_clean_on_e): the page filter of E's clean flush test, before the report is
-        // findable in the cache.
-        if (report_pages) {
-            report_pages->Mark(cpu_addr, 16);
-        }
         auto it1 = cached_queries.try_emplace(cont_addr);
         auto& sub_container = it1.first->second;
         auto it_current = sub_container.find(base);

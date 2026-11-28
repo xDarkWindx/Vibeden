@@ -20,7 +20,6 @@
 #include "video_core/back_thread_stats.h"
 #include "video_core/buffer_commands.h"
 #include "video_core/e2_samples_budget.h"
-#include "video_core/flush_clean_on_e.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
@@ -1835,13 +1834,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    answer_mode == Core::Policy::HeldWriteAnswer::CollectClean ? "collect-clean" : "collect-all", per_s(collected),
                    per_s(acquires), per_s(acquires_unapplied), per_s(apply_skipped), per_s(apply_caught_up), per_s(memo_hits),
                    per_s(memo_misses), per_s(clean_pages), clean_became_gpu);
-    }
-    // docs/critical-path-study.md 10.60: only with flush_clean_on_e not off, the flushes E tested and what held each one. Medium
-    // level (counted while the line prints), taken every window.
-    if (const auto flush_clean_mode = static_cast<FlushCleanOnE::Mode>(Core::Policy::Session().flush_clean_on_e);
-        flush_clean_mode != FlushCleanOnE::Mode::Off) {
-        STATS_LINE(Perf, Medium, false, "{}",
-                   FlushCleanOnE::FormatLine(FlushCleanOnE::counters.Take(), seconds, flush_clean_mode));
     }
     // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. 3.38: counted while
     // the line prints (medium level).

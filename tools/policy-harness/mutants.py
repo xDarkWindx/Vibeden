@@ -32,7 +32,6 @@ GTP = "video_core/gpu_thread_placement.h"
 RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
-FCE = "video_core/flush_clean_on_e.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -186,38 +185,6 @@ MUTATIONS = [
     ("e2sb-full-note-missing", REGISTRY, r'"experiment: e2-2a plus a packet paid at the limit of a tail\'s steps or reports instead of a lend; the samples "\n     "counter then seals on the render thread"', '""'),
     ("e2sb-projection-reads-neighbour", REGISTRY, r'static_cast<E2SamplesBudget>\(Sel\(resolution, "e2_samples_budget"\)\.mode\)', 'static_cast<E2SamplesBudget>(Sel(resolution, "diag_ceiling").mode)'),
     ("e2sb-enum-order-swapped", REGISTRY, r'Off = 0, Zpass = 1, Full = 2', 'Off = 0, Zpass = 2, Full = 1'),
-    # flush_clean_on_e (docs/critical-path-study.md 10.60), the registry entry and the projection. Each mutant keeps the use of
-    # what it neutralises (-Werror: an unused parameter does not compile and the executor counts it as an error).
-    ("fce-default-on", REGISTRY, r'kFlushCleanOnEModes, 0,', 'kFlushCleanOnEModes, 1,'),
-    ("fce-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "experiment: render_thread=on only; a flush E', '{"on", "compat",\n     "experiment: render_thread=on only; a flush E'),
-    ("fce-on-named-true", REGISTRY, r'\{"on", "experimental",\n     "experiment: render_thread=on only; a flush E', '{"true", "experimental",\n     "experiment: render_thread=on only; a flush E'),
-    ("fce-on-note-missing", REGISTRY, r'"experiment: render_thread=on only; a flush E finds clean \(no GPU-written page, no report, no image with R caught "\n     "up\) is answered without catching R up; a page the GPU is about to write is marked by E first"', '""'),
-    ("fce-projection-reads-neighbour", REGISTRY, r'static_cast<FlushCleanOnE>\(Sel\(resolution, "flush_clean_on_e"\)\.mode\)', 'static_cast<FlushCleanOnE>(Sel(resolution, "e2_samples_budget").mode)'),
-    ("fce-enum-order-swapped", REGISTRY, r'enum class FlushCleanOnE : std::uint8_t \{ Off = 0, On = 1 \};', 'enum class FlushCleanOnE : std::uint8_t { Off = 1, On = 0 };'),
-    # flush_clean_on_e: the pure decision, the counters and the line.
-    ("fce-off-answers", FCE, r'if \(mode == Mode::Off \|\|', 'if ((mode == Mode::Off && false) ||'),
-    ("fce-off-thread-answers", FCE, r'\|\| !on_engine \|\|', '|| (!on_engine && false) ||'),
-    ("fce-zero-address-tested", FCE, r'\|\| addr == 0 \|\|', '|| (addr == 0 && false) ||'),
-    ("fce-zero-size-tested", FCE, r'\|\| size == 0 \|\|', '|| (size == 0 && false) ||'),
-    ("fce-no-half-answers", FCE, r'\|\| !halves\.Any\(\)\) \{', '|| (!halves.Any() && false)) {'),
-    ("fce-buffer-ignored", FCE, r'if \(halves\.buffer && written\(addr, size\)\) \{', 'if (halves.buffer && (written(addr, size) && false)) {'),
-    ("fce-buffer-asked-unasked", FCE, r'if \(halves\.buffer && written\(addr, size\)\) \{', 'if ((halves.buffer || true) && written(addr, size)) {'),
-    ("fce-query-ignored", FCE, r'if \(halves\.query && report\(addr, size\)\) \{', 'if (halves.query && (report(addr, size) && false)) {'),
-    ("fce-query-asked-unasked", FCE, r'if \(halves\.query && report\(addr, size\)\) \{', 'if ((halves.query || true) && report(addr, size)) {'),
-    ("fce-texture-behind-ignored", FCE, r'if \(behind\(\)\) \{', 'if (behind() && false) {'),
-    ("fce-texture-image-ignored", FCE, r'if \(image\(addr, size\)\) \{', 'if (image(addr, size) && false) {'),
-    ("fce-texture-image-before-behind", FCE, r'if \(behind\(\)\) \{\n            return Verdict::HeldTextureBehind;\n        \}\n        if \(image\(addr, size\)\) \{\n            return Verdict::HeldTextureImage;\n        \}', 'if (image(addr, size)) {\n            return Verdict::HeldTextureImage;\n        }\n        if (behind()) {\n            return Verdict::HeldTextureBehind;\n        }'),
-    ("fce-texture-unasked", FCE, r'if \(halves\.texture\) \{', 'if (halves.texture || true) {'),
-    ("fce-query-before-buffer", FCE, r'    if \(halves\.buffer && written\(addr, size\)\) \{\n        return Verdict::HeldBuffer;\n    \}\n    if \(halves\.query && report\(addr, size\)\) \{\n        return Verdict::HeldQuery;\n    \}\n', '    if (halves.query && report(addr, size)) {\n        return Verdict::HeldQuery;\n    }\n    if (halves.buffer && written(addr, size)) {\n        return Verdict::HeldBuffer;\n    }\n'),
-    ("fce-note-counts-untested", FCE, r'if \(verdict == Verdict::NotTested\) \{\n            return;\n        \}', 'if (verdict == Verdict::NotTested && false) {\n            return;\n        }'),
-    ("fce-note-skip-not-tested", FCE, r'Add\(tested, 1\);\n        switch', 'Add(tested, verdict == Verdict::Skip ? 0 : 1);\n        switch'),
-    ("fce-note-query-as-buffer", FCE, r'case Verdict::HeldQuery:\n            Add\(held_query, 1\);', 'case Verdict::HeldQuery:\n            Add(held_buffer, 1);'),
-    ("fce-note-image-as-behind", FCE, r'case Verdict::HeldTextureImage:\n            Add\(held_texture_image, 1\);', 'case Verdict::HeldTextureImage:\n            Add(held_texture_behind, 1);'),
-    ("fce-take-keeps-skipped", FCE, r's\.skipped = take\(skipped\);', 's.skipped = skipped.load(std::memory_order_relaxed);'),
-    ("fce-take-drops-other-thread", FCE, r's\.other_thread = take\(other_thread\);', 'take(other_thread);'),
-    ("fce-line-swaps-held", FCE, r'", query " \+\n           per_second\(c\.held_query\)', '", query " +\n           per_second(c.held_buffer)'),
-    ("fce-name-on-wrong", FCE, r'return mode == Mode::On \? "on" : "off";', 'return mode == Mode::On ? "yes" : "off";'),
-    ("fce-enum-order-swapped-pure", FCE, r'enum class Mode : unsigned char \{ Off = 0, On = 1 \};', 'enum class Mode : unsigned char { Off = 1, On = 0 };'),
     # The retired e2_draw_path (docs/critical-path-study.md 10.55): an entry with its name back makes it a valid policy.
     ("retired-e2-draw-path-named", REGISTRY, r'Machine::Entry, 26> kEntries\{\{', 'Machine::Entry, 27> kEntries{{\n    {"e2_draw_path", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},'),
     # diag_skip (docs/draw-path-plan.md 16.1), the registry entry and the pure decisions.
@@ -471,7 +438,6 @@ def compile_binary(directory):
                str(ROOT / "src/tests/video_core/read_traps.cpp"),
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
-               str(ROOT / "src/tests/video_core/flush_clean_on_e.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

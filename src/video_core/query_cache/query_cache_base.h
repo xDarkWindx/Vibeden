@@ -7,7 +7,6 @@
 #pragma once
 
 #include <functional>
-#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -18,7 +17,6 @@
 #include "common/bit_field.h"
 #include "common/common_types.h"
 #include "video_core/control/channel_state_cache.h"
-#include "video_core/gpu_written_pages.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/query_cache/query_base.h"
 #include "video_core/query_cache/types.h"
@@ -73,22 +71,6 @@ public:
         bool found = false;
         IterateCache<false>(addr, size, [&found](QueryLocation) { found = true; });
         return found;
-    }
-
-    /// docs/critical-path-study.md 10.60 (flush_clean_on_e): from now on every report this cache registers marks the pages of
-    /// its word (sticky, under the cache lock, in the critical section that registers it), so E can tell without the lock
-    /// that no report lies in a range. Called once by the rasterizer before any report is registered; without it the filter
-    /// does not exist and AnyReportPage answers true (a caller cannot rule a report out).
-    void EnableReportPages() {
-        if (!report_pages) {
-            report_pages = std::make_unique<VideoCommon::GpuWrittenPages>();
-        }
-    }
-
-    /// False only when no report this cache registered (or will register: the marks are made at the registration) has a
-    /// page in [addr, addr + size). Any thread, no lock. True without EnableReportPages.
-    [[nodiscard]] bool AnyReportPage(VAddr addr, std::size_t size) const {
-        return report_pages == nullptr || report_pages->Any(addr, size);
     }
 
     void FlushRegion(VAddr addr, std::size_t size) {
@@ -212,9 +194,6 @@ protected:
 
     ::Common::unordered_map<u64, ::Common::unordered_map<u32, QueryLocation>> cached_queries;
     std::mutex cache_mutex;
-    /// The pages of every registered report, only after EnableReportPages (flush_clean_on_e); null otherwise. Written under
-    /// cache_mutex by the registration, read by E without it.
-    std::unique_ptr<VideoCommon::GpuWrittenPages> report_pages;
 
     struct QueryCacheBaseImpl;
     friend struct QueryCacheBaseImpl;
