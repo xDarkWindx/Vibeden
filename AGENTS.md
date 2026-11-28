@@ -93,14 +93,13 @@ um: `docs/roles/`.
   sincronização): exato selecionável, modo no log, contador. **Pode ser o padrão sem colateral grave** (imagem
   errada, travamento, jogo de referência pior); com colateral, só selecionável. Resíduo teórico, sem caso em jogo, é
   deixa declarada e não trava a fila.
-- **Forks primeiro, pela ponta mais nova (última tag ou branch de release)**, depois de `docs/findings.md` e
-  `docs/perf-ledger.md` 6. Porte próprio quando toca contrato, dono, thread ou padrão existente; em bloco quando é
-  praticamente independente; **sempre melhorado** em desempenho e desenho (`docs/roles/coder.md` 2). Só leitura:
-  `zortos293/lichii`, `Djihads80/eglantine`, `Eglantine-Community/Eglantine`, as cópias `xDarkWindx/xFritchx` (`main`)
-  e `xDarkWindx/xLichx` (`nx2`), que pedem `add_repo` (`docs/reference/README.md`). Lichii: generalista, compara
-  primeiro e vence em conflito. Fritchii: referência de imagem do Ocarina; o que só existe nele é conferido antes
-  (pode ser ajuste por título). **Referência não é teto:** remendo por título, fora da arquitetura, acima do orçamento
-  ou inexistente, desenha-se aqui e o doc diz o que a referência faz e por que não foi seguida.
+- **Forks primeiro, só na ponta mais nova (`xLichx` `nx2` e `xFritchx` `main` / v6.5; nunca `v5.8.4`)**, após
+  `docs/findings.md` e `docs/perf-ledger.md` 6. Porte próprio em contrato, dono, thread ou padrão; em bloco só se
+  independente; **sempre melhorado** (`docs/roles/coder.md` 2). Só leitura: `zortos293/lichii`, `Djihads80/eglantine`,
+  `Eglantine-Community/Eglantine`, `xDarkWindx/xFritchx` (`main`) e `xDarkWindx/xLichx` (`nx2`), via `add_repo`
+  (`docs/reference/README.md`). Lichii: generalista, compara primeiro e vence em conflito. Fritchii: referência de
+  imagem do Ocarina; o que só existe nele confere-se antes (pode ser ajuste por título). **Referência não é teto:**
+  remendo por título, fora da arquitetura, acima do orçamento ou ausente desenha-se aqui explicando por quê.
 - Escolha de comportamento é política registrada, não variável solta (chave temporária: 5.7); `docs/env-switches.md`
   tem a lista e muda no commit que lê a chave.
 - Diagnóstico desligado por padrão; nada no caminho quente sem um teste barato de "ligado", e ainda medido.

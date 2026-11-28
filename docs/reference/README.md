@@ -47,17 +47,19 @@ o histórico completo, 31.055 commits) e o Software Heritage (origem `https://gi
 de 2026-11-12). Um fork com o nome Fritchii não é automaticamente igual ao original: confira pelo SHA
 (`git ls-remote <fork> | grep 4f5c5314`); o `ZuanCrisp/Fritchii`, por exemplo, tem as tags em outros SHAs.
 
-**Cópias do usuário (2026-11-13), que passam a ser a fonte viva dos dois forks:**
+**Cópias do usuário (atualizadas em 2026-11-28), que são as ÚNICAS fontes ativas dos dois forks:**
 
-| Repositório | O que é | Conferência (2026-11-13, por SHA e por diff) |
+> **Regra do usuário (2026-11-28):** usar **somente as últimas versões dos dois forks** (`xDarkWindx/xLichx` `nx2` e
+> `xDarkWindx/xFritchx` `main`, hoje em `fritchii-v6.5`), **nunca `fritchii-v5.8.4`**. A subpasta
+> `fritchii-v5.8.4-4f5c531/` acima fica apenas como arquivo histórico para auditoria de citações antigas, não para
+> pesquisa ou porte novo.
+
+| Repositório | O que é | Conferência (por SHA e por diff) |
 | --- | --- | --- |
-| `xDarkWindx/xFritchx`, branch `main`, `85c513f2` (autor `giangero1`, 2026-11-12), guardado também no branch `giangero1-v5.8.4`. **Branch `fritchii-v6`, `c36d853a` (Frizti, 2026-11-18):** a tag `fritchii-v6` do `Frizti/Fritchii` (que voltou a responder em 2026-11-18; a `fritchii-v5.8.4` de lá é `4f5c5314`, o mesmo SHA), empurrada com o histórico completo; descende da `fritchii-v5.8.4`, não do `main` (sem o `DontInline` em compute nem o carry da query de samples). A tag e o `main` na v6 ficaram pendentes (o proxy recusa o push de tag; o force-push do `main` pede a permissão do usuário) | Fritchii **um passo depois** da `fritchii-v5.8.4`; sem tags, e o histórico não foi conferido (só a ponta foi lida) | contra `4f5c5314`: 5 arquivos diferentes (`README.md`, três de código, um teste). A diferença de `src/` está em `fritchii-v5.8.4-4f5c531/delta-v5.8.4-to-xfritchx-85c513f2.patch`. O commit `85c513f2` não está no histórico do fork `FermataRest/Fritchii` até a tag, então não dá para dizer por SHA que é do autor original; o conteúdo é o da tag mais essa diferença |
-| `xDarkWindx/xLichx`, branch `nx2`, `87d84d51` (Zortos, 2026-11-13, `#1589`) | cópia do `zortos293/lichii` | o commit `87d84d51` é o segundo do `nx2` do `zortos293/lichii` na leitura de 2026-11-13 (a ponta de lá era `f1cd98c1`): mesmo SHA, mesmo conteúdo e histórico |
+| `xDarkWindx/xFritchx`, branch `main`, `15345d1` (merge de `Frizti/Fritchii` tag `fritchii-v6.5`, `61fa4fdd`, 2026-11-28) | cópia do `Frizti/Fritchii` na release mais nova (`fritchii-v6.5`, 104 commits após `v6.2`) | conferido em 2026-11-28: `git diff 61fa4fdd HEAD` vazio (árvore idêntica byte a byte à tag `fritchii-v6.5`); branches antigos (`giangero1-v5.8.4`, `fritchii-v6`) não se usam |
+| `xDarkWindx/xLichx`, branch `nx2`, `d17f0eee` (Zortos, 2026-11-27, `#2622`) | cópia do `zortos293/lichii` na ponta mais nova de `nx2` (264 commits após `1d471c6`) | conferido em 2026-11-28: avanço direto (`--ff-only`) a partir de `zortos293/lichii` `nx2`; mesmo SHA, conteúdo e histórico |
 
-**Fonte primária de pesquisa: o Lichii (usuário, 2026-11-17).** Todo levantamento começa pelo `xLichx` (`nx2`), na ponta mais nova que a cópia tiver; o Fritchii só depois, e só para o que o Lichii não tem. Motivo: 43 FPS na sacada do Ocarina e 22 na praça do FE no `build-341` (`performance-roadmap.md` 1). A cópia está fora da rede de forks do `zortos293/lichii`: quem a atualiza é o usuário, com um remoto `upstream` e `git push` do `nx2` e das tags; antes de ler, confira a ponta contra a build que o usuário mediu.
-
-Os dois precisam estar anexados à sessão para serem lidos (`add_repo`, acesso de leitura). O `Frizti/Fritchii` e o
-`Frizti/Lichii` não respondem desta rede desde 2026-11-13 (o usuário confirma o `Frizti/Lichii` como desativado pelo dono).
+**Fonte primária de pesquisa: o Lichii (usuário, 2026-11-17).** Todo levantamento começa pelo `xLichx` (`nx2`), na ponta mais nova; o `xFritchx` (`main` / `fritchii-v6.5`) só depois, e só para o que o Lichii não tem. Antes de pesquisar, confira se há commits novos nos dois remotos. Os dois precisam estar anexados à sessão para serem lidos (`add_repo`, acesso de leitura).
 
 O que a diferença do `xFritchx` traz, para quem for ler (nada portado): em `vk_query_cache.cpp`, a query de samples que passa
 de 4 bancos (1.024 slots) sem reset nem report deixa de **zerar** a contagem e passa a **carregá-la** para uma query nova
