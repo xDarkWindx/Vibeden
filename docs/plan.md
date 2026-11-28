@@ -16,29 +16,29 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | --- | --- | --- | --- | --- |
 | 1 | **EXP35** (`held_write_answer=collect-clean\|collect-all`; `OnCPUWrite` do FE `~800 ms/s`) | delta `entregue` (`10.70`), pré-revisado (`10.71`); A/B com o testador; sai se o FE não ficar ≥ 1,0 ms abaixo do `mirror`; peças 1 e 2 (caminho padrão) com o revisor | testador, revisor | `critical-path-study.md` 10.62, 10.70, 10.71 |
 | 2 | **`OCCL_LEAN`** (pipeline irmão sem estágio de fragmento; sensor: 47% dos draws do FE, 37% do Ocarina) + **`flush_clean_on_e`** (`ONEF_FLUSH_E`) | os dois `entregue` (`10.68`, `10.63`), pré-revisados (`10.69`, `10.64`); A/B com o testador | testador | `critical-path-study.md` 10.63, 10.68, 10.69 |
-| 3 | **Reuso O(1) do slice de fast-UBO** (`UniformRangeKept` do `xLichx` / `EXP92` do `xFritchx`) + LRU tocada 1× por quadro (`EXP18=4`), contra os `70 ms/s` de `BindHostGraphicsUniformBuffer` | `aberto`; o `EXP9`/`BANK_FLAGGED` não se aplica aqui (`10.57`) | Neon, depois codador | `critical-path-study.md` 10.57 |
-| 4 | **PGO (SL-0)** e o censo do `GetFlushArea` (`Cache locks: other` 271,8 ms/s no Ocarina); `OP_DISPATCH` saiu (teto ~0,3–0,5 ms, `10.65.3`) | `aberto`; o PGO pode rodar quando o usuário estiver no PC | usuário / Neon | `critical-path-study.md` 10.65.3; `windows-pending.md` |
-| 5 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
-| 6 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
+| 3 | **Lote de pequenas mudanças provadas** (dos forks mais novos: `xLichx` `nx2` `d17f0eee` e `xFritchx` `main` / v6.5 `15345d1`, sem `if` por jogo), começando depois da rodada atual: reuso O(1) de fast-UBO (`UniformRangeKept`/`EXP92`) + `EXP18=4` + cortes exatos no draw de `E` + censo/espelho de `GetFlushArea` (`EXP86`) | `aberto`; entra **em lote**, barato e descartável (`AGENTS.md` 4.1, 2026-11-28) assim que a rodada atual (`EXP35` delta, `OCCL_LEAN`, `flush_clean_on_e`) fechar | Neon, depois codador | `critical-path-study.md` 10.57, 10.65.3; `reference/README.md` |
+| 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
+| 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
 Fechado nesta rodada: **E2** (`E2-1` e `E2-3` apagados em `10.55`, sem ganho; `E2-2` fica `off` como fundação, sem
-custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (tetos `0,0 ms`).
+custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (tetos `0,0 ms`). **`OP_DISPATCH`** saiu
+(`10.65.3`). **PGO (`SL-0`)** fica fora da régua de comparação (usuário, 2026-11-28: "PGO é cheat").
 
 ## 2. Em foco
 
-- **EXP35:** o A/B decide (`mirror` contra `collect-clean` contra `collect-all`); `slow writes/s` diz se entra o memo
-  de 64 B (`10.56` item 3).
-- **`OCCL_LEAN` + `ONEF_FLUSH_E`:** maior alavanca medida nos dois jogos; regra geral de hardware, sem `if` por jogo.
+- **Rodada atual no testador:** `EXP35` (delta `10.70`), `OCCL_LEAN` (`10.68`) e `flush_clean_on_e` (`10.63`).
+- **Depois da rodada atual:** portar **em lote** as pequenas mudanças já provadas nas últimas versões de `xLichx` (`nx2`) e
+  `xFritchx` (`main` / v6.5), seguindo a diretriz nova de experimento barato e descartável (`AGENTS.md` 4.1).
 
 ## 3. Esperando
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Sem codador em curso; próximo: o que o Neon desenhar (D1-B1, fast-UBO) | `inbox/coder.md` |
-| Neon | (1) Desenho do D1-B1 (`10.67`, `10.69`); (2) reuso de fast-UBO (item 3); (3) censo do `GetFlushArea` (item 4) | `critical-path-study.md` 10.57, 10.65.3, 10.69 |
+| Planejador (subagentes) | Sem codador em curso; após a rodada atual, despachar em lote as pequenas mudanças provadas no formato barato (`tempo` / `getenv` curto) | `inbox/coder.md` |
+| Neon | (1) Desenho do D1-B1 (`10.67`, `10.69`); (2) lista enxuta do lote de pequenas mudanças provadas (`xLichx` `nx2` / `xFritchx` v6.5) após a rodada atual | `critical-path-study.md` 10.57, 10.65.3, 10.69 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Testador | Uma rodada: `OCCL_LEAN`, `flush_clean_on_e` e o delta do EXP35 | `handoff-tester.md` |
-| Usuário (Windows) | PGO (SL-0) quando puder; imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
+| Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
 
@@ -50,7 +50,8 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | --- | --- |
 | Velocidade e compatibilidade vencem arquitetura rígida; na dúvida, o rápido | `AGENTS.md` 1 e 4.1 |
 | **Um planejador só** (exceto UI): desempenho, command lists escritas pela GPU, shaders, adaptações do Zelda e refatoração rumo ao `main` ficam com o mesmo planejador | `draw-path-plan.md` 25.2 |
-| **Desempenho começa por experimento** (usuário, 2026-11-22): política desligada por padrão no `dev`, sem rodada de desenho nem revisão prévia, podendo seguir a referência; com ganho medido e imagem certa promove-se (desenho curto, testes, revisão do diff em lote, A/B); sem ganho apaga-se. [B] pede o caminho até o efeito | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/reviewer.md` 1 e 2 |
+| **Experimento de desempenho = barato e descartável** (usuário, 2026-11-28, atualiza 2026-11-22): no `tempo` ou atrás de chave `getenv` curta (~20 linhas, desligada por padrão, 1 linha de log), passa só por `msvc-check` + harnesses existentes → 1 build no Windows → mede. Deu < 1 ms: `git reset` / apaga em 10 s. **Só depois** de provar ganho real no jogo entra em `policy_registry`, harnesses/mutantes novos, docs/índices e revisão | `AGENTS.md` 4.1; `roles/planner.md` 2; `roles/coder.md` 1–2; `roles/reviewer.md` 2 |
+| **Portar pequenas mudanças provadas em lote** (usuário, 2026-11-28): após a rodada atual passar, empacotar em lote os cortes pequenos já provados nas últimas versões de `xLichx` (`nx2`) e `xFritchx` (`main` / v6.5) — **nunca `fritchii-v5.8.4`** — sem `if` por jogo | `AGENTS.md` 4; `reference/README.md` |
 | **[B] pede gatilho alcançável na prática; [B] teórico pode ser rebaixado pelo planejador** (usuário, 2026-11-26): sem exigir trava/custo no caminho quente por corrida teórica nem travar ferramenta desligada por borda fora do uso real; o planejador rebaixa para `[D]` aceito com motivo e risco residual e passa adiante, salvo crash/UAF/deadlock alcançável, corrupção de dado do jogador, imagem errada, orçamento ou 5.1/5.6/6 | `roles/planner.md` 4; `roles/reviewer.md` 1 e 2 |
 | **Entregas médias somadas** (usuário, 2026-11-27): fica o item que ganhar ≥ 1,0–1,5 ms acima do ruído sem custo lateral; sai o que der ~0 ms (como E2-1 e E2-3); substitui "programa estrutural antes dos cortes pequenos" (2026-11-26) | `critical-path-study.md` 10.57 |
 | **Papéis por ora** (usuário, 2026-11-26): o Neon desenha; o planejador orquestra subagentes de código e pré-revisa a entrega; o revisor dá o parecer final; o testador só roda quando o usuário não está no PC, sem admin | `handoff-planner.md` 1 |
@@ -58,7 +59,7 @@ Uma linha por decisão; a evidência e o que a derrubaria ficam na fonte. Mitiga
 | **Base nova é o padrão no `dev` e no `main`** (usuário, 2026-11-26): promovida em `76f1eb3b`; perfil `antigo` aposentado em E1 (usuário, 2026-11-26), mantendo o exato selecionável nas mitigações relaxadas e `76f1eb3b`/ancestrais como âncora reproduzível (`AGENTS.md` 4) | `draw-path-plan.md` 32.215, 32.221; `critical-path-study.md` 10.7; `env-switches.md` |
 | **Rodadas pelo testador, sempre `medio`, print só quando preciso**; o Ocarina se mede embaixo da sacada desde `191f87a1` (não se compara em absoluto com a sacada) | `handoff-tester.md`; `measurement.md` |
 | **Custo do diagnóstico por camada** (usuário, 2026-11-23): o overlay praticamente sem impacto; `stats=1` com o mínimo; `medio`, custo médio; `full`, todo o diagnóstico | `back-thread-split-plan.md` 3.38, 3.39 |
-| Clang medido sem ganho, **descartado**; **PGO (SL-0) pode rodar cedo** (usuário, 2026-11-27; antes "por último", 2026-11-24): encolhe as fatias pulverizadas juntas e o `-Pgo` nunca rodou | `windows-pending.md` |
+| Clang medido sem ganho, **descartado**; **PGO (`SL-0`) fora da régua de comparação** (usuário, 2026-11-28: "PGO é cheat"; Lichii foi medido sem PGO, Fritchii v6.x usa PGO de +6,5 FPS): medir código limpo contra código limpo | `windows-pending.md` |
 | Orçamento cumulativo contra âncora fixa (`AGENTS.md` 4); medir em `Release` e conferir o `BuildType` no `.info`; custo no Bananza pede resolução de 5% em draws/s | `perf-ledger.md` 2, 7; `draw-path-plan.md` 32.165 |
 | `gpu_written_lists=indirect` padrão (o corte com as listas indiretas de SL-5); com `off` o Bananza e o Ocarina perdem imagem | `gpu-produced-data-plan.md` 15.25, 15.58; `draw-path-plan.md` 32.215 |
 | Grão segurado 4 B (`grain-4`), D1/T4.0/T4.1 ligados; janela de storage nativo 8 MiB (`MARK`/`SYNC`) | `t4-coherence-fix-plan.md` 4.1, 9; `gpu-contract-inventory.md` 7.9.22 |

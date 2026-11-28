@@ -111,11 +111,11 @@ cobra-se rastro, não pureza. **Na dúvida entre exato e lento e relaxado e ráp
 em silêncio (5.1), o log diz o que rodou (5.6), o zero `if` por jogo, o `main` só com o medido. **Precisa relaxar uma
 regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5**; a mitigação ganha linha em `docs/plan.md` 4.
 
-**Desempenho começa por experimento** (usuário, 2026-11-22). O item entra no `dev` atrás de política, **desligado por
-padrão**, sem rodada de desenho nem revisão prévia; pode seguir a referência mesmo onde toca thread, dono ou contrato.
-Cobra-se só o que evita bug escondido: desligado, o caminho antigo fica intacto; modo no log; contador; a seção 6.
-Mede-se. Com ganho e imagem certa, **promove-se**: desenho curto do que ficou, testes (5.3), revisão do diff, A/B.
-Sem ganho, apaga-se no commit seguinte, com a retirada, salvo fundação (4.2).
+**Experimento de desempenho = barato e descartável** (usuário, 2026-11-28). No `tempo` ou atrás de `getenv` (~20 linhas,
+desligado por padrão, 1 linha de log): mínimo → `msvc-check` (0 achados) + harnesses existentes → 1 build no Windows →
+mede. **Sem `policy_registry`, harness/mutante novo, docs/índices nem revisão antes de provar ganho.** Deu < 1 ms:
+`git reset` / apaga. Só com ganho ≥ 1 ms e imagem certa entra a **promoção** (política, desenho curto, testes/mutantes,
+docs, revisão, A/B; salvo fundação, 4.2).
 
 ### 4.2 Fundação
 

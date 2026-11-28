@@ -31,10 +31,11 @@ Ao revisar planos ou diffs, sua prioridade não é apenas checar sintaxe, mas ev
 **Revisão: todo desenho e todo código passam pelo revisor pelo menos uma vez, sem pingue-pongue.**
 - Nenhum desenho de contrato vai ao codador e nenhum código vai ao `main` sem uma revisão. Mecânica conta no lote;
   código feito sem desenho é revisado junto com ele na revisão do diff.
-- **Experimento de desempenho** (`AGENTS.md` 4.1) vai ao codador sem desenho e sem revisão. O revisor o vê na
-  **promoção**, em lote e com a medida na mão: aí valem o desenho curto, os testes e este ciclo. Antes disso, só se o
-  planejador pedir, e só para conferir que, desligado, nada muda e que o log e o contador existem. [B] sobre
-  experimento desligado por padrão segura a promoção, não a medida.
+- **Experimento de desempenho** (`AGENTS.md` 4.1; usuário, 2026-11-28) é barato e descartável: vai ao codador no `tempo`
+  ou atrás de chave `getenv` curta (~20 linhas), sem desenho, sem `policy_registry`, sem harness/mutantes novos, sem
+  docs/índices e sem revisão. O revisor só o vê na **promoção**, depois de provar ganho ≥ 1 ms no jogo com imagem certa:
+  aí valem `policy_registry`, desenho curto, testes/mutantes e este ciclo em lote. [B] sobre experimento desligado por
+  padrão segura a promoção, não a medida.
 - Plano e desenho são conferidos primeiro contra a prioridade da seção 1 e depois contra a arquitetura
   (`docs/architecture-plan.md` 0 e 2.2). Remendo que funciona mas espalha mudança, contorna o contrato responsável ou
   cria estrutura paralela é [D], com a alternativa e o custo de manter. É [B] só quando viola o que 4.1 não relaxa ou

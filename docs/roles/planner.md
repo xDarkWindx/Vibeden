@@ -17,14 +17,18 @@ rodadas não comparáveis por falta de roteiro. Isso não dispensa as seções 4
 
 ## 2. Desenho, pedido e lote
 
-- **Desempenho começa por experimento** (`AGENTS.md` 4.1; usuário, 2026-11-22): o planejador não abre rodada de
-  desenho nem de revisão para item de desempenho sem medida de ganho, salvo fundação (`AGENTS.md` 4.2), que tem
-  desenho antes do código. O pedido é curto: o que a referência faz (arquivo
-  e símbolo), a política e o padrão desligado, a grandeza que move e a faixa prevista, o que o derruba, a partida que o
-  usuário roda. Experimentos vão juntos num build, uma política cada; peças que só rendem juntas medem-se juntas primeiro e
-  separadas depois. Com ganho e imagem certa: desenho
-  curto do que ficou, testes, uma revisão do diff, A/B. Sem ganho: apaga no commit seguinte e registra a retirada (fundação: se julga pela grandeza direta, `AGENTS.md` 4.2).
-  Diagnóstico novo só quando o experimento não responde mais barato.
+- **Experimento de desempenho = barato e descartável** (`AGENTS.md` 4.1; usuário, 2026-11-28): o planejador não abre
+  desenho, `policy_registry`, harness novo, mutantes, `env-switches`/`code-index` nem revisão para hipótese de
+  desempenho sem ganho medido no jogo (salvo fundação, `AGENTS.md` 4.2). O pedido é curto: o que a referência faz
+  (arquivo e símbolo, só nas pontas mais novas de `xLichx` `nx2` / `xFritchx` `main` v6.5), implementação mínima no
+  `tempo` ou atrás de uma chave `getenv` de ~20 linhas (desligada por padrão, 1 linha de log quando ligada), grandeza
+  alvo, faixa prevista e critério de queda. Passa só pelo `msvc-check` e pelos harnesses já existentes que cobrem o
+  código tocado → 1 build no Windows → mede. **Deu < 1 ms (ou piorou):** `git reset` / apaga no ato (sem cerimônia de
+  promoção). **Só depois** de provar ganho real (≥ 1 ms acima do ruído, imagem certa, sem custo lateral) entra na
+  **promoção**: `policy_registry`, desenho curto do que ficou, testes + mutantes, docs/índices, revisão do diff em lote
+  e A/B final. Mudanças pequenas já provadas nos forks mais novos entram **em lote** numa build só, medindo o lote junto
+  primeiro (e separando só se houver regressão ou erro de imagem). Diagnóstico novo só quando o experimento não responde
+  mais barato.
 - **Fundação** (`AGENTS.md` 4.2): antes do código, o teto pela sonda ou pelo ETL de trocas de contexto. Sonda de teto
   só entra quando remove apenas o mecanismo-alvo **sem desligar trabalho útil do quadro** (upload, draw); quando o ETL
   já mede a espera limpa (como contenção de trava), usa-se o ETL, não sonda suja. Quando outro gargalo esconde o teto,
