@@ -120,10 +120,12 @@ signals:
     void Committed(const DesktopTheme::ThemeChoice& choice);
     // A resize re-resolved the layouts and the new composition failed to build.
     void ResizeApplyFailed(const DesktopTheme::ApplyProblem& problem);
+    void VariantApplyFailed(const DesktopTheme::ApplyProblem& problem);
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void OnResized();
+    void SelectLibraryVariant(const std::string& variant);
     QSize CurrentUiSize() const;
     QSize CurrentLibrarySize() const;
     const Manifest* Find(const std::string& id) const;

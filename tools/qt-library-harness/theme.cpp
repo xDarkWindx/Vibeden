@@ -1973,6 +1973,39 @@ void ExerciseSearchKeyboard() {
     f.base.list->HideTransientSearch();
 }
 
+void ExerciseVariantMenuFailure() {
+    ThemeFixture f;
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "variant-menu", "name": "Variant menu",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "collection", "id": "games", "view": "carousel"},
+        "variants": {"tree": [{"target": "games", "set": {"view": "tree"}}]},
+        "options": {"angle": {"default": "off", "choices": {
+          "off": {}, "on": {"patches": [{"target": "games", "set": {"tilt": 15}}]}
+        }}}
+      }
+    })json"));
+    f.host->SetPackages({package});
+    const DesktopTheme::ThemeChoice choice{
+        .ui_id = package.id, .library_id = package.id, .library_options = {{"angle", "on"}}};
+    CHECK(!f.host->Apply(choice, QSize(800, 600), QSize(800, 600)));
+    const int previous_count = f.host->AppliedCount();
+    const auto* previous_root = f.host->HostWidget();
+    std::optional<DesktopTheme::ApplyProblem> reported;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::VariantApplyFailed, f.host.get(),
+                     [&](const DesktopTheme::ApplyProblem& problem) { reported = problem; });
+    f.host->ShowFilterMenu();
+    auto* menu = f.host->HostWidget()->findChild<QMenu*>(QStringLiteral("filterMenu"));
+    CHECK(menu && menu->actions().size() >= 2);
+    CHECK(menu->actions().at(1)->text() == QStringLiteral("tree"));
+    menu->actions().at(1)->trigger();
+    CHECK(reported && reported->package == package.id && reported->json_path.ends_with(".tilt"));
+    CHECK(f.host->HostWidget() == previous_root && f.host->AppliedCount() == previous_count &&
+          f.host->Current() == choice);
+    menu->close();
+}
+
 void ExerciseMediaProviderAndRecovery() {
     // 4a-B2: height-only resize crosses aspect breakpoint on ThemeHost; same band does not rebuild.
     {
@@ -2429,5 +2462,6 @@ void ExerciseTheme() {
     ExerciseThemeTranslation();
     ExerciseReturnToFrontendFilter();
     ExerciseSearchKeyboard();
+    ExerciseVariantMenuFailure();
     ExerciseMediaProviderAndRecovery();
 }

@@ -958,6 +958,15 @@ void MainWindow::InitializeTheme() {
             [](const DesktopTheme::ThemeChoice& choice) {
                 UISettings::values.appearance_choice = DesktopTheme::FormatChoice(choice);
             });
+    connect(theme_host, &DesktopTheme::ThemeHost::VariantApplyFailed, this,
+            [this](const DesktopTheme::ApplyProblem& problem) {
+                QMessageBox::warning(
+                    this, tr("Theme"),
+                    tr("The theme \"%1\" could not be applied (%2): %3")
+                        .arg(QString::fromStdString(problem.package),
+                             QString::fromStdString(problem.json_path),
+                             QString::fromStdString(problem.message)));
+            });
     ApplyTheme(true);
 
     // Controller buttons go to the widget that has the focus (a dialog, an open menu, the library).

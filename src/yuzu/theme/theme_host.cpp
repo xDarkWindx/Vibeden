@@ -106,9 +106,7 @@ void ThemeHost::ShowFilterMenu() {
         base->setChecked(current.library_variant.empty());
         group->addAction(base);
         connect(base, &QAction::triggered, this, [this] {
-            auto choice = current;
-            choice.library_variant.clear();
-            (void)Apply(choice, CurrentUiSize(), CurrentLibrarySize());
+            SelectLibraryVariant({});
         });
         for (const auto& [name, layout] : package->library->variants) {
             auto* action = menu->addAction(QString::fromStdString(name));
@@ -116,9 +114,7 @@ void ThemeHost::ShowFilterMenu() {
             action->setChecked(current.library_variant == name);
             group->addAction(action);
             connect(action, &QAction::triggered, this, [this, name] {
-                auto choice = current;
-                choice.library_variant = name;
-                (void)Apply(choice, CurrentUiSize(), CurrentLibrarySize());
+                SelectLibraryVariant(name);
             });
         }
         menu->addSeparator();
@@ -129,6 +125,16 @@ void ThemeHost::ShowFilterMenu() {
         }
     }
     menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
+}
+
+void ThemeHost::SelectLibraryVariant(const std::string& variant) {
+    auto choice = current;
+    choice.library_variant = variant;
+    if (const auto problem = Apply(choice, CurrentUiSize(), CurrentLibrarySize())) {
+        LOG_ERROR(Frontend, "Theme '{}' variant '{}' not applied: {} {}", problem->package,
+                  variant, problem->json_path, problem->message);
+        emit VariantApplyFailed(*problem);
+    }
 }
 
 void ThemeHost::ShowMainMenu() {
