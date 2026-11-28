@@ -1,6 +1,6 @@
 # Handoff: codador
 
-Atualizado: 2026-11-27 · branch `dev`
+Atualizado: 2026-11-28 · branch `dev`
 
 ## 1. Agora
 
@@ -12,6 +12,7 @@ Atualizado: 2026-11-27 · branch `dev`
 
 - **EXP35** (`held_write_answer=collect-clean/collect-all`, padrão `mirror`) entregue em `critical-path-study.md` 10.59 (branch `coder/exp35`, sem push); aguarda pré-revisão e o A/B (`windows-pending.md`).
 - **flush_clean_on_e** (`off|on`, padrão `off`) entregue em `critical-path-study.md` 10.63 (branch `coder/flush-clean-on-e`, sem push); aguarda pré-revisão e o A/B (`windows-pending.md`).
+- **occl_lean** (`off|dry|verify|on`, padrão `off`) entregue em `critical-path-study.md` 10.67 (branch `coder/occl-lean`, sem push); aguarda pré-revisão, o revisor e o A/B (`windows-pending.md`).
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).

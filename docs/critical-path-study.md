@@ -2019,3 +2019,79 @@ draws realmente ligam).
   máquina conta).
 - **10.65.3: aceito.** `OP_DISPATCH` sai do item 4 de `plan.md`; entram o PGO e o censo do `GetFlushArea`. No A/B do
   `flush_clean_on_e`, se `texture_r_behind` comer os flushes, apaga-se sem delta.
+
+### 10.67 Relato: `occl_lean=off|dry|verify|on`, `OCCL_LEAN` como experimento (codador, 2026-11-28; `bd1fbd3..317819d` e docs; desenho 10.65.2, decisões 10.66)
+
+```text
+Item: `occl_lean` (10.65.2), experimento atrás de política, padrão `off`. Commits: `bd1fbd3..317819d` (3 de código) mais o de ferramenta e o de docs. Relato: `critical-path-study.md` 10.67.
+Harnesses: policy-harness: 143 casos puros / 3183 asserções, seis execuções e as seleções (7 novos: 6 de `occl_lean.cpp`, 1 de política); back-stats-harness: 48 casos / 1286 asserções (-O2 e ASan+UBSan, seeds 11 e 12; filho novo `occl_lean=verify` com 12 asserções); stats-sites: 122 sítios, 0 problemas; code-index e docs-check: 0 problemas.
+Mutações: policy-harness 55 de 55 `ol-*` derrubadas por asserção (4 de registro e projeção, 51 do header puro; controle 0 de 145 isolados e controles do executor passaram); back-stats-harness 3 de 3 `occl-line-*` (controle 0 de 48). Os 55 `ol-*` compilaram com `-Werror` antes da bateria (`g++ -fsyntax-only` em cada um).
+msvc-check: `sh tools/msvc-check/run.sh bd1fbd3`: 11 arquivos, 11 verificados, 0 parciais, 0 achados.
+Não compilou na nuvem: nenhum arquivo ficou `not checked`; `vk_pipeline_cache.cpp`, `vk_rasterizer.cpp` e `vk_graphics_pipeline.*` só passam pelo `msvc-check` (sintaxe); não há build integrado nem jogo.
+Só o Windows confirma: imagem certa (sombras, oclusão, profundidade), `differ = 0` e `failed = 0` em `verify`, a grandeza (`windows-pending.md`), `[OcclLean]` uma vez e a linha `Occlusion lean`.
+Custo esperado com `off`: um teste de enum membro por draw postado (`TryPostDraw`), um incremento por quadro (`TickFrame`), uma comparação de política por janela de estatística; o sensor `NoteOcclLeanCandidate` lê `lookup->pipeline` (o mesmo ponteiro); `GraphicsPipeline` ganha cerca de 16 bytes (`occl_class`, `occl_sibling`, `build_failed`) e uma store relaxada no ramo de falha do build. Com `dry|verify|on`: por draw postado, `ClassifyRegs` (8 alvos, duas leituras) e até 4 stores relaxadas; por draw `Lean`, `PixelResources`; em `verify|on`, no máximo uma tradução de irmão por quadro em E (SPIR-V e módulos; o `vkCreateGraphicsPipeline` vai aos workers).
+Lacunas locais decididas: ver abaixo.
+Parei por: fim da entrega.
+```
+
+- **Conferência 1 (10.66), pipeline sem estágio de fragmento (verificado, código em `317819d`; o comportamento do Vulkan,
+  pela especificação, capítulos "Fragment Operations" e "Occlusion Queries"):** a chave com `unique_hashes[5] = 0` não
+  traduz nem emite o pixel (`vk_pipeline_cache.cpp:1203` e `:1262`), e `MakePipeline` monta só os módulos presentes
+  (`vk_graphics_pipeline.cpp:3478`): sem estágio de fragmento. Profundidade, stencil, descarte do rasterizador e amostras
+  vêm da mesma chave, não do pixel (`:3230` `rasterizerDiscardEnable`, `:3299` `rasterizationSamples`, `:3302`
+  `pSampleMask = nullptr`, `:3312` a `:3318` teste e escrita de profundidade e stencil); a render pass também (a mesma
+  `MakeRenderPassKey(key.state)`). Sem fragment shader, os testes por fragmento e a contagem da query de oclusão rodam
+  sobre a cobertura e a profundidade rasterizadas; o `full` só difere disso por discard, profundidade, máscara de amostra
+  ou alpha (todos recusados: `ClassifyPipeline`, e `alpha_to_coverage`, `alpha_to_one` e alpha test em `ClassifyRegs`).
+  Cor: o irmão tem `fragment_store_mask = 0xff` (`vk_graphics_pipeline.h:321`; só o pixel o zera, `.cpp:413` a `:420`), então
+  a máscara de escrita é a da chave (`:3342`) e a dinâmica a dos registradores (`vk_rasterizer.cpp:5953`, `:5963`); as duas
+  são 0 em todo alvo com formato, pelas duas leituras de `ClassifyRegs`; alvo sem formato não tem anexo. Fecha; não houve
+  STOP.
+- **Conferência 2 (10.66), vida do irmão (verificado, código):** `graphics_cache` só recebe `emplace`
+  (`vk_pipeline_cache.cpp:948` na carga do disco, `:1166`, `:1644` o irmão, `:1877` a adoção) e é lido por `find` e
+  `contains` (`:1084`, `:1101`, `:1116`, `:1610`, `:1819`); nenhum `erase` ou `clear`; a remoção de shaders
+  (`shader_cache.cpp:481`) apaga `ShaderInfo`, não pipelines, e o `GraphicsPipeline` guarda cópias dos `Shader::Info`. O
+  irmão vive tanto quanto o `full` (os dois morrem com o `PipelineCache`). Um `emplace` da adoção sobre uma chave já posta
+  pelo irmão não troca a entrada; mesmo assim o irmão não é traduzido enquanto a chave está em `translating_graphics`.
+- **Conferência 3 (10.66), o gancho (verificado, código):** em `TryPostDraw`, `lookup->pipeline` recebe o `full`
+  (`vk_rasterizer.cpp:1978`) antes do gancho (`:1983`), que roda antes de `CaptureHandles` (`:1990`); o empréstimo reusa
+  `lookup->pipeline` (`:1405`), então segue com o `full`. `OcclLeanPipeline` (`vk_pipeline_cache.cpp:1648` a `:1730`) e
+  `FindOrMakeOcclSibling` (`:1606`) não escrevem `current_pipeline`, `graphics_key` nem `key_reusable` (as únicas escritas
+  estão em `:666` a `:720` e `:1125` a `:1126`); só leem `graphics_key.unique_hashes` (`:1624`), e a tradução recebe a chave do
+  irmão por parâmetro (`CreateGraphicsPipelineNoDisk`, `:1525`), sem trocar `graphics_key` como a referência fazia. R toca
+  `slot.pipeline`, o irmão (`:2064`, `:2630`).
+- **Desvios do desenho:**
+  - `ClassifyRegs` recebe fatos simples (`RegsFacts`), não `Maxwell3D::Regs`: o header da Maxwell não compila no
+    `policy-harness`; o adaptador `OcclRegsFacts` (`vk_pipeline_cache.cpp`) lê `rt_control` uma vez (o `Map` monta uma
+    tabela por chamada).
+  - `alpha_to_one` também recusa: `UpdateAlphaToOneEnable` (`vk_rasterizer.cpp:5876`) depende do pipeline mas só se suja
+    pelo registrador; um irmão (sem saída de cor 0) deixaria o estado dinâmico desligado para o próximo `full`. O
+    `alpha_to_coverage` já era recusado e tem o mesmo padrão (`:5856`).
+  - Texel buffers e corpo dividido comparados só nos estágios 0 a 3 (`317819d`): um texture ou image buffer no pixel liga
+    `HasTexelBuffers` e recusa o corpo dividido só no `full`, e contaria `differ` sem divergência de vértice. Efeito: um
+    `full` com texel buffer só no pixel era emprestado (`ClassifyTwoStage`); com `on`, o irmão é postado.
+  - Os contadores só crescem (E escreve com load e store relaxados) e a janela toma a diferença: o `exchange(0)` da
+    referência perde incrementos que correm com a janela.
+  - `BuildFailed()` novo em `GraphicsPipeline` (`build_failed` gravado antes de `is_built`): aqui não havia `Failed()`.
+- **Lacunas decididas (experimento, 4.1):** só em E e só com `render_thread=on` (senão `[OcclLean] ... is inactive`); no
+  máximo um irmão traduzido por quadro, só quando os registradores nomeiam os programas do `full`; chave em tradução num
+  worker, irmão por construir ou orçamento gasto: `not_ready` e o `full` desenha; entrada nula no cache para a chave do
+  irmão, tradução recusada ou build com falha: classe `Failed` na sessão; `differ`: `VertexDiffers` na sessão e aviso
+  limitado a 8 linhas com os programas. `drawn lean` conta o irmão devolvido, mesmo que o draw seja emprestado depois.
+- **Risco declarado (hipótese):** `UsesDescriptorBuffer` entra na comparação (desenho e referência), mas a escolha entre
+  push descriptor, descriptor buffer e sets depende do total de descritores, pixel incluído (`pipeline_helper.h:159` a
+  `:175`): num `full` com muitos descritores de pixel ela pode virar só no irmão e contar `differ` sem divergência de
+  vértice. Em `verify`, um `differ > 0` se confere pela linha `[OcclLean] the pixel-less pipeline of programs ...` antes de
+  derrubar.
+- **Reaproveitado:** o sensor `NoteOcclLeanCandidate` e `IsFragmentOcclLeanEligible` (ficam como estão, mais
+  conservadores), `CreateGraphicsPipeline(pools, ...)`, `GetGraphicsEnvironments`, `Common::LogBudget`, o modelo de
+  política `flush_clean_on_e` (entrada, projeção, linha, caso de política, filho do back-stats), o `policy-harness` e o seu
+  `mutants.py`.
+- **Previsto X (10.65.2, hipótese):** 0 a −3 ms por quadro no Ocarina e no FE, condicionado às médias do estágio 4 por draw
+  `lean` na linha `Occlusion lean` (`pixel UBOs`, `textures`, `storage`, `index programs`): perto de 0, o ganho fica na GPU
+  e não move `GPUBack`/`GPURender`. **Derruba:** imagem errada (sombras, oclusão, profundidade), `differ > 0` que não se
+  explique pelo risco acima, `failed > 0`, crash ou validação Vulkan, ou ganho < 1,0 ms no Ocarina e no FE no A/B `off`
+  contra `on`.
+- **Não rodou:** build integrado, jogo e A/B (a nuvem não roda); `fingerprint.sh` (nada em `shader_recompiler/`);
+  `frame-stats-harness` e os demais (o código tocado não entra neles); mutante da fiação em `vk_pipeline_cache.cpp` e
+  `vk_rasterizer.cpp` (nenhum harness a cobre; a cobrem o `verify` e o A/B).
