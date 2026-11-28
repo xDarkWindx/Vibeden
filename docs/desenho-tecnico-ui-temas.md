@@ -329,6 +329,8 @@ Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do us
 | Lacunas locais decididas | A biblioteca limita os pedidos próprios de ícones a dois em paralelo e usa a conclusão para voltar a verificar o viewport atual. |
 | Parei por | Fim da entrega. |
 
+**Leitura do planejador (2026-11-28).** Veredito: segue ao revisor (`4a.11`). Conferi: 5 commits cirúrgicos por item (`4c0f7ea..1543ce4`), diff em `src/` alinhado a `4a.9`, `theme-manifest-harness` rodado aqui (171 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (6 commits) e `code_index` com 0 problemas; 6/6 mutações e `msvc-check` (10/10, 0 achados) registrados no relato. Discordo de: nada que bloqueie.
+
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
 Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
