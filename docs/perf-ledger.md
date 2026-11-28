@@ -468,3 +468,20 @@ Depois (maior ou incerto): read-back de páginas vizinhas juntas (`3f77c820`, co
 pass (`92836488`), ações de syncpoint fora do lock (`cbbf402b`), GPFIFO `small_vector` (`46c3ee50`), `InternalMap` do
 `range_map` (`c6dd1d02`), cadeia de acquire sem drenar (`0ce91e03`..`a4711afd`, contrato).
 
+### 6.4 Promoção do Lote 1 (sobre `2d18f34d`)
+
+- **Itens promovidos (6 exatos sempre ligados + 1 política L4):**
+  1. `NativeQmdScheduler::CopyStatesFrom` incremental (`native_qmd.h`, `front_qmd.cpp`).
+  2. `SubmitGPFIFO` com `small_vector` inline (`512`) sem alocação de heap (`xDarkWindx/xLichx 46c3ee50`).
+  3. `TextureCache`: tocar LRU de imagem 1×/quadro (`xDarkWindx/xLichx de919f34`).
+  4. `OnCPUWrite` com `DeferredPageCaching` fora do `buffer_cache.mutex` (`xDarkWindx/xLichx 2dad3dbe`).
+  5. `FlushWork` com `IdleGpuAwaitsWork` fora de render pass (`xDarkWindx/xLichx 489f2f87`).
+  6. `CurrentTick()` inline + `de919f34` no `buffer_cache` (`UpdateVertexBuffer` dirty clear, `TouchBuffer` 1×/quadro, `find_page_memo`, `single_seg_memo`) + `TranslateBindGpuAddr` memo 64 entradas (`xDarkWindx/xFritchx 15345d1`).
+  7. `uniform_keep_reuse=on|off|verify` (padrão `on`, política L4 em `src/core/policy_registry.h`).
+- **Corretude (`uniform_keep_reuse=verify`):** `10.688.642` verificações, `0` divergências (Ocarina `2.662.148` em `frame=3000`; FE praça `8.026.494` em `frame=2100`).
+- **A/B 2x2 alternado (`medio`, janela `[T-36..T-6]`, `violations=0` nos 8 logs):**
+  - **Ocarina** (sob a sacada): `base` `29,35 / 30,84 FPS` (média `30,10 FPS`, `33,25 ms`, `>40ms 85/min`, `last20s 30,48 FPS`) vs `lote1` `30,46 / 31,94 FPS` (média `31,20 FPS`, `32,05 ms` = `-1,20 ms`, `>40ms 22/min`, `last20s 31,32 FPS`).
+  - **Fire Emblem** (praça Dagsion): `base` `26,28 / 26,04 FPS` (média `26,16 FPS`, `38,20 ms`, `1%low 18,7`, `>40ms 466/min`, `front 15,7 ms/fr`, `OnCPUWrite 30,5 ms/fr`) vs `lote1` `27,66 / 28,11 FPS` (média `27,89 FPS`, `35,90 ms` = `-2,30 ms`, `1%low 20,2`, `>40ms 157/min`, `front 14,0 ms/fr`, `OnCPUWrite 27,25 ms/fr`).
+- **Perfil CPU (`VSDiagnostics` 6s, Ocarina):** `BindGraphicsUniformBuffer -> GpuToCpuAddress` caiu `135 -> 78` amostras e `ReadBlockUnsafe -> memcpy` caiu `710 -> 582` amostras.
+
+
