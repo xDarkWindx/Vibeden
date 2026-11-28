@@ -445,3 +445,26 @@ World.
 - **Método:** três rodadas A/B alternadas; avisos contra usar contador de CPU como prova de FPS e contra ruído de
   processo externo (um laço de `nvidia-smi` custou um núcleo por 12 h).
 
+### 6.3 Terceiro levantamento (2026-11-28): pontas novas, `xLichx` `nx2` `d17f0ee` e `xFritchx` v6.5 `15345d1`
+
+Faixas lidas: `xLichx` `1d471c6f..d17f0ee` (264 commits) e `xFritchx` `5b4985c9..61fa4fdd` (v6.2 → v6.5, 104). Subagente
+de pesquisa, conferido pelo planejador por amostra (`OnCPUWrite` sob `buffer_cache.mutex`, `vk_rasterizer.cpp:4423`;
+`current_unswizzle_frame` sem inicializador, `texture_cache_base.h:714`; `DeferredPageCaching` no tip do Lichii,
+`word_manager.h:45`). Ganhos são os das mensagens dos forks (hipótese aqui). Quase toda a faixa é por título, frontend,
+ou a thread de render/fast draw de cada fork; nenhum item pequeno ataca `KeplerCompute` nem `CaptureHandles`.
+
+| Item | Origem | Onde cai aqui | Tamanho | Alvo |
+| --- | --- | --- | --- | --- |
+| Desfazer o rastreio de páginas depois de soltar `buffer_cache.mutex` | `xLichx` `2dad3dbe` (antes da faixa, vivo no tip) | `RasterizerVulkan::OnCPUWrite`, `word_manager.h` `UpdatePagesCachedBatch`, `DeviceMemoryManager::Unmap` | ~80 | espera do `OnCPUWrite` (FE ~850 ms/s) |
+| Submeter cedo com a GPU ociosa (`IdleGpuAwaitsWork`) | `xLichx` `489f2f87` | `RasterizerVulkan::FlushWork`, `Scheduler` | ~35 | `Park`/`CatchUpRender` da trás |
+| `CurrentTick` inline no runtime do buffer cache | `xLichx` `797a9b5f` | `vk_buffer_cache.cpp:902` | ~10 | `GPUBack` (pouco) |
+| Tocar o LRU do buffer 1× por quadro | `xLichx` `de919f34`; `xFritchx` `EXP18` | `buffer_cache.h` `TouchBuffer` | ~15 | `BindHost*` (pouco) |
+| `Protect` sem `placeholder_mutex` e proteções restauradas no `Unmap` parcial | `xLichx` `e0ba4255`; `xFritchx` `6862d0b0` (padrão no v6.5) | `common/host_memory.cpp` `Impl::Protect`, `UnmapOnePlaceholder` | ~110 | coerência (Windows) e latência de `Protect` |
+| R2P com máscara imediata | `xLichx` `12217b42` | `move_register_to_predicate.cpp` `R2P` | ~30 | compilação de shader do Ocarina |
+| Robustez: `current_unswizzle_frame`, `TryFindBase`, `ASSERT` de tamanho, segmento esparso sem `cpu_addr`, log de memória não mapeada | `91d9de62`, `bce7acdb`, `8b84a70d`, `4a558454`, `528dae4b` | `texture_cache*`, `core/memory.cpp` | 1–8 cada | queda e log |
+| Compilador: `check_through_shuffle` com imediato; `GetConcreteType` com visitados | `f6a3e6ec`, `ae6fff9d` | `constant_propagation_pass.cpp:787`, `ssa_rewrite_pass.cpp:466` | 3, ~12 | queda e compilação |
+
+Depois (maior ou incerto): read-back de páginas vizinhas juntas (`3f77c820`, contrato), submissão no limite de render
+pass (`92836488`), ações de syncpoint fora do lock (`cbbf402b`), GPFIFO `small_vector` (`46c3ee50`), `InternalMap` do
+`range_map` (`c6dd1d02`), cadeia de acquire sem drenar (`0ce91e03`..`a4711afd`, contrato).
+

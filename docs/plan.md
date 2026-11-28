@@ -34,7 +34,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Limpeza de `10.73` (`occl_lean`, `flush_clean_on_e`, `collect-*`); levantamento do porte em lote nas pontas novas dos forks | `inbox/coder.md`; `critical-path-study.md` 10.73 |
+| Planejador (subagentes) | Limpeza de `10.73` com o codador; depois, o lote 1 do porte das pontas novas (`perf-ledger.md` 6.3) | `inbox/coder.md` |
 | Neon | (1) Desenho do D1-B1 (`10.67`, `10.69`); (2) lista enxuta do lote de pequenas mudanças provadas (`xLichx` `nx2` / `xFritchx` v6.5) após a rodada atual | `critical-path-study.md` 10.57, 10.65.3, 10.69 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Testador | Uma rodada: `OCCL_LEAN`, `flush_clean_on_e` e o delta do EXP35 | `handoff-tester.md` |
