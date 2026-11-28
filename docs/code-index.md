@@ -300,6 +300,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/macro_read_md.h` | MD: `Mechanism`, `AnswerRead`, notas; puro |
 | `src/video_core/macro_read_md_memory.h` | MD: geração e página do gerenciador |
 | `src/video_core/macro_effects.h` | o que uma macro escreve em qualquer caminho; puro |
+| `src/video_core/macro_cond_post.h` | experimento `EDEN_MACRO_COND_POST` (`critical-path-study.md` 10.76, 10.77): macro de comparação de reports reconhecida pelo efeito e postada à Render |
 | `src/video_core/macro_on_back.h` | `macro_on_back`: dono por posição; puro |
 | `src/video_core/compute_entry_class.h`, `src/tests/video_core/compute_entry_class.cpp` | MD: efeito por método de compute |
 | `src/video_core/map_generation.h` | The mapping generation of one GPU address space (docs/gpu-contract-inventory.md 7.9.37, P1): a change scope that bumps on entry and on exit, and the reader protocol of every result kept from the page table |

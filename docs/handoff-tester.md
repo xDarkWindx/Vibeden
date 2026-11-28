@@ -3,9 +3,14 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: nada em aberto
-- A rodada de `10.72` foi lida (`critical-path-study.md` 10.73) e os três experimentos saíram (`10.74`). A próxima é o
-  lote 1 do porte das pontas novas dos forks, quando o planejador fechar a lista e o codador entregar.
+## 1. Agora: o piscar do Ocarina (`critical-path-study.md` 10.75 a 10.78; linha em `windows-pending.md`)
+- Build do `dev` atual, `Release`, `medio`, Ocarina. No ponto da câmera que pisca e embaixo da sacada, uma partida por
+  braço: padrão (`stale`, pisca), `EDEN_POLICY=macro_query_reads=exact`, e padrão com `EDEN_MACRO_COND_POST=1`. Diga a
+  `gpu_accuracy`.
+- Por braço: pisca ou não (a olho, girando a câmera até o ponto), quadro, `1% low`, `>40 ms/min`, `Threads:` (front,
+  back, render) e o trecho `macro_cond_post` da linha `Render thread`; a linha `[MacroCondPost]` uma vez.
+- **Pare e diga** se o braço com a chave ainda piscar com `postadas` > 0, ou se `target misses` ≠ 0.
+- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

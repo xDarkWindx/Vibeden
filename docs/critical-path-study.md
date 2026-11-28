@@ -2330,3 +2330,18 @@ Parei por: fim da entrega.
   compara a palavra baixa é recusada; uma escrita a mais cai no filtro. O bytecode real do Ocarina não está no repositório.
 - **Quebras:** cada postagem é um WFI (barreira fora do render pass) mais o dispatch; o contador conta o pacote que achou
   render pass aberto. O passo 3 (reuso, fusão) não entrou.
+
+### 10.78 Leitura de `10.77` (`EDEN_MACRO_COND_POST`) (planejador, 2026-11-28; sobre `358ba8a4`)
+
+- **Aprovado para medir.** O desvio fica: no padrão a macro roda na frente do split (e vai inteira à trás por
+  `FrontRunOnBack`), não em E; o reconhecimento entra na frente e a trás casa a escrita de `render_enable` por uma fila.
+  A instalação do predicado não passa pelo atalho de baixa precisão (`HostConditionalRenderingCompareResolved`), então vale
+  em `gpu_accuracy` Normal.
+- **Custos a ler na rodada:** o reconhecimento roda o interpretador três vezes por chamada (sete na primeira de cada
+  geração), na frente; cada comparação postada custa um WFI postado e um dispatch. A rodada lê `front` e `render` em
+  `Threads:` e os contadores `macro_cond_post` (postadas, recusas por predicado e por reconhecimento, quebras de render
+  pass, `target misses` = 0).
+- **Não verificado:** a macro real do Ocarina (o bytecode não está no repositório); se o reconhecimento recusar, o contador
+  diz, e a imagem segue piscando.
+- O planejador pôs a linha do `macro_cond_post.h` no `code-index.md` (o `code_index --check` pede para arquivo novo).
+
