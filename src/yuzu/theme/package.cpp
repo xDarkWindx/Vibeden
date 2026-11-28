@@ -227,9 +227,9 @@ bool ValidateFontFile(const std::filesystem::path& file_path) {
 }
 
 bool ValidateImageFile(const std::filesystem::path& file_path,
-                       ImageDecodeValidator image_validator = nullptr) {
+                       ImageDecodeValidator image_validator, bool allow_svg = false) {
     const auto ext = LowerAscii(Utf8FromPath(file_path.extension()));
-    if (ext == ".svg") {
+    if (ext == ".svg" && allow_svg) {
         return LooksLikeSvg(file_path);
     }
     std::ifstream file(file_path, std::ios::binary);
@@ -261,8 +261,12 @@ bool LooksLikeFontPath(std::string_view font) {
     return ext == ".ttf" || ext == ".otf" || ext == ".ttc" || ext == ".woff" || ext == ".woff2";
 }
 
-std::string InvalidImageMessage(const std::filesystem::path& file, const char* what) {
+std::string InvalidImageMessage(const std::filesystem::path& file, const char* what,
+                                bool allow_svg = false) {
     if (LowerAscii(Utf8FromPath(file.extension())) == ".svg") {
+        if (!allow_svg) {
+            return std::string(what) + " must be PNG or JPEG (SVG is only supported for icons)";
+        }
         return std::string(what) + " is not a plain svg document (expected <svg after an optional xml "
                                    "declaration, comments or a DOCTYPE without an internal subset)";
     }
@@ -287,9 +291,9 @@ std::optional<PackageProblem> ValidateStyleResources(const Style& style,
             return PackageProblem{package_label, canonical_root / PathFromUtf8(rel), json_path,
                                   "Icon resource is missing or outside the package directory"};
         }
-        if (!ValidateImageFile(*resolved, image_validator)) {
+        if (!ValidateImageFile(*resolved, image_validator, true)) {
             return PackageProblem{package_label, *resolved, json_path,
-                                  InvalidImageMessage(*resolved, "Icon image")};
+                                  InvalidImageMessage(*resolved, "Icon image", true)};
         }
         resources.emplace(json_path, *resolved);
     }

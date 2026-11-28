@@ -35,6 +35,7 @@
 #include <QTest>
 #include <QToolButton>
 
+#include "common/logging.h"
 #include "core/core.h"
 #include "frontend_common/play_time_manager.h"
 #include "qt_common/config/uisettings.h"
@@ -45,6 +46,7 @@
 #include "yuzu/game/game_list_projection.h"
 #include "yuzu/game/game_tree.h"
 #include "hid_core/frontend/return_to_frontend_filter.h"
+#include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/frontend_return.h"
@@ -2001,6 +2003,43 @@ void ExerciseSearchKeyboard() {
     f.base.list->HideTransientSearch();
 }
 
+struct ThemeChoiceReceiver {
+    DesktopTheme::ThemeHost* theme_host;
+    DesktopTheme::ThemeChoice ReadThemeChoice(bool allow_layer_recovery) const;
+};
+
+#include "theme_choice.inc"
+
+void ExerciseReloadActiveVariant() {
+    ThemeFixture f;
+    auto original = Json::parse(R"json({
+      "formatVersion": 1, "id": "reload-variant", "name": "Reload variant",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "collection", "id": "games", "view": "grid"},
+        "variants": {"alternate": [{"target": "games", "set": {"view": "tree"}}]}
+      }
+    })json");
+    const auto package = ParseOrDie(original);
+    f.host->SetPackages({package});
+    const auto saved = UISettings::values.appearance_choice.GetValue();
+    const DesktopTheme::ThemeChoice base{.ui_id = package.id, .library_id = package.id};
+    UISettings::values.appearance_choice.SetValue(DesktopTheme::FormatChoice(base));
+    auto selected = base;
+    selected.library_variant = "alternate";
+    const QSize size(800, 600);
+    CHECK(!f.host->Apply(selected, size, size));
+    const auto* root = f.host->HostWidget();
+    original["library"].erase("variants");
+    const ThemeChoiceReceiver receiver{f.host.get()};
+    const auto problem = f.host->ReloadTransactional(
+        {ParseOrDie(original)}, {}, {}, receiver.ReadThemeChoice(false), size, size);
+    CHECK(problem && problem->json_path == "$.library.variants.alternate");
+    CHECK(f.host->Current() == selected && f.host->HostWidget() == root);
+    CHECK(f.host->Packages().front().library->variants.contains("alternate"));
+    UISettings::values.appearance_choice.SetValue(saved);
+}
+
 void ExerciseVariantMenuFailure() {
     ThemeFixture f;
     auto package = ParseOrDie(Json::parse(R"json({
@@ -2491,5 +2530,6 @@ void ExerciseTheme() {
     ExerciseReturnToFrontendFilter();
     ExerciseSearchKeyboard();
     ExerciseVariantMenuFailure();
+    ExerciseReloadActiveVariant();
     ExerciseMediaProviderAndRecovery();
 }

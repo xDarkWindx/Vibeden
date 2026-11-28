@@ -49,6 +49,7 @@ class GameList;
 namespace DesktopTheme {
 class CommandRegistry;
 class ThemeHost;
+struct ThemeChoice;
 class StyleApplier;
 class ControllerRouter;
 } // namespace DesktopTheme
@@ -266,6 +267,7 @@ private:
     void InitializeWidgets();
     void InitializeTheme();
     // Rebuilds the catalog when `reload_catalog`, then applies the saved choice to the window.
+    DesktopTheme::ThemeChoice ReadThemeChoice(bool allow_layer_recovery) const;
     void ApplyTheme(bool reload_catalog, bool allow_layer_recovery = true);
     // The widget that stands for the whole library surface (the theme host, or the game list itself).
     QWidget* LibrarySurface() const;

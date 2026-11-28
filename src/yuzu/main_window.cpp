@@ -46,6 +46,7 @@
 #include "yuzu/theme/catalog.h"
 #include "yuzu/theme/commands.h"
 #include "yuzu/theme/controller_router.h"
+#include "yuzu/theme/image.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
@@ -1010,6 +1011,31 @@ void MainWindow::InitializeTheme() {
             &DesktopTheme::ControllerRouter::Press);
 }
 
+DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery) const {
+    if (!allow_layer_recovery) {
+        return theme_host->Current();
+    }
+    DesktopTheme::ThemeChoice choice;
+    auto saved = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
+    if (auto* error = std::get_if<DesktopTheme::ChoiceError>(&saved)) {
+        LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
+    } else {
+        choice = std::get<DesktopTheme::ThemeChoice>(saved);
+    }
+    const char* mode_name = "tree";
+    switch (UISettings::values.game_list_mode.GetValue()) {
+    case Settings::GameListMode::GridView:
+        mode_name = "grid";
+        break;
+    case Settings::GameListMode::CarouselView:
+        mode_name = "carousel";
+        break;
+    case Settings::GameListMode::TreeView:
+        break;
+    }
+    return DesktopTheme::ChoiceForMode(choice, mode_name, theme_host->Packages());
+}
+
 void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
     std::optional<DesktopTheme::Catalog> reloaded_catalog;
     if (reload_catalog) {
@@ -1049,27 +1075,7 @@ void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
         }
     }
 
-    DesktopTheme::ThemeChoice choice;
-    auto saved = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
-    if (auto* error = std::get_if<DesktopTheme::ChoiceError>(&saved)) {
-        LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
-    } else {
-        choice = std::get<DesktopTheme::ThemeChoice>(saved);
-    }
-    const char* mode_name = "tree";
-    switch (UISettings::values.game_list_mode.GetValue()) {
-    case Settings::GameListMode::GridView:
-        mode_name = "grid";
-        break;
-    case Settings::GameListMode::CarouselView:
-        mode_name = "carousel";
-        break;
-    case Settings::GameListMode::TreeView:
-        break;
-    }
-    const auto& mode_manifests =
-        reloaded_catalog ? reloaded_catalog->manifests : theme_host->Packages();
-    choice = DesktopTheme::ChoiceForMode(choice, mode_name, mode_manifests);
+    const auto choice = ReadThemeChoice(allow_layer_recovery);
 
     const QSize ui_size = ui->centralwidget->size();
     const QSize library_size = game_list->size().isEmpty() ? ui_size : game_list->size();

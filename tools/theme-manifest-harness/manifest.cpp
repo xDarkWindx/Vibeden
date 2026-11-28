@@ -311,6 +311,21 @@ int main() {
     })json");
     WritePng(valid_pkg / "art" / "cover.png", 64, 64);
 
+    const auto svg_media = tmp.path / "svg-media";
+    WriteFile(svg_media / "art.svg", R"(<svg xmlns="http://www.w3.org/2000/svg"/>)");
+    WriteFile(svg_media / "theme.json", R"json({
+        "formatVersion": 1, "id": "svg-media", "name": "SVG media",
+        "library": {"layout": {"type": "column", "children": [
+            {"type": "collection", "view": "grid"},
+            {"type": "image", "sources": ["package:art.svg"]}
+        ]}}
+    })json");
+    const auto rejected_svg = LoadPackage(svg_media);
+    const auto* svg_problem = std::get_if<PackageProblem>(&rejected_svg);
+    check(svg_problem && svg_problem->json_path.ends_with(".sources[0]") &&
+              svg_problem->message.find("SVG is only supported for icons") != std::string::npos,
+          "a valid SVG is rejected as required package media");
+
     // 2. Reserved builtin ID
     WriteFile(themes_dir / "fake-classic" / "theme.json", R"json({
         "formatVersion": 1, "id": "classic", "name": "Fake Classic",
