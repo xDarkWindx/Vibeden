@@ -14,7 +14,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 0 | **Ocarina pisca ao girar a câmera** (imagem errada, passa à frente) | culpado `macro_query_reads=stale` (`10.75`); `EDEN_MACRO_COND_POST` com o delta (`10.79`): a macro `0x142` reconhecida, a recusa global saiu; medida com o testador (`medio`, três braços) | testador | `critical-path-study.md` 10.75–10.79; `handoff-tester.md` 1 |
+| 0 | **Ocarina pisca ao girar a câmera** (imagem errada, passa à frente) | culpado `macro_query_reads=stale` (`10.75`); a comparação postada à GPU saiu (`10.80`, 61 ms e tela estourada); próximo: `EDEN_MACRO_COND_POST=2`, desenhar quando o report não pousou (`10.81`) | codador, depois testador | `critical-path-study.md` 10.75–10.81 |
 | 1 | **Lote 1 do porte das pontas novas** (`xLichx` `d17f0ee`, `xFritchx` v6.5; experimentos baratos) | levantamento em `perf-ledger.md` 6.3; **em espera** até consolidar com o levantamento de outro agente (usuário, 2026-11-28) | planejador | `perf-ledger.md` 6.3; `inbox/coder.md` |
 | 2 | **EXP35** (peças 1 e 2: `host_ptr` sem 2º walk, LW-B1 com fence; caminho padrão) | `collect-*`, `occl_lean` e `flush_clean_on_e` saíram sem ganho (`10.73`, limpeza `10.74`); as peças 1 e 2 ficam, com o revisor | revisor | `critical-path-study.md` 10.70, 10.73, 10.74 |
 | 3 | **Lote de pequenas mudanças provadas** (dos forks mais novos: `xLichx` `nx2` `d17f0eee` e `xFritchx` `main` / v6.5 `15345d1`, sem `if` por jogo), começando depois da rodada atual: reuso O(1) de fast-UBO (`UniformRangeKept`/`EXP92`) + `EXP18=4` + cortes exatos no draw de `E` + censo/espelho de `GetFlushArea` (`EXP86`) | `aberto`; entra **em lote**, barato e descartável (`AGENTS.md` 4.1, 2026-11-28) assim que a rodada atual (`EXP35` delta, `OCCL_LEAN`, `flush_clean_on_e`) fechar | Neon, depois codador | `critical-path-study.md` 10.57, 10.65.3; `reference/README.md` |
@@ -35,10 +35,10 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Sem codador em curso; esperando a medida do piscar | `inbox/coder.md` |
+| Planejador (subagentes) | `EDEN_MACRO_COND_POST=2` (`10.81`) com o codador | `inbox/coder.md` |
 | Neon | (1) D1-B1 (`10.69`); (2) reuso de fast-UBO | `critical-path-study.md` 10.69 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
-| Testador | O piscar do Ocarina: `medio`, `medio EDEN_MACRO_COND_POST=1`, `medio` com `macro_query_reads=exact` | `handoff-tester.md` 1 |
+| Testador | Depois do `=2`: `medio`, `medio EDEN_MACRO_COND_POST=2`, `medio` com `macro_query_reads=exact` | `handoff-tester.md` 1 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.

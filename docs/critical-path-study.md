@@ -2389,3 +2389,20 @@ Parei por: condição de parada do handoff.
 - **Com a chave:** a cena ficou em ~61 ms, fora do teto de 50 ms do `wait_stable`; a rota parou ali e o quadro foi medido numa janela de 30 s depois da carga, sem girar a câmera. Trecho `macro_cond_post` da linha `Render thread`: `posted` ~11 100/s, `refused (no predicate, exact read)` ~6 600/s, `refused (recognition)` ~245/s, `render pass breaks` ~10 400/s, `mode reads materialized` 0/s, `target misses` 0. Linhas `[MacroCondPost]` do começo: a macro `0x142` (geração 3828) `candidate` e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`reads memory: not a candidate, methods not known`).
 - **Hipótese (não medida):** a queda acompanha as ~10 mil quebras de render pass por segundo; o estouro com `posted` > 0 aponta para a comparação na GPU (10.79).
 - **Não rodou:** `macro_query_reads=exact`; o `Avg` do overlay (o print do servidor não pega o overlay); a varredura da câmera no braço com a chave.
+
+### 10.81 Leitura de `10.80` e o próximo experimento: a macro reconhecida desenha quando o report não pousou (planejador, 2026-11-28; sobre `27cc5189`)
+
+- **`EDEN_MACRO_COND_POST=1` (comparação postada, a GPU decide): sai.** Medido pelo testador, uma partida por braço:
+  `medio` 33,5 ms e pisca no passo 2; com a chave 60,8 ms e a tela toda estoura já no ângulo da carga. O
+  reconhecimento funciona (`0x142` `IfNotEqual: recognized`; `posted` ~11 100/s; `mode reads materialized` 0), mas cada
+  comparação quebra o render pass (~10 400/s) e leva um WFI, e o predicado resolvido decide "não desenha" errado: a mesma
+  assinatura do Accurate sem vegetação (o usuário). Por quê a comparação na GPU erra (report lido antes de pousar ou
+  condição invertida) fica hipótese; o caminho não volta sem essa causa achada.
+- **Próximo experimento (barato, `AGENTS.md` 4.1), `EDEN_MACRO_COND_POST=2`:** reaproveita o reconhecimento da `0x142`
+  (e a guarda em tempo de execução de quem lê o modo) sem pacote na Render: quando a leitura seria `stale` (o report
+  ainda numa página que R não tocou, o mesmo teste de `DecideMacroQueryRead`), a chamada escreve `render_enable` como
+  **sempre desenhar**; quando o report já pousou, segue o caminho de hoje (a macro lê o valor real). Num teste de
+  oclusão, desenhar o que estaria oculto não muda a imagem (o teste de profundidade cobre): troca o piscar por algum
+  trabalho a mais na GPU, sem espera, sem WFI e sem quebra de render pass. Hipótese a medir: imagem certa e quadro a
+  ≤ 1 ms do `medio`. O braço `exact` entra na mesma rodada (custo limpo dele ainda não medido: os 27 FPS de antes
+  tinham outra instância aberta).
