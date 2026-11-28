@@ -9,7 +9,7 @@ Atualizado: 2026-11-27 · `dev` no commit deste handoff · todas as frentes fora
   fast-UBO → `DispatchCompute` postado; PGO quando o usuário puder. Fica o que ganhar ≥ 1,0–1,5 ms acima do ruído.
 - **EXP35** com o codador, com `10.54` (relaxado declarado) e `10.56` itens 1–3 (`OnCachedWrites` reordenado só com
   `collect-*`; contador sem trava no acquire).
-- **E2** fechado: E2-1 e E2-3 apagados (`10.55`), E2-2 `off` como fundação. **D1** com o revisor (`10.50`, `10.52`).
+- **E2** fechado: E2-1 e E2-3 apagados (`10.55`), E2-2 `off` como fundação. **D1-B1** segue aberto. Ocarina registrou sobreposições em cópias fora da comparação (10.67).
 
 ## 2. Leia antes de agir
 - `critical-path-study.md` 10.52 a 10.57; `plan.md`.
@@ -18,7 +18,7 @@ Atualizado: 2026-11-27 · `dev` no commit deste handoff · todas as frentes fora
 `windows-pending.md`: A/B do EXP35 (quando entrar), PGO, imagem do Ocarina, Etapa 1 do `32.115`, jogos secundários.
 
 ## 4. Passagens em aberto
-- Codador: EXP35 (`inbox/coder.md`). Neon: desenho curto de `OCCL_LEAN` + `ONEF_FLUSH_E`. Revisor: delta do D1.
+- Codador: EXP35 (`inbox/coder.md`). Neon: desenho curto de `OCCL_LEAN` + `ONEF_FLUSH_E`. Planejador: fechar a ordem da escrita e a validação do D1 (10.67).
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,

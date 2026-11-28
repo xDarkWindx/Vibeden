@@ -1,12 +1,12 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-27. Pareceres de E1 Parte A e D1 no estudo do caminho crítico, 10.43 e 10.44.
+Atualizado em 2026-11-27. Parecer do delta de D1 no estudo do caminho crítico, 10.67.
 
 ## 1. Agora
 
 - E2-1 despachado como experimento após os ajustes em `critical-path-study.md` 10.31.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
-- D1 volta ao planejador. O contador em zero pode coexistir com sobrescrita. Falta uma validação que cubra esse caso (10.44).
+- D1-B1 segue com o planejador (10.67). Ocarina registrou sobreposições. A comparação exclui a cópia sinalizada.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.
 
 - VM-0-D4 bloqueado pelo valor de crescimento explicado quando o censo cai (VM-0-B1, 7.10.44).

@@ -14,7 +14,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
-| D1 (`landings over held CPU writes`) | delta `entregue` (`10.50`, sobre o desenho `10.47`; fecha `D1-B1` e `D1-D1` de `10.44` conforme `10.46`), aguarda revisão e o Windows; a chave `EDEN_D1_TICKFRAME_INVALIDATE` e o `InvalidateGPUCache` do `TickFrame` apagados (`10.55`, sem ganho em `10.52`), fica a proteção do pouso | 10.42, 10.44, 10.46, 10.47, 10.50, 10.52, 10.55 |
+| D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -2020,7 +2020,36 @@ draws realmente ligam).
 - **10.65.3: aceito.** `OP_DISPATCH` sai do item 4 de `plan.md`; entram o PGO e o censo do `GetFlushArea`. No A/B do
   `flush_clean_on_e`, se `texture_r_behind` comer os flushes, apaga-se sem delta.
 
-### 10.67 Relato: `occl_lean=off|dry|verify|on`, `OCCL_LEAN` como experimento (codador, 2026-11-28; `bd1fbd3..317819d` e docs; desenho 10.65.2, decisões 10.66)
+### 10.67 Parecer do delta de D1-B1 sobre `ee48572c` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado para fechamento. [B] abertos: D1-B1.
+
+- **[B] D1-B1 continua aberto.** A proteção descarta a cópia adiantada quando já sabe que há escritas recolhidas
+  para aplicar. Se a sobreposição aparece depois da cópia, a alteração da GPU já foi dada como resolvida e a cópia
+  sinalizada sai da comparação de integridade. Na sonda, a cópia antiga sobrescreveu os quatro bytes mais novos.
+  O alerta disparou, a comparação ficou de fora e a leitura seguinte recebeu os bytes antigos sem pedir sincronização.
+- **Evidência em jogo.** Os dois braços de verificação no Ocarina registraram uma cópia adiantada sinalizada cada,
+  com 1.480 e 1.792 bytes de sobreposição. Nos logs completos da mesma rodada, com a política padrão de leitura,
+  a partida de controle registrou quatro cópias adiantadas sinalizadas. Outro braço registrou ainda duas leituras
+  sob demanda sinalizadas. São sobreposições observadas. Os logs e os prints de 10.52 não estabelecem qual valor
+  venceu nessas cópias.
+- **Fecha quando** um caso com valores distintos para CPU e GPU prova que o conteúdo entregue ao jogo está correto
+  quando a escrita entra durante a cópia ou já foi recolhida para aplicação. Cobrir cópia adiantada e leitura sob
+  demanda. Na rodada de Ocarina e FE, mostrar quais ocorrências tiveram os bytes verificados ou foram evitadas.
+  Zero divergências entre as cópias restantes é insuficiente.
+- **Como eu faria.** Pararia de ajustar os contadores e verificaria quem pode gravar na memória do jogo entre a última
+  checagem e a publicação dos bytes. Usaria um limite de sincronização já existente para garantir essa ordem.
+  Se a cópia adiantada não puder respeitar esse limite com custo aceitável, restringiria sua publicação e testaria
+  o caminho sob demanda separadamente. Um alerta ou uma nova leitura depois da sobrescrita não recupera o valor perdido.
+- **D1-D1 atendido.** A aplicação extra por quadro foi retirada em 10.55. Os dois braços de 10.52 tiveram uma
+  sobreposição na janela do Ocarina, e o FE mostrou tempos de quadro de 36,9 e 37,0 ms. Para medir o custo da próxima
+  correção, comparar com o mesmo modo de leitura e medir cauda do quadro e esperas de leitura e da GPU. A verificação
+  síncrona usada nos braços D1 torna inadequada a comparação direta de seu tempo de quadro com o da partida de controle.
+
+**Rodou:** sonda C++ otimizada com três casos, usando a decisão real de cópia e de leitura e memória modelada.
+Conferi o zip da rodada 10.52. **Não rodou:** Vulkan ou nova rodada Windows.
+
+### 10.68 Relato: `occl_lean=off|dry|verify|on`, `OCCL_LEAN` como experimento (codador, 2026-11-28; `bd1fbd3..317819d` e docs; desenho 10.65.2, decisões 10.66)
 
 ```text
 Item: `occl_lean` (10.65.2), experimento atrás de política, padrão `off`. Commits: `bd1fbd3..317819d` (3 de código) mais o de ferramenta e o de docs. Relato: `critical-path-study.md` 10.67.
