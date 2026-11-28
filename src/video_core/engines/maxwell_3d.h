@@ -3426,6 +3426,9 @@ private:
     VideoCommon::DrawPathStats::WriteOutcome FrontWrite(VideoCommon::GpuSplit& split, FrontState& state, u32 method,
                                                         u32 argument, bool is_last_call, bool from_macro);
     void FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split, FrontState& state, std::span<const u32> params);
+    /// EDEN_MACRO_COND_POST: a macro's read of render_enable.mode while a comparison the front sent is its value: the
+    /// exact True/False (drains the back); nullopt when the register no longer holds it.
+    std::optional<u32> FrontCondPostModeRead(VideoCommon::GpuSplit& split, FrontState& state);
     /// What an executable entry just sent writes in guest memory, for the MD-0 simulation and the MD mechanism
     /// (front_sim_note.h). `values`: the words of const_buffer.buffer writes. Called after the entry was committed.
     void NoteFrontEntry(VideoCommon::GpuSplit& split, const u32* registers, u32 method, const u32* values, u32 words);

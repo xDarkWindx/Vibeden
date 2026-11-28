@@ -22,11 +22,14 @@
 //
 // Recognition, by effect, never by title: the effects analysis (macro_effects.h) is the filter, cached per start and code
 // generation: methods known and only 0x154, 0x155, 0x158 (the DMA) and 0x556 (render_enable.mode); no data RAM and no
-// register read, so a sandboxed run is a pure function of the parameters and the DMA words. Then each call runs the
-// interpreter sandboxed on probe DMA contents (equal words, low word different, high word different; four more on the
-// first call of a start and generation): every run must read 6 words once at the same address and emit only 0x556, with
-// one value (True or False) for every equal probe and the other for every different one. This is evidence by probing,
-// not a proof for every value of the words (a comparison that only some probes tell apart from the 64-bit one passes).
+// register read, so a sandboxed run is a pure function of the parameters and the DMA words. Each call runs the
+// interpreter once, sandboxed, on equal DMA words: that run replaces the macro's own run and gives the address and the
+// value set when the words are equal (the parameters choose both). The comparison itself is proven once per start, code
+// generation and that value, by seven probe contents (equal, low word different, high word different, ...): every run
+// must read 6 words once at the same address and emit only 0x556, one value for every equal probe and the other for every
+// different one. This is evidence by probing, not a proof for every value of the words.
+// A macro that reads render_enable.mode while a posted comparison is the register's value gets the exact True/False
+// instead (Maxwell3D::FrontRunMacro's register read; counted as materialized).
 namespace VideoCommon::MacroCondPost {
 
 using Word = std::uint32_t;
@@ -52,6 +55,7 @@ struct Counters {
     std::atomic<std::uint64_t> refused_recognition{}; ///< front: a DMA-reading macro call not recognized (ran as before)
     std::atomic<std::uint64_t> pass_breaks{};        ///< render thread: a posted comparison found a render pass open
     std::atomic<std::uint64_t> target_misses{};      ///< render thread alarm: the report words had no WFI target
+    std::atomic<std::uint64_t> mode_reads_materialized{}; ///< front: a macro read render_enable.mode over a posted one
 };
 inline Counters counters;
 
@@ -132,12 +136,15 @@ struct Recognized {
     bool if_equal{};         ///< the macro sets True when the two words are equal (IfEqual), else IfNotEqual
 };
 
-/// Runs the call sandboxed on each probe's 6 DMA words. `interpreter` is not changed (no data RAM use, by the filter).
+inline constexpr std::size_t ProbeCount = 7;
+
+/// Runs the call sandboxed on the first `count` probes' 6 DMA words (1: the shape, the address and the equal value only;
+/// ProbeCount: also the comparison). `interpreter` is not changed (no data RAM use, by the filter).
 [[nodiscard]] inline Recognized Probe(Tegra::TuringMacroInterpreter& interpreter,
                                       std::span<const Tegra::TuringMacroInterpreter::Instruction> code, Word start,
-                                      std::span<const Word> params, bool extended) {
+                                      std::span<const Word> params, std::size_t count) {
     // {w0, w1, w2, w3, w4, w5}: words +0..+20; the comparison is (w0, w1) against (w4, w5). Equal probes first.
-    static constexpr std::array<std::array<Word, 6>, 7> probes{{
+    static constexpr std::array<std::array<Word, 6>, ProbeCount> probes{{
         {0x13579bdfU, 0x2468ace0U, 0xdeadbeefU, 0x0badf00dU, 0x13579bdfU, 0x2468ace0U}, // equal
         {0x13579bdeU, 0x2468ace0U, 0xdeadbeefU, 0x0badf00dU, 0x13579bdfU, 0x2468ace0U}, // low words differ
         {0x13579bdfU, 0xa468ace0U, 0xdeadbeefU, 0x0badf00dU, 0x13579bdfU, 0x2468ace0U}, // high words differ
@@ -146,10 +153,10 @@ struct Recognized {
         {0U, 5U, 0U, 0U, 1U, 5U},                                                       // low smaller
         {9U, 7U, 9U, 7U, 9U, 6U},                                                       // high larger, +8 equal to +0
     }};
-    constexpr std::array<bool, 7> equal{true, false, false, true, true, false, false};
+    constexpr std::array<bool, ProbeCount> equal{true, false, false, true, true, false, false};
     Recognized out;
     Word equal_value = 0;
-    const std::size_t count = extended ? probes.size() : 3;
+    count = count < ProbeCount ? count : ProbeCount;
     for (std::size_t p = 0; p < count; ++p) {
         std::uint32_t reads = 0, emits = 0;
         std::uint64_t address = 0;
@@ -216,27 +223,25 @@ struct Recognized {
     return out;
 }
 
-/// The front's cache (front thread only): the filter per start, and the readers of render_enable.mode, per code
-/// generation. A macro that may read 0x556 (or whose reads are not known) could see the IfEqual/IfNotEqual value this
-/// experiment writes in place of True/False: then every call is refused (step 1's "refuse and read exactly").
-struct FrontCache {
-    std::uint64_t generation{~std::uint64_t{0}};
-    std::unordered_map<Word, Filter> filters;
-    std::unordered_map<Word, bool> probed; ///< a start's first call ran the extended probes
-    std::uint64_t readers_generation{~std::uint64_t{0}};
-    std::uint64_t readers_positions{};
-    bool mode_readers{};
-    Word mode_reader_start{};
+/// A start's verdict for one code generation (front thread only).
+struct Entry {
+    Filter filter{Filter::NoDma};
+    std::uint8_t proven{};  ///< bit v: the comparison was proven for calls that set v on equal words (v = 0 or 1)
+    std::uint8_t refused{}; ///< bit v: the proof failed for v (every such call is refused without probing again)
 };
 
-/// A cheap hash of the macro start table (FNV-1a), to notice a rebind.
-[[nodiscard]] inline std::uint64_t HashPositions(std::span<const Word> positions) {
-    std::uint64_t hash = 0xcbf29ce484222325ULL;
-    for (const Word position : positions) {
-        hash = (hash ^ position) * 0x100000001b3ULL;
-    }
-    return hash;
-}
+/// The front's state (front thread only): the verdicts of the current code generation, and the comparison last sent
+/// while render_enable.mode still holds what it sent (`written`), for a macro that reads the register.
+struct FrontCache {
+    std::uint64_t generation{~std::uint64_t{0}};
+    std::unordered_map<Word, Entry> entries;
+    bool pending{};
+    std::uint64_t pending_address{};
+    bool pending_if_equal{};
+    Word pending_written{};
+    bool materialized{};       ///< a read already answered: later reads take `materialized_value` with no drain
+    Word materialized_value{};
+};
 
 /// The part of the "Render thread" line; empty with the experiment off.
 [[nodiscard]] inline std::string FormatLine(Counters& c, double seconds, bool render_thread_on) {
@@ -253,7 +258,8 @@ struct FrontCache {
     return std::string{"; macro_cond_post (EDEN_MACRO_COND_POST"} + (render_thread_on ? "" : ", render_thread not on") +
            "): posted " + rate(take(c.posted)) + ", refused (no predicate, exact read) " +
            rate(take(c.refused_predicate)) + ", refused (recognition) " + rate(take(c.refused_recognition)) +
-           ", render pass breaks " + rate(take(c.pass_breaks)) + ", target misses " + std::to_string(misses) +
+           ", render pass breaks " + rate(take(c.pass_breaks)) + ", mode reads materialized " +
+           rate(take(c.mode_reads_materialized)) + ", target misses " + std::to_string(misses) +
            (misses != 0 ? " (ALARM)" : "");
 }
 
