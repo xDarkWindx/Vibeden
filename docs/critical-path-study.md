@@ -2231,3 +2231,21 @@ Régua (usuário, 2026-11-28, `AGENTS.md` 4.1): fica o que ganhar ≥ 1 ms acima
 - **Próximo:** porte em lote das mudanças pequenas já provadas nas pontas novas (`xLichx` `nx2` `d17f0eee`, `xFritchx`
   `main` `15345d1` / v6.5), sem `if` por jogo, como experimento barato (`AGENTS.md` 4.1): um build, o lote medido junto,
   separado só se houver regressão ou erro de imagem. O levantamento começa pelo `xLichx`. O PGO fica fora da régua.
+
+### 10.74 Relato: limpeza de `occl_lean`, `flush_clean_on_e` e `collect-*` (codador, 2026-11-28; `259e178..0d96d98`)
+
+```text
+Item: limpeza de 10.73. Commits: `259e178..0d96d98` (3 commits). Relato: `critical-path-study.md` 10.74.
+Harnesses: policy-harness 123 casos / 1876 asserções (6 execuções, -O2 e ASan+UBSan, declarada e sementes 11 e 12) mais 11 processos isolados; back-stats-harness 48 casos / 1278 asserções, 6 execuções; list-diag-harness 137 casos nos 3 builds e 2 grãos (3 `[!shouldfail]` esperados); gpu-written-lists-harness 98 casos puros e 23 de ganchos, 6 execuções cada; stats_sites 122 sites / 0 problemas.
+Mutações: policy `held-answer-default-lock`, `-projection-inverted`, `-mirror-note-missing` 3 de 3; hooks `held-answer-not-kept`, `held-recheck-never-bumps`, `-always-bumps`, `-reads-held-bits`, `-no-fence`, `any-acquire-inverted` 6 de 6; pages `any-acquire-skips-last-page`, `-ignores-mask`, `-wrap-false`, `-past-space-false`, `any-synchronized-not-any-acquire`, `mark-ordered-sets-no-bit` 6 de 6 e `bits-not-marked` 1 de 1; back-stats `answers-total-is-window`, `locks-line-basic` 2 de 2; controles 0.
+msvc-check: 0 findings (25 arquivos, 0 não verificados).
+Não compilou na nuvem: `memory.cpp`, `vk_rasterizer.cpp`, `vk_graphics_pipeline.*`, `vk_pipeline_cache.*`, `query_cache*.h` (só o `msvc-check`).
+Só o Windows confirma: que o build do `dev` compila e que Ocarina e FE seguem iguais ao braço padrão (as peças 1 e 2 seguem no caminho padrão).
+Custo esperado: nenhum caminho novo; saem testes de política por draw (`TryPostDraw`), `FlushRegion` e a pergunta de página limpa de `HandleRasterizerWrite`.
+Lacunas locais decididas: o litmus de LW-B1 de `cache_hooks.cpp` usa `AnswerHeld` em vez de `NoteCollected`; os mutantes `any-acquire-*` de `gpu-written-lists-harness/mutants.py` foram mantidos.
+Parei por: fim da entrega.
+```
+
+- Peças 1 e 2 intactas (verificado): `memory.cpp` `HandleRasterizerWrite(..., host_ptr)`, `held_write_mirror.h` `CompleteHeldAnswers`/`ListPages`, `gpu_written_pages.h` `AnyAcquire`/`AnySynchronized`. O revert de `aa8e632` tinha levado de volta os mutantes `any-synchronized-*` antigos; refeitos.
+- `NoteOcclLeanCandidate` e o contador `occl_lean_candidates` ficam como antes de `db48233` (0 referências aos demais símbolos de `occl_lean`, `flush_clean_on_e`, `CollectMode`, `CleanPageMemo`, `CollectPage`, `MemoEpoch`, `SessionCleanMemoGpuEpoch`, `Held write collect`).
+- A linha final de `validation-log.md` em `origin/dev` termina em `>>>>>>> origin/dev` solta, fora desta entrega.
