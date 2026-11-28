@@ -2794,8 +2794,11 @@ std::pair<u32, u32> TextureCache<P>::PrepareDmaImage(ImageId dst_id, GPUVAddr ba
     const auto& image = slot_images[dst_id];
     const auto base = image.TryFindBase(base_addr);
     PrepareImage(dst_id, mark_as_modified, false);
-    const auto& new_image = slot_images[dst_id];
-    lru_cache.Touch(new_image.lru_index, frame_tick);
+    auto& new_image = slot_images[dst_id];
+    if (new_image.lru_touched_tick != frame_tick) {
+        new_image.lru_touched_tick = frame_tick;
+        lru_cache.Touch(new_image.lru_index, frame_tick);
+    }
     return std::make_pair(base->level, base->layer);
 }
 
@@ -3081,6 +3084,7 @@ void TextureCache<P>::RegisterImage(ImageId image_id) {
     }
     total_used_memory += AccountedImageSize(image);
     image.lru_index = lru_cache.Insert(image_id, frame_tick);
+    image.lru_touched_tick = frame_tick;
 
     ForEachGPUPage(image.gpu_addr, image.guest_size_bytes, [this, image_id](u64 page) {
         (*channel_state->gpu_page_table)[page].push_back(image_id);
@@ -3119,6 +3123,7 @@ void TextureCache<P>::UnregisterImage(ImageId image_id) {
     image.flags &= ~ImageFlagBits::BadOverlap;
     ++bank_generation;
     lru_cache.Free(image.lru_index);
+    image.lru_touched_tick = ~u64{0};
     const auto& clear_page_table =
         [image_id](u64 page, ::Common::unordered_map<u64, std::vector<ImageId>, Common::IdentityHash<u64>>& selected_page_table) {
             const auto page_it = selected_page_table.find(page);
@@ -3512,7 +3517,10 @@ void TextureCache<P>::PrepareImage(ImageId image_id, bool is_modification, bool 
     if (is_modification) {
         MarkModification(image);
     }
-    lru_cache.Touch(image.lru_index, frame_tick);
+    if (image.lru_touched_tick != frame_tick) {
+        image.lru_touched_tick = frame_tick;
+        lru_cache.Touch(image.lru_index, frame_tick);
+    }
 }
 
 template <class P>
