@@ -312,3 +312,46 @@ TEST_CASE("FrontQmd view: uploads are placed by range, or anywhere when the rang
     unknown.Retake(back, 110, G);
     CHECK(unknown.Value(env, A, 7, nullptr, G) == View::Result::Valued);
 }
+
+TEST_CASE("NativeQmdScheduler CopyStatesFrom: incremental sync handles local mutations, rollbacks, overflow and source changes",
+          "[front-qmd]") {
+    Env env;
+    Scheduler back;
+    View view;
+
+    env.memory[A] = Qmd(1, {{Word, 1}});
+    (void)BackSignal(back, env, A, 3);
+    view.Retake(back, 10, G);
+    CHECK(SameState(view.Table(), back, A));
+
+    // Mutate local table via speculative front signal, then retake a second back signal at B:
+    // the local mutation at A must revert to back's state while B updates incrementally.
+    env.memory[A] = Qmd(1, {{Word, 99}});
+    env.consumed = 10;
+    CHECK(view.Value(env, A, 7, nullptr, G) == View::Result::Valued);
+
+    env.memory[B] = Qmd(2, {{Word, 2}});
+    (void)BackSignal(back, env, B, 3);
+    view.Retake(back, 20, G);
+    CHECK(SameState(view.Table(), back, A));
+    CHECK(SameState(view.Table(), back, B));
+
+    // Exceed kRecentSize (4096) mutations on back to verify full-copy fallback.
+    for (std::uint64_t i = 0; i < 4200; ++i) {
+        const std::uint64_t addr = 0x50000 + i * 0x100;
+        env.memory[addr] = Qmd(1, {{Word, static_cast<std::uint32_t>(i)}});
+        (void)BackSignal(back, env, addr, 3);
+    }
+    view.Retake(back, 30, G);
+    CHECK(view.Table().StateCount() == back.StateCount());
+    CHECK(SameState(view.Table(), back, 0x50000 + 4199 * 0x100));
+
+    // Switching to another Scheduler instance must do a full copy, not stale incremental delta.
+    Scheduler other;
+    constexpr std::uint64_t C = 0x30000;
+    env.memory[C] = Qmd(1, {{Word, 77}});
+    (void)BackSignal(other, env, C, 3);
+    view.Retake(other, 40, G);
+    CHECK(view.Table().StateCount() == other.StateCount());
+    CHECK(SameState(view.Table(), other, C));
+}

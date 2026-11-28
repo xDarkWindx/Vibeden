@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdlib>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -46,9 +47,34 @@ public:
     /// the map reuses its nodes), and runs a signal it may have to take back: from BeginAttempt on, Signal records the
     /// state each QMD had before it changed it, until CommitAttempt keeps the changes or RollbackAttempt restores them.
     void CopyStatesFrom(const NativeQmdScheduler& other) {
-        if (this != &other) {
-            states = other.states;
+        if (this == &other) {
+            return;
         }
+        const bool same_source = synced_from_id == other.instance_id && other.epoch >= synced_epoch &&
+                                 (other.epoch - synced_epoch) <= kRecentSize;
+        if (same_source) {
+            auto sync_addr = [&](Address addr) {
+                const auto it = other.states.find(addr);
+                if (it != other.states.end()) {
+                    states.insert_or_assign(addr, it->second);
+                } else {
+                    states.erase(addr);
+                }
+            };
+            for (const Address addr : local_touched) {
+                sync_addr(addr);
+            }
+            local_touched.clear();
+            for (std::uint64_t e = synced_epoch; e < other.epoch; ++e) {
+                sync_addr(other.recent_addrs[e & kRecentMask]);
+            }
+            synced_epoch = other.epoch;
+            return;
+        }
+        states = other.states;
+        local_touched.clear();
+        synced_from_id = other.instance_id;
+        synced_epoch = other.epoch;
     }
     [[nodiscard]] std::size_t StateCount() const {
         return states.size();
@@ -69,6 +95,7 @@ public:
             } else {
                 states.erase(it->address);
             }
+            NoteMutated(it->address);
         }
         undo.clear();
         attempting = false;
@@ -97,6 +124,7 @@ public:
                                                      : Undo{request.address, State{}, false});
             }
             auto& state = states[request.address];
+            NoteMutated(request.address);
             // The descriptor is only ever used inside this iteration: read where it is used, never kept in the state.
             Descriptor descriptor{};
             if (request.action == 3 || request.action == 2) {
@@ -181,6 +209,22 @@ private:
         State state;
         bool had;
     };
+    void NoteMutated(Address address) {
+        recent_addrs[epoch & kRecentMask] = address;
+        ++epoch;
+        if (synced_from_id != 0) {
+            local_touched.push_back(address);
+        }
+    }
+    static constexpr std::size_t kRecentSize = 4096;
+    static constexpr std::size_t kRecentMask = kRecentSize - 1;
+    static inline std::atomic<std::uint64_t> next_instance_id{1};
+    std::uint64_t instance_id{next_instance_id.fetch_add(1, std::memory_order_relaxed)};
+    std::uint64_t epoch{};
+    std::array<Address, kRecentSize> recent_addrs{};
+    std::uint64_t synced_from_id{};
+    std::uint64_t synced_epoch{};
+    std::vector<Address> local_touched;
     std::size_t max_states;
     std::unordered_map<Address, State> states;
     std::vector<Undo> undo; ///< SL-4: see BeginAttempt
