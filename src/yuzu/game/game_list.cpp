@@ -4,6 +4,7 @@
 // SPDX-FileCopyrightText: 2015 Citra Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <utility>
 #include <QAbstractItemView>
 #include <QAction>
@@ -21,6 +22,7 @@
 #include <QSignalBlocker>
 #include <QScroller>
 #include <QScrollerProperties>
+#include <QTimer>
 #include <QToolButton>
 #include <QVariantAnimation>
 #include <qlayoutitem.h>
@@ -150,6 +152,16 @@ void GameList::SetupViews() {
     projection = new GameListProjection(*item_model, this);
     grid_view->SetModel(projection);
     carousel_view->SetModel(projection);
+
+    for (auto* view : std::array<QAbstractItemView*, 3>{tree_view, grid_view, carousel_view}) {
+        connect(view->verticalScrollBar(), &QScrollBar::valueChanged, this,
+                &GameList::ScheduleLegacyIcons);
+        connect(view->horizontalScrollBar(), &QScrollBar::valueChanged, this,
+                &GameList::ScheduleLegacyIcons);
+    }
+    connect(tree_view, &QTreeView::expanded, this, &GameList::ScheduleLegacyIcons);
+    connect(tree_view, &QTreeView::collapsed, this, &GameList::ScheduleLegacyIcons);
+    connect(projection, &QAbstractItemModel::modelReset, this, &GameList::ScheduleLegacyIcons);
 }
 
 void GameList::ActivateSingleFilterResult() {
@@ -223,8 +235,13 @@ QWidget* GameList::SetComposition(QWidget* root) {
     return previous;
 }
 
-void GameList::SetCollectionView(std::optional<Settings::GameListMode> mode) {
+void GameList::SetCollectionView(std::optional<Settings::GameListMode> mode,
+                                 bool show_legacy_icons) {
     mode_override = mode;
+    if (legacy_icons_enabled && !show_legacy_icons) {
+        CancelLegacyIcons();
+    }
+    legacy_icons_enabled = show_legacy_icons;
     ResetViewMode();
 }
 
@@ -239,9 +256,7 @@ bool GameList::IsEmpty() const {
 }
 
 void GameList::OnPopulate() {
-    if (media_provider) {
-        media_provider->CancelAll();
-    }
+    CancelLegacyIcons();
     if (!populating) {
         population_cursor = CaptureCursor();
         populating = true;
@@ -379,6 +394,7 @@ void GameList::OnTextChanged(const QString& text) {
         projection->SetFilter(filter);
         search_field->setFilterResult(projection->rowCount(), projection->TotalGames());
     }
+    ScheduleLegacyIcons();
 }
 
 void GameList::OnFilterCloseClicked() {
@@ -720,61 +736,114 @@ void GameList::ToggleFavorite(u64 program_id) {
     ScheduleLegacyIcons();
 }
 
-void GameList::ScheduleLegacyIcons() {
-    if (!media_provider || !item_model) {
-        return;
-    }
-    const u32 size = UISettings::values.game_icon_size.GetValue();
-    if (size == 0) {
-        media_provider->CancelAll();
-        last_legacy_icon_size = 0;
-        return;
-    }
-    const bool size_changed = (size != last_legacy_icon_size);
-    last_legacy_icon_size = size;
-    const double dpr = devicePixelRatioF() > 0.0 ? devicePixelRatioF() : 1.0;
+void GameList::CancelLegacyIcons() {
+    media_provider->CancelAll();
+    legacy_icon_requests = {};
+    legacy_icon_results.clear();
+}
 
-    auto* root = item_model->invisibleRootItem();
-    for (int folder_row = 0; folder_row < root->rowCount(); ++folder_row) {
-        auto* folder = root->child(folder_row);
-        if (folder == nullptr) {
-            continue;
+void GameList::ScheduleLegacyIcons() {
+    if (legacy_icon_update_queued) {
+        return;
+    }
+    legacy_icon_update_queued = true;
+    QTimer::singleShot(0, this, [this] {
+        legacy_icon_update_queued = false;
+        RequestVisibleLegacyIcons();
+    });
+}
+
+void GameList::RequestVisibleLegacyIcons() {
+    const u32 size = UISettings::values.game_icon_size.GetValue();
+    const qreal dpr = devicePixelRatioF();
+    if (size != last_legacy_icon_size || dpr != last_legacy_icon_dpr) {
+        CancelLegacyIcons();
+        last_legacy_icon_size = size;
+        last_legacy_icon_dpr = dpr;
+    }
+    if (!legacy_icons_enabled || size == 0 || populating || !m_currentView ||
+        !m_currentView->viewport()->isVisible()) {
+        return;
+    }
+
+    const QRect viewport = m_currentView->viewport()->rect();
+    const int pixels = std::clamp(qRound(static_cast<qreal>(size) * dpr), 1,
+                                  DesktopTheme::MediaProvider::MaxOutputDimension);
+
+    // Keep one request per worker. A completion releases its slot and checks the current
+    // viewport again, so work started before a scroll cannot crowd out newly visible rows.
+    const auto request_icon = [&](const QModelIndex& index) {
+        const auto slot = std::ranges::find_if(legacy_icon_requests, [](const auto& slot) { return !slot; });
+        if (slot == legacy_icon_requests.end()) {
+            return false;
         }
-        for (int child_row = 0; child_row < folder->rowCount(); ++child_row) {
-            auto* child = folder->child(child_row, 0);
-            if (child == nullptr ||
-                child->type() != static_cast<int>(GameListItemType::Game)) {
-                continue;
-            }
-            if (!size_changed) {
-                const auto existing = child->QStandardItem::data(Qt::DecorationRole);
-                if (existing.isValid() && !existing.isNull()) {
-                    continue;
+        const auto source = ToSource(index);
+        const auto* item = item_model->itemFromIndex(source);
+        if (!item || item->type() != static_cast<int>(GameListItemType::Game)) {
+            return true;
+        }
+
+        const QPersistentModelIndex key(source);
+        if (legacy_icon_results.contains(key) || std::ranges::find(legacy_icon_requests, std::optional{key}) !=
+                                                     legacy_icon_requests.end()) {
+            return true;
+        }
+        const auto existing = item->QStandardItem::data(Qt::DecorationRole).value<QPixmap>();
+        if (!existing.isNull() && std::max(existing.width(), existing.height()) == pixels &&
+            existing.devicePixelRatio() == dpr) {
+            return true;
+        }
+        const auto src = item->data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
+        if (src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
+            return true;
+        }
+        if (src.encoded_bytes.size() > DesktopTheme::MediaProvider::MaxInputBytes) {
+            legacy_icon_results.insert(key);
+            LOG_WARNING(Frontend, "Legacy game icon for '{}' exceeds the input size limit",
+                        source.data(GameListItemPath::FullPathRole).toString().toStdString());
+            return true;
+        }
+
+        const auto slot_id = static_cast<std::size_t>(slot - legacy_icon_requests.begin());
+        *slot = key;
+        DesktopTheme::MediaRequest req;
+        req.receiver = this;
+        req.slot_id = QStringLiteral("legacy:%1").arg(slot_id);
+        req.program_id = source.data(GameListItemPath::ProgramIdRole).toULongLong();
+        req.custom_icon_path = src.file_path;
+        req.encoded_icon_bytes = src.encoded_bytes;
+        req.sources = {"icon"};
+        req.logical_width = static_cast<int>(size);
+        req.logical_height = static_cast<int>(size);
+        req.dpr = dpr;
+        req.fit = DesktopTheme::Fit::Contain;
+        req.callback = [this, key, slot_id](const DesktopTheme::MediaResult& result) {
+            legacy_icon_requests[slot_id].reset();
+            if (key.isValid()) {
+                legacy_icon_results.insert(key);
+                if (!result.pixmap.isNull()) {
+                    item_model->setData(key, result.pixmap, Qt::DecorationRole);
                 }
             }
-            const auto src =
-                child->data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
-            if (src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
-                continue;
+            ScheduleLegacyIcons();
+        };
+        media_provider->Request(std::move(req));
+        return true;
+    };
+
+    if (m_isTreeMode) {
+        for (auto index = tree_view->indexAt(viewport.topLeft()); index.isValid();
+             index = tree_view->indexBelow(index)) {
+            if (tree_view->visualRect(index).top() > viewport.bottom() || !request_icon(index)) {
+                break;
             }
-            QPersistentModelIndex persistent_idx(child->index());
-            DesktopTheme::MediaRequest req;
-            req.receiver = this;
-            req.slot_id = QStringLiteral("legacy:%1:%2").arg(folder_row).arg(child_row);
-            req.program_id = child->data(GameListItemPath::ProgramIdRole).toULongLong();
-            req.custom_icon_path = src.file_path;
-            req.encoded_icon_bytes = src.encoded_bytes;
-            req.sources = {"icon"};
-            req.logical_width = static_cast<int>(size);
-            req.logical_height = static_cast<int>(size);
-            req.dpr = dpr;
-            req.fit = DesktopTheme::Fit::Contain;
-            req.callback = [this, persistent_idx](const DesktopTheme::MediaResult& result) {
-                if (persistent_idx.isValid() && !result.pixmap.isNull()) {
-                    item_model->setData(persistent_idx, result.pixmap, Qt::DecorationRole);
-                }
-            };
-            media_provider->Request(std::move(req));
+        }
+        return;
+    }
+    for (int row = 0; row < projection->rowCount(); ++row) {
+        const auto index = projection->index(row, 0);
+        if (m_currentView->visualRect(index).intersects(viewport) && !request_icon(index)) {
+            break;
         }
     }
 }
@@ -1061,6 +1130,10 @@ void GameList::SetupScrollAnimation() {
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {
+    if (m_currentView && obj == m_currentView->viewport() &&
+        (event->type() == QEvent::Show || event->type() == QEvent::Resize)) {
+        ScheduleLegacyIcons();
+    }
     if (obj == m_currentView->viewport() && event->type() == QEvent::Wheel) {
         QWheelEvent* wheelEvent = static_cast<QWheelEvent*>(event);
 

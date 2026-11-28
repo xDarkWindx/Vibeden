@@ -448,9 +448,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     }
     library.SetSearchPlaced(library_layer.search_slot != nullptr);
     QWidget* previous_library_root = library.SetComposition(library_layer.root);
-    library.SetCollectionView(library_layer.collection_view
-                                  ? std::optional{ModeFor(*library_layer.collection_view)}
-                                  : std::nullopt);
+    const auto view = library_layer.collection_view;
+    library.SetCollectionView(view ? std::optional{ModeFor(*view)} : std::nullopt,
+                              view != View::List);
 
     ui_layer.root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     ui_layer.library_slot->layout()->addWidget(&library);

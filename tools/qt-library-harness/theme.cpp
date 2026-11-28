@@ -2073,6 +2073,77 @@ void ExerciseVariantMenuFailure() {
     menu->close();
 }
 
+void ExerciseVisibleLegacyIcons() {
+    const auto previous_size = UISettings::values.game_icon_size.GetValue();
+    UISettings::values.game_icon_size.SetValue(64);
+    ThemeFixture f;
+    const auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "visible-icons", "name": "Visible icons",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "collection", "id": "games", "view": "grid"},
+        "variants": {"text": [{"target": "games", "set": {"view": "list"}}]}
+      }
+    })json"));
+    f.host->SetPackages({package});
+    CHECK(f.Apply("visible-icons"));
+
+    QImage icon(32, 32, QImage::Format_ARGB32);
+    icon.fill(QColor(Qt::green));
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    CHECK(buffer.open(QIODevice::WriteOnly) && icon.save(&buffer, "PNG"));
+    const std::vector<u8> encoded_icon(bytes.begin(), bytes.end());
+    const auto add_entry = [&](int ordinal) {
+        const auto title = QStringLiteral("Icon %1").arg(ordinal);
+        auto* name = new GameListItemPath(f.base.file.fileName(), encoded_icon, title,
+                                          QStringLiteral("NSP"),
+                                          kProgram + static_cast<u64>(ordinal), 0, {});
+        QList<QStandardItem*> row{name};
+        while (row.size() < GameListModel::COLUMN_COUNT) {
+            row.append(new QStandardItem);
+        }
+        f.base.source->AddEntry(row, f.base.folder);
+        return name;
+    };
+    const auto decoded = [](const QStandardItem* item) {
+        return !item->QStandardItem::data(Qt::DecorationRole).value<QPixmap>().isNull();
+    };
+
+    auto* provider = f.base.list->findChild<DesktopTheme::MediaProvider*>();
+    auto* grid = f.base.list->findChild<GameGrid*>();
+    auto* first = add_entry(1);
+    QStandardItem* last = nullptr;
+    for (int ordinal = 2; ordinal <= 75; ++ordinal) {
+        last = add_entry(ordinal);
+    }
+    f.base.list->ResetViewMode();
+    CHECK(QTest::qWaitFor([&] { return decoded(first); }));
+    QTest::qWait(50);
+    CHECK(!decoded(last) && provider->DroppedQueueCount() == 0);
+    const auto* projection = qobject_cast<QAbstractProxyModel*>(grid->model());
+    const auto last_index = projection->mapFromSource(last->index());
+    grid->scrollTo(last_index, QAbstractItemView::PositionAtBottom);
+    CHECK(QTest::qWaitFor([&] { return decoded(last); }));
+    CHECK(provider->DroppedQueueCount() == 0);
+
+    CHECK(f.Apply("visible-icons", "text"));
+    const auto before_text = provider->DecodeCount();
+    const auto* text_only = add_entry(76);
+    grid->scrollTo(projection->mapFromSource(text_only->index()), QAbstractItemView::PositionAtBottom);
+    QTest::qWait(50);
+    CHECK(!decoded(text_only) && provider->DecodeCount() == before_text);
+
+    UISettings::values.game_icon_size.SetValue(0);
+    CHECK(f.Apply("visible-icons"));
+    const auto* implicit_text = add_entry(77);
+    grid->scrollTo(projection->mapFromSource(implicit_text->index()),
+                   QAbstractItemView::PositionAtBottom);
+    QTest::qWait(50);
+    CHECK(!decoded(implicit_text) && provider->DecodeCount() == before_text);
+    UISettings::values.game_icon_size.SetValue(previous_size);
+}
+
 void ExerciseMediaProviderAndRecovery() {
     // 4a-B2: height-only resize crosses aspect breakpoint on ThemeHost; same band does not rebuild.
     {
@@ -2555,5 +2626,6 @@ void ExerciseTheme() {
     ExerciseSearchKeyboard();
     ExerciseVariantMenuFailure();
     ExerciseReloadActiveVariant();
+    ExerciseVisibleLegacyIcons();
     ExerciseMediaProviderAndRecovery();
 }

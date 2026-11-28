@@ -6,12 +6,14 @@
 
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <QLabel>
 #include <QLineEdit>
 #include <QList>
 #include <QPushButton>
+#include <QSet>
 #include <QStandardItemModel>
 #include <QString>
 #include <QVBoxLayout>
@@ -144,7 +146,7 @@ public:
     // The caller has already moved the parts into slots of `root`.
     QWidget* SetComposition(QWidget* root);
     // Selects the collection view without touching the saved list mode; nullopt follows the setting.
-    void SetCollectionView(std::optional<Settings::GameListMode> mode);
+    void SetCollectionView(std::optional<Settings::GameListMode> mode, bool show_legacy_icons = true);
     // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
     void SetSearchPlaced(bool placed);
 
@@ -227,6 +229,8 @@ private:
 
     void RetranslateUI();
     void ScheduleLegacyIcons();
+    void RequestVisibleLegacyIcons();
+    void CancelLegacyIcons();
 
     friend class GameListSearchField;
 
@@ -234,6 +238,11 @@ private:
     FileSys::ManualContentProvider* provider;
     std::unique_ptr<DesktopTheme::MediaProvider> media_provider;
     u32 last_legacy_icon_size = 0;
+    qreal last_legacy_icon_dpr = 1.0;
+    bool legacy_icons_enabled = true;
+    bool legacy_icon_update_queued = false;
+    std::array<std::optional<QPersistentModelIndex>, 2> legacy_icon_requests;
+    QSet<QPersistentModelIndex> legacy_icon_results;
     GameListSearchField* search_field = nullptr;
     QAction* play_action = nullptr;
     QAction* properties_action = nullptr;
