@@ -14,7 +14,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 0 | **Ocarina pisca ao girar a câmera** (imagem errada, passa à frente; `native-shader-gaps.md` S16.43) | `aberto`; bissecção do usuário: pisca de `6a2fd10` a `aa8e632`, não pisca em `2f58f26` nem com `render_thread=on` ali, e `render_thread=off` resolve hoje. Entrou com `233d9af0` (as onze políticas da base nova): próximo, bissectar as onze em `2f58f26`, todas com a render ligada | usuário | `native-shader-gaps.md` S16.43; `draw-path-plan.md` 32.201, 32.215 |
+| 0 | **Ocarina pisca ao girar a câmera** (imagem errada, passa à frente) | culpado achado: `macro_query_reads=stale` (`10.75`); `exact` corrige com −5 FPS; desenho do Neon para a imagem certa sem perder o `stale` | Neon, depois codador | `critical-path-study.md` 10.75 |
 | 1 | **Lote 1 do porte das pontas novas** (`xLichx` `d17f0ee`, `xFritchx` v6.5; experimentos baratos) | levantamento em `perf-ledger.md` 6.3; **em espera** até consolidar com o levantamento de outro agente (usuário, 2026-11-28) | planejador | `perf-ledger.md` 6.3; `inbox/coder.md` |
 | 2 | **EXP35** (peças 1 e 2: `host_ptr` sem 2º walk, LW-B1 com fence; caminho padrão) | `collect-*`, `occl_lean` e `flush_clean_on_e` saíram sem ganho (`10.73`, limpeza `10.74`); as peças 1 e 2 ficam, com o revisor | revisor | `critical-path-study.md` 10.70, 10.73, 10.74 |
 | 3 | **Lote de pequenas mudanças provadas** (dos forks mais novos: `xLichx` `nx2` `d17f0eee` e `xFritchx` `main` / v6.5 `15345d1`, sem `if` por jogo), começando depois da rodada atual: reuso O(1) de fast-UBO (`UniformRangeKept`/`EXP92`) + `EXP18=4` + cortes exatos no draw de `E` + censo/espelho de `GetFlushArea` (`EXP86`) | `aberto`; entra **em lote**, barato e descartável (`AGENTS.md` 4.1, 2026-11-28) assim que a rodada atual (`EXP35` delta, `OCCL_LEAN`, `flush_clean_on_e`) fechar | Neon, depois codador | `critical-path-study.md` 10.57, 10.65.3; `reference/README.md` |
@@ -36,7 +36,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | De quem | O quê | Onde |
 | --- | --- | --- |
 | Planejador (subagentes) | Consolidar os dois levantamentos dos forks e fechar o lote 1; limpeza de `10.73` entregue (`10.74`) | `inbox/coder.md`; `perf-ledger.md` 6.3 |
-| Neon | (1) Desenho do D1-B1 (`10.67`, `10.69`); (2) lista enxuta do lote de pequenas mudanças provadas (`xLichx` `nx2` / `xFritchx` v6.5) após a rodada atual | `critical-path-study.md` 10.57, 10.65.3, 10.69 |
+| Neon | (1) **Piscar do Ocarina** (`10.75`): renderização condicional da macro sem ler report velho e sem o custo do `exact`; (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.75 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Testador | Nada até o lote 1 (a rodada de `10.72` foi lida em `10.73`) | `handoff-tester.md` |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |

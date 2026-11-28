@@ -2249,3 +2249,24 @@ Parei por: fim da entrega.
 - Peças 1 e 2 intactas (verificado): `memory.cpp` `HandleRasterizerWrite(..., host_ptr)`, `held_write_mirror.h` `CompleteHeldAnswers`/`ListPages`, `gpu_written_pages.h` `AnyAcquire`/`AnySynchronized`. O revert de `aa8e632` tinha levado de volta os mutantes `any-synchronized-*` antigos; refeitos.
 - `NoteOcclLeanCandidate` e o contador `occl_lean_candidates` ficam como antes de `db48233` (0 referências aos demais símbolos de `occl_lean`, `flush_clean_on_e`, `CollectMode`, `CleanPageMemo`, `CollectPage`, `MemoEpoch`, `SessionCleanMemoGpuEpoch`, `Held write collect`).
 - A linha final de `validation-log.md` em `origin/dev` termina em `>>>>>>> origin/dev` solta, fora desta entrega.
+
+### 10.75 O piscar do Ocarina é o `macro_query_reads=stale`; pedido de desenho ao Neon (planejador, 2026-11-28; sobre `c619779c`)
+
+- **Bissecção do usuário (medido, a olho, no Ocarina girando a câmera):** pisca de `6a2fd10` a `d9e30446`; não pisca em
+  `2f58f26` nem com `render_thread=on` ali; `render_thread=off` resolve hoje. Entrou com `233d9af0` (as onze políticas da
+  base nova). Na build `d9e30446`, só `macro_query_reads=exact` corrige a imagem, com ~5 FPS a menos (27 contra ~32,
+  overlay, uma partida).
+- **Mecanismo (verificado no código; a ligação com a cena é hipótese forte):** `stale` deixa a leitura de memória da macro
+  num report de contador seguir sem alcançar R (`render_view.h`, `DecideMacroQueryRead`; "reports R has not played yet
+  may lag"). No Ocarina, a macro `0xe2c` faz renderização condicional lendo por DMA dois resultados de query de 64 bits
+  (+0 e +16), compara e escreve `render_enable.mode` (`xFritchx` `src/video_core/macro_hle_oot.h:314`, `E2C`): com o
+  report ainda não tocado, a condição vira de quadro a quadro. `exact` alcança R e espera a GPU a cada leitura: o custo.
+- **O que a referência faz:** `EDEN_NX2_OCCLUSION_HLE` troca a leitura dos contadores pelos registradores de renderização
+  condicional (`0x554`/`0x555` = endereço do report, `0x556` = `IfEqual`/`IfNotEqual`), decididos pelo caminho de queries
+  e pela renderização condicional da GPU; sem espera e sem valor velho. Lá a HLE é da macro do título (`macro_hle_oot.h`).
+- **Pedido ao Neon (contrato; imagem errada passa à frente, `AGENTS.md` 1):** desenho curto que mantenha o desempenho do
+  `stale` e a imagem do `exact`, sem `if` por jogo: reconhecer pelo efeito (leitura DMA de macro de um par de reports de
+  contador cujo resultado só decide `render_enable`) e entregar a decisão ao nosso caminho de renderização condicional
+  (`AccelerateConditionalRendering`, `render_view.h` `ClassifyAcrKind`), ou outra forma que o Neon ache melhor. Enquanto
+  isso, o padrão segue `stale` (o `exact` custa 5 FPS) e o defeito fica aberto no plano; quem quiser a imagem certa já
+  usa `EDEN_POLICY=macro_query_reads=exact`.
