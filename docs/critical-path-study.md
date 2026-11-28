@@ -2345,3 +2345,28 @@ Parei por: fim da entrega.
   diz, e a imagem segue piscando.
 - O planejador pôs a linha do `macro_cond_post.h` no `code-index.md` (o `code_index --check` pede para arquivo novo).
 
+
+### 10.79 Relato: delta de 10.78 em `EDEN_MACRO_COND_POST` (codador, 2026-11-28; `50609f2d..ac5ac1b1`)
+
+```text
+Item: 10.76, delta de 10.78 (experimento). Commits: `50609f2d..ac5ac1b1` (1 commit). Relato: `critical-path-study.md` 10.79.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções, 6 execuções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, sem teste novo).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp` (só a sintaxe do msvc-check).
+Só o Windows confirma: postagens da `0x142` acima de 0, leituras materializadas da `0x32`, imagem e quadro.
+Custo esperado: não candidata, uma busca num mapa; candidata, uma execução isolada do interpretador por chamada no lugar da sua; leitura de registrador da frente, uma comparação de índice a mais.
+Lacunas locais decididas: a leitura materializada guarda o valor até a próxima escrita do registrador; os itens 1 e 2 num commit só (o cabeçalho é comum).
+Parei por: fim da entrega.
+```
+
+- **Leitura do modo:** a frente lê registradores de macro só em `maxwell_3d.cpp` `FrontRunMacro`, no lambda `read` (o JIT
+  recebe o mesmo); macro que lê registrador não vai à trás (`macro_effects.h` `Eligibility::RegisterRead`). O teste do índice
+  `0x556` com a postagem pendente fica nele, para toda macro: uma comparação a mais. Pendente e o registrador ainda com o
+  `IfEqual`/`IfNotEqual` enviado: drena a trás e lê o report fora do `MacroQueryReadScope` (exato), contado e com aviso.
+- **Sondagem:** por chamada roda uma execução isolada com palavras iguais, que dá o endereço e o valor (os dois vêm dos
+  parâmetros, então não dá para guardar por início); ela substitui a execução da própria macro. A prova de sete sondas
+  roda uma vez por início, geração e valor (`IfEqual` ou `IfNotEqual`); falha guardada também.
+- **O que eram as ~520 mil recusas/s (hipótese):** contavam também as chamadas de macros fora do filtro (métodos não
+  conhecidos ou DMA com mais efeitos), a cada chamada; agora só candidatas recusadas contam. Quantas macros a frente chama por
+  segundo sai na linha das escritas de macro da frente (`DrawPathStats::FormatMacroWrites`, invocações), só no nível `full`.
