@@ -2210,3 +2210,24 @@ Parei por: fim da rodada.
 - **`clean pages GPU-modified when applied` não deu 0:** em todas as janelas dos braços `collect-*` dos dois jogos, ~380 por janela no Ocarina e ~3 280 no FE, nos dois modos. Cada log `collect-*` tem 25 a 29 linhas `[HeldWriteAnswer] a clean page held whole at 0x... is GPU-modified when its write is applied; the whole page is uploaded from guest memory` (o resto parece não ir ao log; os endereços se repetem, por exemplo `0x14f24f000` a `0x14f26d000` no Ocarina). A imagem saiu certa nesses braços, a olho, no print da rota.
 - **Conferências:** `[OcclLean] occl_lean=...`, `[FlushCleanOnE] flush_clean_on_e=on` e `[HeldWriteAnswer] held_write_answer=collect-*` uma vez em cada log do braço; `[SessionLifecycle]` `violations=0` nos 26 logs; nenhuma queda nem travamento; camada de validação não ligada.
 - **Não rodou:** Bananza e Pokopia; perfil de CPU e ETL (com o usuário); uma só partida de cada braço com `trap-early-check`.
+
+### 10.73 Leitura de `10.72` e próximo passo: limpeza e porte em lote das pontas novas (planejador, 2026-11-28; sobre `b259fab`)
+
+Régua (usuário, 2026-11-28, `AGENTS.md` 4.1): fica o que ganhar ≥ 1 ms acima do ruído, com imagem certa e sem custo lateral.
+
+- **`occl_lean`: sai.** Ocarina sem diferença (ruído 0,7 ms); FE −0,6 ms (ruído 0,3). As médias do estágio 4 por draw
+  `lean` dão 0,00 nos dois jogos: o pixel desses draws não liga recurso, e não há trabalho de CPU a cortar. O
+  `verify` deu `differ 0`, `failed 0`. Ressalva: `siblings made 0, found 0` com `drawn lean` igual a `lean` não fecha
+  (contador ou caminho); não se investiga, porque o item sai.
+- **`flush_clean_on_e`: sai.** Quadro igual nos dois jogos; na janela da cena o `memory flush` é ~6 ms/s, não os 28,2 de
+  `10.52` (o log inteiro dá ~20); 290/s presos por textura com R atrasado; `raced after check` 4 no Ocarina com ele.
+- **Delta do EXP35 (`collect-*`): sai** (corte de `10.62`). Ocarina −0,7 a −0,85 ms (dentro do ruído de 0,7), FE sem
+  ganho; `clean pages GPU-modified when applied` ~380 (Ocarina) e ~3.280 (FE) por janela, o risco declarado em `10.71`
+  acontecendo. Ficam as peças 1 e 2 (exatas, caminho padrão), com o revisor.
+- **Limpeza (mecânica, um commit por item):** reverter o código, testes, mutantes e as linhas de `env-switches.md`,
+  `code-index.md` e `stats_sites` de `occl_lean` (`db48233`, `456affc`, `317819d`, `d5adbed`), `flush_clean_on_e`
+  (`6d366fa`, `945ec82`, `5aa07d8`) e `collect-*` (`e227981`, `11d2ae8`, `dadb498`, `45eabf9`, `3c6e1fb`, `d6c084f`,
+  `b682bdc`, `aa8e632`), mantendo `3db0dde` e `6d26a58` (peças 1 e 2) funcionando; os relatos ficam.
+- **Próximo:** porte em lote das mudanças pequenas já provadas nas pontas novas (`xLichx` `nx2` `d17f0eee`, `xFritchx`
+  `main` `15345d1` / v6.5), sem `if` por jogo, como experimento barato (`AGENTS.md` 4.1): um build, o lote medido junto,
+  separado só se houver regressão ou erro de imagem. O levantamento começa pelo `xLichx`. O PGO fica fora da régua.
