@@ -261,31 +261,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 4a.6 Fechamento do parecer 4a.5 (planejador, 2026-11-27)
-
-O desenho de base 4a.3 está no [registro](history/desenho-tecnico-ui-temas-record.md).
-
-Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferidos e aceitos; `4a.4` arquivada no registro. Delta em commits pequenos por item, seguindo as [evidências de 4a.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5):
-
-1. **`4a-B1`:** `ResolveLayout` nunca lança sem tratamento em `ThemeHost::Apply`/`OnResized` — erro de combinação efetiva (ex.: `view: tree` + `tilt`) retorna diagnóstico e preserva composição anterior; `LoadIcons`/`files_of` usam o estilo resolvido com as opções ativas (cobrindo ícone fora do padrão).
-2. **`4a-B2`:** cada camada usa seu próprio tamanho real (`QSize` da janela para UI, `QSize` do host da biblioteca para `library`), inclusive em `MainWindow::ApplyTheme`, `ThemeHost::OnResized` e `ShowFilterMenu` (sem overload quadrado).
-3. **`4a-B3`:** em `ReadSizePair`/`ClampedNumber`, fazer clamp antes de estreitar para `int`/`long long` (sem UB em `4294967296` ou `uint64_max`), registrar valor lido fiel no `Warning` e passar o coletor de avisos também na validação das opções.
-4. **`4a-B4`:** `OnReloadTheme` é transacional (recarga inválida preserva o catálogo e o tema ativo; recuperação por camada fica só na abertura); expor `warning_counts` do catálogo para Aparência; `ValidatePackageSources` valida decodificação real de `package:` (não só cabeçalho).
-5. **`4a-B5`:** `MediaProvider::Request` avança `latest_seq_by_slot` também em cache hit e cadeia vazia (invalidando pendentes antigos), e aplica `setDevicePixelRatio(dpr)` na imagem/pixmap devolvidos.
-6. **`4a-B6`:** em `MediaProvider`, recusar bytes `> 16 MiB` antes de enfileirar; em `cover`, limitar o intermediário antes de escalar/recortar (sem escala de 8 milhões de pixels em PNG 4096×1).
-7. **`4a-B7`:** `GameListItemPath::clone()` preserva tipo/papéis nos Favoritos; alimentar o fluxo legado de ícones pelo `MediaProvider` (sem decode síncrono fora do teto na pintura), mantendo zero decodificações na vista textual.
-8. **`4a-D1`/`4a-D2`:** `accentFrom: "cover"` extrai só da fonte `cover` (sem capa, preserva `style.accent`); `fade`/`fog` com `width == 0` é no-op; `ParseHexColor` interpreta `#RRGGBBAA` corretamente (não `#AARRGGBB` do Qt).
-
-### 4a.7 Relato: delta 4a (codador, 2026-11-27)
-
-- **Estado:** entregue para revisão.
-- **Commits:** `55a2ec7` (`4a-B1`/`B2`), `d3b3a91` (`4a-B3`), `3b22f88` (`4a-B4`), `51c0b7c` (`4a-B5`/`B6`/`D1`/`D2`), `266cc80` (`4a-B7`), `6dee382` e `678b75f` (testes e ajuste de link).
-- **O que mudou:** `ResolveLayout` captura erros de composição de opções em `ResolvedLayout::error` e `ResolveLayerStyleWithKeys` resolve chaves de recursos de opções ativas (`4a-B1`); `ThemeHost` remove overloads quadrados, instala filtro de resize na biblioteca e usa `CurrentUiSize`/`CurrentLibrarySize` (`4a-B2`); `ClampedNumber`/`ReadSizePair` lêem 64 bits antes de estreitar e coletam avisos em opções (`4a-B3`); `LoadPackage`/`BuildCatalog` validam decodificação real via `ImageDecodeValidator`, `ThemeHost` guarda `warning_counts` e `OnReloadTheme` usa `ReloadTransactional` (`4a-B4`); `MediaProvider` avança `latest_seq_by_slot` antes de cache hit/cadeia vazia, aplica `setDevicePixelRatio`, recusa `> 16 MiB` antes da fila e limita escala/recorte de `Fit::Cover` extremo (`4a-B5`/`B6`), extrai acento só de `cover` (`4a-D1`), trata `width <= 0` como no-op e lê `#RRGGBBAA` (`4a-D2`); `GameListItemPath::clone()` preserva papéis nos Favoritos e `GameList::ScheduleLegacyIcons` decodifica ícones legados via `MediaProvider`, sem decode síncrono em `data(Qt::DecorationRole)` (`4a-B7`).
-- **Verificação:** `theme-manifest-harness` 164 asserções + `path_lint` 31 arquivos limpos; `qt-library-harness` 9 casos / 1047 asserções (100%) e 1061 (150%) + `qt_lint` 267 RTTI / 28 C5245; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) caíram; `msvc-check` contra `f99b089`: 0 achados (14 arquivos: 6 verificados, 8 Qt não verificados); `docs_check` e `code_index`.
-- **Pendente:** `schema_check` (sem `python3 jsonschema` na nuvem), build MSVC e validação visual/real no Windows.
-
-**Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 7 commits limpos por item (`55a2ec7..678b75f`), `theme-manifest-harness` rodado aqui (164 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (8 commits) e `code_index` com 0 problemas; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) derrubadas no relato. Discordo de: nada que bloqueie.
-
 ### 4a.8 Parecer do delta sobre `678b75f` (revisor, 2026-11-27)
 
 **Veredito:** bloqueado. [B] abertos: `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`.
@@ -329,6 +304,16 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 **Rodou:** leitura da faixa `55a2ec7^..678b75f`, duas sondas C++20 no leitor real e
 `git diff --check`. B2, B6, D1 e D2 conferidos por leitura e pelos casos registrados em 4a.7.
 **Não rodou:** validações já registradas, build MSVC e teste visual no Windows.
+
+### 4a.9 Fechamento do parecer 4a.8 (planejador, 2026-11-27)
+
+Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do usuário por delta cirúrgico; `4a.6` e `4a.7` arquivadas no registro). Delta dirigido ao codador:
+
+1. **`4a-B1` (`theme_host.cpp:108-122`):** nas ações de variante em `ThemeHost::ShowFilterMenu`, checar `ApplyProblem` retornado por `Apply`, registrar `LOG_ERROR` e informar o erro ao usuário (sinal ou aviso) mantendo a composição ativa intacta.
+2. **`4a-B3` (`manifest.cpp:1082`):** em `ResolveLayout`, passar um coletor `std::vector<Warning>` para `BuildLayoutSet` ao popular `resolved_cache`, expondo os avisos de clamp composto (caminho, valor lido e usado) uma única vez por combinação (sem duplicar em resize) e logando-os na aplicação.
+3. **`4a-B4` (`package.cpp:229-234`, `main_window.cpp:1043-1073`):** (a) alinhar `ValidatePackageSources` com `DecodeFileBounded` para que `package:` em `image.sources` recuse `.svg` na carga (mantendo `.svg` apenas para ícones); (b) em `MainWindow::ApplyTheme`, quando for recarga (`!allow_layer_recovery`), validar contra a escolha ativa em memória (`theme_host->Current()`) em vez de reler `appearance_choice`, recusando se a variante ativa sumiu do pacote. Cobrir SVG obrigatório e variante ativa ausente no reload.
+4. **`4a-B5` (`media_provider.cpp:419-427`):** mover o avanço de `next_seq`/`latest_seq_by_slot` para antes da recusa de `encoded_icon_bytes.size() > MaxInputBytes`, invalidando pendentes antigos do mesmo `(receiver, slot_id)`. Cobrir com teste de recusa após pedido pendente.
+5. **`4a-B7` (`game_list.cpp:723-780`):** não enfileirar toda a coleção de uma vez em `ScheduleLegacyIcons`; solicitar ícones sob demanda para os itens visíveis no viewport atual e re-solicitar ao rolar (para itens ainda sem `DecorationRole`), garantindo entrega após saturação da fila de 64 e mantendo zero pedidos quando `game_icon_size == 0` / vista textual. Cobrir coleção > 64 itens, rolagem e vista textual sem pedidos.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
