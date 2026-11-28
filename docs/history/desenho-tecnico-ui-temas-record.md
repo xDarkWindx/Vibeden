@@ -1290,3 +1290,34 @@ indefinido e conversão de ponto flutuante. Os caminhos Qt abaixo foram conferid
 
 Entrega **3d encerrada** na nuvem (`afee0ce..c28b85f`, `qt-library-harness` 9/956 e 9/970, `msvc-check` 0 achados; `3d-B2` e `3d-B3` fechados pelo revisor; `3d.4` a `3d.15` arquivados no registro). Os dois resíduos de `3d.15` ficam como **limitações declaradas** (regra das duas rodadas / resíduo teórico, `plan.md` 4): (1) janela de reconexão entre o teste de `IsConnected()` e `DisconnectNpad` (`npad.cpp:864`, código herdado do yuzu/Eden, fora do diff); (2) janela de nanossegundos entre gravar o bit em `SetButton` e ler `ArmEpoch()` antes do rearme de uma segunda sessão. Falta o build MSVC e validação com controle real no Windows (`windows-pending.md`, inclusive `3d-D1`).
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4a.3 Desenho fechado: manifesto 4.0, política 4.0e e provedor de mídia (planejador, 2026-11-25)
+
+Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4a-D1` aceita. Classe: **contrato**.
+
+1. **Opções ordenadas e validação efetiva (`4a-B1`; `manifest.cpp:17, 450`):**
+   - `Layer::options` é `std::vector<OptionGroup>` lido com `nlohmann::ordered_json` (preserva ordem do JSON); cada grupo tem `id`, `default_choice` explícito (ou primeira escolha) e `std::vector<OptionChoice>` (`id`, `patches`, `std::optional<Style>`).
+   - Escolha salva ausente/obsoleta em `ThemeChoice` (`ui_options`, `library_options`, retrocompatível com JSON v1) cai no `default_choice` com linha de log, sem recusar o pacote.
+   - Conflito entre grupos recusa com `Error` (citando os dois caminhos JSON) tanto em `(target, property)` de `patches` quanto na mesma chave de `style`.
+   - Validação cobre cada escolha isolada sobre a base, a composição efetiva resultante (variante + opções) antes de qualquer troca (alvo ausente em variante que substituiu `layout` é `Error`) e registra em `package_sources` todo `package:` usado inclusive por escolhas fora do padrão.
+2. **Breakpoints por largura e proporção (`4a-B2`; `manifest.cpp:493`, `ThemeHost`):**
+   - `LayoutSet` troca `std::map<int, Node> narrow` por `std::vector<Breakpoint>` (`max_width`, `min_aspect`, `max_aspect` inclusivos; `aspect = width / max(height, 1)`).
+   - Desempate entre casamentos: (1) menor `max_width` (infinito se ausente); (2) menor intervalo `max_aspect - min_aspect`; (3) primeiro declarado.
+   - `ResolveLayout` recebe `(layer, variant, selected_options, width, height)` na ordem `base → variante → grupos → breakpoint → acessibilidade` e devolve `{const Node*, std::string resolution_key}`. `ThemeHost` recebe `QSize` por camada e só reconstrói quando `resolution_key` muda (cruzamento só por altura reconstrói; arraste na mesma faixa não).
+3. **Faixas fechadas da política `4.0e` (`4a-B3`; `manifest.cpp:155-160`):**
+   - `ParseManifest` retorna `{Manifest, std::vector<Warning>}` (ou `Error`); `Warning` traz `json_path`, `raw_value`, `used_value`, `message`.
+   - Clamps representáveis: `neighborScale` `[0.05, 1.0]`, `overlap` `[0.0, 0.95]`, `visibleNeighbors` `[0, 12]`, `tilt`/`tiltStep` `[-45, 45]`, `icon.size` `[16, 64]`, `radius`/`focusGlow` `[0, 64]`, `dim` `[0, 1]`, `fade.width`/`fog.width` `[0, 512]`. `minSize`/`maxSize` por eixo (`0` = sem limite; negativos viram `0`; `max > 0 && min > max` faz `min = max`, com `Warning`). Erros estruturais continuam recusando com `Error`. `theme-v1.schema.json` acompanha.
+4. **Origem de recurso, recuperação por camada e avisos (`4a-B4`; `package.cpp`, `main_window.cpp:1018`):**
+   - `package:<caminho>` ausente, fora da raiz ou ilegível continua recusando o pacote inteiro em `LoadPackage`. Só mídia opcional do jogo (`cover`, `screenshot`, `logo` em `media/<ID>/`) avança na cadeia `sources` (com log se arquivo existente falhar ao decodificar).
+   - Na abertura (`MainWindow::ApplyTheme`), falha num pacote recupera **só a camada afetada** para `classic` embutido; se `classic` falhar, cai na `GameList` direta com `LOG_ERROR`. `CatalogEntry` guarda os `Warning` e a contagem por arquivo para log e Aparência.
+5. **Identidade, limites e `MediaProvider` (`4a-B5`, `4a-B6`, `4a-D1`; `image.h`, `package.cpp:348`):**
+   - Chave de cache: `{source_id_or_path, mtime_and_size, phys_w, phys_h, fit, effects_hash, wants_accent}`. Entrega checa receptor vivo (`QPointer`), `generation` e maior `request_seq` do `(receiver, slot_id)`; `CancelAll()`/`Suspend()` incrementa `generation`.
+   - Limites: leitura por `QImageReader` (decodificador só pela extensão `.png`/`.jpg`/`.jpeg`; `package:` só via caminho canônico do índice) com entrada `≤ 4096×4096` e `≤ 16 MiB`, saída `≤ 2048×2048` (usando `setScaledSize`/`setScaledClipRect` em `cover`), `QThreadPool` com `maxThreadCount = 2`, fila `≤ 64` (descarta mais antigos com contador) e cache LRU `≤ 64 MiB`. `QPixmap` só na thread da UI.
+   - `accentFrom: "cover"` (`4a-D1`): extrai cor dominante uma vez na decodificação e exige contraste WCAG AA `≥ 4.5:1` contra o texto (ou escolhe branco/preto de maior contraste); sem capa ou sem contraste, usa `style.accent`.
+6. **Origem codificada sem miniatura prematura (`4a-B7`; `worker.cpp:219`, `game_list_p.h:117`):**
+   - `LibraryMetadata` passa a transportar `QString description` e `QString icon_path` (sem decodificar `QImage` na varredura; precedência cópia > ID).
+   - `GameListItemPath` guarda `DescriptionRole` e `IconSourceRole` (caminho customizado ou bytes codificados originais `QByteArray` do loader/cache) sem criar `QPixmap` no construtor; `DecorationRole` atende consumidores legados sob demanda (lazy) via provedor. Coleção textual / `game_icon_size == 0` faz **zero** decodificações.
+7. **Testes (`theme-manifest-harness` e `qt-library-harness`):** cobrir todos os critérios de `4a-B1..B7` e `4a-D1` (fixture `vitrine`, `options` com conflito em `style` e alvo ausente em variante, breakpoint por altura, clamps representáveis, recuperação de camada + `classic` inválido, duas respostas invertidas, arte gigante/fora da raiz, zero decodificações na coleção textual e arte `> 64 px` a 150% com cache desligado/duas cópias/ID zero, contraste `accentFrom`). Mutações caem.
+

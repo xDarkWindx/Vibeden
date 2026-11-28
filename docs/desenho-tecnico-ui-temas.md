@@ -140,7 +140,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3.22 | Reforço do harness Qt | Encerrado por decisão do usuário (3.31). |
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
-| 4a | Manifesto, política de carga e provedor de mídia | entregue (relato 4a.7). |
+| 4a | Manifesto, política de carga e provedor de mídia | bloqueado (parecer 4a.8). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -261,35 +261,9 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 4a.3 Desenho fechado: manifesto 4.0, política 4.0e e provedor de mídia (planejador, 2026-11-25)
-
-Substitui `4a.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `4a-D1` aceita. Classe: **contrato**.
-
-1. **Opções ordenadas e validação efetiva (`4a-B1`; `manifest.cpp:17, 450`):**
-   - `Layer::options` é `std::vector<OptionGroup>` lido com `nlohmann::ordered_json` (preserva ordem do JSON); cada grupo tem `id`, `default_choice` explícito (ou primeira escolha) e `std::vector<OptionChoice>` (`id`, `patches`, `std::optional<Style>`).
-   - Escolha salva ausente/obsoleta em `ThemeChoice` (`ui_options`, `library_options`, retrocompatível com JSON v1) cai no `default_choice` com linha de log, sem recusar o pacote.
-   - Conflito entre grupos recusa com `Error` (citando os dois caminhos JSON) tanto em `(target, property)` de `patches` quanto na mesma chave de `style`.
-   - Validação cobre cada escolha isolada sobre a base, a composição efetiva resultante (variante + opções) antes de qualquer troca (alvo ausente em variante que substituiu `layout` é `Error`) e registra em `package_sources` todo `package:` usado inclusive por escolhas fora do padrão.
-2. **Breakpoints por largura e proporção (`4a-B2`; `manifest.cpp:493`, `ThemeHost`):**
-   - `LayoutSet` troca `std::map<int, Node> narrow` por `std::vector<Breakpoint>` (`max_width`, `min_aspect`, `max_aspect` inclusivos; `aspect = width / max(height, 1)`).
-   - Desempate entre casamentos: (1) menor `max_width` (infinito se ausente); (2) menor intervalo `max_aspect - min_aspect`; (3) primeiro declarado.
-   - `ResolveLayout` recebe `(layer, variant, selected_options, width, height)` na ordem `base → variante → grupos → breakpoint → acessibilidade` e devolve `{const Node*, std::string resolution_key}`. `ThemeHost` recebe `QSize` por camada e só reconstrói quando `resolution_key` muda (cruzamento só por altura reconstrói; arraste na mesma faixa não).
-3. **Faixas fechadas da política `4.0e` (`4a-B3`; `manifest.cpp:155-160`):**
-   - `ParseManifest` retorna `{Manifest, std::vector<Warning>}` (ou `Error`); `Warning` traz `json_path`, `raw_value`, `used_value`, `message`.
-   - Clamps representáveis: `neighborScale` `[0.05, 1.0]`, `overlap` `[0.0, 0.95]`, `visibleNeighbors` `[0, 12]`, `tilt`/`tiltStep` `[-45, 45]`, `icon.size` `[16, 64]`, `radius`/`focusGlow` `[0, 64]`, `dim` `[0, 1]`, `fade.width`/`fog.width` `[0, 512]`. `minSize`/`maxSize` por eixo (`0` = sem limite; negativos viram `0`; `max > 0 && min > max` faz `min = max`, com `Warning`). Erros estruturais continuam recusando com `Error`. `theme-v1.schema.json` acompanha.
-4. **Origem de recurso, recuperação por camada e avisos (`4a-B4`; `package.cpp`, `main_window.cpp:1018`):**
-   - `package:<caminho>` ausente, fora da raiz ou ilegível continua recusando o pacote inteiro em `LoadPackage`. Só mídia opcional do jogo (`cover`, `screenshot`, `logo` em `media/<ID>/`) avança na cadeia `sources` (com log se arquivo existente falhar ao decodificar).
-   - Na abertura (`MainWindow::ApplyTheme`), falha num pacote recupera **só a camada afetada** para `classic` embutido; se `classic` falhar, cai na `GameList` direta com `LOG_ERROR`. `CatalogEntry` guarda os `Warning` e a contagem por arquivo para log e Aparência.
-5. **Identidade, limites e `MediaProvider` (`4a-B5`, `4a-B6`, `4a-D1`; `image.h`, `package.cpp:348`):**
-   - Chave de cache: `{source_id_or_path, mtime_and_size, phys_w, phys_h, fit, effects_hash, wants_accent}`. Entrega checa receptor vivo (`QPointer`), `generation` e maior `request_seq` do `(receiver, slot_id)`; `CancelAll()`/`Suspend()` incrementa `generation`.
-   - Limites: leitura por `QImageReader` (decodificador só pela extensão `.png`/`.jpg`/`.jpeg`; `package:` só via caminho canônico do índice) com entrada `≤ 4096×4096` e `≤ 16 MiB`, saída `≤ 2048×2048` (usando `setScaledSize`/`setScaledClipRect` em `cover`), `QThreadPool` com `maxThreadCount = 2`, fila `≤ 64` (descarta mais antigos com contador) e cache LRU `≤ 64 MiB`. `QPixmap` só na thread da UI.
-   - `accentFrom: "cover"` (`4a-D1`): extrai cor dominante uma vez na decodificação e exige contraste WCAG AA `≥ 4.5:1` contra o texto (ou escolhe branco/preto de maior contraste); sem capa ou sem contraste, usa `style.accent`.
-6. **Origem codificada sem miniatura prematura (`4a-B7`; `worker.cpp:219`, `game_list_p.h:117`):**
-   - `LibraryMetadata` passa a transportar `QString description` e `QString icon_path` (sem decodificar `QImage` na varredura; precedência cópia > ID).
-   - `GameListItemPath` guarda `DescriptionRole` e `IconSourceRole` (caminho customizado ou bytes codificados originais `QByteArray` do loader/cache) sem criar `QPixmap` no construtor; `DecorationRole` atende consumidores legados sob demanda (lazy) via provedor. Coleção textual / `game_icon_size == 0` faz **zero** decodificações.
-7. **Testes (`theme-manifest-harness` e `qt-library-harness`):** cobrir todos os critérios de `4a-B1..B7` e `4a-D1` (fixture `vitrine`, `options` com conflito em `style` e alvo ausente em variante, breakpoint por altura, clamps representáveis, recuperação de camada + `classic` inválido, duas respostas invertidas, arte gigante/fora da raiz, zero decodificações na coleção textual e arte `> 64 px` a 150% com cache desligado/duas cópias/ID zero, contraste `accentFrom`). Mutações caem.
-
 ### 4a.6 Fechamento do parecer 4a.5 (planejador, 2026-11-27)
+
+O desenho de base 4a.3 está no [registro](history/desenho-tecnico-ui-temas-record.md).
 
 Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferidos e aceitos; `4a.4` arquivada no registro. Delta em commits pequenos por item, seguindo as [evidências de 4a.5](history/desenho-tecnico-ui-temas-record.md#evidências-do-parecer-4a5):
 
@@ -311,6 +285,50 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 - **Pendente:** `schema_check` (sem `python3 jsonschema` na nuvem), build MSVC e validação visual/real no Windows.
 
 **Leitura do planejador (2026-11-27).** Veredito: segue ao revisor. Conferi: 7 commits limpos por item (`55a2ec7..678b75f`), `theme-manifest-harness` rodado aqui (164 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (8 commits) e `code_index` com 0 problemas; 9 mutações (`4a-B1..B7`, `4a-D1`, `4a-D2`) derrubadas no relato. Discordo de: nada que bloqueie.
+
+### 4a.8 Parecer do delta sobre `678b75f` (revisor, 2026-11-27)
+
+**Veredito:** bloqueado. [B] abertos: `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`.
+`4a-B2` e `4a-B6` fechados. `4a-D1` e `4a-D2` incorporadas.
+
+- **[B] 4a-B1:** as ações de `ThemeHost::ShowFilterMenu` (`theme_host.cpp:108–121`) descartam
+  `ApplyProblem`. A sonda confirmou um carrossel válido com a opção `tilt` ativa e
+  erro ao mudar para a variante `tree`. A composição fica intacta e o erro fica sem
+  diagnóstico no menu. As chaves de ícone agora seguem a opção efetiva.
+  Fecha quando a troca pelo menu informar o erro e preservar a composição.
+- **[B] 4a-B3:** `ResolveLayout` chama `BuildLayoutSet` sem coletor de avisos
+  (`manifest.cpp:1082`). Na sonda, com mínimo base 120, uma opção elevou o mínimo a 200
+  e outra fixou o máximo em 150. Cada opção é válida sozinha. Juntas produziram mínimo
+  150, zero avisos na carga e zero diagnósticos na resolução. As conversões inteiras
+  e os avisos de opções isoladas foram corrigidos. Fecha quando o clamp composto
+  informar valores lido e usado e o caminho da configuração, sem duplicar por resize.
+- **[B] 4a-B4:** `ValidateImageFile` (`package.cpp:229–253`) retorna pelo cabeçalho
+  em `.svg` antes do validador real. `ValidatePackageSources` aceita esse resultado
+  (:377), mas `DecodeFileBounded` (`media_provider.cpp:160–168`) recusa SVG. Um
+  `package:arte.svg` pode entrar no catálogo e falhar quando consumido, mesmo se for
+  um SVG válido. A recarga usa a preferência salva (`main_window.cpp:1039–1073`),
+  embora o menu possa ter mudado a variante em memória. Remover a variante ativa
+  pode causar troca para a salva com sucesso aparente. Fecha quando a carga e o
+  decoder concordarem sobre recurso obrigatório e a recarga validar a escolha ativa.
+  Cobrir SVG obrigatório e variante ativa ausente da nova versão do pacote.
+- **[B] 4a-B5:** a rejeição de bytes acima do teto precede a atualização da sequência
+  (`MediaProvider::Request`, `media_provider.cpp:419–427`). Um pedido antigo pendente
+  ainda pode publicar depois do novo pedido recusado para o mesmo slot. DPR, cache hit
+  e cadeia vazia já passam pela correção. Fecha quando um pedido mais recente para
+  receptor/slot válido invalidar o anterior também nessa saída. Cobrir a recusa com
+  uma resposta anterior pendente.
+- **[B] 4a-B7:** `GameList::ScheduleLegacyIcons` (`game_list.cpp:723–779`) enfileira
+  todos os jogos. Com cache frio e 67 pedidos, dois ficam ativos e a fila de 64 descarta
+  o primeiro pendente (`media_provider.cpp:473–477`). Rolagem e pintura não voltam a
+  pedir o ícone descartado, que fica vazio até outro evento global da biblioteca.
+  O clone preserva o tipo e o decode síncrono saiu. Fecha quando os itens visíveis
+  receberem seus ícones após saturação. Cobrir coleção maior que a fila, rolagem e
+  vista textual sem pedidos.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura da faixa `55a2ec7^..678b75f`, duas sondas C++20 no leitor real e
+`git diff --check`. B2, B6, D1 e D2 conferidos por leitura e pelos casos registrados em 4a.7.
+**Não rodou:** validações já registradas, build MSVC e teste visual no Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
