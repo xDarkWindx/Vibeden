@@ -246,118 +246,38 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 
 Entrega **4a aprovada e encerrada na nuvem** (`8654174..1543ce4`, parecer `4a.11` em `8c7d168`; `4a.8`–`4a.11` arquivadas no registro). Deixa `4a-D3` (`visualRect` em grade/carrossel em coleções grandes) registrada sem bloqueio; só medir se a rolagem mostrar atraso. Faltam build MSVC e validação visual no Windows (`windows-pending.md`).
 
-### 4b.1 Rascunho de desenho: widgets visuais, Estúdio, Sala e Vitrine (planejador, 2026-11-28)
+### 4b.3 Desenho fechado: widgets visuais, Estúdio, Sala e Vitrine (planejador, 2026-11-28)
 
-Classe: **contrato** (mexe no construtor de árvores `BuildHost`, na projeção/delegate de `GameList`, no carrossel projetivo e no catálogo de pacotes embutidos). Constrói sobre a base de `4a` (`manifest.h`, `media_provider.{h,cpp}`, `theme_host.{h,cpp}`).
+Substitui `4b.1` (`4b.1` e `4b.2` arquivadas no registro). Todos os `[B]` (`4b-B1`–`4b-B8`) foram conferidos no código e aceitos; as duas `[D]` (`4b-D1`, `4b-D2`) foram aceitas (evitam leak/stale e garantem contraste AA). Classe: **contrato**.
 
-1. **Folhas de composição, tamanho fino, destaque e busca (`host.{h,cpp}`, `theme_host.{h,cpp}`, `search_field.{h,cpp}`):**
-   - `BuiltLayer` deixa de descartar `Details`, `Text`, `Image` e `Hints` (`host.cpp:61-66`) e passa a expor os widgets ligados à seleção ativa (com atualização por sinal de seleção da `GameList`, sem reindexar a coleção) e a barra `Hints`.
-   - `minSize` / `maxSize` (`Node::min_size`/`max_size`, px lógicos; `0` = sem limite): aplicados via `setMinimumSize`/`setMaximumSize` em qualquer nó. Se a soma dos mínimos comprimir algum nó na janela, registrar `LOG_WARNING` único por combinação/tamanho com caminho JSON.
-   - `actions` com `emphasis == Emphasis::Primary`: marca o botão com propriedade Qt (`themeEmphasis="primary"`) estilizada no QSS com `accent` (ou `accentGradient` quando definido) e texto de contraste AA.
-   - `search`: exibe o atalho ativo do comando de busca (quando configurado) como dica visível no `GameListSearchField`.
-   - `details`: container que acompanha a seleção ativa (recolhe ou mostra estado neutro quando a coleção está vazia). `text`: lê `title`, `description` (`DescriptionRole`), `programId`, `fileType`, `size`, `playTime` ou `ordinal`; **quando o valor estiver vazio (como `description` ausente), oculta o widget (`setVisible(false)`)** para recolher o espaçamento. `image`: pede ao `MediaProvider` com `sources`, `fit`, `align`, `effects`, tamanho lógico do widget e `devicePixelRatioF()`, re-pedindo em resize; com `accentFrom: "cover"`, aplica a cor retornada no escopo local (ou cai em `style.accent`). `hints`: barra horizontal traduzível (`tr()`) montada a partir da tabela de ações do controle (`ControllerRouter` / `pad.h`), sem texto codificado por tema.
-2. **Vista `list` plana e delegate parametrizado (`host.cpp:50-52`, `game_list.{h,cpp}`, `game_card.{h,cpp}`, `game_tree.{h,cpp}`):**
-   - `View::List` passa a usar `QListView` em `ListMode` sobre a mesma `GameListProjection` (preservando seleção, foco, filtro e ordenação). Quando `rowFields` omite `icon` (ou em `list` puramente textual), faz **zero** pedidos ao `MediaProvider`.
-   - `rowFields` (em `tree`, `list`, `grid` e `carousel`) e `cardRows` (em `tree`/`list`): o delegate lê os papéis existentes (`DisplayRole`, `ProgramIdRole`, `FileTypeRole`, `SizeRole`, `PlayTimeRole`, `IconSourceRole` e `row + 1` para `ordinal`), distribui nas linhas 1 e 2 com `align` (`start`/`end`). Quando `rowFields` está vazio em `tree`/`grid`/`carousel`, mantém o desenho atual do Clássico sem regressão.
-   - Sem efeitos por quadro na pintura: `accentGradient` e `focusGlow` (`> 0`) pré-renderizados em cache por `(tamanho físico, cores, raio, DPR)`; moldura `frame` (9 fatias) fatiada uma vez por `(imagem, tamanho, DPR)`; `accentFrom: "cover"` lido do resultado já decodificado pelo `MediaProvider`.
-3. **Carrossel em profundidade e perspectiva (`carousel.{h,cpp}`, `game_card.{h,cpp}`):**
-   - Ativado em `GameCarousel` quando o nó `collection` (`view: carousel`) configura `focusAnchor != 0.5`, `neighborScale < 1.0`, `overlap > 0`, `visibleNeighbors` diferente do plano, `tilt != 0` ou `tiltStep != 0`; nos demais casos mantém a faixa plana atual.
-   - Geometria e ordem de pintura: item selecionado centrado em `focusAnchor` da largura útil; vizinhos até `visibleNeighbors` de cada lado escalados por `pow(neighborScale, dist)` e aproximados por `overlap`; pintura das bordas para o centro (**focado desenhado por último**).
-   - Perspectiva (`tilt`, `tiltStep`): `QTransform` projetivo (`rotate(angle, Qt::YAxis)`) sobre o cartão pré-renderizado; com seleção parada, cache do cartão transformado por `(index, dist, size, dpr)`.
-   - Coerência de interação (`6` e `4.0d`): `indexAt(point)` testa os itens visíveis na **ordem inversa da pintura** (focado primeiro) usando a inversa do `QTransform` projetivo; `visualRect(index)` devolve o retângulo envolvente transformado. Com movimento reduzido (`ReduceMotion`), a seleção e a rolagem saltam imediatamente preservando a hierarquia de tamanhos.
-4. **Pacotes oficiais Estúdio e Sala + `options` no menu (`src/yuzu/theme/packages/{studio,living-room}/theme.json`, `themes.qrc`, `catalog.cpp`, `theme_host.{h,cpp}`):**
-   - Embutir `studio` (**Estúdio**: barra superior com busca e filtros, grade de capas + painel lateral `details` com `image`/`text`/`actions` `emphasis: primary`, variante `titles` em `list` sem `icon`, breakpoint estreito que oculta/empilha `details`, `options` de esquema de cor) e `living-room` (**Sala**: arte de fundo com `fade`/`dim`, `title`, `description` recolhível e `play` primário sobre `collection` `carousel` em profundidade, mais `hints` no rodapé e `options` de esquema/arte).
-   - Ambos entram em `themes.qrc` e são carregados pelo mesmo `ParseManifest`/`LoadPackage` do catálogo (zero `if` por nome ou ID de tema no C++).
-   - `ThemeHost::ShowFilterMenu` passa a expor os `OptionGroup` da camada ativa como submenus marcáveis (preservando ordem declarada), aplicando por `Apply` com o mesmo diagnóstico `VariantApplyFailed` de `4a-B1`.
-5. **Testes (`theme-manifest-harness` e `qt-library-harness`):**
-   - `theme-manifest-harness`: validar `classic`, `studio`, `living-room` e fixture `vitrine` (0 erros; combinações de variantes, `options` e breakpoints resolvem sem conflito).
-   - `qt-library-harness` (100% e 150%): (a) `details`/`text`/`image`/`hints` acompanham a seleção, `description` ausente recolhe (`!isVisible()`), `minSize`/`maxSize`, `emphasis: primary` e atalho visível em `search`; (b) `studio` variante `titles` (`list` sem `icon`) faz zero pedidos ao `MediaProvider`; (c) `living-room` carrossel em profundidade + `tilt`: ordem de pintura (focado por último), clique em área sobreposta/inclinada via `indexAt` bate com `visualRect`, movimento reduzido salta imediato mantendo hierarquia; (d) combinações cruzadas (`classic` UI + `living-room` library e `studio` UI + `classic` library) preservam seleção e foco sem reindexar; (e) troca de `options` no menu aplica e rejeita conflito com diagnóstico. Mutações caem.
-
-### 4b.2 Parecer do desenho sobre `c10e8162a` (revisor, 2026-11-28)
-
-**Veredito:** bloqueado. [B] abertos: `4b-B1` a `4b-B8`.
-
-- **[B] 4b-B1 — gramática dos detalhes.** `LayoutReader::Read` (manifest.cpp)
-  rejeita `children` em `details` e admite só `title`, `description` e `playTime`
-  em `text.field`. O Estúdio de 4b.1 usa detalhes com filhos e promete quatro campos
-  adicionais. Fecha com o contrato de filhos e campos explicitado no leitor e no
-  esquema, preservando o `details` sem filhos da v1, e com fixtures para a forma
-  usada pelo pacote e para um campo inválido.
-- **[B] 4b-B2 — publicação de mídia da seleção.** `GameList::RestoreCursor` bloqueia
-  sinais da seleção. Ligar as folhas só a `currentChanged` deixa o primeiro
-  conteúdo ou a seleção restaurada sem atualização. O provedor de `GameList` recebe
-  raiz vazia e serve ícones legados. `MediaProvider::Request` só invalida a sequência
-  por novo pedido ou cancelamento e pode descartar um pendente sem callback.
-  Fecha com fonte do snapshot canônico após encaixe/restauração, dono e raiz dos
-  pedidos, invalidação e limpeza quando a seleção some ou a composição troca, e
-  entrega para os slots ainda visíveis sob rajada de seleção/resize. Testar A → B
-  sem arte → vazio, com resposta atrasada de A, troca de tema e retorno a uma entrada.
-  Renderizar também a Vitrine offline com só título e ícone. O teste de manifesto
-  sozinho não cobre logo ausente, recolhimento da sinopse nem navegação da faixa.
-- **[B] 4b-B3 — dados e arte das vistas.** `SizeRole` e `PlayTimeRole` são o
-  mesmo papel em colunas distintas. O índice de nome não fornece os dois, e
-  na árvore `row + 1` reinicia a cada pai e inclui posições ocultas. O fluxo de
-  `RequestVisibleLegacyIcons` solicita só `icon` no tamanho global e `GameCard`
-  pinta `DecorationRole`. Isso não entrega capas, nem `rowFields.icon.size` por
-  campo. Fecha com origem de cada campo e ordem visível definidas, política de
-  capa/ícone, proporção e tamanho por vista, e atualização da demanda no viewport.
-  Cobrir árvore filtrada com dois ramos, capa e fallback por ícone em Estúdio/Sala
-  e distinguir zero pedidos da lista textual de eventuais imagens do painel.
-  Se `titles` promete zero para a composição, o painel também tem de respeitar isso.
-- **[B] 4b-B4 — geometria do carrossel.** `GameCarousel` herda navegação e
-  `scrollTo` da grade uniforme. `GameList::RestoreCursor` usa scrollbar e
-  `visualRect`, e `OpenCurrentContextMenu` aciona um hit-test no centro do
-  retângulo. Só sobrescrever `indexAt` e `visualRect` deixa esses caminhos com
-  referências diferentes. O leitor limita `tilt` e `tiltStep` isoladamente.
-  A regra do ângulo acumulado precisa cobrir a transformação degenerada (por
-  exemplo, 0° + 2 × 45°). Fecha com geometria comum a pintura, hit-test,
-  navegação, restauração e acessibilidade, incluindo empate, extremos e
-  projeção inversível. Testar teclado/controle, menu sobre a entrada alvo,
-  alternância plano/profundidade e clique dentro do retângulo envolvente mas
-  fora do cartão projetado.
-- **[B] 4b-B5 — layout estreito.** `ApplyPatches` proíbe mudar `type` e
-  `children`, e `LayoutReader::Read` não oferece visibilidade para
-  `details`. Limites duros via `setMinimumSize` também podem impedir que a
-  janela alcance o breakpoint que deveria resolver o excesso de largura.
-  Fecha com comportamento compacto expressável no formato, acesso sob
-  demanda aos detalhes e mínimos que permitam alcançar o breakpoint. Testar
-  a janela dos dois lados do limite a 150%, com foco nos detalhes antes da
-  travessia, e verificar a política de compressão e o diagnóstico.
-- **[B] 4b-B6 — catálogo dos embutidos.** A seção 7 e `BuiltinIds` reservam
-  `lounge`, enquanto 4b.1 indica `living-room`. `BuildCatalog` só recebe
-  os bytes de Clássico e `ResourceIndex` só indexa externos.
-  `LoadPackage` abre diretórios de disco e rejeita os IDs reservados.
-  Fecha com um ID público inequívoco para Sala e um caminho de carga que
-  conserve a política 4.0e e valide os recursos do Qt Resource System.
-  Verificar os dois pacotes oficiais em execução, uma colisão de ID
-  externo e um recurso obrigatório ausente ou inválido.
-- **[B] 4b-B7 — dicas e entrada.** `pad.h` enumera botões lógicos.
-  `ControllerRouter::Press` decide por foco, modal e popup se a ação existe
-  naquele contexto. Uma barra montada só com os botões pode anunciar ações
-  indisponíveis ou indicar o botão físico errado. Fecha com uma fonte
-  compartilhada de ações válidas e do mapeamento ativo. Testar mudança de
-  região e de mapeamento, e preservar a entrada no controle focado quando
-  a arte decorativa estiver sobre a coleção.
-- **[B] 4b-B8 — teste de recusa no menu de opções.** `ReadLayer` rejeita
-  conflitos entre grupos antes de publicar o catálogo, inclusive para
-  escolhas não padrão. O caso (e) de 4b.1 não pode provocar esse conflito
-  em um menu de pacote carregado. Fecha separando a rejeição na carga,
-  com os dois caminhos JSON, da falha de composição no menu. Usar no
-  menu uma escolha válida no layout base e incompatível com a variante
-  ativa, e verificar diagnóstico, item marcado e composição preservados.
-- **[D] 4b-D1 — custo de cache e pintura.** A chave proposta para o cartão
-  transformado inclui o índice, mas o rascunho não dá limite de memória
-  nem invalidação quando chega arte ou muda a paleta. Considerar cache
-  limitado à faixa ativa ou ao orçamento de bytes e conferir memória e
-  repinturas em rolagem longa a 150%.
-- **[D] 4b-D2 — contraste do botão primário.** O contraste sobre
-  `accentGradient` depende do fundo sob o texto. Exercitar também um
-  gradiente com extremos claro e escuro e considerar uma superfície
-  contínua para o texto quando uma única cor não atingir AA na área.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura de 4b.1, do plano e da base em `c10e8162a`, e `git diff --check`.
-**Não rodou:** harnesses e Windows. A peça é um rascunho de desenho.
+1. **Gramática de `details`, `text.field` e `visible` (`4b-B1`, `4b-B5`; `manifest.cpp:406-468`, `theme-v1.schema.json`):**
+   - `Kind::Details` passa a aceitar `children` opcional (`row`, `column`, `stack`, `text`, `image`, `actions`; nunca `collection` nem `libraryHost`), `gap` e `padding`; `details` sem filhos continua válido (compatibilidade v1: título, sinopse recolhível, tempo jogado e botão `play`).
+   - `Kind::Text` amplia `field` no leitor e no esquema para o vocabulário fechado `title`, `description`, `playTime`, `programId`, `fileType`, `size`, `ordinal` (qualquer outro valor é `Error`).
+   - `visible` (booleano, padrão `true`) é aceito em qualquer nó de layout e mutável por `ApplyPatches` (variantes, `options` e breakpoints), permitindo ocultar `details` em janela estreita ou na variante textual `titles` sem mudar `type`/`children`.
+2. **Publicação de mídia da seleção e folhas (`4b-B2`; `game_list.cpp:566-631`, `media_provider.{h,cpp}`, `host.{h,cpp}`):**
+   - `GameList` expõe `EntrySnapshot` (`valid`, `program_id`, `full_path`, `title`, `description`, `file_type`, `size_text`, `play_time_text`, `ordinal`, `icon_source`) e emite `SelectedEntryChanged(EntrySnapshot)` em toda transição real: `currentChanged`, fim de `RestoreCursor` (mesmo com `QSignalBlocker`), `SetComposition`, `SetCollectionView` e `RefreshList`/filtro.
+   - `MediaProvider` recebe o diretório real `<user_dir>/media/` em `MainWindow` (injetável nos testes), adiciona `CancelSlot(QObject*, QStringView)` (avança `latest_seq_by_slot` e remove pendentes da fila daquele slot) e faz coalesce na fila por `(receiver, slot_id)` sob rajada de seleção/resize.
+   - `BuiltLayer` expõe os widgets de `Details`, `Text`, `Image` e `Hints` (`host.cpp:61-66`): `Text` recolhe (`setVisible(false)`) quando o valor está vazio (ex.: `description` ausente); `Image` pede com `sources`, `fit`, `align`, `effects`, tamanho lógico e `dpr`, limpa pixmap/acento e chama `CancelSlot` quando a seleção fica vazia ou muda para entrada sem arte, e aplica `accentFrom: "cover"` no escopo local (ou `style.accent`); `search` exibe o atalho do comando de busca quando configurado.
+3. **Dados, ordem visível e arte das vistas (`4b-B3`; `game_list_p.h:288,329`, `game_list.cpp`, `game_card.{h,cpp}`):**
+   - `SizeRole` (`COLUMN_SIZE`) e `PlayTimeRole` (`COLUMN_PLAY_TIME`) são lidos da coluna irmã (`siblingAtColumn`), `FileTypeRole` de `COLUMN_TYPE`, e `ProgramIdRole`/`DisplayRole`/`DescriptionRole`/`IconSourceRole` da coluna 0. `ordinal` é `proxy_row + 1` na projeção plana e posição 1-based em `VisibleGames()` na árvore (pulando pastas e linhas filtradas).
+   - `View::List` usa `QListView` em `ListMode` sobre `GameListProjection` (`host.cpp:50-52`). Em `grid`/`carousel`, cartões pedem `{"cover", "icon"}` no tamanho físico do cartão (`× dpr`, preservando proporção); em `tree`/`list` com `rowFields`, `icon` pede `{"icon"}` em `field.size` (16–64 px lógicos × DPR). Sem `icon` em `rowFields` e sem `image` visível em `details` (como na variante `titles` do Estúdio), a composição inteira faz **zero** pedidos ao `MediaProvider`.
+   - `rowFields` vazio em `tree`/`grid`/`carousel` preserva o Clássico atual. `accentGradient`, `focusGlow` (`> 0`) e moldura `frame` (9 fatias) são pré-renderizados em cache por `(tamanho físico, cores/imagem, raio, DPR)` sem efeitos por quadro; `cardRows` pinta pasta/jogo como cartão.
+4. **Geometria unificada do carrossel em profundidade e perspectiva (`4b-B4`, `4b-D1`; `carousel.{h,cpp}`, `game_list.cpp:616,690`):**
+   - `GameCarousel` centraliza a geometria em um único helper `ItemGeometry(row)` usado por `paintEvent`, `indexAt`, `visualRect`, `scrollTo`, `moveCursor`, `RestoreCursor` e `OpenCurrentContextMenu` (menu abrindo sobre o ponto central projetado da entrada alvo).
+   - Ativado quando `focusAnchor != 0.5`, `neighborScale < 1.0`, `overlap > 0`, `tilt != 0` ou `tiltStep != 0` (mantendo a faixa plana no padrão): item atual em `focusAnchor`, vizinhos até `visibleNeighbors` escalados por `pow(neighborScale, dist)` e aproximados por `overlap`, pintura das bordas para o centro (**focado por último**).
+   - Ângulo acumulado limitado a `std::clamp(tilt + dist * tilt_step, -60.0, 60.0)` (longe da singularidade de `±90°`), com verificação `transform.isInvertible()`. `indexAt(point)` testa os visíveis na ordem inversa da pintura (desempate determinístico) usando `inverted().map(point)` contra o retângulo local (clique no `visualRect` fora do cartão projetado retorna inválido ou o vizinho atrás).
+   - Movimento reduzido (`ReduceMotion`) salta seleção/rolagem imediatamente mantendo hierarquia. Cache de cartões transformados limitado à faixa ativa (`2 * visibleNeighbors + 1`, teto 8 MiB) e invalidado ao chegar arte ou mudar paleta/DPR (`4b-D1`).
+5. **Layout estreito, `minSize`/`maxSize` e contraste do botão primário (`4b-B5`, `4b-D2`; `host.cpp`, `theme_host.cpp`, `style_apply.cpp`):**
+   - `minSize` não impõe `minimumWidth` duro na `MainWindow` que impeça alcançar breakpoints: atua como tamanho preferencial/interno; quando a soma dos mínimos excede o espaço do container, o Qt comprime e `ThemeHost` registra `LOG_WARNING` único por `(resolution_key, size)` com caminho JSON.
+   - Ao cruzar um breakpoint que oculta `details` (`visible: false`), se o foco estava dentro de `details`, move o foco para `game_list->CurrentView()`; acesso sob demanda aos detalhes permanece disponível por comando/ação registrada (menu/contexto).
+   - `emphasis: primary` (`themeEmphasis="primary"`): verifica contraste WCAG AA (`≥ 4.5:1`) contra **ambas** as pontas de `accentGradient`; se uma única cor de texto não atingir AA nas duas pontas, usa superfície sólida `accent` (`4b-D2`).
+6. **Catálogo de embutidos (`lounge`), `options` no menu e dicas compartilhadas (`4b-B6`, `4b-B7`, `4b-B8`; `package.h:18-22`, `catalog.{h,cpp}`, `controller_router.{h,cpp}`, `theme_host.cpp`):**
+   - **ID oficial da Sala:** `lounge` (já em `BuiltinIds`, `package.h:21`; retira `living-room`). Embutir `src/yuzu/theme/packages/{studio,lounge}/theme.json` em `themes.qrc`. `BuildCatalog` recebe a lista de pacotes embutidos e valida seus recursos `:/themes/<id>/...` com o mesmo `ImageDecodeValidator` e política `4.0e`, populando `ResourceIndex` também para embutidos. Colisão de ID externo continua recusada por `IsBuiltinId`; zero `if` por nome/ID de tema no C++.
+   - `ControllerRouter` expõe `ActiveHints(QWidget* focus_widget)` compartilhado com `Press` (respeitando foco, modal, popup e mapeamento ativo); `HintsBar` atualiza em `focusChanged`/mudança de mapeamento/`RetranslateUI`. `Image` decorativa em `Stack` usa `WA_TransparentForMouseEvents` e `Qt::NoFocus`.
+   - `ThemeHost::ShowFilterMenu` expõe os `OptionGroup` da camada ativa como submenus marcáveis (ordem declarada), usando o mesmo diagnóstico `VariantApplyFailed` e restaurando o item marcado em caso de erro de composição.
+7. **Testes (`theme-manifest-harness` e `qt-library-harness` a 100% e 150%):**
+   - `theme-manifest-harness`: `classic`, `studio`, `lounge` e `vitrine` válidos (0 erros); `details` com e sem filhos; os 7 campos de `text.field` + recusa de campo inválido; `visible` em patch/breakpoint; colisão externa com `studio`/`lounge` e recurso obrigatório ausente/inválido em embutido; conflito entre grupos de `options` recusado na carga com os dois caminhos JSON (`4b-B8`).
+   - `qt-library-harness`: (a) seleção A → B sem arte → vazio com resposta atrasada de A descartada, troca de tema e retorno, e **Vitrine** renderizada offline só com título + ícone (logo ausente, sinopse recolhida, faixa navegável); (b) árvore filtrada com 2 ramos conferindo `ordinal`/`size`/`playTime`, capa + fallback por ícone em Estúdio/Sala, e `studio` variante `titles` com zero pedidos na composição inteira; (c) carrossel em profundidade + `tilt` extremo (`0° + 2×45°`), teclado/controle, `OpenCurrentContextMenu` no alvo, alternância plano/profundidade, clique dentro do `visualRect` fora do polígono projetado, movimento reduzido; (d) travessia de breakpoint a 150% com foco em `details` migrando para a coleção, acesso sob demanda aos detalhes e `LOG_WARNING` de compressão único; (e) `HintsBar` acompanhando foco/mapeamento e `Image` em `Stack` sem bloquear entrada; (f) menu de `options` recusando opção válida na base mas incompatível com a variante ativa (diagnóstico, check e composição preservados); (g) contraste AA do botão primário em gradiente claro→escuro. Mutações caem.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
