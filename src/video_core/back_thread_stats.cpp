@@ -21,7 +21,6 @@
 #include "video_core/buffer_commands.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/flush_clean_on_e.h"
-#include "video_core/occl_lean.h"
 #include "video_core/render_thread.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
@@ -1843,12 +1842,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
         flush_clean_mode != FlushCleanOnE::Mode::Off) {
         STATS_LINE(Perf, Medium, false, "{}",
                    FlushCleanOnE::FormatLine(FlushCleanOnE::counters.Take(), seconds, flush_clean_mode));
-    }
-    // docs/critical-path-study.md 10.65.2: only with occl_lean not off, E's colour-off draws, their classes, the pixel stage
-    // a Lean draw skips and the siblings. Medium level, taken every window (the counters only grow; Take keeps the totals).
-    if (const auto occl_mode = static_cast<OcclLean::Mode>(Core::Policy::Session().occl_lean);
-        occl_mode != OcclLean::Mode::Off) {
-        STATS_LINE(Perf, Medium, false, "{}", OcclLean::FormatLine(OcclLean::counters.Take(), seconds, occl_mode));
     }
     // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. 3.38: counted while
     // the line prints (medium level).

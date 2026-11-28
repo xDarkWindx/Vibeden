@@ -32,7 +32,6 @@
 #include "video_core/engines/maxwell_3d.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/host_shader_caps.h"
-#include "video_core/occl_lean.h"
 #include "video_core/renderer_vulkan/fixed_pipeline_state.h"
 #include "video_core/renderer_vulkan/vk_buffer_cache.h"
 #include "video_core/renderer_vulkan/vk_compute_pipeline.h"
@@ -158,21 +157,7 @@ public:
         frame_stats = recorder;
     }
 
-    /// docs/critical-path-study.md 10.65.2 (occl_lean not off), E only, right after CurrentGraphicsPipeline gave `full`
-    /// (built): the pipeline E fills and posts for this draw. `full` unless the draw writes no colour, its pixel program
-    /// can change nothing (video_core/occl_lean.h) and, with `on`, the pixel-less sibling is built and its vertex side is
-    /// full's. Leaves graphics_key, current_pipeline and the key shortcut as they are. Translates at most one sibling a
-    /// frame (`frame_tick`, the rasterizer's TickFrame count), never written to the disk cache.
-    [[nodiscard]] GraphicsPipeline* OcclLeanPipeline(GraphicsPipeline* full, const Tegra::Engines::Maxwell3D::Regs& regs,
-                                                     VideoCommon::OcclLean::Mode mode, u64 frame_tick);
-
 private:
-    /// occl_lean: the sibling of `full` (its key with the pixel program hash 0), found in graphics_cache or translated
-    /// here from the current registers' environments; null while it cannot be had yet (counted by the caller).
-    [[nodiscard]] GraphicsPipeline* FindOrMakeOcclSibling(GraphicsPipeline& full, u64 frame_tick);
-
-    /// CreateGraphicsPipeline() for `key` (whose programs the current registers name), without the disk cache.
-    [[nodiscard]] std::unique_ptr<GraphicsPipeline> CreateGraphicsPipelineNoDisk(const GraphicsPipelineCacheKey& key);
     [[nodiscard]] GraphicsPipeline* CurrentGraphicsPipelineSlowPath();
 
     /// The refresh of the key and the lookup of its pipeline (after RefreshStages), as every draw did before the shortcut;
@@ -275,8 +260,6 @@ private:
     u32 key_topology{};
     u32 key_engine_state{};
     bool key_squashed_blend{};
-    /// occl_lean: the frame tick of the last sibling translated (one a frame).
-    u64 occl_made_frame{~u64{0}};
 
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;

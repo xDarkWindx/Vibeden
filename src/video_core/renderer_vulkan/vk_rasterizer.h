@@ -20,7 +20,6 @@
 #include "video_core/diag_skip.h"
 #include "video_core/e2_samples_budget.h"
 #include "video_core/flush_clean_on_e.h"
-#include "video_core/occl_lean.h"
 #include "video_core/render_thread.h"
 #include "video_core/engines/maxwell_dma.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
@@ -455,11 +454,6 @@ private:
     /// gpu_written_lists is not off, off otherwise. Read once by the constructor; off: FlushRegion and MustFlushRegion run as
     /// before.
     VideoCommon::FlushCleanOnE::Mode flush_clean_on_e{VideoCommon::FlushCleanOnE::Mode::Off};
-    /// Policy occl_lean as in effect (docs/critical-path-study.md 10.65.2): the selection when render_thread=on runs, off
-    /// otherwise. Read once by the constructor; off: TryPostDraw posts the looked-up pipeline as before.
-    VideoCommon::OcclLean::Mode occl_lean_mode{VideoCommon::OcclLean::Mode::Off};
-    /// occl_lean: the frames E ticked (TickFrame), so PipelineCache::OcclLeanPipeline translates one sibling a frame.
-    u64 occl_frame_tick{};
     /// docs/critical-path-study.md 10.60: E's test of a flush before CatchUpRender(MemoryFlush). True: the flush is clean
     /// (every half `which` asks of it) and the caller answers without catching R up. `must`: MustFlushRegion, which
     /// never looks at queries, nor at textures with the TextureFlush part off. Counted per outcome.

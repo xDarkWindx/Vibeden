@@ -1004,34 +1004,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         Core::Policy::Session().gpu_written_lists_cut ? "on" : "off");
         }
     }
-    // docs/critical-path-study.md 10.65.2: occl_lean acts only on the posted path (TryPostDraw, render_thread=on); said once
-    // either way when it is not off. Off: nothing is said and every draw posts its looked-up pipeline as before.
-    static_assert(static_cast<int>(VideoCommon::OcclLean::Mode::Dry) == static_cast<int>(Core::Policy::OcclLean::Dry) &&
-                  static_cast<int>(VideoCommon::OcclLean::Mode::Verify) ==
-                      static_cast<int>(Core::Policy::OcclLean::Verify) &&
-                  static_cast<int>(VideoCommon::OcclLean::Mode::On) == static_cast<int>(Core::Policy::OcclLean::On));
-    if (const auto selected = static_cast<VideoCommon::OcclLean::Mode>(Core::Policy::Session().occl_lean);
-        selected != VideoCommon::OcclLean::Mode::Off) {
-        namespace OL = VideoCommon::OcclLean;
-        if (render_thread_on) {
-            occl_lean_mode = selected;
-            LOG_INFO(Render_Vulkan,
-                     "[OcclLean] occl_lean={} (experiment, docs/critical-path-study.md 10.65.2; origin: EDEN_POLICY, the "
-                     "default is off): {}; counted on the Occlusion lean line (medium)",
-                     OL::Name(selected),
-                     selected == OL::Mode::Dry ? "the colour-off draws are classified, nothing changes"
-                     : selected == OL::Mode::Verify
-                         ? "the pixel-less siblings are made (one a frame, not on disk) and their vertex side compared; "
-                           "the full pipeline still draws"
-                         : "a colour-off draw whose pixel program can change nothing draws with its built pixel-less "
-                           "sibling (one made a frame, not on disk)");
-        } else {
-            LOG_WARNING(Render_Vulkan,
-                        "[OcclLean] occl_lean={} is inactive: it acts only with render_thread=on (here render_thread is "
-                        "not running posted draws); every draw runs as with off",
-                        OL::Name(selected));
-        }
-    }
 }
 
 void RasterizerVulkan::NoteDiagCeilingSkipped(bool skipped) {
@@ -1974,14 +1946,8 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                                .map_generation = gpu_memory->CommandMapGeneration(),
                                .view_epoch = maxwell3d->ViewEpoch(),
                                .squashed_blend = Settings::values.use_squashed_iterated_blend});
-    GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();
-    lookup->pipeline = pipeline; // a lent draw takes the looked-up pipeline, never occl_lean's sibling
-    // docs/critical-path-study.md 10.65.2 (occl_lean not off): before CaptureHandles, so a colour-off draw that takes the
-    // pixel-less sibling skips the pixel stage in the capture, E's half and R's configure. Leaves the cache's current
-    // pipeline and key as they are.
-    if (occl_lean_mode != VideoCommon::OcclLean::Mode::Off && pipeline != nullptr && pipeline->IsBuilt()) {
-        pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs, occl_lean_mode, occl_frame_tick);
-    }
+    GraphicsPipeline* const pipeline = pipeline_cache.CurrentGraphicsPipeline();
+    lookup->pipeline = pipeline;
     facts.pipeline_ready = pipeline != nullptr && pipeline->IsBuilt();
     if (facts.pipeline_ready) {
         facts.mesh = pipeline->IsMeshPipeline();
@@ -2014,7 +1980,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         RV::CheckCounters::Add(RV::checks.handle_words, slot.capture.Size());
     }
     if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Work, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium D4 line (3.38)
-        NoteOcclLeanCandidate(*lookup->pipeline); // PD2-E5-D1: a posted draw is counted here, by E (the looked-up one)
+        NoteOcclLeanCandidate(*pipeline); // PD2-E5-D1: a posted draw is counted here, by E
     }
     // PD2-E4-B2: E's half holds the buffer cache's mutex and must not wait for the render thread inside it. The descriptor
     // queue's slice overflow is the one wait in it that is known in advance: R is caught up before the half instead
@@ -4819,7 +4785,6 @@ void RasterizerVulkan::FlushCommandsBatched() {
 }
 
 void RasterizerVulkan::TickFrame() {
-    ++occl_frame_tick; // occl_lean: one sibling translated a frame (E's count, read by TryPostDraw)
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Submit);
     VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.frame, 1);
     draw_counter = 0;

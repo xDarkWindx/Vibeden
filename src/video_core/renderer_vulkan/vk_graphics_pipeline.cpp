@@ -496,7 +496,6 @@ GraphicsPipeline::GraphicsPipeline(
             MakePipeline(render_pass);
         } catch (const vk::Exception& exception) {
             LOG_CRITICAL(Render_Vulkan, "Graphics pipeline build failed: {}", exception.what());
-            build_failed.store(true, std::memory_order_relaxed); // published by the store of is_built below
             std::scoped_lock lock{build_mutex};
             is_built = true;
             build_condvar.notify_one();

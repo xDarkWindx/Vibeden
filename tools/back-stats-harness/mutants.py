@@ -267,13 +267,6 @@ MUTATIONS = [
     ('collect-skipped-not-taken', 'Take(shared.held_apply_skipped)', 'shared.held_apply_skipped.load()', [POLICY]),
     ('collect-caught-up-is-skipped', 'per_s(apply_skipped), per_s(apply_caught_up));', 'per_s(apply_skipped), per_s(apply_skipped));', [POLICY]),
     ('collect-hits-not-per-second', 'per_s(collected),\n                   per_s(acquires)', 'static_cast<double>(collected),\n                   per_s(acquires)', [POLICY]),
-    # critical-path-study 10.65.2 (occl_lean): the line prints with the policy off, at the wrong level, or without the
-    # window's counts.
-    ('occl-line-always', 'occl_mode != OcclLean::Mode::Off) {', 'occl_mode != OcclLean::Mode::Off || true) {', [POLICY]),
-    ('occl-line-basic', 'STATS_LINE(Perf, Medium, false, "{}", OcclLean::FormatLine',
-     'STATS_LINE(Perf, Basic, false, "{}", OcclLean::FormatLine', [POLICY]),
-    ('occl-line-not-taken', 'OcclLean::FormatLine(OcclLean::counters.Take(), seconds, occl_mode)',
-     'OcclLean::FormatLine(OcclLean::Snapshot{}, seconds, occl_mode)', [POLICY]),
     # draw-path-plan 11.1: the line is in the wrong group and level (it would print at the basic level).
     ('locks-line-basic', 'STATS_LINE(Held, Full, false, "Lock waits by guest core',
      'STATS_LINE(Perf, Basic, false, "Lock waits by guest core', [PER_LEVEL]),

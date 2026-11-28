@@ -33,7 +33,6 @@ RTB = "video_core/buffer_cache/read_traps.h"
 RTC = "core/read_trap_pages.h"
 RDL = "video_core/buffer_cache/read_downloads.h"
 FCE = "video_core/flush_clean_on_e.h"
-OL = "video_core/occl_lean.h"
 
 # Regexes must match exactly once (or explicitly twice); changes live only in the scratch include tree.
 MUTATIONS = [
@@ -451,67 +450,6 @@ MUTATIONS = [
     ("rdl-d1-check-after-nothing-written", RDL, r'if \(out\.landing\.dropped \|\| out\.landing\.written == 0\) \{', 'if (out.landing.dropped) {'),
     ("rdl-d1-check-never", RDL, r'if \(out\.landing\.dropped \|\| out\.landing\.written == 0\) \{', 'if (true) {'),
     ("rdl-d1-written-not-recorded", RDL, r'written\.emplace_back\(addr, length\);', ''),
-    # occl_lean (docs/critical-path-study.md 10.65.2), the registry entry and the projection. Each mutant keeps the use of
-    # what it neutralises (-Werror), so a kill is an assertion, not an executor error.
-    ("ol-default-on", REGISTRY, r'kOcclLeanModes, 0,', 'kOcclLeanModes, 3,'),
-    ("ol-projection-reads-neighbour", REGISTRY, r'static_cast<OcclLean>\(Sel\(resolution, "occl_lean"\)\.mode\)', 'static_cast<OcclLean>(Sel(resolution, "flush_clean_on_e").mode)'),
-    ("ol-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "experiment: render_thread=on only; a colour-off', '{"on", "compat",\n     "experiment: render_thread=on only; a colour-off'),
-    ("ol-dry-named-lean", REGISTRY, r'\{"dry", "experimental"', '{"lean", "experimental"'),
-    # occl_lean: the registers' verdict.
-    ("ol-regs-direct-ignored", OL, r'writes = regs\.rt_has_format\[index\] && mask_of\(index\) != 0;', 'writes = regs.rt_has_format[index] && mask_of(index) != 0 && false;'),
-    ("ol-regs-mapped-ignored", OL, r'writes = target < kTargets && regs\.rt_has_format\[target\] && mask_of\(slot\) != 0;', 'writes = target < kTargets && regs.rt_has_format[target] && mask_of(slot) != 0 && false;'),
-    ("ol-regs-mapped-by-slot", OL, r'writes = target < kTargets && regs\.rt_has_format\[target\]', 'writes = target < kTargets && regs.rt_has_format[slot]'),
-    ("ol-regs-common-ignored", OL, r'regs\.color_masks\[regs\.color_mask_common \? 0 : slot\]', 'regs.color_masks[(regs.color_mask_common && false) ? 0 : slot]'),
-    ("ol-regs-high-bits-write", OL, r'\] & 0xFU;', '] & 0xFFU;'),
-    ("ol-regs-a2c-ignored", OL, r'\.refused = regs\.alpha_to_coverage \|\|', '.refused = (regs.alpha_to_coverage && false) ||'),
-    ("ol-regs-a2o-ignored", OL, r'\|\| regs\.alpha_to_one \|\|', '|| (regs.alpha_to_one && false) ||'),
-    ("ol-regs-d3d-always-live", OL, r'&& regs\.alpha_test_func != kAlwaysD3D;', '&& (regs.alpha_test_func != kAlwaysD3D || true);'),
-    ("ol-regs-test-off-live", OL, r'regs\.alpha_test_enabled && regs\.alpha_test_func != kAlwaysGL', '(regs.alpha_test_enabled || true) && regs.alpha_test_func != kAlwaysGL'),
-    ("ol-regs-counting-needs-colour-off", OL, r'\.counting = regs\.counting,', '.counting = regs.counting && writes,'),
-    # occl_lean: the pipeline's class.
-    ("ol-class-no-pixel-ignored", OL, r'if \(!facts\.has_pixel\) \{', 'if (!facts.has_pixel && false) {'),
-    ("ol-class-mesh-ignored", OL, r'if \(facts\.mesh\) \{', 'if (facts.mesh && false) {'),
-    ("ol-class-alpha-key-ignored", OL, r'if \(!facts\.key_alpha_test_always \|\|', 'if ((!facts.key_alpha_test_always && false) ||'),
-    ("ol-class-dual-source-ignored", OL, r'\|\| facts\.dual_source_blend\) \{', '|| (facts.dual_source_blend && false)) {'),
-    ("ol-class-discard-ignored", OL, r'if \(pixel\.uses_demote_to_helper_invocation\) \{', 'if (pixel.uses_demote_to_helper_invocation && false) {'),
-    ("ol-class-depth-ignored", OL, r'if \(pixel\.stores_frag_depth \|\|', 'if ((pixel.stores_frag_depth && false) ||'),
-    ("ol-class-sample-mask-ignored", OL, r'\|\| pixel\.stores_sample_mask\) \{', '|| (pixel.stores_sample_mask && false)) {'),
-    ("ol-class-depth-before-discard", OL, r'    if \(pixel\.uses_demote_to_helper_invocation\) \{\n        return PipelineClass::Discards;\n    \}\n    if \(pixel\.stores_frag_depth \|\| pixel\.stores_sample_mask\) \{\n        return PipelineClass::DepthOrMask;\n    \}\n', '    if (pixel.stores_frag_depth || pixel.stores_sample_mask) {\n        return PipelineClass::DepthOrMask;\n    }\n    if (pixel.uses_demote_to_helper_invocation) {\n        return PipelineClass::Discards;\n    }\n'),
-    ("ol-stores-read-ssbo", OL, r'storage_buffers_descriptors\) \{\n        if \(desc\.is_written\) \{', 'storage_buffers_descriptors) {\n        if (desc.is_written || true) {'),
-    ("ol-stores-ssbo-ignored", OL, r'storage_buffers_descriptors\) \{\n        if \(desc\.is_written\) \{', 'storage_buffers_descriptors) {\n        if (desc.is_written && false) {'),
-    ("ol-stores-image-ignored", OL, r'pixel\.image_descriptors\) \{\n        if \(desc\.is_written\) \{', 'pixel.image_descriptors) {\n        if (desc.is_written && false) {'),
-    ("ol-stores-image-buffer-ignored", OL, r'image_buffer_descriptors\) \{\n        if \(desc\.is_written\) \{', 'image_buffer_descriptors) {\n        if (desc.is_written && false) {'),
-    ("ol-stores-global-ignored", OL, r'return pixel\.stores_global_memory \|\|', 'return (pixel.stores_global_memory && false) ||'),
-    ("ol-stores-subword-ignored", OL, r'\|\| pixel\.uses_global_subword_write \|\|', '|| (pixel.uses_global_subword_write && false) ||'),
-    ("ol-stores-s32-max-ignored", OL, r'pixel\.uses_atomic_s32_max;', '(pixel.uses_atomic_s32_max && false);'),
-    # occl_lean: the vertex side's comparison.
-    ("ol-vs-split-body-ignored", OL, r'full\.split_body != sibling\.split_body', '(full.split_body != sibling.split_body && false)'),
-    ("ol-vs-descriptor-buffer-ignored", OL, r'full\.descriptor_buffer != sibling\.descriptor_buffer', '(full.descriptor_buffer != sibling.descriptor_buffer && false)'),
-    ("ol-vs-uniform-mask-ignored", OL, r'full\.uniform_masks\[stage\] != sibling\.uniform_masks\[stage\]', '(full.uniform_masks[stage] != sibling.uniform_masks[stage] && false)'),
-    ("ol-vs-uniform-size-ignored", OL, r'full\.uniform_sizes\[stage\] != sibling\.uniform_sizes\[stage\]', '(full.uniform_sizes[stage] != sibling.uniform_sizes[stage] && false)'),
-    ("ol-vs-cbuf-mask-ignored", OL, r'x\.constant_buffer_mask != y\.constant_buffer_mask', '(x.constant_buffer_mask != y.constant_buffer_mask && false)'),
-    ("ol-vs-storage-offset-ignored", OL, r'p\.cbuf_offset != q\.cbuf_offset \|\| p\.is_written', '(p.cbuf_offset != q.cbuf_offset && false) || p.is_written'),
-    ("ol-vs-storage-indirect-ignored", OL, r'p\.indirect_offset != q\.indirect_offset', '(p.indirect_offset != q.indirect_offset && false)'),
-    ("ol-vs-texture-program-ignored", OL, r'p\.index_program != q\.index_program', '(p.index_program != q.index_program && false)'),
-    ("ol-vs-texture-type-ignored", OL, r'p\.type != q\.type', '(p.type != q.type && false)'),
-    ("ol-vs-image-count-ignored", OL, r'Shader::NumDescriptors\(x\.image_descriptors\) != Shader::NumDescriptors\(y\.image_descriptors\)', '(Shader::NumDescriptors(x.image_descriptors) != Shader::NumDescriptors(y.image_descriptors) && false)'),
-    ("ol-vs-index-programs-ignored", OL, r'x\.index_programs != y\.index_programs', '(x.index_programs != y.index_programs && false)'),
-    ("ol-vs-skips-geometry", OL, r'for \(std::size_t stage = 0; stage < kVertexStages; \+\+stage\)', 'for (std::size_t stage = 0; stage + 1 < kVertexStages; ++stage)'),
-    ("ol-vs-compares-pixel", OL, r'inline constexpr std::size_t kVertexStages = 4;', 'inline constexpr std::size_t kVertexStages = 5;'),
-    ("ol-vs-short-accepted", OL, r'return false; // not a graphics', 'return true; // not a graphics'),
-    # occl_lean: the pixel stage's resources, the counters and the line.
-    ("ol-res-uniforms-not-counted", OL, r'\+\+uniforms;', 'uniforms += 0;'),
-    ("ol-res-images-left-out", OL, r'\+\n                Shader::NumDescriptors\(pixel\.image_descriptors\)', '+\n                0 * Shader::NumDescriptors(pixel.image_descriptors)'),
-    ("ol-res-programs-as-storage", OL, r'pixel\.index_programs\.size\(\)\};', 'pixel.storage_buffers_descriptors.size()};'),
-    ("ol-add-overwrites", OL, r'cell\.store\(cell\.load\(std::memory_order_relaxed\) \+ value', 'cell.store(0 * cell.load(std::memory_order_relaxed) + value'),
-    ("ol-take-total-not-difference", OL, r'const std::uint64_t delta = now - seen;', 'const std::uint64_t delta = now - 0 * seen;'),
-    ("ol-take-forgets-last", OL, r'            seen = now;\n', '            (void)now;\n'),
-    ("ol-take-counting-reads-draws", OL, r's\.counting = take\(cells\.counting, last\.counting\);', 's.counting = take(cells.draws, last.counting);'),
-    ("ol-note-lean-other-class", OL, r'        NoteClass\(PipelineClass::Lean\);\n', '        NoteClass(PipelineClass::Stores);\n'),
-    ("ol-line-not-per-second", OL, r'seconds > 0\.0 \? static_cast<double>\(value\) / seconds : 0\.0', 'seconds > 0.0 ? static_cast<double>(value) : 0.0'),
-    ("ol-line-average-off-by-one", OL, r'static_cast<double>\(sum\) / static_cast<double>\(lean\)', 'static_cast<double>(sum) / static_cast<double>(lean + 1)'),
-    ("ol-line-drops-first-refusal", OL, r'for \(std::size_t i = 1; i < kClasses; \+\+i\) \{\n        refused', 'for (std::size_t i = 2; i < kClasses; ++i) {\n        refused'),
-    ("ol-name-verify-wrong", OL, r'return "verify";', 'return "check";'),
 
 
 ]
@@ -534,7 +472,6 @@ def compile_binary(directory):
                str(ROOT / "src/tests/core/read_trap_pages.cpp"),
                str(ROOT / "src/tests/video_core/read_downloads.cpp"),
                str(ROOT / "src/tests/video_core/flush_clean_on_e.cpp"),
-               str(ROOT / "src/tests/video_core/occl_lean.cpp"),
                "-lCatch2Main", "-lCatch2", "-o", str(binary)]
     with (directory / "build.log").open("w") as log:
         subprocess.run(command, check=True, stdout=log, stderr=subprocess.STDOUT)

@@ -64,11 +64,8 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// occl_lean (docs/critical-path-study.md 10.65.2) at its default (off) is the last on every line.
-const std::string occl_lean_default = ", occl_lean=off (origin: default; compat; boundary: process)";
-// flush_clean_on_e (docs/critical-path-study.md 10.60) at its default (off) comes before it.
-const std::string flush_clean_on_e_default =
-    ", flush_clean_on_e=off (origin: default; compat; boundary: process)" + occl_lean_default;
+// flush_clean_on_e (docs/critical-path-study.md 10.60) at its default (off) is the last on every line.
+const std::string flush_clean_on_e_default = ", flush_clean_on_e=off (origin: default; compat; boundary: process)";
 // e2_samples_budget (docs/critical-path-study.md 10.37.2) at its default (off) comes before it.
 const std::string e2_samples_budget_default =
     ", e2_samples_budget=off (origin: default; compat; boundary: process)" + flush_clean_on_e_default;
@@ -998,7 +995,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 28);
+    CHECK(P::kEntries.size() == 27);
 }
 
 TEST_CASE("policy held_write_answer: collect-clean and collect-all (EXP35) keep the mirror, are named in the line, and the "
@@ -2008,7 +2005,7 @@ TEST_CASE("policy e2_samples_budget: off by default, e2-2a and e2-2 selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("e2_samples_budget") == P::kEntries.size() - 2);
     // The projection takes the mode's index (video_core/e2_samples_budget.h Mode has the same values).
     CHECK(static_cast<int>(P::E2SamplesBudget::Off) == 0);
     CHECK(static_cast<int>(P::E2SamplesBudget::Zpass) == 1);
@@ -2033,8 +2030,7 @@ TEST_CASE("policy flush_clean_on_e: off by default, on selectable, said in the e
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", flush_clean_on_e=on (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a flush E finds "
             "clean (no GPU-written page, no report, no image with R caught up) is answered without catching R up; a page "
-            "the GPU is about to write is marked by E first; boundary: process)" +
-            occl_lean_default));
+            "the GPU is about to write is marked by E first; boundary: process)"));
     }
     {
         // Combinable with the other experiment: each keeps its own mode.
@@ -2048,7 +2044,7 @@ TEST_CASE("policy flush_clean_on_e: off by default, on selectable, said in the e
         CHECK(s.flush_clean_on_e == P::FlushCleanOnE::Off);
         CHECK(P::Sel(s.resolution, "flush_clean_on_e").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", flush_clean_on_e=off (origin: EDEN_POLICY; compat; boundary: process)" + occl_lean_default));
+            ", flush_clean_on_e=off (origin: EDEN_POLICY; compat; boundary: process)"));
     }
     for (const char* raw : {"flush_clean_on_e=On", "flush_clean_on_e=true", "flush_clean_on_e=", "flush_clean_on_e=verify",
                             "flush_clean_on_e=on,flush_clean_on_e=off"}) {
@@ -2069,81 +2065,8 @@ TEST_CASE("policy flush_clean_on_e: off by default, on selectable, said in the e
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("flush_clean_on_e") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("flush_clean_on_e") == P::kEntries.size() - 1);
     // The projection takes the mode's index (video_core/flush_clean_on_e.h Mode has the same values).
     CHECK(static_cast<int>(P::FlushCleanOnE::Off) == 0);
     CHECK(static_cast<int>(P::FlushCleanOnE::On) == 1);
-}
-
-TEST_CASE("policy occl_lean: off by default, dry, verify and on selectable, said in the effective line; no alias",
-          "[policy-pure]") {
-    // docs/critical-path-study.md 10.65.2: an experiment whose default changes nothing.
-    CHECK(Resolve().occl_lean == P::OcclLean::Off);
-    CHECK(P::Sel(Resolve().resolution, "occl_lean").origin == M::Origin::Default);
-    CHECK(P::Sel(Resolve().resolution, "occl_lean").mode == 0);
-    struct Arm {
-        const char* raw;
-        P::OcclLean mode;
-        const char* said;
-    };
-    for (const Arm& arm : {
-             Arm{"occl_lean=dry", P::OcclLean::Dry,
-                 ", occl_lean=dry (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; the colour-off "
-                 "draws are counted, nothing changes; boundary: process)"},
-             Arm{"occl_lean=verify", P::OcclLean::Verify,
-                 ", occl_lean=verify (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; the "
-                 "pixel-less siblings are made and their vertex side compared, the full pipeline still draws; boundary: "
-                 "process)"},
-             Arm{"occl_lean=on", P::OcclLean::On,
-                 ", occl_lean=on (origin: EDEN_POLICY; experimental: experiment: render_thread=on only; a colour-off "
-                 "draw whose pixel program can change nothing draws with its built pixel-less sibling; boundary: "
-                 "process)"},
-             Arm{"occl_lean=off", P::OcclLean::Off, ", occl_lean=off (origin: EDEN_POLICY; compat; boundary: process)"},
-         }) {
-        INFO(arm.raw);
-        const auto s = Resolve({{"EDEN_POLICY", arm.raw}});
-        CHECK(s.occl_lean == arm.mode);
-        CHECK(s.resolution.problems.empty());
-        CHECK(P::Sel(s.resolution, "occl_lean").origin == M::Origin::Policy);
-        // It moves no other policy.
-        CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::Off);
-        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(arm.said));
-    }
-    {
-        // Combinable with the other experiments: each keeps its own mode.
-        const auto s = Resolve({{"EDEN_POLICY", "occl_lean=on,flush_clean_on_e=on"}});
-        CHECK(s.resolution.problems.empty());
-        CHECK(s.occl_lean == P::OcclLean::On);
-        CHECK(s.flush_clean_on_e == P::FlushCleanOnE::On);
-    }
-    for (const char* raw : {"occl_lean=On", "occl_lean=true", "occl_lean=", "occl_lean=lean", "occl_lean=1",
-                            "occl_lean=on,occl_lean=off"}) {
-        INFO(raw);
-        const auto s = Resolve({{"EDEN_POLICY", raw}});
-        // An invalid value keeps the default (off), with an error.
-        CHECK(s.occl_lean == P::OcclLean::Off);
-        REQUIRE(s.resolution.problems.size() == 1);
-        CHECK(s.resolution.problems.front().level == M::Level::Error);
-    }
-    const auto& entry = P::kEntries[P::IndexOf("occl_lean")];
-    CHECK(entry.name == "occl_lean");
-    REQUIRE(entry.modes.size() == 4);
-    CHECK(entry.modes[0].name == "off");
-    CHECK(entry.modes[0].classification == "compat");
-    CHECK(entry.modes[1].name == "dry");
-    CHECK(entry.modes[2].name == "verify");
-    CHECK(entry.modes[3].name == "on");
-    for (std::size_t i = 1; i < 4; ++i) {
-        CHECK(entry.modes[i].classification == "experimental");
-    }
-    CHECK(entry.default_mode == 0);
-    CHECK(entry.alias.empty());
-    CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("occl_lean") == P::kEntries.size() - 1);
-    // The projection takes the mode's index (video_core/occl_lean.h Mode has the same values).
-    CHECK(static_cast<int>(P::OcclLean::Off) == 0);
-    CHECK(static_cast<int>(P::OcclLean::Dry) == 1);
-    CHECK(static_cast<int>(P::OcclLean::Verify) == 2);
-    CHECK(static_cast<int>(P::OcclLean::On) == 3);
 }
