@@ -1835,3 +1835,173 @@ Parei por: fim da entrega.
   índice limpos. A fiação no rasterizador não tem caso (não compila na nuvem): o `trap-early-check` da rodada cobre.
 - **Rodada do testador já pode rodar** (`handoff-tester.md` 1): `off` contra `on`, sem esperar o delta do EXP35.
 
+### 10.65 Desenhos curtos: delta único do EXP35 (`10.62`), `OCCL_LEAN` (`plan.md` item 2) e ressalvas de `flush_clean_on_e` / `OP_DISPATCH` (Neon, 2026-11-27; sobre `2183e94`)
+
+#### 10.65.1 Delta único do `EXP35` (`10.62`): memo de página limpa + `CollectPage` + `LW-B1` sem ping-pong MESI
+
+Classe: **desempenho — experimento** (delta único sobre `held_write_answer=collect-clean|collect-all`, mantendo `mirror`
+como padrão intacto; `AGENTS.md` 4.1).
+
+- **Por que NÃO "devolver a página ao fastmem na coleta" (rejeitada):** `DeviceMemoryManager::UpdatePagesCachedCountNoLock`
+  (`device_memory_manager.inc:657–702`) só chama `MarkRegionCaching(..., true)` quando `count == 1 && delta > 0`. Tirar a
+  proteção com `cached_pages >= 1` deixaria a página desprotegida em transições `1 → 2`, em `MarkRegionAsGpuModified` ou em
+  `ListPages` (nenhum deles chama `UpdatePagesCachedCount(+1)`), gerando corrupção silenciosa; fechar exigiria um novo
+  bitmap sob `counter_guard` em quatro subsistemas além de `VirtualProtect` + TLB shootdown em ~55k páginas/s a partir de
+  quatro núcleos simultâneos.
+- **Por que NÃO portar literal o `FRITCHII_STORE_MEMO=2` de 64 B (`xFritchx` `memory.cpp:1169`):** no `xFritchx`,
+  `GPUDirtyMemoryManager` usa grão de 64 B; aqui o padrão é **`grain-4`** (`gpu_dirty_memory_manager.h:83`, 4 B por bit,
+  128 B por transformação). Pular `Collect` num segundo store dentro dos 64 B em página GPU-modificada perderia bits de 4 B
+  e quebraria `D1`/`T4.1`. Além disso, em `10.61` (`cdabbb4`), as `9,62 M/s` de escritas coletadas no FE somaram quatro
+  custos empilhados: (a) segundo walk da `page_table` em `HandleRasterizerWrite` (`memory.cpp:937`); (b) chamada virtual
+  `QueryHeldWriteMirror` + 3 walks de bitmap por store; (c) `Collect(grain-4)` trocando `guard` a cada 128 B (32 entradas
+  por página de 4 KiB aplicadas uma a uma em `OnCachedWritesCollected`); e (d) **`GpuWrittenPages::AnySynchronized`
+  (`gpu_written_pages.h:150`) executando `fetch_or(0, acq_rel)` (`LOCK OR`) nas mesmas linhas de cache de 64 B de `listed`
+  nos 4 núcleos do jogo ao mesmo tempo (9,6 M/s de RFO / ping-pong MESI)**.
+- **Quatro peças cirúrgicas:**
+  1. **`host_ptr` sem 2º walk da `page_table` (sempre ligado, exato):** em `Memory::Impl::GetPointerImpl`
+     (`src/core/memory.cpp:746–748`), passar `host_ptr` ao callback `on_rasterizer` (`if constexpr (std::invocable<F2, u8*>)`)
+     nos chamadores `Write<T>`, `WriteExclusive<T>` e `WriteExclusive128` (`:813–864`); `HandleRasterizerWrite` recebe
+     `const u8* host_ptr = nullptr` e evita chamar `GetPointerImpl` uma segunda vez (`:937`) quando `host_ptr != nullptr`.
+  2. **`LW-B1` sem ping-pong MESI em `listed` (sempre ligado, exato):** em `HeldWriteMirror::ListPages`
+     (`src/video_core/buffer_cache/held_write_mirror.h:70`), trocar `acq_rel` por `std::memory_order_seq_cst`; em
+     `GpuWrittenPages::AnySynchronized` (`src/video_core/gpu_written_pages.h:133–156`), emitir **uma**
+     `std::atomic_thread_fence(std::memory_order_seq_cst)` seguida de `words[...].load(std::memory_order_acquire)` (em
+     `HeldWriteMirror::CompleteHeldAnswers`, um único fence antes do loop das até 4 faixas, consultando `AnyAcquire`).
+     Equivalência exata em C++20 `seq_cst` (ordem total entre o RMW `seq_cst` de `ListPages` e o fence `seq_cst` após o
+     store), com o fence na stack privada de cada núcleo e `listed` em estado compartilhado `S` no L1.
+  3. **`GPUDirtyMemoryManager::CollectPage` + `MemoEpoch` (`src/core/gpu_dirty_memory_manager.h`, só usado por `collect-*` e
+     desligado sob `Diag == true`):**
+     - Canal paralelo de páginas limpas de 4 KiB (`std::vector<PAddr> clean_pages_back, clean_pages_front` +
+       `std::atomic<bool> has_clean_pages{false}`) sob o mesmo `guard`. `CollectPage(PAddr page_addr)` alinha a 4 KiB, empilha
+       se `clean_pages_back.empty() || clean_pages_back.back() != page_addr` e grava `has_clean_pages.store(true, release)`.
+     - `std::atomic<u64> memo_epoch{0}`: bits `0..15` = `in_flight`, bits `16..63` = geração. Em `GatherT`, quando há algo em
+       `current` ou `has_clean_pages.load(acquire)`: `memo_epoch.fetch_add(1, acq_rel)` antes do swap, troca
+       `clean_pages_back`/`front` sob `guard` (zerando `has_clean_pages`), `memo_epoch.fetch_add((u64{1} << 16) - 1, release)`
+       depois do swap, entrega `(page_addr, 4096)` no `callback` e limpa `clean_pages_front`.
+     - `HasCollected()` passa a `HasWrites(current.load(acquire)) || has_clean_pages.load(acquire)`; `ForEachHeld` inclui
+       `clean_pages_back` sob `guard` como `(page_addr, 4096)` (contrato `D1` intacto).
+     - Em `GpuWrittenRegistry::NoteWrite` (`gpu_written_registry.h:60`), somente quando `SessionGpuWrittenPages().Mark`
+       realmente vira algum bit `0 → 1` (0/s em regime estável), sobe um contador atômico global `clean_memo_gpu_epoch`
+       (`fetch_add(1, release)`), invalidando qualquer entrada de memo se a página receber sua primeira escrita da GPU.
+  4. **`CleanPageMemo` de 4 entradas por núcleo (`src/core/memory.cpp`, só ativo com `HeldCollectMode() != CollectMode::Off`;
+     `lock` e `mirror` intactos):**
+     - `struct alignas(64) CleanPageMemo { struct Entry { u64 page{~u64{0}}; u64 epoch{}; u64 gpu_epoch{}; }; std::array<Entry, 4> entries{}; };`
+       — um por núcleo (sem falso compartilhamento; `sys_core` já sob `sys_core_guard`).
+     - Aplica-se só a stores contidos numa única página de 4 KiB (`address != 0 && size != 0 && ((address + size - 1) >> 12) == (address >> 12)`),
+       com `page = address & ~4095ULL`, `slot = (page >> 12) & 3`, fora de `EDEN_LIST_DIAG`:
+       - **Hit:** lê `e = gpu_dirty_managers[core].MemoEpoch()` (`acquire`) e `ge = SessionCleanMemoGpuEpoch()` (`acquire`). Se
+         `(e & 0xFFFF) == 0 && entry.page == page && entry.epoch == e && entry.gpu_epoch == ge`, pula `QueryHeldWriteMirror`,
+         `OnCPUWrite` e `Collect`, registra `(page, 4096)` em `PendingHeldAnswers` (sem chamada virtual, via ponteiro
+         `HeldWriteMirror*` guardado em `Memory::Impl` na sessão ou método direto) para o recheck `LW-B1` após o store, conta
+         `memo_hits` e retorna.
+       - **Miss em página limpa coletada** (`!SessionGpuWrittenPages().Any(page, 4096) && !listed.Any(page, 4096)`, tanto em
+         `collect-clean` quanto no ramo limpo de `collect-all`): lê `(e, ge)` **antes** de `CollectPage(page)`, chama
+         `gpu_dirty_managers[core].CollectPage(page)` (1 faixa de 4 KiB em vez de 32 transformações `grain-4`), grava
+         `{page, e, ge}` em `memo.entries[slot]` se `(e & 0xFFFF) == 0`, e registra `(page, 4096)` em `PendingHeldAnswers`.
+       - **Páginas GPU-modificadas** (hits do `mirror` e ramo GPU-escrito de `collect-all`): **nunca** usam `CleanPageMemo`
+         nem `CollectPage`; seguem no `Collect(address, size)` exato em `grain-4` (preservando `D1`/`T4.1`).
+     - **Contadores na linha `Held write collect`:** `clean page memo hits/misses`, `clean pages collected/s` e (em
+       `OnCachedWritesCollected`) `clean page became gpu-modified` (aviso limitado se > 0; esperado 0).
+- **Verificação na nuvem (`AGENTS.md` 6):** (a) `list-diag-harness` (`-O2`, TSan, ASan+UBSan): `CollectPage`, `MemoEpoch`
+  (invalidação por `Gather`, `in_flight != 0`, `clean_memo_gpu_epoch`), `HasCollected` e `ForEachHeld`; (b)
+  `gpu-written-lists-harness`: `AnySynchronized` com `seq_cst` fence + `load(acquire)` contra `ListPages` `seq_cst`; (c)
+  `policy-harness` + mutantes dedicados + `back-stats-harness` + `msvc-check` (0 achados).
+- **Ressalva e critério de queda (`10.62`, `draw-path-plan.md` 32.116):** o delta remove o ping-pong MESI, o 2º walk, o
+  `QueryHeldWriteMirror` e os swaps de `grain-4`, mas **não** elimina os traps de fastmem nem o salto de `slow reads` /
+  `Cache locks: other` (a página segue `RasterizerCachedMemory` até `InvalidateGPUCache`). **Grandeza:** quadro e `game` do
+  FE (`10.61` `mirror` 37,9 ms). **Previsto (hipótese):** só ganha ≥ 1,0 ms no FE se liberar `CPUCore_3`/`0` cortar parte dos
+  `120 ms/s` de espera da Frente/Trás (`9.5`) acima do custo residual dos traps. **Derruba (`10.62`):** FE com `collect-*`
+  não ficar **≥ 1,0 ms abaixo de `mirror`** na mesma sessão, imagem errada ou regressão > 1 ms no Ocarina → **apagar
+  `collect-clean`, `collect-all`, `CleanPageMemo` e `CollectPage` no commit seguinte** (mantendo só as Peças 1 e 2, exatas e
+  sempre ligadas, caso não regridam `mirror`).
+
+#### 10.65.2 Desenho curto de `OCCL_LEAN` (`plan.md` item 2, política `occl_lean=off|dry|verify|on`, padrão `off`)
+
+Classe: **desempenho — experimento** (`AGENTS.md` 4.1). Referência: `xFritchx` `fritchii_occl_lean.h` e
+`vk_pipeline_cache.cpp:3518–3710, 4184–4228` (lá ficou `default 0`; aqui o sensor `NoteOcclLeanCandidate` em `10.52` já
+mediu **47,0% dos draws do FE e 37,3% do Ocarina** elegíveis, mas ainda falta contar quantos recursos do estágio 4 esses
+draws realmente ligam).
+
+- **Política (`src/core/policy_registry.h`):** `occl_lean=off|dry|verify|on`, padrão `off` (lida uma vez na criação de
+  `RasterizerVulkan`, log `[OcclLean] occl_lean=...` quando != `off`). Com `off`: caminho atual 100% intacto (um teste de
+  enum em `TryPostDraw`, zero irmão traduzido).
+- **Header puro (`src/video_core/occl_lean.h`):**
+  - `enum class Mode : u8 { Off, Dry, Verify, On }` e
+    `enum class PipelineClass : u8 { Lean, NoPixel, Mesh, KeyState, Discards, DepthOrMask, Stores, VertexDiffers, Failed, Count }`.
+  - **`ClassifyRegs(regs)` (puro):** testa escrita de cor pelas **duas leituras** — índice direto `rt[i]` (`0..7`) com
+    `color_mask[common ? 0 : i]` **e** slot mapeado `rt_control.Map(slot)` (`0..min(rt_control.count, 8)`), aceitando só
+    quando ambas dão zero escrita de cor; `zpass_pixel_count_enable` é contado à parte (`counting`, **não** exigido para
+    aplicar: cobre oclusão, shadow map e depth pre-pass); recusa (`regs_refused`) se `alpha_to_coverage != 0` ou
+    `alpha_test_enabled != 0 && alpha_test_func != Always_GL && alpha_test_func != Always_D3D`.
+  - **`ClassifyPipeline(...)` (puro):** recusa se `unique_hashes[5] == 0` (`NoPixel`), `is_mesh_pipeline` (`Mesh`),
+    `alpha_test_func != Always_GL || attachment0_dual_source_blend != 0` (`KeyState`), `uses_demote_to_helper_invocation`
+    (`Discards`), `stores_frag_depth || stores_sample_mask` (`DepthOrMask`), ou qualquer escrita/atômico de fragmento
+    (`stores_global_memory`, `uses_typeless_image_writes`, `uses_global_atomics`, `uses_atomic_*`,
+    `uses_shared/global_increment/decrement`, `uses_int64_bit_atomics`, `uses_atomic_image_u32`, ou qualquer entrada em
+    `storage_buffers_descriptors`/`image_descriptors`/`image_buffer_descriptors` com `is_written == true`). **Diferença
+    deliberada frente ao sensor conservador `fragment_occl_lean_eligible` (`vk_graphics_pipeline.cpp:418`):** SSBO ou imagem
+    **somente leitura** no estágio 4 é aceito como `Lean` (é exatamente onde há ganho real de CPU na `GPUBack`/`GPURender`).
+  - **`VertexSideSame(...)` (puro):** compara `full` e `sibling` em `HasDynamicVertexInput`, `HasTexelBuffers`,
+    `UsesSplitBody`, `UsesDescriptorBuffer`, `IsMeshPipeline` e, para cada estágio `0..3`: `enabled_uniform_buffer_masks`,
+    `uniform_buffer_sizes`, `constant_buffer_mask`, `storage_buffers_descriptors` (`cbuf_index`, `cbuf_offset`, `is_written`,
+    `indirect_offset`), `texture_descriptors` (`cbuf_index`, `cbuf_offset`, `count`, `index_program`, `type`), contagens de
+    `image`/`texture_buffer`/`image_buffer_descriptors` e `index_programs` (`shader_info.h:449`). Divergência marca `full`
+    como `VertexDiffers` para a sessão, loga aviso limitado e mantém `full`.
+- **Integração em `GraphicsPipeline`, `PipelineCache` e `RasterizerVulkan` (somente E, sem tocar no cache em disco):**
+  - `GraphicsPipeline` (`vk_graphics_pipeline.h`): getters `const` (`Key()`, `StageInfos()`, `EnabledUniformBufferMasks()`,
+    `UniformBufferSizes()`, `UsesDescriptorBuffer()`) + dois campos de uso exclusivo de E (`u8 occl_class{0}`,
+    `GraphicsPipeline* occl_sibling{nullptr}`). Vida segura verificada: `graphics_cache` (`vk_pipeline_cache.cpp:948, 1166,
+    1669`) nunca faz `erase`/`clear` durante a sessão.
+  - `PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell3D::Regs& regs, Mode mode, u64 frame_tick)`:
+    1. Classifica `regs` e `full` (`occl_class` calculado 1×). Se `Lean`: acumula os **recursos reais do estágio 4 em `full`**
+       (`std::popcount(full->EnabledUniformBufferMasks()[4])`, `NumDescriptors(frag.texture_descriptors) +
+       NumDescriptors(frag.image_descriptors)`, `frag.storage_buffers_descriptors.size()`, `frag.index_programs.size()`).
+    2. Em `dry`: retorna `full` sem traduzir irmão.
+    3. Em `verify` / `on`: busca `key = full->Key()` com `key.unique_hashes[5] = 0` em `graphics_cache` (`found++`); se não
+       existir, só traduz quando `graphics_key.unique_hashes == full->Key().unique_hashes` e `occl_made_frame != frame_tick`
+       (**no máximo 1 tradução de irmão por quadro** em E), por uma sobrecarga interna `CreateGraphicsPipelineNoDisk(key)`
+       (mesmo corpo de `CreateGraphicsPipeline()` em `:1502`, porém **sem** `SerializeGraphicsPipeline` nem
+       `QueueVulkanPipelineCacheFlush()`, com `build_in_parallel = true` e `try/catch` marcando `Failed` em erro), e insere
+       em `graphics_cache`.
+    4. Na primeira associação `full->occl_sibling`, roda `VertexSideSame(*full, *sibling)` (`compared++`/`differ++`).
+    5. Enquanto `!sibling->IsBuilt()`: conta `not_ready++` e retorna `full` (zero espera!). Em `verify`: `ready_unused++` e
+       retorna `full`. Em `on`: `drawn_lean++` e retorna `sibling`.
+  - **Gancho exato em `RasterizerVulkan::TryPostDraw` (`vk_rasterizer.cpp:1949–1960`):**
+    - Logo após `GraphicsPipeline* pipeline = pipeline_cache.CurrentGraphicsPipeline();` (`:1949`) e `lookup->pipeline = pipeline;`
+      (`:1950`, preservando `full` caso o draw caia em `LendDraw`), se `occl_lean_mode != Mode::Off && pipeline != nullptr &&
+      pipeline->IsBuilt()`, executa `pipeline = pipeline_cache.OcclLeanPipeline(pipeline, maxwell3d->regs, occl_lean_mode,
+      occl_frame_tick);` (`occl_frame_tick` incrementado em `TickFrame()`).
+    - **Não** altera `PipelineCache::current_pipeline` nem `graphics_key` (o atalho `PipelineKeyReuse` segue intacto). Como
+      roda **antes** de `CaptureHandles` (`:1956`), `NumDescriptorEntries` (`:1988`), `SetEngine` (`:2052`) e `Configure`
+      (`:2053`), o irmão pula o estágio 4 inteiro em `CaptureHandles`, `EHalf`, `RHalf` e na GPU.
+- **Linha de relatório (`back_thread_stats.cpp`, quando `BackStats::Enabled()` e `occl_lean != off`):**
+  `Occlusion lean (occl_lean=...)`: `draws/s`, `colour_off/s`, `counting/s`, `regs_refused/s`, `lean/s`, **médias do estágio 4
+  por draw `lean` (`pixel UBOs`, `textures`, `storage`, `index_programs`)**, recusas por classe, `drawn_lean/s`, `not_ready/s`,
+  `ready_unused/s`, `siblings made/found/failed`, `vertex compared/differ`.
+- **Verificação na nuvem (`AGENTS.md` 6):** casos puros em `policy-harness` (`occl_lean` no registro, `ClassifyRegs` com
+  ambas leituras de `rt`/`rt_control`, `alpha_to_coverage` e `alpha_test`, `ClassifyPipeline` cobrindo todas as classes
+  incluindo SSBO/imagem somente-leitura vs `is_written`, `VertexSideSame` para cada divergência nos estágios `0..3`, linha de
+  relatório) + mutantes dedicados + `back-stats-harness` + `msvc-check` (0 achados).
+- **Grandeza, previsão e critério de queda (`draw-path-plan.md` 32.116):** **grandeza:** quadro e `GPUBack`/`GPURender`
+  (`Threads:`) no Ocarina e no FE, acompanhados das médias de estágio 4 por draw `lean`. **Previsto (hipótese):** **0 a −3 ms**
+  (condicionado ao que o estágio 4 realmente vincula nos `37%`/`47%` elegíveis; se `pixel UBOs/textures/storage ≈ 0`, o ganho
+  fica só na GPU e não move `GPUBack`). **Derruba:** qualquer erro de imagem (oclusão, sombras, profundidade), `differ > 0`
+  usado, crash/validação Vulkan, ou ganho < 1,0 ms no Ocarina e no FE no A/B `off` vs `on` (rodar `verify` em 1 partida de
+  cada jogo antes de promover para confirmar `differ = 0` e `failed = 0`).
+
+#### 10.65.3 Ressalvas operacionais para o planejador (`flush_clean_on_e` e `OP_DISPATCH`)
+
+- **`flush_clean_on_e` (`10.63`, no A/B do testador):** olhar primeiro `texture_r_behind` na linha `Flush clean on E`. Como
+  `Maxwell3D::ReadMacroMemory` (`maxwell_3d.cpp:366`) chama `ReadBlock` com `CacheType::All` (inclui `TextureCache`), a
+  expectativa por leitura de código é quase todos os `610/s` com R atrasado caírem em `texture_r_behind` (~0% pulados; e no
+  FE `memory flush` já é `0,0 ms/s` em `10.61`). Se o A/B confirmar queda < 5 ms/s, apagar direto sem gastar delta (teto
+  absoluto no Ocarina é ~0,4–0,8 ms, abaixo da régua de 1,0–1,5 ms).
+- **`OP_DISPATCH` (`plan.md` item 4):** no perfil `a8e735f`, ~77–79% de `ComputePipeline::Configure` é
+  `BufferCache::BindHostComputeBuffers` + `BindComputeStorageBuffer` (FE: `0,68%` de `0,88%` do processo), que **fica na
+  `GPUBack`** mesmo em `FRITCHII_ONEF_OP_DISPATCH=7` (`xFritchx` `switches.md:4131`). Mover só views de textura +
+  `vkCmdDispatch` para `R` teria teto de ~10–15 ms/s (~0,3–0,5 ms/quadro) por ~500–600 linhas. Recomendação: retirar
+  `OP_DISPATCH` do item 4 de `plan.md` e priorizar **PGO (`SL-0`)** + o item 3 (`UniformRangeKept` + `EXP18=4`) e/ou o censo
+  de `GetFlushArea` (`Cache locks: other` = `271,8 ms/s` no Ocarina `10.61`, candidato a `EXP86` sem trava) depois dos A/Bs
+  do delta do `EXP35` e de `OCCL_LEAN`.
+
+
