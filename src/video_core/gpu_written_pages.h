@@ -126,11 +126,10 @@ public:
         return true;
     }
 
-    /// Any, with a read-modify-write (fetch_or of zero, acq_rel) on every word it reads instead of a load: each read is
-    /// the last value of the word in its modification order, and it releases what this thread stored before it. For a
-    /// reader that pairs with a writer's acq_rel Mark of the same word (the held-write mirror's guest recheck,
-    /// docs/gpu-produced-data-plan.md 15.68, LW-B1). A range that leaves the address space (or wraps) answers true.
-    [[nodiscard]] bool AnySynchronized(std::uint64_t address, std::uint64_t size) {
+    /// Any, with an acquire load of every word it reads (a word at a time). For a reader that comes after its own
+    /// seq_cst fence (AnySynchronized, HeldWriteMirror::CompleteHeldAnswers). A range that leaves the address space (or
+    /// wraps) answers true.
+    [[nodiscard]] bool AnyAcquire(std::uint64_t address, std::uint64_t size) const {
         if (size == 0) {
             return false;
         }
@@ -147,12 +146,22 @@ public:
             const std::uint64_t first_bit = page % 64;
             const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);
             const std::uint64_t mask = RunMask(first_bit, bits);
-            if ((words[static_cast<std::size_t>(page / 64)].fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {
+            if ((words[static_cast<std::size_t>(page / 64)].load(std::memory_order_acquire) & mask) != 0) {
                 return true;
             }
             page += bits;
         }
         return false;
+    }
+
+    /// Any after one seq_cst fence, for a reader that pairs with a writer's seq_cst Mark of the same word followed by
+    /// the writer's own seq_cst fence (the held-write mirror's guest recheck, docs/gpu-produced-data-plan.md 15.68,
+    /// LW-B1; docs/critical-path-study.md 10.65.1 piece 2). It writes nothing: the words stay shared in every reader's
+    /// cache, where the fetch_or(0, acq_rel) it replaced took each line exclusive at every call (four guest cores on
+    /// the same lines). A range that leaves the address space (or wraps) answers true.
+    [[nodiscard]] bool AnySynchronized(std::uint64_t address, std::uint64_t size) const {
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+        return AnyAcquire(address, size);
     }
 
     /// Clears every page [address, address + size) touches (the inverse of Mark, same rounding and same limits). The

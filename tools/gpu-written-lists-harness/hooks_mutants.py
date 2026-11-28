@@ -135,7 +135,8 @@ SITE_MUTATIONS = {
 }
 
 # docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's recheck after a held answer of the mirror, mutated in a copy
-# of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here.
+# of the real header (put ahead of src/ on the include path). The memory orders are not mutated: one thread runs here,
+# except the guest's fence (10.65.1 piece 2), which the two-thread litmus `[lw-b1-fence]` covers.
 # Not clearing the answers is not a mutant: the next case's completion reads the destroyed mirror (a crash, not a kill).
 MIRROR_H = "video_core/buffer_cache/held_write_mirror.h"
 PAGES_H = "video_core/gpu_written_pages.h"
@@ -144,8 +145,12 @@ HEADER_MUTATIONS = {
     "held-recheck-never-bumps": (MIRROR_H, "    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {\n        GpuWrittenList::NoteCpuOverwrite();\n",
                                  "    if (HeldWriteMirror::CompleteHeldAnswers()) [[unlikely]] {\n"),
     "held-recheck-always-bumps": (MIRROR_H, "bool listed_now = answers.count > HeldAnswers::Slots;", "bool listed_now = true;"),
-    "held-recheck-reads-held-bits": (MIRROR_H, "answers.mirror->listed.AnySynchronized(", "answers.mirror->held.AnySynchronized("),
-    "any-synchronized-inverted": (PAGES_H, "fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "fetch_or(0, std::memory_order_acq_rel) & mask) == 0) {"),
+    "held-recheck-reads-held-bits": (MIRROR_H, "answers.mirror->listed.AnyAcquire(", "answers.mirror->held.AnyAcquire("),
+    "any-acquire-inverted": (PAGES_H, "load(std::memory_order_acquire) & mask) != 0) {", "load(std::memory_order_acquire) & mask) == 0) {"),
+    # 10.65.1 piece 2: the guest's fence (the store buffering litmus `[lw-b1-fence]`). The front's fence in ListPages is
+    # not a mutant: on x86 its locked read-modify-write already orders the snapshot's read, so no run here can tell.
+    "held-recheck-no-fence": (MIRROR_H, "        std::atomic_thread_fence(std::memory_order_seq_cst);\n        for (std::uint32_t i = 0;",
+                              "        for (std::uint32_t i = 0;"),
 }
 
 OUT = Path(os.environ.get("GPU_WRITTEN_LISTS_MUTANTS_OUT",

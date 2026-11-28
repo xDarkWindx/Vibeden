@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1213,6 +1214,62 @@ TEST_CASE("cache hooks: a write collected without the lock on a clean page is ap
                   (mode == VideoCommon::CollectMode::All));
         }
     }
+}
+
+// ---- docs/critical-path-study.md 10.65.1 piece 2 (LW-B1 without the read-modify-write): the guest's recheck is a seq_cst
+// fence and acquire loads of `listed`, the front's mark a seq_cst read-modify-write and a fence. A store buffering litmus
+// with the real HeldWriteMirror: the guest stores a word and completes its collected answer; the front lists the page and
+// reads the word. Forbidden: the guest misses the list page AND the front misses the store (the snapshot would be used
+// with the store lost). On x86 the guest's fence is what forbids it: without it the store waits in the store buffer while
+// the load of `listed` passes it (the mutant `held-recheck-no-fence` is killed here). The front's fence cannot be shown on
+// x86 (its locked read-modify-write is already a full barrier); it is the C++ half of the argument
+// (HeldWriteMirror::CompleteHeldAnswers).
+
+TEST_CASE("LW-B1 recheck: a guest that misses the list page never hides its store from the front (10.65.1 piece 2)",
+          "[gpu-written-hooks][lw-b1-fence]") {
+    constexpr u64 Rounds = 400'000;
+    constexpr u64 First = 0x10000000; // a page per round, all inside the 34-bit space
+    auto mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
+    std::vector<std::atomic<u32>> word(Rounds);
+    std::vector<u8> guest_saw(Rounds);
+    std::vector<u32> front_read(Rounds);
+    std::atomic<u64> arrived{0};
+    const auto meet = [&arrived](u64 round) {
+        arrived.fetch_add(1, std::memory_order_acq_rel);
+        while (arrived.load(std::memory_order_acquire) < 2 * (round + 1)) {
+        }
+    };
+    std::thread guest{[&] {
+        for (u64 round = 0; round < Rounds; ++round) {
+            const u64 page = First + round * Page;
+            mirror->NoteCollected(page + 0x40, 4); // the decision, before the store, as HeldWriteCollects
+            meet(round);
+            word[round].store(1, std::memory_order_relaxed); // the guest's store
+            guest_saw[round] = VideoCommon::HeldWriteMirror::CompleteHeldAnswers() ? 1 : 0;
+        }
+    }};
+    std::thread front{[&] {
+        for (u64 round = 0; round < Rounds; ++round) {
+            const u64 page = First + round * Page;
+            meet(round);
+            mirror->ListPages(page, Page); // RegisterGpuWrittenListPages, before the snapshot
+            front_read[round] = word[round].load(std::memory_order_relaxed); // the snapshot's read
+        }
+    }};
+    guest.join();
+    front.join();
+    u64 lost = 0;
+    u64 front_saw = 0;
+    u64 guest_listed = 0;
+    for (u64 round = 0; round < Rounds; ++round) {
+        lost += (guest_saw[round] == 0 && front_read[round] == 0) ? 1 : 0;
+        front_saw += front_read[round] != 0 ? 1 : 0;
+        guest_listed += guest_saw[round] != 0 ? 1 : 0;
+    }
+    INFO("rounds " << Rounds << ", the front saw the store in " << front_saw << ", the guest saw the list page in "
+                   << guest_listed << ", both missed in " << lost);
+    CHECK(lost == 0);
+    CHECK(front_saw + guest_listed >= Rounds); // every round ends one way or the other (or both)
 }
 
 // ---- BC3-B7 (docs/draw-path-plan.md 32.92 item 3, 32.104): every writer that changes guest memory behind the CPU dirty bits
