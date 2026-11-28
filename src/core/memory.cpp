@@ -744,7 +744,13 @@ struct Memory::Impl {
                     return GetPointerFromDebugMemory(vaddr);
                 case Common::PageType::RasterizerCachedMemory: {
                     u8* const host_ptr{GetPointerFromRasterizerCachedMemory(vaddr)};
-                    on_rasterizer();
+                    // docs/critical-path-study.md 10.65.1 piece 1: a callback that takes the pointer gets the one this walk
+                    // found, so HandleRasterizerWrite does not walk the page table a second time for it.
+                    if constexpr (std::is_invocable_v<G, u8*>) {
+                        on_rasterizer(host_ptr);
+                    } else {
+                        on_rasterizer();
+                    }
                     return host_ptr;
                 }
                 case Common::PageType::Unmapped: [[unlikely]] {
@@ -812,9 +818,9 @@ struct Memory::Impl {
         bool rasterizer = false;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
             LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
-        }, [&]() {
+        }, [&](u8* host_ptr) {
             rasterizer = true;
-            HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT);
+            HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT, host_ptr);
         }); ptr) [[likely]] {
             std::memcpy(ptr, &data, sizeof(T));
         }
@@ -832,9 +838,9 @@ struct Memory::Impl {
                 LOG_ERROR(HW_Memory, "Unmapped WriteExclusive{} @ {:#016x} = {:#016x}",
                           sizeof(T) * 8, GetInteger(vaddr), static_cast<u64>(data));
             },
-            [&]() {
+            [&](u8* host_ptr) {
                 rasterizer = true;
-                HandleRasterizerWrite(GetInteger(vaddr), sizeof(T), VideoCommon::BackStats::DirtySource::Exclusive);
+                HandleRasterizerWrite(GetInteger(vaddr), sizeof(T), VideoCommon::BackStats::DirtySource::Exclusive, host_ptr);
             });
         if (ptr) {
             const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<T*>(ptr), data, expected);
@@ -857,9 +863,10 @@ struct Memory::Impl {
                 LOG_ERROR(HW_Memory, "Unmapped WriteExclusive128 @ {:#016x} = {:#016x}{:016X}",
                           GetInteger(vaddr), static_cast<u64>(data[1]), static_cast<u64>(data[0]));
             },
-            [&]() {
+            [&](u8* host_ptr) {
                 rasterizer = true;
-                HandleRasterizerWrite(GetInteger(vaddr), sizeof(u128), VideoCommon::BackStats::DirtySource::Exclusive);
+                HandleRasterizerWrite(GetInteger(vaddr), sizeof(u128), VideoCommon::BackStats::DirtySource::Exclusive,
+                                      host_ptr);
             });
         if (ptr) {
             const bool stored = Common::AtomicCompareAndSwap(reinterpret_cast<u64*>(ptr), data, expected);
@@ -931,11 +938,13 @@ struct Memory::Impl {
         VideoCommon::CompleteGuestCpuWrite();
     }
 
+    /// `host_ptr`: the host pointer of `v_address` when the caller's walk already found it (GetPointerImpl hands it to an
+    /// `on_rasterizer` that takes it; 10.65.1 piece 1); null walks the page table here, as before.
     void HandleRasterizerWrite(VAddr v_address, size_t size,
                                VideoCommon::BackStats::DirtySource src =
-                                   VideoCommon::BackStats::DirtySource::Other) {
-        const auto* p = GetPointerImpl(
-            v_address, []() {}, []() {});
+                                   VideoCommon::BackStats::DirtySource::Other,
+                               const u8* host_ptr = nullptr) {
+        const auto* p = host_ptr != nullptr ? host_ptr : GetPointerImpl(v_address, []() {}, []() {});
         constexpr size_t sys_core = Core::Hardware::NUM_CPU_CORES - 1;
         const size_t host_thread_id = system.GetCurrentHostThreadID();
         VideoCommon::BackStats::NoteGuestCore(host_thread_id);
