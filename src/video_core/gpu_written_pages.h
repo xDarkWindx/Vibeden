@@ -276,8 +276,9 @@ private:
     std::array<Slot, Slots> table{};
 };
 
-/// docs/critical-path-study.md 10.65.1 piece 3: moves whenever a page of SessionGpuWrittenPages gets its first bit
-/// (GpuWrittenRegistry::NoteWrite; none in a steady state). The clean-page memo of core/memory.cpp keeps the value it read
+/// docs/critical-path-study.md 10.65.1 pieces 3 and 4: moves whenever a page of SessionGpuWrittenPages gets its first bit
+/// (GpuWrittenRegistry::NoteWrite; none in a steady state) and whenever pages become list pages (HeldWriteMirror::ListPages).
+/// The clean-page memo of core/memory.cpp keeps the value it read
 /// before it classified a page as clean, and a different value now means a page it remembers may have been written by the
 /// GPU since: the memo is not used. Process-wide, never reset (only compared for equality).
 [[nodiscard]] inline std::atomic<std::uint64_t>& SessionCleanMemoGpuEpoch() {

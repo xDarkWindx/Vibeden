@@ -559,6 +559,11 @@ struct Shared {
     std::atomic<u64> held_acquires_unapplied{}; ///< ... with a collected write not applied (ForEachHeld not empty, or PendingApplies != 0)
     std::atomic<u64> held_apply_skipped{};      ///< OnCachedWrites batches (collect modes) that did not catch R up: no GPU-modified range
     std::atomic<u64> held_apply_caught_up{};    ///< ... and those that did (10.56 item 1)
+    // docs/critical-path-study.md 10.65.1 piece 4, the clean-page memo of core/memory.cpp (collect modes, medium level).
+    std::atomic<u64> held_memo_hits{};          ///< Writes the memo held with no question (the page still queued whole)
+    std::atomic<u64> held_memo_misses{};        ///< Writes that fit in a page and missed the memo (the question was made)
+    std::atomic<u64> held_clean_pages{};        ///< Clean pages queued whole (GPUDirtyMemoryManager::CollectPage)
+    std::atomic<u64> held_clean_became_gpu{};   ///< ... GPU-modified when applied (every level; expected 0)
     // BufferCache::IsRegionGpuModified (under the buffer cache lock, any thread).
     // Calls the front queues around command lists (any thread runs them without the split).
     std::atomic<u64> list_start{};   ///< GPU::InvalidateGPUCache: applying held guest writes

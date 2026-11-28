@@ -37,6 +37,7 @@
 #include "common/range_sets.inc"
 #include "video_core/buffer_cache/usage_tracker.h"
 #include "video_core/held_shape.h"
+#include "core/clean_page_memo.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "video_core/list_diag.h"
 #include "video_core/list_diag/protocol.h"
@@ -3692,6 +3693,112 @@ TEST_CASE("EXP35 memo: a writer that remembers a page by MemoEpoch never skips a
     CHECK(delivered.load() > 0);
     CHECK(delivered.load() <= queued.load());
     CHECK_FALSE(m.HasCollected());
+}
+
+// docs/critical-path-study.md 10.65.1 piece 4: the guest core's memo of the clean pages it queued whole.
+TEST_CASE("EXP35 memo: CleanPageMemo matches a page only with both epochs unchanged and no Gather in flight",
+          "[list-diag][exp35-memo]") {
+    using Memo = Core::CleanPageMemo;
+    STATIC_REQUIRE(sizeof(Memo) % 64 == 0); // its own cache lines per core
+    CHECK(Memo::Fits(0x5000, 1));
+    CHECK(Memo::Fits(0x5000, 4096));
+    CHECK(Memo::Fits(0x5FF8, 8));
+    CHECK_FALSE(Memo::Fits(0x5FFC, 8)); // crosses into the next page
+    CHECK_FALSE(Memo::Fits(0x5000, 0));
+    CHECK_FALSE(Memo::Fits(0, 4));
+    CHECK_FALSE(Memo::Fits(0x5000, 8192));
+    CHECK_FALSE(Memo::Fits(~u64{0} - 3, 8)); // wraps
+    CHECK(Memo::PageOf(0x5ABC) == 0x5000);
+    Memo memo;
+    constexpr u64 kPage = 0x7000;
+    constexpr u64 kEpoch = u64{3} << 16;
+    CHECK_FALSE(memo.Hit(kPage, 0, 0)); // empty
+    memo.Remember(kPage, kEpoch, 9);
+    CHECK(memo.Hit(kPage, kEpoch, 9));
+    CHECK_FALSE(memo.Hit(kPage, kEpoch + (u64{1} << 16), 9)); // a Gather took clean pages since
+    CHECK_FALSE(memo.Hit(kPage, kEpoch, 10));                 // a GPU-written or list page since
+    CHECK_FALSE(memo.Hit(kPage + 0x4000, kEpoch, 9));          // another page of the same slot
+    CHECK_FALSE(memo.Hit(kPage, kEpoch + 1, 9));               // a Gather in flight
+    memo.entries[Memo::SlotOf(kPage)].epoch = kEpoch + 1;      // even if the entry says so
+    CHECK_FALSE(memo.Hit(kPage, kEpoch + 1, 9));
+    memo.Remember(kPage, kEpoch, 9);
+    memo.Remember(kPage + 0x4000, kEpoch + 1, 9); // read while a Gather was in flight: not kept
+    CHECK(memo.entries[Memo::SlotOf(kPage)].page == kPage);
+    CHECK(memo.entries[Memo::SlotOf(kPage)].epoch == kEpoch);
+    // Four slots: four neighbouring pages are kept together, the fifth replaces the first.
+    for (u64 i = 1; i < 4; ++i) {
+        memo.Remember(kPage + i * 0x1000, kEpoch, 9);
+    }
+    for (u64 i = 0; i < 4; ++i) {
+        CHECK(memo.Hit(kPage + i * 0x1000, kEpoch, 9));
+    }
+    memo.Remember(kPage + 0x4000, kEpoch, 9);
+    CHECK_FALSE(memo.Hit(kPage, kEpoch, 9));
+    CHECK(memo.Hit(kPage + 0x4000, kEpoch, 9));
+    memo.Clear();
+    CHECK_FALSE(memo.Hit(kPage + 0x4000, kEpoch, 9));
+}
+
+TEST_CASE("EXP35 memo: guest cores with CleanPageMemo, a Gather thread and a GPU epoch that moves never skip a page that is "
+          "not queued",
+          "[list-diag][exp35-memo]") {
+    // core/memory.cpp's order with the real memo and manager: the epochs are read first; a hit skips everything; a miss
+    // queues the page with CollectPage and remembers it. A third thread moves the GPU epoch (a page written by the GPU or
+    // listed). At a hit, the page is still queued unless MemoEpoch moved since the read (a Gather took it after the read:
+    // a Collect followed by a Gather before the store). The GPU epoch only makes misses.
+    constexpr PAddr kBase = 0xE00000;
+    constexpr unsigned kGuestCores = 2;
+    const u64 rounds = StressNotices() * 4;
+    std::array<Manager, kGuestCores> managers{Manager{k4, true}, Manager{k4, true}};
+    std::atomic<u64> gpu_epoch{0};
+    std::atomic<bool> stop{false};
+    std::atomic<u64> hits{0}, misses{0}, broken{0};
+    std::thread gatherer([&] {
+        std::function<void(PAddr, size_t)> cb = [](PAddr, size_t) {};
+        while (!stop.load(std::memory_order_acquire)) {
+            for (Manager& m : managers) {
+                m.Gather(cb);
+            }
+        }
+    });
+    std::thread gpu([&] {
+        while (!stop.load(std::memory_order_acquire)) {
+            gpu_epoch.fetch_add(1, std::memory_order_release);
+            std::this_thread::yield();
+        }
+    });
+    std::vector<std::thread> cores;
+    for (unsigned core = 0; core < kGuestCores; ++core) {
+        cores.emplace_back([&, core] {
+            Core::CleanPageMemo memo;
+            Manager& m = managers[core];
+            for (u64 i = 0; i < rounds; ++i) {
+                const u64 address = kBase + ((i / 16) % 6) * 0x1000 + (i % 16) * 8; // 6 pages over 4 slots
+                const u64 epoch = m.MemoEpoch();
+                const u64 ge = gpu_epoch.load(std::memory_order_acquire);
+                const u64 page = Core::CleanPageMemo::PageOf(address);
+                if (memo.Hit(page, epoch, ge)) {
+                    hits.fetch_add(1, std::memory_order_relaxed);
+                    if (!HoldsPage(m, page) && m.MemoEpoch() == epoch) {
+                        broken.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    continue;
+                }
+                misses.fetch_add(1, std::memory_order_relaxed);
+                m.CollectPage(address);
+                memo.Remember(page, epoch, ge);
+            }
+        });
+    }
+    for (auto& t : cores) {
+        t.join();
+    }
+    stop.store(true, std::memory_order_release);
+    gatherer.join();
+    gpu.join();
+    INFO("hits " << hits.load() << ", misses " << misses.load());
+    CHECK(broken.load() == 0);
+    CHECK(misses.load() > 0);
 }
 
 TEST_CASE("O1: managers created and destroyed with an older one alive do not mix the counts", "[list-diag][o1]") {

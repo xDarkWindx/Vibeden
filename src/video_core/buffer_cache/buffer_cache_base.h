@@ -341,17 +341,18 @@ public:
     /// (VideoCommon::CollectsWithoutLock), and then kept on the calling thread for the recheck after its store, as a held
     /// answer is. The caller collects it like a held write; OnCachedWrites applies it at the next InvalidateGPUCache
     /// (CachedWriteMemory hands a page that is not GPU-modified to WriteMemory). Window declared in 10.54: a clean page
-    /// written in the middle of a list is seen by the GPU only then. False without the mirror, and for a list page.
-    [[nodiscard]] bool HeldWriteCollects(VideoCommon::CollectMode mode, DAddr device_addr, u64 size) {
+    /// written in the middle of a list is seen by the GPU only then. NotCovered without the mirror, and for a list page.
+    /// 10.65.1 piece 4: CoveredClean when the page is also clean (VideoCommon::CollectedIsClean), Covered otherwise.
+    [[nodiscard]] VideoCommon::HeldMirrorAnswer HeldWriteCollects(VideoCommon::CollectMode mode, DAddr device_addr, u64 size) {
+        const auto gpu_written = [&] { return VideoCommon::SessionGpuWrittenPages().Any(device_addr, size); };
         if (!held_write_mirror ||
-            !VideoCommon::CollectsWithoutLock(
-                mode, gpu_written_lists, device_addr, size,
-                [&] { return VideoCommon::SessionGpuWrittenPages().Any(device_addr, size); },
-                [&] { return held_write_mirror->AnyListed(device_addr, size); })) {
-            return false;
+            !VideoCommon::CollectsWithoutLock(mode, gpu_written_lists, device_addr, size, gpu_written,
+                                              [&] { return held_write_mirror->AnyListed(device_addr, size); })) {
+            return VideoCommon::HeldMirrorAnswer::NotCovered;
         }
         held_write_mirror->NoteCollected(device_addr, size);
-        return true;
+        return VideoCommon::CollectedIsClean(mode, gpu_written_lists, gpu_written) ? VideoCommon::HeldMirrorAnswer::CoveredClean
+                                                                                   : VideoCommon::HeldMirrorAnswer::Covered;
     }
 
     /// The same question without the mirror and without OnCPUWrite's effects (no application, no counters, no

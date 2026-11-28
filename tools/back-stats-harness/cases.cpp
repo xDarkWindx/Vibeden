@@ -2178,6 +2178,10 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         shared.held_acquires_unapplied.store(500);
         shared.held_apply_skipped.store(1'900);
         shared.held_apply_caught_up.store(100);
+        shared.held_memo_hits.store(90'000); // 10.65.1 piece 4
+        shared.held_memo_misses.store(3'000);
+        shared.held_clean_pages.store(700);
+        shared.held_clean_became_gpu.store(3);
         std::vector<std::string> lines = Window();
         const std::string line = Find(lines, "Held write collect (EXP35;");
         REQUIRE_FALSE(line.empty());
@@ -2185,18 +2189,28 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         std::smatch rates;
         REQUIRE(std::regex_search(line, rates, std::regex{"collected without the lock ([0-9]+)/s; semaphore acquires ([0-9]+)/s, "
                                                           "of them with a collected write not applied ([0-9]+)/s; applied batches without catching R up "
-                                                          "([0-9]+)/s, with it ([0-9]+)/s"}));
+                                                          "([0-9]+)/s, with it ([0-9]+)/s; clean page memo hits ([0-9]+)/s, "
+                                                          "misses ([0-9]+)/s; clean pages collected ([0-9]+)/s; clean pages "
+                                                          "GPU-modified when applied ([0-9]+) in this window"}));
         CHECK(std::abs(std::stoi(rates[1]) - 25000) <= 250);
         CHECK(std::abs(std::stoi(rates[2]) - 200) <= 2);
         CHECK(std::abs(std::stoi(rates[3]) - 50) <= 1);
         CHECK(std::abs(std::stoi(rates[4]) - 190) <= 2);
         CHECK(std::abs(std::stoi(rates[5]) - 10) <= 1);
+        CHECK(std::abs(std::stoi(rates[6]) - 9000) <= 90);
+        CHECK(std::abs(std::stoi(rates[7]) - 300) <= 3);
+        CHECK(std::abs(std::stoi(rates[8]) - 70) <= 1);
+        CHECK(std::stoi(rates[9]) == 3); // a count, not a rate
         // Taken by the window.
         CHECK(shared.held_collected.load() == 0);
         CHECK(shared.held_acquires.load() == 0);
         CHECK(shared.held_acquires_unapplied.load() == 0);
         CHECK(shared.held_apply_skipped.load() == 0);
         CHECK(shared.held_apply_caught_up.load() == 0);
+        CHECK(shared.held_memo_hits.load() == 0);
+        CHECK(shared.held_memo_misses.load() == 0);
+        CHECK(shared.held_clean_pages.load() == 0);
+        CHECK(shared.held_clean_became_gpu.load() == 0);
         // Below the medium level the line is not printed.
         NewGame("1");
         CHECK_FALSE(Has(Window(), "Held write collect (EXP35;"));

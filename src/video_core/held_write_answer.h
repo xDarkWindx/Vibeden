@@ -26,6 +26,10 @@ enum class HeldMirrorAnswer : std::uint8_t {
     NoMirror,   ///< this renderer keeps no mirror, or the policy is `lock`: ask the lock
     NotCovered, ///< the mirror asserts nothing for the range: ask the lock
     Covered,    ///< every page of the range has its bit: the answer of OnCPUWrite would be "held"
+    /// EXP35 (collect-*, docs/critical-path-study.md 10.65.1 piece 4): collected without the lock as Covered, and the page
+    /// is clean (no GPU-written bit, no list page, the list consumer on): the guest core may hold a write that fits in the
+    /// page as the whole page (GPUDirtyMemoryManager::CollectPage) and memoize it (core/clean_page_memo.h).
+    CoveredClean,
 };
 
 /// held_write_answer beyond `mirror`: which writes the rasterizer collects without the lock when the mirror does not
@@ -56,6 +60,29 @@ template <class GpuWritten, class Listed>
     return mode == CollectMode::All || !gpu_written();
 }
 
+/// docs/critical-path-study.md 10.65.1 piece 4: whether a write CollectsWithoutLock collected is on a clean page, the only
+/// kind the clean-page memo holds whole. collect-clean collected it only clean; collect-all reads the GPU-written bits here,
+/// and only with the list consumer on (without it nothing marks them: every page would read clean). `gpu_written` is called
+/// at most once, and only for collect-all.
+template <class GpuWritten>
+[[nodiscard]] constexpr bool CollectedIsClean(CollectMode mode, bool lists_active, GpuWritten&& gpu_written) {
+    switch (mode) {
+    case CollectMode::Clean:
+        return true;
+    case CollectMode::All:
+        return lists_active && !gpu_written();
+    case CollectMode::Off:
+        break;
+    }
+    return false;
+}
+
+/// docs/critical-path-study.md 10.65.1 piece 4: a range a Gather delivers is a page CollectPage queued when it is exactly one
+/// aligned 4 KiB page; a transformation of the dirty manager covers 2 KiB at most (GPUDirtyMemoryManager).
+[[nodiscard]] constexpr bool IsWholeCleanPage(std::uint64_t address, std::uint64_t size) {
+    return size == 4096 && (address & 4095) == 0;
+}
+
 struct HeldWritePlan {
     bool ask_locked{};    ///< call OnCPUWrite (the lock); false: the write is held
     bool remember_page{}; ///< after a held answer from the lock, store the page in last_address
@@ -68,6 +95,7 @@ template <class Query>
     if (policy_mirror) {
         switch (query()) {
         case HeldMirrorAnswer::Covered:
+        case HeldMirrorAnswer::CoveredClean:
             return {.ask_locked = false, .remember_page = false};
         case HeldMirrorAnswer::NotCovered:
             return {.ask_locked = true, .remember_page = false};

@@ -4317,6 +4317,19 @@ void RasterizerVulkan::OnCachedWritesCollected(std::span<const std::pair<DAddr, 
                 continue;
             }
             if (buffer_cache.CachedWriteRecordsCommand(addr, size)) {
+                if (VideoCommon::IsWholeCleanPage(addr, size)) [[unlikely]] {
+                    // 10.65.1 piece 4: a page the clean-page memo held whole is GPU-modified now (the GPU wrote it after the
+                    // classification, or the tracker marks more than the GPU-written bits): the whole page goes up from
+                    // guest memory, over GPU bytes the CPU did not write. Expected 0; counted and told.
+                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_clean_became_gpu, 1);
+                    static Common::LogBudget budget{16};
+                    if (const auto note = budget.Next(); note.log) {
+                        LOG_WARNING(HW_GPU,
+                                    "[HeldWriteAnswer] a clean page held whole at {:#x} is GPU-modified when its write is "
+                                    "applied; the whole page is uploaded from guest memory; {} in this session",
+                                    addr, note.total);
+                    }
+                }
                 gpu_modified.emplace_back(addr, size);
             } else {
                 buffer_cache.CachedWriteMemory(addr, size);
@@ -4364,14 +4377,17 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
         // EXP35 (docs/critical-path-study.md 10.53 item 2 and 10.54): with lock and mirror this is one bool read once.
         // The write is collected without the lock and applied at the next InvalidateGPUCache: a page that is not
         // GPU-modified and is written in the middle of a list is seen by the GPU only then (declared window).
+        // 10.65.1 piece 4: CoveredClean tells the guest core the page is clean (its memo may hold it whole).
         const VideoCommon::CollectMode collect_mode = HeldCollectMode();
-        if (collect_mode != VideoCommon::CollectMode::Off && buffer_cache.HeldWriteCollects(collect_mode, addr, size)) {
-            if (BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium)) {
-                BackStats::Add(BackStats::shared.held_collected, 1);
-            }
-            return VideoCommon::HeldMirrorAnswer::Covered;
+        if (collect_mode == VideoCommon::CollectMode::Off) {
+            return VideoCommon::HeldMirrorAnswer::NotCovered;
         }
-        return VideoCommon::HeldMirrorAnswer::NotCovered;
+        const VideoCommon::HeldMirrorAnswer collected = buffer_cache.HeldWriteCollects(collect_mode, addr, size);
+        if (collected != VideoCommon::HeldMirrorAnswer::NotCovered &&
+            BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium)) {
+            BackStats::Add(BackStats::shared.held_collected, 1);
+        }
+        return collected;
     }
     if (BackStats::Enabled()) {
         // The answer OnCPUWrite would have counted as held, and (11.3) the hits of the mirror themselves: both full held

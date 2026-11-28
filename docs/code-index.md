@@ -57,6 +57,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 
 | Arquivo | O que é |
 | --- | --- |
+| `src/core/clean_page_memo.h` | `CleanPageMemo` (`critical-path-study.md` 10.65.1 peça 4): memo de 4 entradas por núcleo das páginas limpas que `GPUDirtyMemoryManager::CollectPage` segurou inteiras (`collect-*`); puro; `list-diag-harness` |
 | `src/core/held_write_policy.h` | The grain of the dirty manager: the bytes one bit of a transformation's u32 mask stands for. A |
 | `src/core/policy_registry.h` | Adapters reuse the leaf parsers; they do not introduce a second lexical rule. |
 | `src/core/virtual_address_range.h` | Retain the existing empty-range behavior: an unaligned base still checks its page. |
