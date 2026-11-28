@@ -2270,3 +2270,32 @@ Parei por: fim da entrega.
   (`AccelerateConditionalRendering`, `render_view.h` `ClassifyAcrKind`), ou outra forma que o Neon ache melhor. Enquanto
   isso, o padrão segue `stale` (o `exact` custa 5 FPS) e o defeito fica aberto no plano; quem quiser a imagem certa já
   usa `EDEN_POLICY=macro_query_reads=exact`.
+
+### 10.76 Desenho fechado do piscar: a comparação da macro postada na Render (usuário e planejador, 2026-11-28; sobre `aa983da3`)
+
+Desenho do usuário; o planejador conferiu as armadilhas no código. Experimento barato (`AGENTS.md` 4.1), atrás de
+`EDEN_MACRO_COND_POST=1`, desligado por padrão; com ganho e imagem certa, promoção (política, testes, revisão, A/B).
+
+- **Reforço do diagnóstico:** `0xe2c` (entrada `0x142`) foi a única macro com DMA numa partida antiga, e as divergências
+  vieram das leituras com escrita de report ainda na fila (`history/performance-roadmap-record.md:104–113`).
+- **Ideia:** enfileirar a comparação na Render, na posição da macro, e deixar a GPU decidir se desenha; some a leitura de
+  volta para a CPU que custa os ~5 FPS do `exact`.
+- **Armadilhas (verificadas):** (1) o caminho lento de `AccelerateConditionalRendering` chama `CatchUpRender(Query)` para
+  `IfEqual`/`IfNotEqual` (`vk_rasterizer.cpp:4724`); (2) com `gpu_accuracy` abaixo de High, o comparador Vulkan encerra a
+  renderização condicional e devolve `true` sem predicado (`vk_query_cache.cpp:1664–1667`): o draw passa sempre. (3) Na
+  referência, o ramo `E2C` existe na v6.5 mas `OcclusionHle()` volta `false` nos contextos de produção: mostra a
+  equivalência da comparação, não valida o desempenho.
+- **Passos:** (1) reconhecer o efeito no bytecode, com `MacroEffects` como filtro: provar que o DMA só alimenta a
+  comparação de 64 bits em `+0` e `+16` cujo único efeito é decidir `render_enable`; guardar o resultado por entrada e
+  geração do código; se o modo puder ser lido pela CPU ou por outra macro, materializar o `True`/`False` original a partir
+  do resultado congelado naquele ponto. (2) Postar um pacote de comparação, reaproveitando de `TryPostWaitForIdle` a
+  reserva de queries e a preparação dos buffers (`vk_rasterizer.cpp:4423–4498`): a Render toca antes os reports
+  anteriores, resolve o predicado com `ConditionalRenderingResolvePass` (`resolve_conditional_render.comp:23–28`) e o
+  aplica aos draws seguintes; o pacote só é aceito quando o backend consegue instalar o predicado, senão essa chamada usa
+  a leitura exata. (3) Medir as quebras de render pass (o passe roda fora dele, `vk_compute_pass.cpp:431–475`); se pesar,
+  reusar o predicado enquanto as versões dos dois reports e o modo forem os mesmos; se ainda pesar, fundir a comparação
+  com a redução de queries quando os dois valores já estiverem nela.
+- **Medida:** Ocarina embaixo da sacada e no ponto do piscar, `medio`: padrão (`stale`, pisca), `macro_query_reads=exact`
+  e `stale` + `EDEN_MACRO_COND_POST=1`. Passa se a imagem não piscar e o quadro ficar a ≤ 1 ms do `stale`. Contadores na
+  linha `Render thread`: comparações postadas, recusadas por predicado não instalável (caíram no exato), quebras de render
+  pass. A `gpu_accuracy` da partida vai ao relato.
