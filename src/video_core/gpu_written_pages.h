@@ -36,9 +36,10 @@ public:
 
     /// Marks every page [address, address + size) touches. Past the address space: the pages up to its end. Returns
     /// the words of the bitmap read (15.9 item 1, statistics). `order` is the order of the read-modify-write that sets a
-    /// missing bit (a word whose bits are all set already is not written).
+    /// missing bit (a word whose bits are all set already is not written). `set_new`, when given, becomes true if a bit
+    /// went from 0 to 1 (one writer: a word whose bits were not all set gets a new one), and is left alone otherwise.
     std::uint64_t Mark(std::uint64_t address, std::uint64_t size,
-                       std::memory_order order = std::memory_order_relaxed) {
+                       std::memory_order order = std::memory_order_relaxed, bool* set_new = nullptr) {
         if (size == 0) {
             return 0;
         }
@@ -58,6 +59,9 @@ public:
             auto& word = words[static_cast<std::size_t>(page / 64)];
             if ((word.load(std::memory_order_relaxed) & mask) != mask) {
                 word.fetch_or(mask, order);
+                if (set_new != nullptr) {
+                    *set_new = true;
+                }
             }
             ++read;
             page += bits;
@@ -271,6 +275,15 @@ private:
 
     std::array<Slot, Slots> table{};
 };
+
+/// docs/critical-path-study.md 10.65.1 piece 3: moves whenever a page of SessionGpuWrittenPages gets its first bit
+/// (GpuWrittenRegistry::NoteWrite; none in a steady state). The clean-page memo of core/memory.cpp keeps the value it read
+/// before it classified a page as clean, and a different value now means a page it remembers may have been written by the
+/// GPU since: the memo is not used. Process-wide, never reset (only compared for equality).
+[[nodiscard]] inline std::atomic<std::uint64_t>& SessionCleanMemoGpuEpoch() {
+    static std::atomic<std::uint64_t> epoch{0};
+    return epoch;
+}
 
 /// The bits of this emulation session. Written by the back (BufferCache), read by the front (DmaPusher).
 [[nodiscard]] inline GpuWrittenPages& SessionGpuWrittenPages() {

@@ -413,8 +413,10 @@ TEST_CASE("list diag: the lot state lives outside the manager, one cache line pe
     STATIC_REQUIRE(sizeof(Core::GatherLotState) == 64);
     STATIC_REQUIRE(alignof(Core::GatherLotState) == 64);
     // The manager has no member of the diagnostic. Its only additions are the O1 fields (docs/t4-coherence-fix-plan.md, revision 5):
-    // the grain and the flag of the guard counter (two const bool, 8 bytes with the padding) and the counter itself (8 bytes).
-    STATIC_REQUIRE(sizeof(Manager) == sizeof(Legacy::GPUDirtyMemoryManager) + 16);
+    // the grain and the flag of the guard counter (two const bool, 8 bytes with the padding) and the counter itself (8 bytes);
+    // and the clean pages of docs/critical-path-study.md 10.65.1 piece 3 (two vectors, the flag padded to 8, MemoEpoch).
+    STATIC_REQUIRE(sizeof(Manager) ==
+                   sizeof(Legacy::GPUDirtyMemoryManager) + 16 + 2 * sizeof(std::vector<PAddr>) + 8 + sizeof(std::atomic<u64>));
 }
 
 // =============================================================================================
@@ -3519,6 +3521,177 @@ TEST_CASE("EXP35: a collected write not applied is seen without a guard, from Co
     }
     CHECK_FALSE(registry.AnyCollectedUnapplied());
     registry.Unregister(serial);
+}
+
+// docs/critical-path-study.md 10.65.1 piece 3: a clean page queued whole by CollectPage, seen by ForEachHeld and HasCollected
+// until a Gather takes it, and MemoEpoch, which moves only with a Gather that takes clean pages.
+namespace {
+std::vector<std::pair<PAddr, size_t>> HeldOf(const Manager& m) {
+    std::vector<std::pair<PAddr, size_t>> held;
+    m.ForEachHeld([&](PAddr a, size_t s) { held.emplace_back(a, s); });
+    return held;
+}
+bool HoldsPage(const Manager& m, PAddr page) {
+    bool found = false;
+    m.ForEachHeld([&](PAddr a, size_t s) { found = found || (a == page && s == Manager::CleanPageSize); });
+    return found;
+}
+} // namespace
+
+TEST_CASE("EXP35 memo: CollectPage queues the whole page once, Gather delivers it and moves MemoEpoch", "[list-diag][exp35-memo]") {
+    for (const Core::DirtyGrain grain : {k4, k64}) {
+        INFO("grain " << (grain == k4 ? 4 : 64));
+        Manager m{grain, true};
+        constexpr PAddr kPage = 0xB00000;
+        using Ranges = std::vector<std::pair<PAddr, size_t>>;
+        std::vector<std::pair<PAddr, size_t>> got;
+        std::function<void(PAddr, size_t)> cb = [&](PAddr a, size_t s) { got.emplace_back(a, s); };
+        CHECK(m.MemoEpoch() == 0);
+        CHECK_FALSE(m.HasCollected());
+        m.CollectPage(kPage + 0x123);
+        m.CollectPage(kPage + 0xFFF); // the same page again: not queued twice
+        CHECK(m.HasCollected());
+        CHECK(HeldOf(m) == Ranges{{kPage, 4096}});
+        m.CollectPage(kPage + 0x1000);
+        m.CollectPage(kPage); // not the last one queued: queued again (only the last is compared)
+        CHECK(HeldOf(m) == Ranges{{kPage, 4096}, {kPage + 0x1000, 4096}, {kPage, 4096}});
+        CHECK(m.MemoEpoch() == 0); // CollectPage does not move it
+        m.Gather(cb);
+        CHECK(got == Ranges{{kPage, 4096}, {kPage + 0x1000, 4096}, {kPage, 4096}});
+        CHECK(m.MemoEpoch() == (u64{1} << 16)); // one generation, nothing in flight
+        CHECK_FALSE(m.HasCollected());
+        CHECK(HeldOf(m).empty());
+        // A Gather with no clean page leaves it alone: with nothing at all, and with only a transformation.
+        got.clear();
+        m.Gather(cb);
+        CHECK(got.empty());
+        m.Collect(kPage + 0x40, 4);
+        CHECK(m.HasCollected());
+        m.Gather(cb);
+        CHECK(got == Ranges{{kPage + 0x40, grain == k4 ? 4u : 64u}});
+        CHECK(m.MemoEpoch() == (u64{1} << 16));
+        // Both kinds at once: the transformation and the page, and the page is still seen after the transformation's Gather.
+        got.clear();
+        m.Collect(kPage + 0x2040, 4);
+        m.CollectPage(kPage + 0x3000);
+        CHECK(HeldOf(m).size() == 2);
+        m.Gather(cb);
+        CHECK(got.size() == 2);
+        CHECK(std::find(got.begin(), got.end(), std::pair<PAddr, size_t>{kPage + 0x3000, 4096}) != got.end());
+        CHECK(m.MemoEpoch() == (u64{2} << 16));
+        CHECK_FALSE(m.HasCollected());
+    }
+}
+
+TEST_CASE("EXP35 memo: a Gather that takes clean pages is in flight in MemoEpoch from before its swap, and one that takes none "
+          "leaves a page queued behind its decision for the next",
+          "[list-diag][exp35-memo]") {
+    constexpr PAddr kPage = 0xC00000;
+    std::vector<std::pair<PAddr, size_t>> got;
+    std::function<void(PAddr, size_t)> cb = [&](PAddr a, size_t s) { got.emplace_back(a, s); };
+    {
+        Gates gates;
+        Manager m{k4, true};
+        m.CollectPage(kPage);
+        g_gates = &gates;
+        gates.Arm("g.clean_decided");
+        std::thread gather([&] { m.GatherT<false, TestHooks>(cb, nullptr, nullptr); });
+        gates.WaitReached("g.clean_decided");
+        const u64 during = m.MemoEpoch();
+        CHECK((during & Manager::MemoInFlightMask) == 1); // announced before the swap
+        m.CollectPage(kPage + 0x1000);                      // before the swap: this Gather takes it too
+        gates.Release("g.clean_decided");
+        gather.join();
+        g_gates = nullptr;
+        CHECK(got.size() == 2);
+        CHECK(m.MemoEpoch() != during);
+        CHECK((m.MemoEpoch() & Manager::MemoInFlightMask) == 0);
+        CHECK(m.MemoEpoch() == (u64{1} << 16));
+        CHECK_FALSE(m.HasCollected());
+    }
+    {
+        // Nothing queued when the Gather decides: a page queued in the window stays, and MemoEpoch did not move, so a
+        // writer that remembers it is right.
+        got.clear();
+        Gates gates;
+        Manager m{k4, true};
+        g_gates = &gates;
+        gates.Arm("g.clean_decided");
+        std::thread gather([&] { m.GatherT<false, TestHooks>(cb, nullptr, nullptr); });
+        gates.WaitReached("g.clean_decided");
+        const u64 remembered = m.MemoEpoch();
+        m.CollectPage(kPage);
+        gates.Release("g.clean_decided");
+        gather.join();
+        g_gates = nullptr;
+        CHECK(got.empty());
+        CHECK(m.MemoEpoch() == remembered);
+        CHECK(HoldsPage(m, kPage));
+        CHECK(m.HasCollected());
+        m.Gather(cb);
+        CHECK(got.size() == 1);
+        CHECK(m.MemoEpoch() != remembered);
+    }
+}
+
+TEST_CASE("EXP35 memo: a writer that remembers a page by MemoEpoch never skips a page a Gather took (writers against Gather)",
+          "[list-diag][exp35-memo]") {
+    // The protocol of the clean-page memo, one entry per writer: read MemoEpoch, queue the page, remember (page, epoch) when
+    // nothing was in flight; on the next write of the page, skip CollectPage while MemoEpoch still reads the same. The
+    // property: at a skip, the page is still queued, or MemoEpoch moved since the read (a Gather took it after: the same
+    // as a Collect followed by a Gather before the store).
+    constexpr PAddr kBase = 0xD00000;
+    constexpr unsigned kWriters = 2;
+    const u64 rounds = StressNotices() * 4;
+    Manager m{k4, true};
+    std::atomic<bool> stop{false};
+    std::atomic<u64> skips{0}, queued{0}, broken{0}, delivered{0};
+    std::thread gatherer([&] {
+        std::function<void(PAddr, size_t)> cb = [&](PAddr, size_t s) {
+            if (s == Manager::CleanPageSize) {
+                delivered.fetch_add(1, std::memory_order_relaxed);
+            }
+        };
+        while (!stop.load(std::memory_order_acquire)) {
+            m.Gather(cb);
+        }
+        m.Gather(cb);
+    });
+    std::vector<std::thread> writers;
+    for (unsigned w = 0; w < kWriters; ++w) {
+        writers.emplace_back([&, w] {
+            PAddr memo_page = ~PAddr{0};
+            u64 memo_epoch = 0;
+            for (u64 i = 0; i < rounds; ++i) {
+                const PAddr page = kBase + (w * 4 + (i / 8) % 4) * Manager::CleanPageSize; // eight writes per page
+                const u64 epoch = m.MemoEpoch();
+                if ((epoch & Manager::MemoInFlightMask) == 0 && memo_page == page && memo_epoch == epoch) {
+                    skips.fetch_add(1, std::memory_order_relaxed);
+                    if (!HoldsPage(m, page) && m.MemoEpoch() == epoch) {
+                        broken.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    continue;
+                }
+                m.CollectPage(page + (i % 64) * 8);
+                queued.fetch_add(1, std::memory_order_relaxed);
+                if ((epoch & Manager::MemoInFlightMask) == 0) {
+                    memo_page = page;
+                    memo_epoch = epoch;
+                }
+            }
+        });
+    }
+    for (auto& t : writers) {
+        t.join();
+    }
+    stop.store(true, std::memory_order_release);
+    gatherer.join();
+    INFO("skips " << skips.load() << ", queued " << queued.load() << ", delivered " << delivered.load());
+    CHECK(broken.load() == 0);
+    CHECK(skips.load() > 0);
+    CHECK(delivered.load() > 0);
+    CHECK(delivered.load() <= queued.load());
+    CHECK_FALSE(m.HasCollected());
 }
 
 TEST_CASE("O1: managers created and destroyed with an older one alive do not mix the counts", "[list-diag][o1]") {

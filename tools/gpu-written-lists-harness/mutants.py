@@ -50,15 +50,20 @@ GROUPS = [
             "unmark-word-clears-whole-word": ("            words[index].fetch_and(~mask, std::memory_order_relaxed);", "            words[index].store(0, std::memory_order_relaxed);"),
             "mark-word-ignores-mask": ("            words[index].fetch_or(mask, std::memory_order_relaxed);", "            words[index].fetch_or(~std::uint64_t{0}, std::memory_order_relaxed);"),
             "clear-keeps-bits": ("            word.store(0, std::memory_order_relaxed);\n", ""),
-            # docs/gpu-produced-data-plan.md 15.68 (LW-B1): the guest's read of the list pages.
-            "any-synchronized-skips-last-page": ("        for (std::uint64_t page = first; page <= last;) {\n            const std::uint64_t first_bit = page % 64;\n            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);\n            const std::uint64_t mask = RunMask(first_bit, bits);\n            if ((words[static_cast<std::size_t>(page / 64)].fetch_or(0,",
-                                                 "        for (std::uint64_t page = first; page < last;) {\n            const std::uint64_t first_bit = page % 64;\n            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);\n            const std::uint64_t mask = RunMask(first_bit, bits);\n            if ((words[static_cast<std::size_t>(page / 64)].fetch_or(0,"),
-            "any-synchronized-sets-bits": ("fetch_or(0, std::memory_order_acq_rel)", "fetch_or(mask, std::memory_order_acq_rel)"),
-            "any-synchronized-ignores-mask": ("fetch_or(0, std::memory_order_acq_rel) & mask) != 0) {", "fetch_or(0, std::memory_order_acq_rel)) != 0) {"),
-            "any-synchronized-wrap-false": ("        if (end < address) {\n            return true;\n        }\n        const std::uint64_t last = end >> PageBits;\n        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {",
-                                            "        if (end < address) {\n            return false;\n        }\n        const std::uint64_t last = end >> PageBits;\n        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {"),
-            "any-synchronized-past-space-false": ("        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {",
-                                                  "        if (last >= Pages) {\n            return false;\n        }\n        for (std::uint64_t page = first; page <= last;) {"),
+            # docs/gpu-produced-data-plan.md 15.68 (LW-B1) with docs/critical-path-study.md 10.65.1 piece 2: the guest's read of
+            # the list pages (AnyAcquire, after one fence in AnySynchronized; the fence is the litmus of cache_hooks.cpp).
+            "any-acquire-skips-last-page": ("        for (std::uint64_t page = first; page <= last;) {\n            const std::uint64_t first_bit = page % 64;\n            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);\n            const std::uint64_t mask = RunMask(first_bit, bits);\n            if ((words[static_cast<std::size_t>(page / 64)].load(std::memory_order_acquire)",
+                                            "        for (std::uint64_t page = first; page < last;) {\n            const std::uint64_t first_bit = page % 64;\n            const std::uint64_t bits = (std::min)(64 - first_bit, last - page + 1);\n            const std::uint64_t mask = RunMask(first_bit, bits);\n            if ((words[static_cast<std::size_t>(page / 64)].load(std::memory_order_acquire)"),
+            "any-acquire-ignores-mask": ("load(std::memory_order_acquire) & mask) != 0) {", "load(std::memory_order_acquire)) != 0) {"),
+            "any-acquire-wrap-false": ("        if (end < address) {\n            return true;\n        }\n        const std::uint64_t last = end >> PageBits;\n        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {",
+                                       "        if (end < address) {\n            return false;\n        }\n        const std::uint64_t last = end >> PageBits;\n        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {"),
+            "any-acquire-past-space-false": ("        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {",
+                                             "        if (last >= Pages) {\n            return false;\n        }\n        for (std::uint64_t page = first; page <= last;) {"),
+            "any-synchronized-not-any-acquire": ("        return AnyAcquire(address, size);\n", "        return Test(address) && size != 0;\n"),
+            # 10.65.1 piece 3: Mark tells its caller that a bit went from 0 to 1 (the clean-page memo's GPU epoch).
+            "mark-set-new-never": ("                if (set_new != nullptr) {\n                    *set_new = true;", "                if (set_new != nullptr) {\n                    *set_new = false;"),
+            "mark-set-new-always": ("    std::uint64_t Mark(std::uint64_t address, std::uint64_t size,\n                       std::memory_order order = std::memory_order_relaxed, bool* set_new = nullptr) {\n        if (size == 0) {",
+                                    "    std::uint64_t Mark(std::uint64_t address, std::uint64_t size,\n                       std::memory_order order = std::memory_order_relaxed, bool* set_new = nullptr) {\n        if (set_new != nullptr) {\n            *set_new = true;\n        }\n        if (size == 0) {"),
             "mark-ordered-sets-no-bit": ("                word.fetch_or(mask, order);", "                word.fetch_or(mask & 0, order);"),
             "memo-matches-address-only": ("if (slot.address == address && slot.size == size) {",
                                           "if (slot.address == address) {"),
@@ -129,7 +134,11 @@ GROUPS = [
         "tag": "[gpu-written-registry]",
         "mutations": {
             "list-piece-not-clipped": ("            list_pages.ForEachInRange(address, size, std::forward<Func>(func));", "            func(address, address + size);"),
-            "bits-not-marked": ("            written.bit_words = pages->Mark(address, size);\n", ""),
+            "bits-not-marked": ("            written.bit_words = pages->Mark(address, size, std::memory_order_relaxed, &set_new);\n", ""),
+            # 10.65.1 piece 3: a new GPU-written page moves the clean-page memo's GPU epoch, and only a new one.
+            "gpu-epoch-not-bumped": ("                SessionCleanMemoGpuEpoch().fetch_add(1, std::memory_order_release);\n", ""),
+            "gpu-epoch-bumped-by-every-mark": ("            if (set_new) {\n                // docs/critical-path-study.md 10.65.1 piece 3",
+                                               "            if (true) {\n                // docs/critical-path-study.md 10.65.1 piece 3"),
             "provenance-not-added": ("            gpu_written_words.Add(address, size);\n", ""),
             # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).
             "provenance-erased-at-registration": ("                list_pages.Add(page, GpuWrittenList::PageSize);\n",

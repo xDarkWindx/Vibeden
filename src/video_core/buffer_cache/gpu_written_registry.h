@@ -60,8 +60,15 @@ public:
     Written NoteWrite(std::uint64_t address, std::uint64_t size) {
         Written written;
         if (!bits_memo.Seen(address, size)) {
-            written.bit_words = pages->Mark(address, size);
+            bool set_new = false;
+            written.bit_words = pages->Mark(address, size, std::memory_order_relaxed, &set_new);
             written.bits_marked = true;
+            if (set_new) {
+                // docs/critical-path-study.md 10.65.1 piece 3: a page may have stopped being clean; the clean-page memo
+                // of every guest core is not used again for what it remembers. Release: a reader that sees the new
+                // value also sees the bit.
+                SessionCleanMemoGpuEpoch().fetch_add(1, std::memory_order_release);
+            }
         }
         if (!words_memo.Seen(address, size)) {
             gpu_written_words.Add(address, size);
