@@ -3,7 +3,7 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: `OCCL_LEAN` e `flush_clean_on_e` numa build (`critical-path-study.md` 10.63, 10.68; linhas em `windows-pending.md`)
+## 1. Agora: `OCCL_LEAN`, `flush_clean_on_e` e o delta do EXP35 numa build (`critical-path-study.md` 10.63, 10.68; linhas em `windows-pending.md`)
 - Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
 - Build do `dev` atual, `Release`, `medio`. Ocarina embaixo da sacada e FE na praça.
 - **`OCCL_LEAN` primeiro:** uma partida `EDEN_POLICY=occl_lean=verify` em cada jogo: `differ` e `failed` devem dar 0 (se
@@ -13,6 +13,9 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **`flush_clean_on_e`:** `off` contra `flush_clean_on_e=on`, duas partidas por braço no Ocarina e duas rodadas no FE;
   uma partida extra de cada jogo com `on` e `native_read_back=trap-early-check`. Ler `memory flush` em `E waited for R` e
   a linha `Flush clean on E` (`texture_r_behind` primeiro).
+- **Delta do EXP35** (10.70): FE duas rodadas e Ocarina, `held_write_answer=mirror` vs `=collect-clean` vs
+  `=collect-all`. Ler quadro, `slow writes/s` (`Guest callbacks by core`) e a linha `Held write collect`
+  (`clean page memo hits/misses`, `clean pages GPU-modified when applied`, que deve dar 0).
 - **Pare e diga** se a imagem errar, se o check achar diferença ou se houver queda.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 

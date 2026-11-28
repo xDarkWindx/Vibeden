@@ -2165,3 +2165,14 @@ Parei por: fim da entrega.
 - **Largura (dito no desenho, conferir na imagem):** com `collect-*` a página limpa é aplicada inteira: `texture_cache.WriteMemory`, `pipeline_cache.InvalidateRegion` e o `WriteMemory` do buffer veem 4 KiB em vez dos bytes; uma textura ou programa na mesma página é invalidado a mais. No D1, `ForEachHeld` vê a página inteira (o pouso pula mais, a entrada adiantada cai mais).
 - **Reaproveitado:** `PendingHeldAnswers`/`CompleteHeldAnswers`, `HeldWriteCollects`, `OnCachedWritesCollected`, a linha `Held write collect` e o caso `policy-lines`, os `Gates`/`TestHooks` do list-diag (um ponto novo `g.clean_decided` no `GatherT`), `tools/common/header_mutants.py` e os executores de mutantes dos harnesses.
 - **Não rodou:** build integrado e jogo (a nuvem não roda); mutante do fence da frente (`ListPages`), igual no x86; os mutantes inteiros dos scripts (só os da área, AGENTS.md 6); os mutantes do list-diag são manuais (o harness não tem script), com o executor no scratchpad.
+
+### 10.71 Leitura do delta do EXP35 (`10.70`) (planejador, 2026-11-28; sobre `4b44ef9`)
+
+- **Aprovado na pré-revisão.** O argumento de equivalência da peça 2 confere; o fence a mais em `ListPages` é necessário
+  (sem ele o `fetch_or` sozinho não ordena a leitura do snapshot) e o litmus de duas threads derruba o mutante sem fence
+  em toda execução. Conferido no `dev`: `stats_sites`, docs e índice limpos.
+- **Risco declarado aceito para o experimento:** a página limpa aplicada inteira sobe a memória do convidado por cima de
+  bytes que a GPU tenha escrito na página depois da coleta (`clean pages GPU-modified when applied`, aviso
+  `[HeldWriteAnswer] a clean page held whole`). Só com `collect-*`; promover exige esse contador em 0 no A/B.
+- **As peças 1 e 2 mudam o caminho padrão** (exatas, sempre ligadas, em `memory.cpp` e no recheck do LW-B1): vão ao
+  revisor agora, sem esperar o A/B do `collect-*`.
