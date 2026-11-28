@@ -129,9 +129,6 @@ public:
     void OnCacheInvalidation(DAddr addr, u64 size) override;
     void OnCachedWrite(DAddr addr, u64 size) override;
     void OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) override;
-    /// EXP35 (held_write_answer=collect-clean|collect-all): OnCachedWrites with the catch-up of R only when a range needs it
-    /// (docs/critical-path-study.md 10.56 item 1).
-    void OnCachedWritesCollected(std::span<const std::pair<DAddr, u64>> writes);
     bool TryCacheInvalidation(DAddr addr, u64 size) override;
     bool OnCPUWrite(DAddr addr, u64 size) override;
     VideoCommon::HeldMirrorAnswer QueryHeldWriteMirror(DAddr addr, u64 size) override;

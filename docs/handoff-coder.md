@@ -10,7 +10,6 @@ Atualizado: 2026-11-28 · branch `dev`
 
 - **E2-2** (`e2_samples_budget=off|e2-2a|e2-2`, padrão `off`) entregue em `critical-path-study.md` 10.45 (branch `coder/e2-2-samples-budget`, sem push); aguarda a pré-revisão, o revisor e o A/B (`windows-pending.md`).
 
-- **EXP35** (`held_write_answer=collect-*`): delta de 10.65.1 entregue em `critical-path-study.md` 10.70 (branch `coder/exp35-delta`, sem push); aguarda revisor e A/B.
 - **DS-1** (servidor de depuração portado do Lichii) entregue; aguarda revisão do diff (`inbox/reviewer.md`). Numa sessão na máquina do usuário, o agente dirige o jogo por `tools/debug-server/debug_mcp.py` (`debug-server.md` 1).
 - Micro-delta final **BC4-B5** (QC-1) entregue em `0991ef8` (`draw-path-plan.md` 32.112); aguarda revisão do diff. BC3-B7 e BC4-B1 aprovados (32.113).
 - Próximo na fila: Bloco Crítico 4 (32.100).

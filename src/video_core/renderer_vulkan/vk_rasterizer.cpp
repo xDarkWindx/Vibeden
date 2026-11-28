@@ -4113,33 +4113,9 @@ bool RasterizerVulkan::QuietCommandWrite(DAddr addr, std::size_t size) {
     return first == VideoCommon::DrawShortcuts::FirstChange::None;
 }
 
-namespace {
-/// EXP35 (docs/critical-path-study.md 10.53 item 2): the collect mode of held_write_answer, read once (the policy is frozen
-/// per process). Off for lock and mirror: nothing of EXP35 runs then.
-[[nodiscard]] VideoCommon::CollectMode HeldCollectMode() {
-    static const VideoCommon::CollectMode mode = [] {
-        switch (Core::Policy::Session().held_write_answer) {
-        case Core::Policy::HeldWriteAnswer::CollectClean:
-            return VideoCommon::CollectMode::Clean;
-        case Core::Policy::HeldWriteAnswer::CollectAll:
-            return VideoCommon::CollectMode::All;
-        case Core::Policy::HeldWriteAnswer::Lock:
-        case Core::Policy::HeldWriteAnswer::Mirror:
-            break;
-        }
-        return VideoCommon::CollectMode::Off;
-    }();
-    return mode;
-}
-} // namespace
-
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {
     // PD2-E5-I2: the one path of GPU::Impl::InvalidateGPUCache (E, or E drained) catches R up here, only when there are writes.
     if (writes.empty()) {
-        return;
-    }
-    if (HeldCollectMode() != VideoCommon::CollectMode::Off) [[unlikely]] {
-        OnCachedWritesCollected(writes);
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
@@ -4180,85 +4156,6 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     }
 }
 
-void RasterizerVulkan::OnCachedWritesCollected(std::span<const std::pair<DAddr, u64>> writes) {
-    // docs/critical-path-study.md 10.56 item 1 (EXP35, only with held_write_answer=collect-clean|collect-all): with the clean
-    // writes collected, almost every batch is not empty, and catching R up at the entry of each would drain it at every command
-    // list. Only a range on a GPU-modified page makes the buffer cache record a command (InlineMemoryImplementation under
-    // CachedWriteMemory); the texture cache, the pipeline cache and the clean branch (WriteMemory) record none, as
-    // InnerInvalidation already runs them without a catch-up. So: those first, the GPU-modified ranges kept aside, and R is
-    // caught up (the lock released, as the entry did before taking any) only if some range was kept.
-    VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
-    {
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
-        std::scoped_lock lock{texture_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        lock_timer.Acquired();
-        for (const auto& [addr, size] : writes) {
-            if (addr != 0 && size != 0) {
-                texture_cache.WriteMemory(addr, size);
-            }
-        }
-    }
-    static thread_local std::vector<std::pair<DAddr, u64>> gpu_modified;
-    gpu_modified.clear();
-    {
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        lock_timer.Acquired();
-        for (const auto& [addr, size] : writes) {
-            if (addr == 0 || size == 0) {
-                continue;
-            }
-            if (buffer_cache.CachedWriteRecordsCommand(addr, size)) {
-                if (VideoCommon::IsWholeCleanPage(addr, size)) [[unlikely]] {
-                    // 10.65.1 piece 4: a page the clean-page memo held whole is GPU-modified now (the GPU wrote it after the
-                    // classification, or the tracker marks more than the GPU-written bits): the whole page goes up from
-                    // guest memory, over GPU bytes the CPU did not write. Expected 0; counted and told.
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_clean_became_gpu, 1);
-                    static Common::LogBudget budget{16};
-                    if (const auto note = budget.Next(); note.log) {
-                        LOG_WARNING(HW_GPU,
-                                    "[HeldWriteAnswer] a clean page held whole at {:#x} is GPU-modified when its write is "
-                                    "applied; the whole page is uploaded from guest memory; {} in this session",
-                                    addr, note.total);
-                    }
-                }
-                gpu_modified.emplace_back(addr, size);
-            } else {
-                buffer_cache.CachedWriteMemory(addr, size);
-            }
-        }
-    }
-    const bool caught_up = !gpu_modified.empty();
-    if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium)) {
-        VideoCommon::BackStats::Add(caught_up ? VideoCommon::BackStats::shared.held_apply_caught_up
-                                              : VideoCommon::BackStats::shared.held_apply_skipped,
-                                    1);
-    }
-    if (caught_up) {
-        CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
-        const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
-        lock_timer.Acquired();
-        // Each range is asked again by CachedWriteMemory itself: a download between the two locks may have cleaned it.
-        for (const auto& [addr, size] : gpu_modified) {
-            buffer_cache.CachedWriteMemory(addr, size);
-        }
-    }
-    for (const auto& [addr, size] : writes) {
-        if (addr != 0 && size != 0) {
-            pipeline_cache.InvalidateRegion(addr, size);
-        }
-    }
-    if (VideoCommon::CompactTextureStats::Enabled()) {
-        auto& stats = VideoCommon::CompactTextureStats::Get();
-        ++stats.cached_write_batches;
-        stats.cached_write_regions += writes.size();
-    }
-}
-
 VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr, u64 size) {
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     // docs/draw-path-plan.md 11 (E2a): no lock, relaxed loads of the buffer cache's mirror. With the policy at `lock` (no longer the default)
@@ -4268,20 +4165,7 @@ VideoCommon::HeldMirrorAnswer RasterizerVulkan::QueryHeldWriteMirror(DAddr addr,
         return VideoCommon::HeldMirrorAnswer::NoMirror;
     }
     if (!buffer_cache.HeldWriteMirrorCovers(addr, size)) {
-        // EXP35 (docs/critical-path-study.md 10.53 item 2 and 10.54): with lock and mirror this is one bool read once.
-        // The write is collected without the lock and applied at the next InvalidateGPUCache: a page that is not
-        // GPU-modified and is written in the middle of a list is seen by the GPU only then (declared window).
-        // 10.65.1 piece 4: CoveredClean tells the guest core the page is clean (its memo may hold it whole).
-        const VideoCommon::CollectMode collect_mode = HeldCollectMode();
-        if (collect_mode == VideoCommon::CollectMode::Off) {
-            return VideoCommon::HeldMirrorAnswer::NotCovered;
-        }
-        const VideoCommon::HeldMirrorAnswer collected = buffer_cache.HeldWriteCollects(collect_mode, addr, size);
-        if (collected != VideoCommon::HeldMirrorAnswer::NotCovered &&
-            BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium)) {
-            BackStats::Add(BackStats::shared.held_collected, 1);
-        }
-        return collected;
+        return VideoCommon::HeldMirrorAnswer::NotCovered;
     }
     if (BackStats::Enabled()) {
         // The answer OnCPUWrite would have counted as held, and (11.3) the hits of the mirror themselves: both full held

@@ -39,7 +39,6 @@
 #include "video_core/buffer_cache/compute_storage_mask.h"
 #include "video_core/buffer_cache/gpu_written_registry.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
-#include "video_core/held_write_answer.h"
 #include "video_core/buffer_cache/list_page_copies.h"
 #include "video_core/buffer_cache/read_downloads.h"
 #include "video_core/buffer_cache/read_traps.h"
@@ -336,33 +335,9 @@ public:
         return held_write_mirror && held_write_mirror->AnswerHeld(device_addr, size);
     }
 
-    /// EXP35 (held_write_answer=collect-clean|collect-all; docs/critical-path-study.md 10.53 item 2, 10.54). Any thread, NO
-    /// lock, relaxed loads, called after HeldWriteMirrorCovers said no: true when the write is collected without the lock
-    /// (VideoCommon::CollectsWithoutLock), and then kept on the calling thread for the recheck after its store, as a held
-    /// answer is. The caller collects it like a held write; OnCachedWrites applies it at the next InvalidateGPUCache
-    /// (CachedWriteMemory hands a page that is not GPU-modified to WriteMemory). Window declared in 10.54: a clean page
-    /// written in the middle of a list is seen by the GPU only then. NotCovered without the mirror, and for a list page.
-    /// 10.65.1 piece 4: CoveredClean when the page is also clean (VideoCommon::CollectedIsClean), Covered otherwise.
-    [[nodiscard]] VideoCommon::HeldMirrorAnswer HeldWriteCollects(VideoCommon::CollectMode mode, DAddr device_addr, u64 size) {
-        const auto gpu_written = [&] { return VideoCommon::SessionGpuWrittenPages().Any(device_addr, size); };
-        if (!held_write_mirror ||
-            !VideoCommon::CollectsWithoutLock(mode, gpu_written_lists, device_addr, size, gpu_written,
-                                              [&] { return held_write_mirror->AnyListed(device_addr, size); })) {
-            return VideoCommon::HeldMirrorAnswer::NotCovered;
-        }
-        held_write_mirror->NoteCollected(device_addr, size);
-        return VideoCommon::CollectedIsClean(mode, gpu_written_lists, gpu_written) ? VideoCommon::HeldMirrorAnswer::CoveredClean
-                                                                                   : VideoCommon::HeldMirrorAnswer::Covered;
-    }
-
     /// The same question without the mirror and without OnCPUWrite's effects (no application, no counters, no
     /// retirement): registered and GPU-modified. Under the cache's lock; what `verify` compares a mirror hit with.
     [[nodiscard]] bool HeldWriteAnswerLocked(DAddr device_addr, u64 size);
-
-    /// EXP35 (docs/critical-path-study.md 10.56 item 1), under the cache's lock: CachedWriteMemory(device_addr, size) would
-    /// record a command (its GPU-modified branch, InlineMemoryImplementation) and so needs R caught up. False: it only marks
-    /// the pages CPU-modified (WriteMemory), or the range is not registered.
-    [[nodiscard]] bool CachedWriteRecordsCommand(DAddr device_addr, u64 size);
 
     /// Returns the bytes copied back from the GPU (0: nothing there was GPU-modified and still to download).
     u64 DownloadMemory(DAddr device_addr, u64 size);

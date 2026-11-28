@@ -72,9 +72,6 @@ public:
         listed.Mark(address, size, std::memory_order_seq_cst);
         std::atomic_thread_fence(std::memory_order_seq_cst);
         held.Unmark(address, size);
-        // docs/critical-path-study.md 10.65.1 piece 4: a guest core's clean-page memo of these pages is not used again (a
-        // list page always takes the lock). A write that hit the memo just before is rechecked after its store as above.
-        SessionCleanMemoGpuEpoch().fetch_add(1, std::memory_order_release);
     }
 
     /// Reader, any thread, no lock: true only if EVERY page the range touches has its bit. Empty, wrapping and
@@ -89,39 +86,13 @@ public:
         if (!AllHeld(address, size)) {
             return false;
         }
-        NoteAnswered(address, size);
-        return true;
-    }
-
-    /// EXP35 (collect-clean, collect-all): the guest collects a write the mirror did not cover, with no lock. Kept on this
-    /// thread exactly as a held answer is, so CompleteHeldAnswers rechecks `listed` after the store (LW-B1): the page can
-    /// become a list page between the decision and the store. Any thread, no lock.
-    void NoteCollected(std::uint64_t address, std::uint64_t size) {
-        NoteAnswered(address, size);
-    }
-
-    /// docs/critical-path-study.md 10.65.1 piece 4: a write the clean-page memo of core/memory.cpp held (no rasterizer
-    /// question) is kept for the recheck after its store, as NoteCollected keeps it, on `mirror` (the one the memo's page was
-    /// collected with). The range is not kept again when it is the last one this thread kept and has not completed yet
-    /// (10.66): every store still completes, and the recheck covers every range kept since the last completion.
-    static void NoteCollectedBy(HeldWriteMirror& mirror, std::uint64_t address, std::uint64_t size) {
         HeldAnswers& answers = PendingHeldAnswers();
-        if (answers.mirror == &mirror && answers.count != 0 && answers.count <= HeldAnswers::Slots &&
-            answers.ranges[answers.count - 1].address == address && answers.ranges[answers.count - 1].size == size) {
-            return;
+        if (answers.count < HeldAnswers::Slots) {
+            answers.ranges[answers.count] = {address, size};
         }
-        mirror.NoteAnswered(address, size);
-    }
-
-    /// The mirror this thread kept an answer on since its last completion (null: none). What the clean-page memo keeps
-    /// after the rasterizer answered CoveredClean (NoteCollected ran on this thread).
-    [[nodiscard]] static HeldWriteMirror* PendingMirror() noexcept {
-        return PendingHeldAnswers().mirror;
-    }
-
-    /// EXP35: any page of the range is a list page (relaxed loads; an out-of-space or wrapping range answers true).
-    [[nodiscard]] bool AnyListed(std::uint64_t address, std::uint64_t size) const {
-        return listed.Any(address, size);
+        answers.mirror = this;
+        ++answers.count;
+        return true;
     }
 
     /// docs/gpu-produced-data-plan.md 15.68 (LW-B1). A held answer skips OnCPUWrite, so no notice moves the CPU-overwrite
@@ -185,14 +156,6 @@ private:
         std::uint32_t count{}; ///< may pass Slots: the ranges past it are not kept
         HeldWriteMirror* mirror{};
     };
-    void NoteAnswered(std::uint64_t address, std::uint64_t size) {
-        HeldAnswers& answers = PendingHeldAnswers();
-        if (answers.count < HeldAnswers::Slots) {
-            answers.ranges[answers.count] = {address, size};
-        }
-        answers.mirror = this;
-        ++answers.count;
-    }
     [[nodiscard]] static HeldAnswers& PendingHeldAnswers() noexcept {
         thread_local HeldAnswers answers;
         return answers;

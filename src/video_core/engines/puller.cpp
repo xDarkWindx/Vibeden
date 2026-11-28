@@ -15,7 +15,6 @@
 #include "common/logging.h"
 #include "common/settings.h"
 #include "core/core.h"
-#include "core/gpu_dirty_memory_manager.h"
 #include "core/policy_registry.h"
 #include "video_core/video_core.h"
 #include "video_core/control/channel_state.h"
@@ -873,20 +872,6 @@ void Puller::ProcessSemaphoreRelease(DmaPusher& dma_pusher) {
 }
 
 void Puller::ProcessSemaphoreAcquire(DmaPusher& dma_pusher) {
-    // docs/critical-path-study.md 10.54 (EXP35): with held_write_answer=collect-clean|collect-all a clean page written in the
-    // middle of a list is applied only at the next InvalidateGPUCache, and this acquire does not apply it (declared
-    // window). Counted here, once per acquire, when a collected write is not applied. With lock and mirror the mode is
-    // one bool read once and nothing else runs.
-    static const bool collects = Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::CollectClean ||
-                                 Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::CollectAll;
-    if (collects &&
-        VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf, VideoCommon::BackStatsSelection::Level::Medium))
-        [[unlikely]] {
-        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_acquires, 1);
-        if (Core::SessionDirtyGuardRegistry().AnyCollectedUnapplied()) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_acquires_unapplied, 1);
-        }
-    }
     DrainBack(VideoCommon::BackStats::DrainAcquire);
     u32 word = dma_pusher.memory_manager.Read<u32>(regs.semaphore_address.SemaphoreAddress());
     const auto value = regs.semaphore_acquire;

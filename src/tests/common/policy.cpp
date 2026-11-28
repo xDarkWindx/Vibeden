@@ -984,48 +984,13 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].name == "held_write_answer");
-    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes.size() == 4);
+    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes.size() == 2);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[0].name == "lock");
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[1].name == "mirror");
-    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[2].name == "collect-clean");
-    CHECK(P::kEntries[P::IndexOf("held_write_answer")].modes[3].name == "collect-all");
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
     CHECK(P::kEntries.size() == 26);
-}
-
-TEST_CASE("policy held_write_answer: collect-clean and collect-all (EXP35) keep the mirror, are named in the line, and the "
-          "default stays mirror", "[policy-pure]") {
-    // docs/critical-path-study.md 10.53 item 2 and 10.54.
-    CHECK(Resolve().held_write_answer == P::HeldWriteAnswer::Mirror);
-    struct Row {
-        const char* name;
-        P::HeldWriteAnswer mode;
-        size_t index;
-    };
-    for (const Row row : {Row{"lock", P::HeldWriteAnswer::Lock, 0}, Row{"mirror", P::HeldWriteAnswer::Mirror, 1},
-                          Row{"collect-clean", P::HeldWriteAnswer::CollectClean, 2},
-                          Row{"collect-all", P::HeldWriteAnswer::CollectAll, 3}}) {
-        INFO(row.name);
-        const auto s = Resolve({{"EDEN_POLICY", std::string{"held_write_answer="} + row.name}});
-        CHECK(s.resolution.problems.empty());
-        CHECK(s.held_write_answer == row.mode);
-        CHECK(static_cast<size_t>(s.held_write_answer) == row.index);
-        // The bool the buffer cache and Memory read: everything but lock keeps the mirror (and its list reads).
-        CHECK(s.held_write_answer_mirror == (row.index >= 1));
-        const auto lines = P::Describe(s, {}, settings);
-        REQUIRE(lines.size() == 3);
-        CHECK(lines[0].text.find(std::string{", held_write_answer="} + row.name + " (origin: EDEN_POLICY;") != std::string::npos);
-    }
-    // The new modes are experiments with their window said in the note.
-    const auto& entry = P::kEntries[P::IndexOf("held_write_answer")];
-    CHECK(entry.modes[2].note.find("InvalidateGPUCache") != std::string_view::npos);
-    CHECK(entry.modes[3].note.find("InvalidateGPUCache") != std::string_view::npos);
-    // An unknown spelling is still an error and keeps the default.
-    const auto bad = Resolve({{"EDEN_POLICY", "held_write_answer=collect"}});
-    CHECK(bad.held_write_answer == P::HeldWriteAnswer::Mirror);
-    REQUIRE(bad.resolution.problems.size() == 1);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",

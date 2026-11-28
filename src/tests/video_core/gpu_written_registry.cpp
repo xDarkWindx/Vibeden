@@ -210,23 +210,6 @@ TEST_CASE("gpu written registry: the memo spares an identical range, never a new
     CHECK_FALSE(f.pages->Test(0x300000));
 }
 
-TEST_CASE("gpu written registry: only a page's first GPU write moves the clean-page memo's GPU epoch (10.65.1 piece 3)",
-          "[gpu-written-registry]") {
-    Fixture f;
-    auto& epoch = VideoCommon::SessionCleanMemoGpuEpoch();
-    const auto moved = [&](auto&& write) {
-        const auto before = epoch.load();
-        write();
-        return epoch.load() - before;
-    };
-    CHECK(moved([&] { f.Write(0x700000, 64); }) == 1);           // a new page
-    CHECK(moved([&] { f.Write(0x700000, 64); }) == 0);           // the memo spares it
-    CHECK(moved([&] { f.Write(0x700040, 64); }) == 0);           // a new range on a page already marked
-    CHECK(moved([&] { f.Write(0x700000, 3 * Page); }) == 1);     // two new pages in one write: once
-    CHECK(moved([&] { f.Write(0x700000 + Page, 8); }) == 0);     // marked already
-    CHECK(moved([&] { f.Write(0x900000, 0); }) == 0);            // empty
-}
-
 TEST_CASE("gpu written registry: provenance from the first write, before any list page (15.15)", "[gpu-written-registry]") {
     // The bootstrap of 15.15: the write is recorded before the page is known as a list page, and stays.
     Fixture f;

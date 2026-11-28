@@ -83,41 +83,12 @@ public:
         : current{default_transform}, fine_grain{grain == DirtyGrain::B4}, count_guard{count_guard_takes} {
         back_buffer.reserve(256);
         front_buffer.reserve(256);
-        clean_pages_back.reserve(64);
-        clean_pages_front.reserve(64);
     }
 
     ~GPUDirtyMemoryManager() = default;
 
     void Collect(PAddr address, size_t size) {
         CollectT<false>(address, size);
-    }
-
-    /// The 4 KiB of a clean page held as one range (docs/critical-path-study.md 10.65.1 piece 3; only the clean-page memo of
-    /// held_write_answer=collect-* in core/memory.cpp calls it, never for a GPU-modified page, whose writes keep the exact
-    /// Collect at the session's grain). `address` is any byte of the page. Under the guard; the page is not queued again
-    /// when it is the last one queued. The next Gather delivers it as (page, 4096); ForEachHeld and HasCollected see it
-    /// until then.
-    void CollectPage(PAddr address) {
-        const PAddr page = address & ~(CleanPageSize - 1);
-        std::scoped_lock lk(guard);
-        if (clean_pages_back.empty() || clean_pages_back.back() != page) {
-            clean_pages_back.push_back(page);
-        }
-        has_clean_pages.store(true, std::memory_order_release);
-    }
-
-    static constexpr size_t CleanPageSize = 4096;
-    /// The low 16 bits of MemoEpoch: Gathers that take clean pages and are in flight; the bits above: how many finished.
-    static constexpr u64 MemoInFlightMask = 0xFFFF;
-
-    /// For the clean-page memo (10.65.1 piece 3): a writer that read this value with no Gather in flight
-    /// (`(value & MemoInFlightMask) == 0`) BEFORE its CollectPage, and reads the same value again later, knows that no
-    /// Gather took clean pages since then, so the page it queued is still queued. A Gather that takes them adds one before
-    /// its swap (in flight) and turns it into the next generation after it. A Gather that finds no clean page queued
-    /// leaves it alone and takes none.
-    [[nodiscard]] u64 MemoEpoch() const {
-        return memo_epoch.load(std::memory_order_acquire);
     }
 
     /// Whether [address, address + size) passes the end of the transformation of `transform_bits` bits (default: the 2 KiB
@@ -258,19 +229,6 @@ public:
             }
             VisitRuns<kAlignBits64>(t, visit);
         }
-        // 10.65.1 piece 3: the clean pages queued are held writes too (D1 sees the whole page, a superset of the bytes).
-        for (const PAddr page : clean_pages_back) {
-            visit(page, CleanPageSize);
-        }
-    }
-
-    /// docs/critical-path-study.md 10.56 item 2 (EXP35), for the statistics: a write is collected and no Gather has taken it
-    /// yet. No guard, one acquire load: exact, because only a Gather stores `default_transform` (mask zero) back, and a
-    /// transformation queued in `back_buffer` is always preceded by a current one that holds writes. A write a Gather took
-    /// and the caches have not applied is not seen here (the registry's PendingApplies is).
-    [[nodiscard]] bool HasCollected() const noexcept {
-        // 10.65.1 piece 3: or a clean page queued (CollectPage), which only a Gather that takes it clears, under the guard.
-        return HasWrites(current.load(std::memory_order_acquire)) || has_clean_pages.load(std::memory_order_acquire);
     }
 
     /// `Diag = false` is the Gather of before the diagnostic (`lots` and `lot_out` unused).
@@ -303,24 +261,12 @@ public:
             Hooks::At("g.after_inc");
         }
         gather_epoch.fetch_add(1, std::memory_order_release);
-        // 10.65.1 piece 3: the clean pages are taken only by a Gather that saw them queued and announced itself in
-        // MemoEpoch first. A page queued after this load stays for the next Gather, so no page leaves without MemoEpoch
-        // moving (the memo of a writer would otherwise still say "queued").
-        const bool take_clean = has_clean_pages.load(std::memory_order_acquire);
-        if (take_clean) {
-            memo_epoch.fetch_add(1, std::memory_order_acq_rel);
-        }
-        Hooks::At("g.clean_decided"); // test stop point (folds away): after the decision, before the guard
         {
             std::scoped_lock lk(guard);
             TransformAddress t = current.exchange(default_transform, exchange_order);
             front_buffer.swap(back_buffer);
             if (HasWrites(t)) {
                 front_buffer.emplace_back(t);
-            }
-            if (take_clean) {
-                clean_pages_front.swap(clean_pages_back);
-                has_clean_pages.store(false, std::memory_order_release);
             }
             if constexpr (Diag) {
                 // After the swap, still under the guard: the guard orders the takings, so the lot
@@ -335,20 +281,12 @@ public:
             }
             Hooks::At("g.before_iter");
         }
-        if (take_clean) {
-            // In flight -1 and generation +1 in one add.
-            memo_epoch.fetch_add((u64{1} << 16) - 1, std::memory_order_release);
-        }
         if (fine_grain) {
             Deliver<kAlignBits4>(callback);
         } else {
             Deliver<kAlignBits64>(callback);
         }
         front_buffer.clear();
-        for (const PAddr page : clean_pages_front) {
-            callback(page, CleanPageSize);
-        }
-        clean_pages_front.clear();
         if constexpr (Diag) {
             lots->gather_active.fetch_sub(1, std::memory_order_seq_cst);
         }
@@ -460,12 +398,6 @@ private:
     std::atomic<u64> guard_takes{}; ///< cumulative; written only inside `guard`
     std::vector<TransformAddress> back_buffer;
     std::vector<TransformAddress> front_buffer;
-    /// 10.65.1 piece 3: clean pages queued whole (CollectPage), under `guard` like the transformations; the front one is
-    /// iterated outside it by the Gather that swapped it in, as `front_buffer`.
-    std::vector<PAddr> clean_pages_back;
-    std::vector<PAddr> clean_pages_front;
-    std::atomic<bool> has_clean_pages{false}; ///< clean_pages_back is not empty (written under `guard`)
-    std::atomic<u64> memo_epoch{};            ///< MemoEpoch
 };
 
 /// Which managers the statistics report reads: the ones the session's System owns (an array that lives as long as the System),
@@ -513,21 +445,6 @@ public:
     /// The Gather-and-apply operations in flight (0: every write a Gather took has been applied).
     [[nodiscard]] std::uint32_t PendingApplies() const noexcept {
         return pending_applies_.load(std::memory_order_seq_cst);
-    }
-
-    /// docs/critical-path-study.md 10.54 and 10.56 item 2 (EXP35), for the statistics: a write is collected and not applied
-    /// yet, that is a manager has one no Gather took (HasCollected, no guard) or a Gather-and-apply is in flight
-    /// (PendingApplies not zero). Never ForEachHeld: that takes every guard and walks the queued transformations at each
-    /// semaphore acquire. Takes the registry's lock only (the registrations change at a session's start and end).
-    [[nodiscard]] bool AnyCollectedUnapplied() const {
-        if (PendingApplies() != 0) {
-            return true;
-        }
-        bool any = false;
-        ForEach([&any](std::uint64_t, size_t, const GPUDirtyMemoryManager& manager) {
-            any = any || manager.HasCollected();
-        });
-        return any;
     }
 
     /// `visit(serial, index, manager)` for every registered manager, under the registry's lock.

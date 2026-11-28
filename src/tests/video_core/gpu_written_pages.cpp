@@ -234,28 +234,6 @@ TEST_CASE("gpu written pages: random Mark, Unmark, All and Any agree with a set 
     }
 }
 
-TEST_CASE("gpu written pages: Mark says when a bit went from 0 to 1 (10.65.1 piece 3)", "[gpu-written-pages]") {
-    auto pages = Fresh();
-    const u64 base = u64{64} * 2000 * page; // word 2000
-    bool set_new = false;
-    pages->Mark(base + 2 * page, 1, std::memory_order_relaxed, &set_new);
-    CHECK(set_new);
-    set_new = false;
-    pages->Mark(base + 2 * page, page, std::memory_order_relaxed, &set_new); // the same page: nothing new
-    CHECK_FALSE(set_new);
-    pages->Mark(base, 3 * page, std::memory_order_relaxed, &set_new); // two new pages next to the old one
-    CHECK(set_new);
-    set_new = false;
-    pages->Mark(base, 3 * page, std::memory_order_relaxed, &set_new);
-    CHECK_FALSE(set_new);
-    pages->Mark(base + 2 * page, 63 * page, std::memory_order_relaxed, &set_new); // new ones in the next word only
-    CHECK(set_new);
-    set_new = false;
-    pages->Mark(base, 0, std::memory_order_relaxed, &set_new); // empty
-    CHECK_FALSE(set_new);
-    CHECK(pages->Mark(base, page) == 1); // without the flag, as before
-}
-
 TEST_CASE("gpu written pages: AnySynchronized answers as Any and writes no bit (LW-B1)", "[gpu-written-pages]") {
     auto pages = Fresh();
     const u64 base = u64{64} * 1000 * page; // word 1000

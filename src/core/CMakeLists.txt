@@ -55,7 +55,6 @@ add_library(core STATIC
     device_memory.cpp
     device_memory.h
     device_memory_manager.h
-    clean_page_memo.h
     held_write_policy.h
     policy_registry.h
     read_trap_pages.h

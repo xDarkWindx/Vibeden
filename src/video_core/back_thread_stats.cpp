@@ -1188,15 +1188,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     const u64 mirror_hits = Take(shared.held_mirror_hits);
     const u64 verify_checks = Take(shared.held_verify_checks);
     const u64 verify_disagree = Take(shared.held_verify_disagree);
-    const u64 collected = Take(shared.held_collected);
-    const u64 acquires = Take(shared.held_acquires);
-    const u64 acquires_unapplied = Take(shared.held_acquires_unapplied);
-    const u64 apply_skipped = Take(shared.held_apply_skipped);
-    const u64 apply_caught_up = Take(shared.held_apply_caught_up);
-    const u64 memo_hits = Take(shared.held_memo_hits);
-    const u64 memo_misses = Take(shared.held_memo_misses);
-    const u64 clean_pages = Take(shared.held_clean_pages);
-    const u64 clean_became_gpu = Take(shared.held_clean_became_gpu);
     // 3.38: counted by caller while the medium line prints; made and taken with it.
     const auto drain_sites = [&] {
         std::string text;
@@ -1822,19 +1813,6 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                "{:.0f} checks/s under the lock, {} disagreements in this window, {} in the process",
                per_s(mirror_hits), per_s(verify_checks), verify_disagree,
                shared.held_verify_disagree_total.load(std::memory_order_relaxed));
-    // docs/critical-path-study.md 10.53 item 2 and 10.54 (EXP35): only with a collect mode, the writes collected without the
-    // lock and what the declared window costs at the puller's semaphore acquires. Medium level, taken every window.
-    if (const auto answer_mode = Core::Policy::Session().held_write_answer;
-        answer_mode == Core::Policy::HeldWriteAnswer::CollectClean || answer_mode == Core::Policy::HeldWriteAnswer::CollectAll) {
-        STATS_LINE(Perf, Medium, false,
-                   "Held write collect (EXP35; held_write_answer={}): collected without the lock {:.0f}/s; semaphore acquires "
-                   "{:.0f}/s, of them with a collected write not applied {:.0f}/s; applied batches without catching R up {:.0f}/s, "
-                   "with it {:.0f}/s; clean page memo hits {:.0f}/s, misses {:.0f}/s; clean pages collected {:.0f}/s; clean "
-                   "pages GPU-modified when applied {} in this window",
-                   answer_mode == Core::Policy::HeldWriteAnswer::CollectClean ? "collect-clean" : "collect-all", per_s(collected),
-                   per_s(acquires), per_s(acquires_unapplied), per_s(apply_skipped), per_s(apply_caught_up), per_s(memo_hits),
-                   per_s(memo_misses), per_s(clean_pages), clean_became_gpu);
-    }
     // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. 3.38: counted while
     // the line prints (medium level).
     STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format(GuestCallbacks::Take(shared.guest_callbacks), seconds));

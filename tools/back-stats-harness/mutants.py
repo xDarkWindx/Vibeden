@@ -250,23 +250,6 @@ MUTATIONS = [
     # 11.3: the process total is the window's count.
     ('answers-total-is-window', 'verify_disagree,\n               shared.held_verify_disagree_total.load(std::memory_order_relaxed));',
      'verify_disagree,\n               verify_disagree);', [ANSWERS]),
-    # critical-path-study 10.53 item 2 and 10.54 (EXP35): the line prints with every mode, at the wrong level, and counters
-    # are read and not taken or printed as counts.
-    ('collect-line-always', 'answer_mode == Core::Policy::HeldWriteAnswer::CollectClean || answer_mode == Core::Policy::HeldWriteAnswer::CollectAll)',
-     'answer_mode == Core::Policy::HeldWriteAnswer::CollectClean || answer_mode == Core::Policy::HeldWriteAnswer::CollectAll || true)', [POLICY]),
-    ('collect-line-basic', 'STATS_LINE(Perf, Medium, false,\n                   "Held write collect',
-     'STATS_LINE(Perf, Basic, false,\n                   "Held write collect', [POLICY]),
-    ('collect-hits-not-taken', 'Take(shared.held_collected)', 'shared.held_collected.load()', [POLICY]),
-    ('collect-acquires-not-taken', 'Take(shared.held_acquires_unapplied)', 'shared.held_acquires_unapplied.load()', [POLICY]),
-    # docs/critical-path-study.md 10.65.1 piece 4: the clean-page memo's counters on the same line.
-    ('collect-memo-hits-not-taken', 'Take(shared.held_memo_hits)', 'shared.held_memo_hits.load()', [POLICY]),
-    ('collect-memo-misses-as-hits', 'per_s(memo_misses), per_s(clean_pages)', 'per_s(memo_hits), per_s(clean_pages)', [POLICY]),
-    ('collect-clean-pages-not-taken', 'Take(shared.held_clean_pages)', 'shared.held_clean_pages.load()', [POLICY]),
-    ('collect-became-gpu-as-rate', 'per_s(clean_pages), clean_became_gpu);', 'per_s(clean_pages), static_cast<u64>(per_s(clean_became_gpu)));', [POLICY]),
-    ('collect-unapplied-is-acquires', 'per_s(acquires), per_s(acquires_unapplied),', 'per_s(acquires), per_s(acquires),', [POLICY]),
-    ('collect-skipped-not-taken', 'Take(shared.held_apply_skipped)', 'shared.held_apply_skipped.load()', [POLICY]),
-    ('collect-caught-up-is-skipped', 'per_s(apply_skipped), per_s(apply_caught_up));', 'per_s(apply_skipped), per_s(apply_skipped));', [POLICY]),
-    ('collect-hits-not-per-second', 'per_s(collected),\n                   per_s(acquires)', 'static_cast<double>(collected),\n                   per_s(acquires)', [POLICY]),
     # draw-path-plan 11.1: the line is in the wrong group and level (it would print at the basic level).
     ('locks-line-basic', 'STATS_LINE(Held, Full, false, "Lock waits by guest core',
      'STATS_LINE(Perf, Basic, false, "Lock waits by guest core', [PER_LEVEL]),

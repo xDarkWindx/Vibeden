@@ -27,7 +27,6 @@
 #include "common/swap.h"
 #include "core/core.h"
 #include "core/arm/arm_interface.h"
-#include "core/clean_page_memo.h"
 #include "core/device_memory.h"
 #include "core/gpu_dirty_memory_manager.h"
 #include "core/hardware_properties.h"
@@ -966,34 +965,6 @@ struct Memory::Impl {
         gpu_device_memory->ApplyOpOnPointer(p, scratch_buffers[core], [&](DAddr address) {
             auto& current_area = rasterizer_write_areas[core];
             PAddr subaddress = address >> YUZU_PAGEBITS;
-            // docs/critical-path-study.md 10.65.1 piece 4 (held_write_answer=collect-*, never with EDEN_LIST_DIAG notices): a
-            // write inside one page this core queued whole as clean, with no Gather and no new GPU-written or list page since,
-            // is held again with no question: kept for the recheck after its store (LW-B1) and nothing else. The epochs are
-            // read before the question, so a miss that queues the page remembers values read before it was classified.
-            const bool memo_eligible = clean_memo_policy && Core::CleanPageMemo::Fits(address, size) &&
-                                       !VideoCommon::ListDiag::NoticesEnabled();
-            u64 memo_epoch = 0;
-            u64 memo_gpu_epoch = 0;
-            if (memo_eligible) [[unlikely]] {
-                memo_epoch = gpu_dirty_managers[core].MemoEpoch();
-                memo_gpu_epoch = VideoCommon::SessionCleanMemoGpuEpoch().load(std::memory_order_acquire);
-                const bool count = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf,
-                                                                  VideoCommon::BackStatsSelection::Level::Medium);
-                if (clean_memo_mirrors[core] != nullptr &&
-                    clean_page_memos[core].Hit(Core::CleanPageMemo::PageOf(address), memo_epoch, memo_gpu_epoch)) {
-                    VideoCommon::HeldWriteMirror::NoteCollectedBy(*clean_memo_mirrors[core],
-                                                                  Core::CleanPageMemo::PageOf(address),
-                                                                  Core::CleanPageMemo::PageSize);
-                    if (count) {
-                        VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_memo_hits, 1);
-                    }
-                    return;
-                }
-                if (count) {
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_memo_misses, 1);
-                }
-            }
-            VideoCommon::HeldMirrorAnswer mirror_answer = VideoCommon::HeldMirrorAnswer::NoMirror;
             // Performance note:
             // It may not be a good idea to assume accesses are within the same subaddress (i.e same page)
             // It is often the case the games like to access wildly different addresses. Hence why I propose
@@ -1004,9 +975,8 @@ struct Memory::Impl {
             // follows), anything else asks the lock, and last_address is neither read nor written.
             const VideoCommon::HeldWritePlan plan = VideoCommon::PlanHeldWrite(
                 held_mirror_policy, current_area.last_address == subaddress, [&] {
-                    mirror_answer = (address != 0 && size != 0) ? system.GPU().QueryHeldWriteMirror(address, size)
-                                                                : VideoCommon::HeldMirrorAnswer::NotCovered;
-                    return mirror_answer;
+                    return (address != 0 && size != 0) ? system.GPU().QueryHeldWriteMirror(address, size)
+                                                       : VideoCommon::HeldMirrorAnswer::NotCovered;
                 });
             if (plan.ask_locked) {
                 namespace BackStats = VideoCommon::BackStats;
@@ -1037,18 +1007,6 @@ struct Memory::Impl {
                         current_area.Remember(subaddress);
                     }
                 }
-            }
-            // 10.65.1 piece 4: a clean page (never a GPU-modified one, whose writes keep the exact Collect below) is queued
-            // whole and remembered with the epochs read before the question.
-            if (memo_eligible && mirror_answer == VideoCommon::HeldMirrorAnswer::CoveredClean) [[unlikely]] {
-                gpu_dirty_managers[core].CollectPage(address);
-                clean_page_memos[core].Remember(Core::CleanPageMemo::PageOf(address), memo_epoch, memo_gpu_epoch);
-                clean_memo_mirrors[core] = VideoCommon::HeldWriteMirror::PendingMirror();
-                if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Perf,
-                                                   VideoCommon::BackStatsSelection::Level::Medium)) {
-                    VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.held_clean_pages, 1);
-                }
-                return;
             }
             // EDEN_LIST_DIAG (parts pop, blk): the same Collect, with the lot of the notice observed
             // (video_core/list_diag.h). Off: the flag is read and the Collect is the one of always.
@@ -1133,14 +1091,6 @@ struct Memory::Impl {
     Core::System& system;
     /// docs/draw-path-plan.md 11: the policy held_write_answer is `mirror` (read once; the policy is frozen per process).
     const bool held_mirror_policy{Core::Policy::Session().held_write_answer_mirror};
-    /// docs/critical-path-study.md 10.65.1 piece 4: held_write_answer is collect-clean or collect-all (read once): the
-    /// clean-page memo is used. With lock and mirror it is false and nothing of the memo runs.
-    const bool clean_memo_policy{Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::CollectClean ||
-                                 Core::Policy::Session().held_write_answer == Core::Policy::HeldWriteAnswer::CollectAll};
-    /// One per guest core (the system core's under sys_core_guard), each written only by its core's thread. The mirror is
-    /// the buffer cache's of the session the memo's pages were collected with; the memo is emptied with the managers.
-    std::array<Core::CleanPageMemo, Core::Hardware::NUM_CPU_CORES> clean_page_memos{};
-    std::array<VideoCommon::HeldWriteMirror*, Core::Hardware::NUM_CPU_CORES> clean_memo_mirrors{};
     Tegra::MaxwellDeviceMemoryManager* gpu_device_memory{};
     Common::PageTable* current_page_table = nullptr;
 
@@ -1323,11 +1273,6 @@ bool Memory::ZeroBlock(Common::ProcessAddress dest_addr, const std::size_t size)
 
 void Memory::SetGPUDirtyManagers(std::span<Core::GPUDirtyMemoryManager> managers) {
     impl->gpu_dirty_managers = managers;
-    // 10.65.1 piece 4: what the clean-page memo remembers belongs to the managers it read; new managers start it empty.
-    for (auto& memo : impl->clean_page_memos) {
-        memo.Clear();
-    }
-    impl->clean_memo_mirrors.fill(nullptr);
 }
 
 Result Memory::InvalidateDataCache(Common::ProcessAddress dest_addr, const std::size_t size) {

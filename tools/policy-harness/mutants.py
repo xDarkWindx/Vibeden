@@ -25,7 +25,6 @@ CWO = "video_core/renderer_vulkan/compute_write_order.h"
 NAF = "video_core/engines/native_acquire_fences.h"
 PCO = "video_core/renderer_vulkan/pipeline_cache_owner.h"
 HWA = "video_core/held_write_answer.h"
-MIRROR = "video_core/buffer_cache/held_write_mirror.h"
 DSK = "video_core/diag_skip.h"
 DCE = "video_core/diag_ceiling.h"
 GTP = "video_core/gpu_thread_placement.h"
@@ -119,43 +118,18 @@ MUTATIONS = [
     ("gpu-lists-cut-named-exact", REGISTRY, r'\{"cut", "experimental",\n', '{"exact", "experimental",\n'),
     # held_write_answer (docs/draw-path-plan.md 11), the registry entry.
     ("held-answer-default-lock", REGISTRY, r'kHeldWriteAnswerModes, 1,', 'kHeldWriteAnswerModes, 0,'),
-    ("held-answer-projection-inverted", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode >= 1;', 'Sel(resolution, "held_write_answer").mode == 0;'),
-    ("held-answer-projection-reads-lists", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode >= 1;', 'Sel(resolution, "gpu_written_lists").mode == 1;'),
+    ("held-answer-projection-inverted", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode == 1;', 'Sel(resolution, "held_write_answer").mode == 0;'),
+    ("held-answer-projection-reads-lists", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode == 1;', 'Sel(resolution, "gpu_written_lists").mode == 1;'),
     ("held-answer-mirror-classified-compat", REGISTRY, r'\{"mirror", "experimental",', '{"mirror", "compat",'),
     ("held-answer-mirror-note-missing", REGISTRY, r'"new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B against lock "\n     "owed before main"', '""'),
     # held_write_answer (docs/draw-path-plan.md 11), the pure plan of the guest thread.
     ("hwa-mirror-read-in-lock-mode", HWA, re.escape("    if (policy_mirror) {\n        switch"), "    if (policy_mirror || true) {\n        switch"),
-    ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n        case HeldMirrorAnswer::CoveredClean:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};\n        case HeldMirrorAnswer::CoveredClean:\n            return {.ask_locked = false, .remember_page = false};"),
+    ("hwa-covered-still-asks-the-lock", HWA, re.escape("case HeldMirrorAnswer::Covered:\n            return {.ask_locked = false, .remember_page = false};"), "case HeldMirrorAnswer::Covered:\n            return {.ask_locked = true, .remember_page = false};"),
     ("hwa-mirror-remembers-the-page", HWA, re.escape("case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = false};"), "case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = true};"),
     ("hwa-mirror-uses-the-last-page", HWA, re.escape("case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = true, .remember_page = false};"), "case HeldMirrorAnswer::NotCovered:\n            return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
     ("hwa-lock-ignores-the-last-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held || true, .remember_page = true};"),
     ("hwa-lock-forgets-the-page", HWA, re.escape("return {.ask_locked = !same_page_as_last_held, .remember_page = true};"), "return {.ask_locked = !same_page_as_last_held, .remember_page = false};"),
     ("hwa-no-mirror-treated-as-not-covered", HWA, re.escape("case HeldMirrorAnswer::NoMirror:\n            break;"), "case HeldMirrorAnswer::NoMirror:\n            return {.ask_locked = true, .remember_page = false};"),
-    # held_write_answer, EXP35 (docs/critical-path-study.md 10.53 item 2, 10.54): the two collect modes.
-    ("hwa-collect-projection-mirror-only", REGISTRY, r'Sel\(resolution, "held_write_answer"\)\.mode >= 1;', 'Sel(resolution, "held_write_answer").mode == 1;'),
-    ("hwa-collect-mode-index-shifted", REGISTRY, r'static_cast<HeldWriteAnswer>\(Sel\(resolution, "held_write_answer"\)\.mode\)', 'static_cast<HeldWriteAnswer>(Sel(resolution, "held_write_answer").mode == 3 ? 2 : Sel(resolution, "held_write_answer").mode)'),
-    ("hwa-collect-all-window-not-said", REGISTRY, r'applied at the "\n     "next InvalidateGPUCache \(window: a page written mid-list', 'applied "\n     "later (window: a page written mid-list'),
-    ("hwa-collect-off-collects", HWA, re.escape("if (mode == CollectMode::Off || address == 0 || size == 0) {"), "if (address == 0 || size == 0) {"),
-    ("hwa-collect-zero-size-collected", HWA, re.escape("if (mode == CollectMode::Off || address == 0 || size == 0) {"), "if (mode == CollectMode::Off || address == 0 || (size == 0 && false)) {"),
-    ("hwa-collect-zero-address-collected", HWA, re.escape("if (mode == CollectMode::Off || address == 0 || size == 0) {"), "if (mode == CollectMode::Off || (address == 0 && false) || size == 0) {"),
-    ("hwa-collect-clean-without-lists", HWA, re.escape("if (mode == CollectMode::Clean && !lists_active) {"), "if (mode == CollectMode::Clean && !lists_active && false) {"),
-    ("hwa-collect-list-page-collected", HWA, re.escape("    if (listed()) {\n        return false;"), "    if (listed() && false) {\n        return false;"),
-    ("hwa-collect-clean-ignores-gpu-written", HWA, re.escape("return mode == CollectMode::All || !gpu_written();"), "return mode == CollectMode::All || !gpu_written() || true;"),
-    ("hwa-collect-all-reads-gpu-written", HWA, re.escape("return mode == CollectMode::All || !gpu_written();"), "return !gpu_written();"),
-    ("hwa-collect-not-rechecked", MIRROR, re.escape("    void NoteCollected(std::uint64_t address, std::uint64_t size) {\n        NoteAnswered(address, size);"), "    void NoteCollected(std::uint64_t address, std::uint64_t size) {\n        (void)address;\n        (void)size;"),
-    ("hwa-any-listed-ignores-list", MIRROR, re.escape("return listed.Any(address, size);"), "return allowed.Any(address, size);"),
-    # docs/critical-path-study.md 10.65.1 piece 4: the clean page of a collected write, the whole-page range, the memo's recheck.
-    ("hwa-covered-clean-asks-the-lock", HWA, re.escape("        case HeldMirrorAnswer::Covered:\n        case HeldMirrorAnswer::CoveredClean:\n"), "        case HeldMirrorAnswer::CoveredClean:\n            return {.ask_locked = true, .remember_page = false};\n        case HeldMirrorAnswer::Covered:\n"),
-    ("hwa-clean-all-without-lists", HWA, re.escape("return lists_active && !gpu_written();"), "return (lists_active || true) && !gpu_written();"),
-    ("hwa-clean-all-ignores-gpu-written", HWA, re.escape("return lists_active && !gpu_written();"), "return lists_active && (!gpu_written() || true);"),
-    ("hwa-clean-off-clean", HWA, re.escape("    case CollectMode::Off:\n        break;\n    }\n    return false;"), "    case CollectMode::Off:\n        break;\n    }\n    return true;"),
-    ("hwa-whole-page-unaligned", HWA, re.escape("return size == 4096 && (address & 4095) == 0;"), "return size == 4096 && ((address & 4095) == 0 || true);"),
-    ("hwa-whole-page-any-size", HWA, re.escape("return size == 4096 && (address & 4095) == 0;"), "return size >= 2048 && (address & 4095) == 0;"),
-    ("hwa-memo-kept-again", MIRROR, re.escape("answers.ranges[answers.count - 1].address == address && answers.ranges[answers.count - 1].size == size) {"), "answers.ranges[answers.count - 1].address == address && answers.ranges[answers.count - 1].size == size && false) {"),
-    ("hwa-memo-dedup-any-range", MIRROR, re.escape("answers.ranges[answers.count - 1].address == address && answers.ranges[answers.count - 1].size == size) {"), "answers.ranges[answers.count - 1].size == size) {"),
-    ("hwa-memo-not-kept", MIRROR, re.escape("        mirror.NoteAnswered(address, size);\n    }"), "        (void)mirror;\n    }"),
-    ("hwa-list-pages-keeps-memo", MIRROR, re.escape("        SessionCleanMemoGpuEpoch().fetch_add(1, std::memory_order_release);\n"), ""),
-    ("hwa-pending-mirror-null", MIRROR, re.escape("        return PendingHeldAnswers().mirror;"), "        return nullptr;"),
     # macro_memory_reads (docs/draw-path-plan.md 14), the registry entry.
     ("macro-reads-default-drain", REGISTRY, r'kMacroMemoryReadsModes, 2,', 'kMacroMemoryReadsModes, 0,'),
     ("macro-reads-default-verify", REGISTRY, r'kMacroMemoryReadsModes, 2,', 'kMacroMemoryReadsModes, 1,'),

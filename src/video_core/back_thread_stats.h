@@ -552,18 +552,6 @@ struct Shared {
     std::atomic<u64> held_verify_checks{};      ///< Mirror hits re-asked under the lock (verify)
     std::atomic<u64> held_verify_disagree{};    ///< ... where the locked question did not say held
     std::atomic<u64> held_verify_disagree_total{}; ///< The same, never taken by a window: process total
-    // docs/critical-path-study.md 10.53 item 2 and 10.54 (EXP35), held_write_answer=collect-clean|collect-all, counted at the
-    // medium level and only in those modes.
-    std::atomic<u64> held_collected{};          ///< Writes collected without the lock that the mirror did not cover
-    std::atomic<u64> held_acquires{};           ///< Semaphore acquires of the puller
-    std::atomic<u64> held_acquires_unapplied{}; ///< ... with a collected write not applied (ForEachHeld not empty, or PendingApplies != 0)
-    std::atomic<u64> held_apply_skipped{};      ///< OnCachedWrites batches (collect modes) that did not catch R up: no GPU-modified range
-    std::atomic<u64> held_apply_caught_up{};    ///< ... and those that did (10.56 item 1)
-    // docs/critical-path-study.md 10.65.1 piece 4, the clean-page memo of core/memory.cpp (collect modes, medium level).
-    std::atomic<u64> held_memo_hits{};          ///< Writes the memo held with no question (the page still queued whole)
-    std::atomic<u64> held_memo_misses{};        ///< Writes that fit in a page and missed the memo (the question was made)
-    std::atomic<u64> held_clean_pages{};        ///< Clean pages queued whole (GPUDirtyMemoryManager::CollectPage)
-    std::atomic<u64> held_clean_became_gpu{};   ///< ... GPU-modified when applied (every level; expected 0)
     // BufferCache::IsRegionGpuModified (under the buffer cache lock, any thread).
     // Calls the front queues around command lists (any thread runs them without the split).
     std::atomic<u64> list_start{};   ///< GPU::InvalidateGPUCache: applying held guest writes

@@ -60,10 +60,6 @@ GROUPS = [
             "any-acquire-past-space-false": ("        if (last >= Pages) {\n            return true;\n        }\n        for (std::uint64_t page = first; page <= last;) {",
                                              "        if (last >= Pages) {\n            return false;\n        }\n        for (std::uint64_t page = first; page <= last;) {"),
             "any-synchronized-not-any-acquire": ("        return AnyAcquire(address, size);\n", "        return Test(address) && size != 0;\n"),
-            # 10.65.1 piece 3: Mark tells its caller that a bit went from 0 to 1 (the clean-page memo's GPU epoch).
-            "mark-set-new-never": ("                if (set_new != nullptr) {\n                    *set_new = true;", "                if (set_new != nullptr) {\n                    *set_new = false;"),
-            "mark-set-new-always": ("    std::uint64_t Mark(std::uint64_t address, std::uint64_t size,\n                       std::memory_order order = std::memory_order_relaxed, bool* set_new = nullptr) {\n        if (size == 0) {",
-                                    "    std::uint64_t Mark(std::uint64_t address, std::uint64_t size,\n                       std::memory_order order = std::memory_order_relaxed, bool* set_new = nullptr) {\n        if (set_new != nullptr) {\n            *set_new = true;\n        }\n        if (size == 0) {"),
             "mark-ordered-sets-no-bit": ("                word.fetch_or(mask, order);", "                word.fetch_or(mask & 0, order);"),
             "memo-matches-address-only": ("if (slot.address == address && slot.size == size) {",
                                           "if (slot.address == address) {"),
@@ -134,11 +130,7 @@ GROUPS = [
         "tag": "[gpu-written-registry]",
         "mutations": {
             "list-piece-not-clipped": ("            list_pages.ForEachInRange(address, size, std::forward<Func>(func));", "            func(address, address + size);"),
-            "bits-not-marked": ("            written.bit_words = pages->Mark(address, size, std::memory_order_relaxed, &set_new);\n", ""),
-            # 10.65.1 piece 3: a new GPU-written page moves the clean-page memo's GPU epoch, and only a new one.
-            "gpu-epoch-not-bumped": ("                SessionCleanMemoGpuEpoch().fetch_add(1, std::memory_order_release);\n", ""),
-            "gpu-epoch-bumped-by-every-mark": ("            if (set_new) {\n                // docs/critical-path-study.md 10.65.1 piece 3",
-                                               "            if (true) {\n                // docs/critical-path-study.md 10.65.1 piece 3"),
+            "bits-not-marked": ("            written.bit_words = pages->Mark(address, size);\n", ""),
             "provenance-not-added": ("            gpu_written_words.Add(address, size);\n", ""),
             # The pure stand-in of "a download erases gpu_written_words" (the real download is the contract harness's).
             "provenance-erased-at-registration": ("                list_pages.Add(page, GpuWrittenList::PageSize);\n",
