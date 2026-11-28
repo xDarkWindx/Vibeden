@@ -1522,6 +1522,203 @@ std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipeline() {
     return pipeline;
 }
 
+std::unique_ptr<GraphicsPipeline> PipelineCache::CreateGraphicsPipelineNoDisk(const GraphicsPipelineCacheKey& key) {
+    // The body of CreateGraphicsPipeline() for another key whose programs the current registers name (occl_lean's
+    // sibling: graphics_key's with the pixel program left out), without the disk cache: a sibling is made again in each
+    // session that asks for it, and the disk cache keeps only the keys the game drew.
+    GraphicsEnvironments environments;
+    GetGraphicsEnvironments(environments, key.unique_hashes);
+    main_pools.ReleaseContents();
+    return CreateGraphicsPipeline(main_pools, key, environments.Span(), nullptr, true);
+}
+
+namespace {
+namespace OcclLean = VideoCommon::OcclLean;
+
+/// occl_lean: the registers video_core/occl_lean.h reads, as E's engine has them at the draw.
+OcclLean::RegsFacts OcclRegsFacts(const Maxwell& regs) {
+    static_assert(static_cast<u32>(Maxwell::ComparisonOp::Always_GL) == OcclLean::kAlwaysGL);
+    static_assert(static_cast<u32>(Maxwell::ComparisonOp::Always_D3D) == OcclLean::kAlwaysD3D);
+    static_assert(Maxwell::NumRenderTargets == OcclLean::kTargets);
+    OcclLean::RegsFacts facts;
+    facts.counting = regs.zpass_pixel_count_enable != 0;
+    facts.alpha_to_coverage = regs.anti_alias_alpha_control.alpha_to_coverage != 0;
+    facts.alpha_to_one = regs.anti_alias_alpha_control.alpha_to_one != 0;
+    facts.alpha_test_enabled = regs.alpha_test_enabled != 0;
+    facts.alpha_test_func = static_cast<u32>(regs.alpha_test_func);
+    facts.color_mask_common = regs.color_mask_common != 0;
+    const auto& control = regs.rt_control;
+    facts.rt_count = control.count;
+    // rt_control.Map(slot), read once (Map builds its table on each call).
+    facts.rt_map = {static_cast<u8>(control.target0.Value()), static_cast<u8>(control.target1.Value()),
+                    static_cast<u8>(control.target2.Value()), static_cast<u8>(control.target3.Value()),
+                    static_cast<u8>(control.target4.Value()), static_cast<u8>(control.target5.Value()),
+                    static_cast<u8>(control.target6.Value()), static_cast<u8>(control.target7.Value())};
+    for (size_t index = 0; index < OcclLean::kTargets; ++index) {
+        facts.rt_has_format[index] = regs.rt[index].format != Tegra::RenderTargetFormat::NONE;
+        const auto& mask = regs.color_mask[index];
+        facts.color_masks[index] = static_cast<u8>(mask.R.Value() | (mask.G.Value() << 1) | (mask.B.Value() << 2) |
+                                                   (mask.A.Value() << 3));
+    }
+    return facts;
+}
+
+using OcclSizesRow = std::array<u32, VideoCommon::NUM_GRAPHICS_UNIFORM_BUFFERS>;
+OcclLean::VertexSide<OcclSizesRow> OcclVertexSide(const GraphicsPipeline& pipeline) {
+    return OcclLean::VertexSide<OcclSizesRow>{
+        .dynamic_vertex_input = pipeline.HasDynamicVertexInput(),
+        .texel_buffers = pipeline.HasTexelBuffers(),
+        .split_body = pipeline.UsesSplitBody(),
+        .descriptor_buffer = pipeline.UsesDescriptorBuffer(),
+        .mesh = pipeline.IsMeshPipeline(),
+        .infos = pipeline.StageInfos(),
+        .uniform_masks = pipeline.EnabledUniformBufferMasks(),
+        .uniform_sizes = pipeline.UniformBufferSizes(),
+    };
+}
+
+std::string OcclPrograms(const GraphicsPipelineCacheKey& key) {
+    std::string programs;
+    for (const u64 unique_hash : key.unique_hashes) {
+        if (unique_hash != 0) {
+            programs += fmt::format("{}{:016x}", programs.empty() ? "" : " ", unique_hash);
+        }
+    }
+    return programs;
+}
+
+constexpr u8 OcclClassValue(OcclLean::PipelineClass pipeline_class) {
+    return static_cast<u8>(static_cast<u8>(pipeline_class) + 1);
+}
+} // Anonymous namespace
+
+GraphicsPipeline* PipelineCache::FindOrMakeOcclSibling(GraphicsPipeline& full, u64 frame_tick) {
+    auto& cells = OcclLean::counters.cells;
+    GraphicsPipelineCacheKey key = full.Key();
+    key.unique_hashes[5] = 0;
+    if (const auto it = graphics_cache.find(key); it != graphics_cache.end()) {
+        if (!it->second) {
+            // The key's own build was refused (a null entry): no sibling for this pipeline.
+            OcclLean::Counters::Add(cells.failed);
+            full.occl_class = OcclClassValue(OcclLean::PipelineClass::Failed);
+            return nullptr;
+        }
+        OcclLean::Counters::Add(cells.found);
+        return it->second.get();
+    }
+    if (translating_graphics.contains(key)) {
+        return nullptr; // a worker translates it for a draw of its own: found later
+    }
+    // The environments come from the current registers: only while they name full's programs. One a frame on E.
+    if (graphics_key.unique_hashes != full.Key().unique_hashes || occl_made_frame == frame_tick) {
+        return nullptr;
+    }
+    occl_made_frame = frame_tick;
+    std::unique_ptr<GraphicsPipeline> made;
+    try {
+        made = CreateGraphicsPipelineNoDisk(key);
+    } catch (const std::exception& exception) {
+        LOG_ERROR(Render_Vulkan, "[OcclLean] the pixel-less pipeline of programs {}: {}; the full one keeps drawing",
+                  OcclPrograms(full.Key()), exception.what());
+        made.reset();
+    }
+    if (!made) {
+        // A refusal is said by CreateGraphicsPipeline (its log line); the full pipeline keeps drawing.
+        OcclLean::Counters::Add(cells.failed);
+        full.occl_class = OcclClassValue(OcclLean::PipelineClass::Failed);
+        return nullptr;
+    }
+    OcclLean::Counters::Add(cells.made);
+    GraphicsPipeline* const pointer = made.get();
+    graphics_cache.emplace(key, std::move(made));
+    return pointer;
+}
+
+GraphicsPipeline* PipelineCache::OcclLeanPipeline(GraphicsPipeline* full, const Maxwell& regs, OcclLean::Mode mode,
+                                                  u64 frame_tick) {
+    using OcclLean::PipelineClass;
+    constexpr size_t pixel_stage = Maxwell::MaxShaderStage - 1;
+    OcclLean::Counters& counters = OcclLean::counters;
+    auto& cells = counters.cells;
+    OcclLean::Counters::Add(cells.draws);
+    const OcclLean::RegsVerdict verdict = OcclLean::ClassifyRegs(OcclRegsFacts(regs));
+    if (verdict.counting) {
+        OcclLean::Counters::Add(cells.counting);
+    }
+    if (!verdict.colour_off) {
+        return full;
+    }
+    OcclLean::Counters::Add(cells.colour_off);
+    if (verdict.refused) {
+        OcclLean::Counters::Add(cells.regs_refused);
+        return full;
+    }
+    if (full->occl_class == 0) {
+        const GraphicsPipelineCacheKey& key = full->Key();
+        const OcclLean::PipelineFacts facts{
+            .has_pixel = key.unique_hashes[5] != 0,
+            .mesh = full->IsMeshPipeline(),
+            // The alpha test is emulated in the pixel program (MakeRuntimeInfo); dual source blending names its second
+            // output.
+            .key_alpha_test_always = key.state.alpha_test_func.Value() ==
+                                     FixedPipelineState::PackComparisonOp(Maxwell::ComparisonOp::Always_GL),
+            .dual_source_blend = key.state.attachment0_dual_source_blend != 0,
+        };
+        full->occl_class = OcclClassValue(OcclLean::ClassifyPipeline(facts, full->StageInfos()[pixel_stage]));
+    }
+    const auto pipeline_class = static_cast<PipelineClass>(full->occl_class - 1);
+    if (pipeline_class != PipelineClass::Lean) {
+        counters.NoteClass(pipeline_class);
+        return full;
+    }
+    counters.NoteLean(OcclLean::PixelResources(full->EnabledUniformBufferMasks()[pixel_stage],
+                                               full->StageInfos()[pixel_stage]));
+    if (mode == OcclLean::Mode::Dry) {
+        return full;
+    }
+    GraphicsPipeline* sibling = full->occl_sibling;
+    if (sibling == nullptr) {
+        sibling = FindOrMakeOcclSibling(*full, frame_tick);
+        if (sibling == nullptr) {
+            if (full->occl_class == OcclClassValue(PipelineClass::Lean)) {
+                OcclLean::Counters::Add(cells.not_ready); // the budget or a worker: later
+            }
+            return full;
+        }
+        OcclLean::Counters::Add(cells.compared);
+        if (!OcclLean::VertexSideSame(OcclVertexSide(*full), OcclVertexSide(*sibling))) {
+            OcclLean::Counters::Add(cells.differ);
+            full->occl_class = OcclClassValue(PipelineClass::VertexDiffers);
+            static Common::LogBudget budget{8};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_WARNING(Render_Vulkan,
+                            "[OcclLean] the pixel-less pipeline of programs {} has another vertex side; the full one "
+                            "keeps drawing ({} so far)",
+                            OcclPrograms(full->Key()), note.total);
+            }
+            return full;
+        }
+        full->occl_sibling = sibling;
+    }
+    if (sibling->BuildFailed()) [[unlikely]] {
+        // MakePipeline threw (said there): the sibling has no handle.
+        OcclLean::Counters::Add(cells.failed);
+        full->occl_sibling = nullptr;
+        full->occl_class = OcclClassValue(PipelineClass::Failed);
+        return full;
+    }
+    if (!sibling->IsBuilt()) {
+        OcclLean::Counters::Add(cells.not_ready); // no wait: the full pipeline draws meanwhile
+        return full;
+    }
+    if (mode != OcclLean::Mode::On) {
+        OcclLean::Counters::Add(cells.ready_unused); // verify: the full pipeline still draws
+        return full;
+    }
+    OcclLean::Counters::Add(cells.drawn_lean);
+    return sibling;
+}
+
 void PipelineCache::SerializeGraphicsPipeline(const GraphicsPipelineCacheKey& key,
                                               GraphicsEnvironmentArray envs) {
     serialization_thread.QueueWork([this, key, envs = std::move(envs)] {

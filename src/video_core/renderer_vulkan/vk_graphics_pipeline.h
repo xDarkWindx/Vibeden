@@ -227,6 +227,33 @@ public:
         return split_body;
     }
 
+    /// docs/critical-path-study.md 10.65.2 (occl_lean): what PipelineCache::OcclLeanPipeline reads of a pipeline.
+    [[nodiscard]] const GraphicsPipelineCacheKey& Key() const noexcept {
+        return key;
+    }
+    [[nodiscard]] const std::array<Shader::Info, NUM_STAGES>& StageInfos() const noexcept {
+        return stage_infos;
+    }
+    [[nodiscard]] const std::array<u32, 5>& EnabledUniformBufferMasks() const noexcept {
+        return enabled_uniform_buffer_masks;
+    }
+    [[nodiscard]] const VideoCommon::UniformBufferSizes& UniformBufferSizes() const noexcept {
+        return uniform_buffer_sizes;
+    }
+    [[nodiscard]] bool UsesDescriptorBuffer() const noexcept {
+        return uses_descriptor_buffer;
+    }
+    /// Whether the driver build ended (IsBuilt) and failed (MakePipeline threw: the handle is null). The acquire of
+    /// is_built orders the failure flag stored before it.
+    [[nodiscard]] bool BuildFailed() const noexcept {
+        return is_built.load(std::memory_order_acquire) && build_failed.load(std::memory_order_relaxed);
+    }
+    /// occl_lean, E only (TryPostDraw): the class of this pipeline as OcclLean::PipelineClass + 1 (0: not classified
+    /// yet), and its pixel-less sibling once found and compared. The sibling lives in the same graphics_cache, which
+    /// never removes an entry while the cache lives, so the pointer lives as long as this pipeline.
+    u8 occl_class{0};
+    GraphicsPipeline* occl_sibling{nullptr};
+
 private:
     template <typename Spec>
     bool ConfigureImpl(bool is_indexed);
@@ -308,6 +335,7 @@ private:
     std::condition_variable build_condvar;
     std::mutex build_mutex;
     std::atomic_bool is_built{false};
+    std::atomic_bool build_failed{false}; ///< stored before is_built when MakePipeline throws (BuildFailed)
     bool uses_push_descriptor{false};
     bool uses_descriptor_buffer{false};
     /// The pipeline takes the split body (docs/draw-path-plan.md 24.3): the entry ranges tile the layout and no stage has
