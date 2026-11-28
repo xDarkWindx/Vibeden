@@ -166,26 +166,6 @@ Teste dirigido para o Windows: com a varredura atualizada, abrir a entrada que a
 
 O editor de metadados de NUP fica para uma etapa futura.
 
-### 3d.3 Desenho fechado: teclado na tela e retorno ao frontend (planejador, 2026-11-25)
-
-Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3d-D1` aceita (`qt_config.cpp:252`). Classe: **contrato**.
-
-1. **Consumo antes do jogo (`3d-B1`; `hotkeys.cpp:189`, `npad.cpp:443`):**
-   - Interceptador síncrono na leitura de botões em `EmulatedController` / antes de `npad.cpp:443`, separado por dispositivo (`Player1` e `Handheld`): ao fechar a sequência configurada de `"Return to Frontend"`, suprime os bits da sequência para o jogo, trava a entrega ao jogo naquele dispositivo e enfileira a abertura do menu com a geração da sessão.
-   - Combinação parcial solta antes de fechar entrega normal ao jogo; desconexão do dispositivo limpa o estado retido. Na retomada ao jogo, a entrega ao jogo só reabre após soltura de todos os botões retidos naquele dispositivo; `ControllerRouter::StopRepeat()` limpa qualquer repetição.
-2. **Máquina de estados única (`3d-B2`; `main_window.cpp:2126, 2260, 3159`, `theme_host.cpp:133`):**
-   - `FrontendReturnState` (`Idle`, `InGame`, `InFrontendMenu`) em `MainWindow`, guardando `paused_by_return`, `was_fullscreen`, `single_window` e `session_gen`.
-   - `EnterFrontendMenu` (só em `InGame` com `session_gen` atual): preserva pausa prévia do usuário (só pausa se rodando), sai de fullscreen temporariamente se `was_fullscreen`, abre menu com ações explícitas (**Continuar**, **Configurações**, **Parar jogo**); em janela única não exibe `LibrarySurface` oculta — foca o menu/janela; em janela separada foca a janela principal.
-   - `LeaveFrontendMenu(resume)`: `Continuar`, `B` ou `OnPauseContinueGame` (`:3159`) passam pela mesma transição — fecham o menu, restauram fullscreen se `was_fullscreen`, focam `render_window`, armam a guarda de soltura de `3d-B1` e só retomam se `paused_by_return`. Parada cancelada mantém estado; limpeza definitiva e incremento de `session_gen` ocorrem no término real (`:2260`), descartando eventos enfileirados de sessão anterior.
-3. **Teclado na tela e modal exclusivo (`3d-B3`; `controller_router.cpp:151`, `game_list.cpp:210`):**
-   - `SearchKeyboard` (`src/yuzu/theme/search_keyboard.{h,cpp}`): `QDialog` modal leve com `A`–`Z`, `0`–`9`, `Espaço`, `Apagar`, `Limpar`, `Concluir` (`tr()` + `RetranslateUI`, sem tamanho fixo apertado para 150%).
-   - Com `QApplication::activeModalWidget() != nullptr`, `ControllerRouter::Press` encaminha **apenas** setas, `A` e `B` ao modal e ignora `X`, `Y`, `L`, `R`, `Minus`, `Plus` (`X` repetido não reabre modal nem dispara ação global).
-   - `open_search` (`X`): se `SearchPart()` estiver oculto ou ausente do tema, mostra o campo transitório (`SetFilterVisible(true)`) antes de abrir `SearchKeyboard`. `SearchKeyboard` guarda `QPointer<QWidget> return_focus` e, tanto em `B` quanto em `Concluir`, devolve foco ao acionador vivo ou a `game_list->CurrentView()`. Teclado físico em `GameListSearchField` não abre o modal nem dispara boot acidental.
-4. **Persistência de atalho (`3d-D1`; `qt_config.cpp:252`):** registrar `"Return to Frontend"` em `UISettings::default_hotkeys` (vazio por padrão) com ida e volta por Configurar atalhos (vazio e conflito).
-5. **Testes (`qt-library-harness` + teste do filtro de entrada):**
-   - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
-   - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
-
 ### Entrega 4.0 Prova "vitrine" (planejador, 2026-11-19; referência do usuário: Art Book Next no ES-DE)
 
 Tela alvo: logo e sinopse à esquerda, captura à direita esvaecendo no fundo, faixa de capas embaixo e barra de dicas do controle. A gramática da v1 cobre a composição (`column`, `row`, `grow`, `collection` `carousel` com `neighborScale: 1` e `overlap: 0`, `hints`). Faltam quatro peças, que entram na entrega 4 (decidido; não é cópia do tema do ES-DE, só a mesma ideia de layout):
@@ -261,62 +241,36 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 4a.9 Fechamento do parecer 4a.8 (planejador, 2026-11-27)
+### 4a.12 Encerramento de 4a (planejador, 2026-11-28)
 
-Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do usuário por delta cirúrgico; `4a.6` e `4a.7` arquivadas no registro). Delta dirigido ao codador:
+Entrega **4a aprovada e encerrada na nuvem** (`8654174..1543ce4`, parecer `4a.11` em `8c7d168`; `4a.8`–`4a.11` arquivadas no registro). Deixa `4a-D3` (`visualRect` em grade/carrossel em coleções grandes) registrada sem bloqueio; só medir se a rolagem mostrar atraso. Faltam build MSVC e validação visual no Windows (`windows-pending.md`).
 
-1. **`4a-B1` (`theme_host.cpp:108-122`):** nas ações de variante em `ThemeHost::ShowFilterMenu`, checar `ApplyProblem` retornado por `Apply`, registrar `LOG_ERROR` e informar o erro ao usuário (sinal ou aviso) mantendo a composição ativa intacta.
-2. **`4a-B3` (`manifest.cpp:1082`):** em `ResolveLayout`, passar um coletor `std::vector<Warning>` para `BuildLayoutSet` ao popular `resolved_cache`, expondo os avisos de clamp composto (caminho, valor lido e usado) uma única vez por combinação (sem duplicar em resize) e logando-os na aplicação.
-3. **`4a-B4` (`package.cpp:229-234`, `main_window.cpp:1043-1073`):** (a) alinhar `ValidatePackageSources` com `DecodeFileBounded` para que `package:` em `image.sources` recuse `.svg` na carga (mantendo `.svg` apenas para ícones); (b) em `MainWindow::ApplyTheme`, quando for recarga (`!allow_layer_recovery`), validar contra a escolha ativa em memória (`theme_host->Current()`) em vez de reler `appearance_choice`, recusando se a variante ativa sumiu do pacote. Cobrir SVG obrigatório e variante ativa ausente no reload.
-4. **`4a-B5` (`media_provider.cpp:419-427`):** mover o avanço de `next_seq`/`latest_seq_by_slot` para antes da recusa de `encoded_icon_bytes.size() > MaxInputBytes`, invalidando pendentes antigos do mesmo `(receiver, slot_id)`. Cobrir com teste de recusa após pedido pendente.
-5. **`4a-B7` (`game_list.cpp:723-780`):** não enfileirar toda a coleção de uma vez em `ScheduleLegacyIcons`; solicitar ícones sob demanda para os itens visíveis no viewport atual e re-solicitar ao rolar (para itens ainda sem `DecorationRole`), garantindo entrega após saturação da fila de 64 e mantendo zero pedidos quando `game_icon_size == 0` / vista textual. Cobrir coleção > 64 itens, rolagem e vista textual sem pedidos.
+### 4b.1 Rascunho de desenho: widgets visuais, Estúdio, Sala e Vitrine (planejador, 2026-11-28)
 
-### 4a.10 Relato: cinco bloqueios do delta 4a (codador, 2026-11-28; `f84c11e..1543ce4`)
+Classe: **contrato** (mexe no construtor de árvores `BuildHost`, na projeção/delegate de `GameList`, no carrossel projetivo e no catálogo de pacotes embutidos). Constrói sobre a base de `4a` (`manifest.h`, `media_provider.{h,cpp}`, `theme_host.{h,cpp}`).
 
-| Campo | Resultado |
-| --- | --- |
-| Item | `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`, cinco commits na `ui/temas-v1`. |
-| Harnesses | `theme-manifest-harness`: 171 asserções, 22 casos de esquema e `path_lint` em 31 arquivos. `qt-library-harness`: 9 casos por escala, 1.124 asserções a 100% e 1.138 a 150%. `qt_lint.py` passou. |
-| Mutações | 6 de 6 falharam por asserção. O controle passou. As mutações de B4 cobriram separadamente a aceitação de SVG em uma fonte obrigatória e a leitura da preferência salva na recarga. |
-| MSVC | `sh tools/msvc-check/run.sh c87b428`: 10 arquivos conferidos, 0 achados. |
-| Não compilou na nuvem | Nenhum dos arquivos do delta ficou sem conferência sintática. |
-| Só o Windows confirma | Build MSVC e comportamento visual dos temas em execução. |
-| Custo esperado | O delta se limita ao frontend e à carga de temas e ícones. |
-| Lacunas locais decididas | A biblioteca limita os pedidos próprios de ícones a dois em paralelo e usa a conclusão para voltar a verificar o viewport atual. |
-| Parei por | Fim da entrega. |
-
-**Leitura do planejador (2026-11-28).** Veredito: segue ao revisor (`4a.11`). Conferi: 5 commits cirúrgicos por item (`4c0f7ea..1543ce4`), diff em `src/` alinhado a `4a.9`, `theme-manifest-harness` rodado aqui (171 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (6 commits) e `code_index` com 0 problemas; 6/6 mutações e `msvc-check` (10/10, 0 achados) registrados no relato. Discordo de: nada que bloqueie.
-
-### 4a.11 Parecer do delta sobre `1543ce4` (revisor, 2026-11-28)
-
-**Veredito:** aprovado. [B] abertos: nenhum. Fechados nesta rodada `4a-B1`, `4a-B3`,
-`4a-B4`, `4a-B5` e `4a-B7`.
-
-- `4a-B1`: o caso de `tilt` ativo e variante `tree` verifica o erro pelo menu
-  e a preservação da composição. O sinal de `ThemeHost::SelectLibraryVariant`
-  chega ao aviso de `MainWindow::InitializeTheme`.
-- `4a-B3`: a fixture confere mínimo lido 200, aplicado 150 e caminho JSON.
-  A consulta de resize preserva o aviso para `ThemeHost::Apply`, que o registra
-  uma vez por combinação resolvida.
-- `4a-B4`: `ValidatePackageSources` recusa SVG obrigatório na carga e
-  `ValidateStyleResources` mantém suporte a SVG para ícones.
-  `OnReloadTheme` valida a escolha ativa pela recarga transacional. O caso
-  com a variante removida verifica a preservação da escolha, da raiz e do catálogo.
-- `4a-B5`: a recusa por excesso de bytes já invalida a resposta pendente para o
-  mesmo receptor e slot. O caso registrado verifica que a resposta antiga não publica.
-- `4a-B7`: o caso com 75 itens verifica a entrega após rolagem sem descarte na fila
-  e zero decodificações adicionais em modo textual e com tamanho zero. A leitura de
-  `GameList::RequestVisibleLegacyIcons` confirma o limite de dois pedidos e o
-  reagendamento ao rolar e ao liberar um slot.
-- **[D] 4a-D3:** em grade e carrossel, `GameList::RequestVisibleLegacyIcons`
-  pode chamar `visualRect` em toda a projeção a cada passagem, inclusive depois
-  de decodificar um ícone. O custo em coleções grandes segue sem medida.
-  Se a rolagem mostrar atraso, medir e considerar enumerar só a faixa visível.
-- **Fora do diff:** nada.
-
-**Rodou:** leitura de `4c0f7ea^..1543ce4` e dos casos e resultados de 4a.10,
-e `git diff --check`. **Não rodou:** validações já registradas em 4a.10.
-Build MSVC e teste visual seguem pendentes no Windows.
+1. **Folhas de composição, tamanho fino, destaque e busca (`host.{h,cpp}`, `theme_host.{h,cpp}`, `search_field.{h,cpp}`):**
+   - `BuiltLayer` deixa de descartar `Details`, `Text`, `Image` e `Hints` (`host.cpp:61-66`) e passa a expor os widgets ligados à seleção ativa (com atualização por sinal de seleção da `GameList`, sem reindexar a coleção) e a barra `Hints`.
+   - `minSize` / `maxSize` (`Node::min_size`/`max_size`, px lógicos; `0` = sem limite): aplicados via `setMinimumSize`/`setMaximumSize` em qualquer nó. Se a soma dos mínimos comprimir algum nó na janela, registrar `LOG_WARNING` único por combinação/tamanho com caminho JSON.
+   - `actions` com `emphasis == Emphasis::Primary`: marca o botão com propriedade Qt (`themeEmphasis="primary"`) estilizada no QSS com `accent` (ou `accentGradient` quando definido) e texto de contraste AA.
+   - `search`: exibe o atalho ativo do comando de busca (quando configurado) como dica visível no `GameListSearchField`.
+   - `details`: container que acompanha a seleção ativa (recolhe ou mostra estado neutro quando a coleção está vazia). `text`: lê `title`, `description` (`DescriptionRole`), `programId`, `fileType`, `size`, `playTime` ou `ordinal`; **quando o valor estiver vazio (como `description` ausente), oculta o widget (`setVisible(false)`)** para recolher o espaçamento. `image`: pede ao `MediaProvider` com `sources`, `fit`, `align`, `effects`, tamanho lógico do widget e `devicePixelRatioF()`, re-pedindo em resize; com `accentFrom: "cover"`, aplica a cor retornada no escopo local (ou cai em `style.accent`). `hints`: barra horizontal traduzível (`tr()`) montada a partir da tabela de ações do controle (`ControllerRouter` / `pad.h`), sem texto codificado por tema.
+2. **Vista `list` plana e delegate parametrizado (`host.cpp:50-52`, `game_list.{h,cpp}`, `game_card.{h,cpp}`, `game_tree.{h,cpp}`):**
+   - `View::List` passa a usar `QListView` em `ListMode` sobre a mesma `GameListProjection` (preservando seleção, foco, filtro e ordenação). Quando `rowFields` omite `icon` (ou em `list` puramente textual), faz **zero** pedidos ao `MediaProvider`.
+   - `rowFields` (em `tree`, `list`, `grid` e `carousel`) e `cardRows` (em `tree`/`list`): o delegate lê os papéis existentes (`DisplayRole`, `ProgramIdRole`, `FileTypeRole`, `SizeRole`, `PlayTimeRole`, `IconSourceRole` e `row + 1` para `ordinal`), distribui nas linhas 1 e 2 com `align` (`start`/`end`). Quando `rowFields` está vazio em `tree`/`grid`/`carousel`, mantém o desenho atual do Clássico sem regressão.
+   - Sem efeitos por quadro na pintura: `accentGradient` e `focusGlow` (`> 0`) pré-renderizados em cache por `(tamanho físico, cores, raio, DPR)`; moldura `frame` (9 fatias) fatiada uma vez por `(imagem, tamanho, DPR)`; `accentFrom: "cover"` lido do resultado já decodificado pelo `MediaProvider`.
+3. **Carrossel em profundidade e perspectiva (`carousel.{h,cpp}`, `game_card.{h,cpp}`):**
+   - Ativado em `GameCarousel` quando o nó `collection` (`view: carousel`) configura `focusAnchor != 0.5`, `neighborScale < 1.0`, `overlap > 0`, `visibleNeighbors` diferente do plano, `tilt != 0` ou `tiltStep != 0`; nos demais casos mantém a faixa plana atual.
+   - Geometria e ordem de pintura: item selecionado centrado em `focusAnchor` da largura útil; vizinhos até `visibleNeighbors` de cada lado escalados por `pow(neighborScale, dist)` e aproximados por `overlap`; pintura das bordas para o centro (**focado desenhado por último**).
+   - Perspectiva (`tilt`, `tiltStep`): `QTransform` projetivo (`rotate(angle, Qt::YAxis)`) sobre o cartão pré-renderizado; com seleção parada, cache do cartão transformado por `(index, dist, size, dpr)`.
+   - Coerência de interação (`6` e `4.0d`): `indexAt(point)` testa os itens visíveis na **ordem inversa da pintura** (focado primeiro) usando a inversa do `QTransform` projetivo; `visualRect(index)` devolve o retângulo envolvente transformado. Com movimento reduzido (`ReduceMotion`), a seleção e a rolagem saltam imediatamente preservando a hierarquia de tamanhos.
+4. **Pacotes oficiais Estúdio e Sala + `options` no menu (`src/yuzu/theme/packages/{studio,living-room}/theme.json`, `themes.qrc`, `catalog.cpp`, `theme_host.{h,cpp}`):**
+   - Embutir `studio` (**Estúdio**: barra superior com busca e filtros, grade de capas + painel lateral `details` com `image`/`text`/`actions` `emphasis: primary`, variante `titles` em `list` sem `icon`, breakpoint estreito que oculta/empilha `details`, `options` de esquema de cor) e `living-room` (**Sala**: arte de fundo com `fade`/`dim`, `title`, `description` recolhível e `play` primário sobre `collection` `carousel` em profundidade, mais `hints` no rodapé e `options` de esquema/arte).
+   - Ambos entram em `themes.qrc` e são carregados pelo mesmo `ParseManifest`/`LoadPackage` do catálogo (zero `if` por nome ou ID de tema no C++).
+   - `ThemeHost::ShowFilterMenu` passa a expor os `OptionGroup` da camada ativa como submenus marcáveis (preservando ordem declarada), aplicando por `Apply` com o mesmo diagnóstico `VariantApplyFailed` de `4a-B1`.
+5. **Testes (`theme-manifest-harness` e `qt-library-harness`):**
+   - `theme-manifest-harness`: validar `classic`, `studio`, `living-room` e fixture `vitrine` (0 erros; combinações de variantes, `options` e breakpoints resolvem sem conflito).
+   - `qt-library-harness` (100% e 150%): (a) `details`/`text`/`image`/`hints` acompanham a seleção, `description` ausente recolhe (`!isVisible()`), `minSize`/`maxSize`, `emphasis: primary` e atalho visível em `search`; (b) `studio` variante `titles` (`list` sem `icon`) faz zero pedidos ao `MediaProvider`; (c) `living-room` carrossel em profundidade + `tilt`: ordem de pintura (focado por último), clique em área sobreposta/inclinada via `indexAt` bate com `visualRect`, movimento reduzido salta imediato mantendo hierarquia; (d) combinações cruzadas (`classic` UI + `living-room` library e `studio` UI + `classic` library) preservam seleção e foco sem reindexar; (e) troca de `options` no menu aplica e rejeita conflito com diagnóstico. Mutações caem.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

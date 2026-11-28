@@ -1396,3 +1396,83 @@ Todos os `[B]` (`4a-B1` a `4a-B7`) e as duas `[D]` (`4a-D1` e `4a-D2`) conferido
 `git diff --check`. B2, B6, D1 e D2 conferidos por leitura e pelos casos registrados em 4a.7.
 **Não rodou:** validações já registradas, build MSVC e teste visual no Windows.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 3d.3 Desenho fechado: teclado na tela e retorno ao frontend (planejador, 2026-11-25)
+
+Substitui `3d.1` (arquivado). Todos os `[B]` conferidos no código e aceitos; `3d-D1` aceita (`qt_config.cpp:252`). Classe: **contrato**.
+
+1. **Consumo antes do jogo (`3d-B1`; `hotkeys.cpp:189`, `npad.cpp:443`):**
+   - Interceptador síncrono na leitura de botões em `EmulatedController` / antes de `npad.cpp:443`, separado por dispositivo (`Player1` e `Handheld`): ao fechar a sequência configurada de `"Return to Frontend"`, suprime os bits da sequência para o jogo, trava a entrega ao jogo naquele dispositivo e enfileira a abertura do menu com a geração da sessão.
+   - Combinação parcial solta antes de fechar entrega normal ao jogo; desconexão do dispositivo limpa o estado retido. Na retomada ao jogo, a entrega ao jogo só reabre após soltura de todos os botões retidos naquele dispositivo; `ControllerRouter::StopRepeat()` limpa qualquer repetição.
+2. **Máquina de estados única (`3d-B2`; `main_window.cpp:2126, 2260, 3159`, `theme_host.cpp:133`):**
+   - `FrontendReturnState` (`Idle`, `InGame`, `InFrontendMenu`) em `MainWindow`, guardando `paused_by_return`, `was_fullscreen`, `single_window` e `session_gen`.
+   - `EnterFrontendMenu` (só em `InGame` com `session_gen` atual): preserva pausa prévia do usuário (só pausa se rodando), sai de fullscreen temporariamente se `was_fullscreen`, abre menu com ações explícitas (**Continuar**, **Configurações**, **Parar jogo**); em janela única não exibe `LibrarySurface` oculta — foca o menu/janela; em janela separada foca a janela principal.
+   - `LeaveFrontendMenu(resume)`: `Continuar`, `B` ou `OnPauseContinueGame` (`:3159`) passam pela mesma transição — fecham o menu, restauram fullscreen se `was_fullscreen`, focam `render_window`, armam a guarda de soltura de `3d-B1` e só retomam se `paused_by_return`. Parada cancelada mantém estado; limpeza definitiva e incremento de `session_gen` ocorrem no término real (`:2260`), descartando eventos enfileirados de sessão anterior.
+3. **Teclado na tela e modal exclusivo (`3d-B3`; `controller_router.cpp:151`, `game_list.cpp:210`):**
+   - `SearchKeyboard` (`src/yuzu/theme/search_keyboard.{h,cpp}`): `QDialog` modal leve com `A`–`Z`, `0`–`9`, `Espaço`, `Apagar`, `Limpar`, `Concluir` (`tr()` + `RetranslateUI`, sem tamanho fixo apertado para 150%).
+   - Com `QApplication::activeModalWidget() != nullptr`, `ControllerRouter::Press` encaminha **apenas** setas, `A` e `B` ao modal e ignora `X`, `Y`, `L`, `R`, `Minus`, `Plus` (`X` repetido não reabre modal nem dispara ação global).
+   - `open_search` (`X`): se `SearchPart()` estiver oculto ou ausente do tema, mostra o campo transitório (`SetFilterVisible(true)`) antes de abrir `SearchKeyboard`. `SearchKeyboard` guarda `QPointer<QWidget> return_focus` e, tanto em `B` quanto em `Concluir`, devolve foco ao acionador vivo ou a `game_list->CurrentView()`. Teclado físico em `GameListSearchField` não abre o modal nem dispara boot acidental.
+4. **Persistência de atalho (`3d-D1`; `qt_config.cpp:252`):** registrar `"Return to Frontend"` em `UISettings::default_hotkeys` (vazio por padrão) com ida e volta por Configurar atalhos (vazio e conflito).
+5. **Testes (`qt-library-harness` + teste do filtro de entrada):**
+   - Filtro de entrada: máscara entregue ao jogo na abertura e saída em `Player1` e `Handheld`, combinação parcial, desconexão e geração de sessão descartando evento velho.
+   - Modal: `X` abre (inclusive com busca oculta), `X` repetido/Y ignorados, setas + `A` filtram `GameList`, `B` e `Concluir` devolvem foco ao acionador vivo ou coleção, 100% e 150%, teclado físico sem boot acidental. Mutações caem. Windows confirma `ControllerShortcut` real em fullscreen e janela separada.
+
+### 4a.9 Fechamento do parecer 4a.8 (planejador, 2026-11-27)
+
+Todos os 5 `[B]` restantes foram conferidos no código e aceitos (decisão do usuário por delta cirúrgico; `4a.6` e `4a.7` arquivadas no registro). Delta dirigido ao codador:
+
+1. **`4a-B1` (`theme_host.cpp:108-122`):** nas ações de variante em `ThemeHost::ShowFilterMenu`, checar `ApplyProblem` retornado por `Apply`, registrar `LOG_ERROR` e informar o erro ao usuário (sinal ou aviso) mantendo a composição ativa intacta.
+2. **`4a-B3` (`manifest.cpp:1082`):** em `ResolveLayout`, passar um coletor `std::vector<Warning>` para `BuildLayoutSet` ao popular `resolved_cache`, expondo os avisos de clamp composto (caminho, valor lido e usado) uma única vez por combinação (sem duplicar em resize) e logando-os na aplicação.
+3. **`4a-B4` (`package.cpp:229-234`, `main_window.cpp:1043-1073`):** (a) alinhar `ValidatePackageSources` com `DecodeFileBounded` para que `package:` em `image.sources` recuse `.svg` na carga (mantendo `.svg` apenas para ícones); (b) em `MainWindow::ApplyTheme`, quando for recarga (`!allow_layer_recovery`), validar contra a escolha ativa em memória (`theme_host->Current()`) em vez de reler `appearance_choice`, recusando se a variante ativa sumiu do pacote. Cobrir SVG obrigatório e variante ativa ausente no reload.
+4. **`4a-B5` (`media_provider.cpp:419-427`):** mover o avanço de `next_seq`/`latest_seq_by_slot` para antes da recusa de `encoded_icon_bytes.size() > MaxInputBytes`, invalidando pendentes antigos do mesmo `(receiver, slot_id)`. Cobrir com teste de recusa após pedido pendente.
+5. **`4a-B7` (`game_list.cpp:723-780`):** não enfileirar toda a coleção de uma vez em `ScheduleLegacyIcons`; solicitar ícones sob demanda para os itens visíveis no viewport atual e re-solicitar ao rolar (para itens ainda sem `DecorationRole`), garantindo entrega após saturação da fila de 64 e mantendo zero pedidos quando `game_icon_size == 0` / vista textual. Cobrir coleção > 64 itens, rolagem e vista textual sem pedidos.
+
+### 4a.10 Relato: cinco bloqueios do delta 4a (codador, 2026-11-28; `f84c11e..1543ce4`)
+
+| Campo | Resultado |
+| --- | --- |
+| Item | `4a-B1`, `4a-B3`, `4a-B4`, `4a-B5` e `4a-B7`, cinco commits na `ui/temas-v1`. |
+| Harnesses | `theme-manifest-harness`: 171 asserções, 22 casos de esquema e `path_lint` em 31 arquivos. `qt-library-harness`: 9 casos por escala, 1.124 asserções a 100% e 1.138 a 150%. `qt_lint.py` passou. |
+| Mutações | 6 de 6 falharam por asserção. O controle passou. As mutações de B4 cobriram separadamente a aceitação de SVG em uma fonte obrigatória e a leitura da preferência salva na recarga. |
+| MSVC | `sh tools/msvc-check/run.sh c87b428`: 10 arquivos conferidos, 0 achados. |
+| Não compilou na nuvem | Nenhum dos arquivos do delta ficou sem conferência sintática. |
+| Só o Windows confirma | Build MSVC e comportamento visual dos temas em execução. |
+| Custo esperado | O delta se limita ao frontend e à carga de temas e ícones. |
+| Lacunas locais decididas | A biblioteca limita os pedidos próprios de ícones a dois em paralelo e usa a conclusão para voltar a verificar o viewport atual. |
+| Parei por | Fim da entrega. |
+
+**Leitura do planejador (2026-11-28).** Veredito: segue ao revisor (`4a.11`). Conferi: 5 commits cirúrgicos por item (`4c0f7ea..1543ce4`), diff em `src/` alinhado a `4a.9`, `theme-manifest-harness` rodado aqui (171 asserções + `path_lint` 31), `qt_lint.py` (267/28), `docs_check` (6 commits) e `code_index` com 0 problemas; 6/6 mutações e `msvc-check` (10/10, 0 achados) registrados no relato. Discordo de: nada que bloqueie.
+
+### 4a.11 Parecer do delta sobre `1543ce4` (revisor, 2026-11-28)
+
+**Veredito:** aprovado. [B] abertos: nenhum. Fechados nesta rodada `4a-B1`, `4a-B3`,
+`4a-B4`, `4a-B5` e `4a-B7`.
+
+- `4a-B1`: o caso de `tilt` ativo e variante `tree` verifica o erro pelo menu
+  e a preservação da composição. O sinal de `ThemeHost::SelectLibraryVariant`
+  chega ao aviso de `MainWindow::InitializeTheme`.
+- `4a-B3`: a fixture confere mínimo lido 200, aplicado 150 e caminho JSON.
+  A consulta de resize preserva o aviso para `ThemeHost::Apply`, que o registra
+  uma vez por combinação resolvida.
+- `4a-B4`: `ValidatePackageSources` recusa SVG obrigatório na carga e
+  `ValidateStyleResources` mantém suporte a SVG para ícones.
+  `OnReloadTheme` valida a escolha ativa pela recarga transacional. O caso
+  com a variante removida verifica a preservação da escolha, da raiz e do catálogo.
+- `4a-B5`: a recusa por excesso de bytes já invalida a resposta pendente para o
+  mesmo receptor e slot. O caso registrado verifica que a resposta antiga não publica.
+- `4a-B7`: o caso com 75 itens verifica a entrega após rolagem sem descarte na fila
+  e zero decodificações adicionais em modo textual e com tamanho zero. A leitura de
+  `GameList::RequestVisibleLegacyIcons` confirma o limite de dois pedidos e o
+  reagendamento ao rolar e ao liberar um slot.
+- **[D] 4a-D3:** em grade e carrossel, `GameList::RequestVisibleLegacyIcons`
+  pode chamar `visualRect` em toda a projeção a cada passagem, inclusive depois
+  de decodificar um ícone. O custo em coleções grandes segue sem medida.
+  Se a rolagem mostrar atraso, medir e considerar enumerar só a faixa visível.
+- **Fora do diff:** nada.
+
+**Rodou:** leitura de `4c0f7ea^..1543ce4` e dos casos e resultados de 4a.10,
+e `git diff --check`. **Não rodou:** validações já registradas em 4a.10.
+Build MSVC e teste visual seguem pendentes no Windows.
+
