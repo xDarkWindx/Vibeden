@@ -1,6 +1,6 @@
 # Pedido em aberto ao codador
 
-1. **Limpeza de 10.72** (mecânica): `critical-path-study.md` 10.73, item "Limpeza". Em curso.
+1. **Limpeza de 10.72:** entregue (`critical-path-study.md` 10.74).
 2. **Lote 1 do porte das pontas novas** — **em espera** (usuário, 2026-11-28): consolidar com o levantamento de outro
    agente antes de codar; a lista abaixo é a do `perf-ledger.md` 6.3 e pode mudar. Depois do item 1 (os dois tocam `vk_rasterizer.cpp`). Um commit por item, cada experimento atrás de `getenv`,
    desligado por padrão, uma linha de log quando ligado; só `msvc-check` e os harnesses existentes; sem política, sem

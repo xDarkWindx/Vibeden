@@ -3,21 +3,9 @@
 Atualizado: 2026-11-27 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: `OCCL_LEAN`, `flush_clean_on_e` e o delta do EXP35 numa build (`critical-path-study.md` 10.63, 10.68; linhas em `windows-pending.md`)
-- Você roda só quando o usuário não está no PC, e sem admin: **perfil de CPU e ETL do kernel ficam com o usuário.**
-- Build do `dev` atual, `Release`, `medio`. Ocarina embaixo da sacada e FE na praça.
-- **`OCCL_LEAN` primeiro:** uma partida `EDEN_POLICY=occl_lean=verify` em cada jogo: `differ` e `failed` devem dar 0 (se
-  não, mande o log `[OcclLean]`). Depois `off` contra `occl_lean=on`, duas partidas por braço, alternadas. Ler a linha
-  `Occlusion lean` (draws `lean`/s, médias do estágio 4, `drawn_lean`, `not_ready`) e `Threads:`. Imagem a olho em
-  sombras, oclusão e profundidade.
-- **`flush_clean_on_e`:** `off` contra `flush_clean_on_e=on`, duas partidas por braço no Ocarina e duas rodadas no FE;
-  uma partida extra de cada jogo com `on` e `native_read_back=trap-early-check`. Ler `memory flush` em `E waited for R` e
-  a linha `Flush clean on E` (`texture_r_behind` primeiro).
-- **Delta do EXP35** (10.70): FE duas rodadas e Ocarina, `held_write_answer=mirror` vs `=collect-clean` vs
-  `=collect-all`. Ler quadro, `slow writes/s` (`Guest callbacks by core`) e a linha `Held write collect`
-  (`clean page memo hits/misses`, `clean pages GPU-modified when applied`, que deve dar 0).
-- **Pare e diga** se a imagem errar, se o check achar diferença ou se houver queda.
-- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
+## 1. Agora: nada em aberto
+- A rodada de `10.72` foi lida (`critical-path-study.md` 10.73) e os três experimentos saíram (`10.74`). A próxima é o
+  lote 1 do porte das pontas novas dos forks, quando o planejador fechar a lista e o codador entregar.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
