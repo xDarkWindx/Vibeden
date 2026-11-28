@@ -2145,10 +2145,11 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         CHECK(Has(lines, "Read back early (native_read_back=trap-early)"));
         CHECK(Has(lines, "Inline upload runs (inline_upload_runs=run)")); // always on (E1-B)
         CHECK_FALSE(Has(lines, "Held write collect (EXP35;")); // held_write_answer=mirror by default
+        CHECK_FALSE(Has(lines, "Occlusion lean (occl_lean=")); // occl_lean=off by default (10.65.2)
         const std::filesystem::path exe = std::filesystem::read_symlink("/proc/self/exe");
         for (const char* arm : {"1 EDEN_POLICY=gpu_written_lists=off", "2 EDEN_POLICY=native_read_back=fence",
                                 "3 EDEN_POLICY=held_write_answer=collect-clean",
-                                "4 EDEN_POLICY=held_write_answer=collect-all"}) {
+                                "4 EDEN_POLICY=held_write_answer=collect-all", "5 EDEN_POLICY=occl_lean=verify"}) {
             INFO(arm);
             const std::filesystem::path log =
                 std::filesystem::temp_directory_path() / fmt::format("bsh-policy-child-{}.log", getpid());
@@ -2199,6 +2200,37 @@ TEST_CASE("BackStats cost: the policy lines print only with their policy", "[bac
         // Below the medium level the line is not printed.
         NewGame("1");
         CHECK_FALSE(Has(Window(), "Held write collect (EXP35;"));
+        return;
+    }
+    if (std::string_view{child} == "5") {
+        // docs/critical-path-study.md 10.65.2 (occl_lean): the line is printed only with the policy not off, at the medium
+        // level, with the window's counts (the counters only grow; each window takes the difference).
+        REQUIRE(Core::Policy::Session().occl_lean == Core::Policy::OcclLean::Verify);
+        namespace OL = VideoCommon::OcclLean;
+        NewGame("2");
+        OL::Counters::Add(OL::counters.cells.draws, 100'000);
+        OL::Counters::Add(OL::counters.cells.colour_off, 40'000);
+        OL::counters.NoteLean({1, 2, 0, 0});
+        OL::Counters::Add(OL::counters.cells.ready_unused, 3'000);
+        std::vector<std::string> lines = Window();
+        const std::string line = Find(lines, "Occlusion lean (occl_lean=verify; 10.65.2)");
+        REQUIRE_FALSE(line.empty());
+        std::smatch rates;
+        REQUIRE(std::regex_search(line, rates, std::regex{"draws ([0-9]+)/s, colour off ([0-9]+)/s, .*; lean ([0-9]+)/s, "
+                                                          "each skips 1\\.00 pixel UBOs, 2\\.00 textures, .*verify ready "
+                                                          "but full drew ([0-9]+)/s;"}));
+        CHECK(std::abs(std::stoi(rates[1]) - 10000) <= 100);
+        CHECK(std::abs(std::stoi(rates[2]) - 4000) <= 40);
+        CHECK(std::stoi(rates[3]) == 0); // one Lean draw over the 10 s window
+        CHECK(std::abs(std::stoi(rates[4]) - 300) <= 3);
+        // The next window says only what came after: nothing.
+        lines = Window();
+        const std::string next = Find(lines, "Occlusion lean (occl_lean=verify; 10.65.2)");
+        REQUIRE_FALSE(next.empty());
+        CHECK(Contains(next, "draws 0/s, colour off 0/s"));
+        // Below the medium level the line is not printed.
+        NewGame("1");
+        CHECK_FALSE(Has(Window(), "Occlusion lean (occl_lean="));
         return;
     }
     if (std::string_view{child} == "2") {
