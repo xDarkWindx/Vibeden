@@ -37,7 +37,6 @@
 #include "common/log_budget.h"
 #include "video_core/engines/acquire_answer.h"
 #include "video_core/front_wake.h"
-#include "video_core/report_versions.h"
 
 namespace VideoCommon {
 
@@ -269,8 +268,6 @@ void QueryCacheBase<Traits>::FinishCounterReport(bool is_synced, Streamer* strea
             std::memcpy(pointer, &value, sizeof(value));
             Tegra::Engines::AcquireAnswer::PublishLandedReport(device, value, false);
         }
-        // EDEN_REPORT_VERSION_READ: after the bytes (release inside), on this thread (R, or the fencing thread).
-        VideoCommon::ReportVersions::Session().Publish(device, query_base->report_version);
     };
     // Early (final at creation, producer thread): the report registered at this address, if any,
     // is marked rewritten and unregistered, then the value is written. Deferred (fencing thread):
@@ -333,7 +330,6 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
     }
     const size_t new_query_id = streamer->WriteCounter(cpu_addr, has_timestamp, payload, subreport);
     auto* query = streamer->GetQuery(new_query_id);
-    query->report_version = VideoCommon::ReportVersions::playing; // 0 outside a posted report (and with the key off)
     if (is_fence) {
         query->flags |= QueryFlagBits::IsFence;
     }
@@ -411,7 +407,6 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                 }
                 // docs/draw-path-plan.md 27 (the QMD feed): published for the split's front inside a producer's scope.
                 Tegra::Engines::AcquireAnswer::PublishLandedReport(cpu_addr, payload, has_timestamp);
-                VideoCommon::ReportVersions::Session().Publish(cpu_addr, query->report_version);
             };
             VideoCommon::QueryPublication::PublishEarly(
                 cache_mutex, cached_queries, early_page, early_offset,

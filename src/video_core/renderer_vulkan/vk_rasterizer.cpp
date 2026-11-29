@@ -72,7 +72,6 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
 #include "video_core/render_view.h"
-#include "video_core/report_versions.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/mesh_stats.h"
 #include "video_core/query_cache/sample_segments.h"
@@ -944,15 +943,6 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         "[RenderThread] macro_query_reads=stale is inactive: it acts only with render_thread=on (here "
                         "render_thread is not running posted draws); macro reads stay exact");
         }
-    }
-    // EDEN_REPORT_VERSION_READ=1 (experiment, off by default; docs/critical-path-study.md 10.91 item 1): with
-    // macro_query_reads=exact and render_thread=on only.
-    if (VideoCommon::ReportVersions::Enabled()) {
-        report_version_read = render_thread_on && !macro_query_reads_stale;
-        LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_REPORT_VERSION_READ=1: {}",
-                 report_version_read ? "a macro's exact read of a counter report goes on when the report's version "
-                                       "landed, or waits for its packet only; counted on the Render thread line"
-                                     : "inactive (needs render_thread=on and macro_query_reads=exact)");
     }
     // docs/critical-path-study.md 10.37.2 and 10.40: e2_samples_budget acts only on the posted path (render_thread=on);
     // said once either way when it is not off. Off: nothing is said and every path runs as before.
@@ -2060,7 +2050,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
             }
         }
     }
-    if (macro_query_reads_stale || report_version_read) {
+    if (macro_query_reads_stale) {
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
     }
     v.Fill(slot.update, *maxwell3d);
@@ -2246,13 +2236,11 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
     case RV::CarriedKind::ResetCounter:
         query_cache.CounterReset(static_cast<VideoCommon::QueryType>(op.query.type));
         break;
-    case RV::CarriedKind::Query: {
-        const VideoCommon::ReportVersions::PlayingScope stamp{op.version}; // EDEN_REPORT_VERSION_READ
+    case RV::CarriedKind::Query:
         query_cache.CounterReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
                                     static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload,
                                     op.query.subreport);
         break;
-    }
     }
 }
 
@@ -2460,7 +2448,7 @@ bool RasterizerVulkan::TryPostClear(u32 layer_count) {
     gpu_memory->FlushCaching();
     slot->kind = VideoCommon::RenderView::PacketKind::Clear;
     slot->layer_count = layer_count;
-    if (macro_query_reads_stale || report_version_read) {
+    if (macro_query_reads_stale) {
         posted_draws->NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this clear writes
     }
     EndPostedPacket(*slot);
@@ -2503,10 +2491,6 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     op.kind = RV::CarriedKind::Query;
     op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
                 static_cast<std::uint32_t>(flags), payload, subreport};
-    if (report_version_read) {
-        op.version = VideoCommon::ReportVersions::Session().NotePosted(device_addr, has_timestamp ? 16 : sizeof(u32),
-                                                                       render_thread->Posted());
-    }
     NoteSamplesSyncRange(device_addr, report_width);
     CarryOp(op); // PD2-CARRY: in the next packet, not a packet of its own
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
@@ -3521,12 +3505,6 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
         }
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
-    if (report_version_read) { // EDEN_REPORT_VERSION_READ: a report run here carries no version
-        if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr)) {
-            namespace RVS = VideoCommon::ReportVersions;
-            RVS::Session().Forget(*device_addr, 16, RVS::Table::Why::OutsidePacket);
-        }
-    }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         NoteSamplesSyncRange(device_addr,
@@ -3545,10 +3523,6 @@ bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType t
         return true;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
-    if (report_version_read) { // EDEN_REPORT_VERSION_READ: a report run here carries no version
-        namespace RVS = VideoCommon::ReportVersions;
-        RVS::Session().Forget(device_addr, 16, RVS::Table::Why::OutsidePacket);
-    }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         NoteSamplesSyncRange(device_addr,
                              VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));
@@ -3609,88 +3583,6 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
     return RV::DecideMacroQueryRead(in) == RV::MacroQueryReadVerdict::StaleHit;
 }
 
-bool RasterizerVulkan::TryReportVersionRead(DAddr addr, u64 size) {
-    namespace RV = VideoCommon::RenderView;
-    namespace RVS = VideoCommon::ReportVersions;
-    // `untracked`: the reason of a Fallback::Untracked (Count for the other fallbacks).
-    const auto fall = [](RVS::Fallback why, RVS::Table::Why untracked = RVS::Table::Why::Count) {
-        if (VideoCommon::BackStats::Enabled()) {
-            RVS::counters.fallbacks[static_cast<std::size_t>(why)].fetch_add(1, std::memory_order_relaxed);
-            if (untracked != RVS::Table::Why::Count) {
-                RVS::counters.untracked[static_cast<std::size_t>(untracked)].fetch_add(1, std::memory_order_relaxed);
-            }
-        }
-        return false;
-    };
-    // The stale read's evidence that nothing but reports may hold newer bytes in the range (DecideMacroQueryRead), with
-    // the report part answered by the versions instead of the page's persistent mark.
-    auto& posted = *posted_draws;
-    if (posted.draining_carried || VideoCommon::RenderThread::CacheLockMark::Held()) {
-        return fall(RVS::Fallback::Unsafe);
-    }
-    RV::MacroQueryReadInputs in;
-    in.render_thread_on = render_thread_on;
-    in.stale_policy = true;
-    in.in_macro_read = true;
-    in.on_lender = render_thread->OnLender();
-    in.lists_fed = Core::Policy::Session().gpu_written_lists_cut;
-    in.rt_marking_uncertain = posted.rt_marking_uncertain;
-    in.any_query = true;
-    in.any_image = posted.marks.AnyImage(addr, size);
-    in.any_pool = posted.marks.AnyPool(addr, size);
-    in.any_render_target = posted.marks.AnyRenderTarget(addr, size);
-    in.any_buffer_gpu_written = VideoCommon::SessionGpuWrittenPages().Any(addr, size);
-    in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
-    if (RV::DecideMacroQueryRead(in) != RV::MacroQueryReadVerdict::StaleHit) {
-        return fall(RVS::Fallback::Unsafe);
-    }
-    auto& table = RVS::Session();
-    RVS::Table::Lookup found = table.Find(addr, size);
-    if (found.state == RVS::Table::State::Untracked) {
-        return fall(RVS::Fallback::Untracked, found.why);
-    }
-    if (found.state == RVS::Table::State::Pending) {
-        // Only the report's packet: still in E's carried list, it leaves now (or runs here with R idle, as
-        // FlushCarriedOnBack); otherwise the first packet posted after its acceptance carried it.
-        bool carried = false;
-        for (std::size_t i = 0; i < posted.pending_carried.Size(); ++i) {
-            const RV::CarriedOp& op = posted.pending_carried.At(i);
-            carried |= op.kind == RV::CarriedKind::Query && op.version == found.version;
-        }
-        u64 target = (std::min)(found.posted_at + 1, render_thread->Posted());
-        if (carried) {
-            if (render_thread->CaughtUp()) {
-                DrainCarriedOnEngine();
-                samples_budget.MarkCaughtUp();
-                target = 0;
-            } else if (FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush::Drain)) {
-                target = render_thread->Posted();
-            } else {
-                return fall(RVS::Fallback::NotLanded);
-            }
-        }
-        const u64 start = VideoCommon::BackStats::Enabled() ? VideoCommon::BackStats::Stamp() : 0;
-        (void)render_thread->WaitPlayed(target);
-        VideoCommon::RenderThread::ThrowIfFatalHalt();
-        if (VideoCommon::BackStats::Enabled()) {
-            RVS::counters.packet_wait_ticks.fetch_add(VideoCommon::BackStats::Stamp() - start, std::memory_order_relaxed);
-        }
-        // The value of a deferred report lands when its fence signals: not waited for here (the exact read forces it).
-        if (table.Find(addr, size).state != RVS::Table::State::Landed) {
-            return fall(RVS::Fallback::NotLanded);
-        }
-        if (VideoCommon::BackStats::Enabled()) {
-            RVS::counters.packet_waits.fetch_add(1, std::memory_order_relaxed);
-        }
-        return true;
-    }
-    VideoCommon::RenderThread::ThrowIfFatalHalt();
-    if (VideoCommon::BackStats::Enabled()) {
-        RVS::counters.direct.fetch_add(1, std::memory_order_relaxed);
-    }
-    return true;
-}
-
 void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
     // PD2-E5-M1: a macro's read of a counter report's page goes on without catching R up (macro_query_reads=stale). The
     // cheap tests first: nothing here runs with the policy exact (the default).
@@ -3701,10 +3593,6 @@ void RasterizerVulkan::FlushRegion(DAddr addr, u64 size, VideoCommon::CacheType 
         }
         // R can publish the halt after the predicate took its snapshot.
         VideoCommon::RenderThread::ThrowIfFatalHalt();
-        return;
-    }
-    if (report_version_read && addr != 0 && size != 0 && VideoCommon::RenderView::MacroQueryReadScope::Active() &&
-        TryReportVersionRead(addr, size)) {
         return;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
@@ -4627,10 +4515,6 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
 
     for (const auto& [first, end] : ranges) {
         posted.marks.MarkQuery(first, end - first);
-        if (report_version_read) { // EDEN_REPORT_VERSION_READ: the WFI's writes carry no version
-            namespace RVS = VideoCommon::ReportVersions;
-            RVS::Session().Forget(first, end - first, RVS::Table::Why::Wfi);
-        }
     }
     const bool took_carried = !posted.pending_carried.Empty();
     if (took_carried) {

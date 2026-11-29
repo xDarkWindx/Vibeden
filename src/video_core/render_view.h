@@ -1018,7 +1018,6 @@ struct CarriedQueryArgs {
 };
 struct CarriedOp {
     CarriedKind kind{CarriedKind::ResetCounter};
-    std::uint32_t version{}; ///< EDEN_REPORT_VERSION_READ: the report's version (report_versions.h; 0: untracked)
     CarriedQueryArgs query{};
 };
 
