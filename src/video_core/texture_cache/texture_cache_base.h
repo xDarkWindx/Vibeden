@@ -711,7 +711,7 @@ private:
     std::vector<std::unique_ptr<AsyncDecodeContext>> async_decodes;
 
     std::deque<PendingUnswizzle> unswizzle_queue;
-    u8 current_unswizzle_frame;
+    u8 current_unswizzle_frame{}; // read and decremented before the first unswizzle sets it
 
     // Join caching
     boost::container::small_vector<ImageId, 4> join_overlap_ids;
