@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstring>
 #include <variant>
 #include <vector>
@@ -26,15 +27,32 @@ struct DescriptorAddress {
 
 union DescriptorUpdateEntry {
     DescriptorUpdateEntry() = default;
-    DescriptorUpdateEntry(VkDescriptorImageInfo image_) : image{image_} {}
-    DescriptorUpdateEntry(VkDescriptorBufferInfo buffer_) : buffer{buffer_} {}
-    DescriptorUpdateEntry(VkBufferView texel_buffer_) : texel_buffer{texel_buffer_} {}
-    DescriptorUpdateEntry(DescriptorAddress address_) : address{address_} {}
+    // The whole entry is zeroed and only the member's value bytes are copied: an image or address entry has 4 bytes of
+    // padding and a texel buffer 16, and draws compare payloads with memcmp (GraphicsPipeline's reuse of the last
+    // descriptor payload). Padding copied from the temporary made equal descriptors compare different.
+    DescriptorUpdateEntry(VkDescriptorImageInfo image_) {
+        Set(&image_, offsetof(VkDescriptorImageInfo, imageLayout) + sizeof(VkImageLayout));
+    }
+    DescriptorUpdateEntry(VkDescriptorBufferInfo buffer_) {
+        Set(&buffer_, sizeof(buffer_));
+    }
+    DescriptorUpdateEntry(VkBufferView texel_buffer_) {
+        Set(&texel_buffer_, sizeof(texel_buffer_));
+    }
+    DescriptorUpdateEntry(DescriptorAddress address_) {
+        Set(&address_, offsetof(DescriptorAddress, format) + sizeof(VkFormat));
+    }
     std::monostate empty{};
     VkDescriptorImageInfo image;
     VkDescriptorBufferInfo buffer;
     VkBufferView texel_buffer;
     DescriptorAddress address;
+
+private:
+    void Set(const void* value, size_t bytes) noexcept {
+        std::memset(static_cast<void*>(this), 0, sizeof(*this));
+        std::memcpy(static_cast<void*>(this), value, bytes);
+    }
 };
 
 /// docs/draw-path-plan.md 26 (PD-1b, item 4): a cursor of its own over the entries a draw acquired, for the side that does not
