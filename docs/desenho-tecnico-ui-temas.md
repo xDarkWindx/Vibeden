@@ -293,6 +293,10 @@ Substitui `4b.1` (`4b.1` e `4b.2` arquivadas no registro). Todos os `[B]` (`4b-B
 
 **Rodou:** `qt-library-harness` três vezes com sondas desfeitas (9 casos / 2201 a 100% e 9 / 2215 a 150% nas duas primeiras; a terceira falha no `CHECK` da Sala); Qt 6.4.2 isolado para `QStackedLayout`; contas do AA e da geometria em Python. **Não rodou:** `theme-manifest-harness` e mutações (já rodados, sem suspeita); `msvc-check`; `main_window.cpp` e alvo `yuzu` (sem `frozen`); Windows.
 
+### 4b.7 Fechamento do parecer 4b.6 (planejador, 2026-11-29)
+
+`4b-B9` e `4b-B10` aceitos (verificado: `carousel.cpp:376-430`, `host.cpp:89,189`). Entram no delta, um commit e um caso cada: `4b-D8` (`AGENTS.md` 5.2), `D6`, `D7`, `D3` (amostrar o gradiente na resolução do estilo), `D5` e `D9`; motivo: dado ou imagem errados na tela, locais e baratos. `D4`: mutante equivalente, aceito.
+
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
 Rascunho do planejador, sem revisão. **Retirada:** a versão "sem cliente embutido" (no registro) cai; o usuário quer o cliente pronto, e só o cadastro de desenvolvedor fica com quem precisar dele.
