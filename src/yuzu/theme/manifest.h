@@ -64,6 +64,8 @@ struct Node {
     double tilt_step{0.0};
     std::array<int, 2> min_size{0, 0};
     std::array<int, 2> max_size{0, 0};
+    // False hides the node and its subtree; patches change it to fold a panel away in a narrow window.
+    bool visible{true};
 };
 
 struct Breakpoint {

@@ -19,6 +19,9 @@
               "minimum": 0,
               "maximum": 32767
             },
+            "visible": {
+              "type": "boolean"
+            },
             "children": {
               "type": "array",
               "items": {
@@ -78,6 +81,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
             },
             "children": {
               "type": "array",
@@ -139,6 +145,9 @@
               "minimum": 0,
               "maximum": 32767
             },
+            "visible": {
+              "type": "boolean"
+            },
             "children": {
               "type": "array",
               "items": {
@@ -198,6 +207,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
             },
             "items": {
               "type": "array",
@@ -270,6 +282,9 @@
               "minimum": 0,
               "maximum": 32767
             },
+            "visible": {
+              "type": "boolean"
+            },
             "minSize": {
               "type": "array",
               "minItems": 2,
@@ -310,6 +325,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
             },
             "view": {
               "enum": [
@@ -434,6 +452,9 @@
               "minimum": 0,
               "maximum": 32767
             },
+            "visible": {
+              "type": "boolean"
+            },
             "minSize": {
               "type": "array",
               "minItems": 2,
@@ -471,6 +492,45 @@
               "pattern": "^[a-z0-9-]+$"
             },
             "grow": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
+            },
+            "children": {
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/$defs/node"
+                  },
+                  {
+                    "properties": {
+                      "type": {
+                        "enum": [
+                          "row",
+                          "column",
+                          "stack",
+                          "text",
+                          "image",
+                          "actions"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 256
+            },
+            "gap": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 32767
+            },
+            "padding": {
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
@@ -516,11 +576,18 @@
               "minimum": 0,
               "maximum": 32767
             },
+            "visible": {
+              "type": "boolean"
+            },
             "field": {
               "enum": [
                 "title",
+                "description",
                 "playTime",
-                "description"
+                "programId",
+                "fileType",
+                "size",
+                "ordinal"
               ]
             },
             "minSize": {
@@ -564,6 +631,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
             },
             "sources": {
               "type": "array",
@@ -737,6 +807,9 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 32767
+            },
+            "visible": {
+              "type": "boolean"
             },
             "minSize": {
               "type": "array",

@@ -46,7 +46,29 @@ for case in CASES:
                   for layer, style in case["styles"].items()})
     expect(case["valid"], doc, case["name"])
 
+# 4b.3 item 1: details children, the closed text fields and `visible`.
+def panel(node):
+    return base(library={"layout": {"type": "row", "children": [
+        {"type": "collection", "view": "grid"}, node]}})
+
+
+LAYOUT_CASES = [
+    (True, panel({"type": "details"}), "details without children"),
+    (True, panel({"type": "details", "gap": 4, "padding": 8, "children": [
+        {"type": "image", "sources": ["cover"]}, {"type": "text", "field": "ordinal"},
+        {"type": "actions", "items": ["play"], "emphasis": "primary"}]}), "details with children"),
+    (False, panel({"type": "details", "children": [{"type": "collection", "view": "grid"}]}),
+     "collection inside details"),
+    (False, panel({"type": "details", "children": []}), "details with empty children"),
+    (True, panel({"type": "text", "field": "fileType"}), "text field fileType"),
+    (False, panel({"type": "text", "field": "publisher"}), "text field publisher"),
+    (True, panel({"type": "details", "visible": False}), "visible false"),
+    (False, panel({"type": "details", "visible": "no"}), "visible as text"),
+]
+for passes, doc, label in LAYOUT_CASES:
+    expect(passes, doc, label)
+
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-print(f"schema_check: {len(CASES) + 3} cases passed")
+print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + 3} cases passed")

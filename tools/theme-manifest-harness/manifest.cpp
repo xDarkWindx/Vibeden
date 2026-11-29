@@ -940,5 +940,79 @@ int main() {
               "4a-B3: 64-bit integer clamped without UB and option warnings collected");
     }
 
+    // 4b.3 item 1 (4b-B1, 4b-B5): details with and without children, the closed text fields, and
+    // `visible` set by a node, a variant patch, an option and a breakpoint.
+    {
+        const auto library = [](const Json& layout) {
+            return Json{{"formatVersion", 1}, {"id", "t"}, {"name", "T"},
+                        {"library", {{"layout", layout}}}};
+        };
+        const auto details_of = [&](const Json& panel) {
+            return library({{"type", "row"}, {"children", Json::array({
+                {{"type", "collection"}, {"id", "games"}, {"view", "grid"}}, panel})}});
+        };
+        const auto plain = ParseManifest(details_of({{"type", "details"}}).dump());
+        check(std::holds_alternative<ParsedManifest>(plain) &&
+                  std::get<ParsedManifest>(plain).manifest.library->layout->base.children[1]
+                      .children.empty(),
+              "details without children stays valid (v1 panel)");
+        const auto panel = ParseManifest(details_of({{"type", "details"}, {"gap", 4}, {"padding", 8},
+            {"children", Json::array({
+                {{"type", "image"}, {"sources", Json::array({"cover", "icon"})}},
+                {{"type", "column"}, {"children", Json::array({
+                    {{"type", "text"}, {"field", "title"}},
+                    {{"type", "text"}, {"field", "programId"}}})}},
+                {{"type", "actions"}, {"items", Json::array({"play"})}, {"emphasis", "primary"}}})}})
+                                         .dump());
+        check(std::holds_alternative<ParsedManifest>(panel), "details with children parses");
+        const auto& details = std::get<ParsedManifest>(panel).manifest.library->layout->base.children[1];
+        check(details.kind == Kind::Details && details.children.size() == 3 && details.gap == 4 &&
+                  details.padding == 8 && details.children[1].children[1].field == "programId",
+              "details keeps its children, gap and padding");
+        for (const char* forbidden : {"collection", "libraryHost", "search", "hints", "details"}) {
+            Json child = {{"type", forbidden}};
+            if (std::string_view(forbidden) == "collection") {
+                child["view"] = "grid";
+            }
+            // Nested one level down: the rule holds for the whole subtree, not only direct children.
+            reject(details_of({{"type", "details"}, {"children", Json::array({
+                       {{"type", "column"}, {"children", Json::array({child})}}})}}),
+                   "$.library.layout.children[1].children[0].children[0].type");
+        }
+        reject(details_of({{"type", "details"}, {"children", Json::array()}}),
+               "$.library.layout.children[1].children");
+        for (const char* field :
+             {"title", "description", "playTime", "programId", "fileType", "size", "ordinal"}) {
+            const auto doc = details_of({{"type", "text"}, {"field", field}});
+            check(std::holds_alternative<ParsedManifest>(ParseManifest(doc.dump())), field);
+        }
+        reject(details_of({{"type", "text"}, {"field", "publisher"}}),
+               "$.library.layout.children[1].field");
+        reject(details_of({{"type", "details"}, {"visible", "no"}}),
+               "$.library.layout.children[1].visible");
+
+        auto folding = details_of({{"type", "details"}, {"id", "panel"}});
+        folding["library"]["variants"] = {
+            {"titles", Json::array({{{"target", "panel"}, {"set", {{"visible", false}}}}})}};
+        folding["library"]["options"] = {{"panel", {{"default", "shown"}, {"choices", {
+            {"shown", Json::object()},
+            {"hidden", {{"patches", Json::array({{{"target", "panel"}, {"set", {{"visible", false}}}}})}}}}}}}};
+        folding["library"]["breakpoints"] = Json::array({{{"maxWidth", 600}, {"patches",
+            Json::array({{{"target", "panel"}, {"set", {{"visible", false}}}}})}}});
+        const auto parsed_fold = ParseManifest(folding.dump());
+        check(std::holds_alternative<ParsedManifest>(parsed_fold), "visible patches parse");
+        const auto& fold = *std::get<ParsedManifest>(parsed_fold).manifest.library;
+        const auto panel_visible = [&](std::string_view variant,
+                                       const std::map<std::string, std::string>& options, int width) {
+            const auto resolved = ResolveLayout(fold, variant, options, width, 600);
+            return resolved.node != nullptr && resolved.node->children[1].visible;
+        };
+        check(panel_visible("", {}, 900), "details visible by default");
+        check(!panel_visible("titles", {}, 900), "a variant hides details");
+        check(!panel_visible("", {{"panel", "hidden"}}, 900), "an option hides details");
+        check(!panel_visible("", {}, 500), "a breakpoint hides details");
+        check(panel_visible("", {}, 601), "details back above the breakpoint");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

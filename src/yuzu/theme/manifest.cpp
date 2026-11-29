@@ -256,6 +256,8 @@ struct LayoutReader {
     std::vector<Warning>* warnings = nullptr;
     int count{};
     int required_nodes{};
+    // Above zero while reading the children of a `details` node, which hold only presentation leaves.
+    int details_depth{};
     std::set<std::string> ids;
 
     Node Read(const Json& object, const std::string& path, int depth) {
@@ -269,6 +271,14 @@ struct LayoutReader {
              {"collection", Kind::Collection}, {"search", Kind::Search},
              {"details", Kind::Details}, {"text", Kind::Text}, {"image", Kind::Image},
              {"hints", Kind::Hints}});
+        if (details_depth > 0) {
+            // A details panel describes the selected entry; it never hosts the library or a collection.
+            static constexpr Kind allowed[] = {Kind::Row,  Kind::Column, Kind::Stack,
+                                               Kind::Text, Kind::Image,  Kind::Actions};
+            Require(std::ranges::find(allowed, node.kind) != std::end(allowed), path + ".type",
+                    "Component is not allowed inside details (accepted: row, column, stack, text, "
+                    "image, actions)");
+        }
         if (object.contains("id")) {
             node.id = String(object, "id", path);
             Require(ValidId(node.id) && ids.insert(node.id).second, path + ".id",
@@ -279,6 +289,10 @@ struct LayoutReader {
         };
         if (object.contains("grow")) {
             node.grow = integer("grow", 32767);
+        }
+        if (const auto visible = object.find("visible"); visible != object.end()) {
+            Require(visible->is_boolean(), path + ".visible", "Expected a boolean");
+            node.visible = visible->get<bool>();
         }
         if (object.contains("minSize")) {
             node.min_size = ReadSizePair(warnings, object, "minSize", path);
@@ -304,7 +318,8 @@ struct LayoutReader {
         case Kind::Column:
         case Kind::Stack: {
             CheckKeys(object,
-                      {"type", "id", "grow", "minSize", "maxSize", "children", "gap", "padding"},
+                      {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
+                       "padding"},
                       path);
             const auto children = object.find("children");
             Require(children != object.end() && children->is_array() && !children->empty(),
@@ -327,11 +342,11 @@ struct LayoutReader {
                     "Component is not allowed in this layer");
             Require(++required_nodes == 1, path + ".type", "Duplicate required component");
             if (node.kind == Kind::LibraryHost) {
-                CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize"}, path);
+                CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
                 break;
             }
             CheckKeys(object,
-                      {"type", "id", "grow", "minSize", "maxSize", "view", "focusAnchor",
+                      {"type", "id", "grow", "minSize", "maxSize", "visible", "view", "focusAnchor",
                        "neighborScale", "overlap", "visibleNeighbors", "rowFields", "cardRows",
                        "tilt", "tiltStep"},
                       path);
@@ -381,7 +396,7 @@ struct LayoutReader {
             }
             break;
         case Kind::Actions:
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "items",
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "items",
                                "presentation", "emphasis"}, path);
             node.items = Strings(object, "items", path);
             for (std::size_t i = 0; i < node.items.size(); ++i) {
@@ -405,17 +420,22 @@ struct LayoutReader {
             break;
         case Kind::Text:
             Require(library, path + ".type", "Text requires a library layer");
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "field"}, path);
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible", "field"}, path);
             node.field = String(object, "field", path);
-            Require(node.field == "title" || node.field == "playTime" ||
-                        node.field == "description",
-                    path + ".field", "Unknown text field");
+            {
+                static constexpr std::string_view fields[] = {
+                    "title", "description", "playTime", "programId", "fileType", "size", "ordinal",
+                };
+                Require(std::ranges::find(fields, node.field) != std::end(fields), path + ".field",
+                        "Unknown text field (accepted: title, description, playTime, programId, "
+                        "fileType, size, ordinal)");
+            }
             break;
         case Kind::Image:
             Require(library, path + ".type", "Image requires a library layer");
             CheckKeys(object,
-                      {"type", "id", "grow", "minSize", "maxSize", "fit", "sources", "align",
-                       "effects"},
+                      {"type", "id", "grow", "minSize", "maxSize", "visible", "fit", "sources",
+                       "align", "effects"},
                       path);
             node.sources = Strings(object, "sources", path);
             for (std::size_t i = 0; i < node.sources.size(); ++i) {
@@ -459,12 +479,37 @@ struct LayoutReader {
                 }
             }
             break;
+        case Kind::Details: {
+            Require(library, path + ".type", "Component requires a library layer");
+            CheckKeys(object,
+                      {"type", "id", "grow", "minSize", "maxSize", "visible", "children", "gap",
+                       "padding"},
+                      path);
+            if (object.contains("gap")) {
+                node.gap = integer("gap", 32767);
+            }
+            if (object.contains("padding")) {
+                node.padding = integer("padding", 32767);
+            }
+            // Without children the panel shows the v1 set (title, synopsis, play time, play button).
+            if (const auto children = object.find("children"); children != object.end()) {
+                Require(children->is_array() && !children->empty(), path + ".children",
+                        "Expected a nonempty array");
+                ++details_depth;
+                for (const auto& child : *children) {
+                    const auto child_path =
+                        path + ".children[" + std::to_string(node.children.size()) + "]";
+                    node.children.push_back(Read(child, child_path, depth + 1));
+                }
+                --details_depth;
+            }
+            break;
+        }
         case Kind::Search:
-        case Kind::Details:
             Require(library, path + ".type", "Component requires a library layer");
             [[fallthrough]];
         case Kind::Hints:
-            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize"}, path);
+            CheckKeys(object, {"type", "id", "grow", "minSize", "maxSize", "visible"}, path);
             break;
         }
         return node;
