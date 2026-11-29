@@ -2804,3 +2804,10 @@ Parei por: fim da entrega (peça 2 sem certeza).
 - **Decide:** `evicted` cai e `direct` sobe → A/B de duas partidas por braço, com as rotas de flicker; `evicted`
   cai e `direct` fica em 0 → a causa está em outro lugar (o `published`, ou o pacote), relato antes de mais código;
   `evicted` não cai → o hash, não o tamanho.
+
+### 10.103 Relato do testador: `EDEN_REPORT_VERSION_READ=1` com a tabela de 65.536 slots (`d22effc1`, 2026-11-29)
+- **Estado:** medido. Logs `6fe9245`. Build `Release` `d22effc1`, uma partida `medio EDEN_REPORT_VERSION_READ=1`, Ocarina embaixo da sacada.
+- **`report_version_read`** (três relatórios do fim, por segundo): `direct` **0**, `packet-only waits` 0; `exact`: `others may write` 2 a 4; `untracked` 25.411 / 25.859 / 25.381, dos quais `evicted by another granule` 12.876 / 13.487 / 13.214, `WFI` 8.809 / 8.679 / 8.606, `never stamped` 3.576 / 3.572 / 3.381, `outside a posted packet` 150 / 122 / 179, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Contra 10.101 (tabela menor, uma partida):** `evicted` cai de ~25.300 para ~13.200/s; `WFI` sobe de ~13 para ~8.700/s e `never stamped` de ~1.100 para ~3.500/s; o total do `untracked` fica em ~25.500/s.
+- **Quadro** (janela `quit` −36 a −6 s, 677 quadros): média 44,3 ms, `1% low` 18,8, `>40 ms/min` 1336. Partida única sem `medio`; não é delta.
+- Imagem certa na parada no save. Como o `direct` ficou em zero, as rotas de flicker não rodaram (o handoff só as pede com `direct` > 0).
