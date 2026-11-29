@@ -2528,3 +2528,27 @@ Item: EXP35-B1 (10.85), decisão 10.86. Branch `coder/revert-exp35-piece2`, sem 
   `policy-harness` 124 casos (1917), 6 execuções. `msvc-check` 0 achados.
 - **Não rodou:** Windows, jogo, A/B do `mirror` (EXP35-D1 segue aberto: só reabre com medida acima de 1 ms no FE);
   a bateria inteira de mutantes (só os que cobrem o código tocado); TSan do litmus (a sonda do revisor em 10.85 é dele).
+
+### 10.88 Relato: Lote 2 dos forks, dois experimentos e seis exatos (codador, 2026-11-29; `f58dce86..6b73ef2c`, sobre `2fcb64bb`)
+
+```text
+Item: Lote 2 (perf-ledger.md 6.3). Commits: `2fcb64bb..6b73ef2c` (9 commits). Relato: `critical-path-study.md` 10.88.
+Harnesses: gpu-written-lists-harness (blocos extraídos de texture_cache.h): todas as execuções passaram, ganchos 23 casos / 583 413 x 6; range_map (src/tests/common/range_map.cpp + aleatório contra modelo plano, fora do repo): 2 casos / 10 200 871 asserções.
+Mutações: 1 de 1 derrubada (range_map, primeiro valor lido do nó errado); nenhum teste novo no repositório.
+msvc-check: 8 file(s): 8 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: host_memory.cpp (ramo Windows), vk_rasterizer.cpp, vk_scheduler.h, core/memory.cpp, texture_cache.h/util.cpp no emulador.
+Só o Windows confirma: EDEN_SUBMIT_RP_HALF e EDEN_PROTECT_UNLOCKED (ganho e imagem), restauração das proteções no Unmap parcial.
+Custo esperado: FlushWork (por draw, nos pontos CHECK_MASK, só com a chave) e Protect (só com a chave) em Ocarina e FE; os exatos fora do caminho por draw, salvo InternalMap (menos buscas).
+Lacunas locais decididas: contagem por LogBudget (total na linha) em vez de sinal de [Health], para não mudar o relatório.
+Parei por: fim da entrega.
+```
+
+- `EDEN_SUBMIT_RP_HALF` (`vk_rasterizer.cpp:4998`, `Scheduler::AtRenderPassBoundary`): metade do período nativo (63 de 127),
+  só nos pontos `CHECK_MASK`, só sem pacote da Render pendente, sem render pass aberto e sem clear adiado; não usa o
+  `RenderTargetsDirty` do Lichii (submeteria dentro de render pass aberto).
+- `Protect` (`host_memory.cpp:234`, `:383`, `:411`): (a) exato, sem chave; (b) `EDEN_PROTECT_UNLOCKED=1`, contadores
+  logados quando quedas ao lock mais refeitos chegam a potência de dois.
+- `InternalMap` (`range_map.h:101`): fim em `end()` conferido antes de desreferenciar (o antigo lia `begin()` de mapa vazio).
+- Robustez: `texture_cache_base.h:714`, `texture_cache.h:1914`, `util.cpp:862`, `texture_cache.h:3044`, `memory.cpp:799`/`:828`
+  (orçamento por direção, 64 primeiras e potências de dois). `texture_cache.h` está em LF no `dev` (não CRLF); preservado.
+- Fora: linha em `env-switches.md` das duas chaves (experimento, `AGENTS.md` 4.1); entra na promoção se ganhar ≥ 1 ms.

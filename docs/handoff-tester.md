@@ -3,10 +3,11 @@
 Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o Ocarina sem piscar com o padrão novo (`critical-path-study.md` 10.84)
-- Build do `dev` em `fa74a7a9` ou depois, `Release`, uma instância. `macro_query_reads=exact` é o padrão agora.
-- Rota `oot-flicker-sweep.json` e `oot-sign.json`, perfil `medio` puro (sem chave): conferir que não pisca nos prints e o
-  quadro parado embaixo da sacada e na placa (esperado ~38 e ~20 ms, `10.83`). Uma partida de cada; se piscar, pare e diga.
+## 1. Agora: medida do Lote 2 dos forks (`critical-path-study.md` 10.88)
+- Build do `dev` com o lote (`6b73ef2c` ou depois), `Release`, uma instância, perfil `medio`.
+- Rotas `ocarina-under-balcony.json` e `fe-plaza.json`. Braços: `base` (sem chave) e `base` +
+  `EDEN_SUBMIT_RP_HALF=1,EDEN_PROTECT_UNLOCKED=1`; duas partidas por braço, alternadas, no mesmo dia.
+- Conferir no log as duas linhas de anúncio no braço com chave; imagem a olho (se quebrar, print e pare).
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
