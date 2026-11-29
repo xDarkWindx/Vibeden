@@ -47,7 +47,27 @@ GameCarousel::GameCarousel(QWidget* parent) : QListView{parent} {
 
 void GameCarousel::SetModel(QAbstractItemModel* model) {
     QListView::setModel(model);
+    ConnectModel(model);
     UpdateIconSize();
+}
+
+void GameCarousel::ConnectModel(QAbstractItemModel* model) {
+    for (const auto& connection : model_connections) {
+        disconnect(connection);
+    }
+    model_connections.clear();
+    ClearCards();
+    if (model == nullptr) {
+        return;
+    }
+    // Rows that change entry without dataChanged: the projection resets on a filter or a rebuild,
+    // and a sort reorders through layoutChanged.
+    const auto clear = [this] { ClearCards(); };
+    model_connections = {
+        connect(model, &QAbstractItemModel::modelReset, this, clear),
+        connect(model, &QAbstractItemModel::layoutChanged, this, clear),
+        connect(model, &QAbstractItemModel::rowsMoved, this, clear),
+    };
 }
 
 void GameCarousel::SetCardStyle(const CardStyle& style) {
@@ -383,6 +403,16 @@ void GameCarousel::dataChanged(const QModelIndex& top_left, const QModelIndex& b
         }
     }
     QListView::dataChanged(top_left, bottom_right, roles);
+}
+
+void GameCarousel::rowsInserted(const QModelIndex& parent, int start, int end) {
+    ClearCards(); // every row after `start` now holds another entry
+    QListView::rowsInserted(parent, start, end);
+}
+
+void GameCarousel::rowsAboutToBeRemoved(const QModelIndex& parent, int start, int end) {
+    ClearCards();
+    QListView::rowsAboutToBeRemoved(parent, start, end);
 }
 
 void GameCarousel::changeEvent(QEvent* event) {

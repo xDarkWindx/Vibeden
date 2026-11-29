@@ -3220,6 +3220,25 @@ void ExerciseDepthCarousel() {
     f.base.list->RestoreViewState(saved);
     CHECK(strip->currentIndex().row() == 4 && strip->Position() == 4.0);
     f.base.list->SetReduceMotion(true);
+
+    // 4b-B9: a filter resets the projection, so row 0 holds another game; the band must paint the
+    // same frame as with a cleared cache, never the card rendered for the old entry of that row.
+    strip->setCurrentIndex(model->index(0, 0));
+    strip->viewport()->repaint();
+    auto* filter = f.base.list->findChild<QLineEdit*>();
+    CHECK(filter != nullptr);
+    filter->setText(QStringLiteral("Strip 4"));
+    QApplication::processEvents();
+    CHECK(model->rowCount() >= 1 &&
+          model->index(0, 0).data(Qt::DisplayRole).toString().contains(QStringLiteral("Strip 4")));
+    strip->setCurrentIndex(model->index(0, 0));
+    const QImage filtered = strip->viewport()->grab().toImage();
+    QEvent restyle(QEvent::StyleChange); // drops every rendered card
+    QApplication::sendEvent(strip, &restyle);
+    CHECK(strip->CacheBytes() == 0);
+    CHECK(strip->viewport()->grab().toImage() == filtered);
+    filter->clear();
+    QApplication::processEvents();
 }
 
 // 4b.3 item 5 (4b-D2): the generated sheet paints the primary button with the gradient only when one

@@ -105,6 +105,8 @@ protected:
     int horizontalOffset() const override;
     void dataChanged(const QModelIndex& top_left, const QModelIndex& bottom_right,
                      const QList<int>& roles = QList<int>()) override;
+    void rowsInserted(const QModelIndex& parent, int start, int end) override;
+    void rowsAboutToBeRemoved(const QModelIndex& parent, int start, int end) override;
     void changeEvent(QEvent* event) override;
 
 private:
@@ -118,6 +120,7 @@ private:
     QPixmap CardPixmap(int row, QSize size, bool selected) const;
     void ClearCards();
     void MoveTo(double target);
+    void ConnectModel(QAbstractItemModel* model);
 
     GameCard* m_gameCard = nullptr;
     QSize content_size; // the card's own size, from UpdateIconSize
@@ -125,6 +128,9 @@ private:
     bool reduce_motion = false;
     double position = 0.0;
     QVariantAnimation* motion = nullptr;
+    QList<QMetaObject::Connection> model_connections;
+    // Keyed by row: any change of which entry a row holds (reset, insertion, removal, move, new
+    // order) must clear it, or the band paints another game's card (4b-B9).
     mutable std::map<int, CachedCard> cards;
     mutable qint64 cache_bytes = 0;
     mutable int card_renders = 0;
