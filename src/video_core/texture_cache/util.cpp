@@ -22,6 +22,8 @@
 #include "common/bit_util.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
+#include "common/log_budget.h"
+#include "common/logging.h"
 #include "common/scratch_buffer.h"
 #include "common/settings.h"
 #include "video_core/compatible_formats.h"
@@ -855,13 +857,23 @@ boost::container::small_vector<BufferImageCopy, 16> UnswizzleImage(Tegra::Memory
     const Extent3D size = info.size;
 
     if (info.type == ImageType::Linear) {
-        ASSERT(output.size_bytes() >= guest_size_bytes);
-        gpu_memory.ReadBlockUnsafe(gpu_addr, output.data(), guest_size_bytes);
+        // A destination smaller than the guest range is copied up to its size, counted, instead
+        // of an ASSERT followed by an overrun (xLichx 8b84a70d).
+        const size_t copy_size = (std::min)(output.size_bytes(), guest_size_bytes);
+        if (copy_size < guest_size_bytes) [[unlikely]] {
+            static Common::LogBudget budget;
+            const Common::LogBudget::Note note = budget.Next();
+            if (note.log) {
+                LOG_WARNING(HW_GPU, "linear unswizzle: destination {:#x} bytes for {:#x} guest bytes at {:#x}, copy clipped (total {})",
+                            output.size_bytes(), guest_size_bytes, gpu_addr, note.total);
+            }
+        }
+        gpu_memory.ReadBlockUnsafe(gpu_addr, output.data(), copy_size);
 
         ASSERT((info.pitch >> bpp_log2) << bpp_log2 == info.pitch);
         return {{
             .buffer_offset = 0,
-            .buffer_size = guest_size_bytes,
+            .buffer_size = copy_size,
             .buffer_row_length = info.pitch * tile_size.width >> bpp_log2,
             .buffer_image_height = size.height,
             .image_subresource =
