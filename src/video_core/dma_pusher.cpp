@@ -226,7 +226,26 @@ bool DmaPusher::Step() {
             if (entry_start == EntryStart::MacroData || entry_start == EntryStart::InlineData) {
                 const size_t words = std::min<size_t>(dma_state.method_count, header.size);
                 auto* const engine_state = subchannels[dma_state.subchannel];
-                if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
+                // EDEN_SKIP_DEAD_MACRO_DIRTY=1 (experiment): a 3D engine whose macros run on the front never reads this
+                // flag through ProcessMacro; it is set to true (the conservative answer) without asking the caches, whose
+                // IsMemoryDirty can catch the render thread up.
+                static const bool skip_dead_dirty = [] {
+                    const char* v = std::getenv("EDEN_SKIP_DEAD_MACRO_DIRTY");
+                    const bool on = v != nullptr && v[0] == '1';
+                    if (on) {
+                        LOG_INFO(HW_GPU, "[DmaPusher] EDEN_SKIP_DEAD_MACRO_DIRTY=1 (experiment): macro data of a 3D engine "
+                                         "whose macros run on the front is marked dirty without a cache query");
+                    }
+                    return on;
+                }();
+                auto& split_now = VideoCommon::GpuSplit::Get();
+                const bool front_macro = skip_dead_dirty && entry_start == EntryStart::MacroData && split_now.Active() &&
+                                         split_now.FrontMacros() &&
+                                         subchannel_type[dma_state.subchannel] == Engines::EngineTypes::Maxwell3D &&
+                                         static_cast<Engines::Maxwell3D*>(engine_state)->FrontRunsMacros();
+                if (front_macro) {
+                    split_now.Defer([engine_state] { engine_state->current_dirty = true; });
+                } else if (auto& split = VideoCommon::GpuSplit::Get(); split.Active()) {
                     // The caches behind IsMemoryDirty belong to the split's back thread.
                     split.Defer([engine_state, memory = &memory_manager,
                                  address = GPUVAddr{dma_state.dma_get}, bytes = words * sizeof(u32)] {
