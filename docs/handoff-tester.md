@@ -8,6 +8,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
   contra `medio EDEN_REPORT_VERSION_READ=1`, duas partidas por braço. Com a chave, `oot-flicker-sweep.json` e
   `oot-sign.json` sem piscar. Relatar o segmento `report_version_read` da linha `Render thread` com os motivos do
   `untracked`.
+- No mesmo log (`medio`, `render_thread=on`): conferir que a linha de spans traz `on E:` e `on R:` (`10.96`) e relatar
+  os cinco maiores baldes de cada lado.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
