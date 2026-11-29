@@ -2428,3 +2428,18 @@ Parei por: fim da entrega.
   `mode reads materialized`). Pousou: R alcançado e `ProcessQueryCondition` lê as palavras exatas, como hoje.
 - O `=1` não muda; com `=2` não há pacote nem WFI. Trecho da linha `Render thread`: `recognized`, `refused
   (recognition)`, `drawn (report not landed)`, `ran (report landed)`, `mode reads materialized`.
+
+### 10.83 Relato do testador: o piscar do Ocarina com EDEN_MACRO_COND_POST=2 (build `34ac62f3`, 2026-11-28)
+- **Estado:** medido; **parou** pela condição do handoff (queda no braço `=2`). Logs `cd434fc`.
+- **Roteiro:** `oot-flicker-sweep.json`, perfil `medio`, uma instância, `Threads: 16`; janela de 30 s do marcador `status` +5 s (perf_report `--from/--to`), parado embaixo da sacada.
+- **Ressalva:** a primeira rodada passou as chaves como variáveis de ambiente, que o `arm.py` não repassa; os três braços dela rodaram como `medio` puro (logs `212400`, `212550`, `212740`) e ficaram como medida de ruído. Os braços com chave rodaram de novo com a chave no perfil (logs `custom` `213007`, `213159`), e o log mostra a chave.
+
+| Braço | Quadro médio | `1% low` | `>40 ms/min` | Pisca |
+| --- | --- | --- | --- | --- |
+| `medio` (3 partidas) | 33,6 / 33,2 / 32,7 ms | 22,3 / 23,0 / 24,1 | 70 / 68 / 32 | sim: passos 13 (1º giro) e 25 (último), chão branco |
+| `medio EDEN_MACRO_COND_POST=2` | 45,6 ms | 18,7 | 1301 | não, nos 8 prints |
+| `medio EDEN_POLICY=macro_query_reads=exact` | 38,1 ms | 22,1 | 276 | não, nos 8 prints |
+
+- **`=2`:** `[MacroCondPost] on, mode 2` no log; macro `0x142` candidata e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`methods not known`). Linha `Render thread` na janela: `recognized` ~25.000/s, `refused (recognition)` ~190/s, `drawn (report not landed)` ~24.400/s, `ran (report landed)` ~700/s, `mode reads materialized` 0/s.
+- **Ruído entre as partidas `medio`:** 0,9 ms no quadro médio, 1,8 no `1% low`. Os dois braços com chave rodaram uma vez cada; as janelas têm menos de 1000 quadros (o `1% low` repousa em 7 a 10 quadros) e o perf_report avisa que o tempo por draw ainda assentava (−6 a −16%).
+- **Não medido:** o `Avg` do overlay, porque o print do servidor não pega o overlay; o `Avg` acima é do CSV.
