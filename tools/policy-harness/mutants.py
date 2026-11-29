@@ -224,12 +224,12 @@ MUTATIONS = [
     ("cc-keeps-gpu-thread-pin", REGISTRY, r'const bool gpu_thread_placement_pin = !capture_compat && Sel\(resolution, "gpu_thread_placement"\)\.mode == 1;', 'const bool gpu_thread_placement_pin = Sel(resolution, "gpu_thread_placement").mode == 1;'),
     ("cc-on-classified-compat", REGISTRY, r'\{"on", "experimental",\n     "diagnostic: disables fastmem,', '{"on", "compat",\n     "diagnostic: disables fastmem,'),
     # macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1), the registry entry and the projection.
-    ("mqr-default-exact", REGISTRY, r'kMacroQueryReadsModes, 1,', 'kMacroQueryReadsModes, 0,'),
+    ("mqr-default-stale", REGISTRY, r'kMacroQueryReadsModes, 0,', 'kMacroQueryReadsModes, 1,'),
     ("mqr-projection-always-exact", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = false;'),
     ("mqr-projection-reads-capture-compat", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = Sel(resolution, "capture_compat").mode == 1;'),
     ("mqr-stale-classified-compat", REGISTRY, r'\{"stale", "experimental",', '{"stale", "compat",'),
-    ("mqr-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215, relaxed, declared: a macro\'s read of a counter report does not catch the "\n     "render thread up when only reports touched its page \(render_thread=on; inactive otherwise, said in the log\); "\n     "counted"', '""'),
-    ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1 || Sel(resolution, "render_thread").mode == 3;'),
+    ("mqr-note-missing", REGISTRY, r'"selectable, relaxed, declared \(the default from draw-path-plan\.md 32\.215 to 2026-11-29; the Ocarina flickers with it, "\n     "critical-path-study\.md 10\.83\): a macro\'s read of a counter report does not catch the "\n     "render thread up when only reports touched its page \(render_thread=on; inactive otherwise, said in the log\); "\n     "counted"', '""'),
+    ("mqr-forced-by-render-thread", REGISTRY, r'const bool macro_query_reads_stale = Sel\(resolution, "macro_query_reads"\)\.mode == 1;', 'const bool macro_query_reads_stale = Sel(resolution, "macro_query_reads").mode == 1 || Sel(resolution, "render_thread").mode == 1;'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

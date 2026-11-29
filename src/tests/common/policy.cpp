@@ -97,14 +97,15 @@ const std::string collector_reach_skip_free_text =
     "before main; boundary: process)";
 const std::string collector_reach_default =
     ", collector_reach=skip-free (origin: default; " + collector_reach_skip_free_text + acquire_equal_default;
-// The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (stale since 32.215, exact
-// before) comes before it.
+// The thirty-fifth (docs/draw-path-plan.md 32.20 item 3, macro_query_reads) at its default (exact again since 2026-11-29, stale
+// from 32.215 to then) comes before it.
 const std::string macro_query_reads_stale_text =
-    "experimental: default since draw-path-plan.md 32.215, relaxed, declared: a macro's read of a counter report does "
+    "experimental: selectable, relaxed, declared (the default from draw-path-plan.md 32.215 to 2026-11-29; the Ocarina "
+    "flickers with it, critical-path-study.md 10.83): a macro's read of a counter report does "
     "not catch the render thread up when only reports touched its page (render_thread=on; inactive otherwise, said in "
     "the log); counted; boundary: process)";
 const std::string macro_query_reads_default =
-    ", macro_query_reads=stale (origin: default; " + macro_query_reads_stale_text + collector_reach_default;
+    ", macro_query_reads=exact (origin: default; compat; boundary: process)" + collector_reach_default;
 // The thirty-fourth (docs/measurement.md 5, capture_compat) at its default (off) comes before it.
 const std::string capture_compat_default =
     ", capture_compat=off (origin: default; compat; boundary: process)" + macro_query_reads_default;
@@ -1494,11 +1495,12 @@ TEST_CASE("policy capture_compat: off by default, on overrides multi-thread poli
     CHECK(P::kEntries[P::IndexOf("capture_compat")].parse_alias == nullptr);
 }
 
-TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable; no alias", "[policy-pure]") {
+TEST_CASE("policy macro_query_reads: exact by default (10.83), stale selectable; no alias", "[policy-pure]") {
     // docs/draw-path-plan.md 32.20 item 3 (PD2-E5-M1): stale is the relaxed read of a counter report by a macro, the
-    // default since draw-path-plan.md 32.215 (with render_thread=on, the only mode it acts with).
-    CHECK(Resolve().macro_query_reads_stale);
-    CHECK(P::Sel(Resolve().resolution, "macro_query_reads").mode == 1);
+    // default from draw-path-plan.md 32.215 to 2026-11-29 (critical-path-study.md 10.83: the Ocarina flickered), selectable now
+    // (with render_thread=on, the only mode it acts with). The default is exact.
+    CHECK_FALSE(Resolve().macro_query_reads_stale);
+    CHECK(P::Sel(Resolve().resolution, "macro_query_reads").mode == 0);
     CHECK(P::Sel(Resolve().resolution, "macro_query_reads").origin == M::Origin::Default);
     const std::string before = ", capture_compat=off (origin: default; compat; boundary: process)";
     {
@@ -1515,6 +1517,7 @@ TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable
         const auto s = Resolve({{"EDEN_POLICY", "macro_query_reads=exact"}});
         CHECK_FALSE(s.macro_query_reads_stale);
         CHECK(P::Sel(s.resolution, "macro_query_reads").origin == M::Origin::Policy);
+        CHECK(P::Sel(s.resolution, "macro_query_reads").mode == 0);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             before + ", macro_query_reads=exact (origin: EDEN_POLICY; compat; boundary: process)" +
             collector_reach_default));
@@ -1522,14 +1525,14 @@ TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable
     // It moves no other entry, and no other entry moves it (not even capture_compat: the rasterizer says it is inactive).
     CHECK(Resolve({{"EDEN_POLICY", "macro_query_reads=exact"}}).render_thread == P::RenderThread::On);
     CHECK_FALSE(Resolve({{"EDEN_POLICY", "render_thread=on,macro_query_reads=exact"}}).macro_query_reads_stale);
-    // render_thread=off leaves stale selected; the rasterizer says it is inactive and the reads stay exact.
-    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off"}}).macro_query_reads_stale);
+    // render_thread=off with stale selected: the rasterizer says it is inactive and the reads stay exact.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,macro_query_reads=stale"}}).macro_query_reads_stale);
     CHECK(Resolve({{"EDEN_POLICY", "capture_compat=on,macro_query_reads=stale"}}).macro_query_reads_stale);
     for (const char* raw : {"macro_query_reads=Stale", "macro_query_reads=", "macro_query_reads=on",
                             "macro_query_reads=stale,macro_query_reads=exact"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.macro_query_reads_stale); // an invalid value keeps the default, with an error
+        CHECK_FALSE(s.macro_query_reads_stale); // an invalid value keeps the default (exact), with an error
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
@@ -1539,7 +1542,7 @@ TEST_CASE("policy macro_query_reads: stale by default (32.215), exact selectable
     CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[1].name == "stale");
     CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[0].classification == "compat");
     CHECK(P::kEntries[P::IndexOf("macro_query_reads")].modes[1].classification == "experimental");
-    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].default_mode == 1);
+    CHECK(P::kEntries[P::IndexOf("macro_query_reads")].default_mode == 0);
     CHECK(P::kEntries[P::IndexOf("macro_query_reads")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("macro_query_reads")].parse_alias == nullptr);
 }
@@ -1717,14 +1720,15 @@ TEST_CASE("policy: NonDefault lists only the policies off their default mode", "
     // Explicitly selecting the default mode is not "not at default".
     const auto same = Resolve({{"EDEN_POLICY", "gpu_list_reads=auto"}});
     CHECK(M::NonDefault(P::kEntries, same.resolution).empty());
-    // docs/draw-path-plan.md 32.215: the new base is the default (tools/windows/vibeden.profiles.psd1 "base-nova" names the
-    // seven keys it keeps and lists nothing off the default); the same seven at their old defaults are the old arm.
+    // docs/draw-path-plan.md 32.215: the new base is the default, except macro_query_reads, back to exact on 2026-11-29
+    // (critical-path-study.md 10.83); tools/windows/vibeden.profiles.psd1 "base-nova" still names stale, which is the one
+    // key off the default; the same seven at their old defaults are the old arm.
     const auto nova = Resolve({{"EDEN_POLICY",
                                 "gpu_thread_placement=pin,render_thread=on,macro_query_reads=stale,"
                                 "gpu_written_lists=indirect,acquire_equal=latched,native_acquire_fences=idle,"
                                 "native_read_back=trap-early"}});
     CHECK(nova.resolution.problems.empty());
-    CHECK(M::NonDefault(P::kEntries, nova.resolution).empty());
+    CHECK(M::NonDefault(P::kEntries, nova.resolution) == "macro_query_reads=stale");
     const auto old_arm = Resolve({{"EDEN_POLICY",
                                    "gpu_thread_placement=off,render_thread=off,macro_query_reads=exact,"
                                    "gpu_written_lists=off,acquire_equal=drain,native_acquire_fences=quiet,"
@@ -1732,7 +1736,7 @@ TEST_CASE("policy: NonDefault lists only the policies off their default mode", "
     CHECK(old_arm.resolution.problems.empty());
     CHECK(M::NonDefault(P::kEntries, old_arm.resolution) ==
           "native_acquire_fences=quiet, gpu_written_lists=off, render_thread=off, gpu_thread_placement=off, "
-          "macro_query_reads=exact, acquire_equal=drain, native_read_back=fence");
+          "acquire_equal=drain, native_read_back=fence");
     CHECK(old_arm.render_thread == P::RenderThread::Off);
     CHECK_FALSE(old_arm.gpu_thread_placement_pin);
     CHECK_FALSE(old_arm.macro_query_reads_stale);

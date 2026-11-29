@@ -291,9 +291,10 @@ inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
      "vk_pipeline_cache, render_thread and gpu_thread_placement=pin for capture"},
 }};
 // macro_query_reads (docs/draw-path-plan.md 32.20 item 3, PD2-E5-M1; video_core/render_view.h DecideMacroQueryRead): what a
-// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default until docs/draw-path-plan.md
-// 32.215) catches the render thread up before every such read, as any read of guest memory does. "stale" (the default
-// since; relaxed, declared; resolved at startup) lets the
+// 3D macro's memory read of a counter report does when render_thread=on. "exact" (the default again since 2026-11-29,
+// docs/critical-path-study.md 10.83: "stale" made the Ocarina flicker; it was the default from docs/draw-path-plan.md
+// 32.215) catches the render thread up before every such read, as any read of guest memory does. "stale" (selectable;
+// relaxed, declared; resolved at startup) lets the
 // read go on without catching R up (and without the query cache's fence release) when the range is a page that only
 // counter reports touched: no image, descriptor pool or render target of E's posts, none the buffer cache wrote, and the
 // GPU-written page bits fed (gpu_written_lists=cut). The value it reads may then lag the reports R has not played yet:
@@ -302,7 +303,8 @@ inline constexpr std::array<Machine::Mode, 2> kCaptureCompatModes{{
 inline constexpr std::array<Machine::Mode, 2> kMacroQueryReadsModes{{
     {"exact", "compat", ""},
     {"stale", "experimental",
-     "default since draw-path-plan.md 32.215, relaxed, declared: a macro's read of a counter report does not catch the "
+     "selectable, relaxed, declared (the default from draw-path-plan.md 32.215 to 2026-11-29; the Ocarina flickers with it, "
+     "critical-path-study.md 10.83): a macro's read of a counter report does not catch the "
      "render thread up when only reports touched its page (render_thread=on; inactive otherwise, said in the log); "
      "counted"},
 }};
@@ -428,7 +430,7 @@ inline constexpr std::array<Machine::Entry, 27> kEntries{{
     {"acquire_answer", kAcquireAnswerModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"gpu_thread_placement", kGpuThreadPlacementModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"capture_compat", kCaptureCompatModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"macro_query_reads", kMacroQueryReadsModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"macro_query_reads", kMacroQueryReadsModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"collector_reach", kCollectorReachModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"acquire_equal", kAcquireEqualModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
     {"native_read_back", kNativeReadBackModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
