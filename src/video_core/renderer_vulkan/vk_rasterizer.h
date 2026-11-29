@@ -332,6 +332,9 @@ private:
     /// reads the report words exactly (false).
     bool AccelerateMacroCondCompare(GPUVAddr address, bool if_equal, bool use_render_enable);
     bool TryPostMacroCondCompare(GPUVAddr address, bool if_equal);
+    /// EDEN_MACRO_COND_POST=2 (docs/critical-path-study.md 10.81), E: no post. The report not landed (the macro's read
+    /// would be stale): render_enable becomes True; landed: R caught up and the caller reads the words exactly. False.
+    bool AccelerateMacroCondStale(GPUVAddr address, bool use_render_enable);
     /// EDEN_MACRO_COND_POST, R: after the posted WFI's sync and barrier, the resolve and the predicate.
     void PlayMacroCondCompare(const PostedSlot& slot);
     void RecordWfiBarrier();

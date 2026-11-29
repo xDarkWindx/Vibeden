@@ -989,9 +989,15 @@ VideoCommon::MacroCondPost::Recognized CondPostRecognize(VideoCommon::MacroCondP
     namespace CP = VideoCommon::MacroCondPost;
     namespace ME = Tegra::MacroEffects;
     static const bool announced = [] {
-        LOG_INFO(HW_GPU, "[MacroCondPost] on (EDEN_MACRO_COND_POST=1, docs/critical-path-study.md 10.76 and 10.79): "
-                         "a macro recognized as the report comparison sends render_enable IfEqual/IfNotEqual and the "
-                         "render thread resolves it on the GPU; counters on the Render thread line");
+        if (VideoCommon::MacroCondPost::Mode() == 2) {
+            LOG_INFO(HW_GPU, "[MacroCondPost] on, mode 2 (EDEN_MACRO_COND_POST=2, docs/critical-path-study.md 10.81): a "
+                             "macro recognized as the report comparison is decided on the back: drawn when the report "
+                             "has not landed, read exactly when it has; counters on the Render thread line");
+        } else {
+            LOG_INFO(HW_GPU, "[MacroCondPost] on, mode 1 (EDEN_MACRO_COND_POST=1, docs/critical-path-study.md 10.76 and "
+                             "10.79): a macro recognized as the report comparison sends render_enable IfEqual/IfNotEqual "
+                             "and the render thread resolves it on the GPU; counters on the Render thread line");
+        }
         return true;
     }();
     (void)announced;
@@ -1763,6 +1769,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
                 fs.cond_post.pending_if_equal = cond_post.if_equal;
                 fs.cond_post.pending_written = mode;
                 fs.cond_post.materialized = false;
+                CP::counters.recognized.fetch_add(1, std::memory_order_relaxed);
                 return TuringMacroInterpreter::Result{true, start, params.size(), {}};
             }
             CP::counters.refused_recognition.fetch_add(1, std::memory_order_relaxed);

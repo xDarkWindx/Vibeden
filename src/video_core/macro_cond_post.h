@@ -34,13 +34,18 @@ namespace VideoCommon::MacroCondPost {
 
 using Word = std::uint32_t;
 
-/// EDEN_MACRO_COND_POST=1, read once.
-[[nodiscard]] inline bool Enabled() {
-    static const bool enabled = [] {
+/// EDEN_MACRO_COND_POST, read once: 0 off; 1 the comparison posted to the render thread (10.76, the predicate resolved
+/// on the GPU); 2 (10.81) no post: the back draws when the report has not landed (the read would be stale) and reads
+/// it exactly otherwise.
+[[nodiscard]] inline int Mode() {
+    static const int mode = [] {
         const char* const value = std::getenv("EDEN_MACRO_COND_POST");
-        return value != nullptr && value[0] == '1';
+        return value != nullptr && (value[0] == '1' || value[0] == '2') ? value[0] - '0' : 0;
     }();
-    return enabled;
+    return mode;
+}
+[[nodiscard]] inline bool Enabled() {
+    return Mode() != 0;
 }
 
 inline constexpr Word RenderEnableHigh = 0x554;
@@ -56,6 +61,9 @@ struct Counters {
     std::atomic<std::uint64_t> pass_breaks{};        ///< render thread: a posted comparison found a render pass open
     std::atomic<std::uint64_t> target_misses{};      ///< render thread alarm: the report words had no WFI target
     std::atomic<std::uint64_t> mode_reads_materialized{}; ///< front: a macro read render_enable.mode over a posted one
+    std::atomic<std::uint64_t> recognized{};     ///< front (mode 2): calls recognized and sent as the comparison
+    std::atomic<std::uint64_t> drawn{};          ///< back (mode 2): drawn, the report not landed (stale verdict)
+    std::atomic<std::uint64_t> ran{};            ///< back (mode 2): read exactly, the report landed (or not decidable)
 };
 inline Counters counters;
 
@@ -254,6 +262,13 @@ struct FrontCache {
                                             : 0) +
                "/s";
     };
+    if (Mode() == 2) {
+        return std::string{"; macro_cond_post (EDEN_MACRO_COND_POST=2"} +
+               (render_thread_on ? "" : ", render_thread not on") + "): recognized " + rate(take(c.recognized)) +
+               ", refused (recognition) " + rate(take(c.refused_recognition)) + ", drawn (report not landed) " +
+               rate(take(c.drawn)) + ", ran (report landed) " + rate(take(c.ran)) + ", mode reads materialized " +
+               rate(take(c.mode_reads_materialized));
+    }
     const std::uint64_t misses = c.target_misses.load(std::memory_order_relaxed);
     return std::string{"; macro_cond_post (EDEN_MACRO_COND_POST"} + (render_thread_on ? "" : ", render_thread not on") +
            "): posted " + rate(take(c.posted)) + ", refused (no predicate, exact read) " +

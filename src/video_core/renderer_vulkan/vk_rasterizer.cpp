@@ -4468,6 +4468,53 @@ bool RasterizerVulkan::TryPostMacroCondCompare(GPUVAddr address, bool if_equal) 
     return TryPostWaitForIdle(&compare);
 }
 
+bool RasterizerVulkan::AccelerateMacroCondStale(GPUVAddr address, bool use_render_enable) {
+    namespace CP = VideoCommon::MacroCondPost;
+    namespace RV = VideoCommon::RenderView;
+    if (!use_render_enable) {
+        // The override decides; as the slow path: R caught up, no predicate.
+        CatchUpRender(RV::CatchUpSite::Query);
+        query_cache_runtime.EndHostConditionalRendering();
+        hcr_may_be_active = false;
+        return false;
+    }
+    // docs/critical-path-study.md 10.81: the macro's 24-byte read, decided as FlushRegion decides it for the macro's own
+    // read (DecideMacroQueryRead, here on E, the thread that runs the back's methods). Only with macro_query_reads=stale,
+    // the policy that feeds the marks it reads; otherwise every call reads exactly.
+    bool stale = false;
+    if (macro_query_reads_stale) {
+        const auto device_addr = gpu_memory->GpuToCpuAddress(address);
+        const auto device_last = gpu_memory->GpuToCpuAddress(address + 23);
+        if (device_addr && device_last && *device_last == *device_addr + 23) {
+            const RV::MacroQueryReadScope macro_read;
+            stale = MacroQueryReadIsStale(*device_addr, 24);
+        }
+    }
+    if (stale) {
+        // The report has not landed: draw (render_enable True) instead of a value that may be a frame old. A region R
+        // may have open ends first, in stream order.
+        if (hcr_may_be_active) {
+            if (PostedSlot* const slot = BeginPostedPacket(); slot != nullptr) {
+                slot->kind = RV::PacketKind::EndConditionalRendering;
+                EndPostedPacket(*slot);
+            } else {
+                CatchUpRender(RV::CatchUpSite::Query);
+                query_cache_runtime.EndHostConditionalRendering();
+            }
+            hcr_may_be_active = false;
+        }
+        maxwell3d->regs.render_enable.mode = Maxwell::RenderEnable::Mode::True;
+        CP::counters.drawn.fetch_add(1, std::memory_order_relaxed);
+        return false; // ProcessQueryCondition reads True
+    }
+    // Landed (or not decidable): R caught up, no predicate; ProcessQueryCondition reads the words exactly.
+    CP::counters.ran.fetch_add(1, std::memory_order_relaxed);
+    CatchUpRender(RV::CatchUpSite::Query);
+    query_cache_runtime.EndHostConditionalRendering();
+    hcr_may_be_active = false;
+    return false;
+}
+
 bool RasterizerVulkan::AccelerateMacroCondCompare(GPUVAddr address, bool if_equal, bool use_render_enable) {
     namespace CP = VideoCommon::MacroCondPost;
     if (use_render_enable) {
@@ -4772,8 +4819,12 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
         const bool if_equal = render_mode == static_cast<u32>(Maxwell::RenderEnable::Mode::IfEqual);
         const GPUVAddr address = regs.render_enable.Address();
         if (maxwell3d->TakeMacroCondPost(address, if_equal)) {
-            return AccelerateMacroCondCompare(
-                address, if_equal, regs.render_enable_override == Maxwell::RenderEnable::Override::UseRenderEnable);
+            const bool use_render_enable =
+                regs.render_enable_override == Maxwell::RenderEnable::Override::UseRenderEnable;
+            if (VideoCommon::MacroCondPost::Mode() == 2) {
+                return AccelerateMacroCondStale(address, use_render_enable);
+            }
+            return AccelerateMacroCondCompare(address, if_equal, use_render_enable);
         }
     }
     if (render_thread_on) {
