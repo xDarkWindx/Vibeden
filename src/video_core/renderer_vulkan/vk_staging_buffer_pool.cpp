@@ -213,23 +213,24 @@ std::optional<StagingBufferRef> StagingBufferPool::TryGetStreamBuffer(size_t siz
         // Avoid waiting for the previous usages to be free
         return std::nullopt;
     }
+    const bool wraps = iterator + size >= stream_buffer_size;
+    if (wraps && AreRegionsActive(0, Region(size) + 1)) {
+        // Avoid waiting for the previous usages to be free. Checked before any cursor moves: the wrap used to reset the
+        // cursors first, so the next call took offset 0 while the GPU still used it (or scanned a reversed range).
+        return std::nullopt;
+    }
     const u64 current_tick = scheduler.CurrentTick();
     std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + Region(iterator),
               current_tick);
     used_iterator = iterator;
     free_iterator = (std::max)(free_iterator, iterator + size);
 
-    if (iterator + size >= stream_buffer_size) {
+    if (wraps) {
         std::fill(sync_ticks.begin() + Region(used_iterator), sync_ticks.begin() + NUM_SYNCS,
                   current_tick);
         used_iterator = 0;
         iterator = 0;
         free_iterator = size;
-
-        if (AreRegionsActive(0, Region(size) + 1)) {
-            // Avoid waiting for the previous usages to be free
-            return std::nullopt;
-        }
     }
     const size_t offset = iterator;
     iterator = Common::AlignUp(iterator + size, MAX_ALIGNMENT);
