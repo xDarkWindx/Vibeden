@@ -355,6 +355,13 @@ esperas do mesmo gargalo podem só render juntas. A unidade de decisão passa a 
 dá ≥ 1 ms; o grupo se acha acumulando as chaves na ordem do ganho individual, e chave que não acrescenta ao acumulado
 sai. O grupo é promovido junto, como uma peça.
 
+### 4.1 Experimento sem harness nem mutante (usuário, 2026-11-29)
+
+O planejador pediu casos de harness e mutantes para um contador de medida descartável (o censo de páginas de 10.110),
+e o texto antigo ainda mandava rodar os harnesses existentes em todo experimento. O usuário cortou: não se roda
+harness nem mutante antes de decidir se o experimento fica. Até o ganho provado, a verificação é o `msvc-check` e o
+build do Windows; contador que só mede segue a mesma regra. Harness, mutantes e revisão entram na promoção.
+
 ### 4.2 Fundação (usuário, 2026-11-26)
 
 O usuário pediu tirar do `AGENTS.md` as regras que sabotavam o programa estrutural (`docs/critical-path-study.md` 10):
