@@ -350,7 +350,9 @@ public:
         // The overlay's thread rows (common/thread_budget.h): the spin is stamped at its edges only.
         std::uint64_t spin = Common::ThreadBudget::SpinBegin();
         for (std::uint32_t round = 0;; ++round) {
-            const std::uint64_t now = played.load(std::memory_order_acquire);
+            // Sequentially consistent: the load half of the waiter's side of the Dekker pair with Retire (front_waiters
+            // counted above, then `played` read), so Retire skips the notify only when no waiter can miss the store.
+            const std::uint64_t now = played.load(std::memory_order_seq_cst);
             if (now >= target) {
                 Common::ThreadBudget::SpinEnd(spin);
                 front_waiters.fetch_sub(1, std::memory_order_seq_cst);
@@ -615,7 +617,12 @@ private:
 
     void Retire(std::uint64_t number) {
         played.store(number, std::memory_order_seq_cst);
-        played.notify_all(); // a thread in WaitForAllPosted (the split's front at a drain)
+        // A thread in WaitForAllPosted (the split's front at a drain) counts itself in front_waiters before it reads
+        // `played` (both seq_cst): with none counted, none can sleep on the old value. The notify is a WakeByAddressAll
+        // per packet on Windows otherwise, with nobody waiting almost always.
+        if (front_waiters.load(std::memory_order_seq_cst) != 0) [[unlikely]] {
+            played.notify_all();
+        }
         WakeEngine();
     }
 
@@ -648,9 +655,11 @@ private:
     const bool timed_packets; ///< clock != nullptr and the packets are stamped (see the constructor)
 
     Ring<Capacity> ring;
+    // E's per-packet writes and R's per-packet writes on separate cache lines (each packet moved one shared line both
+    // ways). front_waiters, written only by a waiting front, sits with R's group: R reads it at every Retire.
     std::uint64_t next_number{0}; ///< E's
-    alignas(64) std::atomic<std::uint64_t> played{0};
     std::atomic<std::uint64_t> posted_published{0}; ///< E's next_number, published for other threads
+    alignas(64) std::atomic<std::uint64_t> played{0};
     std::atomic<std::uint32_t> front_waiters{0}; ///< threads past the early return of WaitForAllPosted
     std::atomic<std::uint64_t> playing{0};  ///< the packet R plays, 0 between packets (owner checks)
     std::atomic<std::uint64_t> last_end{0}; ///< clock when R ended the last packet (published by `played`)
