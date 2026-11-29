@@ -16,7 +16,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
-| Páginas voláteis de buffer | `em desenho` com o revisor | 10.111, 10.112 |
+| Páginas voláteis de buffer | `em desenho`; teto com leitura parcial, falta fechar o A/B | 10.111 a 10.114 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3175,3 +3175,29 @@ Sugestões, não bloqueiam:
   que acontece na saturação além de contar.
 
 **Estado:** `em desenho`; volta ao autor pelos três [B]. O revisor final lê depois do delta.
+
+### 10.114 Leitura parcial do teto `EDEN_VOLATILE_PAGES=1` (2026-11-29, recortes do usuário)
+
+Um braço ligado, reconhecido pela linha `[VolatilePages]` do experimento `42dd5b7d`. Faltam `.info` e CSV de quadro,
+então build exata, jogo/cena, mod e comparação com `off` seguem por confirmar. As duas séries usam janelas de cerca de
+4 s com defasagem de ~2 s no fim da janela. Tratar os totais por série.
+
+| Linha | Janelas | Medido |
+| --- | ---: | --- |
+| `Write page census`, 37,9–78,0 s | 11 | 8.668–14.205 incidências/s, mediana 10.804. O censo atingiu 3.072 páginas em duas janelas (3.413 e 41 incidências fora da tabela). |
+| `[VolatilePages]`, 36,0–76,0 s | 11 | 346–949 páginas ativas. 1.669–3.202 admissões e 1.664–3.241 expirações por janela. As duas janelas com recusa somam 11.337 passagens; as outras nove somam zero. |
+| `slow writes/s`, soma por núcleo, 37,9–78,0 s | 11 | 286.537–988.088/s. Nas três janelas finais, 304.839–307.670/s. |
+| `back-to-clean transitions skipped` | 11 | 3,96–6,49 milhões por janela, cerca de 0,99–1,62 milhão de incidências de página/s. |
+
+- **Leitura do mecanismo (verificado):** `VolatilePages::KeepMask` soma uma incidência por página mantida suja em cada
+  passagem de `WordManager::ForEachModifiedRange`. A mesma página pode contar muitas vezes. No caminho Vulkan,
+  `SynchronizeBuffer` recorta faixas modificadas pela GPU antes de `UploadMemory`. A linha quantifica a frequência
+  da decisão de manter sujo; bytes efetivos de staging/upload exigem os contadores desse caminho.
+- **Leitura preliminar:** se for a mesma cena do FE do 10.111, ~10,8 mil/s contra a referência histórica de ~40 mil/s
+  equivale a ~73% de redução nas incidências do censo. A referência histórica de `slow writes/s` do FE em `mirror` era
+  1,1 M/s (10.110), frente a ~305 mil/s no fim deste recorte. Ambas as comparações são entre rodadas. O censo mede
+  passagens por página, e o tempo de espera precisa da linha `Cache locks` ou de ETL.
+- **Decisão pendente:** o braço confirma admissão e retenção com os limiares do experimento (4 passagens em 500 ms,
+  expiração de 1 s). A expiração basta para produzir readmissões na mesma cena. Para decidir sobre 10.113 [B3], ainda
+  faltam os braços `off/on` casados, quadro e `1% low`, `Cache locks`, ocupação da Trás, bytes enviados e imagem. O
+  recorte não mede os pares distintos (página, época) de [B2].
