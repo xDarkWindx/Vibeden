@@ -51,8 +51,11 @@
 
 #endif // ^^^ POSIX ^^^
 
+#include <atomic>
+#include <cstdlib>
 #include <mutex>
 #include <random>
+#include <vector>
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -296,6 +299,23 @@ private:
 
         const bool split_left = unmap_begin > placeholder_begin;
         const bool split_right = unmap_end < placeholder_end;
+        const bool splits = split_left || split_right;
+        if (splits) {
+            // A view is mapped again whole with one protection (MapView, read-write), which would
+            // wipe the write traps of the kept parts while the page table still says
+            // RasterizerCachedMemory: CPU writes there would be missed. Read their protections
+            // while the old view is mapped and put them back after the remap (xFritchx 6862d0b0).
+            // split_unmap_seq is odd from before this read until after the restore, for
+            // Protect's unlocked path.
+            split_unmap_seq.fetch_add(1, std::memory_order_seq_cst);
+            kept_protections.clear();
+            if (split_left) {
+                SaveKeptProtections(placeholder_begin, unmap_begin);
+            }
+            if (split_right) {
+                SaveKeptProtections(unmap_end, placeholder_end);
+            }
+        }
 
         if (!pfn_UnmapViewOfFile2(process, virtual_base + placeholder_begin,
                                   MEM_PRESERVE_PLACEHOLDER)) {
@@ -317,6 +337,10 @@ private:
                     placeholder_end - unmap_end);
         }
         // End panic region
+        if (splits) {
+            RestoreKeptProtections();
+            split_unmap_seq.fetch_add(1, std::memory_order_seq_cst);
+        }
 
         size_t coalesce_begin = unmap_begin;
         if (!split_left) {
@@ -345,6 +369,64 @@ private:
                              placeholder_end - unmap_end);
         }
         return true;
+    }
+
+    /// A run of pages of a kept part with a protection other than read-write (a trap), for a
+    /// split Unmap (UnmapOnePlaceholder). Offsets from virtual_base.
+    struct KeptProtection {
+        size_t offset;
+        size_t length;
+        DWORD flags;
+    };
+
+    /// Adds the runs of [offset, end) (inside one mapped view) whose committed pages are not
+    /// read-write to kept_protections. A failed query is logged and ends the scan.
+    void SaveKeptProtections(size_t offset, size_t end) {
+        while (offset < end) {
+            MEMORY_BASIC_INFORMATION info{};
+            if (VirtualQuery(virtual_base + offset, &info, sizeof(info)) != sizeof(info)) {
+                LOG_CRITICAL(HW_Memory, "Split unmap: protection query at {:#x} failed, error {}",
+                             offset, GetLastError());
+                return;
+            }
+            const size_t region_end =
+                static_cast<size_t>(static_cast<u8*>(info.BaseAddress) - virtual_base) +
+                info.RegionSize;
+            if (region_end <= offset) {
+                LOG_CRITICAL(HW_Memory, "Split unmap: empty protection region at {:#x}", offset);
+                return;
+            }
+            const size_t run_end = (std::min)(region_end, end);
+            if (info.State == MEM_COMMIT && info.Protect != PAGE_READWRITE) {
+                kept_protections.push_back({offset, run_end - offset, info.Protect});
+            }
+            offset = run_end;
+        }
+    }
+
+    /// Puts kept_protections back on the kept parts, now mapped again read-write. Counted; the
+    /// first three splits with protections are logged.
+    void RestoreKeptProtections() {
+        for (const KeptProtection& run : kept_protections) {
+            DWORD old_flags{};
+            if (!VirtualProtect(virtual_base + run.offset, run.length, run.flags, &old_flags)) {
+                LOG_CRITICAL(HW_Memory,
+                             "Split unmap: protection {:#x} of {:#x} bytes at {:#x} not restored, "
+                             "error {}",
+                             run.flags, run.length, run.offset, GetLastError());
+            }
+        }
+        if (kept_protections.empty()) {
+            return;
+        }
+        split_protect_runs += kept_protections.size();
+        ++split_protect_splits;
+        if (split_protect_splits <= 3) {
+            LOG_INFO(HW_Memory,
+                     "Split unmap: {} protected runs of the kept parts restored after the remap "
+                     "(split {} with protections, {} runs this session)",
+                     kept_protections.size(), split_protect_splits, split_protect_runs);
+        }
     }
 
     void MapView(size_t virtual_offset, size_t host_offset, size_t length) {
@@ -399,6 +481,14 @@ private:
     PFN_UnmapViewOfFile2 pfn_UnmapViewOfFile2{};
 
     std::mutex placeholder_mutex;                                 ///< Mutex for placeholders
+    /// Odd while UnmapOnePlaceholder splits a view (unmapped whole, kept parts mapped again);
+    /// bumped twice per split.
+    std::atomic<u64> split_unmap_seq{0};
+    /// A split Unmap's kept-part protections, between its unmap and its remap. Under
+    /// placeholder_mutex; kept to reuse its storage.
+    std::vector<KeptProtection> kept_protections;
+    u64 split_protect_splits{}; ///< Splits that restored protections (under placeholder_mutex)
+    u64 split_protect_runs{};   ///< Runs restored by them (under placeholder_mutex)
     boost::icl::separate_interval_set<size_t> placeholders;       ///< Mapped placeholders
     ::Common::unordered_map<size_t, size_t> placeholder_host_pointers; ///< Placeholder backing offset
 };
