@@ -190,6 +190,24 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
 }
+
+/// Experiment EDEN_VIEW_SHARED_FLAGS=1 (docs/env-switches.md, docs/critical-path-study.md 10.118; off by default): after
+/// a posted draw's packet took the shared flags (FlagOwner::Both) to R, E's copy is cleared. E's only reader of them is
+/// the pipeline lookup, which ran for this draw before the packet. Without it, dynamic vertex input and dynamic blending
+/// leave VertexInput, VertexBinding* and Blending set on E for good (only R's view clears them), so every packet raises
+/// them on R again and no catch-up skips the view sync.
+bool ViewSharedFlagsClear() {
+    static const bool on = [] {
+        const char* const value = std::getenv("EDEN_VIEW_SHARED_FLAGS");
+        const bool enabled = value != nullptr && value[0] == '1';
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[Experiment] EDEN_VIEW_SHARED_FLAGS=1: a posted draw clears E's shared view flags "
+                                    "after its packet carried them to R");
+        }
+        return enabled;
+    }();
+    return on;
+}
 } // namespace
 
 struct RasterizerVulkan::RenderViewState {
@@ -248,11 +266,14 @@ struct RasterizerVulkan::RenderViewState {
         for (std::size_t flag = 0; flag < VideoCommon::RenderView::FlagMask::kFlags; ++flag) {
             r_only_bits[flag] = owners.r_only.Test(flag);
             forwarded_bits[flag] = owners.Forwarded().Test(flag);
+            both_bits[flag] = owners.both.Test(flag);
         }
     }
     /// The ownership as the engine's own bitset type (the move at every packet, E4c).
     Tegra::Engines::Maxwell3D::DirtyState::Flags r_only_bits;
     Tegra::Engines::Maxwell3D::DirtyState::Flags forwarded_bits;
+    /// The shared ones (FlagOwner::Both): EDEN_VIEW_SHARED_FLAGS clears them on E after a posted draw's packet.
+    Tegra::Engines::Maxwell3D::DirtyState::Flags both_bits;
 
     /// XP-3 C2-2: the bindings as the view engine `engine` has them after every update filled so far (each filled update is
     /// applied once, in order: by R at its packet or by E at a sync). Compared with the bound engine, whoever wrote it (the
@@ -2125,6 +2146,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         posted.NoteRenderTargets(*gpu_memory, maxwell3d->regs); // PD2-E5-M1: with the targets this draw writes
     }
     v.Fill(slot.update, *maxwell3d);
+    if (ViewSharedFlagsClear()) [[unlikely]] {
+        // This draw's pipeline lookup (CurrentGraphicsPipeline above) read them and the packet carries them to R.
+        maxwell3d->dirty.flags &= ~v.both_bits;
+    }
     posted.NotePools(*gpu_memory, maxwell3d->regs);
     // PD2-CARRY: past every early return, the pending resets and reports ride in this packet (R plays them first).
     const bool took_carried = !posted.pending_carried.Empty();
