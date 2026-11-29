@@ -478,8 +478,24 @@ class Levels(unittest.TestCase):
         for n in range(1, 8):
             medium += basic_report(4.0 * n, n, level='medium')
         self.assertIn('query prepare span: 2.0%', analyse_lines(medium)[0])
+        self.assertNotIn('span on R', analyse_lines(medium)[0])  # the old format has no R segment: nothing said
         self.assertIn('PrepareCounter (occlusion segments): not in this log (level medium, groups none)',
                       analyse_lines(medium)[0])
+
+    def test_the_spans_line_of_10_95_gives_e_and_r_apart(self):
+        # docs/critical-path-study.md 10.95: "on E: ...; on R: ..." with the same names; E's figures as before.
+        lines = []
+        for n in range(1, 8):
+            lines += [line.replace('(% of wall time): flush work 0.1%, query prepare 2.0%, lock wait 1.0%',
+                                   '(% of wall time): on E: flush work 0.1%, query prepare 2.0%, lock wait 1.0%; '
+                                   'on R: flush work 0.0%, query prepare 0.5%, lock wait 3.0%')
+                      for line in basic_report(4.0 * n, n, level='medium')]
+        self.assertTrue(any('; on R: ' in line for line in lines))
+        text = analyse_lines(lines)[0]
+        self.assertIn('query prepare span: 2.0%', text)
+        self.assertIn('lock wait span: 1.0%', text)
+        self.assertIn('query prepare span on R: 0.5%', text)
+        self.assertIn('lock wait span on R: 3.0%', text)
 
     def test_the_threads_line_gives_each_group_over_the_window(self):
         # 3.38: the basic "Threads:" line, from the thread budget; a report whose reader had no data yet is left out.

@@ -54,10 +54,17 @@ PER_SECOND_US = [
     ('other threads in Wait(tick)', r'Wait\(tick\) on other threads [\d.]+/s (\d+) us/s', 'basic'),
     ('PrepareCounter (occlusion segments)', r'PrepareCounter (\d+) us/s', 'medium'),
 ]
+# The spans line: one list of buckets before docs/critical-path-study.md 10.95, then "on E: ...; on R: ..." with the same
+# names. The first match of a bucket is E's in both formats.
 PERCENT = [
     ('query prepare span', r'query prepare ([\d.]+)%', 'medium'),
     ('lock wait span', r'lock wait ([\d.]+)%', 'medium'),
     ('Vulkan worker busy', r'Vulkan worker: busy ([\d.]+)%', 'basic'),
+]
+# 10.95: R's half of the posted draws; only in a log of the new format (absent in an older one, so nothing is said).
+PERCENT_ON_R = [
+    ('query prepare span on R', r'; on R: .*?query prepare ([\d.]+)%'),
+    ('lock wait span on R', r'; on R: .*?lock wait ([\d.]+)%'),
 ]
 # The "Threads:" line (basic level since 3.38, from the thread budget): the busiest thread of each group, its work and,
 # for the GPU threads, its spin, in % of the report's window.
@@ -691,6 +698,10 @@ def analyse(path, args):
             out.append(f'   {label}: {statistics.mean(values):.1f}%')
         elif outside(needed):
             out.append(f'   {label}: {outside(needed)}')
+    for label, pattern in PERCENT_ON_R:
+        values = [float(m[1]) for block in blocks for line in block if (m := re.search(pattern, line))]
+        if values:
+            out.append(f'   {label}: {statistics.mean(values):.1f}%')
     out += threads_lines(blocks, fps)
     out += video_memory_lines(blocks)
     return '\n'.join(out), ok
