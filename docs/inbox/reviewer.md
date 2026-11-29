@@ -7,3 +7,4 @@
 - Spans de draw por thread (`0c986ff8..6370dc6a`, contrato, relato `critical-path-study.md` 10.96, desenho 10.95). Resíduo
   declarado: contadores de download de tabela (`vk_graphics_pipeline.cpp:967`) que a metade de `R` pode tocar.
 - Divisão do `untracked` do `EDEN_REPORT_VERSION_READ` (`a4493213`, experimento atrás de chave, relato 10.98).
+- `never stamped` contra `evicted` no `REPORT_VERSION_READ` (experimento, `10.100`).

@@ -2775,3 +2775,15 @@ Parei por: fim da entrega (peça 2 sem certeza).
   - `on E`: `stage buffers` 9,3 / 9,1; `post entry` 7,0 / 7,0; `buffers` 5,4 / 5,5; `capture handles` 4,1 / 4,0; `storage bind` 1,7 / 1,7.
   - `on R`: `handles` 5,0 / 4,8; `resolve` 4,4 / 4,1; `push images` 2,9 / 2,9; `post entry` 2,8 / 2,7; `post configure` 2,5 / 2,5.
 - **Médias:** 38,45 (`medio`) contra 39,0 ms (chave), ruído entre partidas do mesmo braço 0,3 e 1,2 ms; sem diferença acima do ruído, com o caminho direto em 0. Janelas com menos de 1000 quadros. Imagem certa na parada no save.
+
+### 10.100 Leitura do 10.99 e corte seguinte (planejador, 2026-11-29; `39bad3bb`)
+
+- **`REPORT_VERSION_READ`:** 99,8% do `untracked` é `never stamped or evicted` (29.454 / 29.090 por segundo); o `WFI`
+  (29/s) e o `outside a posted packet` (36/s) caem como candidatos (hipótese de 10.98, **retirada**). O balde junta
+  duas causas com correções diferentes: tabela de 4.096 slots cheia (a leitura acha o slot com o carimbo de outro
+  grânulo) e endereço que nenhum report postado carimba (o macro lê o que outro caminho escreve). `39bad3bb` as separa:
+  `never stamped` e `evicted by another granule`. Decide: `evicted` dominante → tabela maior ou chave por
+  endereço; `never stamped` dominante → achar quem escreve ali; se for algo sem versão possível, apaga-se a chave.
+- **Spans limpos (10.96):** em `E`, `stage buffers` 9,3% da parede, `post entry` 7,0%, `buffers` 5,4%,
+  `capture handles` 4,1%; em `R`, `handles` 5,0%, `resolve` 4,4%, `push images` 2,9%. A preparação de buffers em
+  `E` volta a medido (2 partidas); `capture handles` em `E` é o alvo de 10.91 item 3.
