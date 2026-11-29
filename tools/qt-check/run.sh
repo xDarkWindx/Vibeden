@@ -121,13 +121,19 @@ cpm() { # <package> <field>
         "$root/cpmfile.json" "$1" "$2" 2>/dev/null || die "cpmfile.json has no '$1' / '$2'"
 }
 fetch_failed=0
+# A file is trusted only when a "<file>.version" stamp next to it names the same <repo/ref/path> (so a cpmfile.json bump
+# refetches) and it arrived whole: the download goes to a temporary name and is moved into place, then the stamp is
+# written. A stale or half-written file therefore never survives a failed fetch; the stamp files are ignored by msvc-check.
 fetch() { # <repo/ref/path> <destination file>
-    [ -s "$2" ] && return 0
+    if [ -s "$2" ] && [ "$(cat "$2.version" 2>/dev/null || true)" = "$1" ]; then return 0; fi
     mkdir -p "$(dirname "$2")"
-    if curl -sS -f -m 60 --retry 2 -o "$2" "https://raw.githubusercontent.com/$1" 2>/dev/null && [ -s "$2" ]; then
+    tmp="$2.part.$$"
+    if curl -sS -f -m 60 --retry 2 -o "$tmp" "https://raw.githubusercontent.com/$1" 2>/dev/null && [ -s "$tmp" ]; then
+        mv -f "$tmp" "$2"
+        echo "$1" >"$2.version.part.$$" && mv -f "$2.version.part.$$" "$2.version"
         return 0
     fi
-    rm -f "$2"
+    rm -f "$tmp" "$2" "$2.version"
     echo "qt-check: could not fetch $1" >&2
     fetch_failed=1
 }

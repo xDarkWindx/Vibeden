@@ -37,7 +37,10 @@ with the fetches), 105 files in 105 s (`--all`). `JOBS` sets the parallel compil
 | Qt, nlohmann/json, SimpleIni, OpenSSL, Boost | the distribution |
 
 `MSVC_CHECK_OUT` defaults to `${TMPDIR:-/tmp}/msvc-check`, as in `msvc-check`. Archive downloads are refused by the
-session proxy, hence the per-file fetches from raw.githubusercontent.com.
+session proxy, hence the per-file fetches from raw.githubusercontent.com. Each download goes to a temporary name and is
+moved into place, then a `<file>.version` stamp records its `<repo>/<ref>/<path>`: a file without a matching stamp (a
+`cpmfile.json` bump, or a file `msvc-check` fetched, which writes no stamp) is fetched again, and a failed fetch deletes
+the old file instead of keeping it. `msvc-check` ignores the stamps and reads the same files.
 
 fmt: the pinned 12.1.0 from the `msvc-check` cache compiles with g++ 13 (verified: `-H` shows the cache's
 `fmt/format.h`; the system fmt is 9 and is shadowed because the cache is on `-I`). No separate fmt 10 is needed.
