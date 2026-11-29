@@ -16,8 +16,8 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
      `EDEN_NATIVE_GROUPED_STORAGE=0`. 6. Controle no fim.
 - FE na praça: controle, `Todas`, controle.
 - Se `Todas` ganhar ≥ 1 ms e nenhuma sozinha, pode vir uma segunda rodada que acumula as chaves; o planejador manda.
-- Em cada braço: quadro, `1% low`, `>40 ms/min`, linhas `Threads:` e `Back thread`; imagem a olho (print só se
-  quebrar). No controle, as linhas do E1 (`[SessionLifecycle] ... violations=0`, `refused_remaps=`, `null_accesses=`).
+- Em cada braço: quadro, `1% low`, `>40 ms/min`, linhas `Threads:` e `Back thread`. Imagem: o usuário já
+  conferiu com todas juntas (2026-11-29); não olhe braço por braço. No controle, as linhas do E1 (`[SessionLifecycle] ... violations=0`, `refused_remaps=`, `null_accesses=`).
 - **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md`, no rótulo 10.x livre do `origin/dev`,
   com uma tabela por braço. Sem leitura; uma linha no `validation-log.md`.
 
