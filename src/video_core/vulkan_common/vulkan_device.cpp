@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <bitset>
+#include <cstdlib>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -1306,8 +1307,28 @@ bool Device::GetSuitability(bool requires_swapchain) {
     // Disable VertexInputDynamicState on old Intel Windows drivers
     if (extensions.vertex_input_dynamic_state) {
         const u32 version = (properties.properties.driverVersion << 3) >> 3;
+        // Experiment EDEN_NVIDIA_VIDS=1 (docs/env-switches.md, docs/critical-path-study.md 10.120; off by default): the
+        // NVIDIA check compares NVIDIA's own version packing (major 10 bits at 22, minor 8 at 14, then 8 and 6) with a
+        // Vulkan API packing of 580.119.02 whose major overflows its 7 bits, so every NVIDIA driver failed it (610.88
+        // included). With the key the NVIDIA version is decoded in its own packing.
+        const bool nvidia_decoded = [] {
+            const char* const value = std::getenv("EDEN_NVIDIA_VIDS");
+            return value != nullptr && value[0] == '1';
+        }();
+        const u32 raw = properties.properties.driverVersion;
+        const u32 nv_major = (raw >> 22) & 0x3ff;
+        const u32 nv_minor = (raw >> 14) & 0xff;
+        const u32 nv_secondary = (raw >> 6) & 0xff;
+        const bool nvidia_broken =
+            nvidia_decoded
+                ? (nv_major < 580 || (nv_major == 580 && (nv_minor < 119 || (nv_minor == 119 && nv_secondary < 2))))
+                : version < VK_MAKE_API_VERSION(580, 119, 02, 0);
+        if (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && nvidia_decoded) {
+            LOG_INFO(Render_Vulkan, "[Experiment] EDEN_NVIDIA_VIDS=1: NVIDIA driver {}.{}.{} {} VK_EXT_vertex_input_dynamic_state",
+                     nv_major, nv_minor, nv_secondary, nvidia_broken ? "below 580.119.02: disables" : "keeps");
+        }
         if ((driver_id == VK_DRIVER_ID_INTEL_PROPRIETARY_WINDOWS && version < VK_MAKE_API_VERSION(27, 20, 100, 0))
-        || (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && version < VK_MAKE_API_VERSION(580, 119, 02, 0))) {
+        || (driver_id == VK_DRIVER_ID_NVIDIA_PROPRIETARY && nvidia_broken)) {
             LOG_WARNING(Render_Vulkan, "Disabling broken VK_EXT_vertex_input_dynamic_state");
             RemoveExtensionFeature(extensions.vertex_input_dynamic_state, features.vertex_input_dynamic_state, VK_EXT_VERTEX_INPUT_DYNAMIC_STATE_EXTENSION_NAME);
         }
