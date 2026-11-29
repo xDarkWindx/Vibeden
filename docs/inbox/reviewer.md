@@ -9,3 +9,4 @@
 - Divisão do `untracked` do `EDEN_REPORT_VERSION_READ` (`a4493213`, experimento atrás de chave, relato 10.98).
 - `never stamped` contra `evicted` no `REPORT_VERSION_READ` (experimento, `10.100`).
 - Tabela de versões com 65.536 slots (experimento, `10.102`).
+- Revert do `EDEN_REPORT_VERSION_READ` (mecânico, `10.104`); os três itens do experimento acima saem com ele.

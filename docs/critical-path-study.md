@@ -2811,3 +2811,16 @@ Parei por: fim da entrega (peça 2 sem certeza).
 - **Contra 10.101 (tabela menor, uma partida):** `evicted` cai de ~25.300 para ~13.200/s; `WFI` sobe de ~13 para ~8.700/s e `never stamped` de ~1.100 para ~3.500/s; o total do `untracked` fica em ~25.500/s.
 - **Quadro** (janela `quit` −36 a −6 s, 677 quadros): média 44,3 ms, `1% low` 18,8, `>40 ms/min` 1336. Partida única sem `medio`; não é delta.
 - Imagem certa na parada no save. Como o `direct` ficou em zero, as rotas de flicker não rodaram (o handoff só as pede com `direct` > 0).
+
+### 10.104 Decisão: `EDEN_REPORT_VERSION_READ` apagado (planejador, 2026-11-29; `a39d214f`; regra de 10.97)
+
+- **Evidência:** `direct` 0 em 10.94, 10.99, 10.101 e 10.103. Com a tabela 16 vezes maior, o `untracked` fica em
+  ~25.500/s: `evicted` cai de ~25.300 para ~13.200/s, e o que sai dele reaparece como `WFI` (~8.700/s) e
+  `never stamped` (~3.500/s). O macro lê reports que um WFI ou muitos reports depois já apagaram da tabela; versão
+  por grânulo, guardada no `E`, não cobre esse padrão de leitura (hipótese do porquê, medida a contagem).
+- **Custo à parte:** as partidas com a chave deram 42,3 e 44,3 ms contra 38,4–39,6 ms do `medio` em 10.99 (dias e
+  partidas diferentes, sem braço no mesmo dia; não é delta medido).
+- **Para o Neon (recuperar os ~5 ms do `exact`, 10.84):** o `exact` espera a `R` porque o valor do report só existe
+  lá; os números acima pedem algo que não dependa da etiqueta do `E` sobreviver ao WFI (por exemplo o valor publicado
+  pela `R` por endereço, com o WFI como fronteira). Derrubaria: um log em que o macro leia sobretudo reports do
+  mesmo quadro e ainda assim caia em `evicted`.

@@ -4,9 +4,7 @@ Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuá
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
 ## 1. Agora
-- **`EDEN_REPORT_VERSION_READ=1` com a tabela de 65.536 slots** (`critical-path-study.md` 10.102): Ocarina embaixo
-  da sacada, uma partida `medio EDEN_REPORT_VERSION_READ=1`; relatar o segmento `report_version_read` com os motivos
-  e o `direct`. Se o `direct` passar de zero, avise antes de seguir: o A/B leva as rotas de flicker.
+- Nada em aberto. A última rodada (`10.103`) levou a apagar o `EDEN_REPORT_VERSION_READ` (`10.104`).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
