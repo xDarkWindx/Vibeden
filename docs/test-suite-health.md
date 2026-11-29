@@ -33,3 +33,8 @@ antes só por leitura, agora o caso passa), a história longa de QMD (`native_se
 No `tools/policy-harness/mutants.py`, sobrevive já na base `bc856fc9`, e a bateria inteira do script para nele (visto
 na troca do padrão do `macro_query_reads`, `critical-path-study.md` 10.84). Estado: `aberto`; falta um caso que o
 derrube ou a prova de que é equivalente.
+
+**`storage-cache-harness` não compila no `dev`** (visto em `e6682bb9`, 2026-11-29): o `recipes.h` extraído do
+`buffer_cache.h` não acha `NoteGuestWrite`, `FindPageMemoEntry`, `ClearUniformKeep` e a nova assinatura de
+`SynchronizeAndMarkStorageBinding`; os substitutos (`fakes.h`) ficaram atrás do Lote 1. Estado: `aberto`; até lá,
+entrega que toca o `buffer_cache.h` diz que ele não rodou.
