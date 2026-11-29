@@ -1,10 +1,10 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-27. Parecer do delta de D1 no estudo do caminho crítico, 10.67.
+Atualizado em 2026-11-29. Parecer do EXP35 no estudo do caminho crítico, 10.85.
 
 ## 1. Agora
 
-- E2-1 despachado como experimento após os ajustes em `critical-path-study.md` 10.31.
+- EXP35 (10.85). Peça 1 aprovada. Peça 2 volta ao planejador por retirar a sincronização da escrita com a cópia da lista.
 - Base nova: revisão concluída. D9 registra a reserva de núcleo sem thread de render no OpenGL/Windows.
 - D1-B1 segue com o planejador (10.67). Ocarina registrou sobreposições. A comparação exclui a cópia sinalizada.
 - DS-1 segue com o planejador, com DS-1-B1 a B3 registrados em debug-server.md §5.

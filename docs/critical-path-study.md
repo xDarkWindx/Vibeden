@@ -2467,3 +2467,33 @@ Parei por: fim da entrega.
   desenhar" custa caro, a espera também. Uma direção: o último resultado já pousado de cada report (por endereço), em vez
   do valor que estiver na memória ou de esperar; outra: esperar só o pacote que escreve aquele report, não alcançar a
   Render inteira. O desenho diz o que derruba cada uma.
+
+### 10.85 Parecer do diff do EXP35, peças 1 e 2, sobre `3db0dde` e `6d26a58` (revisor, 2026-11-29)
+
+**Veredito:** peça 1 aprovada. Peça 2 bloqueada. [B] abertos: EXP35-B1.
+
+- **Peça 1.** A escrita comum e as duas escritas exclusivas passam ao aviso o endereço já encontrado para a própria
+  escrita. A ordem aviso, escrita e conclusão foi preservada, inclusive quando a tentativa exclusiva falha. As
+  operações por bloco continuam resolvendo o endereço pelo caminho anterior.
+- **[B] EXP35-B1. A peça 2 perde a sincronização dos bytes da lista no caminho padrão.** Uma escrita pode ser
+  aceita sem trava enquanto a página ainda é tratada como buffer comum. Se essa escrita termina e a frente
+  registra a página como lista logo depois, a verificação da CPU não marca a lista como alterada. Nessa ordem,
+  o registro antigo adquiria a publicação da CPU. Com a troca, ele já não adquire a gravação. A ordenação
+  entre as barreiras explica o teste com dados atômicos, mas falta a relação de sincronização para os bytes
+  comuns que a frente copia ao aplicar a escrita ou preparar a lista. Isso quebra a garantia de LW-B1 no fluxo
+  normal que registra páginas com uma escrita pendente. Uma cópia incorreta pode chegar à lista que o emulador executa.
+  Na sonda com o registro real e bytes comuns, o ThreadSanitizer acusou a corrida só com a peça 2.
+  Fecha quando a publicação e a cópia voltarem a ter uma relação de sincronização comprovada, ou o caminho
+  anterior for restaurado. Para manter a otimização, o teste precisa representar os bytes reais e os dois
+  resultados possíveis do registro, com e sem invalidação da lista.
+- **[D] EXP35-D1. Custo das peças no padrão ainda sem medida isolada.** O A/B de 10.72 já tinha as duas peças no
+  controle. A retirada da segunda busca faz menos trabalho por escrita. Já a barreira da peça 2 roda a cada
+  registro, inclusive para páginas conhecidas, enquanto o custo que ela substitui foi estimado no modo coletor
+  já retirado. Se a troca voltar, compare no modo padrão a cauda do quadro e a espera dos núcleos no FE, com a
+  mesma rota e a mesma configuração. A queda do contador de trava no modo retirado não se traduziu em ganho de
+  quadro, então não há motivo para reabrir aquela frente.
+
+**Rodou:** sonda C++ com duas threads, comparando antes e depois da peça 2 com ThreadSanitizer. Usou o registro
+real e modelou a memória do jogo. O sanitizador do GCC avisa que não instrumenta barreiras atômicas. A conclusão
+sobre a perda da relação de sincronização vem da leitura do contrato e do caminho real, corroborada pela sonda.
+**Não rodou:** Windows, jogo nem nova medição de custo. Harnesses da entrega em 10.70 e 10.74.
