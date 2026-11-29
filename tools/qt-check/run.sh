@@ -58,7 +58,7 @@ if [ "${1:-}" = "--one" ]; then
     rm -f "$res"
     status=0
     # shellcheck disable=SC2086
-    g++ -std=c++23 -fsyntax-only -fPIC $QC_DEFINES \
+    g++ -std=c++20 -fsyntax-only -fPIC $QC_DEFINES \
         -I"$root/src" -I"$root/src/yuzu" -I"$root/externals/glad/include" -I"$gen" -I"$inc" \
         -I"$QC_FROZEN/include" -I"$QC_SDL/include" -I"$QC_HTTPLIB" $QC_QTF "$root/$f" >"$log" 2>&1 || status=$?
     if [ "$status" -eq 0 ]; then
@@ -96,7 +96,7 @@ pkg-config --exists $QT_PACKAGES 2>/dev/null ||
     die "Qt 6 development packages missing ($QT_PACKAGES): apt-get install -y qt6-base-dev qt6-base-dev-tools qt6-charts-dev"
 for h in $SYSTEM_HEADERS; do
     # SI_NO_CONVERSION is what src/frontend_common/config.h defines before it includes SimpleIni.h.
-    printf '#define SI_NO_CONVERSION 1\n#include <%s>\n' "$h" | g++ -std=c++23 -fsyntax-only -x c++ - >/dev/null 2>&1 ||
+    printf '#define SI_NO_CONVERSION 1\n#include <%s>\n' "$h" | g++ -std=c++20 -fsyntax-only -x c++ - >/dev/null 2>&1 ||
         die "system header <$h> missing: apt-get install -y libsimpleini-dev nlohmann-json3-dev libssl-dev libboost-dev"
 done
 uic=$(pkg-config --variable=libexecdir Qt6Core 2>/dev/null || true)/uic
