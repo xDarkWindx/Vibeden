@@ -2258,21 +2258,6 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
                 }
                 continue;
             }
-            // EDEN_NATIVE_GROUPED_STORAGE=check (experiment): proof that a native group spans several device ranges,
-            // which per-binding resolution (=0) would bind without the aliasing check.
-            static const bool check_grouped = [] {
-                const char* v = std::getenv("EDEN_NATIVE_GROUPED_STORAGE");
-                return v != nullptr && std::string_view{v} == "check";
-            }();
-            if (check_grouped) {
-                static Common::LogBudget multi_budget{16};
-                if (const auto note = multi_budget.Next(); note.log) {
-                    LOG_WARNING(HW_GPU,
-                                "[GroupedStorage] multi-segment group: gpu_addr={:#x} size={:#x} segments={} members={} "
-                                "({} so far)",
-                                group.address, size, found->size(), group.members.size(), note.total);
-                }
-            }
             const VirtualSegments segments = *found;
             const u32 first = static_cast<u32>(pool.size());
             for (const VirtualSegment& segment : segments) {
