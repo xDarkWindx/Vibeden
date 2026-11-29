@@ -1,0 +1,62 @@
+[   0.000803] Frontend <Info> qt_common\qt_common.cpp:244:Init: Vibeden Version: Vibeden Development Build | dev-d688da9466-dev
+[   0.000857] Frontend <Info> qt_common\qt_common.cpp:163:LogRuntimes: MSVC Compiler: 1951 Runtime: 14.44.35211.0
+[   0.000866] Frontend <Info> qt_common\qt_common.cpp:172:LogRuntimes: Qt Compile: 6.11.1 Runtime: 6.11.1
+[   0.000873] Frontend <Info> qt_common\qt_common.cpp:260:Init: Host CPU: AMD Ryzen 7 5700X 8-Core Processor              | AVX2 | FMA
+[   0.000882] Frontend <Info> qt_common\qt_common.cpp:262:Init: Host CPU Cores: 8
+[   0.000887] Frontend <Info> qt_common\qt_common.cpp:265:Init: Host CPU Threads: 16
+[   0.001041] Frontend <Info> qt_common\qt_common.cpp:266:Init: Host OS: Windows 11 Version 25H2 (Build 26200.9974)
+[   0.001063] Frontend <Info> qt_common\qt_common.cpp:268:Init: Host RAM: 63.92 GiB
+[   0.001069] Frontend <Info> qt_common\qt_common.cpp:269:Init: Host Swap: 64.00 GiB
+[   0.001092] Frontend <Info> qt_common\qt_common.cpp:274:Init: Host Timer Resolution: 0.5000 ms
+[   0.002974] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.006513] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   0.012046] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Tracex
+[   0.012075] Log <Error> common\logging.cpp:127:ParseFilterRule: Unknown log level in filter: xKernel.SVC:Debugx
+[   0.246183] Input <Info> input_common\drivers\udp_client.cpp:144:UDPClient: Udp Initialization started
+[   0.246236] Input <Info> input_common\drivers\udp_client.cpp:338:StartCommunication: Starting communication with UDP input server on 127.0.0.1:26760
+[   0.373416] Input <Info> input_common\drivers\sdl_driver.cpp:118:EnableMotion: Controller motion capabilities: accel=false gyro=false
+[   0.373462] Input <Info> input_common\drivers\sdl_driver.cpp:118:EnableMotion: Controller motion capabilities: accel=false gyro=false
+[   0.373485] Input <Info> input_common\drivers\joycon.cpp:25:Joycons: Joycon driver Initialization started
+[   0.418018] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:79:SynthesizeSystemArchive: Synthesizing system archive 'SystemVersion' (0x100000000000809).
+[   0.418057] Common.Filesystem <Warning> core\file_sys\system_archive\system_version.cpp:15:SystemVersion: called, using hardcoded firmware version: c2663accb7490a6ccfe9bc4dfd120ca215490525, NintendoSDK Firmware for NX 23.0.0-4.0
+[   0.418098] Service.FS <Info> core\file_sys\system_archive\system_archive.cpp:83:SynthesizeSystemArchive:     - System archive generation successful!
+[   0.418118] Frontend <Info> yuzu\main_window.cpp:4456:SetFirmwareVersion: Installed firmware: No firmware available
+[   0.463409] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.472632] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.473103] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.473505] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.473710] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.476303] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.574761] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.628319] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.691067] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.692898] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.701665] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.702886] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.706885] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.880318] Loader <Info> core\loader\nup.cpp:128:AppLoader_NUP: NUP container is a standalone update; booting the update program directly
+[   0.934223] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.940016] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   0.950866] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.954104] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   0.957175] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   0.959791] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   0.985819] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   0.992645] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   0.996737] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.007954] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.14.0) applied successfully
+[   1.011936] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.8.0) applied successfully
+[   1.018842] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.9.0) applied successfully
+[   1.026846] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.031713] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.3.0) applied successfully
+[   1.035272] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.038830] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.12.0) applied successfully
+[   1.061553] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.2.0) applied successfully
+[   1.064329] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.7.0) applied successfully
+[   1.080220] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   1.092042] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.4.0) applied successfully
+[   1.094161] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.1.0) applied successfully
+[   1.096698] Loader <Info> core\file_sys\patch_manager.cpp:712:PatchRomFS:     RomFS: Update (v0.6.0) applied successfully
+[   1.104755] Loader <Warning> core\loader\loader.cpp:433:GetLoader: File Triangle Strategy [0100CC80140F8800][v65536].nsp has a different type (unknown) than its extension.
+[   2.365618] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini
+[   2.368246] Config <Info> frontend_common\config.cpp:77:WriteToIni: Writing Global configuration to: E:\EmuRoms\Emuladores\Vibeden\user\config\qt-config.ini

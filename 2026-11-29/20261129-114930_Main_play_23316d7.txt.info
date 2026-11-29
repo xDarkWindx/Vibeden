@@ -1,0 +1,30 @@
+﻿# Vibeden run: tree=Main exe=vibeden.exe profile=play
+# Tree:      Main (E:\GitRepos\Vibeden)
+# Commit:    23316d7dc86af6f315e32ee096732239be745661
+# Branch:    dev
+# Subject:   docs: list the five patch-note experiments in env-switches
+# Built:     2026-11-29 11:23:06
+# Deployed:  2026-11-29 11:23:20 as vibeden.exe
+# BuildType: Release
+# DebugInfo: Embedded
+# Pgo:       OFF
+# WARNING: no [Policy] line in this log
+#
+# run report (tools/perf-report --summary):
+# == E:\EmuRoms\Emuladores\Vibeden\logs\20261129-114930_Main_play_23316d7.txt
+#    settings: the log has no configuration lines
+#    signs: none of the ones counted
+#    statistics level: statistics off (no report in the log)
+#    health shaders: none [per-second counters not available: statistics off]
+#    health storage: statistics off (no "Back thread:" report in the log; EDEN_BACK_THREAD_STATS=1 was not set), nothing counted
+#    health textures: none [per-second counters not available: statistics off]
+#    health policies: no "[Policy] effective" line in the log
+#    health session: no [Health] block in the log (a build before R5, or the run did not close from the menu)
+#    no [FrameStats] window: the run had no frame statistics (profile without EDEN_BACK_THREAD_STATS?)
+#    shaders: cold or warm not in this log (no line of the pipeline cache load)
+#    shaders load: not in this log (a build before docs/speed-round.md V4.3)
+#    shaders builds: statistics off (no "Back thread:" report), nothing counted
+#    shaders attribution: no Shader builds line, so no [Shaders] slow line either: not in this log (a build before docs/speed-round.md V4.3)
+# E:\EmuRoms\Emuladores\Vibeden\logs\20261129-114930_Main_play_23316d7.txt: no "Back thread:" report (was EDEN_BACK_THREAD_STATS=1 set?)
+#    tail of the played stretch (AGENTS.md 7, metric 0): no frame CSV next to the log, no tail
+#
