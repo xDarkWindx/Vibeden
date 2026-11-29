@@ -4995,23 +4995,6 @@ void RasterizerVulkan::FlushWork() {
             draw_counter = 0;
             return;
         }
-        // EDEN_SUBMIT_RP_HALF=1 (experiment, off by default; xLichx 92836488 adapted): from half
-        // the native period, submit when the work stops between render passes, so the GPU starts
-        // on whole passes instead of a split one. Only at the CHECK_MASK points, like the period.
-        static const bool submit_rp_half = [] {
-            const char* const value = std::getenv("EDEN_SUBMIT_RP_HALF");
-            const bool on = value != nullptr && value[0] == '1';
-            if (on) {
-                LOG_INFO(Render_Vulkan, "EDEN_SUBMIT_RP_HALF: native submit at render pass boundaries from half the period");
-            }
-            return on;
-        }();
-        if (submit_rp_half && is_native && draw_counter >= flush_at / 2 &&
-            scheduler.AtRenderPassBoundary()) {
-            scheduler.Flush();
-            draw_counter = 0;
-            return;
-        }
 #endif
         scheduler.DispatchWork();
         return;
