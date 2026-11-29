@@ -2787,3 +2787,9 @@ Parei por: fim da entrega (peça 2 sem certeza).
 - **Spans limpos (10.96):** em `E`, `stage buffers` 9,3% da parede, `post entry` 7,0%, `buffers` 5,4%,
   `capture handles` 4,1%; em `R`, `handles` 5,0%, `resolve` 4,4%, `push images` 2,9%. A preparação de buffers em
   `E` volta a medido (2 partidas); `capture handles` em `E` é o alvo de 10.91 item 3.
+
+### 10.101 Relato do testador: `untracked` com `never stamped` e `evicted` separados (`44fc5e81`, 2026-11-29)
+- **Estado:** medido. Logs `d3a3f01`. Build `Release` `44fc5e81`, uma partida `medio EDEN_REPORT_VERSION_READ=1`, Ocarina embaixo da sacada, sem braço `medio` (o handoff pede uma só).
+- **`report_version_read`** (os três últimos relatórios, por segundo): `direct` 0, `packet-only waits` 0; `exact`: `others may write` 3; `untracked` 26.087 / 26.445 / 26.755, dos quais `evicted by another granule` 25.052 / 25.202 / 25.621, `never stamped` 1.003 / 1.200 / 1.096, `outside a posted packet` 25 / 27 / 22, `WFI` 7 / 16 / 15, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Quadro** (janela `quit` −36 a −6 s, 708 quadros): média 42,3 ms, `1% low` 19,4, `>40 ms/min` 1159. Partida única, sem `medio` no mesmo dia; não comparável como delta (em 10.99 o mesmo braço deu 38,4 / 39,6 ms).
+- Imagem certa na parada no save.
