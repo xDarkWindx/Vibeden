@@ -94,6 +94,9 @@ public:
     static constexpr int FileTypeRole = SortRole + 4;
     static constexpr int DescriptionRole = SortRole + 5;
     static constexpr int IconSourceRole = SortRole + 6;
+    // Art a themed view asked the media provider for (a cover card, a row icon at its own size); kept
+    // apart from DecorationRole so the Classic icon of the same entry is never replaced by it.
+    static constexpr int ArtRole = SortRole + 7;
 
     GameListItemPath() = default;
     GameListItemPath(const GameListItemPath& other)

@@ -41,6 +41,7 @@
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
+#include "yuzu/game/game_row.h"
 #include "yuzu/game/game_tree.h"
 #include "yuzu/game/search_field.h"
 #include "yuzu/main_window.h"
@@ -105,6 +106,9 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
     connect(carousel_view, &QListView::activated, this, &GameList::ValidateEntry);
     connect(carousel_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
 
+    connect(list_view, &QListView::activated, this, &GameList::ValidateEntry);
+    connect(list_view, &QListView::customContextMenuRequested, this, &GameList::PopupContextMenu);
+
     // Controller buttons reach the widget that has the focus through the theme's ControllerRouter
     // (ControllerNavigation::PadButtonChanged), not always the current view.
 
@@ -148,13 +152,19 @@ void GameList::SetupViews() {
     tree_view = new GameTree(this);
     grid_view = new GameGrid(this);
     carousel_view = new GameCarousel(this);
+    list_view = new GameRowList(this);
+    tree_rows = new GameRowDelegate(this);
+    // Both delegates read the tree's visible order for `ordinal`; flat views use the projection row.
+    tree_rows->SetOrdinal([this](const QModelIndex& index) { return TreeOrdinal(index); });
 
     tree_view->SetModel(item_model);
     projection = new GameListProjection(*item_model, this);
     grid_view->SetModel(projection);
     carousel_view->SetModel(projection);
+    list_view->setModel(projection);
 
-    for (auto* view : std::array<QAbstractItemView*, 3>{tree_view, grid_view, carousel_view}) {
+    for (auto* view :
+         std::array<QAbstractItemView*, 4>{tree_view, grid_view, carousel_view, list_view}) {
         connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this, view] {
             if (view == m_currentView) {
                 PublishSelection();
@@ -162,7 +172,8 @@ void GameList::SetupViews() {
         });
     }
 
-    for (auto* view : std::array<QAbstractItemView*, 3>{tree_view, grid_view, carousel_view}) {
+    for (auto* view :
+         std::array<QAbstractItemView*, 4>{tree_view, grid_view, carousel_view, list_view}) {
         connect(view->verticalScrollBar(), &QScrollBar::valueChanged, this,
                 &GameList::ScheduleLegacyIcons);
         connect(view->horizontalScrollBar(), &QScrollBar::valueChanged, this,
@@ -171,7 +182,44 @@ void GameList::SetupViews() {
     connect(tree_view, &QTreeView::expanded, this, &GameList::ScheduleLegacyIcons);
     connect(tree_view, &QTreeView::collapsed, this, &GameList::ScheduleLegacyIcons);
     connect(projection, &QAbstractItemModel::modelReset, this, &GameList::ScheduleLegacyIcons);
+
+    // The tree's visible order changes with expansion, filtering and any change of the rows.
+    const auto stale = [this] { tree_ordinals_stale = true; };
+    connect(tree_view, &QTreeView::expanded, this, stale);
+    connect(tree_view, &QTreeView::collapsed, this, stale);
+    connect(item_model, &QAbstractItemModel::rowsInserted, this, stale);
+    connect(item_model, &QAbstractItemModel::rowsRemoved, this, stale);
+    connect(item_model, &QAbstractItemModel::rowsMoved, this, stale);
+    connect(item_model, &QAbstractItemModel::layoutChanged, this, stale);
+    connect(item_model, &QAbstractItemModel::modelReset, this, stale);
 }
+
+int GameList::TreeOrdinal(const QModelIndex& index) const {
+    if (tree_ordinals_stale) {
+        tree_ordinals.clear();
+        const auto games = VisibleGames();
+        for (int i = 0; i < games.size(); ++i) {
+            tree_ordinals.insert(QPersistentModelIndex(games[i]), i + 1);
+        }
+        tree_ordinals_stale = false;
+    }
+    return tree_ordinals.value(QPersistentModelIndex(index.siblingAtColumn(0)), 0);
+}
+
+void GameList::SetCollection(CollectionSpec spec) {
+    text_list = spec.text_list;
+    collection_style = std::move(spec.style);
+    tree_rows->SetStyle(collection_style);
+    list_view->Delegate()->SetStyle(collection_style);
+    // Row fields or cards replace the Classic name column; without them the default delegate stays.
+    tree_view->setItemDelegateForColumn(
+        0, collection_style.Themed() || collection_style.card_rows ? tree_rows : nullptr);
+    grid_view->SetCardStyle(collection_style);
+    carousel_view->SetCardStyle(collection_style);
+    SetCollectionView(spec.mode, true);
+    tree_view->viewport()->update();
+}
+
 
 void GameList::ActivateSingleFilterResult() {
     if (populating) {
@@ -287,7 +335,7 @@ DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
         source.siblingAtColumn(GameListModel::COLUMN_PLAY_TIME).data(Qt::DisplayRole).toString();
     if (m_isTreeMode) {
         // The position among the games the tree shows: folders and filtered rows do not count.
-        entry.ordinal = static_cast<int>(VisibleGames().indexOf(source)) + 1;
+        entry.ordinal = TreeOrdinal(source);
     } else {
         entry.ordinal = visual.row() + 1;
     }
@@ -371,7 +419,19 @@ void GameList::UnloadController() {
 
 void GameList::ResetViewMode() {
     const auto mode = mode_override.value_or(UISettings::values.game_list_mode.GetValue());
-    if (m_currentView && game_list_mode == mode) {
+    QAbstractItemView* target = tree_view;
+    switch (mode) {
+    case Settings::GameListMode::TreeView:
+        break;
+    case Settings::GameListMode::GridView:
+        // `view: list` is a flat text view over the same projection as the grid.
+        target = text_list ? static_cast<QAbstractItemView*>(list_view) : grid_view;
+        break;
+    case Settings::GameListMode::CarouselView:
+        target = carousel_view;
+        break;
+    }
+    if (m_currentView && game_list_mode == mode && m_currentView == target) {
         ScheduleLegacyIcons();
         return;
     }
@@ -394,7 +454,7 @@ void GameList::ResetViewMode() {
 
         break;
     case Settings::GameListMode::GridView:
-        m_currentView = grid_view;
+        m_currentView = target;
         newTreeMode = false;
 
         break;
@@ -410,10 +470,12 @@ void GameList::ResetViewMode() {
     tree_view->setVisible(false);
     grid_view->setVisible(false);
     carousel_view->setVisible(false);
+    list_view->setVisible(false);
 
     tree_view->setEnabled(false);
     grid_view->setEnabled(false);
     carousel_view->setEnabled(false);
+    list_view->setEnabled(false);
 
     m_currentView->setVisible(true);
     m_currentView->setEnabled(!populating);
@@ -457,6 +519,7 @@ void GameList::ResetViewMode() {
 }
 
 void GameList::OnTextChanged(const QString& text) {
+    tree_ordinals_stale = true;
     const QString filter = text.toLower();
     if (populating) {
         projection->SetFilter(filter);
@@ -830,21 +893,68 @@ void GameList::ScheduleLegacyIcons() {
 }
 
 void GameList::RequestVisibleLegacyIcons() {
-    const u32 size = UISettings::values.game_icon_size.GetValue();
+    // What the current view paints, and therefore asks the media provider for:
+    //  - Classic (no row fields, no text list): the entry icon at the global icon size, as the
+    //    legacy DecorationRole every Classic delegate and accessibility read;
+    //  - themed cards (grid, carousel): cover then icon at the card's art size;
+    //  - themed rows (tree, list) with an `icon` field: the icon at the field's size;
+    //  - themed rows without an `icon` field and the plain text list: nothing at all.
     const qreal dpr = devicePixelRatioF();
-    if (size != last_legacy_icon_size || dpr != last_legacy_icon_dpr) {
+    const u32 icon_size = UISettings::values.game_icon_size.GetValue();
+    const bool flat_cards = !m_isTreeMode && !text_list;
+    int role = Qt::DecorationRole;
+    QSize logical(static_cast<int>(icon_size), static_cast<int>(icon_size));
+    std::vector<std::string> sources{"icon"};
+    bool wanted = legacy_icons_enabled && icon_size != 0 && !text_list;
+    if (collection_style.Themed() || text_list) {
+        role = GameListItemPath::ArtRole;
+        if (flat_cards) {
+            logical = (m_currentView == carousel_view ? carousel_view->Card() : grid_view->Card())
+                          ->ArtSize();
+            sources = {"cover", "icon"};
+            wanted = true;
+        } else {
+            const int field = collection_style.IconFieldSize();
+            logical = QSize(field, field);
+            wanted = field > 0;
+        }
+    }
+    std::string demand = std::to_string(role) + "|" + std::to_string(logical.width()) + "x" +
+                         std::to_string(logical.height()) + "@" + std::to_string(dpr);
+    for (const auto& source : sources) {
+        demand += "|" + source;
+    }
+    if (demand != art_demand || dpr != last_legacy_icon_dpr || icon_size != last_legacy_icon_size) {
         CancelLegacyIcons();
-        last_legacy_icon_size = size;
+        if (demand != art_demand) {
+            // Art of the previous demand is another size or another source (a cover where the new
+            // view wants the icon): drop it so no view paints what it did not ask for.
+            const auto clear = [this](const auto& self, const QModelIndex& parent) -> void {
+                for (int row = 0; row < item_model->rowCount(parent); ++row) {
+                    const auto index = item_model->index(row, 0, parent);
+                    if (index.data(GameListItemPath::ArtRole).isValid()) {
+                        item_model->setData(index, QVariant(), GameListItemPath::ArtRole);
+                    }
+                    self(self, index);
+                }
+            };
+            clear(clear, {});
+        }
+        art_demand = demand;
+        last_legacy_icon_size = icon_size;
         last_legacy_icon_dpr = dpr;
     }
-    if (!legacy_icons_enabled || size == 0 || populating || !m_currentView ||
-        !m_currentView->viewport()->isVisible()) {
+    if (!wanted || populating || !m_currentView || !m_currentView->viewport()->isVisible()) {
         return;
     }
 
     const QRect viewport = m_currentView->viewport()->rect();
-    const int pixels = std::clamp(qRound(static_cast<qreal>(size) * dpr), 1,
-                                  DesktopTheme::MediaProvider::MaxOutputDimension);
+    const auto physical = [&](int value) {
+        return std::clamp(qRound(static_cast<qreal>(value) * dpr), 1,
+                          DesktopTheme::MediaProvider::MaxOutputDimension);
+    };
+    const int pixels = physical(std::max(logical.width(), logical.height()));
+    const bool icon_only = sources.size() == 1;
 
     // Keep one request per worker. A completion releases its slot and checks the current
     // viewport again, so work started before a scroll cannot crowd out newly visible rows.
@@ -864,13 +974,16 @@ void GameList::RequestVisibleLegacyIcons() {
                                                      legacy_icon_requests.end()) {
             return true;
         }
-        const auto existing = item->QStandardItem::data(Qt::DecorationRole).value<QPixmap>();
-        if (!existing.isNull() && std::max(existing.width(), existing.height()) == pixels &&
-            existing.devicePixelRatio() == dpr) {
-            return true;
+        if (role == Qt::DecorationRole) {
+            const auto existing = item->QStandardItem::data(Qt::DecorationRole).value<QPixmap>();
+            if (!existing.isNull() && std::max(existing.width(), existing.height()) == pixels &&
+                existing.devicePixelRatio() == dpr) {
+                return true;
+            }
         }
         const auto src = item->data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
-        if (src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
+        // A cover may exist without an icon; only an icon-only demand has nothing to ask for.
+        if (icon_only && src.file_path.isEmpty() && src.encoded_bytes.isEmpty()) {
             return true;
         }
         if (src.encoded_bytes.size() > DesktopTheme::MediaProvider::MaxInputBytes) {
@@ -888,17 +1001,17 @@ void GameList::RequestVisibleLegacyIcons() {
         req.program_id = source.data(GameListItemPath::ProgramIdRole).toULongLong();
         req.custom_icon_path = src.file_path;
         req.encoded_icon_bytes = src.encoded_bytes;
-        req.sources = {"icon"};
-        req.logical_width = static_cast<int>(size);
-        req.logical_height = static_cast<int>(size);
+        req.sources = sources;
+        req.logical_width = logical.width();
+        req.logical_height = logical.height();
         req.dpr = dpr;
         req.fit = DesktopTheme::Fit::Contain;
-        req.callback = [this, key, slot_id](const DesktopTheme::MediaResult& result) {
+        req.callback = [this, key, slot_id, role](const DesktopTheme::MediaResult& result) {
             legacy_icon_requests[slot_id].reset();
             if (key.isValid()) {
                 legacy_icon_results.insert(key);
                 if (!result.pixmap.isNull()) {
-                    item_model->setData(key, result.pixmap, Qt::DecorationRole);
+                    item_model->setData(key, result.pixmap, role);
                 }
             }
             ScheduleLegacyIcons();
@@ -1203,6 +1316,8 @@ void GameList::SetupScrollAnimation() {
 
     setup(vertical_scroll, grid_view->verticalScrollBar());
     setup(horizontal_scroll, grid_view->horizontalScrollBar());
+
+    setup(vertical_scroll, list_view->verticalScrollBar());
 }
 
 bool GameList::eventFilter(QObject* obj, QEvent* event) {

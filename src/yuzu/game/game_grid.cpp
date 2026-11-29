@@ -36,6 +36,13 @@ void GameGrid::SetModel(QAbstractItemModel* model) {
     UpdateIconSize();
 }
 
+void GameGrid::SetCardStyle(const CardStyle& style) {
+    m_gameCard->SetStyle(style);
+    setGridSize(QSize()); // the next UpdateIconSize sets the cell size again
+    UpdateIconSize();
+    viewport()->update();
+}
+
 void GameGrid::UpdateIconSize() {
     const u32 icon_size = UISettings::values.game_icon_size.GetValue();
 
@@ -67,12 +74,19 @@ void GameGrid::UpdateIconSize() {
     const int view_width = viewport()->width();
 
     const double spacing = 0.01;
-    const int min_item_width = icon_size + widthMargin;
+    int min_item_width = icon_size + widthMargin;
+    int item_height = icon_size + heightMargin;
+    if (m_gameCard->Style().Themed()) {
+        // Cover cards: the art and the declared field lines set the cell.
+        const QSize content = m_gameCard->ThemedContentSize(font());
+        min_item_width = content.width() + 16;
+        item_height = content.height() + 16;
+    }
 
     int columns = std::max(1, (view_width - 16) / min_item_width);
     int stretched_width = ((view_width) - (spacing * (columns - 1))) / columns;
 
-    QSize grid_size(stretched_width, icon_size + heightMargin);
+    QSize grid_size(stretched_width, item_height);
     if (gridSize() != grid_size) {
         setUpdatesEnabled(false);
 

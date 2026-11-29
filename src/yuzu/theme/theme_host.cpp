@@ -511,12 +511,11 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     leaf_context.resources =
         library_files != resources.end() ? &library_files->second : nullptr;
     leaf_context.accent_from_cover = library_style.accent_from.has_value();
-    {
-        const StyleBase base = style != nullptr ? style->Base() : StyleBase{};
-        const auto resolved = ResolveStyle(library_style, base);
-        leaf_context.text = QColor(resolved.text.r, resolved.text.g, resolved.text.b);
-        leaf_context.accent = QColor(resolved.accent.r, resolved.accent.g, resolved.accent.b);
-    }
+    const auto library_resolved =
+        ResolveStyle(library_style, style != nullptr ? style->Base() : StyleBase{});
+    const auto qcolor = [](Rgba c) { return QColor(c.r, c.g, c.b, c.a); };
+    leaf_context.text = qcolor(library_resolved.text);
+    leaf_context.accent = qcolor(library_resolved.accent);
     auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
@@ -565,8 +564,42 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     library.SetSearchPlaced(library_layer.search_slot != nullptr);
     QWidget* previous_library_root = library.SetComposition(library_layer.root);
     const auto view = library_layer.collection_view;
-    library.SetCollectionView(view ? std::optional{ModeFor(*view)} : std::nullopt,
-                              view != View::List);
+    GameList::CollectionSpec collection;
+    collection.mode = view ? std::optional{ModeFor(*view)} : std::nullopt;
+    collection.text_list = view == View::List;
+    if (const auto* node = library_layer.collection_node) {
+        auto& card = collection.style;
+        card.fields = node->row_fields;
+        card.card_rows = node->card_rows;
+        card.surface = qcolor(library_resolved.surface_alt);
+        card.border = qcolor(library_resolved.border);
+        card.text = qcolor(library_resolved.text);
+        card.text_muted = qcolor(library_resolved.text_muted);
+        card.accent = qcolor(library_resolved.accent);
+        card.radius = library_resolved.radius;
+        card.glow = library_style.focus_glow.value_or(0);
+        if (library_style.accent_gradient) {
+            const auto first = ParseHex((*library_style.accent_gradient)[0]);
+            const auto second = ParseHex((*library_style.accent_gradient)[1]);
+            if (first && second) {
+                card.gradient = std::array<QColor, 2>{qcolor(*first), qcolor(*second)};
+            }
+        }
+        if (library_style.frame && library_files != resources.end()) {
+            // The cards cut the same validated frame image the widgets get through the sheet.
+            if (const auto file = library_files->second.find(library_style_keys.frame_key);
+                file != library_files->second.end()) {
+                std::string error;
+                card.frame = ReadPackageImage(file->second, error);
+                if (card.frame.isNull()) {
+                    LOG_WARNING(Frontend, "Theme '{}' card frame not read: {}", choice.library_id,
+                                error);
+                }
+                card.slice = library_style.frame->slice;
+            }
+        }
+    }
+    library.SetCollection(std::move(collection));
 
     ui_layer.root->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     ui_layer.library_slot->layout()->addWidget(&library);

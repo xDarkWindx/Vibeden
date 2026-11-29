@@ -359,6 +359,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | Arquivo | O que é |
 | --- | --- |
 | `src/yuzu/game/game_list_projection.cpp`, `src/yuzu/game/game_list_projection.h` | Projeção plana da biblioteca Qt. |
+| `src/yuzu/game/game_row.cpp`, `src/yuzu/game/game_row.h`, `src/yuzu/game/row_fields.h` | Vista `list` plana e delegate de linhas com `rowFields`/`cardRows`; `CardStyle` e texto dos campos, também nos cartões. |
 | `src/hid_core/frontend/return_to_frontend_filter.h` | Synchronous per-device filter before NPad reads EmulatedController buttons (3d-B1). |
 | `src/yuzu/theme/frontend_return.h` | Pure state machine for returning to the frontend menu during gameplay (3d-B2). |
 | `src/yuzu/theme/search_keyboard.cpp`, `src/yuzu/theme/search_keyboard.h` | Lightweight modal on-screen keyboard bound to the library search field (3d-B3). |

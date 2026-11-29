@@ -27,6 +27,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
+#include "yuzu/game/row_fields.h"
 #include "yuzu/theme/entry_snapshot.h"
 
 class QVariantAnimation;
@@ -45,6 +46,8 @@ enum class AmLaunchType;
 enum class StartGameType;
 
 class GameCarousel;
+class GameRowDelegate;
+class GameRowList;
 
 class QAbstractItemView;
 class QAction;
@@ -149,6 +152,14 @@ public:
     QWidget* SetComposition(QWidget* root);
     // Selects the collection view without touching the saved list mode; nullopt follows the setting.
     void SetCollectionView(std::optional<Settings::GameListMode> mode, bool show_legacy_icons = true);
+    // What a theme's collection node asks for: the view, the flat text list, and the row fields,
+    // cards and colors the delegates paint with (an empty style paints the Classic views).
+    struct CollectionSpec {
+        std::optional<Settings::GameListMode> mode;
+        bool text_list = false;
+        CardStyle style;
+    };
+    void SetCollection(CollectionSpec spec);
     // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
     void SetSearchPlaced(bool placed);
     // The search field shows the shortcut of `action` (the window's filter command) while it has one.
@@ -225,6 +236,7 @@ private:
 
     static GameKey KeyFor(const QModelIndex& source);
     QModelIndex ToSource(const QModelIndex& item) const;
+    int TreeOrdinal(const QModelIndex& index) const;
     QList<QModelIndex> VisibleGames(bool include_collapsed = false) const;
     LibraryCursor CaptureCursor(const QModelIndex& source) const;
     LibraryCursor CaptureCursor() const;
@@ -279,6 +291,14 @@ private:
     GameTree* tree_view = nullptr;
     GameGrid* grid_view = nullptr;
     GameCarousel* carousel_view = nullptr;
+    GameRowList* list_view = nullptr;
+    GameRowDelegate* tree_rows = nullptr; // the tree's name column with row fields or cards
+    bool text_list = false;
+    CardStyle collection_style;
+    // 1-based positions of the games the tree shows, rebuilt when the visible order changes.
+    mutable QHash<QPersistentModelIndex, int> tree_ordinals;
+    mutable bool tree_ordinals_stale = true;
+    std::string art_demand; // the art the current view asks for; a change drops what was asked
     GameListModel* item_model = nullptr;
     GameListProjection* projection = nullptr;
     LibraryCursor population_cursor;

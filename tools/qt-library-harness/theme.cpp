@@ -44,6 +44,7 @@
 #include "yuzu/game/game_grid.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/game/game_list_projection.h"
+#include "yuzu/game/game_row.h"
 #include "yuzu/game/game_tree.h"
 #include "hid_core/frontend/return_to_frontend_filter.h"
 #include "yuzu/theme/catalog.h"
@@ -2912,6 +2913,144 @@ void ExerciseNarrowLayout() {
     CHECK(!f.host->DetailsHidden());
 }
 
+// 4b.3 item 3 (4b-B3): row fields read from their own columns and the visible order, cover cards with
+// the icon as fallback in the card's own size, and a text-only composition that asks for no art.
+void ExerciseThemedViews() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    constexpr u64 kCover = kProgram + 0x40;
+    constexpr u64 kIconOnly = kProgram + 0x50;
+    const QString cover_id = QStringLiteral("%1").arg(kCover, 16, 16, QLatin1Char('0')).toUpper();
+    CHECK(dir.mkpath(QStringLiteral("media/") + cover_id));
+    QImage cover(300, 600, QImage::Format_ARGB32);
+    cover.fill(QColor(0xC0, 0x30, 0x30));
+    CHECK(cover.save(dir.filePath(QStringLiteral("media/") + cover_id + QStringLiteral("/cover.png")), "PNG"));
+
+    ThemeFixture f;
+    auto* provider = f.base.list->Media();
+    f.base.list->SetMediaDirectory(std::filesystem::path(dir.filePath(QStringLiteral("media")).toStdString()));
+    // A second folder: the tree has two branches and the ordinal runs across both.
+    UISettings::values.game_dirs.append({.path = "/more", .expanded = true});
+    auto* second = new GameListDir(UISettings::values.game_dirs[1]);
+    f.base.source->AddDirEntry(second);
+    // Paths and titles sort the same way, so "Beta match" is the third row of its folder whatever
+    // the sort column; two filtered entries ahead of it make its row differ from its visible position.
+    const auto game_path = [&](const char* name) { return dir.filePath(QLatin1String(name)); };
+    const auto icon = PngBytes(QSize(48, 48), QColor(Qt::yellow));
+    f.base.source->AddEntry(LeafRow(game_path("a1.nsp"), QStringLiteral("Alpha match"), kCover, {}, {}), f.base.folder);
+    f.base.source->AddEntry(LeafRow(game_path("a2.nsp"), QStringLiteral("Alpha other"), kProgram + 0x41, {}, {}), f.base.folder);
+    f.base.source->AddEntry(LeafRow(game_path("b1.nsp"), QStringLiteral("Beta aaa"), kProgram + 0x52, {}, {}), second);
+    f.base.source->AddEntry(LeafRow(game_path("b2.nsp"), QStringLiteral("Beta abc"), kProgram + 0x53, {}, {}), second);
+    f.base.source->AddEntry(LeafRow(game_path("b3.nsp"), QStringLiteral("Beta match"), kIconOnly, {}, icon), second);
+    f.base.source->AddEntry(LeafRow(game_path("b4.nsp"), QStringLiteral("Beta other"), kProgram + 0x51, {}, {}), second);
+    f.base.source->DonePopulating({});
+    QApplication::processEvents();
+    f.base.list->findChild<GameTree*>()->sortByColumn(0, Qt::AscendingOrder);
+
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "themed", "name": "Themed",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "style": {"accent": "#3355ff", "accentGradient": ["#3355ff", "#aa22ff"], "focusGlow": 6},
+        "layout": {"type": "row", "children": [
+          {"id": "games", "type": "collection", "view": "tree", "grow": 1, "cardRows": true,
+           "rowFields": [{"field": "title"}, {"field": "ordinal", "align": "end"},
+                         {"field": "size", "line": 2}, {"field": "playTime", "line": 2, "align": "end"}]},
+          {"id": "panel", "type": "details", "children": [
+            {"type": "image", "sources": ["cover", "icon"]}, {"type": "text", "field": "ordinal"}]}]},
+        "variants": {
+          "cards": [{"target": "games", "set": {"view": "grid", "rowFields": [{"field": "title"}]}}],
+          "strip": [{"target": "games", "set": {"view": "carousel", "rowFields": [{"field": "title"}]}}],
+          "titles": [{"target": "games", "set": {"view": "list", "rowFields": [{"field": "title"}]}},
+                     {"target": "panel", "set": {"visible": false}}],
+          "icons": [{"target": "games", "set": {"view": "list",
+                     "rowFields": [{"field": "icon", "size": 40}, {"field": "title"}]}}]
+        }
+      }
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+
+    // Tree: the filter leaves one game per branch; the ordinal counts only the games it shows.
+    CHECK(f.Apply("themed"));
+    auto* tree = f.base.list->findChild<GameTree*>();
+    CHECK(f.base.list->CurrentView() == tree);
+    auto* rows = qobject_cast<GameRowDelegate*>(tree->itemDelegateForColumn(0));
+    CHECK(rows != nullptr && rows->Style().card_rows);
+    f.base.list->findChild<QLineEdit*>()->setText(QStringLiteral("match"));
+    QApplication::processEvents();
+    QModelIndex beta;
+    for (int r = 0; r < f.base.source->rowCount(); ++r) {
+        const auto folder = f.base.source->index(r, 0);
+        for (int c = 0; c < f.base.source->rowCount(folder); ++c) {
+            const auto game = f.base.source->index(c, 0, folder);
+            if (game.data(GameListItemPath::TitleRole).toString() == QStringLiteral("Beta match")) {
+                beta = game;
+            }
+        }
+    }
+    CHECK(beta.isValid() && !tree->isRowHidden(beta.row(), beta.parent()) && beta.row() + 1 != 2);
+    const auto lines = rows->LineTexts(beta);
+    // "Sample" (first folder) is filtered out; Alpha match is 1, Beta match is 2.
+    CHECK(lines.size() == 2 && lines[0] == QStringLiteral("Beta match\t2") &&
+          lines[1].startsWith(QStringLiteral("3.0 MiB\t")) && lines[1].size() > 8);
+    tree->setCurrentIndex(beta);
+    CHECK(f.base.list->CurrentEntry().ordinal == 2 && TextFor(*f.host, "ordinal")->Text() == QStringLiteral("2"));
+    // A folder row keeps its own text.
+    CHECK(rows->LineTexts(beta.parent())[0] == beta.parent().data(Qt::DisplayRole).toString());
+    // The selected card background is rendered once and then reused.
+    tree->viewport()->repaint();
+    const int renders = rows->Decor().Renders();
+    tree->viewport()->repaint();
+    CHECK(renders > 0 && rows->Decor().Renders() == renders);
+    f.base.list->findChild<QLineEdit*>()->clear();
+    QApplication::processEvents();
+
+    // Cover cards: the cover in the card's art size (proportion kept), the icon where there is no cover.
+    const auto card_art = [&](const char* title) {
+        auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+        return RowTitled(view, QString::fromLatin1(title)).data(GameListItemPath::ArtRole).value<QPixmap>();
+    };
+    for (const char* variant : {"cards", "strip"}) {
+        CHECK(f.Apply("themed", variant));
+        auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+        CHECK(view == (std::string_view(variant) == "cards"
+                           ? static_cast<QAbstractItemView*>(f.base.list->findChild<GameGrid*>())
+                           : f.base.list->findChild<GameCarousel*>()));
+        auto* card = std::string_view(variant) == "cards" ? f.base.list->findChild<GameGrid*>()->Card()
+                                                           : f.base.list->findChild<GameCarousel*>()->Card();
+        const QSize art = card->ArtSize();
+        CHECK(QTest::qWaitFor([&] { return !card_art("Alpha match").isNull() && !card_art("Beta match").isNull(); }));
+        const QSizeF cover_size = card_art("Alpha match").deviceIndependentSize();
+        // 300x600 contained in the portrait art box: the full height, half as wide.
+        CHECK(std::abs(cover_size.height() - art.height()) <= 1 &&
+              std::abs(cover_size.width() - art.height() / 2.0) <= 1.5);
+        CHECK(card_art("Beta match").toImage().pixelColor(card_art("Beta match").width() / 2,
+                                                          card_art("Beta match").height() / 2) ==
+              QColor(Qt::yellow));
+    }
+
+    // `titles`: text rows without an icon field and the panel folded: no request at all.
+    CHECK(f.Apply("themed", "titles"));
+    QTest::qWait(30);
+    const auto requests = provider->RequestCount();
+    auto* list = f.base.list->findChild<GameRowList*>();
+    CHECK(f.base.list->CurrentView() == list && list->Delegate()->LineTexts(list->model()->index(0, 0)).size() == 1);
+    for (int row = 0; row < list->model()->rowCount(); ++row) {
+        list->setCurrentIndex(list->model()->index(row, 0));
+    }
+    list->scrollToBottom();
+    QTest::qWait(50);
+    CHECK(provider->RequestCount() == requests);
+
+    // `icons`: the text list asks for the icon at the field's own size.
+    CHECK(f.Apply("themed", "icons"));
+    CHECK(QTest::qWaitFor([&] { return !card_art("Beta match").isNull(); }));
+    CHECK(std::max(card_art("Beta match").deviceIndependentSize().width(),
+                   card_art("Beta match").deviceIndependentSize().height()) <= 40.5);
+    UISettings::values.game_dirs.removeLast();
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -2941,4 +3080,5 @@ void ExerciseTheme() {
     ExerciseMediaProviderAndRecovery();
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
+    ExerciseThemedViews();
 }

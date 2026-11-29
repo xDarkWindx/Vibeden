@@ -34,6 +34,13 @@ void GameCarousel::SetModel(QAbstractItemModel* model) {
     UpdateIconSize();
 }
 
+void GameCarousel::SetCardStyle(const CardStyle& style) {
+    m_gameCard->SetStyle(style);
+    setGridSize(QSize()); // the next UpdateIconSize sets the cell size again
+    UpdateIconSize();
+    viewport()->update();
+}
+
 void GameCarousel::UpdateIconSize() {
     const u32 icon_size = UISettings::values.game_icon_size.GetValue();
 
@@ -63,8 +70,13 @@ void GameCarousel::UpdateIconSize() {
         heightMargin = 24;
     }
 
-    const int min_item_width = icon_size + widthMargin;
-    const int min_item_height = icon_size + heightMargin;
+    int min_item_width = icon_size + widthMargin;
+    int min_item_height = icon_size + heightMargin;
+    if (m_gameCard->Style().Themed()) {
+        const QSize content = m_gameCard->ThemedContentSize(font());
+        min_item_width = content.width() + 16;
+        min_item_height = content.height() + 16;
+    }
     const int grid_height = std::max(min_item_height, viewport()->height());
 
     QSize content_size(min_item_width, min_item_height);

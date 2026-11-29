@@ -3,17 +3,174 @@
 
 #include <QPainter>
 #include <QPainterPath>
+#include <qdrawutil.h>
 #include "game_card.h"
 #include "qt_common/config/uisettings.h"
 
+QPixmap CardDecorCache::Get(QSize logical, qreal dpr, bool selected, const CardStyle& s) {
+    if (logical.isEmpty()) {
+        return {};
+    }
+    const QString key = QStringLiteral("%1x%2@%3|%4|%5|%6|%7|%8|%9|%10|%11")
+                            .arg(logical.width())
+                            .arg(logical.height())
+                            .arg(dpr)
+                            .arg(selected)
+                            .arg(s.surface.rgba())
+                            .arg(s.border.rgba())
+                            .arg(s.accent.rgba())
+                            .arg(s.gradient ? (*s.gradient)[0].rgba() ^ ((*s.gradient)[1].rgba() << 1) : 0U)
+                            .arg(s.radius)
+                            .arg(selected ? s.glow : 0)
+                            .arg(s.frame.cacheKey());
+    if (const auto* hit = cache.object(key)) {
+        return *hit;
+    }
+    ++renders;
+    const QSize physical(std::max(1, qRound(logical.width() * dpr)),
+                         std::max(1, qRound(logical.height() * dpr)));
+    QPixmap pixmap(physical);
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const int glow = selected ? s.glow : 0;
+    const QRectF card = QRectF(QPointF(0, 0), QSizeF(logical)).adjusted(glow + 0.5, glow + 0.5,
+                                                                         -glow - 0.5, -glow - 0.5);
+    const QColor glow_color = s.gradient ? (*s.gradient)[0] : s.accent;
+    for (int ring = glow; ring >= 1; --ring) {
+        // Fading rings outside the card: a soft glow without a blur pass.
+        QColor c = glow_color;
+        c.setAlphaF(0.45f * (1.0f - static_cast<float>(ring) / static_cast<float>(glow + 1)));
+        painter.setPen(QPen(c, 1.5));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRoundedRect(card.adjusted(-ring, -ring, ring, ring), s.radius + ring,
+                                s.radius + ring);
+    }
+    if (!s.frame.isNull()) {
+        const auto& cut = s.slice;
+        qDrawBorderPixmap(&painter, card.toAlignedRect(), QMargins(cut[3], cut[0], cut[1], cut[2]),
+                          QPixmap::fromImage(s.frame));
+    } else {
+        QBrush fill(s.surface);
+        QPen pen(s.border, 1);
+        if (selected && s.gradient) {
+            QLinearGradient gradient(card.topLeft(), card.topRight());
+            gradient.setColorAt(0, (*s.gradient)[0]);
+            gradient.setColorAt(1, (*s.gradient)[1]);
+            fill = QBrush(gradient);
+            pen = QPen(QBrush(gradient), 2);
+        } else if (selected) {
+            fill = QBrush(s.accent);
+            pen = QPen(s.accent.lighter(130), 2);
+        }
+        painter.setPen(pen);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(card, s.radius, s.radius);
+    }
+    painter.end();
+    auto* stored = new QPixmap(pixmap);
+    cache.insert(key, stored, std::max(1, physical.width() * physical.height() * 4 / 1024));
+    return pixmap;
+}
+
 GameCard::GameCard(QObject* parent) : QStyledItemDelegate{parent} {
     setObjectName("GameCard");
+}
+
+void GameCard::SetStyle(CardStyle style) {
+    card_style = std::move(style);
+    decor.Clear();
+}
+
+QSize GameCard::ArtSize() const {
+    // Cover art is portrait; the configured icon size sets its width (zero, "no icons", still needs one).
+    const int width = std::max(96, static_cast<int>(UISettings::values.game_icon_size.GetValue()));
+    return {width, width * 4 / 3};
+}
+
+QSize GameCard::ThemedContentSize(const QFont& font) const {
+    int lines = 0;
+    for (const auto& field : card_style.fields) {
+        if (field.field != "icon") {
+            lines = std::max(lines, field.line);
+        }
+    }
+    const QFontMetrics metrics(font);
+    const QSize art = ArtSize();
+    return {art.width() + cardMargin * 2,
+            art.height() + cardMargin * 2 + lines * metrics.lineSpacing() + (lines > 0 ? cardMargin : 0)};
+}
+
+void GameCard::PaintThemed(QPainter* painter, const QStyleOptionViewItem& option,
+                           const QModelIndex& index) const {
+    const bool selected = option.state & QStyle::State_Selected;
+    const QRect card = getCardRect(option, index);
+    const qreal dpr = painter->device() != nullptr ? painter->device()->devicePixelRatioF() : 1.0;
+    painter->drawPixmap(card.topLeft(), decor.Get(card.size(), dpr, selected, card_style));
+
+    const QSize art_size = ArtSize();
+    const QRect art_rect(card.left() + cardMargin, card.top() + cardMargin,
+                         card.width() - cardMargin * 2, std::min(art_size.height(), card.height()));
+    QPixmap art = index.data(GameListItemPath::ArtRole).value<QPixmap>();
+    if (art.isNull()) {
+        // No cover and no decoded icon yet: the entry's default icon keeps the card readable.
+        art = index.data(Qt::DecorationRole).value<QPixmap>();
+    }
+    if (!art.isNull()) {
+        QSizeF fit = art.deviceIndependentSize();
+        fit.scale(art_rect.size(), Qt::KeepAspectRatio);
+        const QPointF at(art_rect.left() + (art_rect.width() - fit.width()) / 2,
+                         art_rect.top() + (art_rect.height() - fit.height()) / 2);
+        painter->setRenderHint(QPainter::SmoothPixmapTransform, true);
+        painter->drawPixmap(QRectF(at, fit), art, QRectF(QPointF(0, 0), art.size()));
+    }
+
+    const QColor on_card = selected ? ReadableOn(card_style.gradient ? (*card_style.gradient)[0]
+                                                                     : card_style.accent,
+                                                 card_style.text, card_style.surface)
+                                    : card_style.text;
+    const QFontMetrics metrics(option.font);
+    const int ordinal = index.row() + 1;
+    for (int line = 1; line <= 2; ++line) {
+        QString start, end;
+        for (const auto& field : card_style.fields) {
+            if (field.line != line || field.field == "icon") {
+                continue;
+            }
+            const auto text = RowFieldText(index, field.field, ordinal);
+            if (text.isEmpty()) {
+                continue;
+            }
+            auto& side = field.align == DesktopTheme::Align::End ? end : start;
+            side += (side.isEmpty() ? QString{} : QStringLiteral("  ")) + text;
+        }
+        if (start.isEmpty() && end.isEmpty()) {
+            continue;
+        }
+        const QRect text_rect(card.left() + cardMargin,
+                              art_rect.bottom() + cardMargin + (line - 1) * metrics.lineSpacing(),
+                              card.width() - cardMargin * 2, metrics.lineSpacing());
+        painter->setPen(line == 1 ? on_card : (selected ? on_card : card_style.text_muted));
+        painter->setFont(option.font);
+        painter->drawText(text_rect, Qt::AlignLeft | Qt::AlignVCenter,
+                          metrics.elidedText(start, Qt::ElideRight, text_rect.width()));
+        painter->drawText(text_rect, Qt::AlignRight | Qt::AlignVCenter, end);
+    }
 }
 
 void GameCard::paint(QPainter* painter, const QStyleOptionViewItem& option,
                      const QModelIndex& index) const {
     if (!index.isValid())
         return;
+
+    if (card_style.Themed()) {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        PaintThemed(painter, option, index);
+        painter->restore();
+        return;
+    }
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);

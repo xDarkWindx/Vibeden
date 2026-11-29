@@ -6,6 +6,8 @@
 #include <QListView>
 #include <QString>
 
+#include "yuzu/game/row_fields.h"
+
 class GameCard;
 
 class GameGrid : public QListView {
@@ -16,6 +18,11 @@ public:
 
     void SetModel(QAbstractItemModel* model);
     void UpdateIconSize();
+    // Themed cards (row fields declared) size their cells from the card content, not the icon size.
+    void SetCardStyle(const CardStyle& style);
+    [[nodiscard]] GameCard* Card() const {
+        return m_gameCard;
+    }
 
     QModelIndex indexAt(const QPoint& point) const override;
 

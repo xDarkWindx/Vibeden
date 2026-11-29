@@ -174,6 +174,7 @@ add_executable(yuzu
 
     game/game_tree.h game/game_tree.cpp
     game/game_card.h game/game_card.cpp
+    game/game_row.h game/game_row.cpp game/row_fields.h
     game/search_field.h game/search_field.cpp
 
     hotkeys.cpp
