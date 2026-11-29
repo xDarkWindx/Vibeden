@@ -2703,3 +2703,11 @@ Parei por: fim da entrega.
   span de `R` fica abaixo de 5 ms. Mutante: `R` escrevendo no coletor de `E` tem de morrer. Classe: contrato (estado
   entre threads); revisão do diff.
 - **Derrubaria:** o `R` não ser a única outra thread a chamar `Mark` (conferir todos os chamadores).
+
+### 10.97 Decisão: `EDEN_UBO_KEEP_COMPUTE` apagado; `EDEN_REPORT_VERSION_READ` ganha um delta (planejador, 2026-11-29; ok do usuário)
+
+- **`UBO_KEEP_COMPUTE`:** `preserved=0` nos dois jogos (`10.94`): todo dispatch invalida por `storage-write` (Ocarina)
+  ou `image-write` (FE). Revertido (`b01522b9`); `uniform_keep_reuse` (Lote 1) fica como está.
+- **`REPORT_VERSION_READ`:** `direct` 0, `untracked` 29.004/s. Delta, depois dos spans (`10.95`): o `untracked` dividido
+  pelos motivos (report desalinhado, report fora de pacote postado, faixa de WFI, mais de 4 faixas) e o dominante
+  fechado; se ainda não engatar, apaga-se. Derrubaria: o dominante ser um caso em que a versão não pode valer.
