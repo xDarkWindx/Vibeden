@@ -15,6 +15,14 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md` (rótulo 10.x livre do `origin/dev`),
   com a mediana de A e de B por jogo. Sem leitura; uma linha no `validation-log.md`.
 
+## 1b. Depois do grupo: a render e o Fortune's Eden (`critical-path-study.md` 10.109)
+- **Mod `60 FPS` do FE** (`tools/windows/mods/04007EF01F8AE000/README.md`): instale e confira as duas linhas de log do README e o FPS acima de 30. Funcionou: fica ligado nas partidas do FE abaixo, nos dois braços.
+- **Nosso build, `medio`:** `EDEN_POLICY=render_thread=off` contra o padrão, alternados. FE na praça 35 s: off, on,
+  off, on. Ocarina embaixo da sacada 60 s: off, on, off, on. Confira a linha `[RenderThread]` de cada braço.
+- **Binário do Fortune's Eden** (o usuário diz a pasta; se não disser, pule e relate): FE na praça, 35 s, com
+  `EDEN_BACK_THREAD_STATS=1`: padrão; depois uma partida com cada chave em `0`: `EDEN_SPECULATIVE_HANDLES`,
+  `EDEN_CPU_WRITE_HOLD`, `EDEN_MACRO_WRITE_SINK`, `EDEN_INLINE_DEFER`. De cada log: `Back thread:` e o FPS. Relato: 10.x nova.
+
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
 - **Relato** (quando o item 1 não disser outro lugar) no fim de `draw-path-plan.md`, no número seguinte ao último do `origin/dev`: tabela por braço com quadro,

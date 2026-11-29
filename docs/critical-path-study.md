@@ -2944,3 +2944,36 @@ Controles do Ocarina 34,7 / 35,4 / 35,6 ms (média 35,2, ruído 0,9); do FE 35,3
   `EXACT_QUERY_FLUSH` em cada sítio: a trás só espera quando sabe, por registro exato, que a render tem trabalho
   pendente naquela faixa. Derrubaria: um sítio em que a espera cai e o quadro não acompanha.
 
+
+### 10.109 Leitura do Fortune's Eden v1.7.6.14, fork do `eden-fefw` 1.12 (planejador, 2026-11-29; `TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch`, `source-v1.7.6.14`, `d7dd85d`)
+
+Por que: o usuário rodou esse fork na máquina dele e a praça do FE deu 43 FPS (23,3 ms) contra 35,4 ms aqui (relato,
+uma captura de tela). **Não é o mesmo braço:** lá há modo 60 FPS, FSR 3.1 no lugar do DLSS do jogo, build com PGO,
+GPU `Fast` e shaders assíncronos. O código foi lido; nenhum número deles foi medido aqui (os citados são dos
+comentários do fork: hipótese).
+
+- **Verificado no código deles:** não há thread de render (nenhum `render_thread` nem `render_view` em
+  `src/video_core`); são frente e trás (`gpu_split.cpp`). Cada corte tem chave de desligar, e as linhas `Back thread`
+  de `EDEN_BACK_THREAD_STATS` são da mesma família das nossas (draws/s, `busy`, us por draw): dá para comparar log
+  com log e medir cada corte no binário deles antes de portar.
+
+| Corte deles (chave, padrão ligado) | O que faz | O nosso equivalente |
+| --- | --- | --- |
+| `EDEN_SPECULATIVE_HANDLES` (`SpeculativeHandleTables`, `vk_graphics_pipeline.cpp`) | tabela de handle escrita pela GPU usada sem esperar depois de 32 downloads iguais; a cópia da GPU é gravada sem esperar e conferida quando fica pronta; download real a cada 2 s; a que muda volta a esperar até sair igual 120 vezes | não temos: `LendReason::HandleTableGpuModified` empresta o draw e faz `Finish`, 27/s no FE, 14,8 ms/s (9.4), ~0,5 ms por quadro direto |
+| `EDEN_CPU_WRITE_HOLD` | escrita da CPU em memória de buffer que a GPU não escreveu é segurada sem trava e aplicada em lote | o `EXP35` (`collect-*`, 10.53): a espera do `OnCPUWrite` caiu de ~850 para ~4 ms/s e o quadro do FE não (o lote alcançava a render); apagado |
+| `EDEN_CPU_WRITE_FAST` | resposta "segurada" sem `buffer_cache.mutex` | `held_write_answer=mirror` (padrão) |
+| `EDEN_MACRO_WRITE_SINK` | escrita de macro em registro que não executa nada vai ao sink, sem `CallMethod` (dizem 9 milhões/s) | blocos de registro: fora por custo, uma partida só (32.164) |
+| `EDEN_INLINE_DEFER`, `EDEN_HELD_WRITE_MERGE` | uploads inline avisam os caches depois; faixas da mesma página viram uma (~400 → ~38 por lote) | `inline_upload_runs=run` cobre parte; o resto, a conferir |
+| PGO e lista de aquecimento do JIT | build treinado no jogo | fora da régua (usuário) |
+
+- **Leitura para o longo prazo (hipótese):** o desenho deles ficou em duas threads e os ganhos são cortes dentro da
+  trás. O nosso acrescentou a render, e o `EXP35` repetiu o padrão de 10.108: a espera some e o quadro não anda,
+  porque o corte bate num alcance E→R. A pergunta que decide a direção é de medida: **quanto a render nos dá hoje**.
+- **Medidas pedidas (`handoff-tester.md` 1b):** (1) no nosso build, `render_thread=off` contra `on`, pares
+  alternados, FE na praça e Ocarina na sacada; (2) no binário deles, na praça, com `EDEN_BACK_THREAD_STATS=1`: padrão
+  e uma partida com cada chave em `0` (`SPECULATIVE_HANDLES`, `CPU_WRITE_HOLD`, `MACRO_WRITE_SINK`, `INLINE_DEFER`).
+  O corte que não mover o quadro lá não se porta; o que mover entra como experimento 4.1.
+- **Tabelas de handle:** experimento barato possível (a trás responde "limpa" para faixa estável e relê de verdade a
+  cada 2 s), mas o teto direto no FE é ~0,5 ms por quadro: entra em grupo, não sozinho.
+- **Derrubaria:** `render_thread=off` pior que `on` por mais que o ruído nos dois jogos (a render se paga e o caminho
+  segue sendo cortar alcances); o binário deles igual com as chaves em `0` (o ganho deles é PGO e configuração).

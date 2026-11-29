@@ -1,24 +1,28 @@
 # Handoff: planejador
 
-Atualizado: 2026-11-27 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
+Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora de UI (`ui/temas-v1` é de outra sessão)
 
 ## 1. Agora
 - **Papel por ora (usuário, 2026-11-26):** orquestrador e pré-revisor. O Neon faz os desenhos; eu despacho subagentes
   para codificar (`AGENTS.md` 2), pré-reviso a entrega no código e no branch juntado, e passo ao revisor final.
-- **Ordem** em `plan.md` 1 (`critical-path-study.md` 10.57): EXP35 → `OCCL_LEAN` + `ONEF_FLUSH_E` → reuso O(1) de
-  fast-UBO → `DispatchCompute` postado; PGO quando o usuário puder. Fica o que ganhar ≥ 1,0–1,5 ms acima do ruído.
-- **EXP35** com o codador, com `10.54` (relaxado declarado) e `10.56` itens 1–3 (`OnCachedWrites` reordenado só com
-  `collect-*`; contador sem trava no acquire).
-- **E2** fechado: E2-1 e E2-3 apagados (`10.55`), E2-2 `off` como fundação. **D1-B1** segue aberto. Ocarina registrou sobreposições em cópias fora da comparação (10.67).
+- **Ordem** em `plan.md` 1. Duas chaves das notas de patch vão à promoção (desenho curto do Neon); três pequenas estão
+  na rodada de grupo do testador (`critical-path-study.md` 10.108).
+- **Direção de longo prazo em medida** (`10.109`): o Fortune's Eden roda a praça do FE mais rápido sem thread de
+  render. Pedidos: A/B `render_thread=off` × `on` e as chaves do binário deles. Só depois se decide o que portar.
+- **Mod `60 FPS` do FE** entregue como dado (`tools/windows/mods/04007EF01F8AE000/`), taxa fixa; não rodou no jogo.
+  Com ele ligado o FE ganha base nova. Taxa medida pelo emulador (como na origem) pediria um mecanismo geral
+  dirigido por dado do mod: classe contrato, sem desenho.
+- **D1-B1** segue aberto (10.67). Defeito deduzido anotado: `nvmap.cpp` `PinHandle`, laço de despejo (lista vazia).
 
 ## 2. Leia antes de agir
-- `critical-path-study.md` 10.52 a 10.57; `plan.md`.
+- `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação
-`windows-pending.md`: A/B do EXP35 (quando entrar), PGO, imagem do Ocarina, Etapa 1 do `32.115`, jogos secundários.
+`windows-pending.md`: grupo das notas de patch, a render e o Fortune's Eden, mod `60 FPS`, D1, PGO, jogos secundários.
 
 ## 4. Passagens em aberto
-- Codador: EXP35 (`inbox/coder.md`). Neon: desenho curto de `OCCL_LEAN` + `ONEF_FLUSH_E`. Planejador: fechar a ordem da escrita e a validação do D1 (10.67).
+- Testador: `handoff-tester.md` 1 e 1b. Revisor: `inbox/reviewer.md` (retirada das quatro chaves; mod `60 FPS`).
+  Neon: desenho curto da promoção das duas chaves.
 
 ## 5. Armadilhas desta tarefa
 - Não tocar na frente de UI (`ui/temas-v1`, `src/yuzu/`, `docs/desenho-tecnico-ui-temas.md`, `docs/plano-ui-temas.md`,
