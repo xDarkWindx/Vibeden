@@ -2760,3 +2760,18 @@ Custo esperado: por report e por leitura de macro, só com a chave; Ocarina.
 Lacunas locais decididas: o `Forget` grava o motivo também em grânulo sem etiqueta; na limpeza total, só nas etiquetadas.
 Parei por: fim da entrega (peça 2 sem certeza).
 ```
+
+### 10.99 Relato do testador: delta do `EDEN_REPORT_VERSION_READ` (10.98) e os spans `on E` / `on R` (10.96) (`2bddcfa4`, 2026-11-29)
+- **Estado:** medido. Logs `b0b99f7`. Build `Release` `2bddcfa4`, uma instância, Ocarina embaixo da sacada, `medio` contra `medio EDEN_REPORT_VERSION_READ=1`, duas partidas por braço, alternadas; janela `quit` −36 a −6 s.
+- **Ressalvas:** na 1ª partida `medio` um A da rota se perdeu na lista de saves; o testador deu dois A pelo servidor (Load), antes do `wait_stable`, então a janela não foi tocada. Não rodados: `oot-flicker-sweep.json` e `oot-sign.json` com a chave (o usuário dispensou a placa em 2026-11-29, com o piscar dado como resolvido).
+
+| Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- |
+| `medio` | 38,3 / 38,6 ms | 22,0 / 20,6 | 274 / 412 | 2656 / 2617 |
+| `REPORT_VERSION_READ=1` | 38,4 / 39,6 ms | 21,0 / 20,6 | 304 / 618 | 2607 / 2652 |
+
+- **`report_version_read`** (as duas partidas com chave, por segundo): `direct` 0, `packet-only waits` 0, `exact`: `others may write` 4, `untracked` 29.519 / 29.159, dos quais `never stamped or evicted` 29.454 / 29.090, `outside a posted packet` 36 / 38, `WFI` 29 / 31, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
+- **Spans** (`medio`, a linha `Back thread draw spans` traz `on E:` e `on R:`; 5 maiores, % do tempo de parede, partidas 1 / 2):
+  - `on E`: `stage buffers` 9,3 / 9,1; `post entry` 7,0 / 7,0; `buffers` 5,4 / 5,5; `capture handles` 4,1 / 4,0; `storage bind` 1,7 / 1,7.
+  - `on R`: `handles` 5,0 / 4,8; `resolve` 4,4 / 4,1; `push images` 2,9 / 2,9; `post entry` 2,8 / 2,7; `post configure` 2,5 / 2,5.
+- **Médias:** 38,45 (`medio`) contra 39,0 ms (chave), ruído entre partidas do mesmo braço 0,3 e 1,2 ms; sem diferença acima do ruído, com o caminho direto em 0. Janelas com menos de 1000 quadros. Imagem certa na parada no save.
