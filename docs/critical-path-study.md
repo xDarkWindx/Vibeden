@@ -3294,3 +3294,28 @@ A análise de 10.118 voltou com uma lista em dois níveis e números de perfis d
 | Cópia do `NativeQmdScheduler` na frente | adiado | `CopyStatesFrom` já é incremental (`native_qmd.h:49`); a cópia inteira só ocorre fora da janela de 4.096 mudanças; é custo da frente, que espera a trás |
 | `e2_samples_budget=e2-2` padrão; `RingCapacity` 64→128 | medir antes, sem código | `EDEN_POLICY=e2_samples_budget=e2-2` já existe; `RingCapacity` dimensiona também o array de `PostedSlot` (`vk_rasterizer.cpp:618`) |
 | `WordManager`, `FenceManager`, `LandReadDownload` fora do lock, `WaitForRenderAtDrain` no corte, gather coerente, WFI com o `SyncValues`, `occl-lean`, upload inline, `FrontTakeListDraw` | adiados | mexem em coerência ou sincronização: pedem desenho antes do código |
+
+### 10.120 Terceira rodada da análise externa: VIDS desligado por erro de versão e quatro bugs (2026-11-29, sobre `ecdbd9d8`)
+
+**Correção de 10.118:** o log do usuário (`20261129-172449`, NVIDIA 610.88) mostra `Disabling broken
+VK_EXT_vertex_input_dynamic_state` e `dyna_state: EDS2`. Sem VIDS e sem blending do EDS3, E já limpa `VertexInput` e
+`Blending` (`fixed_pipeline_state.cpp:211`, `:250`); só `VertexBinding*` fica preso. Nessa máquina, a R não refaz
+vertex input nem blending a cada draw, e `EDEN_VIEW_SHARED_FLAGS` só destrava o salto de sincronização da view. Com
+`EDEN_NVIDIA_VIDS=1`, o `VertexInput` passa a ficar preso, e as duas chaves se medem juntas.
+
+| Item | Veredito | Evidência / feito |
+| --- | --- | --- |
+| VIDS desligado na RTX | **bug de versão** | `vulkan_device.cpp:1311` compara o empacotamento da NVIDIA com `VK_MAKE_API_VERSION(580, 119, 2, 0)`, cujo major passa de 7 bits; 580.119, 610.88 e 999.99 falham todos. Experimento `EDEN_NVIDIA_VIDS=1` (`ab3802c3`). A checagem da Intel tem o mesmo problema de formato |
+| `KeplerCompute::uploads` cresce em modo nativo | **verificado**, feito `857a66a6` | o `launch` (0xaf) é tomado por `ProcessNativeMethod` (retorna `true`), então o `clear` nunca roda |
+| Volta do stream buffer zera cursores antes de checar | **verificado**, herdado, feito `5540345e` | a chamada seguinte toma o offset 0 em uso ou percorre faixa invertida |
+| Padding das entradas de descritor no `memcmp` | **verificado**, feito `d1b1aa89` | imagem e endereço deixam 4 bytes, texel buffer 16; o reuso do último payload (`vk_graphics_pipeline.cpp:3057`) via diferença |
+| Upload inline de várias palavras pula bytes pendentes | **verificado**, feito `9fca3e8f` | `engine_upload.cpp:122`: o caminho direto movia `flushed_offset` sem gravar o pendente |
+| `AlphaToCoverageEnable` sobrescrito no `tables[0]` | verificado, herdado; não feito | só pesa com alpha-to-coverage dinâmico (EDS3); a palavra já tem três donos |
+| Pontilhado de linha fora do `Size()`; `depth_bounds` mortos | verificado; não feito | raro, e mexer no layout invalida o cache de pipelines em disco |
+| `DrawArrayInstanced` deixa `Instance` armado | código igual ao do yuzu; não feito | pede contador antes de mudar a semântica do draw |
+| Corrida do `native_turing` na criação de pipeline | não acontece nessa máquina | só lido sem suporte a geometry shader |
+| `notify_all` por chunk no `VulkanWorker` | verdade, pequeno | ~6.000/s numa thread fora do gargalo |
+| Submit com a GPU ociosa a cada 100 µs | experimento `EDEN_IDLE_SUBMIT_US` (`7be0e91d`) | calibra latência contra submits |
+| Retomadas do QMD por `data_upload`, trava do staging, `FrontTakeListDraw` | adiados | mexem na simulação da frente ou em sincronização |
+
+`upload-staging-harness` já quebrava antes (`guard` não declarado no `FreeDeferred` extraído): não cobre esta entrega.
