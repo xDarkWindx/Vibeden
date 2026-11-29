@@ -56,6 +56,10 @@ u64 Take(std::atomic<u64>& counter) {
     return counter.exchange(0, std::memory_order_relaxed);
 }
 
+/// The rasterizer's write page census (WriteCensusSource), set at its construction and cleared before it is destroyed;
+/// the report reads it. Atomic only so that the pointer itself is never torn: the owner outlives every report.
+std::atomic<const WriteCensusSource*> write_census_source{};
+
 std::chrono::steady_clock::time_point window_time{};
 u64 window_stamp{};
 u64 report_number{}; ///< windowed reports of this session, for the header line
@@ -97,6 +101,10 @@ Shared shared;
 
 double TicksPerMicrosecond() {
     return last_ticks_per_us.load(std::memory_order_relaxed);
+}
+
+void SetWriteCensusSource(const WriteCensusSource* source) {
+    write_census_source.store(source, std::memory_order_release);
 }
 
 void BeginSession() {
@@ -1829,6 +1837,26 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     // docs/draw-path-plan.md 19.1: what the guest threads ask through the JIT's callbacks, by guest core. 3.38: counted while
     // the line prints (medium level).
     STATS_LINE(Perf, Medium, false, "{}", GuestCallbacks::Format(GuestCallbacks::Take(shared.guest_callbacks), seconds));
+    // docs/critical-path-study.md 10.110: do the guest writes of OnCPUWrite land on the same pages batch after batch? Taken
+    // (and so emptied) whenever the probes ran, printed or not, like every line above; the owner takes its buffer cache lock.
+    {
+        WritePageCensus::Summary census;
+        u64 census_batches = 0;
+        const WriteCensusSource* const source = write_census_source.load(std::memory_order_acquire);
+        if (source != nullptr && source->take != nullptr &&
+            Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium) &&
+            source->take(source->context, census, census_batches)) {
+            const u64 all_calls = census.calls + census.overflow_calls;
+            STATS_LINE(Perf, Medium, false,
+                       "Write page census: {:.0f} OnCPUWrite calls/s on {} distinct pages; {} pages written in >={}% of {} "
+                       "batches take {:.1f}% of the calls; {} calls past the table",
+                       per_s(all_calls), census.distinct_pages, census.steady_pages, WritePageCensus::SteadyPercent,
+                       census_batches,
+                       all_calls != 0 ? static_cast<double>(census.calls_on_steady) * 100.0 / static_cast<double>(all_calls)
+                                      : 0.0,
+                       census.overflow_calls);
+        }
+    }
     // V4.3 item 4 (docs/speed-round.md): shader builds of the window, after every older line of the report. The builds are
     // measured at every level (the [Shaders] slow lines): taken every window.
     const auto shader_builds = ShaderBuildStats::Take(shared.shader_builds);

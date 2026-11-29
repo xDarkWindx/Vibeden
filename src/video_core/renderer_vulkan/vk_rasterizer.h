@@ -15,6 +15,8 @@
 
 #include "common/common_types.h"
 #include "core/policy_registry.h"
+#include "video_core/back_thread_stats.h"
+#include "video_core/buffer_cache/write_page_census.h"
 #include "video_core/control/channel_state_cache.h"
 #include "video_core/diag_ceiling.h"
 #include "video_core/diag_skip.h"
@@ -412,6 +414,18 @@ private:
     FenceManager fence_manager;
     /// SL-5 (gpu_written_lists=indirect): created by the constructor with the policy only; null otherwise.
     std::unique_ptr<ListSlotBuffer> list_slots;
+
+    /// docs/critical-path-study.md 10.110, statistics only (BackStats::WritePageCensusProbes): the 4 KiB pages the guest
+    /// writes of OnCPUWrite touch, by batch. `write_census` and `write_census_mark` are guarded by buffer_cache.mutex:
+    /// OnCPUWrite (guest threads) notes under it and TakeWriteCensus (the thread that reports) summarises and clears under
+    /// it. `write_census_epoch` counts the OnCachedWrites calls: written only by the thread that calls OnCachedWrites (E,
+    /// or E drained), read relaxed by the writers under the lock and by the report; a stale read only moves a write to the
+    /// neighbouring batch.
+    VideoCommon::WritePageCensus write_census;
+    std::atomic<u64> write_census_epoch{0};
+    u64 write_census_mark{0}; ///< The epoch at the start of the report period
+    VideoCommon::BackStats::WriteCensusSource write_census_source;
+    static bool TakeWriteCensus(void* self, VideoCommon::WritePageCensus::Summary& summary, u64& batches);
 
     void CollectCommandCapture();
     struct CommandCapture;

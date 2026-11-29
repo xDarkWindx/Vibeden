@@ -852,6 +852,8 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
       accelerate_dma(buffer_cache, texture_cache, scheduler),
       fence_manager(*this, gpu, texture_cache, buffer_cache, query_cache, device, scheduler) {
     scheduler.SetQueryCache(query_cache);
+    write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
+    VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
         list_slots = std::make_unique<ListSlotBuffer>(memory_allocator, scheduler);
@@ -1211,6 +1213,8 @@ void RasterizerVulkan::StopThreads() {
 }
 
 RasterizerVulkan::~RasterizerVulkan() {
+    // The report must not call into a rasterizer that is going away (it runs on a draw thread, which the phases below stop).
+    VideoCommon::BackStats::SetWriteCensusSource(nullptr);
     // The shutdown phases stop everything before the renderer goes (docs/critical-path-study.md 10.7.2). Without them (a
     // renderer whose construction failed, or one destroyed outside System's shutdown) the destructor does it in the old
     // order, said.
@@ -4361,6 +4365,10 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryInvalidate);
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
+    if (VideoCommon::BackStats::WritePageCensusProbes()) {
+        // The batch boundary of the write page census; this thread is the only writer of the epoch.
+        write_census_epoch.fetch_add(1, std::memory_order_relaxed);
+    }
     // As OnCachedWrite for each, with each cache locked once: the caches are independent, so
     // their order between regions does not matter.
     {
@@ -4457,6 +4465,13 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
         SCOPE_EXIT {
             VideoCommon::t_deferred_page_caching = nullptr;
         };
+        if (VideoCommon::BackStats::WritePageCensusProbes()) { // statistics only: the one test of the path with them off
+            const u64 epoch = write_census_epoch.load(std::memory_order_relaxed);
+            const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
+            for (u64 page = addr >> 12; page <= last_page; ++page) {
+                write_census.Note(page, epoch);
+            }
+        }
         handled = buffer_cache.OnCPUWrite(addr, size);
     }
     if (!deferred.Empty()) {
@@ -4474,6 +4489,19 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
     }
     pipeline_cache.InvalidateRegion(addr, size);
     return false;
+}
+
+bool RasterizerVulkan::TakeWriteCensus(void* self, VideoCommon::WritePageCensus::Summary& summary, u64& batches) {
+    auto& rasterizer = *static_cast<RasterizerVulkan*>(self);
+    // The writers note under this lock, so the table is read and emptied with none of them in it.
+    std::scoped_lock lock{rasterizer.buffer_cache.mutex};
+    const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
+    const u64 epoch = rasterizer.write_census_epoch.load(std::memory_order_relaxed);
+    batches = epoch - rasterizer.write_census_mark;
+    summary = rasterizer.write_census.Summarize(batches);
+    rasterizer.write_census.Clear();
+    rasterizer.write_census_mark = epoch;
+    return true;
 }
 
 void RasterizerVulkan::OnCacheInvalidation(DAddr addr, u64 size) {

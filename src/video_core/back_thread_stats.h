@@ -26,6 +26,7 @@
 #include "common/common_types.h"
 #include "core/hardware_properties.h"
 #include "video_core/back_stats_selection.h"
+#include "video_core/buffer_cache/write_page_census.h"
 #include "video_core/draw_end_outcomes.h"
 #include "video_core/draw_path_stats.h"
 #include "video_core/draw_sides.h"
@@ -945,6 +946,11 @@ inline void NoteGuestCore(size_t host_thread_id) {
 [[nodiscard]] inline bool GuestCallbackProbes() {
     return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);
 }
+/// docs/critical-path-study.md 10.110: whether the write page census runs: while its line prints (medium level of the perf
+/// group, next to the "Cache locks" line it explains). One load and a branch otherwise.
+[[nodiscard]] inline bool WritePageCensusProbes() {
+    return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);
+}
 /// Counts one JIT callback of the guest core `core` (ArmDynarmic64::m_core_index).
 inline void NoteGuestCallback(size_t core, GuestCallbacks::Kind kind, u64 n = 1) {
     if (GuestCallbackProbes()) {
@@ -1536,6 +1542,16 @@ private:
 /// could (RendererBase::QueryVideoMemory, one read-only driver query, no lock); null means no source (the `Video memory`
 /// line then says "not available"). Called once per report, from the draw thread, only when that line prints.
 using VideoMemoryQuery = bool (*)(void* context, u64& used, u64& budget);
+
+/// Where the report takes the write page census of the buffer cache (RasterizerVulkan). `take` fills the summary of the
+/// period and the number of batches (epochs) it had, and empties the census for the next one; it runs under the buffer
+/// cache lock of its owner, which the writers of the census hold too. The object is owned by the rasterizer, registered at
+/// its construction and unregistered (null) before it goes; the report asks for it only while its line prints.
+struct WriteCensusSource {
+    bool (*take)(void* context, WritePageCensus::Summary& summary, u64& batches) = nullptr;
+    void* context = nullptr;
+};
+void SetWriteCensusSource(const WriteCensusSource* source);
 
 /// Logs and resets the counters every 4 s (draw thread only).
 void Report(VideoMemoryQuery query = nullptr, void* context = nullptr);
