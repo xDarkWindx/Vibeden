@@ -3231,3 +3231,28 @@ transições adiadas caíram de milhões para cerca de 94–98 mil por janela. N
 faz o upload atual e segue a transição normal para limpa. A volta de `stage buffers` e `Finish` para perto do controle
 sustenta a hipótese do reenvio repetido. A volta da espera de `OnCPUWrite` para perto do controle mostra que o limite
 também devolve o custo de proteção das escritas. Sem ganho demonstrado frente ao controle histórico. Manter `off`.
+
+### 10.117 Núcleo: false sharing no anel da trás e threads fora do `pin` (2026-11-29, sobre `14423f8b`)
+
+Caça no núcleo (`cpu_manager`, `core_timing`, `gpu_thread`, `gpu_split`, colocação das threads), a pedido do usuário.
+
+- **False sharing no `GpuSplit` (verificado no código; layout pelo `clang -fdump-record-layouts`, MSVC presumido
+  igual).** Antes de `82076d9b`, a linha 0 do objeto tinha `system` e `ring`, que a trás relê a cada entrada (as
+  chamadas indiretas do `Execute` impedem guardá-los em registrador), junto com `write_position`, que a frente escreve a
+  cada `Commit`. A linha 1 tinha `consumed_cache`, `publish_check` e `front_engine`, que a frente lê a cada comando,
+  junto com `upload_word_held`, que a trás grava a cada entrada (`std::exchange`). Microbenchmark na nuvem com o mesmo
+  padrão (Xeon de 4 vCPUs, 3 rodadas por braço): 20–51 ns por entrada contra 5–12 ns com a trás numa linha própria.
+  **Previsto:** 1–3 ms por quadro no Ocarina (2,28 M entradas/s, `findings.md`), na trás e na frente. **Derruba:** o
+  MSVC manter `ring` e `system` em registrador (sobraria só a linha 1) ou nenhum ganho acima do ruído. `82076d9b` põe
+  os campos da frente e os da trás em linhas próprias. Sem chave (não muda comportamento): A/B por build contra
+  `14423f8b`.
+- **O `pin` só afasta os núcleos do jogo (verificado).** Só frente, trás, render e núcleos do jogo chamam
+  `PinCurrentThread`. `VulkanWorker` (`TIME_CRITICAL`, ~13 ms por quadro no overlay), `HostTiming`,
+  `GPUFencingThread`, os workers de shader e as threads do driver podem dividir o núcleo físico das threads da GPU.
+  Experimento `EDEN_GPU_CPU_SETS=1` (`321f511d`, desligado): CPU sets padrão do processo sem esses núcleos, e
+  seleção explícita nas três threads da GPU. Hipótese: que o padrão do processo vale para threads que já existem
+  (a `HostTiming` nasce antes).
+- **Visto, sem código:** no Zen (`monitorx`), o `Event::WaitFor` (`common/thread.cpp:670`) espera em `MWAITX`. A
+  `HostTiming` (`HIGHEST`) fica rodando para o sistema enquanto houver evento na fila, e um acordar espúrio devolve
+  timeout antes da hora (`:688`). `timer_resolution_ns` é gravado e nunca lido. Hipótese, não conferida no STL do MSVC:
+  `FrontWake::Sleep(500 µs)` dorme ≥ 1 ms, porque o `wait_for` arredonda para milissegundos.
