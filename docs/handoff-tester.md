@@ -3,16 +3,8 @@
 Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: medida do Lote 2 dos forks (`critical-path-study.md` 10.88)
-- Build do `dev` com o lote (`6b73ef2c` ou depois), `Release`, uma instância, perfil `medio`.
-- Rotas `ocarina-under-balcony.json` e `fe-plaza.json`. Braços (perfil digitado): `medio` e `medio EDEN_SUBMIT_RP_HALF=1
-  EDEN_PROTECT_UNLOCKED=1` (duas variáveis, separadas por espaço; a vírgula só junta valores dentro do `EDEN_POLICY`);
-  duas partidas por braço, alternadas, no mesmo dia. O overlay mostra as chaves no painel da direita.
-- **Na mesma build, o piscar:** uma partida `medio` com `oot-flicker-sweep.json` e uma com `oot-sign.json`, sem chave
-  (`macro_query_reads=exact` é o padrão desde `fa74a7a9`): não pode piscar; quadro esperado ~38 ms embaixo da sacada e
-  ~20 ms na placa (`critical-path-study.md` 10.83, 10.84).
-- Conferir no log as duas linhas de anúncio no braço com chave; imagem a olho (se quebrar, print e pare).
-- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
+## 1. Agora: nada em aberto
+- O Lote 2 e o piscar foram lidos (`critical-path-study.md` 10.90). A próxima rodada vem com o próximo desenho do Neon.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

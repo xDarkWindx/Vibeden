@@ -2568,3 +2568,11 @@ Parei por: fim da entrega.
 - **Médias:** Ocarina 38,8 (`medio`) contra 38,4 ms (chave), com ruído entre partidas do mesmo braço de 2,7 e 1,4 ms; FE 34,6 contra 34,8 ms, ruído 0,0. Nenhuma diferença acima do ruído na janela. A chave teve uma parada acima de 100 ms no Ocarina (`235127`) e as janelas têm menos de 1000 quadros (o `1% low` repousa em 8 a 9 quadros).
 - **Piscar, sem chave** (`macro_query_reads=exact` padrão): `oot-flicker-sweep.json` 38,9 ms (esperado ~38), nenhum dos 8 prints pisca; `oot-sign.json` 21,7 ms (esperado ~20), `1% low` 34,6, print na placa sem estouro.
 - **Imagem a olho:** certa nos prints do Ocarina e do FE em todos os braços válidos.
+
+### 10.90 Leitura de `10.89` (planejador, 2026-11-29; sobre `11e3ca5b`)
+
+- **Piscar: resolvido** com `macro_query_reads=exact` padrão; conferido sem piscar nas duas rotas (38,9 e 21,7 ms).
+- **Lote 2: as duas chaves saem** (`27f0bcbd`, `3cc80f25`): sem diferença acima do ruído (Ocarina 38,8 → 38,4 ms, ruído
+  2,7; FE 34,6 → 34,8, ruído 0,0). O contador `split_unmap_seq`, que só servia ao caminho sem trava, saiu junto. Ficam as
+  partes exatas do lote. `msvc-check` (base `11e3ca5b`): 3 arquivos, 0 achados.
+
