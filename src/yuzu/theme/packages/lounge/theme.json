@@ -1,0 +1,42 @@
+{
+  "formatVersion": 1,
+  "id": "lounge",
+  "name": "Sala",
+  "ui": {
+    "style": {"surface": "#0d0f14", "text": "#f2f2f5", "accent": "#ffb84d", "density": "large"},
+    "layout": {"type": "column", "children": [
+      {"type": "libraryHost", "grow": 1},
+      {"id": "hints", "type": "hints"}
+    ]}
+  },
+  "library": {
+    "style": {"surface": "#0d0f14", "text": "#f2f2f5", "accent": "#ffb84d", "accentFrom": "cover",
+              "focusGlow": 8, "radius": 12},
+    "layout": {"id": "scene", "type": "stack", "children": [
+      {"id": "backdrop", "type": "image", "sources": ["screenshot", "cover"], "fit": "cover",
+       "effects": [{"type": "dim", "amount": 0.45}, {"type": "fade", "sides": ["bottom"], "width": 200}]},
+      {"id": "front", "type": "column", "padding": 32, "gap": 16, "children": [
+        {"id": "info", "type": "details", "grow": 1, "children": [
+          {"id": "logo", "type": "image", "sources": ["logo"], "fit": "contain", "align": "start",
+           "maxSize": [480, 160]},
+          {"type": "text", "field": "title"},
+          {"type": "text", "field": "description"},
+          {"type": "actions", "items": ["play"], "emphasis": "primary"}
+        ]},
+        {"id": "strip", "type": "collection", "view": "carousel", "grow": 1, "focusAnchor": 0.22,
+         "neighborScale": 0.85, "overlap": 0.4, "visibleNeighbors": 5, "tiltStep": 8,
+         "rowFields": [{"field": "title"}]}
+      ]}
+    ]},
+    "options": {
+      "art": {"default": "backdrop", "choices": {
+        "backdrop": {},
+        "plain": {"patches": [{"target": "backdrop", "set": {"visible": false}}]}
+      }},
+      "scheme": {"default": "night", "choices": {
+        "night": {},
+        "warm": {"style": {"accent": "#ff7a59"}}
+      }}
+    }
+  }
+}

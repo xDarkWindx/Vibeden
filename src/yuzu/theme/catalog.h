@@ -24,18 +24,32 @@ struct CatalogWarning {
 
 struct Catalog {
     std::vector<Manifest> manifests; // built-in first, then the external packages that loaded
+    std::vector<PackageEntry> builtins; // the shipped packages that loaded, with their resources
     std::vector<PackageEntry> externals;
     std::vector<PackageProblem> problems;
     std::vector<CatalogWarning> warnings;
     std::map<std::string, std::size_t, std::less<>> warning_counts;
-    std::optional<Error> builtin_error; // the shipped Classic did not parse: a build defect
+    // The first shipped package (the fallback of every layer) did not load: a build defect.
+    std::optional<Error> builtin_error;
 };
 
-// Resource maps of the external packages keyed by package ID, for ThemeHost::SetPackages.
+// Resource maps of the built-in and external packages keyed by package ID, for ThemeHost::SetPackages.
 [[nodiscard]] std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog);
 
 // `classic_bytes` is the shipped theme.json of the built-in Classic package; `themes_dir` is the
 // user's themes/ folder (missing is fine).
+// One shipped package: its folder name under ":/themes/" and the bytes of its theme.json.
+struct BuiltinSource {
+    std::string id;
+    std::string bytes;
+};
+
+// `builtins` are the shipped packages, the fallback first (Classic); a later one that fails is left
+// out with a problem. `themes_dir` is the user's themes/ folder (missing is fine).
+[[nodiscard]] Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
+                                   const std::filesystem::path& themes_dir,
+                                   ImageDecodeValidator image_validator = nullptr);
+// The shipped Classic alone (its theme.json bytes), for callers without the other built-ins.
 [[nodiscard]] Catalog BuildCatalog(std::string_view classic_bytes,
                                    const std::filesystem::path& themes_dir,
                                    ImageDecodeValidator image_validator = nullptr);

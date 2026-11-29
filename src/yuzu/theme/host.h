@@ -37,6 +37,7 @@ struct BuiltLayer {
     std::vector<TextLeaf*> texts;
     std::vector<ImageLeaf*> images;
     std::vector<QWidget*> details;
+    std::vector<HintsBar*> hints;
     // Nodes with a `minSize`, so a compression below it can be reported with the JSON path.
     struct Sized {
         QPointer<QWidget> widget;

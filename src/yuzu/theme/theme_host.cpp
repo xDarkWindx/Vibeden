@@ -25,6 +25,7 @@
 #include "qt_common/config/uisettings.h"
 #include "yuzu/game/game_list.h"
 #include "yuzu/theme/commands.h"
+#include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
 #include "yuzu/theme/style_apply.h"
@@ -119,6 +120,36 @@ void ThemeHost::ShowFilterMenu() {
                 SelectLibraryVariant(name);
             });
         }
+        // The option groups of the library layer, in declared order, one submenu each.
+        for (const auto& option : package->library->options) {
+            auto* submenu = menu->addMenu(QString::fromStdString(option.id));
+            submenu->setObjectName(QStringLiteral("option:%1").arg(QString::fromStdString(option.id)));
+            auto* choices = new QActionGroup(submenu);
+            const auto selected = current.library_options.find(option.id);
+            const std::string active = selected != current.library_options.end()
+                                           ? selected->second
+                                           : option.default_choice;
+            QAction* active_action = nullptr;
+            for (const auto& choice : option.choices) {
+                auto* action = submenu->addAction(QString::fromStdString(choice.id));
+                action->setCheckable(true);
+                action->setChecked(choice.id == active);
+                choices->addAction(action);
+                if (choice.id == active) {
+                    active_action = action;
+                }
+            }
+            for (auto* action : choices->actions()) {
+                connect(action, &QAction::triggered, this,
+                        [this, group = option.id, value = action->text().toStdString(),
+                         active_action = QPointer<QAction>(active_action)] {
+                            if (!SelectLibraryOption(group, value) && active_action) {
+                                // The composition stayed: so does the mark.
+                                active_action->setChecked(true);
+                            }
+                        });
+            }
+        }
         menu->addSeparator();
     }
     for (const char* id : {"filter-favorites", "sort-title", "sort-playtime"}) {
@@ -159,6 +190,27 @@ const Node* FindHiddenDetails(const Node& node, bool hidden_above) {
 
 bool ThemeHost::DetailsHidden() const {
     return library_node != nullptr && FindHiddenDetails(*library_node, false) != nullptr;
+}
+
+void ThemeHost::SetControllerRouter(ControllerRouter* router) {
+    controller_router = router;
+    for (const auto& bar : hint_bars) {
+        if (bar) {
+            bar->SetRouter(router);
+        }
+    }
+}
+
+bool ThemeHost::SelectLibraryOption(const std::string& group, const std::string& value) {
+    auto choice = current;
+    choice.library_options[group] = value;
+    if (const auto problem = Apply(choice, CurrentUiSize(), CurrentLibrarySize())) {
+        LOG_ERROR(Frontend, "Theme '{}' option '{}={}' not applied: {} {}", problem->package, group,
+                  value, problem->json_path, problem->message);
+        emit VariantApplyFailed(*problem);
+        return false;
+    }
+    return true;
 }
 
 void ThemeHost::ShowMainMenu() {
@@ -693,6 +745,13 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
         connect(&library, &GameList::SelectedEntryChanged, image,
                 [image](const EntrySnapshot& e) { image->Update(e); });
         image->Update(entry);
+    }
+    hint_bars.clear();
+    for (const auto* layer : {&ui_layer, &library_layer}) {
+        for (auto* bar : layer->hints) {
+            bar->SetRouter(controller_router);
+            hint_bars.emplace_back(bar);
+        }
     }
     sized_nodes.clear();
     for (auto& sized : ui_layer.sized) {

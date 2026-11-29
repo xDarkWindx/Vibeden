@@ -35,9 +35,11 @@ def expect(passes, doc, label):
         failures.append(label)
 
 
-for path in ["src/yuzu/theme/packages/classic/theme.json",
-             "tools/theme-manifest-harness/fixtures/studio.json",
-             "tools/theme-manifest-harness/fixtures/lounge.json"]:
+SHIPPED = ["src/yuzu/theme/packages/classic/theme.json",
+           "src/yuzu/theme/packages/studio/theme.json",
+           "src/yuzu/theme/packages/lounge/theme.json",
+           "tools/theme-manifest-harness/fixtures/vitrine.json"]
+for path in SHIPPED:
     expect(True, json.load(open(path)), path)
 
 CASES = json.load(open("tools/theme-manifest-harness/schema_cases.json"))
@@ -71,4 +73,4 @@ for passes, doc, label in LAYOUT_CASES:
 if failures:
     print("schema_check FAILED:", ", ".join(failures))
     sys.exit(1)
-print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + 3} cases passed")
+print(f"schema_check: {len(CASES) + len(LAYOUT_CASES) + len(SHIPPED)} cases passed")

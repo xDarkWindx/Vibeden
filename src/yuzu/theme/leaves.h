@@ -19,10 +19,12 @@
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
 
+class QHBoxLayout;
 class QLabel;
 
 namespace DesktopTheme {
 
+class ControllerRouter;
 class MediaProvider;
 
 // A built widget whose `minSize` is a preferred size, not a hard minimum: the layout gives it at least
@@ -120,6 +122,37 @@ private:
     qreal requested_dpr = 0;
     bool request_queued = false;
     int requests = 0;
+};
+
+// One `hints` node: the controller actions available for the widget with the focus, with the button
+// labels of the active mapping, from the router that performs them (ActiveHints shares its test with
+// Press). It follows focus changes, mapping changes and retranslation; it takes no input itself.
+class HintsBar : public SizedWidget {
+    Q_OBJECT
+
+public:
+    explicit HintsBar(QWidget* parent = nullptr);
+
+    void SetRouter(ControllerRouter* router);
+    // Rebuilds the labels now (the bar does it by itself, from the event loop, on every change).
+    void Refresh();
+    // "<button> <action>" per shown hint, in order.
+    [[nodiscard]] QStringList Texts() const;
+    [[nodiscard]] int Refreshes() const {
+        return refreshes;
+    }
+
+protected:
+    void changeEvent(QEvent* event) override;
+
+private:
+    void Schedule();
+
+    QPointer<ControllerRouter> router;
+    QHBoxLayout* row;
+    std::vector<QLabel*> labels;
+    bool scheduled = false;
+    int refreshes = 0;
 };
 
 } // namespace DesktopTheme

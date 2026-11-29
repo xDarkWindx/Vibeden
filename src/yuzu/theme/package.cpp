@@ -387,7 +387,124 @@ std::optional<PackageProblem> ValidatePackageSources(const Layer& layer,
     return std::nullopt;
 }
 
+// The resources of a built-in package live in the Qt resource system, which std::filesystem cannot
+// open: the path is only carried, and the image decoder (which reads ":/" paths) validates it.
+std::optional<PackageProblem> ValidateBuiltinImage(const std::string& id, const std::string& rel,
+                                                   const std::string& json_path,
+                                                   const std::string& key, ResourceMap& resources,
+                                                   ImageDecodeValidator image_validator) {
+    const auto file = PathFromUtf8(":/themes/" + id + "/" + rel);
+    if (!IsSafeRelativePath(rel)) {
+        return PackageProblem{id, file, json_path, "Image path must stay inside the package directory"};
+    }
+    if (image_validator == nullptr) {
+        return PackageProblem{id, file, json_path,
+                              "Built-in images need an image decoder to be validated"};
+    }
+    std::string error;
+    if (!image_validator(file, error)) {
+        return PackageProblem{id, file, json_path,
+                              "Built-in image is missing or cannot be decoded: " + error};
+    }
+    resources.emplace(key, file);
+    return std::nullopt;
+}
+
+std::optional<PackageProblem> ValidateBuiltinStyle(const Style& style, const std::string& id,
+                                                   const std::string& layer_path,
+                                                   ResourceMap& resources,
+                                                   ImageDecodeValidator image_validator) {
+    for (const auto& [icon_id, rel] : style.icons) {
+        const auto json_path = layer_path + ".style.icons." + icon_id;
+        if (auto problem =
+                ValidateBuiltinImage(id, rel, json_path, json_path, resources, image_validator)) {
+            return problem;
+        }
+    }
+    const std::pair<const char*, const std::string*> images[] = {
+        {"background", style.background ? &style.background->image : nullptr},
+        {"frame", style.frame ? &style.frame->image : nullptr},
+    };
+    for (const auto& [name, rel] : images) {
+        if (rel == nullptr) {
+            continue;
+        }
+        const auto json_path = layer_path + ".style." + name + ".image";
+        if (auto problem =
+                ValidateBuiltinImage(id, *rel, json_path, json_path, resources, image_validator)) {
+            return problem;
+        }
+    }
+    if (!style.font.empty() && LooksLikeFontPath(style.font)) {
+        return PackageProblem{id, PathFromUtf8(":/themes/" + id + "/" + style.font),
+                              layer_path + ".style.font",
+                              "Built-in packages name an installed font family, not a font file"};
+    }
+    return std::nullopt;
+}
+
 } // namespace
+
+std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(std::string_view bytes,
+                                                              std::string_view expected_id,
+                                                              ImageDecodeValidator image_validator) {
+    const std::string id(expected_id);
+    const auto manifest_path = PathFromUtf8(":/themes/" + id + "/theme.json");
+    auto parsed = ParseManifest(bytes);
+    if (auto* error = std::get_if<Error>(&parsed)) {
+        return PackageProblem{id, manifest_path, std::move(error->path), std::move(error->message)};
+    }
+    auto parsed_manifest = std::move(std::get<ParsedManifest>(parsed));
+    if (parsed_manifest.manifest.id != id) {
+        return PackageProblem{id, manifest_path, "$.id",
+                              "Built-in package ID must be its resource folder name (" + id + ")"};
+    }
+    ResourceMap resources;
+    const auto validate_layer = [&](const Layer& layer,
+                                    const std::string& layer_path) -> std::optional<PackageProblem> {
+        if (auto problem =
+                ValidateBuiltinStyle(layer.style, id, layer_path, resources, image_validator)) {
+            return problem;
+        }
+        for (const auto& group : layer.options) {
+            for (const auto& choice : group.choices) {
+                if (!choice.style) {
+                    continue;
+                }
+                const auto opt_path = layer_path + ".options." + group.id + ".choices." + choice.id;
+                if (auto problem = ValidateBuiltinStyle(*choice.style, id, opt_path, resources,
+                                                        image_validator)) {
+                    return problem;
+                }
+            }
+        }
+        for (const auto& [json_path, rel] : layer.package_sources) {
+            const auto key = "package:" + rel;
+            if (resources.contains(key)) {
+                continue;
+            }
+            if (auto problem =
+                    ValidateBuiltinImage(id, rel, json_path, key, resources, image_validator)) {
+                return problem;
+            }
+        }
+        return std::nullopt;
+    };
+    auto& manifest = parsed_manifest.manifest;
+    if (manifest.ui) {
+        if (auto problem = validate_layer(*manifest.ui, "$.ui")) {
+            return *problem;
+        }
+    }
+    if (manifest.library) {
+        if (auto problem = validate_layer(*manifest.library, "$.library")) {
+            return *problem;
+        }
+    }
+    const auto root = PathFromUtf8(":/themes/" + id);
+    return PackageEntry{std::move(manifest), root, root, manifest_path, std::move(resources),
+                        std::move(parsed_manifest.warnings)};
+}
 
 bool IsBuiltinId(std::string_view id) {
     return std::ranges::find(BuiltinIds, id) != BuiltinIds.end();

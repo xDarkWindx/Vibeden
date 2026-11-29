@@ -31,6 +31,7 @@ class QWidget;
 namespace DesktopTheme {
 
 class CommandRegistry;
+class ControllerRouter;
 class StyleApplier;
 
 struct ApplyProblem {
@@ -92,6 +93,8 @@ public:
     // Menus the controller opens (minus and plus); they pop up over the library.
     void ShowFilterMenu();
     void ShowMainMenu();
+    // The router whose available actions the hint bars of every composition show.
+    void SetControllerRouter(ControllerRouter* router);
     // True when the active library layout hides a details panel (a narrow breakpoint, a variant);
     // the main menu then offers it on demand, as a popup over the library (returned, or null).
     [[nodiscard]] bool DetailsHidden() const;
@@ -137,6 +140,8 @@ private:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void OnResized();
     void SelectLibraryVariant(const std::string& variant);
+    // False (and VariantApplyFailed) when the composition with the choice does not build.
+    bool SelectLibraryOption(const std::string& group, const std::string& value);
     void CheckCompression();
     QSize CurrentUiSize() const;
     QSize CurrentLibrarySize() const;
@@ -167,6 +172,8 @@ private:
     std::vector<SizedNode> sized_nodes;
     // The resolved library layout of the live composition (owned by the package's layer cache).
     const Node* library_node = nullptr;
+    QPointer<ControllerRouter> controller_router;
+    std::vector<QPointer<HintsBar>> hint_bars;
     std::set<std::string> compression_logged;
     int compression_warnings = 0;
 };

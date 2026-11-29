@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include <array>
 #include <functional>
+#include <vector>
 
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QString>
 #include <QTimer>
 
 #include "yuzu/theme/pad.h"
@@ -42,6 +45,21 @@ public:
 
     ControllerRouter(QWidget* window, Env env, QObject* parent = nullptr);
 
+    // One action the controller can take right now and the button that takes it, as the hint bar
+    // shows it. The directions are one hint.
+    struct Hint {
+        PadButton button;
+        QString button_label;
+        QString action;
+    };
+    // The actions Press would perform with the focus on `focus_widget` (an open popup or a modal
+    // dialog still takes precedence, as for the buttons themselves). Empty while blocked.
+    [[nodiscard]] std::vector<Hint> ActiveHints(QWidget* focus_widget) const;
+    // The label of each button in the active mapping (full controller, Joy-Con held sideways, a
+    // remapped layout); a change is announced so the hint bars follow it.
+    void SetButtonLabels(std::array<QString, static_cast<std::size_t>(PadButton::Count)> labels);
+    [[nodiscard]] QString ButtonLabel(PadButton button) const;
+
     // Called for every change of a menu button (ControllerNavigation::PadButtonChanged).
     void Press(PadButton button, bool pressed);
 
@@ -53,7 +71,15 @@ public:
     }
     void StopRepeat();
 
+signals:
+    void MappingChanged();
+
 private:
+    // Whether `button` does something with the buttons going to `target`: the one test Press and
+    // ActiveHints share, so a hint never names an action the button would not perform.
+    [[nodiscard]] bool Available(PadButton button, QWidget* target) const;
+    [[nodiscard]] QWidget* TargetFor(QWidget* focused) const;
+    [[nodiscard]] bool BlockedFor(QWidget* target) const;
     void Send(QWidget* target, int key);
     void Step(PadButton direction);
     void OnRepeat();
@@ -68,6 +94,7 @@ private:
     PadButton repeating = PadButton::Count;
     QPointer<QWidget> repeat_window; // the window the repeating direction was sent to
     QPointer<QWidget> trigger; // where A was pressed, so B can give the focus back
+    std::array<QString, static_cast<std::size_t>(PadButton::Count)> labels;
 };
 
 } // namespace DesktopTheme

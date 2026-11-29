@@ -5,12 +5,15 @@
 
 #include <cmath>
 
+#include <QApplication>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include "yuzu/theme/controller_router.h"
 #include "yuzu/theme/media_provider.h"
 
 namespace DesktopTheme {
@@ -224,6 +227,75 @@ void ImageLeaf::resizeEvent(QResizeEvent* event) {
 void ImageLeaf::showEvent(QShowEvent* event) {
     SizedWidget::showEvent(event);
     Request();
+}
+
+HintsBar::HintsBar(QWidget* parent) : SizedWidget(parent) {
+    row = new QHBoxLayout(this);
+    row->setContentsMargins(8, 4, 8, 4);
+    row->setSpacing(16);
+    row->addStretch(1);
+    setFocusPolicy(Qt::NoFocus);
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    // The focus moves between regions: the available actions move with it.
+    connect(qApp, &QApplication::focusChanged, this, [this] { Schedule(); });
+}
+
+void HintsBar::SetRouter(ControllerRouter* router_) {
+    if (router) {
+        disconnect(router, nullptr, this, nullptr);
+    }
+    router = router_;
+    if (router) {
+        connect(router, &ControllerRouter::MappingChanged, this, [this] { Schedule(); });
+    }
+    Refresh();
+}
+
+void HintsBar::Schedule() {
+    if (scheduled) {
+        return;
+    }
+    scheduled = true;
+    QTimer::singleShot(0, this, [this] {
+        scheduled = false;
+        Refresh();
+    });
+}
+
+void HintsBar::Refresh() {
+    ++refreshes;
+    const auto hints = router ? router->ActiveHints(QApplication::focusWidget())
+                              : std::vector<ControllerRouter::Hint>{};
+    // Reuse the labels; only their count and texts change.
+    while (labels.size() > hints.size()) {
+        delete labels.back();
+        labels.pop_back();
+    }
+    while (labels.size() < hints.size()) {
+        auto* label = new QLabel(this);
+        label->setObjectName(QStringLiteral("themeHint"));
+        label->setTextFormat(Qt::PlainText);
+        row->insertWidget(static_cast<int>(labels.size()), label);
+        labels.push_back(label);
+    }
+    for (std::size_t i = 0; i < hints.size(); ++i) {
+        labels[i]->setText(hints[i].button_label + QStringLiteral("  ") + hints[i].action);
+    }
+}
+
+QStringList HintsBar::Texts() const {
+    QStringList texts;
+    for (const auto* label : labels) {
+        texts.push_back(label->text());
+    }
+    return texts;
+}
+
+void HintsBar::changeEvent(QEvent* event) {
+    if (event->type() == QEvent::LanguageChange) {
+        Schedule();
+    }
+    SizedWidget::changeEvent(event);
 }
 
 } // namespace DesktopTheme

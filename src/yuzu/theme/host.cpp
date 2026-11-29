@@ -72,9 +72,13 @@ public:
             widget = image;
             break;
         }
-        case Kind::Hints:
-            out.notes.push_back(path + ": component is not built in this version");
-            return nullptr;
+        case Kind::Hints: {
+            // The router is bound by ThemeHost after the swap; until then the bar is empty.
+            auto* hints = new HintsBar;
+            out.hints.push_back(hints);
+            widget = hints;
+            break;
+        }
         }
         if (widget != nullptr && !node.id.empty()) {
             widget->setObjectName(QString::fromStdString(node.id));

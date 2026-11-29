@@ -7,25 +7,32 @@
 
 namespace DesktopTheme {
 
-Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path& themes_dir,
-                     ImageDecodeValidator image_validator) {
+Catalog BuildCatalog(const std::vector<BuiltinSource>& builtins,
+                     const std::filesystem::path& themes_dir, ImageDecodeValidator image_validator) {
     Catalog catalog;
-    auto classic = ParseManifest(classic_bytes);
-    if (auto* error = std::get_if<Error>(&classic)) {
-        catalog.builtin_error = std::move(*error);
-    } else {
-        auto parsed = std::move(std::get<ParsedManifest>(classic));
-        if (!parsed.warnings.empty()) {
-            catalog.warning_counts[parsed.manifest.id] += parsed.warnings.size();
-            for (auto& w : parsed.warnings) {
-                catalog.warnings.push_back({parsed.manifest.id, ":/themes/classic/theme.json",
-                                            std::move(w)});
+    for (std::size_t i = 0; i < builtins.size(); ++i) {
+        auto loaded = LoadBuiltinPackage(builtins[i].bytes, builtins[i].id, image_validator);
+        if (auto* problem = std::get_if<PackageProblem>(&loaded)) {
+            if (i == 0) {
+                catalog.builtin_error = Error{problem->json_path, problem->message};
+            }
+            catalog.problems.push_back(std::move(*problem));
+            continue;
+        }
+        auto entry = std::move(std::get<PackageEntry>(loaded));
+        if (!entry.warnings.empty()) {
+            catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
+            for (const auto& w : entry.warnings) {
+                catalog.warnings.push_back({entry.manifest.id, entry.manifest_path, w});
             }
         }
-        catalog.manifests.push_back(std::move(parsed.manifest));
+        catalog.manifests.push_back(entry.manifest);
+        catalog.builtins.push_back(std::move(entry));
     }
     auto discovered = DiscoverPackages(themes_dir, image_validator);
-    catalog.problems = std::move(discovered.problems);
+    for (auto& problem : discovered.problems) {
+        catalog.problems.push_back(std::move(problem));
+    }
     for (auto& entry : discovered.packages) {
         if (!entry.warnings.empty()) {
             catalog.warning_counts[entry.manifest.id] += entry.warnings.size();
@@ -39,8 +46,17 @@ Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path
     return catalog;
 }
 
+Catalog BuildCatalog(std::string_view classic_bytes, const std::filesystem::path& themes_dir,
+                     ImageDecodeValidator image_validator) {
+    return BuildCatalog({BuiltinSource{"classic", std::string(classic_bytes)}}, themes_dir,
+                        image_validator);
+}
+
 std::map<std::string, ResourceMap> ResourceIndex(const Catalog& catalog) {
     std::map<std::string, ResourceMap> index;
+    for (const auto& entry : catalog.builtins) {
+        index.emplace(entry.manifest.id, entry.resources);
+    }
     for (const auto& entry : catalog.externals) {
         index.emplace(entry.manifest.id, entry.resources);
     }

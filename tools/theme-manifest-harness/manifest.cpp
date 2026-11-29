@@ -265,17 +265,53 @@ int main() {
     const auto too_large = ParseManifest(std::string(1024 * 1024 + 1, ' '));
     check(std::holds_alternative<Error>(too_large) && std::get<Error>(too_large).path == "$",
           "byte limit");
-    for (const std::string id : {"classic", "studio", "lounge"}) {
-        // Classic is the shipped package; the other two are still harness fixtures.
-        std::ifstream file(id == "classic" ? std::string("src/yuzu/theme/packages/classic/theme.json")
-                                           : "tools/theme-manifest-harness/fixtures/" + id + ".json");
+    // 4b.3 items 6 and 7: the three shipped packages and the Vitrine fixture load with no error and no
+    // clamp warning, and every variant and option combination they declare resolves.
+    for (const std::string id : {"classic", "studio", "lounge", "vitrine"}) {
+        std::ifstream file(id == "vitrine" ? std::string("tools/theme-manifest-harness/fixtures/vitrine.json")
+                                           : "src/yuzu/theme/packages/" + id + "/theme.json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         const auto official = ParseManifest(bytes);
+        if (const auto* error = std::get_if<Error>(&official)) {
+            std::cerr << id << ": " << error->path << " " << error->message << '\n';
+        }
         check(std::holds_alternative<ParsedManifest>(official) &&
                   std::get<ParsedManifest>(official).manifest.id == id &&
-                  std::get<ParsedManifest>(official).manifest.ui &&
+                  std::get<ParsedManifest>(official).warnings.empty() &&
                   std::get<ParsedManifest>(official).manifest.library,
               id);
+        const auto& manifest = std::get<ParsedManifest>(official).manifest;
+        check(id == "vitrine" || manifest.ui, id + " has a UI layer");
+        for (const auto* layer : {manifest.ui ? &*manifest.ui : nullptr, &*manifest.library}) {
+            if (layer == nullptr) {
+                continue;
+            }
+            std::vector<std::string> variants{""};
+            for (const auto& [name, _] : layer->variants) {
+                variants.push_back(name);
+            }
+            for (const auto& variant : variants) {
+                std::vector<std::map<std::string, std::string>> combos{{}};
+                for (const auto& group : layer->options) {
+                    std::vector<std::map<std::string, std::string>> next;
+                    for (const auto& combo : combos) {
+                        for (const auto& choice : group.choices) {
+                            auto with = combo;
+                            with[group.id] = choice.id;
+                            next.push_back(std::move(with));
+                        }
+                    }
+                    combos = std::move(next);
+                }
+                for (const auto& combo : combos) {
+                    for (const int width : {500, 900, 1600}) {
+                        const auto resolved = ResolveLayout(*layer, variant, combo, width, 700);
+                        check(resolved.node != nullptr && !resolved.error,
+                              id + " resolves variant '" + variant + "' at every option and width");
+                    }
+                }
+            }
+        }
     }
 
     // Package discovery & local resource validation
@@ -523,6 +559,79 @@ int main() {
           "a broken built-in is reported, not hidden");
     const auto missing_dir = BuildCatalog(classic_bytes, themes_dir / "none");
     check(missing_dir.manifests.size() == 1 && missing_dir.problems.empty(), "absent themes folder is fine");
+
+    // 4b.3 item 6 (4b-B6): the shipped packages load through the same reader with their resources
+    // validated in the resource system; an external package cannot take a shipped ID.
+    {
+        const auto read = [](const std::string& path) {
+            std::ifstream file(path);
+            return std::string{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+        };
+        std::vector<BuiltinSource> shipped;
+        for (const auto id : BuiltinIds) {
+            shipped.push_back({std::string(id), read("src/yuzu/theme/packages/" + std::string(id) + "/theme.json")});
+        }
+        // The harness has no Qt decoder: this one accepts every resource path except "missing" ones.
+        const ImageDecodeValidator decoder = +[](const std::filesystem::path& file, std::string& error) {
+            if (Utf8FromPath(file).find("missing") != std::string::npos) {
+                error = "no such resource";
+                return false;
+            }
+            return true;
+        };
+        const auto with_builtins = BuildCatalog(shipped, themes_dir, decoder);
+        check(!with_builtins.builtin_error && with_builtins.builtins.size() == 3 &&
+                  with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "studio" &&
+                  with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty(),
+              "the three shipped packages load first, without warnings");
+        const auto index = ResourceIndex(with_builtins);
+        check(index.contains("studio") && index.contains("lounge") && index.contains("my-theme"),
+              "the resource index lists built-in and external packages");
+
+        auto art = Json::parse(read("src/yuzu/theme/packages/lounge/theme.json"));
+        art["id"] = "art-builtin";
+        art["library"]["layout"]["children"][0]["sources"] = Json::array({"package:art/back.png", "cover"});
+        art["ui"]["style"]["icons"] = {{"settings", "icons/gear.png"}};
+        const auto good = LoadBuiltinPackage(art.dump(), "art-builtin", decoder);
+        const auto* good_entry = std::get_if<PackageEntry>(&good);
+        check(good_entry && good_entry->resources.size() == 2 &&
+                  Utf8FromPath(good_entry->resources.at("package:art/back.png")) ==
+                      ":/themes/art-builtin/art/back.png" &&
+                  good_entry->resources.contains("$.ui.style.icons.settings"),
+              "built-in resources are listed under the same keys as an external package's");
+        art["library"]["layout"]["children"][0]["sources"] = Json::array({"package:art/missing.png"});
+        const auto missing = LoadBuiltinPackage(art.dump(), "art-builtin", decoder);
+        const auto* missing_problem = std::get_if<PackageProblem>(&missing);
+        check(missing_problem && missing_problem->json_path == "$.library.layout.children[0].sources[0]" &&
+                  missing_problem->message.find("missing or cannot be decoded") != std::string::npos,
+              "a missing built-in image is a problem with its JSON path");
+        check(std::holds_alternative<PackageProblem>(LoadBuiltinPackage(art.dump(), "art-builtin", nullptr)),
+              "without a decoder built-in images are not taken on trust");
+        check(std::get<PackageProblem>(LoadBuiltinPackage(read("src/yuzu/theme/packages/studio/theme.json"),
+                                                          "lounge", decoder))
+                      .json_path == "$.id",
+              "a built-in must be named by its resource folder");
+        // A broken later built-in is left out with a problem; Classic and the rest stay.
+        auto with_broken = shipped;
+        with_broken.push_back({"art-builtin", art.dump()});
+        const auto partial = BuildCatalog(with_broken, themes_dir, decoder);
+        check(!partial.builtin_error && partial.builtins.size() == 3 &&
+                  std::ranges::any_of(partial.problems, [](const PackageProblem& p) {
+                      return p.package == "art-builtin";
+                  }),
+              "a failing built-in other than the fallback is skipped with a problem");
+        // An external package that takes the ID of a shipped one is refused, for each of them.
+        for (const auto id : BuiltinIds) {
+            const auto dir = tmp.path / ("taken-" + std::string(id));
+            WriteFile(dir / "theme.json", R"({"formatVersion": 1, "id": ")" + std::string(id) +
+                                              R"(", "name": "Copy", "ui": {"layout": {"type": "libraryHost"}}})");
+            const auto taken = LoadPackage(dir);
+            const auto* problem = std::get_if<PackageProblem>(&taken);
+            check(problem && problem->json_path == "$.id" &&
+                      problem->message.find("reserved") != std::string::npos,
+                  std::string(id) + " is reserved");
+        }
+    }
 
     // Without a saved variant, the list mode picks one that the package defines.
     const auto& classic = catalog.manifests;

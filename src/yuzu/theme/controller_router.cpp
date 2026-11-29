@@ -31,6 +31,10 @@ int KeyFor(PadButton button) {
 
 ControllerRouter::ControllerRouter(QWidget* window_, Env env_, QObject* parent)
     : QObject(parent), window(window_), env(std::move(env_)) {
+    // The labels of a full controller; ControllerNavigation maps the other styles to these buttons.
+    labels = {tr("D-pad"), tr("D-pad"), tr("D-pad"), tr("D-pad"), QStringLiteral("A"),
+              QStringLiteral("B"), QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("L"),
+              QStringLiteral("R"), QStringLiteral("\u2212"), QStringLiteral("+")};
     repeat_timer.setSingleShot(false);
     connect(&repeat_timer, &QTimer::timeout, this, &ControllerRouter::OnRepeat);
     // Losing the focus to another window ends a repeat.
@@ -50,6 +54,10 @@ ControllerRouter::ControllerRouter(QWidget* window_, Env env_, QObject* parent)
 }
 
 bool ControllerRouter::Blocked() const {
+    return BlockedFor(Target());
+}
+
+bool ControllerRouter::BlockedFor(QWidget* target) const {
     // The application is in the background: another program has the controller's attention.
     if (QApplication::activeWindow() == nullptr) {
         return true;
@@ -68,20 +76,23 @@ bool ControllerRouter::Blocked() const {
         }
         return false;
     };
-    if (captures(Target())) {
+    if (captures(target)) {
         return true;
     }
     return false;
 }
 
 QWidget* ControllerRouter::Target() const {
+    return TargetFor(QApplication::focusWidget());
+}
+
+QWidget* ControllerRouter::TargetFor(QWidget* focused) const {
     if (auto* popup = QApplication::activePopupWidget()) {
         return popup;
     }
     if (auto* modal = QApplication::activeModalWidget()) {
         return modal->focusWidget() != nullptr ? modal->focusWidget() : modal;
     }
-    auto* focused = QApplication::focusWidget();
     if (focused != nullptr && window != nullptr && window->isAncestorOf(focused)) {
         return focused;
     }
@@ -131,7 +142,9 @@ void ControllerRouter::Press(PadButton button, bool pressed) {
         StopRepeat();
         return;
     }
-    const bool modal_active = QApplication::activeModalWidget() != nullptr;
+    if (!Available(button, Target())) {
+        return;
+    }
     switch (button) {
     case PadButton::Up:
     case PadButton::Down:
@@ -150,38 +163,90 @@ void ControllerRouter::Press(PadButton button, bool pressed) {
         Back();
         break;
     case PadButton::X:
-        if (!modal_active && env.open_search && QApplication::activePopupWidget() == nullptr) {
-            env.open_search();
-        }
+        env.open_search();
         break;
     case PadButton::Y:
-        if (!modal_active && env.open_context_menu && QApplication::activePopupWidget() == nullptr) {
-            env.open_context_menu();
-        }
+        env.open_context_menu();
         break;
     case PadButton::L:
-        if (!modal_active) {
-            MoveRegion(-1);
-        }
+        MoveRegion(-1);
         break;
     case PadButton::R:
-        if (!modal_active) {
-            MoveRegion(+1);
-        }
+        MoveRegion(+1);
         break;
     case PadButton::Minus:
-        if (!modal_active && env.open_filter_menu && QApplication::activePopupWidget() == nullptr) {
-            env.open_filter_menu();
-        }
+        env.open_filter_menu();
         break;
     case PadButton::Plus:
-        if (!modal_active && env.open_main_menu && QApplication::activePopupWidget() == nullptr) {
-            env.open_main_menu();
-        }
+        env.open_main_menu();
         break;
     case PadButton::Count:
         break;
     }
+}
+
+bool ControllerRouter::Available(PadButton button, QWidget* target) const {
+    const bool free = QApplication::activeModalWidget() == nullptr &&
+                      QApplication::activePopupWidget() == nullptr;
+    switch (button) {
+    case PadButton::Up:
+    case PadButton::Down:
+    case PadButton::Left:
+    case PadButton::Right:
+    case PadButton::B:
+        return true;
+    case PadButton::A:
+        return target != nullptr;
+    case PadButton::X:
+        return free && static_cast<bool>(env.open_search);
+    case PadButton::Y:
+        return free && static_cast<bool>(env.open_context_menu);
+    case PadButton::L:
+    case PadButton::R:
+        // Regions are the library's, not a dialog's; an open menu takes no region move either.
+        return QApplication::activeModalWidget() == nullptr && static_cast<bool>(env.regions);
+    case PadButton::Minus:
+        return free && static_cast<bool>(env.open_filter_menu);
+    case PadButton::Plus:
+        return free && static_cast<bool>(env.open_main_menu);
+    case PadButton::Count:
+        break;
+    }
+    return false;
+}
+
+std::vector<ControllerRouter::Hint> ControllerRouter::ActiveHints(QWidget* focus_widget) const {
+    std::vector<Hint> hints;
+    QWidget* target = TargetFor(focus_widget);
+    if (BlockedFor(target)) {
+        return hints;
+    }
+    const std::pair<PadButton, QString> actions[] = {
+        {PadButton::Up, tr("Navigate")},         {PadButton::A, tr("Confirm")},
+        {PadButton::B, tr("Back")},              {PadButton::X, tr("Search")},
+        {PadButton::Y, tr("Options")},           {PadButton::L, tr("Previous region")},
+        {PadButton::R, tr("Next region")},       {PadButton::Minus, tr("Filters")},
+        {PadButton::Plus, tr("Menu")},
+    };
+    for (const auto& [button, action] : actions) {
+        if (Available(button, target)) {
+            hints.push_back({button, ButtonLabel(button), action});
+        }
+    }
+    return hints;
+}
+
+void ControllerRouter::SetButtonLabels(
+    std::array<QString, static_cast<std::size_t>(PadButton::Count)> next) {
+    if (next == labels) {
+        return;
+    }
+    labels = std::move(next);
+    emit MappingChanged();
+}
+
+QString ControllerRouter::ButtonLabel(PadButton button) const {
+    return button == PadButton::Count ? QString{} : labels[static_cast<std::size_t>(button)];
 }
 
 void ControllerRouter::Confirm() {

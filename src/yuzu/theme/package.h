@@ -54,6 +54,14 @@ using ImageDecodeValidator = bool (*)(const std::filesystem::path&, std::string&
 [[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadPackage(
     const std::filesystem::path& package_dir, ImageDecodeValidator image_validator = nullptr);
 
+// A package shipped in the Qt resources at ":/themes/<expected_id>/". The manifest goes through the same
+// reader and 4.0e policy as an external one; its images (icons, background, frame, package sources)
+// are checked by `image_validator`, which reads the resource path, and listed in `resources` under
+// the same keys. A missing or undecodable image, a font file or an ID that is not the folder's is a
+// problem: the package is left out instead of loading half of it.
+[[nodiscard]] std::variant<PackageEntry, PackageProblem> LoadBuiltinPackage(
+    std::string_view bytes, std::string_view expected_id, ImageDecodeValidator image_validator);
+
 [[nodiscard]] DiscoveryResult DiscoverPackages(const std::filesystem::path& themes_dir,
                                                ImageDecodeValidator image_validator = nullptr);
 

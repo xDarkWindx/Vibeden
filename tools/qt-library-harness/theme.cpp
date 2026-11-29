@@ -305,15 +305,12 @@ void ExerciseBuildLibrary() {
     CHECK(build("carousel", Json::array()).first == DesktopTheme::View::Carousel);
     const auto list = build("list", Json::array());
     CHECK(list.first == DesktopTheme::View::List && list.second.empty());
-    // 4b.3: details, text and image are built leaves now; hints still waits for the router.
+    // 4b.3: details, text, image and hints are all built now. The v1 details panel holds a play
+    // button, unbound in this registry: that is the only note.
     const auto unbuilt = build("grid", Json::array({
         {{"type", "details"}}, {{"type", "text"}, {"field", "title"}}, {{"type", "hints"}},
         {{"type", "image"}, {"sources", Json::array({"cover"})}}}));
-    // The v1 details panel holds a play button, unbound in this registry: that is the other note.
-    CHECK(unbuilt.second.size() == 2 &&
-          std::ranges::count_if(unbuilt.second, [](const std::string& note) {
-              return note.find("not built") != std::string::npos;
-          }) == 1);
+    CHECK(unbuilt.second.size() == 1 && unbuilt.second[0].find("play") != std::string::npos);
 
     // A second search field is not built; a duplicate library host is a problem, not a crash.
     const auto doubled = build("grid", Json::array({{{"type", "search"}}}));
@@ -3247,6 +3244,214 @@ void ExercisePrimaryContrast() {
           split.contains(QStringLiteral("background: rgba(32, 80, 192, 255)")));
 }
 
+// 4b.3 item 6 (4b-B7): the hint bar shows what the router would do with the focus where it is, follows
+// a change of focus and of mapping, and decorative art over the collection takes no click or focus.
+void ExerciseHintsAndDecoration() {
+    ThemeFixture f;
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "hinted", "name": "Hinted",
+      "ui": {"layout": {"type": "column", "children": [
+        {"type": "libraryHost", "grow": 1}, {"id": "bar", "type": "hints"}]}},
+      "library": {"layout": {"type": "stack", "children": [
+        {"id": "games", "type": "collection", "view": "grid"},
+        {"id": "art", "type": "image", "sources": ["cover", "icon"]}]}}
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    DesktopTheme::ControllerRouter::Env env;
+    env.fallback = [&] { return f.base.list->CurrentView(); };
+    env.regions = [&] { return f.host->FocusRegions(); };
+    env.open_search = [] {};
+    env.open_filter_menu = [] {};
+    DesktopTheme::ControllerRouter router(&f.base.window, env);
+    f.host->SetControllerRouter(&router);
+    CHECK(f.Apply("hinted"));
+    auto* bar = f.host->HostWidget()->findChild<DesktopTheme::HintsBar*>();
+    CHECK(bar != nullptr);
+    f.base.list->CurrentView()->setFocus();
+    QApplication::processEvents();
+    const auto has = [&](const QString& text) { return bar->Texts().contains(text); };
+    CHECK(has(QStringLiteral("A  Confirm")) && has(QStringLiteral("X  Search")) &&
+          has(QStringLiteral("−  Filters")));
+    // No context menu and no main menu in this window: the bar does not promise them.
+    CHECK(!has(QStringLiteral("Y  Options")) && !has(QStringLiteral("+  Menu")));
+    // An open menu takes the buttons: search and filters are not available over it.
+    QMenu popup;
+    popup.addAction(QStringLiteral("item"));
+    popup.popup(f.base.window.mapToGlobal(QPoint(10, 10)));
+    CHECK(QTest::qWaitFor([&] { return QApplication::activePopupWidget() == &popup; }));
+    bar->Refresh();
+    CHECK(!has(QStringLiteral("X  Search")) && has(QStringLiteral("B  Back")));
+    popup.close();
+    QTest::qWait(20);
+    // The focus moving into a modal dialog changes what the buttons do; the bar follows by itself.
+    {
+        QDialog dialog(&f.base.window);
+        auto* field = new QLineEdit(&dialog);
+        dialog.open();
+        CHECK(QTest::qWaitForWindowActive(&dialog));
+        field->setFocus();
+        CHECK(QTest::qWaitFor([&] { return !has(QStringLiteral("X  Search")) && !bar->Texts().isEmpty(); }));
+        dialog.close();
+    }
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    f.base.list->CurrentView()->setFocus();
+    CHECK(QTest::qWaitFor([&] { return has(QStringLiteral("X  Search")); }));
+    QTest::qWait(20);
+    // A new mapping relabels the buttons from the event loop, with nothing else changing.
+    std::array<QString, static_cast<std::size_t>(DesktopTheme::PadButton::Count)> labels;
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        labels[i] = router.ButtonLabel(static_cast<DesktopTheme::PadButton>(i));
+    }
+    labels[static_cast<std::size_t>(DesktopTheme::PadButton::A)] = QStringLiteral("Right");
+    router.SetButtonLabels(labels);
+    CHECK(QTest::qWaitFor([&] { return has(QStringLiteral("Right  Confirm")); }));
+    // The hint follows what Press does: the button the bar shows performs that action.
+    int searches = 0;
+    env.open_search = [&] { ++searches; };
+    DesktopTheme::ControllerRouter counting(&f.base.window, env);
+    f.base.list->CurrentView()->setFocus();
+    counting.Press(DesktopTheme::PadButton::X, true);
+    counting.Press(DesktopTheme::PadButton::X, false);
+    CHECK(searches == 1);
+    // The image is stacked over the collection: the collection under it still gets the click.
+    auto* art = f.host->HostWidget()->findChild<DesktopTheme::ImageLeaf*>();
+    CHECK(art && art->isVisible() && art->focusPolicy() == Qt::NoFocus);
+    const QPoint inside = art->mapTo(&f.base.window, art->rect().center());
+    QWidget* hit = f.base.window.childAt(inside);
+    CHECK(hit != nullptr && hit != art && f.base.list->CurrentView()->isAncestorOf(hit));
+    f.host->SetControllerRouter(nullptr);
+}
+
+// 4b.3 item 6 (4b-B8): an option that is valid on the base layout but not with the active variant is
+// refused from the menu with the diagnostic; the checked choice and the composition stay.
+void ExerciseOptionMenu() {
+    ThemeFixture f;
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "option-menu", "name": "Option menu",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "collection", "id": "games", "view": "carousel"},
+        "variants": {"tree": [{"target": "games", "set": {"view": "tree"}}]},
+        "options": {
+          "angle": {"default": "off", "choices": {
+            "off": {}, "on": {"patches": [{"target": "games", "set": {"tilt": 15}}]}}},
+          "scheme": {"default": "dark", "choices": {"dark": {}, "light": {"style": {"surface": "#ffffff"}}}}
+        }
+      }
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    const DesktopTheme::ThemeChoice choice{.ui_id = package.id, .library_id = package.id,
+                                           .library_variant = "tree"};
+    CHECK(!f.host->Apply(choice, QSize(800, 600), QSize(800, 600)));
+    std::optional<DesktopTheme::ApplyProblem> reported;
+    QObject::connect(f.host.get(), &DesktopTheme::ThemeHost::VariantApplyFailed, f.host.get(),
+                     [&](const DesktopTheme::ApplyProblem& problem) { reported = problem; });
+    f.host->ShowFilterMenu();
+    auto* menu = f.host->HostWidget()->findChild<QMenu*>(QStringLiteral("filterMenu"));
+    auto* angle = menu ? menu->findChild<QMenu*>(QStringLiteral("option:angle")) : nullptr;
+    auto* scheme = menu ? menu->findChild<QMenu*>(QStringLiteral("option:scheme")) : nullptr;
+    CHECK(angle && scheme && angle->actions().size() == 2 && angle->actions()[0]->text() == QStringLiteral("off"));
+    // The submenus keep the declared order.
+    const auto submenu_index = [&](QMenu* sub) { return menu->actions().indexOf(sub->menuAction()); };
+    CHECK(submenu_index(angle) < submenu_index(scheme));
+    CHECK(angle->actions()[0]->isChecked() && !angle->actions()[1]->isChecked());
+    const auto* previous_root = f.host->HostWidget();
+    const int previous_count = f.host->AppliedCount();
+    angle->actions()[1]->trigger();
+    CHECK(reported && reported->package == package.id && reported->json_path.ends_with(".tilt"));
+    CHECK(angle->actions()[0]->isChecked() && !angle->actions()[1]->isChecked());
+    CHECK(f.host->HostWidget() == previous_root && f.host->AppliedCount() == previous_count &&
+          f.host->Current() == choice);
+    // A choice that composes is applied and kept.
+    scheme->actions()[1]->trigger();
+    CHECK(f.host->Current().library_options.at("scheme") == "light" &&
+          f.host->AppliedCount() == previous_count + 1);
+    menu->close();
+}
+
+// 4b.3 items 6 and 7: the shipped Studio and Living Room run: covers and the icon fallback, the depth
+// strip, the hint bar, and Studio's text variant without a single media request.
+void ExerciseShippedPackages() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    constexpr u64 kCovered = kProgram + 0x200;
+    const QString covered_id = QStringLiteral("%1").arg(kCovered, 16, 16, QLatin1Char('0')).toUpper();
+    CHECK(dir.mkpath(QStringLiteral("media/") + covered_id));
+    QImage cover(200, 300, QImage::Format_ARGB32);
+    cover.fill(QColor(0x10, 0xA0, 0x50));
+    CHECK(cover.save(dir.filePath(QStringLiteral("media/") + covered_id + QStringLiteral("/cover.png")), "PNG"));
+    ThemeFixture f;
+    f.base.list->SetMediaDirectory(std::filesystem::path(dir.filePath(QStringLiteral("media")).toStdString()));
+    QTemporaryFile file_a, file_b;
+    CHECK(file_a.open() && file_b.open());
+    f.base.source->AddEntry(LeafRow(file_a.fileName(), QStringLiteral("Covered"), kCovered,
+                                    QStringLiteral("Synopsis"), {}), f.base.folder);
+    f.base.source->AddEntry(LeafRow(file_b.fileName(), QStringLiteral("Icon only"), kCovered + 1, {},
+                                    PngBytes(QSize(32, 32), QColor(Qt::magenta))), f.base.folder);
+    f.base.source->DonePopulating({});
+    QApplication::processEvents();
+    const auto read = [](const std::string& id) {
+        std::ifstream file("src/yuzu/theme/packages/" + id + "/theme.json");
+        return ParseOrDie(Json::parse(std::string{std::istreambuf_iterator<char>(file),
+                                                  std::istreambuf_iterator<char>()}));
+    };
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), read("studio"), read("lounge")});
+    f.base.window.resize(1300, 800);
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    const auto art_of = [&](const char* title) {
+        auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+        return RowTitled(view, QString::fromLatin1(title)).data(GameListItemPath::ArtRole).value<QPixmap>();
+    };
+    const auto apply = [&](const char* id, const char* variant) {
+        const auto problem = f.host->Apply({id, "", id, variant}, f.base.window.size(), f.base.list->size());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        return !problem;
+    };
+
+    CHECK(apply("studio", ""));
+    CHECK(f.base.list->CurrentView() == f.base.list->findChild<GameGrid*>());
+    CHECK(QTest::qWaitFor([&] { return !art_of("Covered").isNull() && !art_of("Icon only").isNull(); }));
+    CHECK(art_of("Icon only").toImage().pixelColor(art_of("Icon only").width() / 2,
+                                                   art_of("Icon only").height() / 2) == QColor(Qt::magenta));
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Covered")));
+    CHECK(TextFor(*f.host, "title")->Text() == QStringLiteral("Covered") &&
+          TextFor(*f.host, "description")->isVisibleTo(f.host->HostWidget()));
+    auto* panel_cover = LeavesOf<DesktopTheme::ImageLeaf>(*f.host).front();
+    CHECK(QTest::qWaitFor([&] { return !panel_cover->Pixmap().isNull(); }));
+
+    // Studio `titles`: the whole composition makes no media request.
+    auto* provider = f.base.list->Media();
+    CHECK(apply("studio", "titles"));
+    QTest::qWait(30);
+    const auto requests = provider->RequestCount();
+    view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    CHECK(view == f.base.list->findChild<GameRowList*>());
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Icon only")));
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Covered")));
+    QTest::qWait(50);
+    CHECK(provider->RequestCount() == requests);
+
+    // Living Room: the depth strip with covers, the hint bar in the window layer.
+    CHECK(apply("lounge", ""));
+    auto* strip = f.base.list->findChild<GameCarousel*>();
+    CHECK(f.base.list->CurrentView() == strip && strip->DepthMode());
+    CHECK(QTest::qWaitFor([&] { return !art_of("Covered").isNull() && !art_of("Icon only").isNull(); }));
+    CHECK(f.host->HostWidget()->findChild<DesktopTheme::HintsBar*>() != nullptr);
+    // The plain art option folds the backdrop away; the strip stays.
+    DesktopTheme::ThemeChoice plain{"lounge", "", "lounge", "", {}, {{"art", "plain"}}};
+    CHECK(!f.host->Apply(plain, f.base.window.size(), f.base.list->size()));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QWidget* backdrop = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("backdrop"));
+    CHECK(backdrop && !backdrop->isVisibleTo(f.host->HostWidget()) && f.base.list->CurrentView() == strip);
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -3279,4 +3484,7 @@ void ExerciseTheme() {
     ExerciseThemedViews();
     ExerciseDepthCarousel();
     ExercisePrimaryContrast();
+    ExerciseHintsAndDecoration();
+    ExerciseOptionMenu();
+    ExerciseShippedPackages();
 }

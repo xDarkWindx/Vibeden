@@ -1013,6 +1013,8 @@ void MainWindow::InitializeTheme() {
     controller_router = new DesktopTheme::ControllerRouter(this, std::move(env), this);
     connect(game_list->Controller(), &ControllerNavigation::PadButtonChanged, controller_router,
             &DesktopTheme::ControllerRouter::Press);
+    // Hint bars show what this router would do with the buttons, in every composition.
+    theme_host->SetControllerRouter(controller_router);
 }
 
 DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery) const {
@@ -1043,16 +1045,22 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
 void MainWindow::ApplyTheme(bool reload_catalog, bool allow_layer_recovery) {
     std::optional<DesktopTheme::Catalog> reloaded_catalog;
     if (reload_catalog) {
-        QFile classic(QStringLiteral(":/themes/classic/theme.json"));
-        const QByteArray bytes = classic.open(QIODevice::ReadOnly) ? classic.readAll() : QByteArray{};
+        // Every shipped package, Classic first (the fallback of each layer), from the resources.
+        std::vector<DesktopTheme::BuiltinSource> builtins;
+        for (const auto id : DesktopTheme::BuiltinIds) {
+            QFile file(QStringLiteral(":/themes/%1/theme.json")
+                           .arg(QLatin1String(id.data(), static_cast<qsizetype>(id.size()))));
+            const QByteArray bytes = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+            builtins.push_back({std::string(id), bytes.toStdString()});
+        }
         auto image_validator = +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
         };
         auto catalog = DesktopTheme::BuildCatalog(
-            std::string_view(bytes.constData(), static_cast<std::size_t>(bytes.size())),
-            Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes", image_validator);
+            builtins, Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "themes",
+            image_validator);
         if (catalog.builtin_error) {
-            LOG_ERROR(Frontend, "Built-in theme 'classic' is invalid: {} {}",
+            LOG_ERROR(Frontend, "Built-in theme '{}' is invalid: {} {}", DesktopTheme::BuiltinIds[0],
                       catalog.builtin_error->path, catalog.builtin_error->message);
         }
         for (const auto& problem : catalog.problems) {

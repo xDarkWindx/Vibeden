@@ -1239,8 +1239,12 @@
               "field": {
                 "enum": [
                   "title",
+                  "description",
                   "playTime",
-                  "description"
+                  "programId",
+                  "fileType",
+                  "size",
+                  "ordinal"
                 ]
               },
               "sources": {
@@ -1295,6 +1299,49 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 32767
+                }
+              },
+              "visible": {
+                "type": "boolean"
+              },
+              "rowFields": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "enum": [
+                        "title",
+                        "programId",
+                        "fileType",
+                        "size",
+                        "playTime",
+                        "icon",
+                        "ordinal"
+                      ]
+                    },
+                    "line": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2
+                    },
+                    "align": {
+                      "enum": [
+                        "start",
+                        "end"
+                      ]
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 16,
+                      "maximum": 64
+                    }
+                  },
+                  "required": [
+                    "field"
+                  ],
+                  "additionalProperties": false
                 }
               }
             },
