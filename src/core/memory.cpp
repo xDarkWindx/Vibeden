@@ -52,6 +52,12 @@ static inline bool AddressSpaceContains(const Common::PageTable& table, const Co
     return addr + size >= addr && addr + size <= max_addr;
 }
 
+// A guest spinning on a bad pointer reads or writes unmapped memory tens of thousands of times a
+// second, one ERROR line each (xLichx 528dae4b: a 101 MB log). One budget per direction, shared by
+// every access size: the first 64 of a session, then every power of two, with the total.
+static Common::LogBudget unmapped_read_budget{64};
+static Common::LogBudget unmapped_write_budget{64};
+
 // Implementation class used to keep the specifics of the memory subsystem hidden
 // from outside classes. This also allows modification to the internals of the memory
 // subsystem without needing to rebuild all files that make use of the memory interface.
@@ -790,7 +796,9 @@ struct Memory::Impl {
     inline T Read(Common::ProcessAddress vaddr) noexcept requires(std::is_trivially_copyable_v<T>) {
         const u64 addr = GetInteger(vaddr);
         if (auto const ptr = GetPointerImpl(addr, [addr]() {
-            LOG_ERROR(HW_Memory, "Unmapped Read{} @ {:#016x}", sizeof(T) * 8, addr);
+            if (const Common::LogBudget::Note note = unmapped_read_budget.Next(); note.log) {
+                LOG_ERROR(HW_Memory, "Unmapped Read{} @ {:#016x} (total {})", sizeof(T) * 8, addr, note.total);
+            }
         }, [&]() {
             // docs/draw-path-plan.md 32.182: with selective read traps, a read of a cached page none armed is served
             // from guest memory, as the fastmem read of it is (reactive flushing off).
@@ -817,7 +825,10 @@ struct Memory::Impl {
         const u64 addr = GetInteger(vaddr);
         bool rasterizer = false;
         if (auto const ptr = GetPointerImpl(addr, [addr, data]() {
-            LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x}", sizeof(T) * 8, addr, u64(data));
+            if (const Common::LogBudget::Note note = unmapped_write_budget.Next(); note.log) {
+                LOG_ERROR(HW_Memory, "Unmapped Write{} @ {:#016x} = {:#016x} (total {})", sizeof(T) * 8, addr, u64(data),
+                          note.total);
+            }
         }, [&](u8* host_ptr) {
             rasterizer = true;
             HandleRasterizerWrite(addr, sizeof(T), VideoCommon::BackStats::DirtySource::WriteT, host_ptr);
