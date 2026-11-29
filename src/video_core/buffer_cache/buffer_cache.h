@@ -205,18 +205,7 @@ void BufferCache<P>::TickFrame() {
     channel_state->uniform_cache_shots[0] = 0;
 
     const bool skip_preferred = hits * 256 < shots * 251;
-    // EDEN_UBO_SKIP_CACHE_SIZE=N (experiment): fixes the largest uniform buffer copied to staging (0: never copied).
-    static const s64 ubo_skip_override = [] {
-        const char* v = std::getenv("EDEN_UBO_SKIP_CACHE_SIZE");
-        const s64 value = v != nullptr ? std::strtoll(v, nullptr, 10) : -1;
-        if (v != nullptr) {
-            LOG_INFO(HW_GPU, "[UniformBuffers] EDEN_UBO_SKIP_CACHE_SIZE={} (experiment){}", v,
-                     value >= 0 ? "" : ": not a size, ignored");
-        }
-        return value;
-    }();
-    channel_state->uniform_buffer_skip_cache_size =
-        ubo_skip_override >= 0 ? static_cast<u32>(ubo_skip_override) : (skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0);
+    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
 
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
