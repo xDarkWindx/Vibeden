@@ -619,6 +619,48 @@ class GivenWindow(unittest.TestCase):
         self.assertNotIn('given by --from/--to', text)
 
 
+def posted_line(t, posted):
+    return (f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Render thread: verify off; posting (E4): draws posted '
+            f'{posted}/s, clears posted 5/s')
+
+
+class AutomaticTailScene(unittest.TestCase):
+    """The automatic tail finds its stretch by lent plus posted draws, and not where the main window found no scene."""
+
+    def tail(self, lent, posted):
+        lines, intervals = play_pair()
+        reports = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, lent) for k in range(5)]
+        lines = with_reports(lines, reports)
+        lines += [builds_line(11.6, graphics=(2, 30.0, 20.0))]
+        if posted:
+            lines += [posted_line(t, 100 if k < 2 else posted) for k, (t, _) in enumerate(reports)]
+        if True:
+            lines.sort(key=lambda line: float(line[1:13]))
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            args = types.SimpleNamespace(start=None, end=None, threshold=40000)
+            return (perf_report.tail_report(log, lines, args),
+                    '\n'.join(perf_report.shader_lines(log, lines, args)), perf_report.analyse(log, args)[0])
+
+    def test_posted_draws_make_the_scene(self):
+        # render_thread=on: 600 lent and 60000 posted a second. The lent ones alone are the load of a menu.
+        tail, _, _ = self.tail(600, 60000)
+        self.assertIn('1% low', tail)
+        self.assertIn('automatic, 7.5..27.5 s of the log', tail)
+
+    def test_a_run_that_never_reaches_the_threshold_has_no_scene_and_no_tail(self):
+        # a game stopped at a menu: 20000 draws/s all along, the 75th-percentile rule alone would call it a stretch
+        tail, shaders, analysis = self.tail(20000, 0)
+        self.assertIn('no tail, no scene found: no report above 40000 draws/s', tail)
+        self.assertNotIn('1% low', tail)
+        self.assertIn('no played stretch: no scene found', shaders)
+        self.assertIn('no report above 40000 draws/s', analysis)
+
+
 class Tail(unittest.TestCase):
     def run_tail(self, lines, intervals, start=None, end=None, csv=True):
         with tempfile.TemporaryDirectory() as folder:

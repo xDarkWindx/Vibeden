@@ -92,6 +92,8 @@ parentheses; strictly above, per minute of the stretch's own frame time) and the
 warning under 1,000. With `--from S --to S` the stretch is that interval of the log. Without them it is found from the
 `Back thread:` reports, and **what was taken is printed with the figures**:
 
+- The draws/s of a report are the lent ones plus the posted ones, as in the window; with no report above `--threshold`
+  there is no scene and the tail (and the shader summary) say `no scene found` instead of taking a stretch of a menu.
 - A report is a *scene report* when its draws/s reach 25% of the run's 75th percentile. Loading and menus draw 10 to 700
   draws/s where the scene draws tens of thousands.
 - The stretch is the longest run of consecutive scene reports, from 4 s before its first report (a report covers the 4 s

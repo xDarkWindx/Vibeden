@@ -570,6 +570,19 @@ def scene_window(reports, first, threshold, early):
 SETTLING = 0.05
 
 
+def reports_with_posted(lines, reports):
+    """The reports with their draws/s replaced by the lent ones plus the ones posted to the render thread (the Render
+    thread line of the same report block), so the scene is found by every draw the back prepares. A report whose block has
+    no posting part keeps its lent count."""
+    headers = report_headers(lines)
+    totals = []
+    for r in reports:
+        block = report_block(lines, headers, r[4])[0]
+        found = [int(m[1]) for line in block if (m := POSTED.search(line))]
+        totals.append((r[0], r[1] + (found[0] if found else 0), r[2], r[3], r[4]))
+    return totals
+
+
 def analyse(path, args):
     lines = read_lines(path)
     reports = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
@@ -581,12 +594,7 @@ def analyse(path, args):
     else:
         # The scene is found by every draw, lent on E plus posted to the render thread: with render_thread=on the
         # "Back thread:" count is only the lent ones, and alone it never passes the threshold.
-        scene_headers = report_headers(lines)
-        totals = []
-        for r in reports:
-            block = report_block(lines, scene_headers, r[4])[0]
-            posted_here = [int(m[1]) for line in block if (m := POSTED.search(line))]
-            totals.append((r[0], r[1] + (posted_here[0] if posted_here else 0), r[2], r[3], r[4]))
+        totals = reports_with_posted(lines, reports)
         first = next((k for k, r in enumerate(totals) if r[1] > args.threshold), None)
         if first is None:
             return f'{path}: no report above {args.threshold} draws/s (lent plus posted); give --from and --to', False
@@ -763,11 +771,20 @@ def played_stretch(path, lines, args):
         begin, end = args.start, args.end
         how = f'given by --from/--to ({begin:g}..{end:g} s of the log)'
     else:
-        reports = [(float(m[1]), int(m[2])) for line in lines if (m := REPORT.match(line))]
+        raw = [(float(m[1]), int(m[2]), float(m[3]), float(m[4]), index)
+               for index, line in enumerate(lines) if (m := REPORT.match(line))]
+        # Lent plus posted, as the main window: with render_thread=on the lent count alone is a few hundred a second.
+        reports = [(r[0], r[1]) for r in reports_with_posted(lines, raw)]
         if len(reports) < MIN_RUN_REPORTS:
             return None, (f'the played stretch cannot be established automatically (only {len(reports)} '
                           '"Back thread:" reports; the statistics may be off): give --from and --to')
+        # The same scene test as the window analysis: a run with no report above --threshold draws/s is not a scene
+        # (a game stopped at the menu has a relative "scene" of its own, which is not the played stretch).
+        if not any(r[1] > args.threshold for r in reports):
+            return None, (f'no scene found: no report above {args.threshold} draws/s (lent plus posted); '
+                          'give --from and --to')
         runs, level, cut = scene_runs(reports)
+        runs = [run for run in runs if any(r[1] > args.threshold for r in run)]
         runs.sort(key=len, reverse=True)
         if not runs or len(runs[0]) < MIN_STRETCH_REPORTS:
             return None, 'no run of scene reports long enough to be the played stretch: give --from and --to'
