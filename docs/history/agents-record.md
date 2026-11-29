@@ -54,6 +54,11 @@ subagentes para poupar o próprio contexto, que é o recurso caro:
 - O que o subagente traz é relato: quem o abriu confere antes de usar e diz o grau (5.4). Um subagente não troca de
   papel: não decide escopo e não commita código fora da classe de quem o abriu.
 Um agente que não roda no Fable não abre subagentes por esta regra.
+**Subagentes (usuário, 2026-11-29).** Substitui a regra de 2026-11-17 do `AGENTS.md` 2 ("sempre com `effort: medium`: até
+três Sonnet juntos [...]; Opus, um por vez e sozinho"). O usuário pôs o planejador também como orquestrador, que despacha
+pedidos de papel a subagentes, e trocou a escala: Sonnet `high` para o menor, Opus `low` para a maioria, Opus `medium`
+para o complexo ou o que falhou; um Sonnet e um Opus podem rodar juntos.
+
 **O Fable continua como planejador e como revisor do trabalho dos agentes (usuário, 2026-11-11):** decidir o quê e em que
 ordem, fechar desenho, analisar rodada e conferir o que codadores e subagentes entregam não se delega a modelo mais barato.
 
