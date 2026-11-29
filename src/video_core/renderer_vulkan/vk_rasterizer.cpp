@@ -2131,6 +2131,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
     }
     slot.configured = false;
+    // The scatter of written storage records into the scheduler after this packet's draw on R. Read under the first lock:
+    // only E's half fills the batch, so nothing changes it between here and the post.
+    bool scatter = false;
     {
         // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
         BackStats::Mark(BackStats::PostEntry);
@@ -2157,6 +2160,10 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                 LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on E's half of a posted draw: {} ({} so far)",
                           exception.what(), count);
             }
+        }
+        scatter = buffer_cache.runtime.HasStorageScatter();
+        if (!scatter) {
+            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
         }
     }
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
@@ -2187,16 +2194,7 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     RV::CheckCounters::Add(RV::checks.posted, 1);
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
-    bool scatter = false;
-    {
-        std::scoped_lock lock{buffer_cache.mutex};
-        const VideoCommon::RenderThread::CacheLockMark lock_mark;
-        scatter = buffer_cache.runtime.HasStorageScatter();
-        if (!scatter) {
-            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
-        }
-    }
-    if (scatter) {
+    if (scatter) [[unlikely]] {
         RV::CheckCounters::Add(RV::checks.scatter_catch_ups, 1);
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::StorageScatter);
         std::scoped_lock lock{buffer_cache.mutex};
