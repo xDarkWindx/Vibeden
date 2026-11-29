@@ -2987,8 +2987,48 @@ void BufferCache<P>::SynchronizeMemoized(Memo& sync_memo, std::atomic<u64>& hits
         SynchronizeBuffer(buffer, device_addr, size);
         return;
     }
-    auto& counters = BackStats::shared.geometry_bind_memo;
     const bool stats = BackStats::Enabled();
+    static const int epoch_mode = [] {
+        const char* v = std::getenv("EDEN_SYNC_EPOCH_FAST");
+        const int mode = v == nullptr ? 0 : std::string_view{v} == "verify" ? 2 : v[0] == '1' ? 1 : 0;
+        if (mode != 0) {
+            LOG_INFO(HW_GPU, "[SyncEpochFast] EDEN_SYNC_EPOCH_FAST={} (experiment): a range synchronized clean is not "
+                             "synchronized again while no CPU bit was set anywhere", v);
+        }
+        return mode;
+    }();
+    if (epoch_mode != 0) {
+        // Under the cache's lock, which every CPU write that raises a generation also holds (as the dirty sums below).
+        const size_t index = static_cast<size_t>((device_addr >> 8) ^ (u64{size} >> 6) ^ buffer_id.index) &
+                             (SYNC_CLEAN_MEMO_SIZE - 1);
+        SyncCleanMemoEntry& entry = sync_clean_memo[index];
+        const u64 generation = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed);
+        const bool hit = entry.buffer_id == buffer_id.index && entry.binding_epoch == binding_epoch &&
+                         entry.device_addr == device_addr && entry.size == size && entry.generation == generation;
+        if (hit && epoch_mode == 2 && memory_tracker.IsRegionCpuModified(device_addr, size)) [[unlikely]] {
+            static Common::LogBudget budget{16};
+            if (const auto note = budget.Next(); note.log) {
+                LOG_ERROR(HW_GPU, "[SyncEpochFast] VERIFY MISMATCH: addr={:#x} size={:#x} is CPU-modified ({} so far)",
+                          device_addr, size, note.total);
+            }
+        } else if (hit) {
+            if (stats) {
+                BackStats::Add(hits, 1);
+            }
+            return;
+        }
+        SynchronizeBuffer(buffer, device_addr, size);
+        if (stats) {
+            BackStats::Add(misses, 1);
+        }
+        entry = SyncCleanMemoEntry{.buffer_id = buffer_id.index,
+                                   .size = size,
+                                   .binding_epoch = binding_epoch,
+                                   .device_addr = device_addr,
+                                   .generation = VideoCommon::next_dirty_generation.load(std::memory_order_relaxed)};
+        return;
+    }
+    auto& counters = BackStats::shared.geometry_bind_memo;
     u64 before = 0;
     const bool have_before = memory_tracker.DirtyGenerationSum(device_addr, size, before);
     G::SyncKey key{.buffer_id = buffer_id.index, .binding_epoch = binding_epoch, .device_addr = device_addr,

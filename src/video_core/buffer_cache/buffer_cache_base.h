@@ -1166,6 +1166,19 @@ private:
     };
     std::array<FindPageMemoEntry, FIND_PAGE_MEMO_SIZE> find_page_memo{};
 
+    /// EDEN_SYNC_EPOCH_FAST=1|verify (experiment): ranges SynchronizeMemoized left clean, keyed by buffer, binding epoch,
+    /// address and size, with the process-wide dirty generation (next_dirty_generation) read after their sync. The same
+    /// generation later means no CPU or Untracked bit was set anywhere since, so the range is still clean.
+    static constexpr size_t SYNC_CLEAN_MEMO_SIZE = 256;
+    struct SyncCleanMemoEntry {
+        u32 buffer_id{~u32{0}};
+        u32 size{};
+        u64 binding_epoch{};
+        DAddr device_addr{};
+        u64 generation{};
+    };
+    std::array<SyncCleanMemoEntry, SYNC_CLEAN_MEMO_SIZE> sync_clean_memo{};
+
     struct SingleSegMemoEntry {
         size_t address_space{};
         u64 generation{};
