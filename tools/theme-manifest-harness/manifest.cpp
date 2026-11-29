@@ -607,9 +607,10 @@ int main() {
               "a missing built-in image is a problem with its JSON path");
         check(std::holds_alternative<PackageProblem>(LoadBuiltinPackage(art.dump(), "art-builtin", nullptr)),
               "without a decoder built-in images are not taken on trust");
-        check(std::get<PackageProblem>(LoadBuiltinPackage(read("src/yuzu/theme/packages/studio/theme.json"),
-                                                          "lounge", decoder))
-                      .json_path == "$.id",
+        const auto misnamed =
+            LoadBuiltinPackage(read("src/yuzu/theme/packages/studio/theme.json"), "lounge", decoder);
+        const auto* misnamed_problem = std::get_if<PackageProblem>(&misnamed);
+        check(misnamed_problem && misnamed_problem->json_path == "$.id",
               "a built-in must be named by its resource folder");
         // A broken later built-in is left out with a problem; Classic and the rest stay.
         auto with_broken = shipped;
