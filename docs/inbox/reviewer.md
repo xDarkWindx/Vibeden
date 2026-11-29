@@ -16,3 +16,8 @@ conferido: README da pasta. Pede-se: (a) ler `make_rate_cheat.py` contra `fefw_f
 como binário, cheat gerado) cabe na regra. Deixa proposta pelo planejador: [D] o carregador lê o arquivo de cheat duas
 vezes no Windows (`PatchManager::CreateCheatList`, maiúsculas e minúsculas), então o programa roda em dobro; o cheat
 deste mod é idempotente, mas um cheat de alternância se cancelaria.
+
+## 3. Páginas voláteis de buffer
+
+Classe contrato, fundação E5. Rascunho em `critical-path-study.md` 10.112. Pede-se conferir a cobertura de consumidores,
+a revogação antes de mudar o dono da página e a ordem da cópia de staging entre a Trás, a Render e os limites de lote.

@@ -16,6 +16,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
+| Páginas voláteis de buffer | `em desenho` com o revisor | 10.111, 10.112 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3064,3 +3065,77 @@ Ocarina, partida `184935` (mesma build e perfil; o `.info` traz o nome do jogo),
   ponto de a classificação viver entrando e saindo (medir o censo numa segunda cena e no Ocarina).
 - **Custo do censo ligado:** uma busca numa tabela de 4.096 entradas por página, dentro da trava, em toda chamada; só
   com `medio`. Sai junto com a decisão do desenho.
+
+### 10.112 Rascunho de contrato das páginas voláteis de buffer (2026-11-29, sobre `852d424a`)
+
+**Proposta.** `volatile_buffer_pages=off|on`, fundação E5 (`AGENTS.md` 4.2), padrão `off`. Páginas de buffer que a CPU
+reescreve com frequência deixam de pedir proteção pelo cache de buffers. A Trás confere o conteúdo no primeiro uso de
+cada lote e só envia os bytes alterados. A fundação habilita o A/B de remoção da espera em `OnCPUWrite` na praça do FE.
+Com `off`, o custo previsto é um teste do modo nos pontos de integração, com censo, tabela e cópias da fundação inativos.
+
+**O que sustenta.** `WritePageCensus::Note` conta incidências por página que chegam ao caminho com trava, inclusive páginas
+de uma mesma chamada que cruza fronteira. O número de chamadas que realmente bloquearam vem do ETL. A variação pequena
+de cardinalidade no FE sustenta a hipótese de recorrência, sem identificar as páginas. A janela de relatório é de pelo
+menos 4 s (`back_thread_stats.cpp`, `Report`); o denominador é `OnCachedWrites` com dados. Sujar todas as ~1.890 páginas
+em 250–300 lotes/s moveria **1,8–2,2 GiB/s** se todas fossem consumidas a cada lote (hipótese de teto de tráfego).
+No Ocarina, ~400 páginas a 225–382 lotes/s dão **0,34–0,58 GiB/s**. Uma marca por quadro seria mais barata e deixaria
+uma escrita entre listas atrasar até o próximo quadro. A checagem sob demanda preserva o grão de lote e cobra pelo
+conjunto efetivamente consumido. Reusa `DeferredPageCaching`, o porte de `xLichx` `2dad3dbe` já presente em `6e9d1448`
+(`perf-ledger.md` 6.3–6.4). Esse porte retira o custo de desproteger de dentro da trava. A classificação e a checagem são
+o delta local. A leitura direta das pontas de `xLichx` e `xFritchx` ficou bloqueada nesta sessão (HTTP 403); a comparação
+usa o levantamento registrado e o código do porte local.
+
+**Elegibilidade e classificação.** A chave é a página física de 4 KiB e a geração de seu backing. Mudança no conjunto
+de aliases invalida a geração usada na classificação.
+Começar por páginas inteiras de buffers usados só para leitura pela GPU, com todos os usos passando pelas rotas de
+sincronização auditadas. Textura (inclusive buffer de textura), código ou dados de shader lidos fora dessas rotas,
+handles, listas, reports, destino de GPU/DMA e páginas com cópia, download ou escrita segurada pendente vetam aquele
+backing. Um uso desconhecido veta também. Consultar os donos de página, inclusive aliases, antes de desproteger e antes
+de registrar qualquer uso incompatível. O censo vira observação de candidatas elegíveis: entrada após 8 avisos de escrita
+distribuídos por pelo menos 3 lotes distintos em 250 ms (limiares iniciais para a medida). Limitar observação a 3.072
+páginas e a classe ativa a 2.048 (até 8 MiB de cópias de referência). Em tabela cheia, novas candidatas seguem protegidas
+e somam ao contador. Revalidar em rodízio com proteção após 1 s, expirar após 250 ms sem consumo ou 8 lotes consumidos sem
+mudança, e exigir nova observação na entrada seguinte. Nenhuma classificação usa título, endereço fixo, nem evento de cena.
+
+**Estado e proteção.** O cache Vulkan guarda a classe, a versão consumida e o último conteúdo enviado por página e pela
+identidade do buffer residente. Uma marca separada em `WordManager` suspende apenas a contribuição de proteção do cache
+de buffers em `UpdatePagesCachedBatch`. A transição passa pelo rastreador que serializa mapa, geração e contagem de
+referências da página. Desproteger depois de publicar o estado volátil. Na saída, manter a checagem ativa até restaurar
+a proteção e invalidar as gerações e os memos de upload. O primeiro uso incompatível espera essa transição e roda a
+sincronização antiga sobre o conteúdo atual, antes de usar ou entregar a página ao novo dono. `MarkWrittenBuffer`, cópia
+de buffer, registro de página de lista, `TrackImage`, registro de dependência de shader e desmapeamento têm de revogar
+antes de publicar o novo uso. A mesma barreira cobre uma desproteção já enfileirada, aliases, reuso de endereço e fim de
+sessão. Em caso de dúvida sobre o backing, falha de transição ou caminho sem cobertura, ficar no rastreio normal e contar
+o motivo. Sem esperar a Render segurando trava de cache ou de mapa.
+
+**Visibilidade e upload.** A época do consumo avança nos limites de `GPU::Impl::InvalidateGPUCache` já ordenados com o
+trabalho da Trás, inclusive chamada cujo `Gather` sai vazio. Fences e aplicação fora da Trás preservam a ordem de
+publicação dessas fronteiras. A época do censo serve só para medir. No primeiro uso da página em cada época, antes de
+qualquer atalho de buffer limpo, copiar pelo caminho de leitura de memória de convidado do upload para staging e comparar
+essa cópia com os bytes enviados ao buffer residente. Usar comparação de bytes inteira e enviar da mesma cópia staging
+quando diferente. Uma página fora do consumo do lote custa zero bytes de comparação ou upload. Recriar ou trocar o
+buffer força a primeira sincronização. Cópia, geração e destinação ficam na mesma ordem que `SynchronizeBuffer` e os
+comandos destacados pelo `EHalf` de `TryPostDraw`. A Render reproduz o comando do pacote sem reler RAM. Os memos de
+geometria e UBO só podem responder após a checagem do lote para todo o intervalo usado. Os consumidores que não passam
+por esse ponto perdem a elegibilidade. O relaxamento declarado é reutilizar o primeiro conteúdo observado no mesmo lote
+mesmo se a CPU o reescrever entre dois usos. Escrita ordenada depois da primeira checagem fica visível no primeiro uso
+do lote seguinte. A segurança da leitura de RAM segue o contrato do upload existente. A saída é `off`.
+
+**Regra de coerência.** A página volátil nunca entra como escrita segurada de página limpa. `GPUDirtyMemoryManager`,
+`HeldWriteMirror`, `CachedWriteMemory` e o alarme de D1 continuam atendendo o caminho normal. Antes de qualquer marca de
+GPU, entrega de download ou reaproveitamento de backing, a página tem de estar protegida e fora da classe. Uma sobreposição
+detectada com estado volátil é erro: desarma novas admissões, registra o endereço e retorna ao rastreio normal. Um único
+caso reproduzível de imagem errada ou divergência fora da janela relaxada derruba o braço.
+
+**Régua.** Primeiro validar cobertura no censo de páginas elegíveis, em `off`, inclusive segunda cena do FE e troca de
+cena do Ocarina. Se as rotas cobertas não concentrarem a maior parte das incidências, parar antes de ampliar o contrato.
+`[VolatileBufferPages]` dá o modo efetivo e, com `medio`, admissões, saídas por motivo, saturação, páginas ativas,
+checagens por época, bytes comparados/reenviados por segundo e custo de staging, além de sobreposições. No mesmo `Release`,
+comparar `off` e `on` alternados na praça do FE sem teto de 30 FPS e no Ocarina embaixo da sacada e após troca de cena.
+Alvo inicial: queda de pelo menos 80% nas incidências do censo da cena estável (~40 mil/s → ≤8 mil/s), queda nas esperas
+do ETL e `slow writes/s` dentro do ruído. Medir o efeito com a proteção realmente retirada (`cached count` chega a zero).
+Separar bytes relidos da RAM dos bytes realmente copiados à GPU. A previsão de
+−2 a −5 ms no FE ainda é hipótese de 10.110. Se comparação, upload ou churn devolverem a espera ao quadro, retirar a
+fundação. Na validação do contrato, reaproveitar os casos dos harnesses de `gpu-written-lists` e `buffer-commands` para
+cobrir revogação antes do primeiro uso incompatível, reuso de endereço, lote vazio, dois usos com escrita entre eles e
+reprodução atrasada da Render. Os casos novos derrubam a remoção de cada guarda correspondente.
