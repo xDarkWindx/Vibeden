@@ -52,6 +52,7 @@
 #include "yuzu/theme/frontend_return.h"
 #include "yuzu/theme/host.h"
 #include "yuzu/theme/image.h"
+#include "yuzu/theme/leaves.h"
 #include "yuzu/theme/media_provider.h"
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/path_util.h"
@@ -302,11 +303,16 @@ void ExerciseBuildLibrary() {
     CHECK(build("grid", Json::array()).first == DesktopTheme::View::Grid);
     CHECK(build("carousel", Json::array()).first == DesktopTheme::View::Carousel);
     const auto list = build("list", Json::array());
-    CHECK(list.first == DesktopTheme::View::List && list.second.size() == 1);
+    CHECK(list.first == DesktopTheme::View::List && list.second.empty());
+    // 4b.3: details, text and image are built leaves now; hints still waits for the router.
     const auto unbuilt = build("grid", Json::array({
         {{"type", "details"}}, {{"type", "text"}, {"field", "title"}}, {{"type", "hints"}},
         {{"type", "image"}, {"sources", Json::array({"cover"})}}}));
-    CHECK(unbuilt.second.size() == 4);
+    // The v1 details panel holds a play button, unbound in this registry: that is the other note.
+    CHECK(unbuilt.second.size() == 2 &&
+          std::ranges::count_if(unbuilt.second, [](const std::string& note) {
+              return note.find("not built") != std::string::npos;
+          }) == 1);
 
     // A second search field is not built; a duplicate library host is a problem, not a crash.
     const auto doubled = build("grid", Json::array({{{"type", "search"}}}));
@@ -2601,6 +2607,311 @@ void ExerciseMediaProviderAndRecovery() {
     }
 }
 
+// A game row with the roles the presentation leaves read: path, title, ID, synopsis and an icon.
+QList<QStandardItem*> LeafRow(const QString& path, const QString& title, u64 id,
+                              const QString& description, const QByteArray& icon) {
+    const std::vector<u8> bytes(icon.begin(), icon.end());
+    auto* name = new GameListItemPath(path, bytes, title, QStringLiteral("NSP"), id, 0, {}, {},
+                                      description);
+    QList<QStandardItem*> row{name};
+    row.append(new QStandardItem(QStringLiteral("NSP")));
+    // The size column's text (GameListItemSize needs qt_common.cpp, which the harness does not link).
+    row.append(new QStandardItem(QStringLiteral("3.0 MiB")));
+    row.append(new GameListItemPlayTime(7200));
+    while (row.size() < GameListModel::COLUMN_COUNT) {
+        row.append(new QStandardItem);
+    }
+    return row;
+}
+
+QByteArray PngBytes(QSize size, QColor color) {
+    QImage image(size, QImage::Format_ARGB32);
+    image.fill(color);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    CHECK(buffer.open(QIODevice::WriteOnly) && image.save(&buffer, "PNG"));
+    return bytes;
+}
+
+template <typename Leaf>
+QList<Leaf*> LeavesOf(DesktopTheme::ThemeHost& host) {
+    return host.HostWidget()->findChildren<Leaf*>();
+}
+
+DesktopTheme::TextLeaf* TextFor(DesktopTheme::ThemeHost& host, const char* field) {
+    for (auto* text : LeavesOf<DesktopTheme::TextLeaf>(host)) {
+        if (text->Field() == field) {
+            return text;
+        }
+    }
+    return nullptr;
+}
+
+QModelIndex RowTitled(QAbstractItemView* view, const QString& title) {
+    auto* model = view->model();
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const auto index = model->index(row, 0);
+        if (index.data(GameListItemPath::TitleRole).toString() == title) {
+            return index;
+        }
+    }
+    return {};
+}
+
+// 4b.3 item 2 (4b-B2): the leaves follow the published entry, a late decode of a previous entry is
+// dropped, art goes away with the entry, a theme swap seeds the new leaves, and Vitrine renders offline
+// with only a title and an icon.
+void ExerciseThemeLeaves() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    constexpr u64 kArt = kProgram + 0x10;
+    constexpr u64 kPlain = kProgram + 0x20;
+    const QString art_id = QStringLiteral("%1").arg(kArt, 16, 16, QLatin1Char('0')).toUpper();
+    CHECK(dir.mkpath(QStringLiteral("media/") + art_id));
+    const auto art_dir = dir.filePath(QStringLiteral("media/") + art_id);
+    QImage cover(300, 600, QImage::Format_ARGB32);
+    cover.fill(QColor(0x20, 0x80, 0xE0));
+    CHECK(cover.save(art_dir + QStringLiteral("/cover.png"), "PNG"));
+    QTemporaryFile file_a, file_b;
+    CHECK(file_a.open() && file_b.open());
+
+    ThemeFixture f;
+    auto* provider = f.base.list->Media();
+    f.base.list->SetMediaDirectory(std::filesystem::path(dir.filePath(QStringLiteral("media")).toStdString()));
+    f.base.source->AddEntry(LeafRow(file_a.fileName(), QStringLiteral("Art game"), kArt,
+                                    QStringLiteral("A synopsis"), {}),
+                            f.base.folder);
+    f.base.source->AddEntry(
+        LeafRow(file_b.fileName(), QStringLiteral("Plain game"), kPlain, {}, {}), f.base.folder);
+    constexpr u64 kLate = kProgram + 0x30;
+    const QString late_id = QStringLiteral("%1").arg(kLate, 16, 16, QLatin1Char('0')).toUpper();
+    CHECK(dir.mkpath(QStringLiteral("media/") + late_id));
+    CHECK(cover.save(dir.filePath(QStringLiteral("media/") + late_id + QStringLiteral("/cover.png")), "PNG"));
+    QTemporaryFile file_c;
+    CHECK(file_c.open());
+    f.base.source->AddEntry(
+        LeafRow(file_c.fileName(), QStringLiteral("Late game"), kLate, {}, {}), f.base.folder);
+    f.base.list->ResetViewMode();
+    QApplication::processEvents();
+
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "leaves", "name": "Leaves",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {"layout": {"type": "row", "children": [
+        {"id": "games", "type": "collection", "view": "grid", "grow": 2},
+        {"id": "panel", "type": "details", "grow": 1, "minSize": [240, 0], "children": [
+          {"id": "cover", "type": "image", "sources": ["cover"], "minSize": [120, 160]},
+          {"type": "text", "field": "title"},
+          {"type": "text", "field": "description"},
+          {"type": "text", "field": "programId"},
+          {"type": "text", "field": "size"},
+          {"type": "text", "field": "playTime"},
+          {"type": "text", "field": "ordinal"},
+          {"type": "actions", "items": ["play"], "emphasis": "primary"}]}]}}
+    })json"));
+    std::vector<DesktopTheme::Manifest> packages{ParseOrDie(Json::parse(ShippedClassic())), package};
+    f.host->SetPackages(packages);
+    CHECK(f.Apply("leaves"));
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    CHECK(view != nullptr);
+    const auto images = LeavesOf<DesktopTheme::ImageLeaf>(*f.host);
+    CHECK(images.size() == 1);
+    auto* image = images.front();
+    CHECK(image->testAttribute(Qt::WA_TransparentForMouseEvents) && image->focusPolicy() == Qt::NoFocus);
+    QToolButton* play = nullptr;
+    for (auto* button : f.host->HostWidget()->findChildren<QToolButton*>()) {
+        if (button->defaultAction() == f.base.list->PlayAction()) {
+            play = button;
+        }
+    }
+    CHECK(play && play->property("themeEmphasis").toString() == QStringLiteral("primary"));
+
+    // A (with art) then B (none) before the event loop runs: A's decode must not reach the leaf.
+    std::vector<DesktopTheme::EntrySnapshot> published;
+    QObject::connect(f.base.list.get(), &GameList::SelectedEntryChanged, f.base.list.get(),
+                     [&](const DesktopTheme::EntrySnapshot& e) { published.push_back(e); });
+    const auto discarded_before = provider->DiscardedCount();
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Art game")));
+    CHECK(TextFor(*f.host, "title")->Text() == QStringLiteral("Art game"));
+    CHECK(TextFor(*f.host, "description")->isVisibleTo(f.host->HostWidget()));
+    CHECK(TextFor(*f.host, "programId")->Text() ==
+          QStringLiteral("%1").arg(kArt, 16, 16, QLatin1Char('0')).toUpper());
+    CHECK(!TextFor(*f.host, "size")->Text().isEmpty() && !TextFor(*f.host, "playTime")->Text().isEmpty());
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Plain game")));
+    CHECK(TextFor(*f.host, "title")->Text() == QStringLiteral("Plain game"));
+    // A missing synopsis collapses the node.
+    CHECK(!TextFor(*f.host, "description")->isVisibleTo(f.host->HostWidget()));
+    QTest::qWait(200);
+    CHECK(image->Pixmap().isNull() && provider->DiscardedCount() > discarded_before);
+    CHECK(published.size() == 2 && published[0].program_id == kArt && published[1].program_id == kPlain);
+
+    // Back to A: the art arrives in the leaf's own size and the entry's ordinal is the visible one.
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Art game")));
+    CHECK(QTest::qWaitFor([&] { return !image->Pixmap().isNull(); }));
+    const auto art = image->Pixmap();
+    CHECK(art.deviceIndependentSize().height() <= image->height() + 1 &&
+          art.deviceIndependentSize().width() <= image->width() + 1);
+    CHECK(TextFor(*f.host, "ordinal")->Text() ==
+          QString::number(RowTitled(view, QStringLiteral("Art game")).row() + 1));
+
+    // No selection: every leaf collapses and the art goes.
+    view->setCurrentIndex(QModelIndex());
+    CHECK(image->Pixmap().isNull() && !TextFor(*f.host, "title")->isVisibleTo(f.host->HostWidget()));
+
+    // A decode still running when the selection empties is dropped, not painted (CancelSlot).
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Late game")));
+    view->setCurrentIndex(QModelIndex());
+    QTest::qWait(200);
+    CHECK(image->Pixmap().isNull());
+
+    // A restored view state (a cancelled preview) publishes the restored entry although the
+    // selection signals are blocked while it is restored.
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Plain game")));
+    const auto saved = f.base.list->SaveViewState();
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Art game")));
+    f.base.list->RestoreViewState(saved);
+    CHECK(TextFor(*f.host, "title")->Text() == QStringLiteral("Plain game"));
+
+    // A burst for one slot keeps only the newest request queued.
+    {
+        QObject burst_owner;
+        for (int i = 0; i < 6; ++i) {
+            DesktopTheme::MediaRequest request;
+            request.receiver = &burst_owner;
+            request.slot_id = QStringLiteral("burst");
+            request.program_id = kArt;
+            request.sources = {"cover"};
+            request.logical_width = 40 + i;
+            request.logical_height = 40 + i;
+            request.callback = [](const DesktopTheme::MediaResult&) {};
+            provider->Request(std::move(request));
+        }
+        CHECK(provider->PendingCount() <= 1);
+        provider->CancelSlot(&burst_owner, u"burst");
+        CHECK(provider->PendingCount() == 0);
+        provider->WaitForDone();
+        QApplication::processEvents();
+    }
+
+    // A theme swap and back: the new leaves are seeded with the current entry at once.
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Art game")));
+    CHECK(f.Apply("classic"));
+    CHECK(LeavesOf<DesktopTheme::TextLeaf>(*f.host).empty());
+    CHECK(f.Apply("leaves"));
+    CHECK(TextFor(*f.host, "title") && TextFor(*f.host, "title")->Text() == QStringLiteral("Art game"));
+    auto* image2 = LeavesOf<DesktopTheme::ImageLeaf>(*f.host).front();
+    CHECK(QTest::qWaitFor([&] { return !image2->Pixmap().isNull(); }));
+
+    // The search field shows the filter command's shortcut and follows a change of it.
+    QAction filter_command(QStringLiteral("Filter"));
+    filter_command.setShortcut(QKeySequence(QStringLiteral("Ctrl+F")));
+    f.base.list->SetSearchShortcutAction(&filter_command);
+    auto* edit = f.base.list->SearchPart()->findChild<QLineEdit*>();
+    CHECK(edit && edit->placeholderText().contains(QKeySequence(QStringLiteral("Ctrl+F"))
+                                                       .toString(QKeySequence::NativeText)));
+    filter_command.setShortcut(QKeySequence());
+    CHECK(!edit->placeholderText().contains(QLatin1Char('(')));
+    f.base.list->SetSearchShortcutAction(nullptr);
+
+    // Vitrine offline: no logo and no synopsis for the entry, only its title and icon.
+    std::ifstream vitrine_file("tools/theme-manifest-harness/fixtures/vitrine.json");
+    const std::string vitrine_bytes{std::istreambuf_iterator<char>(vitrine_file),
+                                    std::istreambuf_iterator<char>()};
+    auto vitrine = ParseOrDie(Json::parse(vitrine_bytes));
+    packages.push_back(vitrine);
+    f.host->SetPackages(packages);
+    // Vitrine is a library layer only: Classic keeps the window.
+    CHECK(!f.host->Apply({"classic", "", "vitrine", ""}, QSize(900, 900), QSize(900, 900)));
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QApplication::processEvents();
+    view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Plain game")));
+    CHECK(TextFor(*f.host, "title")->Text() == QStringLiteral("Plain game") &&
+          TextFor(*f.host, "title")->isVisibleTo(f.host->HostWidget()));
+    CHECK(!TextFor(*f.host, "description")->isVisibleTo(f.host->HostWidget()));
+    QWidget* logo = nullptr;
+    for (auto* leaf : LeavesOf<DesktopTheme::ImageLeaf>(*f.host)) {
+        if (leaf->objectName() == QStringLiteral("logo")) {
+            logo = leaf;
+        }
+    }
+    CHECK(logo && static_cast<DesktopTheme::ImageLeaf*>(logo)->Pixmap().isNull());
+    // The strip is navigable by the keys the controller router sends.
+    const int before_row = view->currentIndex().row();
+    view->setFocus();
+    QTest::keyClick(view, before_row + 1 < view->model()->rowCount() ? Qt::Key_Right : Qt::Key_Left);
+    CHECK(view->currentIndex().row() != before_row);
+}
+
+// 4b.3 item 5 (4b-B5): minSize is preferred, so the window shrinks across the breakpoint that folds
+// the details panel; a compression below minSize is logged once with its JSON path; the focus in the
+// folded panel moves to the collection and the panel stays reachable from the main menu.
+void ExerciseNarrowLayout() {
+    ThemeFixture f;
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "narrow", "name": "Narrow",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "row", "children": [
+          {"id": "games", "type": "collection", "view": "grid", "grow": 1, "minSize": [600, 0]},
+          {"id": "panel", "type": "details", "minSize": [600, 0], "children": [
+            {"type": "text", "field": "title"},
+            {"type": "actions", "items": ["play"], "emphasis": "primary"}]}]},
+        "breakpoints": [{"maxWidth": 760, "patches": [{"target": "panel", "set": {"visible": false}}]}]
+      }
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    logged_warnings_cleared();
+    f.base.window.resize(1100, 600);
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    CHECK(!f.host->Apply({"narrow", "", "narrow", ""}, f.base.window.size(), f.base.list->size()));
+    QTest::qWait(30);
+    // Both preferred minimums (1200) do not fit: the layout compresses and says which node, once.
+    CHECK(f.host->CompressionWarnings() >= 1 && WarnedAbout("below its minSize 600x0"));
+    const int warnings = f.host->CompressionWarnings();
+    f.base.window.resize(1110, 600); // same resolved combination and sizes: no second line
+    QTest::qWait(30);
+    CHECK(f.host->CompressionWarnings() == warnings);
+    CHECK(!f.host->DetailsHidden());
+
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    view->setCurrentIndex(view->model()->index(0, 0));
+    QToolButton* play = nullptr;
+    for (auto* button : f.host->HostWidget()->findChildren<QToolButton*>()) {
+        if (button->defaultAction() == f.base.list->PlayAction()) {
+            play = button;
+        }
+    }
+    CHECK(play != nullptr);
+    play->setFocus();
+    CHECK(QTest::qWaitFor([&] { return QApplication::focusWidget() == play; }));
+    const int applied = f.host->AppliedCount();
+    // The window reaches the narrow breakpoint: minSize never pinned its width.
+    f.base.window.resize(700, 600);
+    QTest::qWait(30);
+    CHECK(f.base.window.width() == 700 && f.host->AppliedCount() == applied + 1);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    CHECK(QTest::qWaitFor([&] { return QApplication::focusWidget() == f.base.list->CurrentView(); }));
+    CHECK(f.host->DetailsHidden() && !TextFor(*f.host, "title")->isVisibleTo(f.host->HostWidget()));
+    // On demand: the main menu offers the folded panel, which opens with the selected entry.
+    f.host->ShowMainMenu();
+    auto* menu = f.host->HostWidget()->findChild<QMenu*>(QStringLiteral("mainMenu"));
+    CHECK(menu && menu->findChild<QAction*>(QStringLiteral("showDetails")));
+    menu->close();
+    auto* popup = f.host->ShowDetails();
+    CHECK(popup != nullptr);
+    const auto texts = popup->findChildren<DesktopTheme::TextLeaf*>();
+    CHECK(texts.size() == 1 && texts.front()->Text() == view->currentIndex().data(GameListItemPath::TitleRole).toString() &&
+          texts.front()->isVisibleTo(popup));
+    popup->close();
+    // Back above the breakpoint: the panel is shown again and the menu entry goes away.
+    f.base.window.resize(1100, 600);
+    QTest::qWait(30);
+    CHECK(!f.host->DetailsHidden());
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -2628,4 +2939,6 @@ void ExerciseTheme() {
     ExerciseReloadActiveVariant();
     ExerciseVisibleLegacyIcons();
     ExerciseMediaProviderAndRecovery();
+    ExerciseThemeLeaves();
+    ExerciseNarrowLayout();
 }

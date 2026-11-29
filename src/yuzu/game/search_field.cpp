@@ -4,6 +4,7 @@
 #include "game/game_list.h"
 #include "game/search_field.h"
 
+#include <QAction>
 #include <QKeyEvent>
 #include <QToolButton>
 
@@ -94,7 +95,24 @@ void GameListSearchField::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 
+void GameListSearchField::SetShortcutAction(QAction* action) {
+    if (shortcut_action) {
+        disconnect(shortcut_action, nullptr, this, nullptr);
+    }
+    shortcut_action = action;
+    if (action != nullptr) {
+        // The shortcut is user-configurable: follow it instead of copying it once.
+        connect(action, &QAction::changed, this, &GameListSearchField::RetranslateUI);
+    }
+    RetranslateUI();
+}
+
 void GameListSearchField::RetranslateUI() {
     label_filter->setText(tr("Filter:"));
-    edit_filter->setPlaceholderText(tr("Enter pattern to filter"));
+    const QString shortcut = shortcut_action
+                                 ? shortcut_action->shortcut().toString(QKeySequence::NativeText)
+                                 : QString{};
+    edit_filter->setPlaceholderText(shortcut.isEmpty()
+                                        ? tr("Enter pattern to filter")
+                                        : tr("Enter pattern to filter (%1)").arg(shortcut));
 }

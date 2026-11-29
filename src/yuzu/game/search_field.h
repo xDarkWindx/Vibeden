@@ -3,9 +3,11 @@
 
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 class GameList;
+class QAction;
 class QHBoxLayout;
 class QTreeView;
 class QLabel;
@@ -24,6 +26,8 @@ public:
 
     void clear();
     void setFocus();
+    // Shows the shortcut of `action` next to the placeholder, following later changes of it.
+    void SetShortcutAction(QAction* action);
 
 private:
     void changeEvent(QEvent*) override;
@@ -42,6 +46,7 @@ private:
     };
     int visible = 0;
     int total = 0;
+    QPointer<QAction> shortcut_action;
 
     QHBoxLayout* layout_filter = nullptr;
     QTreeView* tree_view = nullptr;

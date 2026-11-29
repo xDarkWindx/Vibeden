@@ -22,8 +22,9 @@ namespace {
 
 class Builder {
 public:
-    Builder(CommandRegistry& commands_, BuiltLayer& out_, const IconMap& icons_)
-        : commands(commands_), out(out_), icons(icons_) {}
+    Builder(CommandRegistry& commands_, BuiltLayer& out_, const IconMap& icons_,
+            const LeafContext& leaves_)
+        : commands(commands_), out(out_), icons(icons_), leaves(leaves_) {}
 
     // Returns null for a node that builds nothing; the caller skips it. Throws BuildProblem.
     QWidget* Build(const Node& node, const std::string& path, Kind parent) {
@@ -47,9 +48,7 @@ public:
             Claim(out.collection_slot, path, "collection");
             widget = out.collection_slot = MakeSlot("collection");
             out.collection_view = node.view;
-            if (node.view == View::List) {
-                out.notes.push_back(path + ": view 'list' has no flat text view yet, the grid is used");
-            }
+            out.collection_node = &node;
             break;
         case Kind::Search:
             if (out.search_slot != nullptr) {
@@ -59,14 +58,32 @@ public:
             widget = out.search_slot = MakeSlot("search");
             break;
         case Kind::Details:
-        case Kind::Text:
-        case Kind::Image:
+            widget = BuildDetails(node, path);
+            break;
+        case Kind::Text: {
+            auto* text = new TextLeaf(node.field, node.visible);
+            out.texts.push_back(text);
+            widget = text;
+            break;
+        }
+        case Kind::Image: {
+            auto* image = new ImageLeaf(node, leaves);
+            out.images.push_back(image);
+            widget = image;
+            break;
+        }
         case Kind::Hints:
             out.notes.push_back(path + ": component is not built in this version");
             return nullptr;
         }
         if (widget != nullptr && !node.id.empty()) {
             widget->setObjectName(QString::fromStdString(node.id));
+        }
+        if (widget != nullptr) {
+            ApplySize(widget, node, path);
+            if (!node.visible) {
+                widget->setVisible(false);
+            }
         }
         return widget;
     }
@@ -82,8 +99,54 @@ private:
         }
     }
 
+    // minSize is a preferred size (SizedWidget); maxSize is a hard cap, which never stops a shrink.
+    void ApplySize(QWidget* widget, const Node& node, const std::string& path) {
+        if (node.min_size[0] > 0 || node.min_size[1] > 0) {
+            // Every Build path creates a SizedWidget (boxes, stacks, slots, holders and leaves).
+            static_cast<SizedWidget*>(widget)->SetPreferredMinimum(
+                QSize(node.min_size[0], node.min_size[1]));
+            out.sized.push_back({widget, path, node.min_size});
+        }
+        if (node.max_size[0] > 0 || node.max_size[1] > 0) {
+            widget->setMaximumSize(node.max_size[0] > 0 ? node.max_size[0] : QWIDGETSIZE_MAX,
+                                   node.max_size[1] > 0 ? node.max_size[1] : QWIDGETSIZE_MAX);
+        }
+    }
+
+    QWidget* BuildDetails(const Node& node, const std::string& path) {
+        auto* panel = new SizedWidget;
+        panel->setProperty("themeDetails", true);
+        auto* layout = new QBoxLayout(QBoxLayout::TopToBottom, panel);
+        ApplyMetrics(layout, node);
+        out.details.push_back(panel);
+        if (!node.children.empty()) {
+            AddChildren(panel, layout, node, path);
+            return panel;
+        }
+        // The v1 panel: title, synopsis (collapses when absent), play time and the play button.
+        static const Node defaults = [] {
+            Node column;
+            column.kind = Kind::Details;
+            for (const char* field : {"title", "description", "playTime"}) {
+                Node text;
+                text.kind = Kind::Text;
+                text.field = field;
+                column.children.push_back(std::move(text));
+            }
+            Node play;
+            play.kind = Kind::Actions;
+            play.items = {"play"};
+            play.emphasis = Emphasis::Primary;
+            column.children.push_back(std::move(play));
+            return column;
+        }();
+        AddChildren(panel, layout, defaults, path);
+        layout->addStretch(1);
+        return panel;
+    }
+
     static QWidget* MakeSlot(const char* name) {
-        auto* slot = new QWidget;
+        auto* slot = new SizedWidget;
         slot->setObjectName(QLatin1String(name));
         auto* layout = new QVBoxLayout(slot);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -98,7 +161,7 @@ private:
     }
 
     QWidget* BuildBox(const Node& node, const std::string& path) {
-        auto* widget = new QWidget;
+        auto* widget = new SizedWidget;
         auto* layout = new QBoxLayout(node.kind == Kind::Row ? QBoxLayout::LeftToRight
                                                               : QBoxLayout::TopToBottom,
                                       widget);
@@ -108,7 +171,7 @@ private:
     }
 
     QWidget* BuildStack(const Node& node, const std::string& path) {
-        auto* widget = new QWidget;
+        auto* widget = new SizedWidget;
         auto* layout = new QStackedLayout(widget);
         layout->setStackingMode(QStackedLayout::StackAll);
         ApplyMetrics(layout, node);
@@ -145,8 +208,8 @@ private:
     }
 
     QWidget* BuildActions(const Node& node, const std::string& path, Kind parent) {
-        const bool vertical = parent == Kind::Column;
-        auto* holder = new QWidget;
+        const bool vertical = parent == Kind::Column || parent == Kind::Details;
+        auto* holder = new SizedWidget;
         auto* layout = new QBoxLayout(vertical ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight,
                                       holder);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -178,6 +241,10 @@ private:
             NoteUnbound(id);
             auto* button = new QToolButton(holder);
             button->setDefaultAction(action);
+            if (node.emphasis == Emphasis::Primary) {
+                // The style sheet paints the primary button with the accent (style_apply.cpp).
+                button->setProperty("themeEmphasis", QStringLiteral("primary"));
+            }
             if (node.presentation == Presentation::IconButtons) {
                 // Without an icon an icon-only button would be blank: keep the text then.
                 button->setToolButtonStyle(action->icon().isNull() ? Qt::ToolButtonTextOnly
@@ -211,6 +278,7 @@ private:
     CommandRegistry& commands;
     BuiltLayer& out;
     const IconMap& icons;
+    const LeafContext& leaves;
     std::set<std::string> unbound;
 
 public:
@@ -230,9 +298,10 @@ public:
 } // namespace
 
 std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_view base_path,
-                                                 CommandRegistry& commands, const IconMap& icons) {
+                                                 CommandRegistry& commands, const IconMap& icons,
+                                                 const LeafContext& leaves) {
     BuiltLayer result;
-    Builder builder(commands, result, icons);
+    Builder builder(commands, result, icons, leaves);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
         builder.FinishNotes();

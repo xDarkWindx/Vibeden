@@ -364,6 +364,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/yuzu/theme/search_keyboard.cpp`, `src/yuzu/theme/search_keyboard.h` | Lightweight modal on-screen keyboard bound to the library search field (3d-B3). |
 | `src/yuzu/theme/commands.cpp`, `src/yuzu/theme/commands.h` | Registro fechado dos IDs de comando do formato para `QAction` (ligada uma vez; sem operação vira espaço desabilitado). |
 | `src/yuzu/theme/host.cpp`, `src/yuzu/theme/host.h` | `BuildHost`: árvore oculta de uma camada, com espaços para a lista, a coleção e a busca. |
+| `src/yuzu/theme/leaves.cpp`, `src/yuzu/theme/leaves.h`, `src/yuzu/theme/entry_snapshot.h` | Folhas `text`/`image`/`details` que seguem o `EntrySnapshot` publicado pela `GameList`; `minSize` como tamanho preferido. |
 | `src/yuzu/theme/theme_host.cpp`, `src/yuzu/theme/theme_host.h` | Troca atômica das composições em volta do mesmo `GameList`; ícones só pelo mapa validado. |
 | `src/yuzu/theme/choice.cpp`, `src/yuzu/theme/choice.h` | Preferência de aparência versionada (`appearance_choice`). |
 | `src/yuzu/theme/catalog.cpp`, `src/yuzu/theme/catalog.h` | Catálogo: Clássico embutido, pacotes externos e variante pelo modo da lista. |

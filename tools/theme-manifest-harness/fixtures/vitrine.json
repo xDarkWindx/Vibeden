@@ -1,0 +1,12 @@
+{"formatVersion": 1, "id": "vitrine", "name": "Vitrine",
+ "library": {"layout": {"type": "column", "children": [
+   {"type": "row", "grow": 3, "children": [
+     {"type": "column", "grow": 1, "padding": 24, "children": [
+       {"id": "logo", "type": "image", "sources": ["logo"], "fit": "contain", "align": "start"},
+       {"type": "text", "field": "title"},
+       {"type": "text", "field": "description"}]},
+     {"id": "art", "type": "image", "grow": 1, "sources": ["screenshot", "cover"], "fit": "cover",
+      "effects": [{"type": "fade", "sides": ["left", "bottom"], "width": 160}]}]},
+   {"type": "collection", "id": "faixa", "view": "carousel", "grow": 2,
+    "focusAnchor": 0.5, "neighborScale": 1, "overlap": 0, "visibleNeighbors": 4},
+   {"type": "hints"}]}}}

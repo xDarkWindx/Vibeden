@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <cstdint>
+
+#include <QByteArray>
+#include <QString>
+
+namespace DesktopTheme {
+
+// What the presentation leaves (text, image, details) show of the selected game. GameList builds it
+// from the model roles of the current entry and publishes it on every real change of the selection,
+// so a leaf never holds a model index of its own. `valid` is false with no game selected (empty
+// collection, a folder in the tree): the leaves then collapse and drop their art.
+struct EntrySnapshot {
+    bool valid = false;
+    std::uint64_t program_id = 0;
+    QString full_path;
+    QString title;
+    QString description;
+    QString file_type;
+    QString size_text;
+    QString play_time_text;
+    int ordinal = 0; // 1-based position in the active visible order, 0 when invalid
+    QString icon_path;        // the custom icon file of the entry, if any
+    QByteArray icon_bytes;    // the encoded icon the loader gave, if any
+
+    // Same entry (the art of an image leaf stays while only the position or the texts change).
+    [[nodiscard]] bool SameEntry(const EntrySnapshot& other) const {
+        return valid == other.valid && program_id == other.program_id &&
+               full_path == other.full_path;
+    }
+    bool operator==(const EntrySnapshot& other) const {
+        return SameEntry(other) && title == other.title && description == other.description &&
+               file_type == other.file_type && size_text == other.size_text &&
+               play_time_text == other.play_time_text && ordinal == other.ordinal &&
+               icon_path == other.icon_path && icon_bytes == other.icon_bytes;
+    }
+};
+
+} // namespace DesktopTheme

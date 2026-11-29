@@ -15,6 +15,7 @@
 #include <QPointer>
 #include <QWidget>
 
+#include "yuzu/theme/leaves.h"
 #include "yuzu/theme/manifest.h"
 
 namespace DesktopTheme {
@@ -30,6 +31,19 @@ struct BuiltLayer {
     QWidget* collection_slot = nullptr;
     QWidget* search_slot = nullptr;
     std::optional<View> collection_view;
+    // The collection node itself (row fields, carousel geometry), valid while the resolved layout lives.
+    const Node* collection_node = nullptr;
+    // Presentation leaves that follow the selected entry; ThemeHost feeds them GameList's snapshot.
+    std::vector<TextLeaf*> texts;
+    std::vector<ImageLeaf*> images;
+    std::vector<QWidget*> details;
+    // Nodes with a `minSize`, so a compression below it can be reported with the JSON path.
+    struct Sized {
+        QPointer<QWidget> widget;
+        std::string json_path;
+        std::array<int, 2> min_size{};
+    };
+    std::vector<Sized> sized;
     // One line per node the build skipped or approximated, for a single log line per package.
     std::vector<std::string> notes;
 };
@@ -43,9 +57,11 @@ struct BuildProblem {
 using IconMap = std::map<std::string, QIcon, std::less<>>;
 
 // `base_path` is the JSON path of `root` (for example "$.ui.layout"), used for problem and note paths.
+// `leaves` says where image leaves get their art; without a provider they stay empty.
 [[nodiscard]] std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root,
                                                                std::string_view base_path,
                                                                CommandRegistry& commands,
-                                                               const IconMap& icons = {});
+                                                               const IconMap& icons = {},
+                                                               const LeafContext& leaves = {});
 
 } // namespace DesktopTheme

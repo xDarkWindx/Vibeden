@@ -943,6 +943,10 @@ void MainWindow::InitializeTheme() {
     theme_commands->Bind("play", game_list->PlayAction());
     theme_commands->Bind("properties", game_list->PropertiesAction());
     theme_commands->Bind("add-directory", game_list->AddDirectoryAction());
+    // Per-title art (cover, screenshot, logo) is read from <config>/media/<ID>/.
+    game_list->SetMediaDirectory(Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "media");
+    // The search field shows the filter command's shortcut, which the hotkey settings may change.
+    game_list->SetSearchShortcutAction(ui->action_Show_Filter_Bar);
     style_applier = std::make_unique<DesktopTheme::StyleApplier>(
         [](std::optional<bool> dark) {
 #ifdef _WIN32

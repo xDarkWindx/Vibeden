@@ -1,0 +1,125 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#pragma once
+
+#include <array>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <QColor>
+#include <QPixmap>
+#include <QPointer>
+#include <QSize>
+#include <QWidget>
+
+#include "yuzu/theme/entry_snapshot.h"
+#include "yuzu/theme/manifest.h"
+#include "yuzu/theme/package.h"
+
+class QLabel;
+
+namespace DesktopTheme {
+
+class MediaProvider;
+
+// A built widget whose `minSize` is a preferred size, not a hard minimum: the layout gives it at least
+// that much when there is room and compresses it when there is not, so a minimum never stops the
+// window from shrinking to the width that selects a narrower breakpoint (4b-B5).
+class SizedWidget : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit SizedWidget(QWidget* parent = nullptr) : QWidget(parent) {}
+
+    void SetPreferredMinimum(QSize size) {
+        preferred_minimum = size;
+        updateGeometry();
+    }
+    [[nodiscard]] QSize PreferredMinimum() const {
+        return preferred_minimum;
+    }
+    [[nodiscard]] QSize sizeHint() const override {
+        return QWidget::sizeHint().expandedTo(preferred_minimum);
+    }
+
+private:
+    QSize preferred_minimum;
+};
+
+// What image leaves need beyond their node: where art comes from and the layer's accent rule.
+struct LeafContext {
+    MediaProvider* media = nullptr;
+    // The package's validated files, keyed "package:<relative path>" like the node sources.
+    const ResourceMap* resources = nullptr;
+    bool accent_from_cover = false;
+    QColor text;   // the text color the cover accent must keep AA contrast with
+    QColor accent; // the layer's accent, used when the cover gives none
+};
+
+// One `text` node: the field of the selected entry, collapsed (hidden, with its spacing) when empty.
+class TextLeaf : public SizedWidget {
+    Q_OBJECT
+
+public:
+    TextLeaf(std::string field, bool node_visible, QWidget* parent = nullptr);
+
+    void Update(const EntrySnapshot& entry);
+    [[nodiscard]] const std::string& Field() const {
+        return field;
+    }
+    [[nodiscard]] QString Text() const;
+
+private:
+    std::string field;
+    bool node_visible;
+    QLabel* label;
+};
+
+// One `image` node: asks the media provider for the selected entry's art in its own logical size and
+// DPR, paints it with the node's alignment, and drops it when the entry goes away. Decorative: it
+// never takes the focus or a click (a stack can place it over the collection).
+class ImageLeaf : public SizedWidget {
+    Q_OBJECT
+
+public:
+    ImageLeaf(const Node& node, const LeafContext& context, QWidget* parent = nullptr);
+
+    void Update(const EntrySnapshot& entry);
+    [[nodiscard]] const QPixmap& Pixmap() const {
+        return pixmap;
+    }
+    [[nodiscard]] const std::optional<QColor>& Accent() const {
+        return accent;
+    }
+    [[nodiscard]] int Requests() const {
+        return requests;
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+
+private:
+    void Request();
+    void Clear();
+    void ApplyAccent();
+
+    std::vector<std::string> sources;
+    Fit fit;
+    std::array<Align, 2> align;
+    std::vector<ImageEffect> effects;
+    LeafContext context;
+    EntrySnapshot entry;
+    QPixmap pixmap;
+    std::optional<QColor> accent;
+    QSize requested_size;
+    qreal requested_dpr = 0;
+    bool request_queued = false;
+    int requests = 0;
+};
+
+} // namespace DesktopTheme

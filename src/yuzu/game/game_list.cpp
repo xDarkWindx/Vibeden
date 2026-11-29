@@ -54,6 +54,7 @@ GameList::GameList(FileSys::VirtualFilesystem vfs_, FileSys::ManualContentProvid
       play_time_manager{play_time_manager_}, system{system_} {
 
     this->main_window = parent;
+    // The media root is set by the window (SetMediaDirectory); until then only entry icons are served.
     media_provider = std::make_unique<DesktopTheme::MediaProvider>(std::filesystem::path{}, this);
     layout = new QVBoxLayout;
     layout->setContentsMargins(0, 0, 0, 0);
@@ -154,6 +155,14 @@ void GameList::SetupViews() {
     carousel_view->SetModel(projection);
 
     for (auto* view : std::array<QAbstractItemView*, 3>{tree_view, grid_view, carousel_view}) {
+        connect(view->selectionModel(), &QItemSelectionModel::currentChanged, this, [this, view] {
+            if (view == m_currentView) {
+                PublishSelection();
+            }
+        });
+    }
+
+    for (auto* view : std::array<QAbstractItemView*, 3>{tree_view, grid_view, carousel_view}) {
         connect(view->verticalScrollBar(), &QScrollBar::valueChanged, this,
                 &GameList::ScheduleLegacyIcons);
         connect(view->horizontalScrollBar(), &QScrollBar::valueChanged, this,
@@ -232,7 +241,69 @@ QWidget* GameList::SetComposition(QWidget* root) {
         layout->removeWidget(previous);
     }
     layout->addWidget(root, 1);
+    PublishSelection(true);
     return previous;
+}
+
+void GameList::SetSearchShortcutAction(QAction* action) {
+    search_field->SetShortcutAction(action);
+}
+
+void GameList::SetMediaDirectory(std::filesystem::path media_dir) {
+    media_provider->SetMediaDirectory(std::move(media_dir));
+    // Art decoded from the previous root no longer belongs to the entries.
+    CancelLegacyIcons();
+    ScheduleLegacyIcons();
+}
+
+DesktopTheme::EntrySnapshot GameList::CurrentEntry() const {
+    DesktopTheme::EntrySnapshot entry;
+    if (m_currentView == nullptr) {
+        return entry;
+    }
+    const auto visual = m_currentView->currentIndex();
+    const auto source = ToSource(visual);
+    if (!source.isValid() ||
+        source.data(GameListItem::TypeRole).value<GameListItemType>() != GameListItemType::Game) {
+        return entry;
+    }
+    entry.valid = true;
+    entry.program_id = source.data(GameListItemPath::ProgramIdRole).toULongLong();
+    entry.full_path = source.data(GameListItemPath::FullPathRole).toString();
+    entry.title = source.data(GameListItemPath::TitleRole).toString();
+    if (entry.title.isEmpty()) {
+        entry.title = QFileInfo(entry.full_path).completeBaseName();
+    }
+    entry.description = source.data(GameListItemPath::DescriptionRole).toString();
+    // Size and play time live in their own columns under one shared role; read each column's text.
+    entry.file_type = source.data(GameListItemPath::FileTypeRole).toString();
+    if (entry.file_type.isEmpty()) {
+        entry.file_type =
+            source.siblingAtColumn(GameListModel::COLUMN_FILE_TYPE).data(Qt::DisplayRole).toString();
+    }
+    entry.size_text =
+        source.siblingAtColumn(GameListModel::COLUMN_SIZE).data(Qt::DisplayRole).toString();
+    entry.play_time_text =
+        source.siblingAtColumn(GameListModel::COLUMN_PLAY_TIME).data(Qt::DisplayRole).toString();
+    if (m_isTreeMode) {
+        // The position among the games the tree shows: folders and filtered rows do not count.
+        entry.ordinal = static_cast<int>(VisibleGames().indexOf(source)) + 1;
+    } else {
+        entry.ordinal = visual.row() + 1;
+    }
+    const auto icon = source.data(GameListItemPath::IconSourceRole).value<GameListIconSource>();
+    entry.icon_path = icon.file_path;
+    entry.icon_bytes = icon.encoded_bytes;
+    return entry;
+}
+
+void GameList::PublishSelection(bool force) {
+    auto entry = CurrentEntry();
+    if (!force && entry == published_entry) {
+        return;
+    }
+    published_entry = std::move(entry);
+    emit SelectedEntryChanged(published_entry);
 }
 
 void GameList::SetCollectionView(std::optional<Settings::GameListMode> mode,
@@ -382,6 +453,7 @@ void GameList::ResetViewMode() {
             tree_cursor_projection = CaptureCursor().source;
         }
     }
+    PublishSelection();
 }
 
 void GameList::OnTextChanged(const QString& text) {
@@ -395,6 +467,8 @@ void GameList::OnTextChanged(const QString& text) {
         search_field->setFilterResult(projection->rowCount(), projection->TotalGames());
     }
     ScheduleLegacyIcons();
+    // A filter can hide the selected game or move it in the visible order.
+    PublishSelection();
 }
 
 void GameList::OnFilterCloseClicked() {
@@ -628,6 +702,8 @@ void GameList::RestoreCursor(const LibraryCursor& cursor) {
     if (cursor.collection_focused) {
         m_currentView->setFocus();
     }
+    // The selection signals were blocked above: publish the restored entry here.
+    PublishSelection();
 }
 
 void GameList::LaunchEntry(const LibraryCursor& cursor, const QString& path, u64 program_id,

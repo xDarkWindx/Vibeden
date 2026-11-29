@@ -1,0 +1,229 @@
+// SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "yuzu/theme/leaves.h"
+
+#include <cmath>
+
+#include <QLabel>
+#include <QPainter>
+#include <QResizeEvent>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include "yuzu/theme/media_provider.h"
+
+namespace DesktopTheme {
+namespace {
+
+QString FieldText(const EntrySnapshot& entry, const std::string& field) {
+    if (!entry.valid) {
+        return {};
+    }
+    if (field == "title") {
+        return entry.title;
+    }
+    if (field == "description") {
+        return entry.description;
+    }
+    if (field == "playTime") {
+        return entry.play_time_text;
+    }
+    if (field == "programId") {
+        // ID zero is "no ID": the field collapses instead of showing sixteen zeros.
+        return entry.program_id == 0
+                   ? QString{}
+                   : QStringLiteral("%1").arg(entry.program_id, 16, 16, QLatin1Char('0')).toUpper();
+    }
+    if (field == "fileType") {
+        return entry.file_type;
+    }
+    if (field == "size") {
+        return entry.size_text;
+    }
+    if (field == "ordinal") {
+        return entry.ordinal > 0 ? QString::number(entry.ordinal) : QString{};
+    }
+    // The reader accepts only the fields above; a new one must be added here and to the reader.
+    return {};
+}
+
+int Offset(Align align, int space) {
+    switch (align) {
+    case Align::Start:
+        return 0;
+    case Align::End:
+        return space;
+    case Align::Center:
+        break;
+    }
+    return space / 2;
+}
+
+} // namespace
+
+TextLeaf::TextLeaf(std::string field_, bool node_visible_, QWidget* parent)
+    : SizedWidget(parent), field(std::move(field_)), node_visible(node_visible_) {
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    label = new QLabel(this);
+    label->setObjectName(QStringLiteral("themeText"));
+    label->setWordWrap(field == "description" || field == "title");
+    label->setTextFormat(Qt::PlainText);
+    layout->addWidget(label);
+    // Text over art is decoration: the click and the focus belong to what is under it.
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    label->setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    setProperty("themeField", QString::fromStdString(field));
+    setVisible(false); // shown by the first entry that has the field
+}
+
+QString TextLeaf::Text() const {
+    return label->text();
+}
+
+void TextLeaf::Update(const EntrySnapshot& entry) {
+    const QString text = FieldText(entry, field);
+    label->setText(text);
+    // An empty field collapses with its spacing (a missing synopsis, an entry without an ID).
+    setVisible(node_visible && !text.isEmpty());
+}
+
+ImageLeaf::ImageLeaf(const Node& node, const LeafContext& context_, QWidget* parent)
+    : SizedWidget(parent), sources(node.sources), fit(node.fit), align(node.align),
+      effects(node.effects), context(context_) {
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    setFocusPolicy(Qt::NoFocus);
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+}
+
+void ImageLeaf::Clear() {
+    if (context.media != nullptr) {
+        context.media->CancelSlot(this, u"image");
+    }
+    pixmap = QPixmap();
+    accent.reset();
+    requested_size = {};
+    requested_dpr = 0;
+    ApplyAccent();
+    update();
+}
+
+void ImageLeaf::Update(const EntrySnapshot& next) {
+    const bool same = entry.SameEntry(next);
+    entry = next;
+    if (!entry.valid) {
+        Clear();
+        return;
+    }
+    if (same && !pixmap.isNull()) {
+        return; // only the texts or the position changed: the art is the same
+    }
+    if (!same) {
+        // Never show one entry's art under another's title while the new decode runs.
+        Clear();
+    }
+    Request();
+}
+
+void ImageLeaf::Request() {
+    if (!entry.valid || context.media == nullptr) {
+        return;
+    }
+    // A hidden leaf (a folded panel, a variant without art) asks for nothing; showing it asks.
+    if (!isVisible() || size().isEmpty()) {
+        return;
+    }
+    const qreal dpr = devicePixelRatioF();
+    if (requested_size == size() && requested_dpr == dpr) {
+        return;
+    }
+    requested_size = size();
+    requested_dpr = dpr;
+    MediaRequest request;
+    request.receiver = this;
+    request.slot_id = QStringLiteral("image");
+    request.program_id = entry.program_id;
+    request.custom_icon_path = entry.icon_path;
+    request.encoded_icon_bytes = entry.icon_bytes;
+    request.sources = sources;
+    if (context.resources != nullptr) {
+        request.package_resources = *context.resources;
+    }
+    request.logical_width = width();
+    request.logical_height = height();
+    request.dpr = dpr;
+    request.fit = fit;
+    request.effects = effects;
+    request.wants_accent = context.accent_from_cover;
+    request.text_color = context.text;
+    request.fallback_accent = context.accent;
+    request.callback = [this](const MediaResult& result) {
+        pixmap = result.pixmap;
+        accent = result.accent;
+        ApplyAccent();
+        update();
+    };
+    ++requests;
+    context.media->Request(std::move(request));
+}
+
+void ImageLeaf::ApplyAccent() {
+    if (!context.accent_from_cover) {
+        return;
+    }
+    // The accent is local: the details panel that holds the image, else the image's own parent.
+    QWidget* scope = parentWidget();
+    for (QWidget* up = parentWidget(); up != nullptr; up = up->parentWidget()) {
+        if (up->property("themeDetails").toBool()) {
+            scope = up;
+            break;
+        }
+    }
+    if (scope == nullptr) {
+        return;
+    }
+    const QColor color = accent.value_or(context.accent);
+    QPalette palette = scope->palette();
+    palette.setColor(QPalette::Highlight, color);
+    palette.setColor(QPalette::Button, color);
+    scope->setPalette(palette);
+    scope->setProperty("themeAccent", color.isValid() ? color.name() : QString{});
+}
+
+void ImageLeaf::paintEvent(QPaintEvent*) {
+    if (pixmap.isNull()) {
+        return;
+    }
+    QPainter painter(this);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+    const QSizeF logical = pixmap.deviceIndependentSize();
+    QSizeF target = logical;
+    if (target.width() > width() || target.height() > height()) {
+        target.scale(size(), Qt::KeepAspectRatio);
+    }
+    const int x = Offset(align[0], width() - static_cast<int>(std::lround(target.width())));
+    const int y = Offset(align[1], height() - static_cast<int>(std::lround(target.height())));
+    painter.drawPixmap(QRectF(QPointF(x, y), target), pixmap, QRectF(QPointF(0, 0), pixmap.size()));
+}
+
+void ImageLeaf::resizeEvent(QResizeEvent* event) {
+    SizedWidget::resizeEvent(event);
+    if (!entry.valid || request_queued) {
+        return;
+    }
+    // A drag resizes many times per frame: ask once, from the loop, for the size it ends on.
+    request_queued = true;
+    QTimer::singleShot(0, this, [this] {
+        request_queued = false;
+        Request();
+    });
+}
+
+void ImageLeaf::showEvent(QShowEvent* event) {
+    SizedWidget::showEvent(event);
+    Request();
+}
+
+} // namespace DesktopTheme

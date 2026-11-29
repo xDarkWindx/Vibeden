@@ -70,6 +70,11 @@ public:
     ~MediaProvider() override;
 
     void Request(MediaRequest request);
+    // A receiver that no longer wants art for `slot_id` (its entry went away): pending work for the
+    // slot is dropped and a decode already running is discarded when it finishes.
+    void CancelSlot(const QObject* receiver, QStringView slot_id);
+    // The `<user dir>/media/` root of the per-title files; work queued for the old root is discarded.
+    void SetMediaDirectory(std::filesystem::path media_dir);
     void CancelAll();
     void Suspend();
     void Resume();
@@ -92,6 +97,13 @@ public:
     }
     [[nodiscard]] std::size_t DecodeCount() const {
         return decode_count;
+    }
+    // Every Request() call, served from the cache or not: a composition that shows no art makes none.
+    [[nodiscard]] std::size_t RequestCount() const {
+        return request_count;
+    }
+    [[nodiscard]] std::size_t PendingCount() const {
+        return queue.size();
     }
 
     // Contrast helpers exposed for unit testing (WCAG 2.x relative luminance, >= 4.5:1 threshold).
@@ -141,6 +153,7 @@ private:
     std::size_t discarded_count = 0;
     std::size_t dropped_queue_count = 0;
     std::size_t decode_count = 0;
+    std::size_t request_count = 0;
 };
 
 } // namespace DesktopTheme

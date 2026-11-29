@@ -13,6 +13,8 @@
 #include <QToolButton>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QFrame>
+#include <QVBoxLayout>
 #include <QIcon>
 #include <QPixmap>
 #include <QSizePolicy>
@@ -137,6 +139,28 @@ void ThemeHost::SelectLibraryVariant(const std::string& variant) {
     }
 }
 
+namespace {
+
+// The first details panel the resolved layout hides (itself or by a hidden ancestor).
+const Node* FindHiddenDetails(const Node& node, bool hidden_above) {
+    const bool hidden = hidden_above || !node.visible;
+    if (node.kind == Kind::Details && hidden) {
+        return &node;
+    }
+    for (const auto& child : node.children) {
+        if (const auto* found = FindHiddenDetails(child, hidden)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+bool ThemeHost::DetailsHidden() const {
+    return library_node != nullptr && FindHiddenDetails(*library_node, false) != nullptr;
+}
+
 void ThemeHost::ShowMainMenu() {
     auto* menu = new QMenu(HostWidget());
     menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -144,7 +168,50 @@ void ThemeHost::ShowMainMenu() {
     if (auto* settings = commands.Resolve("settings")) {
         menu->addAction(settings);
     }
+    if (DetailsHidden()) {
+        // A narrow layout folded the panel away: it stays reachable on demand.
+        auto* details = menu->addAction(tr("Details"));
+        details->setObjectName(QStringLiteral("showDetails"));
+        connect(details, &QAction::triggered, this, &ThemeHost::ShowDetails);
+    }
     menu->popup(HostWidget()->mapToGlobal(HostWidget()->rect().center()));
+}
+
+QWidget* ThemeHost::ShowDetails() {
+    const Node* hidden = library_node != nullptr ? FindHiddenDetails(*library_node, false) : nullptr;
+    if (hidden == nullptr) {
+        LOG_INFO(Frontend, "Theme details popup ignored: the layout shows its details panel");
+        return nullptr;
+    }
+    Node shown = *hidden;
+    shown.visible = true;
+    LeafContext context;
+    context.media = library.Media();
+    auto built = BuildHost(shown, "$.library.details", commands, {}, context);
+    if (auto* failure = std::get_if<BuildProblem>(&built)) {
+        LOG_ERROR(Frontend, "Theme details popup not built: {} {}", failure->json_path,
+                  failure->message);
+        return nullptr;
+    }
+    auto& layer = std::get<BuiltLayer>(built);
+    auto* popup = new QFrame(HostWidget(), Qt::Popup);
+    popup->setObjectName(QStringLiteral("detailsPopup"));
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    popup->setFrameShape(QFrame::StyledPanel);
+    auto* box = new QVBoxLayout(popup);
+    box->addWidget(layer.root);
+    const auto entry = library.CurrentEntry();
+    for (auto* text : layer.texts) {
+        text->Update(entry);
+    }
+    for (auto* image : layer.images) {
+        image->Update(entry);
+    }
+    popup->resize(std::max(320, layer.root->sizeHint().width()), 360);
+    popup->move(HostWidget()->mapToGlobal(HostWidget()->rect().center()) -
+                QPoint(popup->width() / 2, popup->height() / 2));
+    popup->show();
+    return popup;
 }
 
 std::optional<ApplyProblem> ThemeHost::Preview(const ThemeChoice& choice, QSize ui_size,
@@ -262,6 +329,7 @@ void ThemeHost::OnResized() {
         return;
     }
     if (ui_res.key == applied_ui_key && lib_res.key == applied_library_key) {
+        CheckCompression();
         return;
     }
     if (const auto problem = Apply(current, ui_size, lib_size)) {
@@ -271,12 +339,38 @@ void ThemeHost::OnResized() {
     }
 }
 
+void ThemeHost::CheckCompression() {
+    for (const auto& node : sized_nodes) {
+        auto* widget = node.sized.widget.data();
+        if (widget == nullptr || !widget->isVisible()) {
+            continue;
+        }
+        const auto& min = node.sized.min_size;
+        const bool compressed = (min[0] > 0 && widget->width() < min[0]) ||
+                                (min[1] > 0 && widget->height() < min[1]);
+        if (!compressed) {
+            continue;
+        }
+        // Once per resolved combination and declared size, so a drag does not log every pixel.
+        const auto key = *node.resolution_key + "|" + node.sized.json_path + "|" +
+                         std::to_string(min[0]) + "x" + std::to_string(min[1]);
+        if (!compression_logged.insert(key).second) {
+            continue;
+        }
+        ++compression_warnings;
+        LOG_WARNING(Frontend, "Theme layout {} compressed to {}x{} below its minSize {}x{} ({})",
+                    node.sized.json_path, widget->width(), widget->height(), min[0], min[1],
+                    *node.resolution_key);
+    }
+}
+
 ThemeHost::~ThemeHost() = default;
 
 void ThemeHost::SetPackages(std::vector<Manifest> list,
                             std::map<std::string, ResourceMap> resource_index,
                             std::map<std::string, std::size_t, std::less<>> counts) {
     packages = std::move(list);
+    library_node = nullptr; // it pointed into the old catalog
     // The keys from the old catalog are invalid; the next Apply sets them again.
     applied_ui_key.clear();
     applied_library_key.clear();
@@ -410,12 +504,25 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const auto library_icons = LoadIcons(
         library_style_keys, choice.library_id,
         library_files != resources.end() ? &library_files->second : nullptr);
+    // Image leaves of the library layer: the library's media provider, the package's validated files,
+    // and the layer's accent rule (accentFrom: cover keeps AA contrast with the layer's text).
+    LeafContext leaf_context;
+    leaf_context.media = library.Media();
+    leaf_context.resources =
+        library_files != resources.end() ? &library_files->second : nullptr;
+    leaf_context.accent_from_cover = library_style.accent_from.has_value();
+    {
+        const StyleBase base = style != nullptr ? style->Base() : StyleBase{};
+        const auto resolved = ResolveStyle(library_style, base);
+        leaf_context.text = QColor(resolved.text.r, resolved.text.g, resolved.text.b);
+        leaf_context.accent = QColor(resolved.accent.r, resolved.accent.g, resolved.accent.b);
+    }
     auto ui_built = BuildHost(*ui_res.node, "$.ui.layout", commands, ui_icons);
     if (auto* failure = std::get_if<BuildProblem>(&ui_built)) {
         return problem(choice.ui_id, failure->json_path, failure->message);
     }
     auto library_built =
-        BuildHost(*library_res.node, "$.library.layout", commands, library_icons);
+        BuildHost(*library_res.node, "$.library.layout", commands, library_icons, leaf_context);
     if (auto* failure = std::get_if<BuildProblem>(&library_built)) {
         delete std::get<BuiltLayer>(ui_built).root;
         return problem(choice.library_id, failure->json_path, failure->message);
@@ -434,6 +541,15 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     const bool was_hidden = HostWidget()->isHidden();
     QPointer<QWidget> focus = QApplication::focusWidget();
     if (focus && !library.isAncestorOf(focus)) {
+        focus = nullptr;
+    }
+    const bool had_focus = focus != nullptr;
+    const auto in_part = [&](QWidget* part) {
+        return focus && (focus == part || part->isAncestorOf(focus));
+    };
+    if (focus && !in_part(library.CollectionPart()) && !in_part(library.SearchPart())) {
+        // The focus was in a widget of the old composition (a details panel a breakpoint folded,
+        // its play button): that widget dies with it, so the collection takes the focus.
         focus = nullptr;
     }
     const int index = ui_root ? ui_layout.indexOf(ui_root.data()) : ui_layout.indexOf(&library);
@@ -461,6 +577,8 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     }
     ui_root = ui_layer.root;
     if (previous_library_root != nullptr) {
+        // Hidden at once: until the deferred delete it is still a child of the list.
+        previous_library_root->hide();
         previous_library_root->deleteLater();
     }
     // The list sat directly in the window on the first swap, where hiding the surface hid the list
@@ -470,7 +588,6 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
 
     // Reparented widgets are shown again from the event loop, so focus is restored after that: the
     // focused widget if it is still shown, else the collection's visible view.
-    const bool had_focus = focus != nullptr;
     QTimer::singleShot(0, this, [this, focus, had_focus] {
         if (!had_focus) {
             return; // the library did not own the focus: leave it where it was
@@ -527,7 +644,32 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     current = choice;
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
+    library_node = library_res.node;
     ++applied_count;
+
+    // The presentation leaves follow the selection; each connection dies with its leaf.
+    const auto entry = library.CurrentEntry();
+    for (auto* text : library_layer.texts) {
+        connect(&library, &GameList::SelectedEntryChanged, text,
+                [text](const EntrySnapshot& e) { text->Update(e); });
+        text->Update(entry);
+    }
+    for (auto* image : library_layer.images) {
+        connect(&library, &GameList::SelectedEntryChanged, image,
+                [image](const EntrySnapshot& e) { image->Update(e); });
+        image->Update(entry);
+    }
+    sized_nodes.clear();
+    for (auto& sized : ui_layer.sized) {
+        sized_nodes.push_back({std::move(sized), &applied_ui_key});
+    }
+    for (auto& sized : library_layer.sized) {
+        sized_nodes.push_back({std::move(sized), &applied_library_key});
+    }
+    if (!sized_nodes.empty()) {
+        // After the event loop has laid the new composition out.
+        QTimer::singleShot(0, this, [this] { CheckCompression(); });
+    }
     for (const auto* layer : {&ui_layer, &library_layer}) {
         for (const auto& note : layer->notes) {
             LOG_WARNING(Frontend, "Theme '{}' {}", layer == &ui_layer ? choice.ui_id : choice.library_id,
@@ -595,6 +737,8 @@ std::optional<ApplyProblem> ThemeHost::ReloadTransactional(
     auto old_warnings = std::move(warning_counts);
     auto old_ui_key = applied_ui_key;
     auto old_library_key = applied_library_key;
+    // Moving the vector keeps its buffer, so the node stays valid if the old catalog comes back.
+    const auto* old_library_node = library_node;
 
     SetPackages(std::move(list), std::move(resource_index), std::move(counts));
     auto problem = Apply(choice, ui_size, library_size);
@@ -604,6 +748,7 @@ std::optional<ApplyProblem> ThemeHost::ReloadTransactional(
         warning_counts = std::move(old_warnings);
         applied_ui_key = std::move(old_ui_key);
         applied_library_key = std::move(old_library_key);
+        library_node = old_library_node;
         return problem;
     }
     return std::nullopt;

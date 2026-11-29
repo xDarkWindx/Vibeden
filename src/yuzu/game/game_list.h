@@ -7,6 +7,7 @@
 #pragma once
 
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <QLabel>
@@ -26,6 +27,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
+#include "yuzu/theme/entry_snapshot.h"
 
 class QVariantAnimation;
 
@@ -149,6 +151,17 @@ public:
     void SetCollectionView(std::optional<Settings::GameListMode> mode, bool show_legacy_icons = true);
     // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
     void SetSearchPlaced(bool placed);
+    // The search field shows the shortcut of `action` (the window's filter command) while it has one.
+    void SetSearchShortcutAction(QAction* action);
+
+    // The selected game as the presentation leaves see it; invalid without a selected game.
+    DesktopTheme::EntrySnapshot CurrentEntry() const;
+    // The media provider of the library (art of cards, icons and image leaves) and its root folder,
+    // `<user dir>/media/` in the window; an empty root serves only the icons of the entries.
+    DesktopTheme::MediaProvider* Media() const {
+        return media_provider.get();
+    }
+    void SetMediaDirectory(std::filesystem::path media_dir);
 
 public slots:
     void RefreshGameDirectory();
@@ -178,6 +191,9 @@ signals:
     void ShowList(bool show);
     void PopulatingCompleted();
     void SaveConfig();
+    // Every real change of CurrentEntry(): the current item, a restored cursor, a new composition or
+    // view, and a filter that moves or removes the selection.
+    void SelectedEntryChanged(const DesktopTheme::EntrySnapshot& entry);
 
 private slots:
     void OnTextChanged(const QString& new_text);
@@ -228,6 +244,9 @@ private:
     void AddFavoritesPopup(QMenu& context_menu);
 
     void RetranslateUI();
+    // Emits SelectedEntryChanged when the entry differs from the last one published, or always with
+    // `force` (a new composition has new receivers).
+    void PublishSelection(bool force = false);
     void ScheduleLegacyIcons();
     void RequestVisibleLegacyIcons();
     void CancelLegacyIcons();
@@ -244,6 +263,7 @@ private:
     std::array<std::optional<QPersistentModelIndex>, 2> legacy_icon_requests;
     QSet<QPersistentModelIndex> legacy_icon_results;
     GameListSearchField* search_field = nullptr;
+    DesktopTheme::EntrySnapshot published_entry;
     QAction* play_action = nullptr;
     QAction* properties_action = nullptr;
     QAction* add_directory_action = nullptr;

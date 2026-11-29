@@ -412,6 +412,7 @@ MediaProvider::~MediaProvider() {
 }
 
 void MediaProvider::Request(MediaRequest request) {
+    ++request_count;
     if (suspended || !request.receiver || !request.callback) {
         ++discarded_count;
         return;
@@ -468,6 +469,16 @@ void MediaProvider::Request(MediaRequest request) {
         request.callback(hit);
         return;
     }
+
+    // Coalesce: a newer request for the same slot supersedes the queued one (a burst of selection or
+    // resize keeps only the last), so the bounded queue holds distinct slots that are still wanted.
+    const QObject* slot_owner = request.receiver.data();
+    const auto superseded = std::ranges::remove_if(queue, [&](const PendingTask& pending) {
+        return pending.request.receiver.data() == slot_owner &&
+               pending.request.slot_id == request.slot_id;
+    });
+    discarded_count += static_cast<std::size_t>(std::ranges::distance(superseded));
+    queue.erase(superseded.begin(), superseded.end());
 
     if (queue.size() >= MaxQueueSize) {
         queue.pop_front();
@@ -613,6 +624,22 @@ void MediaProvider::InsertCache(const std::string& key, const QImage& image,
     lru.push_front(CacheEntry{key, image, accent, resolved_source, bytes});
     cache_index.emplace(key, lru.begin());
     cache_bytes += bytes;
+}
+
+void MediaProvider::CancelSlot(const QObject* receiver, QStringView slot_id) {
+    const QString slot = slot_id.toString();
+    // A fresh sequence number nobody holds: whatever is running for the slot no longer matches.
+    latest_seq_by_slot[{receiver, slot}] = ++next_seq;
+    const auto dropped = std::ranges::remove_if(queue, [&](const PendingTask& pending) {
+        return pending.request.receiver.data() == receiver && pending.request.slot_id == slot;
+    });
+    discarded_count += static_cast<std::size_t>(std::ranges::distance(dropped));
+    queue.erase(dropped.begin(), dropped.end());
+}
+
+void MediaProvider::SetMediaDirectory(std::filesystem::path media_dir_) {
+    media_dir = std::move(media_dir_);
+    CancelAll();
 }
 
 void MediaProvider::CancelAll() {

@@ -163,6 +163,7 @@ add_executable(yuzu
     theme/pad.h
     theme/search_keyboard.cpp theme/search_keyboard.h
     theme/host.cpp theme/host.h
+    theme/leaves.cpp theme/leaves.h theme/entry_snapshot.h
     theme/image.cpp theme/image.h
     theme/media_provider.cpp theme/media_provider.h
     theme/theme_host.cpp theme/theme_host.h

@@ -16,7 +16,10 @@
 
 #include <memory>
 
+#include <set>
+
 #include "yuzu/game/game_list.h"
+#include "yuzu/theme/host.h"
 #include "yuzu/theme/choice.h"
 #include "yuzu/theme/manifest.h"
 #include "yuzu/theme/package.h"
@@ -89,6 +92,10 @@ public:
     // Menus the controller opens (minus and plus); they pop up over the library.
     void ShowFilterMenu();
     void ShowMainMenu();
+    // True when the active library layout hides a details panel (a narrow breakpoint, a variant);
+    // the main menu then offers it on demand, as a popup over the library (returned, or null).
+    [[nodiscard]] bool DetailsHidden() const;
+    QWidget* ShowDetails();
     [[nodiscard]] const std::vector<Manifest>& Packages() const {
         return packages;
     }
@@ -115,6 +122,10 @@ public:
     [[nodiscard]] const ThemeChoice& Current() const {
         return current;
     }
+    // minSize compressions logged so far (one per resolved combination, node and declared size).
+    [[nodiscard]] int CompressionWarnings() const {
+        return compression_warnings;
+    }
 
 signals:
     void Committed(const DesktopTheme::ThemeChoice& choice);
@@ -126,6 +137,7 @@ private:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void OnResized();
     void SelectLibraryVariant(const std::string& variant);
+    void CheckCompression();
     QSize CurrentUiSize() const;
     QSize CurrentLibrarySize() const;
     const Manifest* Find(const std::string& id) const;
@@ -148,6 +160,15 @@ private:
     std::string applied_ui_key;
     std::string applied_library_key;
     std::map<std::string, std::size_t, std::less<>> warning_counts;
+    struct SizedNode {
+        BuiltLayer::Sized sized;
+        const std::string* resolution_key; // applied_ui_key or applied_library_key
+    };
+    std::vector<SizedNode> sized_nodes;
+    // The resolved library layout of the live composition (owned by the package's layer cache).
+    const Node* library_node = nullptr;
+    std::set<std::string> compression_logged;
+    int compression_warnings = 0;
 };
 
 } // namespace DesktopTheme
