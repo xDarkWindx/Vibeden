@@ -336,6 +336,7 @@ private:
     /// do not handle. Larger runs (over 1 MiB of data) go in pieces so they fit the ring.
     static constexpr u32 MaxMultiWords = static_cast<u32>(RingWords / 4);
     static constexpr size_t PublishEvery = 256;
+    static constexpr u64 ConsumedEarlyStep = 256; ///< EDEN_CONSUMED_EARLY's step (the default step is 4096)
 
     template <typename Func>
     void DeferEntry(const Func& func) {
@@ -505,6 +506,8 @@ private:
     u64 last_drain_ticks{}; ///< Front, statistics only: LastDrainTicks
     u64 front_sleeps{};  ///< Front: sleeps in WaitForBack (statistics)
     std::atomic<u32> wake{};
+    /// EDEN_CONSUMED_EARLY (experiment): the front waits for a list cut; the back reads it per entry, so a line of its own.
+    alignas(64) std::atomic<bool> front_wants_cut{};
     std::jthread back_thread;
 };
 

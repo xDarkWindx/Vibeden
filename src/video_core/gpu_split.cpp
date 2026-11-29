@@ -47,6 +47,22 @@ void Pause() {
 #endif
 }
 
+// Experiment EDEN_CONSUMED_EARLY=1 (docs/env-switches.md, docs/critical-path-study.md 10.119; off by default): while the
+// front waits for a GPU-written list's cut (WaitListCutSlow), the back hands `consumed` back every 256 words instead of
+// every 4096 or when the ring runs dry, so the front wakes near the cut instead of after everything it published.
+bool ConsumedEarly() {
+    static const bool on = [] {
+        const char* const value = std::getenv("EDEN_CONSUMED_EARLY");
+        const bool enabled = value != nullptr && value[0] == '1';
+        if (enabled) {
+            LOG_INFO(HW_GPU, "[Experiment] EDEN_CONSUMED_EARLY=1: the back hands consumed back every 256 words while "
+                             "the front waits for a list cut");
+        }
+        return enabled;
+    }();
+    return on;
+}
+
 /// EDEN_GPU_SPLIT: '0' off, '1' engine methods on the back, '2' (default) macros on the front too.
 char SplitMode() {
     static const char mode = [] {
@@ -446,8 +462,15 @@ void GpuSplit::WaitListCutSlow() {
     const u64 wait_start = BackStats::Enabled() ? BackStats::Stamp() : 0;
     const u64 sleeps_before = front_sleeps;
     // `consumed` moves in steps (every 4096 words, and all of it when the back runs dry): waiting past the cut only
-    // costs time.
+    // costs time. EDEN_CONSUMED_EARLY: steps of 256 while this flag is up (a hint: the wait itself is unchanged).
+    const bool early = ConsumedEarly();
+    if (early) {
+        front_wants_cut.store(true, std::memory_order_relaxed);
+    }
     WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });
+    if (early) {
+        front_wants_cut.store(false, std::memory_order_relaxed);
+    }
     if (wait_start != 0) {
         BackStats::Add(BackStats::shared.front_slept, front_sleeps - sleeps_before);
         const u64 ticks = BackStats::Stamp() - wait_start;
@@ -693,6 +716,7 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
     // docs/draw-path-plan.md 32.199 (inline_upload_runs=run, always since E1-B): Execute sees the next published word, so a
     // macro's upload word that the next entry continues is held.
     const bool upload_runs = true;
+    const bool consumed_early = ConsumedEarly(); // EDEN_CONSUMED_EARLY (experiment)
     LOG_INFO(HW_GPU, "[InlineUploadRuns] a compute macro's upload words that follow each other in the ring are written as "
                      "one inline upload per 4 KiB page (docs/draw-path-plan.md 32.199)");
     while (!stop_token.stop_requested()) {
@@ -793,7 +817,9 @@ void GpuSplit::BackLoopImpl(std::stop_token stop_token) {
             // Hand ring space back now and then while working through a long batch.
             // Not between a held upload word and the entry that writes it (inline_upload_runs=run): the front reads the
             // position as "the back ran these entries", the word's write included.
-            if (read_position - last_store >= 4096 && read_position != available && !word_held) {
+            const u64 run = read_position - last_store;
+            if (run >= ConsumedEarlyStep && read_position != available && !word_held &&
+                (run >= 4096 || (consumed_early && front_wants_cut.load(std::memory_order_relaxed)))) {
                 StoreConsumed(read_position);
                 last_store = read_position;
             }
