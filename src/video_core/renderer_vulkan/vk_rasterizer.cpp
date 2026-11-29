@@ -2204,6 +2204,22 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     return true;
 }
 
+// EDEN_RENDER_PERIODIC_FLUSH=1 (experiment): R submits on its own schedule while E is ahead too. The cap is still
+// published only at a caught-up moment, so nothing E stamped is freed before its commands ran (CappedTicks,
+// render_thread.h).
+static bool RenderPeriodicFlush() {
+    static const bool on = [] {
+        const char* v = std::getenv("EDEN_RENDER_PERIODIC_FLUSH");
+        const bool enabled = v != nullptr && v[0] == '1';
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_RENDER_PERIODIC_FLUSH=1 (experiment): the render thread "
+                                    "submits while the engine thread is ahead");
+        }
+        return enabled;
+    }();
+    return on;
+}
+
 void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
     // Only with nothing posted after this packet (their stamped ticks would complete before their commands are recorded)
     // and E not preparing one (the gate); otherwise held, counted, and a later packet or a catch-up entry submits.
@@ -2219,6 +2235,8 @@ void RasterizerVulkan::MaybeSubmitAfterPlay(std::uint64_t number) {
         // PD2-E4-B3: caught up with E not preparing: the cap moves to the open tick, which holds this draw's commands.
         capped_ticks.Publish(scheduler.CurrentTick());
         FlushWork();
+    } else if (RenderPeriodicFlush()) {
+        FlushWork(); // no cap: the ticks E stamped since stay held until the next caught-up moment
     } else {
         VideoCommon::RenderView::CheckCounters::Add(VideoCommon::RenderView::checks.flushes_held, 1);
         ++draw_counter;
@@ -3624,13 +3642,49 @@ void RasterizerVulkan::NoteSamplesSyncRange(std::optional<DAddr> address, std::s
     }
 }
 
+bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
+                                               VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    // EDEN_PAYLOAD_QUERY_NO_CATCHUP=1 (experiment): a Payload report that is not a fence is published at once by
+    // PublishEarly on E's guest streamer (R never touches it). It goes on without catching R up when R cannot still
+    // write or read its bytes: no samples report accepted there that R has not run or that has not landed (the maps of
+    // EDEN_EXACT_QUERY_FLUSH, so that key must be on too), and no image, pool or render target a posted packet uses.
+    static const bool on = [] {
+        const char* v = std::getenv("EDEN_PAYLOAD_QUERY_NO_CATCHUP");
+        const bool enabled = v != nullptr && v[0] == '1';
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_PAYLOAD_QUERY_NO_CATCHUP=1 (experiment): Payload reports "
+                                    "clear of R's work run on E without a catch-up (needs EDEN_EXACT_QUERY_FLUSH)");
+        }
+        return enabled;
+    }();
+    if (!on || exact_query_flush == ExactQueryFlushMode::Off || type != VideoCommon::QueryType::Payload ||
+        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence) ||
+        VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) || !render_thread->OnLender() ||
+        render_thread->OnRender() || VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire)) {
+        return false;
+    }
+    const auto& posted = *posted_draws;
+    const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : sizeof(u32);
+    if (posted.rt_marking_uncertain || posted.marks.AnyImage(device_addr, bytes) ||
+        posted.marks.AnyPool(device_addr, bytes) || posted.marks.AnyRenderTarget(device_addr, bytes) ||
+        posted.HasPendingPostedQuery(device_addr, bytes, render_thread->Played()) ||
+        query_cache.HasActiveQueryInRange(device_addr, bytes)) {
+        return false;
+    }
+    query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
+    // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.
+    posted_draws->marks.StampWrite(device_addr, bytes, render_thread->Posted() + 1);
+    return true;
+}
+
 void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
     if (render_thread_on) {
         // docs/draw-path-plan.md 32 (PD-2 E5): E translates (R reads no page table); an address with no translation is
         // dropped, as CounterReport drops it.
         if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
-            device_addr && TryPostQuery(*device_addr, type, flags, payload, subreport)) {
+            device_addr && (TryPostQuery(*device_addr, type, flags, payload, subreport) ||
+                            TryPayloadQueryOnEngine(*device_addr, type, flags, payload, subreport))) {
             return;
         }
     }
@@ -3649,7 +3703,8 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
 
 bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type,
                                      VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
-    if (render_thread_on && TryPostQuery(device_addr, type, flags, payload, subreport)) {
+    if (render_thread_on && (TryPostQuery(device_addr, type, flags, payload, subreport) ||
+                             TryPayloadQueryOnEngine(device_addr, type, flags, payload, subreport))) {
         return true;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
@@ -5207,6 +5262,12 @@ void RasterizerVulkan::FlushWork() {
         flush_at = NATIVE_FLUSH_DRAWS - 1;
     }
 #endif
+    if (RenderPeriodicFlush() && draw_counter >= flush_at) {
+        // Draws held while E was ahead already passed the period: submit now, not at the next check.
+        scheduler.Flush();
+        draw_counter = 0;
+        return;
+    }
     if ((++draw_counter & CHECK_MASK) != CHECK_MASK) {
 #ifndef __ANDROID__
         if (is_native && scheduler.IdleGpuAwaitsWork()) {

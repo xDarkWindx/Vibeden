@@ -2389,6 +2389,15 @@ template <class P>
 void BufferCache<P>::ResolveStorageBinding(size_t memo_stage, u32 index, Binding& binding, bool is_written,
                                            std::vector<MultiRangeSegment>& pool) {
     namespace BackStats = VideoCommon::BackStats;
+    if (binding.device_addr == 0 && (binding.gpu_addr == 0 || binding.size == 0)) {
+        // A disabled slot: FindBuffer answers the null buffer and ResolveMultiRangeStorage leaves no segment, so the
+        // memo lookup and its statistics are skipped (the same result).
+        binding.buffer_id = NULL_BUFFER_ID;
+        binding.segment_first = 0;
+        binding.segment_count = binding.segment_offset = binding.segment_size = 0;
+        binding.segment_written = false;
+        return;
+    }
     auto& memo = storage_resolve_memo[memo_stage][index];
     const bool use_memo = binding_memos_enabled && !Settings::IsGPUFenceBehaviorAccurate();
     VideoCommon::StorageResolveMemoKey key{
