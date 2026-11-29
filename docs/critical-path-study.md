@@ -2452,3 +2452,18 @@ Parei por: fim da entrega.
 | `medio EDEN_POLICY=macro_query_reads=exact` | 20,2 ms | 39,2 | 0 | não |
 
 - No `=2` na placa: `recognized` 11.441/s, `refused (recognition)` 52/s, `drawn (report not landed)` 9.824/s, `ran (report landed)` 1.621/s, `mode reads materialized` 0/s. Pelo critério do handoff, nesse ângulo o `=2` **passa** (não pisca, quadro a até 1 ms do `medio`). A queda a 45,6 ms da tabela de cima, na varredura embaixo da sacada, segue medida; uma partida por braço, ruído não medido nesta cena.
+
+### 10.84 Decisão do usuário: `macro_query_reads=exact` volta a ser o padrão (planejador, 2026-11-29; sobre `bc856fc9`)
+
+- **Decisão (usuário):** "não é uma pescadinha, é uma rave": a imagem certa vence (`AGENTS.md` 1). O padrão volta a
+  `exact`; `stale` fica selecionável. Custo medido (`10.83`, testador, uma partida por braço): +4,9 ms embaixo da sacada
+  (33,2 → 38,1 ms, ruído do `medio` 0,9 ms) e ~+0,5 ms na placa (19,7 → 20,2). O que derrubaria: um caminho que corrija a
+  imagem mais barato que isso.
+- **`EDEN_MACRO_COND_POST` sai inteiro** (`=1`: 61 ms e tela estourada, `10.80`; `=2`: corrige a imagem mas 45,6 ms
+  embaixo da sacada, porque ~98% das chamadas caem em "report não pousou" e a oclusão do jogo fica desligada, `10.83`).
+  Limpeza depois da troca do padrão.
+- **Pedido ao Neon:** recuperar os ~5 ms do `exact` sem piscar. O que já se sabe: a macro `0x142` é a única leitura de
+  report que decide imagem (`10.75`); ~25.000 chamadas/s embaixo da sacada, ~700/s com o report já pousado; "sempre
+  desenhar" custa caro, a espera também. Uma direção: o último resultado já pousado de cada report (por endereço), em vez
+  do valor que estiver na memória ou de esperar; outra: esperar só o pacote que escreve aquele report, não alcançar a
+  Render inteira. O desenho diz o que derruba cada uma.
