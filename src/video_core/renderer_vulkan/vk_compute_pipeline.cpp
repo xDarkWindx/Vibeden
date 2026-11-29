@@ -289,6 +289,9 @@ bool ComputePipeline::Configure(Tegra::Engines::KeplerCompute& kepler_compute,
 
     {
         const VideoCommon::BackStats::SideScope buffers_side{sides_on, VideoCommon::DrawSides::Side::Buffer};
+        if (buffer_cache.UboKeepComputeEnabled()) {
+            buffer_cache.NoteComputeDispatchWrites(buffer_cache.ClassifyComputeWrites(info));
+        }
         buffer_cache.UpdateComputeBuffers();
         buffer_cache.BindHostComputeBuffers();
     }

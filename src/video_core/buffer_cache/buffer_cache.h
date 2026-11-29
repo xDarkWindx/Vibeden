@@ -233,6 +233,19 @@ void BufferCache<P>::TickFrame() {
         LOG_INFO(HW_GPU, "[UniformKeep] verify stats: frame={} checked={} mismatches={}",
                  frame_tick, ubo_verify_checked, ubo_verify_mismatches);
     }
+    if (UboKeepComputeEnabled() && (frame_tick % 600) == 0) {
+        // EDEN_UBO_KEEP_COMPUTE (critical-path-study.md 10.91 item 2), cumulative; dispatches with no keep alive are
+        // not counted. Diagnostic cost: one byte per keep and a few counters.
+        LOG_INFO(HW_GPU,
+                 "[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1 frame={} dispatches preserved={} invalidated: storage-write={} "
+                 "image-write={} global-write={} unclassified={}; avoided UBO copies={}",
+                 frame_tick, ubo_compute_preserved,
+                 ubo_compute_invalidated[static_cast<size_t>(ComputeWriteProof::StorageWrite)],
+                 ubo_compute_invalidated[static_cast<size_t>(ComputeWriteProof::ImageWrite)],
+                 ubo_compute_invalidated[static_cast<size_t>(ComputeWriteProof::GlobalWrite)],
+                 ubo_compute_invalidated[static_cast<size_t>(ComputeWriteProof::Unknown)],
+                 ubo_compute_avoided_copies);
+    }
 }
 
 template <class P>
@@ -1299,7 +1312,26 @@ void BufferCache<P>::UpdateGraphicsBuffers(bool is_indexed, bool geometry) {
 
 template <class P>
 void BufferCache<P>::UpdateComputeBuffers() {
-    InvalidateAllUniformKeeps();
+    // The keeps say "the stream slice still holds the guest bytes at addr". A dispatch can change those bytes only by a
+    // GPU write the fast-uniform guard does not see (an image or global write, or a storage write before it is marked);
+    // CPU, DMA and deletion writes reach NoteUniformWrite on their own. EDEN_UBO_KEEP_COMPUTE keeps them across a
+    // dispatch whose program declares no write; any other dispatch, and an unclassified one, invalidates as before.
+    const ComputeWriteProof proof = std::exchange(next_compute_proof, ComputeWriteProof::Unknown);
+    if (UboKeepComputeEnabled() && kept_uniform_count != 0) {
+        if (proof == ComputeWriteProof::ReadOnly) {
+            ++ubo_compute_preserved;
+            for (auto& stage_slots : uniform_keeps) {
+                for (auto& slot : stage_slots) {
+                    slot.past_compute |= slot.kept;
+                }
+            }
+        } else {
+            ++ubo_compute_invalidated[static_cast<size_t>(proof)];
+            InvalidateAllUniformKeeps();
+        }
+    } else {
+        InvalidateAllUniformKeeps();
+    }
     DrawSides::BufferCacheEntry(DrawSides::Site::BcUpdateComputeBuffers);
     do {
         channel_state->has_deleted_buffers = false;
@@ -2113,6 +2145,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
                             }
                         }
                     } else if (ubo_opt && runtime.RebindKeptUniform(stage, index, device_addr, size)) {
+                        ubo_compute_avoided_copies += keep.past_compute ? 1 : 0;
                         channel_state->fast_bound_uniform_buffers[stage] |= 1u << binding_index;
                         channel_state->uniform_buffer_binding_sizes[stage][binding_index] = size;
                         return;
