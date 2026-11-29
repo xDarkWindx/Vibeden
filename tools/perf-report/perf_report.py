@@ -657,19 +657,23 @@ def analyse(path, args):
         fps = frame_ms = None
         out.append('   no frame CSV for this window: per-frame figures are missing')
     spread = statistics.stdev(per_draw) / statistics.mean(per_draw)
-    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), {statistics.mean(per_draw):.2f} us per draw (lent plus posted) '
-               f'(per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
+    # Busy time over every draw, not a draw's own cost: the busy time also holds compute, clears, macros, uploads and the
+    # waits inside the batch, and the draws are counted lent plus posted.
+    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), back busy per draw {statistics.mean(per_draw):.2f} us '
+               f'(lent plus posted; includes compute, macros and waits inside the batch, not a pure draw cost; '
+               f'per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     if abs(drift) > SETTLING:
-        out.append(f'   WARNING: the window is still settling: back time per draw goes from {per_draw[0]:.2f} to '
+        out.append(f'   WARNING: the window is still settling: back busy per draw goes from {per_draw[0]:.2f} to '
                    f'{per_draw[-1]:.2f} us ({100 * drift:+.0f}%); stay longer in the scene before closing')
     if frame_ms:
         out.append(f'   back thread per frame: busy {busy / 100 * frame_ms:.1f} ms, not busy {(1 - busy / 100) * frame_ms:.1f} ms')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     monotonic = all(b >= a for a, b in zip(per_draw, per_draw[1:])) or all(b <= a for a, b in zip(per_draw, per_draw[1:]))
     if monotonic and abs(drift) > 0.05:
-        out.append(f'   NOT STATIONARY: the time per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
-    out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
+        out.append(f'   NOT STATIONARY: the back busy per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
+    out.append(f'   other busy (the back busy left after the lent draws and the parts the line names; not attributed, and with '
+               f'render_thread=on it can include preparing posted draws): {statistics.mean(r[3] for r in window):.1f}%')
     # A figure whose line the level left out is said, not dropped (absent is not zero), with the level that prints it.
     def outside(needed):
         return f'not in this log{absence_text(levels, groups, needed)}' if below_full(levels) else None

@@ -34,6 +34,10 @@ Since 2026-11-29 the draws/s of the threshold and the back time per draw count e
 (`Back thread:`) plus the ones posted to the render thread (`Render thread:` ... `draws posted`). With `render_thread=on`
 the lent ones alone are a few hundred a second: the scene was never found without `--from`/`--to`, and the time per
 draw read ~100 times too high.
+The figure is printed as `back busy per draw` (it was `us per draw`): it is the back's busy time over those draws, so it
+includes compute, clears, macros, uploads and the waits inside the batch; it is not the cost of a draw alone. `other busy`
+is what is left of the busy time after the parts the log line names; with `render_thread=on` it can include preparing
+posted draws.
 
 After the window it prints the options of the run, read from the configuration the emulator logs when a game starts: a
 fixed list that decides which path is measured (`WATCHED` in the script: video memory mode, ASTC recompression and

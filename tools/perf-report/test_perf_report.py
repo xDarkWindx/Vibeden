@@ -580,9 +580,11 @@ class PostedDraws(unittest.TestCase):
     def test_back_time_per_draw_counts_lent_plus_posted(self):
         # busy 50.0% of a second over 600 + 60000 draws: 500000 us / 60600 = 8.25 us per draw.
         text = self.run_analyse(True, lent=600)
-        m = re.search(r'([\d.]+) us per draw \(lent plus posted\)', text)
+        m = re.search(r'back busy per draw ([\d.]+) us \(lent plus posted; includes compute, macros and waits inside the batch', text)
         self.assertIsNotNone(m, text)
         self.assertAlmostEqual(float(m[1]), 500000 / 60600, delta=0.01)
+        self.assertNotIn(' us per draw', text)  # the old label read as a pure draw cost
+        self.assertIn('can include preparing posted draws', text)
 
     def test_no_render_thread_line_keeps_the_lent_count_and_says_so(self):
         text = self.run_analyse(False)
