@@ -290,7 +290,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/gpu_wait_origins.h` | GW: esperas de GPU fora da trás por origem; puro |
 | `src/video_core/guest_callback_stats.h` | 19.1: chamadas do JIT por núcleo do jogo e sua linha; puro |
 | `src/video_core/unified_memory_eligibility.h` | UM-1 (docs/unified-memory-plan.md 4.2), só estatística: elegibilidade dos bindings à memória do jogo, tabela de páginas escritas e linha; puro |
-| `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); `AnyAcquire`, `SessionCleanMemoGpuEpoch` (10.65.1); puro |
+| `src/video_core/gpu_written_pages.h` | `GpuWrittenPages` (bit pegajoso por página escrita pela GPU), `RangeMemo` (15.13 passo 2); `SessionCleanMemoGpuEpoch` (10.65.1); puro |
 | `src/video_core/held_write_answer.h` | `PlanHeldWrite`, `HeldMirrorAnswer` (draw-path-plan.md 11); puro |
 | `src/video_core/gpu_timestamp.h` | The GPU timestamp of query reports (docs/ocarina-walk-design.md 9.1, P-1). Own port of |
 | `src/video_core/health.h` | R5 (docs/architecture-plan.md 12.6.6): the health signs of a session (`VIDEO_HEALTH_SIGNS`: storage, textures, rejections; `NoteHealth`, only inside failing branches), the translation degradations summed per session (`NoteProgramHealth`, a ledger that counts a program hash once), `BeginHealthSession`, `TakeHealthSnapshot` and `FormatHealth`, the text of the `[Health]` block; pure |

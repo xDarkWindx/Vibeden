@@ -66,11 +66,9 @@ public:
     }
 
     /// The pages [address, address + size) touches became list pages: never eligible again, and their bit goes now.
-    /// The mark and the fence after it are the front's half of the recheck of CompleteHeldAnswers, before the front reads
-    /// the pages (the argument is there). Rare: once per page that becomes a list page.
+    /// The mark is the front's half of the recheck of CompleteHeldAnswers: acq_rel, before the front reads the pages.
     void ListPages(std::uint64_t address, std::uint64_t size) {
-        listed.Mark(address, size, std::memory_order_seq_cst);
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        listed.Mark(address, size, std::memory_order_acq_rel);
         held.Unmark(address, size);
     }
 
@@ -99,24 +97,19 @@ public:
     /// generation; the page can become a list page, and the front take its snapshot, between the answer and the store.
     /// Called after the store on the writing thread: true when a range answered since the last call now touches a list
     /// page (the caller then moves the generation), or when more ranges were answered than kept (conservative).
-    /// Exact by two seq_cst fences in the single total order S (C++20 [atomics.order] 4; docs/critical-path-study.md
-    /// 10.65.1 piece 2): the front does M (the seq_cst Mark of the word in ListPages), then its fence Ff, then reads the
-    /// page for its snapshot; this thread does the store, then its fence Fg (one per call, before the loop), then L, the
-    /// acquire load of the word. If L reads a value before M, then Fg precedes M in S (4.3), so Fg precedes Ff; then a
-    /// snapshot read that missed the store would put Ff before Fg (4.4): impossible, so the snapshot sees the store. If L
-    /// reads M's bit (or later), the generation moves after the store, as before. The load writes nothing, so the words
-    /// stay shared in the guest cores' caches (the fetch_or(0, acq_rel) it replaced took each line exclusive at every
-    /// call). No answer pending: one thread-local read.
+    /// Exact by a read-modify-write pair on the same word of `listed`: the front's acq_rel Mark (ListPages, before its
+    /// snapshot) and this thread's acq_rel fetch_or(0) (AnySynchronized, after the store) are ordered in the word's
+    /// modification order. Front first: the RMW here reads the bit, and the generation moves after the store. This
+    /// first: the front's RMW reads from this release, so the store happens before the front's snapshot reads the page.
+    /// No answer pending: one thread-local read.
     [[nodiscard]] static bool CompleteHeldAnswers() {
         HeldAnswers& answers = PendingHeldAnswers();
         if (answers.count == 0) [[likely]] {
             return false;
         }
         bool listed_now = answers.count > HeldAnswers::Slots;
-        // Fg of the argument above: after the store, before every load of `listed`.
-        std::atomic_thread_fence(std::memory_order_seq_cst);
         for (std::uint32_t i = 0; i < answers.count && i < HeldAnswers::Slots && !listed_now; ++i) {
-            listed_now = answers.mirror->listed.AnyAcquire(answers.ranges[i].address, answers.ranges[i].size);
+            listed_now = answers.mirror->listed.AnySynchronized(answers.ranges[i].address, answers.ranges[i].size);
         }
         answers.count = 0;
         answers.mirror = nullptr;

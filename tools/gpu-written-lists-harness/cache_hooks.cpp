@@ -375,6 +375,8 @@ struct HookCache {
 
     std::vector<std::pair<DAddr, u64>> guest_writes;
     void NoteGuestWrite(DAddr addr, u64 size) { guest_writes.emplace_back(addr, size); }
+    /// 9126e6a9 (Lote 1): the CPU write hooks tell the keep table about their range; no stand-in for it here.
+    void NoteUniformWrite(DAddr, u64) noexcept {}
     void InlineMemoryImplementation(u64 address, std::size_t size, std::span<const u8> bytes) {
         for (std::size_t i = 0; i < size; ++i) {
             host[At(address + i)] = bytes[i];
@@ -1129,14 +1131,14 @@ TEST_CASE("cache hooks: a snapshot taken between the mirror's held answer and th
     }
 }
 
-// ---- docs/critical-path-study.md 10.65.1 piece 2 (LW-B1 without the read-modify-write): the guest's recheck is a seq_cst
-// fence and acquire loads of `listed`, the front's mark a seq_cst read-modify-write and a fence. A store buffering litmus
-// with the real HeldWriteMirror: the guest answers held, stores a word and completes its answer; the front lists the page and
-// reads the word. Forbidden: the guest misses the list page AND the front misses the store (the snapshot would be used
-// with the store lost). On x86 the guest's fence is what forbids it: without it the store waits in the store buffer while
-// the load of `listed` passes it (the mutant `held-recheck-no-fence` is killed here). The front's fence cannot be shown on
-// x86 (its locked read-modify-write is already a full barrier); it is the C++ half of the argument
-// (HeldWriteMirror::CompleteHeldAnswers).
+// ---- docs/critical-path-study.md 10.65.1 piece 2 (LW-B1): the guest's recheck is a fetch_or(0, acq_rel) on the word of
+// `listed` (AnySynchronized), the front's mark an acq_rel read-modify-write (ListPages), both on the same word. A store
+// buffering litmus with the real HeldWriteMirror: the guest answers held, stores a word and completes its answer; the
+// front lists the page and reads the word. Forbidden: the guest misses the list page AND the front misses the store (the
+// snapshot would be used with the store lost). On x86 the locked read-modify-write of the guest is what forbids it:
+// replaced by a relaxed load, the store waits in the store buffer while the load passes it (the mutant
+// `held-recheck-relaxed-load` is killed here). 10.86 kept this path (the fence and acquire-load variant, 10.85
+// EXP35-B1, raced on the bytes of the list).
 
 TEST_CASE("LW-B1 recheck: a guest that misses the list page never hides its store from the front (10.65.1 piece 2)",
           "[gpu-written-hooks][lw-b1-fence]") {
