@@ -421,6 +421,9 @@ def health_lines(lines):
     else:
         changed = [f'{m[1]}={m[2]} (origin {m[3]})' for m in POLICY_ENTRY.finditer(effective[-1]) if m[3].strip() != 'default']
         out.append('   health policies not at their default origin: ' + (', '.join(changed) or 'none'))
+        # The values too: a build that changed a default shows (macro_query_reads=stale against =exact) though both origins
+        # say "default".
+        out.append('   health policies effective values: ' + ', '.join(f'{m[1]}={m[2]}' for m in POLICY_ENTRY.finditer(effective[-1])))
     return out + session_health_lines(lines)
 
 

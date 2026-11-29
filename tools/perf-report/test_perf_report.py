@@ -294,7 +294,12 @@ class HealthSigns(unittest.TestCase):
                 'experimental: y; boundary: process), native_table_pointers=off (origin: per-game; z)')
         text = health([rep(5), line])
         self.assertIn('contained_images=keep (origin EDEN_POLICY), native_table_pointers=off (origin per-game)', text)
-        self.assertNotIn('held_write_grain', text)
+        self.assertNotIn('held_write_grain', text.split('not at their default origin: ')[1].split('\n')[0])
+        # the values of all of them, so two builds with other defaults differ even with every origin "default"
+        self.assertIn('effective values: held_write_grain=grain-4, contained_images=keep, native_table_pointers=off', text)
+        other = health([rep(5), line.replace('held_write_grain=grain-4', 'held_write_grain=grain-8')])
+        self.assertIn('held_write_grain=grain-8', other)
+        self.assertNotIn('held_write_grain=grain-4', other)
         self.assertIn('no "[Policy] effective" line', health([rep(5)]))
         self.assertIn('not at their default origin: none', health([rep(5), line.replace('EDEN_POLICY', 'default').replace('per-game', 'default')]))
 

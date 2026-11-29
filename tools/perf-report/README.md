@@ -62,7 +62,9 @@ reports but this build never printed that field (the 7.9.50 fields and the
 `slot unmapped` reason of `null so far`, inventory 7.9.59, in older logs), or `not in this log (level L, groups G): ...` when the report headers say a level below `full` (it names the level and the groups, not the cause), and a log with no `Back thread:` report says `statistics off` for those instead of printing zeros. The warnings
 (untracked global accesses, `Software HMMA requires`, `Lane operation in a ... program`, `Storage buffer limit`, the
 form-bit warnings, `... is past the pool`, `Buffer-backed texture entry`) are counted with or without the statistics.
-Policies: the last `[Policy] effective` line, every entry whose origin is not `default`.
+Policies: the last `[Policy] effective` line, every entry whose origin is not `default`, and then the effective value of
+every entry (`health policies effective values:`), so two builds that changed a default (`macro_query_reads=stale` against
+`=exact`) differ in the summary even when every origin is `default`.
 
 ## Shaders (`--summary`, docs/speed-round.md V4.3)
 
