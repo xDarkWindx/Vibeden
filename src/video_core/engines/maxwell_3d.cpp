@@ -35,7 +35,6 @@
 #include "video_core/gpu_written_pages.h"
 #include "video_core/ring_shortcuts.h"
 #include "video_core/macro_read_md_memory.h"
-#include "video_core/macro_cond_post.h"
 #include "video_core/macro_on_back.h"
 #ifdef ARCHITECTURE_x86_64
 #include "video_core/macro_turing_jit.h"
@@ -88,8 +87,6 @@ struct Maxwell3D::FrontState {
     VideoCommon::MacroOnBack::PlanTable plans;
     VideoCommon::MacroOnBack::FrontEscapes escapes;
     u32 verify_count{}; ///< verify checks one call in four
-    /// EDEN_MACRO_COND_POST (macro_cond_post.h): the recognition's cache.
-    VideoCommon::MacroCondPost::FrontCache cond_post;
 };
 
 // macro_on_back: the back's side (video_core/macro_on_back.h). Created by the front before the first call it queues; it
@@ -979,90 +976,6 @@ bool FrontHandledOutsideDrawManager(u32 method) {
 
 namespace LI = VideoCommon::ListIndirect;
 
-/// docs/critical-path-study.md 10.76 step 1 and 10.79 (EDEN_MACRO_COND_POST, macro_cond_post.h), the front: whether this
-/// call of the macro at `start` is the report comparison. `ok` false with no reason: not a candidate (not counted). A
-/// non-candidate costs one lookup; a candidate one sandboxed run (in place of its own), and the seven-probe proof once per
-/// code generation and value it sets on equal words.
-VideoCommon::MacroCondPost::Recognized CondPostRecognize(VideoCommon::MacroCondPost::FrontCache& cache,
-                                                         TuringMacroInterpreter& interpreter, const MacroEngine& engine,
-                                                         u32 start, std::span<const u32> params, bool replay) {
-    namespace CP = VideoCommon::MacroCondPost;
-    namespace ME = Tegra::MacroEffects;
-    static const bool announced = [] {
-        if (VideoCommon::MacroCondPost::Mode() == 2) {
-            LOG_INFO(HW_GPU, "[MacroCondPost] on, mode 2 (EDEN_MACRO_COND_POST=2, docs/critical-path-study.md 10.81): a "
-                             "macro recognized as the report comparison is decided on the back: drawn when the report "
-                             "has not landed, read exactly when it has; counters on the Render thread line");
-        } else {
-            LOG_INFO(HW_GPU, "[MacroCondPost] on, mode 1 (EDEN_MACRO_COND_POST=1, docs/critical-path-study.md 10.76 and "
-                             "10.79): a macro recognized as the report comparison sends render_enable IfEqual/IfNotEqual "
-                             "and the render thread resolves it on the GPU; counters on the Render thread line");
-        }
-        return true;
-    }();
-    (void)announced;
-    const std::span<const ME::Instruction> code{engine.native_decoded_code};
-    const u64 generation = engine.native_code_generation;
-    if (cache.generation != generation) {
-        cache.generation = generation;
-        cache.entries.clear();
-    }
-    auto [it, inserted] = cache.entries.try_emplace(start);
-    CP::Entry& entry = it->second;
-    if (inserted) {
-        const char* reason = nullptr;
-        entry.filter = CP::Classify(ME::Analyze(code, start), reason);
-        if (entry.filter != CP::Filter::NoDma) {
-            static Common::LogBudget budget{32};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_INFO(HW_GPU, "[MacroCondPost] macro at {:#x} (code generation {}) reads memory: {}{}; {} in this session",
-                         start, generation, entry.filter == CP::Filter::Candidate ? "candidate" : "not a candidate, ",
-                         reason != nullptr ? reason : "", note.total);
-            }
-        }
-    }
-    CP::Recognized out;
-    if (entry.filter != CP::Filter::Candidate) {
-        out.reason = nullptr;
-        return out;
-    }
-    if (replay) {
-        out.reason = "shadow RAM replay";
-        return out;
-    }
-    out = CP::Probe(interpreter, code, start, params, 1);
-    if (!out.ok) {
-        return out;
-    }
-    const u8 bit = out.if_equal ? 2 : 1;
-    if ((entry.proven & bit) != 0) {
-        return out;
-    }
-    if ((entry.refused & bit) != 0) {
-        out.ok = false;
-        out.reason = "the comparison proof failed for this value";
-        return out;
-    }
-    const CP::Recognized proof = CP::Probe(interpreter, code, start, params, CP::ProbeCount);
-    const bool proven = proof.ok && proof.address == out.address && proof.if_equal == out.if_equal;
-    if (proven) {
-        entry.proven = static_cast<u8>(entry.proven | bit);
-    } else {
-        entry.refused = static_cast<u8>(entry.refused | bit);
-    }
-    static Common::LogBudget budget{32};
-    if (const auto note = budget.Next(); note.log) {
-        LOG_INFO(HW_GPU, "[MacroCondPost] macro at {:#x} (code generation {}), {}: {}{}; {} in this session", start,
-                 generation, out.if_equal ? "IfEqual" : "IfNotEqual", proven ? "recognized" : "not recognized, ",
-                 proven ? "" : (proof.reason != nullptr ? proof.reason : "a different address or value"), note.total);
-    }
-    if (!proven) {
-        out.ok = false;
-        out.reason = "the comparison proof failed for this value";
-    }
-    return out;
-}
-
 /// docs/critical-path-study.md 8.6, SL-5: a 3D macro call as LI::DrawFront sees it (its Context). `Write` sends a write
 /// of the macro, `Set` a draw parameter read back (a plain method write on the front and the back).
 template <typename Write, typename Set>
@@ -1560,36 +1473,6 @@ void Maxwell3D::FrontCallMultiMethod(Core::System& system, VideoCommon::GpuSplit
     }
 }
 
-std::optional<u32> Maxwell3D::FrontCondPostModeRead(VideoCommon::GpuSplit& split, FrontState& fs) {
-    namespace CP = VideoCommon::MacroCondPost;
-    // Still the comparison sent? Any later write of the register (a method or another macro) ends it.
-    const u32 current = fs.owner.Any() ? FrontOwnedRegister(split, fs, CP::RenderEnableMode) : fs.regs[CP::RenderEnableMode];
-    if (current != fs.cond_post.pending_written) {
-        fs.cond_post.pending = false;
-        return std::nullopt;
-    }
-    if (fs.cond_post.materialized) {
-        return fs.cond_post.materialized_value;
-    }
-    // The exact True/False at this point, as macro_query_reads=exact reads it: the back runs everything sent, then a read
-    // outside MacroQueryReadScope (FlushRegion catches R up and flushes the reports).
-    split.Drain(VideoCommon::BackStats::DrainMacroMemory);
-    Regs::ReportSemaphore::Compare cmp{};
-    memory_manager.ReadBlock(fs.cond_post.pending_address, &cmp, sizeof(cmp));
-    const bool equal = cmp.initial_sequence == cmp.current_sequence && cmp.initial_mode == cmp.current_mode;
-    const u32 value = equal == fs.cond_post.pending_if_equal ? CP::ModeTrue : CP::ModeFalse;
-    fs.cond_post.materialized = true;
-    fs.cond_post.materialized_value = value;
-    CP::counters.mode_reads_materialized.fetch_add(1, std::memory_order_relaxed);
-    static Common::LogBudget budget{8};
-    if (const auto note = budget.Next(); note.log) {
-        LOG_WARNING(HW_GPU, "[MacroCondPost] a macro read render_enable.mode over a posted comparison: answered {} by an "
-                            "exact read of {:#x} (the back drained); {} in this session",
-                    value == CP::ModeTrue ? "True" : "False", fs.cond_post.pending_address, note.total);
-    }
-    return value;
-}
-
 void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split,
                               FrontState& fs, std::span<const u32> params) {
     const u32 method = fs.executing_macro;
@@ -1597,16 +1480,7 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     auto& engine = GetNativeMacroEngine();
     const auto positions = GetNativeMacroPositions();
     const u32 start = positions[((method - MacroRegistersStart) >> 1) % positions.size()];
-    // docs/critical-path-study.md 10.76 (EDEN_MACRO_COND_POST): a recognized call is neither run nor queued to the back.
-    VideoCommon::MacroCondPost::Recognized cond_post{};
-    if (VideoCommon::MacroCondPost::Enabled()) [[unlikely]] {
-        cond_post = CondPostRecognize(fs.cond_post, native_interpreter, engine, start, params,
-                                      fs.control == Regs::ShadowRamControl::Replay);
-        if (!cond_post.ok && cond_post.reason != nullptr) {
-            VideoCommon::MacroCondPost::counters.refused_recognition.fetch_add(1, std::memory_order_relaxed);
-        }
-    }
-    if (!cond_post.ok && fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
+    if (fs.on_back != VideoCommon::MacroOnBack::Mode::Off) [[unlikely]] {
         if (FrontRunOnBack(system, split, fs, start, params)) {
             return;
         }
@@ -1614,11 +1488,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const auto read = [this, &split, &fs](u32 address) {
         if (address >= Regs::NUM_REGS) {
             return 0U;
-        }
-        if (address == VideoCommon::MacroCondPost::RenderEnableMode && fs.cond_post.pending) [[unlikely]] {
-            if (const auto value = FrontCondPostModeRead(split, fs)) {
-                return *value;
-            }
         }
         if (fs.owner.Any()) [[unlikely]] {
             return FrontOwnedRegister(split, fs, address); // macro_on_back: a back-run call's register
@@ -1748,38 +1617,6 @@ void Maxwell3D::FrontRunMacro(Core::System& system, VideoCommon::GpuSplit& split
     const MemoryReadView memory_read{memory_read_fn};
     auto& dram = native_interpreter.dram;
     const auto result = [&] {
-        if (cond_post.ok) [[unlikely]] {
-            // The macro's effect as the back's render_enable comparison at the address it would read; the address
-            // registers are put back (the macro never writes them). Queued before the mode write is sent.
-            namespace CP = VideoCommon::MacroCondPost;
-            const auto current = [&](u32 address) {
-                return fs.owner.Any() ? FrontOwnedRegister(split, fs, address) : fs.regs[address];
-            };
-            const u32 old_high = current(CP::RenderEnableHigh);
-            const u32 old_low = current(CP::RenderEnableLow);
-            if (cond_post_queue.Push(cond_post.address, cond_post.if_equal)) {
-                const u32 mode = cond_post.if_equal ? CP::ModeIfEqual : CP::ModeIfNotEqual;
-                emit(CP::RenderEnableHigh, static_cast<u32>(cond_post.address >> 32));
-                emit(CP::RenderEnableLow, static_cast<u32>(cond_post.address));
-                emit(CP::RenderEnableMode, mode);
-                emit(CP::RenderEnableHigh, old_high);
-                emit(CP::RenderEnableLow, old_low);
-                fs.cond_post.pending = true;
-                fs.cond_post.pending_address = cond_post.address;
-                fs.cond_post.pending_if_equal = cond_post.if_equal;
-                fs.cond_post.pending_written = mode;
-                fs.cond_post.materialized = false;
-                CP::counters.recognized.fetch_add(1, std::memory_order_relaxed);
-                return TuringMacroInterpreter::Result{true, start, params.size(), {}};
-            }
-            CP::counters.refused_recognition.fetch_add(1, std::memory_order_relaxed);
-            static Common::LogBudget budget{8};
-            if (const auto note = budget.Next(); note.log) {
-                LOG_WARNING(HW_GPU, "[MacroCondPost] the queue to the back is full (the back never matched its head): "
-                                    "the macro at {:#x} runs as before; {} in this session",
-                            start, note.total);
-            }
-        }
         // SL-5 (gpu_written_lists=indirect), the draw kind: the call prepared for a carried entry runs tagged.
         if (list_draw_front != nullptr) [[unlikely]] {
             if (FrontRunCarriedDraw(split, fs, start, params, emit)) {

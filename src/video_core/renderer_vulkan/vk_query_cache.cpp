@@ -1578,32 +1578,6 @@ void QueryCacheRuntime::HostConditionalRenderingCompareBCImpl(DAddr address, boo
     }
 }
 
-bool QueryCacheRuntime::CanInstallReportCompare() const {
-    const auto driver = impl->device.GetDriverID();
-    if (driver == VK_DRIVER_ID_QUALCOMM_PROPRIETARY || driver == VK_DRIVER_ID_ARM_PROPRIETARY ||
-        driver == VK_DRIVER_ID_MESA_TURNIP) {
-        return false; // as the comparators below: the CPU answers on these drivers
-    }
-    return impl->device.IsExtConditionalRendering();
-}
-
-void QueryCacheRuntime::HostConditionalRenderingCompareResolved(VkBuffer src, u32 offset, bool is_equal) {
-    // The tail of HostConditionalRenderingCompareBCImpl, with the source already prepared by the posted WFI.
-    const bool was_running = impl->is_hcr_running;
-    if (was_running) {
-        PauseHostConditionalRendering();
-    }
-    impl->conditional_resolve_pass->Resolve(*impl->hcr_resolve_buffer, src, offset, false);
-    impl->hcr_setup.buffer = *impl->hcr_resolve_buffer;
-    impl->hcr_setup.offset = 0;
-    impl->hcr_setup.flags = is_equal ? 0 : VK_CONDITIONAL_RENDERING_INVERTED_BIT_EXT;
-    impl->hcr_is_set = true;
-    impl->is_hcr_running = false;
-    if (was_running) {
-        ResumeHostConditionalRendering();
-    }
-}
-
 bool QueryCacheRuntime::HostConditionalRenderingCompareValue(VideoCommon::LookupData object_1,
                                                              [[maybe_unused]] bool qc_dirty) {
     const auto driver = impl->device.GetDriverID();

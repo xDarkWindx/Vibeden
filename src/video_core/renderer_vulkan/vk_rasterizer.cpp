@@ -71,7 +71,6 @@
 #include "video_core/render_thread.h"
 #include "video_core/gpu_written_pages.h"
 #include "video_core/render_pages.h"
-#include "video_core/macro_cond_post.h"
 #include "video_core/render_view.h"
 #include "video_core/session_lifecycle.h"
 #include "video_core/mesh_stats.h"
@@ -581,7 +580,6 @@ struct RasterizerVulkan::PostedSlot {
     /// with off); R runs its PrepareCounter by this bit (E2SamplesBudget::RenderPrepares).
     bool zpass_charged{true};
     std::vector<WfiSyncTarget> wfi_targets;
-    MacroCondCompare cond{}; ///< WaitForIdle: EDEN_MACRO_COND_POST's comparison, resolved after the sync
     struct QueryArgs {
         DAddr address{};
         VideoCommon::QueryType type{};
@@ -2347,9 +2345,6 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
     // it (a samples drain, PrepareCounter's Finish) may publish the cap when nothing was posted after it.
     VideoCommon::RenderThread::RenderCap::Played played;
     if (slot.kind == RV::PacketKind::WaitForIdle) {
-        if (slot.cond.active && scheduler.IsRenderPassActive()) [[unlikely]] {
-            VideoCommon::MacroCondPost::counters.pass_breaks.fetch_add(1, std::memory_order_relaxed);
-        }
         VideoCommon::RenderThread::PublishHaltOnFailure([&] {
             RV::PlayPostedWfi(
                 [&] { PlayCarried(slot); },
@@ -2359,12 +2354,7 @@ void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
                     query_cache_runtime.NotifyWFISamplesOnly(slot.wfi_targets);
                     buffer_cache.runtime.RecordWfiTargets(slot.wfi_targets);
                 },
-                [&] {
-                    RecordWfiBarrier();
-                    if (slot.cond.active) [[unlikely]] {
-                        PlayMacroCondCompare(slot);
-                    }
-                },
+                [&] { RecordWfiBarrier(); },
                 [&] { played.Done(); });
         });
         MaybeSubmitAfterPlay(slot.number);
@@ -4430,110 +4420,7 @@ void RasterizerVulkan::FlushAndInvalidateRegion(DAddr addr, u64 size,
     InvalidateRegion(addr, size, which);
 }
 
-void RasterizerVulkan::PlayMacroCondCompare(const PostedSlot& slot) {
-    namespace RV = VideoCommon::RenderView;
-    // The words +0..+23 of the report, as the WFI's sync just left them in the buffer E prepared for their page.
-    const auto* const target =
-        RV::FindWfiSyncTarget(std::span<const WfiSyncTarget>{slot.wfi_targets}, slot.cond.address, 24);
-    if (target == nullptr) [[unlikely]] {
-        // E noted the report's pages in this WFI's ranges, so this is a defect: the draws after it render unconditionally.
-        const u64 seen = VideoCommon::MacroCondPost::counters.target_misses.fetch_add(1, std::memory_order_relaxed);
-        if (seen < 8) {
-            LOG_ERROR(Render_Vulkan, "[MacroCondPost] no WFI target holds the report at {:#x}: the predicate was not "
-                                     "installed (the draws after it render unconditionally)",
-                      slot.cond.address);
-        }
-        query_cache_runtime.EndHostConditionalRendering();
-        return;
-    }
-    query_cache_runtime.HostConditionalRenderingCompareResolved(
-        target->handle, static_cast<u32>(target->offset + (slot.cond.address - target->first)), slot.cond.if_equal);
-}
-
-bool RasterizerVulkan::TryPostMacroCondCompare(GPUVAddr address, bool if_equal) {
-    if (!render_thread_on || !query_cache_runtime.CanInstallReportCompare()) {
-        return false;
-    }
-    // The 24 bytes must be one device range (R resolves them from one buffer).
-    const auto device_addr = gpu_memory->GpuToCpuAddress(address);
-    const auto device_last = gpu_memory->GpuToCpuAddress(address + 23);
-    if (!device_addr || !device_last || *device_last != *device_addr + 23) {
-        return false;
-    }
-    // The report's words join the WFI's ranges: its sync brings their latest values into the buffer R resolves from.
-    NoteSamplesSyncRange(*device_addr, 8);
-    NoteSamplesSyncRange(*device_addr + 8, 8);
-    NoteSamplesSyncRange(*device_addr + 16, 8);
-    const MacroCondCompare compare{.active = true, .address = *device_addr, .if_equal = if_equal};
-    return TryPostWaitForIdle(&compare);
-}
-
-bool RasterizerVulkan::AccelerateMacroCondStale(GPUVAddr address, bool use_render_enable) {
-    namespace CP = VideoCommon::MacroCondPost;
-    namespace RV = VideoCommon::RenderView;
-    if (!use_render_enable) {
-        // The override decides; as the slow path: R caught up, no predicate.
-        CatchUpRender(RV::CatchUpSite::Query);
-        query_cache_runtime.EndHostConditionalRendering();
-        hcr_may_be_active = false;
-        return false;
-    }
-    // docs/critical-path-study.md 10.81: the macro's 24-byte read, decided as FlushRegion decides it for the macro's own
-    // read (DecideMacroQueryRead, here on E, the thread that runs the back's methods). Only with macro_query_reads=stale,
-    // the policy that feeds the marks it reads; otherwise every call reads exactly.
-    bool stale = false;
-    if (macro_query_reads_stale) {
-        const auto device_addr = gpu_memory->GpuToCpuAddress(address);
-        const auto device_last = gpu_memory->GpuToCpuAddress(address + 23);
-        if (device_addr && device_last && *device_last == *device_addr + 23) {
-            const RV::MacroQueryReadScope macro_read;
-            stale = MacroQueryReadIsStale(*device_addr, 24);
-        }
-    }
-    if (stale) {
-        // The report has not landed: draw (render_enable True) instead of a value that may be a frame old. A region R
-        // may have open ends first, in stream order.
-        if (hcr_may_be_active) {
-            if (PostedSlot* const slot = BeginPostedPacket(); slot != nullptr) {
-                slot->kind = RV::PacketKind::EndConditionalRendering;
-                EndPostedPacket(*slot);
-            } else {
-                CatchUpRender(RV::CatchUpSite::Query);
-                query_cache_runtime.EndHostConditionalRendering();
-            }
-            hcr_may_be_active = false;
-        }
-        maxwell3d->regs.render_enable.mode = Maxwell::RenderEnable::Mode::True;
-        CP::counters.drawn.fetch_add(1, std::memory_order_relaxed);
-        return false; // ProcessQueryCondition reads True
-    }
-    // Landed (or not decidable): R caught up, no predicate; ProcessQueryCondition reads the words exactly.
-    CP::counters.ran.fetch_add(1, std::memory_order_relaxed);
-    CatchUpRender(RV::CatchUpSite::Query);
-    query_cache_runtime.EndHostConditionalRendering();
-    hcr_may_be_active = false;
-    return false;
-}
-
-bool RasterizerVulkan::AccelerateMacroCondCompare(GPUVAddr address, bool if_equal, bool use_render_enable) {
-    namespace CP = VideoCommon::MacroCondPost;
-    if (use_render_enable) {
-        if (TryPostMacroCondCompare(address, if_equal)) {
-            hcr_may_be_active = true;
-            CP::counters.posted.fetch_add(1, std::memory_order_relaxed);
-            return true;
-        }
-        CP::counters.refused_predicate.fetch_add(1, std::memory_order_relaxed);
-    }
-    // Never the comparator's shortcut (vk_query_cache.cpp HostConditionalRenderingCompareValues renders every draw below
-    // gpu_accuracy High): R caught up and no predicate, so ProcessQueryCondition's read of the words is exact.
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
-    query_cache_runtime.EndHostConditionalRendering();
-    hcr_may_be_active = false;
-    return false;
-}
-
-bool RasterizerVulkan::TryPostWaitForIdle(const MacroCondCompare* compare) {
+bool RasterizerVulkan::TryPostWaitForIdle() {
     namespace RV = VideoCommon::RenderView;
     namespace RT = VideoCommon::RenderThread;
     RT::ThrowIfFatalHalt();
@@ -4566,7 +4453,6 @@ bool RasterizerVulkan::TryPostWaitForIdle(const MacroCondCompare* compare) {
     }
 
     slot->kind = RV::PacketKind::WaitForIdle;
-    slot->cond = compare != nullptr ? *compare : MacroCondCompare{};
     slot->wfi_targets.clear();
     const auto ranges = pages.Empty() ? std::vector<RV::WfiSyncPages::Range>{} : pages.Coalesce();
     if (render_thread->CaughtUp()) {
@@ -4810,21 +4696,6 @@ bool RasterizerVulkan::AccelerateConditionalRendering() {
         case RV::AcrKind::Conditional: RV::CheckCounters::Add(RV::checks.acr_conditional, 1); break;
         case RV::AcrKind::CompareValues: RV::CheckCounters::Add(RV::checks.acr_compare_values, 1); break;
         case RV::AcrKind::Unknown: break; // answered by the slow path's default: false
-        }
-    }
-    if (VideoCommon::MacroCondPost::Enabled() &&
-        (render_mode == static_cast<u32>(Maxwell::RenderEnable::Mode::IfEqual) ||
-         render_mode == static_cast<u32>(Maxwell::RenderEnable::Mode::IfNotEqual))) [[unlikely]] {
-        // docs/critical-path-study.md 10.76: a comparison the split's front sent in place of a recognized macro.
-        const bool if_equal = render_mode == static_cast<u32>(Maxwell::RenderEnable::Mode::IfEqual);
-        const GPUVAddr address = regs.render_enable.Address();
-        if (maxwell3d->TakeMacroCondPost(address, if_equal)) {
-            const bool use_render_enable =
-                regs.render_enable_override == Maxwell::RenderEnable::Override::UseRenderEnable;
-            if (VideoCommon::MacroCondPost::Mode() == 2) {
-                return AccelerateMacroCondStale(address, use_render_enable);
-            }
-            return AccelerateMacroCondCompare(address, if_equal, use_render_enable);
         }
     }
     if (render_thread_on) {

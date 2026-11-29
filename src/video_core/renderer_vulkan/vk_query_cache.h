@@ -58,13 +58,6 @@ public:
                                                VideoCommon::LookupData object_2, bool qc_dirty,
                                                bool equal_check);
 
-    /// docs/critical-path-study.md 10.76 (EDEN_MACRO_COND_POST), E: whether HostConditionalRenderingCompareResolved
-    /// installs a predicate here (the extension, and not a driver the comparators leave to the CPU).
-    [[nodiscard]] bool CanInstallReportCompare() const;
-    /// EDEN_MACRO_COND_POST, R: resolves the 64-bit comparison of +0 and +16 at `src` + `offset` (words already synced
-    /// there) and installs it as the predicate, at every gpu_accuracy (no shortcut that renders every draw).
-    void HostConditionalRenderingCompareResolved(VkBuffer src, u32 offset, bool is_equal);
-
     VideoCommon::StreamerInterface* GetStreamerInterface(VideoCommon::QueryType query_type);
 
     void Bind3DEngine(Tegra::Engines::Maxwell3D* maxwell3d);
