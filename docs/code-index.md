@@ -33,6 +33,7 @@ o seu índice em `docs/README.md`.
 | Índice e regras dos logs guardados | `logs_index.py --check` | `tools/logs-index/` |
 | Perfil de CPU do Visual Studio em JSON | `diagsession_json.py` | `tools/diagsession-json/` |
 | Build do MSVC aproximado na nuvem | `msvc-check/run.sh` | `tools/msvc-check/` |
+| Compilação do frontend Qt (`src/yuzu`) na nuvem, o que o `msvc-check` pula | `qt-check/run.sh` | `tools/qt-check/` |
 | Portes de fork já levantados | a lista por item, com SHA | `docs/perf-ledger.md` 6 e 6.1; `docs/future-optimizations-plan.md` 9 |
 
 ## 2. Código nosso em `src/`, por pasta (gerado e conferido por `tools/code-index`)
@@ -388,6 +389,7 @@ Comandos e cobertura em `tools/README.md`.
 | Ferramenta | O que é | Arquivos |
 | --- | --- | --- |
 | `qt-library-harness` | Biblioteca Qt e Propriedades. | `tools/qt-library-harness/library.cpp`, `tools/qt-library-harness/properties.cpp`, `tools/qt-library-harness/theme.cpp`, `tools/qt-library-harness/qt_lint.py`, `tools/qt-library-harness/run.sh` |
+| `qt-check` | g++ `-fsyntax-only` of the Qt frontend (`src/yuzu`), which `msvc-check` skips (`qt-check/README.md`). | `tools/qt-check/run.sh` |
 | `theme-manifest-harness` | Leitor, resolução de variantes/larguras e descoberta de pacotes de tema sem Qt. | `tools/theme-manifest-harness/manifest.cpp`, `tools/theme-manifest-harness/run.sh`, `tools/theme-manifest-harness/schema_check.py`, `tools/theme-manifest-harness/path_lint.py` |
 | `windows` | build, deploy, rodadas e logs no Windows do usuário (`vibeden.ps1`, perfis do `vibeden.local.psd1`; `tools/windows/README.md`) | `tools/windows/vibeden.local.example.psd1` |
 | `nx2-audio-harness` | — | `tools/nx2-audio-harness/fakes/audio_core/audio_core.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink.h`, `tools/nx2-audio-harness/fakes/audio_core/sink/sink_stream.h`, `tools/nx2-audio-harness/fakes/common/logging.h`, `tools/nx2-audio-harness/fakes/common/string_util.h`, `tools/nx2-audio-harness/fakes/core/core.h`, `tools/nx2-audio-harness/fakes/core/core_timing.h`, `tools/nx2-audio-harness/fakes/core/hle/kernel/k_event.h`, `tools/nx2-audio-harness/fakes/core/hle/service/audio/errors.h`, `tools/nx2-audio-harness/fakes/core/hle/service/ipc_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/kernel_helpers.h`, `tools/nx2-audio-harness/fakes/core/hle/service/service.h`, `tools/nx2-audio-harness/fakes/core/memory.h`, `tools/nx2-audio-harness/fakes/fmt/ranges.h` |
