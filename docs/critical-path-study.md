@@ -2507,3 +2507,24 @@ sobre a perda da relação de sincronização vem da leitura do contrato e do ca
   modos `collect-*`, que saíram (`10.73`); no `mirror` o ganho nunca foi medido, e a barreira nova roda em todo registro
   (`10.85`, EXP35-D1). O teste de duas threads (litmus do LW-B1) fica, com o `fetch_or`.
 - O que derrubaria: uma medida no `mirror` que mostre custo do `fetch_or` acima de 1 ms no FE.
+
+### 10.87 Relato: a peça 2 do EXP35 volta ao caminho antigo (codador, 2026-11-29; `3243d04e`, sobre `6697525a`)
+
+Item: EXP35-B1 (10.85), decisão 10.86. Branch `coder/revert-exp35-piece2`, sem push. Peça 1 (`3db0dde`) intacta.
+
+- **Feito.** Revert de `6d26a58`: `HeldWriteMirror::ListPages` volta a `acq_rel` sem o fence; o recheck
+  (`CompleteHeldAnswers`) volta a `GpuWrittenPages::AnySynchronized` com `fetch_or(0, acq_rel)`; `AnyAcquire` e o fence do
+  recheck apagados (busca em `src/` e `tools/`: 0 ocorrências). Conflito só em `cache_hooks.cpp` (a limpeza de 10.74 tirou o
+  teste `collect-*` que o revert recolocaria: descartado); o litmus de duas threads (`[lw-b1-fence]`) fica contra o `fetch_or`.
+  `mutants.py` volta aos `any-synchronized-*` (5); `hooks_mutants.py`: `held-recheck-reads-held-bits` e
+  `any-synchronized-inverted` no caminho antigo, `held-recheck-no-fence` e `any-acquire-inverted` saem, entra
+  `held-recheck-relaxed-load` (o `fetch_or` trocado por `load` relaxado).
+- **Fora do pedido, no mesmo commit.** O `cache_hooks.cpp` não compilava desde `9126e6a9` (Lote 1: `WriteMemory` e os ganchos
+  chamam `NoteUniformWrite`, que o substituto não tinha); acrescentei um `NoteUniformWrite` vazio ao substituto.
+- **Verificado.** `gpu-written-lists-harness`: puros 98 casos (63 096 960 asserções) x 6 execuções, ganchos 23 casos
+  (583 413) x 6 (`-O2` e ASan+UBSan, declarada e sementes 11 e 12). Mutantes: 5 de `hooks_mutants.py` mortos (o
+  `held-recheck-relaxed-load` morre só no litmus, `cache_hooks.cpp:1193`); 5 `any-synchronized-*` de `mutants.py` mortos,
+  controle 0/12. `list-diag-harness` 3 builds x 2 grãos, 137 casos, os 3 `[!shouldfail]` falham como esperado.
+  `policy-harness` 124 casos (1917), 6 execuções. `msvc-check` 0 achados.
+- **Não rodou:** Windows, jogo, A/B do `mirror` (EXP35-D1 segue aberto: só reabre com medida acima de 1 ms no FE);
+  a bateria inteira de mutantes (só os que cobrem o código tocado); TSan do litmus (a sonda do revisor em 10.85 é dele).
