@@ -447,8 +447,10 @@ private:
     bool front_macros{};
     std::unique_ptr<u64[]> ring;
 
-    // Front side.
-    u64 write_position{};
+    // Front side. Its own cache lines: the front writes write_position at every Commit, and the back reads `system` and
+    // `ring` above at every entry (Execute's indirect calls make it reload them); sharing a line with the back's fields
+    // made every entry move the line between the two cores (false sharing, 3-4x per entry in a cloud microbenchmark).
+    alignas(64) u64 write_position{};
     u64 published_local{};
     u64 consumed_cache{};
     /// 15.13 step 1: write_position at the last entry with the sync bit (0: none). Positions start at 0 with each
@@ -462,9 +464,6 @@ private:
     RingPublish::Mode publish_mode{RingPublish::Mode::Batch};
     u64 publish_check{PublishEvery};
     Tegra::Engines::EngineInterface* front_engine{};
-    /// Back side, inline_upload_runs=run: the entry just run held its word (the read position is not handed back
-    /// between it and the entry that writes it).
-    bool upload_word_held{};
     /// MD-0 (statistics only, front only): the simulation while the line prints and the front runs macros; the same
     /// pointer in other_engine_sim while the engine entries go to is not the 3D one.
     std::unique_ptr<MacroReadSim::Simulation> macro_sim;
@@ -480,8 +479,11 @@ private:
     bool other_engine_is_compute{};
     DrawPathStats::EngineClass other_engine_class{DrawPathStats::EngineClass::Unknown};
 
-    // Back side.
-    Tegra::Engines::EngineInterface* back_engine{};
+    // Back side, on a line of its own: the back writes upload_word_held at every entry.
+    alignas(64) Tegra::Engines::EngineInterface* back_engine{};
+    /// inline_upload_runs=run: the entry just run held its word (the read position is not handed back between it and
+    /// the entry that writes it).
+    bool upload_word_held{};
 
     static GpuSplit instance;
     static inline std::atomic<bool> native_channel_seen{};
