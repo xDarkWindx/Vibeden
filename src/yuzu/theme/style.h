@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -56,8 +57,20 @@ struct ResolvedStyle {
     // Status indicator ID -> its colors, already parsed.
     std::map<std::string, std::pair<std::optional<Rgba>, std::optional<Rgba>>, std::less<>> status_chips;
     std::string font;
+    std::optional<std::array<Rgba, 2>> accent_gradient;
     bool dark = false;
 };
+
+// The fill and text of a primary (`emphasis: primary`) button. Over `accentGradient` the text must
+// reach WCAG AA (4.5:1) against both ends; when no single text color does, the fill falls back to the
+// solid accent with its best text color (4b-D2).
+struct PrimaryColors {
+    bool gradient = false;
+    Rgba start, end; // equal when solid
+    Rgba text;
+};
+inline constexpr double MinimumContrast = 4.5;
+[[nodiscard]] PrimaryColors PrimaryButtonColors(const ResolvedStyle& style);
 
 // True when the style declares anything that changes the look; a layer without it keeps the
 // application's own styling (Classic keeps its QSS files).

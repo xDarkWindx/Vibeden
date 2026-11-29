@@ -86,7 +86,30 @@ Rgba OnColor(Rgba background, Rgba first, Rgba second) {
 bool DeclaresLook(const Style& style) {
     return !style.colors.empty() || style.radius || style.density || !style.font.empty() ||
            style.widget_style || style.font_antialias || style.background || style.frame ||
-           !style.status_chips.empty();
+           !style.status_chips.empty() || style.accent_gradient;
+}
+
+PrimaryColors PrimaryButtonColors(const ResolvedStyle& style) {
+    // Candidates: the layer's own text and surface, then pure white and black.
+    const std::array<Rgba, 4> candidates{style.text, style.surface, Rgba{255, 255, 255, 255},
+                                         Rgba{0, 0, 0, 255}};
+    if (style.accent_gradient) {
+        const auto& [start, end] = *style.accent_gradient;
+        for (const auto& text : candidates) {
+            if (ContrastRatio(start, text) >= MinimumContrast &&
+                ContrastRatio(end, text) >= MinimumContrast) {
+                return {true, start, end, text};
+            }
+        }
+    }
+    // A solid surface: the accent under whichever candidate reads best on it.
+    Rgba best = candidates[0];
+    for (const auto& text : candidates) {
+        if (ContrastRatio(style.accent, text) > ContrastRatio(style.accent, best)) {
+            best = text;
+        }
+    }
+    return {false, style.accent, style.accent, best};
 }
 
 ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
@@ -110,6 +133,13 @@ ResolvedStyle ResolveStyle(const Style& style, const StyleBase& base) {
                                 chip.text ? ParseHex(*chip.text) : std::nullopt};
     }
     out.font = style.font;
+    if (style.accent_gradient) {
+        const auto start = ParseHex((*style.accent_gradient)[0]);
+        const auto end = ParseHex((*style.accent_gradient)[1]);
+        if (start && end) {
+            out.accent_gradient = std::array<Rgba, 2>{*start, *end};
+        }
+    }
     out.dark = RelativeLuminance(out.surface) < 0.179;
     return out;
 }

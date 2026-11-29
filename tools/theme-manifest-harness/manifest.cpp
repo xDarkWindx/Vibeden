@@ -1014,5 +1014,28 @@ int main() {
         check(panel_visible("", {}, 601), "details back above the breakpoint");
     }
 
+    // 4b.3 item 5 (4b-D2): the primary button keeps AA text over both gradient ends, else goes solid.
+    {
+        const auto resolved = [](const char* json) {
+            const auto doc = ParseManifest(std::string(R"({"formatVersion": 1, "id": "p", "name": "P",
+                "library": {"layout": {"type": "collection", "view": "grid"}, "style": )") + json + "}}");
+            return ResolveStyle(std::get<ParsedManifest>(doc).manifest.library->style,
+                                StyleBase{{20, 20, 20, 255}, {240, 240, 240, 255}, {80, 120, 255, 255},
+                                          {255, 255, 255, 255}});
+        };
+        const auto dark = PrimaryButtonColors(
+            resolved(R"({"accent": "#1d3fae", "accentGradient": ["#1d3fae", "#4b1d9e"]})"));
+        check(dark.gradient && ContrastRatio(dark.start, dark.text) >= MinimumContrast &&
+                  ContrastRatio(dark.end, dark.text) >= MinimumContrast,
+              "dark gradient keeps its fill with AA text on both ends");
+        const auto split = PrimaryButtonColors(
+            resolved(R"({"accent": "#2050c0", "accentGradient": ["#ffffff", "#000000"]})"));
+        check(!split.gradient && split.start == Rgba{0x20, 0x50, 0xC0, 255} &&
+                  ContrastRatio(split.start, split.text) >= MinimumContrast,
+              "light-to-dark gradient falls back to the solid accent");
+        const auto solid = PrimaryButtonColors(resolved(R"({"accent": "#ffd400"})"));
+        check(!solid.gradient && solid.text == Rgba{0, 0, 0, 255}, "solid accent takes its best text");
+    }
+
     std::cout << checks << " assertions passed\n";
 }

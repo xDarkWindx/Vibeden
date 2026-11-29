@@ -3225,6 +3225,28 @@ void ExerciseDepthCarousel() {
     f.base.list->SetReduceMotion(true);
 }
 
+// 4b.3 item 5 (4b-D2): the generated sheet paints the primary button with the gradient only when one
+// text color reaches AA on both ends; a light-to-dark gradient gets the solid accent.
+void ExercisePrimaryContrast() {
+    const auto sheet_for = [](const char* style) {
+        const auto manifest = ParseOrDie(Json::parse(std::string(R"({"formatVersion": 1, "id": "p",
+            "name": "P", "library": {"layout": {"type": "collection", "view": "grid"}, "style": )") +
+                                                     style + "}}"));
+        const auto resolved = DesktopTheme::ResolveStyle(manifest.library->style,
+                                                         DesktopTheme::StyleBase{});
+        const QString sheet = DesktopTheme::StyleApplier::MakeStyleSheet(resolved, std::nullopt);
+        const auto at = sheet.indexOf(QStringLiteral("QToolButton[themeEmphasis=\"primary\"]"));
+        CHECK(at >= 0);
+        return sheet.mid(at, sheet.indexOf(QLatin1Char('}'), at) - at);
+    };
+    const auto dark = sheet_for(R"({"accent": "#1d3fae", "accentGradient": ["#1d3fae", "#4b1d9e"]})");
+    CHECK(dark.contains(QStringLiteral("qlineargradient")) &&
+          dark.contains(QStringLiteral("color: rgba(255, 255, 255, 255)")));
+    const auto split = sheet_for(R"({"accent": "#2050c0", "accentGradient": ["#ffffff", "#000000"]})");
+    CHECK(!split.contains(QStringLiteral("qlineargradient")) &&
+          split.contains(QStringLiteral("background: rgba(32, 80, 192, 255)")));
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -3256,4 +3278,5 @@ void ExerciseTheme() {
     ExerciseNarrowLayout();
     ExerciseThemedViews();
     ExerciseDepthCarousel();
+    ExercisePrimaryContrast();
 }

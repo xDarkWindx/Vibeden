@@ -268,6 +268,18 @@ QString StyleApplier::MakeStyleSheet(const ResolvedStyle& s,
                  .arg(Css(s.text))
                  .arg(Css(s.accent))
                  .arg(Css(OnColor(s.accent, s.text, s.surface)));
+    {
+        // The primary button: the accent (or its gradient), with text that keeps AA contrast.
+        const auto primary = PrimaryButtonColors(s);
+        const QString fill =
+            primary.gradient
+                ? QStringLiteral("qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 %1, stop:1 %2)")
+                      .arg(Css(primary.start), Css(primary.end))
+                : Css(primary.start);
+        sheet += QStringLiteral("QToolButton[themeEmphasis=\"primary\"] { background: %1; color: %2;"
+                                " font-weight: bold; }\n")
+                     .arg(fill, Css(primary.text));
+    }
     for (const auto& [id, colors] : s.status_chips) {
         // Chips are tagged by a dynamic property, so the existing object names stay as they are.
         QString rule;
