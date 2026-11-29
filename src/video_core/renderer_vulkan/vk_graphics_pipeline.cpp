@@ -5,11 +5,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
 #include <optional>
 #include <bit>
+#include <chrono>
 #include <cstring>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 #include <span>
 #include <string>
 
@@ -101,6 +104,112 @@ void CountCaptureResult(VideoCommon::RenderView::CaptureResult result) {
         RV::CheckCounters::Add(RV::checks.handle_diffs, 1);
     }
 }
+
+/// EDEN_SPECULATIVE_HANDLES=1 (experiment, docs/env-switches.md, docs/critical-path-study.md 10.109): a handle table or
+/// record the GPU writes, but whose real downloads came out byte-identical STREAK times in a row, is read by E from guest
+/// memory as is (the last download's bytes), so the draw is posted instead of lent for a download that waits for the GPU.
+/// A real download still happens at least every REFRESH per range and is compared; a change after the shortcut was in use
+/// is logged. Keyed by (device address, size) of each submapped range, the same walk on both sides. Threads: Download runs
+/// where the real download does (R inside a lent body while E is parked in Channel::Lend, or E itself when the draw runs
+/// in place or render_thread is off); Serve runs on E in CaptureHandles. Both hold buffer_cache.mutex already; the own
+/// mutex keeps the state correct without relying on that. The state is process-wide (not reset per emulation session):
+/// a stale slot can only be served within REFRESH of its last real download.
+struct SpeculativeHandleSlot {
+    DAddr addr{};
+    u64 size{}; ///< 0: empty (no range has size 0)
+    u32 streak{};
+    u64 last_use{};
+    std::chrono::steady_clock::time_point last_real{};
+};
+
+class SpeculativeHandles {
+public:
+    static bool Enabled() {
+        static const bool on = [] {
+            const char* const v = std::getenv("EDEN_SPECULATIVE_HANDLES");
+            const bool enabled = v != nullptr && v[0] == '1';
+            if (enabled) {
+                LOG_INFO(Render_Vulkan, "[SpeculativeHandles] EDEN_SPECULATIVE_HANDLES=1 (experiment): GPU-modified "
+                                        "handle ranges identical {} downloads in a row are read from guest memory, a "
+                                        "real download at least every {} ms",
+                         STREAK, REFRESH.count());
+            }
+            return enabled;
+        }();
+        return on;
+    }
+
+    /// E: whether the GPU-modified range [addr, addr + size) may be read without a download.
+    static bool Serve(DAddr addr, u64 size) {
+        if (!Enabled()) {
+            return false;
+        }
+        std::scoped_lock lock{mutex};
+        const Slot* const slot = Find(addr, size);
+        return slot != nullptr && slot->streak >= STREAK &&
+               std::chrono::steady_clock::now() - slot->last_real < REFRESH;
+    }
+
+    /// In place of buffer_cache.DownloadMemory(addr, size) for a range of a handle table or record at gpu_addr.
+    static void Download(BufferCache& buffer_cache, Tegra::MemoryManager& gpu_memory, GPUVAddr gpu_addr, DAddr addr,
+                         u64 size) {
+        if (!Enabled() || size > MAX_SIZE || !buffer_cache.IsRegionGpuModified(addr, size)) {
+            buffer_cache.DownloadMemory(addr, size);
+            return;
+        }
+        static thread_local std::vector<u8> before, after;
+        before.resize(size);
+        after.resize(size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, before.data(), size);
+        buffer_cache.DownloadMemory(addr, size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, after.data(), size);
+        const bool same = std::memcmp(before.data(), after.data(), size) == 0;
+        const auto now = std::chrono::steady_clock::now();
+        std::scoped_lock lock{mutex};
+        Slot* slot = Find(addr, size);
+        if (slot == nullptr) {
+            // Least recently used replacement; a new slot starts its streak from this download.
+            slot = &*std::min_element(slots.begin(), slots.end(),
+                                      [](const Slot& a, const Slot& b) { return a.last_use < b.last_use; });
+            *slot = Slot{addr, size, 0, ++use, now};
+        }
+        if (same) {
+            slot->streak = (std::min)(slot->streak + 1, STREAK);
+        } else {
+            if (slot->streak >= STREAK && warnings < MAX_WARNINGS) {
+                ++warnings;
+                LOG_WARNING(Render_Vulkan,
+                            "[SpeculativeHandles] range 0x{:x} ({} bytes) changed while served from guest memory, {} ms "
+                            "after its last real download ({}/{} warnings)",
+                            addr, size,
+                            std::chrono::duration_cast<std::chrono::milliseconds>(now - slot->last_real).count(),
+                            warnings, MAX_WARNINGS);
+            }
+            slot->streak = 0;
+        }
+        slot->last_real = now;
+    }
+
+private:
+    using Slot = SpeculativeHandleSlot;
+    static constexpr u32 STREAK = 32;
+    static constexpr std::chrono::milliseconds REFRESH{2000};
+    static constexpr u64 MAX_SIZE = 256 * 1024;
+    static constexpr u32 MAX_WARNINGS = 16;
+    static Slot* Find(DAddr addr, u64 size) {
+        for (Slot& slot : slots) {
+            if (slot.size == size && slot.addr == addr) {
+                slot.last_use = ++use;
+                return &slot;
+            }
+        }
+        return nullptr;
+    }
+    static inline std::mutex mutex;
+    static inline std::array<Slot, 16> slots{};
+    static inline u64 use{};
+    static inline u32 warnings{};
+};
 
 template <class ReadMemory>
 u32 ReadCapturedHandle(const VideoCommon::RenderView::ActiveCapture& active, GPUVAddr address, ReadMemory&& read_memory) {
@@ -565,6 +674,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
     // resolves the record as unmapped: such a draw is lent or keeps that outcome). Asked under the buffer cache's mutex,
     // held only for the walk (page table lookups and IsRegionGpuModified, which downloads nothing and never waits for the
     // render thread: PD2-E4-B2). R never takes this mutex.
+    // EDEN_SPECULATIVE_HANDLES=1 relaxes PD2-E4e-D1 (render_view.h: a GPU-modified range is never read) as a declared
+    // experiment: a range SpeculativeHandles::Serve vouches for counts as clean, so E reads the last download's bytes and
+    // a table the GPU did change shows stale handles for up to its REFRESH (2 s). Off: Serve is one static bool test.
     const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
         if (single_page(address, size)) {
             // One GPU page (GPU pages are at least a device page): one translation, mapped in order by construction.
@@ -577,7 +689,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             }
             std::scoped_lock lock{buffer_cache.mutex};
             const VideoCommon::RenderThread::CacheLockMark lock_mark;
-            modified = modified || buffer_cache.IsRegionGpuModified(*device_address, size);
+            modified = modified || (buffer_cache.IsRegionGpuModified(*device_address, size) &&
+                                    !SpeculativeHandles::Serve(*device_address, size));
             return true;
         }
         std::scoped_lock lock{buffer_cache.mutex};
@@ -588,7 +701,8 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
             if (range_address != expected || !range_size || !device_address) {
                 return false;
             }
-            modified = modified || buffer_cache.IsRegionGpuModified(*device_address, range_size);
+            modified = modified || (buffer_cache.IsRegionGpuModified(*device_address, range_size) &&
+                                    !SpeculativeHandles::Serve(*device_address, range_size));
             expected += range_size;
         }
         return expected == address + size;
@@ -1001,7 +1115,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                         throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                     namespace BackStats = VideoCommon::BackStats;
                     const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
-                    buffer_cache.DownloadMemory(*device_address, range_size);
+                    SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                     if (download_start != 0) {
                         auto& draw_stats = BackStats::draw_thread;
                         ++draw_stats.table_downloads;
@@ -1189,7 +1303,7 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
                         const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                         if (range_address != expected || !range_size || !device_address) return false;
                         const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
-                        buffer_cache.DownloadMemory(*device_address, range_size);
+                        SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                         if (download_start != 0) {
                             auto& draw_stats = BackStats::draw_thread;
                             ++draw_stats.table_downloads;
@@ -2054,7 +2168,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                     throw Shader::RuntimeError("Unmapped texture-handle buffer segment");
                 namespace BackStats = VideoCommon::BackStats;
                 const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
-                buffer_cache.DownloadMemory(*device_address, range_size);
+                SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                 if (download_start != 0) {
                     auto& draw_stats = BackStats::draw_thread;
                     ++draw_stats.table_downloads;
@@ -2263,7 +2377,7 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
                             const auto device_address = gpu_memory->GpuToCpuAddress(range_address);
                             if (range_address != expected || !range_size || !device_address) return false;
                             const u64 download_start = BackStats::Probes(VideoCommon::BackStatsSelection::Group::Textures, VideoCommon::BackStatsSelection::Level::Medium) ? BackStats::Stamp() : 0;
-                            buffer_cache.DownloadMemory(*device_address, range_size);
+                            SpeculativeHandles::Download(buffer_cache, *gpu_memory, range_address, *device_address, range_size);
                             if (download_start != 0) {
                                 auto& draw_stats = BackStats::draw_thread;
                                 ++draw_stats.table_downloads;
