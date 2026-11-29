@@ -459,6 +459,22 @@ void GpuSplit::WaitListCutSlow() {
         BackStats::Add(BackStats::shared.gpu_lists.cut_waits, 1);
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
+    // EDEN_LIST_CUT_NO_RENDER_WAIT=1 (experiment): the cut only needs the back past cut_target (the GPU-written page bits
+    // are the buffer cache's, which R never writes); an entry over GPU-written pages drains in full, R included, where it
+    // is read (DrainGpuWrittenList). Hypothesis: nothing else the front reads after the cut is written by R's work.
+    static const bool skip_render_wait = [] {
+        const char* v = std::getenv("EDEN_LIST_CUT_NO_RENDER_WAIT");
+        const bool on = v != nullptr && v[0] == '1';
+        if (on) {
+            LOG_INFO(HW_GPU, "[GpuSplit] EDEN_LIST_CUT_NO_RENDER_WAIT=1 (experiment): a list cut does not wait for the "
+                             "render thread");
+        }
+        return on;
+    }();
+    if (skip_render_wait) {
+        RenderThread::ThrowIfFatalHalt();
+        return;
+    }
     // The drain can throw a fatal halt to the caller before it reads the list.
     (void)RenderThread::WaitForRenderAtDrain();
 }
