@@ -8,6 +8,10 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
   (variáveis separadas por espaço no perfil; o log diz `[RenderThread] EDEN_REPORT_VERSION_READ=1`), duas partidas por braço.
 - Com a chave: `oot-flicker-sweep.json` e `oot-sign.json`, conferindo que não pisca. Relatar o segmento
   `report_version_read` da linha `Render thread` (diretas, esperas só do pacote e caídas no `exact` por motivo).
+- Depois, `EDEN_UBO_KEEP_COMPUTE=1` (`critical-path-study.md` 10.93): Ocarina embaixo da sacada e FE na praça,
+  `medio` contra `medio EDEN_UBO_KEEP_COMPUTE=1`, duas partidas por braço; com a chave, `oot-flicker-sweep.json` e
+  `oot-sign.json` sem piscar. Relatar a linha `[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1` (preservados, invalidados por
+  motivo, cópias de UBO evitadas).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

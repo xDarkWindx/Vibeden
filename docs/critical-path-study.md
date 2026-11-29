@@ -2632,3 +2632,37 @@ Custo esperado: por report e por leitura de macro com a chave; marcas de alvo po
 Lacunas locais decididas: `CarriedFlush::Drain` para o pacote só de carregados da espera; versões de 32 bits (alias após 2^31 posts sem tocar a faixa, declarado).
 Parei por: fim da entrega.
 ```
+
+### 10.93 Relato: `EDEN_UBO_KEEP_COMPUTE=1`, o reuso de UBO preservado em dispatch sem escrita (codador, 2026-11-29; `b01522b9`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão). Pedido: 10.91 item 2.
+- **O que a invalidação protege (verificado):** o reuso afirma que a fatia de stream do slot ainda tem os bytes da
+  memória convidada em `addr` (`RebindKeptUniform`, `vk_buffer_cache.h`; conferido só no mesmo buffer de comandos). As
+  escritas da CPU, do DMA, de comando e as remoções chegam a `NoteUniformWrite`; troca de quadro, canal, mapa e escrita
+  quieta perdida invalidam tudo. O que sobra é a escrita da GPU que a guarda do fast-UBO (`IsRegionGpuModified`) não vê:
+  imagem, memória global, storage. Um dispatch que não declara nenhuma escrita não muda esses bytes; o binding de UBO do
+  próprio compute usa a fatia do estágio 0 sem chave de reuso (`buffer_cache.h`, `BindHostComputeUniformBuffers`).
+- **De onde vem "sem escrita":** `BufferCache::ClassifyComputeWrites` (`buffer_cache_base.h`) sobre o `Shader::Info` do
+  pipeline, chamada em `ComputePipeline::Configure` (`vk_compute_pipeline.cpp`) antes de `UpdateComputeBuffers`:
+  `StorageBufferDescriptor::is_written` (`global_memory_to_storage_buffer_pass.cpp:145`, `writes` inclui atômicos,
+  `global_memory_opcodes.h:170`); `is_written` de imagem e de image buffer (`texture_pass.cpp:1002`, atômico conta como
+  escrita) e `uses_atomic_image_u32`; `stores_global_memory` (`collect_shader_info_pass.cpp:426`, lojas e atômicos
+  globais), `uses_global_atomics`, `uses_global_subword_write`, `native_global_bounds` (ponteiro escolhido em execução).
+  Qualquer um deles, ou dispatch sem classificação (OpenGL, chave desligada): invalidação integral de hoje.
+- **Contadores** (linha `[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1` a cada 600 quadros, acumulados; só dispatches com reuso
+  vivo): `preserved`, `invalidated` por `storage-write`/`image-write`/`global-write`/`unclassified`, `avoided UBO copies`
+  (rebinds de um reuso que atravessou um dispatch preservado).
+- **Interferência e custo desligado:** um `bool` estático lido por dispatch e por quadro; ligada, a classificação por
+  dispatch (laço curto nos descritores) e um laço nos 5x18 slots ao preservar.
+
+```text
+Item: 10.91 item 2. Commits: `b01522b9` (1 commit de código). Relato: `critical-path-study.md` 10.93.
+Harnesses: gpu-written-lists-harness todas passaram (98 casos/63.096.960 asserções x5; ganchos 23 casos/583.413 x6); stats_sites 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 3 file(s): 3 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: buffer_cache.h no emulador, vk_compute_pipeline.cpp (msvc-check os verificou).
+Só o Windows confirma: imagem sem piscar com a chave, contagem de preservados e ganho embaixo da sacada e no FE.
+Custo esperado: classificação por dispatch com a chave; Ocarina e FE, a medir.
+Lacunas locais decididas: storage escrito invalida mesmo sem sobreposição com o UBO (conservador, primeira versão).
+Parei por: fim da entrega.
+```
