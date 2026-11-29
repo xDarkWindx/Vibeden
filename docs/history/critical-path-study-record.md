@@ -764,3 +764,31 @@ Regra (`10.2`): sai todo modo que não é padrão vigente, nem exato de padrão 
 - **Windows:** partidas de abrir e fechar (`quit` e menu) nos 4 jogos + 2ª partida no mesmo processo (`Stats-B1`) sem travamento nem crash `0xC0000005` (`[Health]` presente, 0 erros `[SessionLifecycle]`); quadro do Ocarina e do FE igual dentro do ruído (orçamento `AGENTS.md` 4).
 - **O que derruba:** travamento ou crash ao fechar/abrir que a ordem de 4 fases não explique, regressão > 3% em qualquer jogo de referência, ou quebra de `capture_compat=on` / `antigo` / Switch 1.
 
+
+<!-- moved from docs/critical-path-study.md -->
+
+### 10.114 Leitura parcial do teto `EDEN_VOLATILE_PAGES=1` (2026-11-29, recortes do usuário)
+
+Um braço ligado, reconhecido pela linha `[VolatilePages]` do experimento `42dd5b7d`. Faltam `.info` e CSV de quadro,
+então build exata, jogo/cena, mod e comparação com `off` seguem por confirmar. As duas séries usam janelas de cerca de
+4 s com defasagem de ~2 s no fim da janela. Tratar os totais por série.
+
+| Linha | Janelas | Medido |
+| --- | ---: | --- |
+| `Write page census`, 37,9–78,0 s | 11 | 8.668–14.205 incidências/s, mediana 10.804. O censo atingiu 3.072 páginas em duas janelas (3.413 e 41 incidências fora da tabela). |
+| `[VolatilePages]`, 36,0–76,0 s | 11 | 346–949 páginas ativas. 1.669–3.202 admissões e 1.664–3.241 expirações por janela. As duas janelas com recusa somam 11.337 passagens; as outras nove somam zero. |
+| `slow writes/s`, soma por núcleo, 37,9–78,0 s | 11 | 286.537–988.088/s. Nas três janelas finais, 304.839–307.670/s. |
+| `back-to-clean transitions skipped` | 11 | 3,96–6,49 milhões por janela, cerca de 0,99–1,62 milhão de incidências de página/s. |
+
+- **Leitura do mecanismo (verificado):** `VolatilePages::KeepMask` soma uma incidência por página mantida suja em cada
+  passagem de `WordManager::ForEachModifiedRange`. A mesma página pode contar muitas vezes. No caminho Vulkan,
+  `SynchronizeBuffer` recorta faixas modificadas pela GPU antes de `UploadMemory`. A linha quantifica a frequência
+  da decisão de manter sujo; bytes efetivos de staging/upload exigem os contadores desse caminho.
+- **Leitura preliminar:** se for a mesma cena do FE do 10.111, ~10,8 mil/s contra a referência histórica de ~40 mil/s
+  equivale a ~73% de redução nas incidências do censo. A referência histórica de `slow writes/s` do FE em `mirror` era
+  1,1 M/s (10.110), frente a ~305 mil/s no fim deste recorte. Ambas as comparações são entre rodadas. O censo mede
+  passagens por página, e o tempo de espera precisa da linha `Cache locks` ou de ETL.
+- **Decisão pendente:** o braço confirma admissão e retenção com os limiares do experimento (4 passagens em 500 ms,
+  expiração de 1 s). A expiração basta para produzir readmissões na mesma cena. Para decidir sobre 10.113 [B3], ainda
+  faltam os braços `off/on` casados, quadro e `1% low`, `Cache locks`, ocupação da Trás, bytes enviados e imagem. O
+  recorte não mede os pares distintos (página, época) de [B2].

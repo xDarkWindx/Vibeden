@@ -16,7 +16,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
-| Páginas voláteis de buffer | `em desenho`; teto com leitura parcial, falta fechar o A/B | 10.111 a 10.114 |
+| Páginas voláteis de buffer | `em desenho`; o braço que reenvia a cada uso reprovou no FE | 10.111 a 10.113, 10.115 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3176,28 +3176,35 @@ Sugestões, não bloqueiam:
 
 **Estado:** `em desenho`; volta ao autor pelos três [B]. O revisor final lê depois do delta.
 
-### 10.114 Leitura parcial do teto `EDEN_VOLATILE_PAGES=1` (2026-11-29, recortes do usuário)
+### 10.115 FE com o mod `60 FPS`: a sonda corta passagens e derruba o quadro (2026-11-29)
 
-Um braço ligado, reconhecido pela linha `[VolatilePages]` do experimento `42dd5b7d`. Faltam `.info` e CSV de quadro,
-então build exata, jogo/cena, mod e comparação com `off` seguem por confirmar. As duas séries usam janelas de cerca de
-4 s com defasagem de ~2 s no fim da janela. Tratar os totais por série.
+Uma partida por braço, `185103` (`26fd925a`, `medio`) e `192214` (`390e10cb`, `medio` + `EDEN_VOLATILE_PAGES=1`).
+Os `.info` confirmam FE pelo ID `04007EF01F8AE000`, `Release`, PGO desligado e as mesmas políticas e opções registradas.
+Ambos aplicaram o IPS `60 FPS` e usaram `Native present swap interval 1`. O diff em `src/` entre builds é só a sonda.
+As primeiras três janelas de apresentação são parecidas (19,2, ~50, ~56/48 FPS). O trecho de jogo diverge depois.
+Faltam confirmação da rota por captura de cena, repetição alternada no mesmo executável e os CSVs originais. Os logs
+e os `.info` estão em `docs/logs/2026-11-29-volatile-390e10c/`.
 
-| Linha | Janelas | Medido |
-| --- | ---: | --- |
-| `Write page census`, 37,9–78,0 s | 11 | 8.668–14.205 incidências/s, mediana 10.804. O censo atingiu 3.072 páginas em duas janelas (3.413 e 41 incidências fora da tabela). |
-| `[VolatilePages]`, 36,0–76,0 s | 11 | 346–949 páginas ativas. 1.669–3.202 admissões e 1.664–3.241 expirações por janela. As duas janelas com recusa somam 11.337 passagens; as outras nove somam zero. |
-| `slow writes/s`, soma por núcleo, 37,9–78,0 s | 11 | 286.537–988.088/s. Nas três janelas finais, 304.839–307.670/s. |
-| `back-to-clean transitions skipped` | 11 | 3,96–6,49 milhões por janela, cerca de 0,99–1,62 milhão de incidências de página/s. |
+| Grandeza | `off` | `on` |
+| --- | ---: | ---: |
+| `FrameStats` #8–11, quadros / tempo | 451 / 16,018 s | 125 / 16,370 s |
+| Quadro médio / FPS nesse trecho | 35,5 ms / 28,2 | 131,0 ms / 7,6 |
+| Quadros acima de 100 ms nesse trecho | 0/451 | 85/125 |
+| `1% low` no trecho automático de cada `.info` | 4,5 FPS | 2,3 FPS |
+| Censo de escritas e tomadas `OnCPUWrite`, por segundo | 40,7 mil / 71,8 mil | 9,6 mil / 15,2 mil |
+| Espera total `OnCPUWrite` das threads do jogo | 777 ms/s | 474 ms/s |
+| `slow writes/s`, todos os núcleos | 1,30 M | 0,31 M |
+| Trás ocupada / `stage buffers` em E | 81,7% / 10,9% | 84,5% / 47,1% |
+| Espera `Finish` na Trás | 15,6 ms/s | 135,3 ms/s |
+| Download de tabela de handles, tempo médio por chamada (mediana das janelas) | 187 µs | 6.492 µs |
 
-- **Leitura do mecanismo (verificado):** `VolatilePages::KeepMask` soma uma incidência por página mantida suja em cada
-  passagem de `WordManager::ForEachModifiedRange`. A mesma página pode contar muitas vezes. No caminho Vulkan,
-  `SynchronizeBuffer` recorta faixas modificadas pela GPU antes de `UploadMemory`. A linha quantifica a frequência
-  da decisão de manter sujo; bytes efetivos de staging/upload exigem os contadores desse caminho.
-- **Leitura preliminar:** se for a mesma cena do FE do 10.111, ~10,8 mil/s contra a referência histórica de ~40 mil/s
-  equivale a ~73% de redução nas incidências do censo. A referência histórica de `slow writes/s` do FE em `mirror` era
-  1,1 M/s (10.110), frente a ~305 mil/s no fim deste recorte. Ambas as comparações são entre rodadas. O censo mede
-  passagens por página, e o tempo de espera precisa da linha `Cache locks` ou de ETL.
-- **Decisão pendente:** o braço confirma admissão e retenção com os limiares do experimento (4 passagens em 500 ms,
-  expiração de 1 s). A expiração basta para produzir readmissões na mesma cena. Para decidir sobre 10.113 [B3], ainda
-  faltam os braços `off/on` casados, quadro e `1% low`, `Cache locks`, ocupação da Trás, bytes enviados e imagem. O
-  recorte não mede os pares distintos (página, época) de [B2].
+Stats de CPU são medianas de quatro relatórios entre 43 e 60 s de cada log. A janela `FrameStats` usa os mesmos números
+de relatório de apresentação após a abertura. As taxas por segundo caem junto com a produção de quadros. Normalizando
+aproximadamente, o censo passa de ~1.440 para ~1.260 incidências/quadro, e a espera somada do jogo passa de ~28 para
+~62 ms/quadro. A diferença de `1% low` cobre o trecho automático de cada execução, com aberturas distintas.
+
+**Leitura.** A sonda reprova como implementação: manter sujo a cada uso derruba o quadro e a cauda. A alta de `stage
+buffers` e `Finish` aponta para pressão de sincronização e upload na Trás. Os milhões de incidências em `KeepMask`
+registrados no 10.114 contam passagens repetidas. Continuam sem medida os bytes efetivamente reenviados, os pares
+distintos (página, época) de [B2] e o ganho que seria possível sem o reenvio repetido. [B3] fica sem evidência para
+promover o contrato. Manter a chave desligada. Uma eventual confirmação usa `390e10cb` nos dois braços na mesma cena.
