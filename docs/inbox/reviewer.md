@@ -1,4 +1,5 @@
 # Pedido em aberto ao revisor
 
-Sem pedido em aberto. Parecer do EXP35 em `critical-path-study.md` 10.85.
-Peça 1 aprovada. A peça 2 segue com o planejador pelo EXP35-B1.
+- Diff `3e50d896..f4c83bdf` (armadilhas do `perf_report` e rótulos do log; relato na linha do `validation-log.md` de
+  `f4c83bdf`). Pré-revisado pelo planejador: testes 66 OK, `back-stats-harness` 48 casos, `msvc-check` 0; rodou no log
+  real `9dfea432` (janela 50..70 s achada sozinha). Item 7 (`buffer downloads queued`) parado sem causa certa.
