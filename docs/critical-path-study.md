@@ -3276,3 +3276,21 @@ aqui), foi checada contra o código:
 | `IsGranularRange` usa `page_index` | verificado, herdado | sem chamador: código morto |
 | `IsRegionRegistered` aborta no primeiro buffer | falso | os buffers são alinhados à página de cache (`AlignedCacheBufferRange`): o primeiro achado sempre cobre a faixa |
 | Lock duplo no `TryPostDraw`; `played.notify_all()` a cada pacote | verdade, pequeno | uma trava a mais por draw postado; `notify_all` sem espera não entra no kernel. Não feito |
+
+### 10.119 Segunda rodada da análise externa: o que entrou e o que caiu (2026-11-29, sobre `af338cdf`)
+
+A análise de 10.118 voltou com uma lista em dois níveis e números de perfis do usuário (`a8e735fa22-play-fe.json`,
+`ocarina.json`; não conferidos aqui). Conferido no código:
+
+| Item | Feito / veredito | Evidência |
+| --- | --- | --- |
+| Segundo lock por draw postado no `TryPostDraw` | **feito** `c62222c9`, sem chave (mesmo efeito) | o lote de storage só cresce na metade de E, sob o mesmo lock (`BeginStorageBatch`, `vk_buffer_cache.h:311`); sem scatter, a limpeza não grava nada |
+| `played.notify_all()` em todo `Retire`; atômicos de E e R numa linha | **feito** `94a99458` | par de Dekker `front_waiters`/`played` (`seq_cst` nos dois lados); 30 casos `[render-thread]` em O2, TSan e ASan; mutante "nunca notificar" trava um caso (morto por tempo esgotado) |
+| `Read<T>` sem o `host_ptr` | **feito** `da11bf9a` | o mesmo ponteiro que `HandleRasterizerWrite` já recebia |
+| `consumed` a cada 4.096 palavras atrasa o `WaitListCut` | **experimento** `EDEN_CONSUMED_EARLY=1` (`d9da1e0f`) | só no corte de lista; no dreno completo o alvo é o fim do anel, e a trás já publica quando seca |
+| `binding_epoch` fora da chave do memo de UBO | **cai** | o memo também garante que o `buffer_id` guardado existe (`buffer_cache.h:1199`); `CreateBuffer`/`DeleteBuffer` sobem o epoch. A tradução já tem memo próprio (`TranslateBindGpuAddr`) |
+| Não invalidar os keeps de UBO no compute | **já medido** | `EDEN_UBO_KEEP_COMPUTE` (`b01522b9`, saiu em `124190ac`: nenhum dispatch preservou keep) |
+| 3 `fetch_add` por binding de storage nativo | **só com stats** | atrás de `Probes(Storage, Medium)` (`buffer_cache.h:4632`): custo da medida `medio`, não do jogo |
+| Cópia do `NativeQmdScheduler` na frente | adiado | `CopyStatesFrom` já é incremental (`native_qmd.h:49`); a cópia inteira só ocorre fora da janela de 4.096 mudanças; é custo da frente, que espera a trás |
+| `e2_samples_budget=e2-2` padrão; `RingCapacity` 64→128 | medir antes, sem código | `EDEN_POLICY=e2_samples_budget=e2-2` já existe; `RingCapacity` dimensiona também o array de `PostedSlot` (`vk_rasterizer.cpp:618`) |
+| `WordManager`, `FenceManager`, `LandReadDownload` fora do lock, `WaitForRenderAtDrain` no corte, gather coerente, WFI com o `SyncValues`, `occl-lean`, upload inline, `FrontTakeListDraw` | adiados | mexem em coerência ou sincronização: pedem desenho antes do código |
