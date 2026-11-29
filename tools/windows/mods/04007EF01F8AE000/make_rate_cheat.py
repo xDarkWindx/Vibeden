@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: Copyright 2026 Vibeden contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Writes the cheat file of the "60 FPS" mod for Fire Emblem: Fortune's Weave 1.1.0.
 
 The mod's IPS patch makes every per-frame constant of the game come from a table at
