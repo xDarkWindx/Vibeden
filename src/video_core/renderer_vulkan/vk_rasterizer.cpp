@@ -2514,6 +2514,9 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     namespace RP = VideoCommon::RenderPages;
     auto& v = *render_view;
     Tegra::Engines::Maxwell3D& engine = *v.engine;
+    // docs/critical-path-study.md 10.95 items 2 and 3: R's half has spans of its own, stamped from here and added to the
+    // report's "on R" segment when the play ends (first, so it closes after the submission below).
+    const VideoCommon::BackStats::RenderSpans render_spans;
     Scheduler::MarkCappedThread(); // the render thread records: its waits follow the cap
     ApplyViewUpdate(slot.update, engine);
     RP::playing_packet = slot.number;
@@ -2536,13 +2539,16 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     SCOPE_EXIT {
         MaybeSubmitAfterPlay(slot.number);
     };
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::PostEntry);
     // docs/critical-path-study.md 10.40: by E's bit (always set with e2_samples_budget=off), never by R's own view.
     if (PreparesZpass(slot.zpass_charged, engine.regs.zpass_pixel_count_enable != 0, slot.number)) {
         const VideoCommon::BackStats::ScopedSharedTime prepare_time{VideoCommon::BackStats::shared.sample_prepare,
                                                                     VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Queries, VideoCommon::BackStatsSelection::Level::Medium)};
         query_cache.PrepareCounter(VideoCommon::QueryType::ZPassPixelCount64);
     }
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::QueryPrepare);
     std::scoped_lock lock{texture_cache.mutex};
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::LockWait);
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     bool drawn = false;
     if (slot.configured) {

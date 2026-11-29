@@ -61,6 +61,8 @@
 // Ownership: DrawThread is touched only by the thread that prepares draws (one at a time: the
 // split hands it over with a join or a drain). Everything other threads write is in Shared, as
 // relaxed atomics: each value is atomic by itself and a report a chunk late does not matter.
+// The draw spans (Mark) are the one exception (docs/critical-path-study.md 10.95): they go to the calling thread's
+// collector (span_collector), which is draw_thread's on every thread but the render thread inside a posted draw (RenderSpans).
 namespace VideoCommon::BackStats {
 
 /// 0 off, 1 on, 2 on with the verification (the part `verify`: serialized stamps, binding memos checked). The level and
@@ -135,7 +137,8 @@ enum Draw : u32 {
     QueryPrepare,  ///< query_cache.PrepareCounter: sample pressure (seal, drain) before the cache locks
     LockWait,      ///< Acquiring buffer_cache.mutex + texture_cache.mutex
     PostEntry,     ///< L4-0 (32.53): a posted draw from TryPostDraw's entry to its Configure (slot and descriptor-room
-                   ///< waits, the pipeline lookup, CaptureHandles, the cache locks); also counted by the wait line
+                   ///< waits, the pipeline lookup, CaptureHandles, the cache locks); also counted by the wait line.
+                   ///< On R (10.95): PlayDraw's entry, the view update and the carried operations
     Setup,         ///< ConfigureImpl: VPRS, SynchronizeDescriptors, uniform buffer state
     StorageBind,   ///< ConfigureImpl: binding storage buffers
     Handles,       ///< ConfigureImpl: texture handles, compact tables
@@ -161,10 +164,14 @@ enum Draw : u32 {
     DrawCount,
 };
 
-/// The draw-preparing thread's own counters (see the ownership note above).
-struct DrawThread {
+/// docs/critical-path-study.md 10.95: the draw spans of one thread: the end of its last span and the time of each bucket.
+struct SpanCollector {
     u64 last{};
     std::array<u64, DrawCount> draw{};
+};
+
+/// The draw-preparing thread's own counters (see the ownership note above). Its spans (the base) are E's collector.
+struct DrawThread : SpanCollector {
     u64 draws{};
     WorkOutcomes::Counters work_outcomes{};
     u64 prepare{};   ///< Whole PrepareDraw calls
@@ -839,6 +846,8 @@ struct Shared {
     std::atomic<u64> gpu_modified_by_map{};   ///< CQ4: queries the page map answered without the range tree
     std::atomic<u64> drain_ticks{};
     std::atomic<u64> space_ticks{};
+    /// docs/critical-path-study.md 10.95 item 3: R's draw spans by bucket (RenderSpans), taken by E's report.
+    std::array<std::atomic<u64>, DrawCount> render_spans{};
 };
 extern Shared shared;
 
@@ -1133,19 +1142,63 @@ void CountInvalidations(InvalidationCounters& counters, std::span<const std::pai
     Add(counters.pages, pages);
 }
 
+/// docs/critical-path-study.md 10.95 item 1: where this thread's Mark writes. draw_thread (E's spans) on every thread,
+/// including R while it runs a lent draw (E is parked then, render_thread.h LentIdentity); R's own collector while it
+/// plays a posted draw (RenderSpans), so E and R never write the same span state.
+inline thread_local SpanCollector* span_collector{&draw_thread};
+
 /// Ends the current draw span in `bucket` and starts the next. Only while a line of the spans prints (SpanProbes, 3.38).
 inline void Mark(Draw bucket) {
     if (SpanProbes()) {
+        SpanCollector& spans = *span_collector;
         const u64 now = Stamp();
-        draw_thread.draw[bucket] += now - draw_thread.last;
-        draw_thread.last = now;
+        spans.draw[bucket] += now - spans.last;
+        spans.last = now;
     }
 }
 
 /// The end of a PrepareDraw whose start stamp is not zero: the last span's end while the spans are measured (the last
 /// Mark left it in draw_thread.last), one stamp of its own otherwise (3.38: two stamps per draw at the basic level).
 [[nodiscard]] inline u64 PrepareEndStamp() {
-    return SpanProbes() ? draw_thread.last : Stamp();
+    return SpanProbes() ? span_collector->last : Stamp();
+}
+
+/// docs/critical-path-study.md 10.95 items 2 and 3: the spans of R's half of one posted draw (RasterizerVulkan::PlayDraw),
+/// for the scope (on E only when RenderThread::Post runs the packet in place, R not running: still R's half, and serial).
+/// While SpanProbes(): points R's span_collector at a collector of its own, stamps the start of the half,
+/// and at the end marks the rest as Tail and adds every bucket it touched to shared.render_spans (relaxed), which E's
+/// report takes. Cost with SpanProbes() on, per posted draw: two stamps, two thread-local writes and one relaxed
+/// fetch_add per touched bucket (a line only R writes and the report exchanges); off: one load and compare of
+/// probe_lines.
+class RenderSpans {
+public:
+    RenderSpans() : active{SpanProbes()} {
+        if (active) {
+            previous = std::exchange(span_collector, &spans);
+            spans.last = Stamp();
+        }
+    }
+    ~RenderSpans();
+    RenderSpans(const RenderSpans&) = delete;
+    RenderSpans& operator=(const RenderSpans&) = delete;
+
+private:
+    bool active;
+    SpanCollector* previous{};
+    SpanCollector spans;
+};
+
+inline RenderSpans::~RenderSpans() {
+    if (!active) {
+        return;
+    }
+    Mark(Tail); // the half's rest: the dynamic states up to the unlock and the submission after the play
+    span_collector = previous;
+    for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+        if (spans.draw[bucket] != 0) {
+            Add(shared.render_spans[bucket], spans.draw[bucket]);
+        }
+    }
 }
 
 /// Adds the time of a scope to a draw-thread counter: with the statistics on (a counter of a basic line), or with

@@ -2025,6 +2025,51 @@ TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans lin
     CHECK_FALSE(Contains(line, "(null)"));
 }
 
+// docs/critical-path-study.md 10.95: with render_thread=on, E stamps the start of a posted draw and may then wait (a slot,
+// a lock) while R plays an earlier packet. R's Mark must measure from its own start (RenderSpans), not from E's stamp,
+// and must leave E's spans alone; the report prints both segments with the same names.
+TEST_CASE("BackStats spans: R's half of a posted draw has spans of its own, apart from E's wait", "[back-stats]") {
+    NewGame("2");
+    (void)Window();
+    draw_thread = DrawThread{};
+    std::atomic<int> step{0};
+    std::thread e{[&] {
+        draw_thread.last = Stamp(); // as TryPostDraw
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        step.store(1, std::memory_order_release); // R plays while E is still inside its span
+        while (step.load(std::memory_order_acquire) != 2) {
+            std::this_thread::yield();
+        }
+        Mark(BackStats::PostEntry);
+    }};
+    std::thread r{[&] {
+        while (step.load(std::memory_order_acquire) != 1) {
+            std::this_thread::yield();
+        }
+        {
+            const RenderSpans spans; // as PlayDraw
+            Mark(BackStats::Handles);
+        }
+        step.store(2, std::memory_order_release);
+    }};
+    e.join();
+    r.join();
+    const u64 e_wait = draw_thread.draw[BackStats::PostEntry];
+    const u64 r_handles = shared.render_spans[BackStats::Handles].load();
+    INFO("E post entry " << e_wait << " ticks, R handles " << r_handles << " ticks");
+    CHECK(r_handles > 0);
+    CHECK(r_handles * 10 < e_wait); // R's span is below a tenth of E's 50 ms wait: below 5 ms
+    CHECK(draw_thread.draw[BackStats::Handles] == 0);
+    CHECK(draw_thread.draw[BackStats::Tail] == 0);
+    CHECK(span_collector == &draw_thread); // this thread was never redirected
+    const std::string line = Find(Window(), "Back thread draw spans");
+    REQUIRE_FALSE(line.empty());
+    CHECK(Contains(line, ": on E: flush work "));
+    CHECK(Contains(line, "; on R: flush work "));
+    CHECK(shared.render_spans[BackStats::Handles].load() == 0); // the report took it
+    draw_thread = DrawThread{};
+}
+
 // ---- docs/back-thread-split-plan.md 3.38: what each level measures ----------------------------------------------------
 
 TEST_CASE("BackStats cost: an alarm below its line's level prints the alarm's field only, never zeros for the rest",

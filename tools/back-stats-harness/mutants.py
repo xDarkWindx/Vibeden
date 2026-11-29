@@ -83,6 +83,7 @@ CENSUS = 'BackStats cost: the census of the images is asked only while its line 
 GATES = 'BackStats cost: the probes of the header gates answer as the lines they feed'
 POLICY = 'BackStats cost: the policy lines print only with their policy'
 SPAN_GATE = "BackStats cost: the draw spans and the end of a prepared draw follow the spans' lines"
+PER_THREAD = "BackStats spans: R's half of a posted draw has spans of its own, apart from E's wait"
 SPIN = 'BackStats cost: a game with the statistics on asks the thread budget for the spin edges'
 SPLIT_FRONT = "BackStats cost: the split front's drain waits print on the basic Split handoffs line, not on Cache locks"
 HEADER = 'BackStats levels: every windowed report opens with its header and the drain writes nothing'
@@ -420,8 +421,10 @@ HEADER_MUTATIONS = [
     ('lock-bucket-not-gated', '            if (Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium)) {\n                Add(counters.count, 1);',
      '            if (true) {\n                Add(counters.count, 1);', [LOCKS]),
     # 3.38: Mark stamps whenever the statistics are on, or never moves the clock of the spans.
-    ('mark-not-gated', 'if (SpanProbes()) {\n        const u64 now = Stamp();', 'if (true) {\n        const u64 now = Stamp();', [SPAN_GATE]),
-    ('prepare-end-is-last-span', 'return SpanProbes() ? draw_thread.last : Stamp();', 'return draw_thread.last;', [SPAN_GATE]),
+    ('mark-not-gated', 'if (SpanProbes()) {\n        SpanCollector& spans', 'if (true) {\n        SpanCollector& spans', [SPAN_GATE]),
+    ('prepare-end-is-last-span', 'return SpanProbes() ? span_collector->last : Stamp();', 'return span_collector->last;', [SPAN_GATE]),
+    # docs/critical-path-study.md 10.95: R's half of a posted draw writes into E's collector (the defect it fixes).
+    ('r-writes-e-collector', 'previous = std::exchange(span_collector, &spans);', 'previous = span_collector;', [PER_THREAD]),
     # 3.38: the guest callbacks count at the basic level.
     ('gcb-probes-basic', 'return Probes(BackStatsSelection::Group::Perf, BackStatsSelection::Level::Medium);\n}\n/// Counts one JIT',
      'return probe_lines != 0;\n}\n/// Counts one JIT', [GATES, GCB_SCOPE]),

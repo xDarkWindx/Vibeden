@@ -294,10 +294,20 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     }
     // 3.38: the spans are measured only while their medium line (or the full texture split) prints (SpanProbes).
     const bool spans_measured = SpanProbes();
+    // docs/critical-path-study.md 10.95 item 4: E's spans and R's (the posted halves, RenderSpans), with the same names.
+    // Taken every window, like the other Shared counters.
+    std::array<u64, DrawCount> render_spans{};
+    for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+        render_spans[bucket] = Take(shared.render_spans[bucket]);
+    }
     const auto spans = [&] {
-        std::string text;
+        std::string text{"on E: "};
         for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
             text += fmt::format("{}{} {:.1f}%", bucket != 0 ? ", " : "", DRAW_NAMES[bucket], pct(d.draw[bucket]));
+        }
+        text += "; on R: ";
+        for (u32 bucket = 0; bucket < DrawCount; ++bucket) {
+            text += fmt::format("{}{} {:.1f}%", bucket != 0 ? ", " : "", DRAW_NAMES[bucket], pct(render_spans[bucket]));
         }
         return text;
     };
@@ -343,7 +353,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Split, Full, composite_off_owner != 0 || composite_no_owner != 0,
                "Composite off-owner: {} (before any TickWork: {})", composite_off_owner, composite_no_owner);
     STATS_LINE(Perf, Medium, false, "Back thread draw spans (% of wall time): {}", spans());
-    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table.
+    // V10.3 item 3 (docs/speed-round.md): three of those spans split by whether the draw had a compact table. E's spans
+    // only (10.95 item 4): R's half does not measure it, and with this line's probe on draws are not posted anyway.
     STATS_LINE(Textures, Full, false, "{}", DrawPathStats::FormatTableSplit(d.table_split, ticks_per_us, seconds));
     // docs/draw-path-plan.md 24 (PD-0): whether the draw splits into a texture side and a buffer side. The tracker is the draw
     // thread's own; taken every window, like the counters above. Interference with the line on: a time stamp at each change of

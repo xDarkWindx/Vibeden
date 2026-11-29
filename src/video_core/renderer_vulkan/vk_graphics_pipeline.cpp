@@ -1761,7 +1761,11 @@ bool GraphicsPipeline::ConfigureSplitImpl(bool is_indexed) {
     using BackStatsGroup = VideoCommon::BackStatsSelection::Group;
     using BackStatsLevel = VideoCommon::BackStatsSelection::Level;
     const bool measure_coherence = VideoCommon::BackStats::Probes(BackStatsGroup::Descriptors, BackStatsLevel::Full);
-    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full);
+    // docs/critical-path-study.md 10.95 item 4: the V10.3 texture split reads E's spans (draw_thread.draw), so only a
+    // texture side that runs on E measures it; R's half of a posted draw has spans of its own (RenderSpans). With this
+    // probe on, TryPostDraw lends every draw; the guard keeps R off E's spans should a posted draw get here with it.
+    const bool measure_table_split = VideoCommon::BackStats::Probes(BackStatsGroup::Textures, BackStatsLevel::Full) &&
+                                     phase != RenderHalves::Phase::RHalf;
     std::array<u64, VideoCommon::DrawPathStats::TexSpanCount> tex_spans_before{};
     auto& probe_stats = VideoCommon::BackStats::draw_thread;
     if (measure_coherence) {
