@@ -2552,3 +2552,19 @@ Parei por: fim da entrega.
 - Robustez: `texture_cache_base.h:714`, `texture_cache.h:1914`, `util.cpp:862`, `texture_cache.h:3044`, `memory.cpp:799`/`:828`
   (orçamento por direção, 64 primeiras e potências de dois). `texture_cache.h` está em LF no `dev` (não CRLF); preservado.
 - Fora: linha em `env-switches.md` das duas chaves (experimento, `AGENTS.md` 4.1); entra na promoção se ganhar ≥ 1 ms.
+
+### 10.89 Relato do testador: Lote 2 dos forks (`EDEN_SUBMIT_RP_HALF=1 EDEN_PROTECT_UNLOCKED=1`) e o piscar na mesma build (`fb6440fb`, 2026-11-29)
+- **Estado:** medido. Logs `099a7e9`. Build `Release` `fb6440fb`, uma instância, perfil `medio`; braço com chave digitado `medio EDEN_SUBMIT_RP_HALF=1 EDEN_PROTECT_UNLOCKED=1`, partidas alternadas; janela `quit` −36 a −6 s (varredura: marcador `status` +5 a +35 s).
+- **Anúncios no braço com chave** (os 5 logs `custom`): `EDEN_SUBMIT_RP_HALF: native submit at render pass boundaries from half the period` e `EDEN_PROTECT_UNLOCKED: Protect inside one view without the placeholder lock`, com a contagem `NoteProtect` (`unlocked` / `fell back to the lock` / `redone after a split unmap`).
+- **Ressalva:** as duas primeiras partidas do FE (`235300` medio, `235423` chave) pararam fora da praça (menu do título e mapa do mundo; 0 draws na janela) e ficam fora; o par foi repetido no fim (`000611`, `000735`).
+
+| Jogo | Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina (sacada) | `medio` | 40,1 / 37,4 ms | 20,9 / 21,4 | 662 / 216 | 15 / 16 |
+| Ocarina (sacada) | chave | 37,7 / 39,1 ms | 16,4 / 20,4 | 218 / 450 | 16 / 15 |
+| FE (praça) | `medio` | 34,6 / 34,6 ms | 20,1 / 22,7 | 52 / 32 | 14 / 13 |
+| FE (praça) | chave | 34,8 / 34,8 ms | 20,3 / 20,1 | 60 / 72 | 13 / 12 |
+
+- **Médias:** Ocarina 38,8 (`medio`) contra 38,4 ms (chave), com ruído entre partidas do mesmo braço de 2,7 e 1,4 ms; FE 34,6 contra 34,8 ms, ruído 0,0. Nenhuma diferença acima do ruído na janela. A chave teve uma parada acima de 100 ms no Ocarina (`235127`) e as janelas têm menos de 1000 quadros (o `1% low` repousa em 8 a 9 quadros).
+- **Piscar, sem chave** (`macro_query_reads=exact` padrão): `oot-flicker-sweep.json` 38,9 ms (esperado ~38), nenhum dos 8 prints pisca; `oot-sign.json` 21,7 ms (esperado ~20), `1% low` 34,6, print na placa sem estouro.
+- **Imagem a olho:** certa nos prints do Ocarina e do FE em todos os braços válidos.
