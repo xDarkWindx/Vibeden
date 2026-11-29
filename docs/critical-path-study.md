@@ -2859,3 +2859,40 @@ Parei por: fim da entrega (peça 2 sem certeza).
 
 **Rodou:** duas sondas Python com a ferramenta real e pares de log e CSV sintéticos. Conferência de árvores
 e leitura dos diffs. **Não rodou:** jogo nem nova rodada Windows. Testes da entrega constam nos relatos.
+
+### 10.106 Relato do testador: as nove chaves das notas de patch no Ocarina e no FE (`fb02184a`, 2026-11-29)
+- **Estado:** medido. Logs `5a51230`. Build `Release` `fb02184a`, uma instância, perfil `medio`, `Threads: 16`. Ocarina embaixo da sacada com 60 s parado (rota `ocarina-under-balcony.json` com `sleep_s` 60); FE na praça com 35 s parado (`fe-plaza.json` com `sleep_s` 35, a pedido do usuário). Janela de 30 s até 6 s antes do `quit` (FE: 29 s). Cada braço com chave escreveu a(s) sua(s) linha(s) `(experiment)` (contagem: 1 por chave; `Todas` 9).
+- **Ressalvas:**
+  - 1ª partida de `EDEN_SAMPLES_UNIFORM_ALIGN=1` sozinha (log `170118`): a abertura não apresentou quadro (`0 of 50 frames were presented within 12 s`), o log termina em ~500 linhas `native_video_decoder.cpp:822 ReleaseImage: native video release of idle image`; os braços seguintes abriram instâncias por cima (até 6 abertas) e foram descartados. Repetido (`12b`): passou normal.
+  - O controle final do Ocarina e o 1º controle do FE foram cortados por um `quit` do testador e repetidos (`14b`, `15b`; os cortados ficaram fora).
+- **Ocarina** (quadro médio do CSV na janela; back = `back thread: busy`, µs = `back busy per draw`; threads = front / back / render, % da janela):
+
+| # | Braço | Quadro | `1% low` | `>40 ms/min` | back | µs/draw | threads F/B/R |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | controle | 34,7 ms | 23,3 | 20 | 91,0% | 11,89 | 40,9 / 76,3 / 28,4 |
+| 2 | `Todas` | 40,5 ms | 15,9 | 799 | 91,7% | 13,89 | 35,0 / 79,5 / 27,5 |
+| 3 | controle | 35,4 ms | 24,2 | 20 | 90,9% | 12,15 | 40,1 / 75,0 / 28,4 |
+| 4 | conferência (`EXACT_QUERY_FLUSH=verify`, `NATIVE_GROUPED_STORAGE=check`) | 35,7 ms | 24,6 | 14 | 91,5% | 12,41 | 40,0 / 76,4 / 28,3 |
+| 5 | `EXACT_QUERY_FLUSH=1` | 32,2 ms | 19,1 | 14 | 89,0% | 10,73 | 44,4 / 78,3 / 35,7 |
+| 6 | `EXACT_QUERY_FLUSH=1` + `PAYLOAD_QUERY_NO_CATCHUP=1` | 31,6 ms | 25,0 | 12 | 87,8% | 10,51 | 44,9 / 77,3 / 35,0 |
+| 7 | `RENDER_PERIODIC_FLUSH=1` | 35,6 ms | 24,3 | 12 | 92,0% | 12,33 | 41,0 / 75,8 / 29,8 |
+| 8 | `UBO_SKIP_CACHE_SIZE=0` | 42,6 ms | 20,1 | 1203 | 93,1% | 15,01 | 32,6 / 77,0 / 23,9 |
+| 9 | `UBO_GPU_PAGE_FILTER=1` | 34,7 ms | 24,1 | 20 | 90,4% | 11,87 | 40,8 / 76,0 / 27,4 |
+| 10 | `GUARD_PAGE_CACHE=1` | 35,5 ms | 24,6 | 16 | 91,1% | 12,22 | 39,9 / 75,0 / 29,1 |
+| 11 | `CAPTURE_FAST=1` | 34,6 ms | 24,4 | 12 | 90,6% | 11,84 | 41,6 / 76,6 / 27,8 |
+| 12b | `SAMPLES_UNIFORM_ALIGN=1` | 34,2 ms | 24,7 | 10 | 91,1% | 11,81 | 41,1 / 73,9 / 29,4 |
+| 13 | `NATIVE_GROUPED_STORAGE=0` | 35,6 ms | 24,3 | 26 | 91,6% | 12,26 | 40,4 / 75,4 / 28,6 |
+| 14b | controle | 35,6 ms | 24,4 | 20 | 91,2% | 12,31 | 40,5 / 75,5 / 28,4 |
+
+- Controles do Ocarina: 34,7 / 35,4 / 35,6 ms (ruído 0,9 ms).
+- **Conferência:** `[ExactQueryFlush] VERIFY MISMATCH` 0; última linha `verify: total=999424 clean=363802 (36.4%) blocked(posted=606556 active=24676 tex=4390 buf=0)`. Nenhuma linha `[GroupedStorage]` no log desse braço (nem aviso, nem anúncio do `check`). `[SessionLifecycle]` desse braço: `refused_remaps=4`.
+- **FE** (praça):
+
+| Braço | Quadro | `1% low` | `>40 ms/min` | back | µs/draw | threads F/B/R |
+| --- | --- | --- | --- | --- | --- | --- |
+| controle (15b) | 35,4 ms | 19,2 | 141 | 82,8% | 7,89 | 40,8 / 74,6 / 30,6 |
+| `Todas` | 45,3 ms | 14,4 | 808 | 89,2% | 10,85 | 30,9 / 72,7 / 24,3 |
+| controle | 35,5 ms | 19,0 | 141 | 82,8% | 7,87 | 39,7 / 74,2 / 30,5 |
+
+- **E1 nos controles** (`[SessionLifecycle]` ao parar): `violations=0`, `refused_remaps=0`, `null_accesses=0` em todos os controles do Ocarina e do FE.
+- Uma partida por braço; janelas com menos de 1000 quadros no Ocarina (o `1% low` repousa em 8 a 10 quadros). Imagem não conferida braço a braço (o handoff dispensa).
