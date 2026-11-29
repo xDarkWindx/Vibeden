@@ -12,6 +12,8 @@ sh tools/msvc-check/run.sh <base> --all-lines -- <file>  # every line of the giv
 The last line is the result: files checked, partial, not checked, findings. Exit 1 when there is a finding, 3 when a compiler run failed (see MSVC-B1 closure below), 0 otherwise. About 20 s
 for a usual delivery and 1 min for the 88 files changed between `main` and `dev` at `389d379`, on 4 cores.
 
+The Qt frontend (`src/yuzu`) is not compiled here (no Qt); `sh tools/qt-check/run.sh <base>` covers those files.
+
 ## Mapping
 
 | MSVC | clang |
