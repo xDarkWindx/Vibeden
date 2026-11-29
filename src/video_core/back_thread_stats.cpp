@@ -71,7 +71,7 @@ std::atomic<double> last_ticks_per_us{0.0};
 Common::ThreadBudget::Reader thread_reader;
 
 constexpr std::array<const char*, DrawCount> DRAW_NAMES{
-    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "post entry",     "setup",
+    "flush work",     "flush caching", "pipeline",      "query prepare",  "lock wait",      "post entry",     "capture handles", "setup",
     "storage bind",   "handles",       "resolve",       "bind stage",     "buffers",
     "stage buffers",  "push images",   "side join",     "post configure", "desc compare",  "desc allocate",
     "desc write",     "desc assign",   "desc record",   "dynamic states", "queries",

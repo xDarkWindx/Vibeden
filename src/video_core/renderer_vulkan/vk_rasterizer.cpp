@@ -1939,7 +1939,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         facts.mesh = pipeline->IsMeshPipeline();
         facts.texel_buffers = pipeline->HasTexelBuffers() || !pipeline->UsesSplitBody();
         // E4e: before BeginPrepare and with no cache lock held (CaptureHandles takes the buffer cache's for its lookups).
+        BackStats::Mark(BackStats::PostEntry);
         const RV::LendReason capture = pipeline->CaptureHandles(*maxwell3d, *gpu_memory, slot.capture);
+        BackStats::Mark(BackStats::CaptureHandles); // docs/critical-path-study.md 10.95 item 5
         facts.handle_tables = capture == RV::LendReason::HandleTables;
         facts.handle_table_gpu_modified = capture == RV::LendReason::HandleTableGpuModified;
         if (!facts.mesh && !is_indexed && maxwell3d->GetNativeMacroEngine().native_turing && pipeline_cache.IsIndirectResetShader()) {
@@ -2032,7 +2034,9 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     slot.configured = false;
     {
         // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
+        BackStats::Mark(BackStats::PostEntry);
         std::scoped_lock lock{buffer_cache.mutex};
+        BackStats::Mark(BackStats::LockWait); // docs/critical-path-study.md 10.95 item 5
         const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
         buffer_cache.runtime.BeginStorageBatch(maxwell3d->GetNativeMacroEngine().native_turing);
         pipeline->SetEngine(maxwell3d, gpu_memory);
@@ -2548,7 +2552,7 @@ void RasterizerVulkan::PlayDraw(PostedSlot& slot) {
     }
     VideoCommon::BackStats::Mark(VideoCommon::BackStats::QueryPrepare);
     std::scoped_lock lock{texture_cache.mutex};
-    VideoCommon::BackStats::Mark(VideoCommon::BackStats::LockWait);
+    VideoCommon::BackStats::Mark(VideoCommon::BackStats::LockWait); // 10.95 item 5
     const VideoCommon::RenderThread::CacheLockMark lock_mark; // PD2-E4-B2: waits for R check it
     bool drawn = false;
     if (slot.configured) {

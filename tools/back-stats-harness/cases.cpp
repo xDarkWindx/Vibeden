@@ -2021,7 +2021,8 @@ TEST_CASE("BackStats spans: the post entry bucket is named on the draw spans lin
     CHECK(Contains(line, ", lock wait "));
     CHECK(Contains(line, ", post entry "));
     CHECK(line.find(", lock wait ") < line.find(", post entry "));
-    CHECK(line.find(", post entry ") < line.find(", setup "));
+    CHECK(line.find(", post entry ") < line.find(", capture handles "));
+    CHECK(line.find(", capture handles ") < line.find(", setup "));
     CHECK_FALSE(Contains(line, "(null)"));
 }
 
