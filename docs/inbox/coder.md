@@ -1,3 +1,3 @@
 # Pedido em aberto ao codador
 
-- **`EDEN_UBO_KEEP_COMPUTE`** (`critical-path-study.md` 10.91 item 2). Agora. (`EDEN_REPORT_VERSION_READ` entregue, 10.92.)
+Nada em aberto. `EDEN_REPORT_VERSION_READ` (10.92) e `EDEN_UBO_KEEP_COMPUTE` (10.93) entregues; esperando o A/B.
