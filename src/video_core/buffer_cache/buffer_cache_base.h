@@ -455,52 +455,6 @@ public:
 
     void UpdateComputeBuffers();
 
-    /// EDEN_UBO_KEEP_COMPUTE (docs/critical-path-study.md 10.91 item 2; experiment, off by default): what the next
-    /// dispatch's program can write. Unknown (the default, and after every UpdateComputeBuffers) keeps today's full
-    /// invalidation of the kept graphics uniforms; only ReadOnly preserves them.
-    enum class ComputeWriteProof : u8 { Unknown, ReadOnly, StorageWrite, ImageWrite, GlobalWrite };
-
-    /// From the program's declared descriptors and flags: storage buffer is_written (GlobalMemoryToStorageBufferPass),
-    /// image and image buffer is_written (TexturePass; image atomics count as writes), and the global memory fallbacks
-    /// (CollectShaderInfoPass: stores_global_memory covers stores and atomics; native run-time pointers are uncertain).
-    [[nodiscard]] static ComputeWriteProof ClassifyComputeWrites(const Shader::Info& info) noexcept {
-        for (const auto& desc : info.storage_buffers_descriptors) {
-            if (desc.is_written) {
-                return ComputeWriteProof::StorageWrite;
-            }
-        }
-        for (const auto& desc : info.image_descriptors) {
-            if (desc.is_written) {
-                return ComputeWriteProof::ImageWrite;
-            }
-        }
-        for (const auto& desc : info.image_buffer_descriptors) {
-            if (desc.is_written) {
-                return ComputeWriteProof::ImageWrite;
-            }
-        }
-        if (info.uses_atomic_image_u32) {
-            return ComputeWriteProof::ImageWrite;
-        }
-        if (info.stores_global_memory || info.uses_global_atomics || info.uses_global_subword_write ||
-            info.native_global_bounds) {
-            return ComputeWriteProof::GlobalWrite;
-        }
-        return ComputeWriteProof::ReadOnly;
-    }
-
-    [[nodiscard]] static bool UboKeepComputeEnabled() noexcept {
-        static const bool enabled = [] {
-            const char* const value = std::getenv("EDEN_UBO_KEEP_COMPUTE");
-            return value != nullptr && value[0] == '1';
-        }();
-        return enabled;
-    }
-
-    void NoteComputeDispatchWrites(ComputeWriteProof proof) noexcept {
-        next_compute_proof = proof;
-    }
-
     void BindHostGeometryBuffers(bool is_indexed);
 
     void BindHostStageBuffers(size_t stage);
@@ -658,7 +612,6 @@ public:
         k.addr = addr;
         k.size = size;
         k.kept = true;
-        k.past_compute = false;
     }
 
     void NoteUniformWrite(DAddr addr, u64 size) noexcept {
@@ -1216,8 +1169,6 @@ private:
         DAddr addr{};
         u32 size{};
         bool kept{};
-        /// EDEN_UBO_KEEP_COMPUTE: the keep outlived a read-only dispatch; its rebinds count as avoided copies.
-        bool past_compute{};
     };
     std::array<std::array<UniformKeepEntry, NUM_GRAPHICS_UNIFORM_BUFFERS>, NUM_STAGES>
         uniform_keeps{};
@@ -1231,11 +1182,6 @@ private:
     bool quiet_uniform_writes_lost = false;
     u64 ubo_verify_checked = 0;
     u64 ubo_verify_mismatches = 0;
-    /// EDEN_UBO_KEEP_COMPUTE counters, logged by TickFrame while the key is on.
-    ComputeWriteProof next_compute_proof = ComputeWriteProof::Unknown;
-    u64 ubo_compute_preserved = 0;
-    std::array<u64, 5> ubo_compute_invalidated{};
-    u64 ubo_compute_avoided_copies = 0;
 
     std::array<BufferId, ((1ULL << 34) >> CACHING_PAGEBITS)> page_table;
     Common::ScratchBuffer<u8> tmp_buffer;
