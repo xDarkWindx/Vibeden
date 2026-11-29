@@ -218,6 +218,13 @@ public:
     /// and there is recorded work outside a render pass ready to submit early.
     [[nodiscard]] bool IdleGpuAwaitsWork();
 
+    /// EDEN_SUBMIT_RP_HALF experiment: true when a submission now would not cut a render pass
+    /// open or pending (deferred clear) nor leave a Render-thread package behind.
+    [[nodiscard]] bool AtRenderPassBoundary() const noexcept {
+        return pending_buffer_commands == nullptr && !state.renderpass &&
+               deferred_clear.framebuffer == nullptr;
+    }
+
     /// T4.3 M2: true for the first reordered upload copy that the WORKER records into the current upload command buffer, false for the
     /// rest until the next one is allocated. Call it ONLY from a command that runs on the worker (inside RecordWithUploadBuffer's
     /// lambda); the gate has one owner and no lock (docs/t4-coherence-fix-plan.md, 11.5.11).
