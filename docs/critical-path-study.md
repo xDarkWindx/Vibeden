@@ -2950,7 +2950,8 @@ Controles do Ocarina 34,7 / 35,4 / 35,6 ms (média 35,2, ruído 0,9); do FE 35,3
 Por que: o usuário rodou esse fork na máquina dele e a praça do FE deu 43 FPS (23,3 ms) contra 35,4 ms aqui (relato,
 uma captura de tela). **Não é o mesmo braço:** lá há modo 60 FPS, FSR 3.1 no lugar do DLSS do jogo, build com PGO,
 GPU `Fast` e shaders assíncronos. O código foi lido; nenhum número deles foi medido aqui (os citados são dos
-comentários do fork: hipótese).
+comentários do fork: hipótese). Relato do usuário (2026-11-29): trocar lá entre o DLSS do jogo, o DLSS da NVIDIA e o
+FSR não mudou o FPS; o upscaler sai da lista de explicações.
 
 - **Verificado no código deles:** não há thread de render (nenhum `render_thread` nem `render_view` em
   `src/video_core`); são frente e trás (`gpu_split.cpp`). Cada corte tem chave de desligar, e as linhas `Back thread`
@@ -2977,3 +2978,41 @@ comentários do fork: hipótese).
   cada 2 s), mas o teto direto no FE é ~0,5 ms por quadro: entra em grupo, não sozinho.
 - **Derrubaria:** `render_thread=off` pior que `on` por mais que o ruído nos dois jogos (a render se paga e o caminho
   segue sendo cortar alcances); o binário deles igual com as chaves em `0` (o ganho deles é PGO e configuração).
+
+### 10.110 Releitura do `EXP35` à luz do Fortune's Eden (planejador, 2026-11-29; pedido do usuário; sobre 10.61, 10.65.1, 10.72 e 10.73)
+
+O que o `EXP35` (`held_write_answer=collect-*`, o mesmo corte do `EDEN_CPU_WRITE_HOLD` do fork) mediu, já com o delta
+de 10.65.1, contra `mirror` na mesma sessão (10.72):
+
+| Jogo | Quadro | Cauda | Espera do `OnCPUWrite` | `slow writes/s` |
+| --- | --- | --- | --- | --- |
+| FE, praça | 40,05 e 39,9 contra 39,7 ms (igual) | `1% low` de ~18 para ~21 FPS nas quatro partidas | 845 → 5 e 0 ms/s | 1,1 M → 11,6 M |
+| Ocarina | −0,7 a −0,85 ms (ruído 0,7) | `>40 ms/min` de ~117 para 57 e 88 | 116 → 18 e 6 ms/s | 0,8 M → 1,8 M |
+
+- **Por que empatou no FE (medido o par, hipótese o mecanismo):** trocou-se um custo das threads do jogo por outro. Em
+  `mirror`, a primeira escrita numa página limpa espera `buffer_cache.mutex` e devolve a página ao caminho rápido; com
+  `collect-*` ninguém espera, mas a página fica protegida até o lote seguinte e cada escrita repetida cai no caminho
+  lento (×10). A trás estava em ~70% ocupada: no FE o lado do jogo também está no caminho crítico, e os dois custos
+  pesam nele.
+- **O que a régua de hoje leria diferente:** (1) a cauda decide antes do quadro (`AGENTS.md` 7) e a do FE melhorou nas
+  quatro partidas; (2) pela regra de grupo (4.1, 2026-11-29) o −0,7 a −0,85 ms do Ocarina soma; (3) o FE estava
+  encostado no teto de 30 FPS, onde "igual" subestima (10.108). **O que não mudou:** o alarme
+  `clean pages GPU-modified when applied` deu ~380 (Ocarina) e ~3.280 (FE) por janela, com imagem certa a olho; é
+  defeito de coerência aberto e impede o padrão.
+- **O que há a melhorar (proposta, sem desenho): páginas voláteis.** O defeito de fundo é rastrear por proteção de
+  página memória que o jogo reescreve a cada lista de comandos. A opção "devolver a página ao caminho rápido na coleta"
+  segue rejeitada (10.65.1: contagem ≥ 1, quatro subsistemas). A alternativa não mexe em proteção por escrita: página
+  limpa de buffer que foi escrita em N lotes seguidos é classificada volátil (por comportamento observado, regra
+  geral, sem jogo), **deixa de ser protegida**, e a cada lote o cache a marca suja de uma vez; de tempos em tempos
+  volta a ser rastreada um lote para confirmar que ainda é escrita. Some a espera **e** o caminho lento: a escrita do
+  jogo fica no caminho rápido. O relaxamento é o mesmo das escritas seguradas (visível à GPU no lote seguinte).
+- **Previsto (hipótese):** FE −2 a −5 ms, o teto do ETL de 10.53 (~164 ms/s), que o `EXP35` não entregou por causa do
+  caminho lento; o custo novo é reenviar páginas voláteis não escritas naquele lote.
+- **Antes do desenho (teto, 4.2):** contar, só com estatística, quantas páginas distintas recebem as escritas limpas
+  por lote e por segundo e que fração é escrita em ≥ 90% dos lotes (o fork cita ~38 páginas por lote na praça). Poucas
+  centenas de páginas com quase todas as escritas: segue para desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é
+  vizinho). Espalhado: a proposta cai.
+- **Derrubaria:** a contagem espalhada; ou o FE com o mod `60 FPS` (sem teto) e `collect-*` de volta não mostrar a
+  cauda melhor em pares alternados, o que diria que o ganho de cauda de 10.72 era efeito do teto.
+- **`collect-*` de volta para o grupo?** Possível como reversão de `0d96d981` (1.360 linhas, com harness e mutantes),
+  mas não antes de fechar o alarme acima; fica atrás da contagem.

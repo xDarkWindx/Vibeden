@@ -195,4 +195,4 @@ Cost and caveats:
 ## Mods recomendados por título
 
 `mods/<ID do jogo>/` traz mods em `pchtxt` (dados, não código) e um `README.md` por jogo: copie as pastas para
-`<instalação>\user\load\<ID>\` e ligue em Add-Ons. Hoje: Ocarina (`mods/0400486024DEC000/`).
+`<instalação>\user\load\<ID>\` e ligue em Add-Ons. Hoje: Ocarina (`mods/0400486024DEC000/`) e FE (`mods/04007EF01F8AE000/`, com IPS e cheat).
