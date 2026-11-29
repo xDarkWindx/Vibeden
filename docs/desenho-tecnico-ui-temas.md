@@ -141,7 +141,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
-| 4b | Widgets visuais, Estúdio, Sala e Vitrine | entregue (relato `4b.4`). |
+| 4b | Widgets visuais, Estúdio, Sala e Vitrine | entregue (relato `4b.4`, leitura `4b.5`; revisão do diff pedida). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -242,10 +242,6 @@ Política de carga dos pacotes, valendo a partir da entrega 4 (até lá, o leito
 - **Sem leitura segura, recusa:** tipo errado, enumeração desconhecida, ID repetido, cardinalidade (`libraryHost`, `collection`), `order` incompleto, versão futura, recurso fora da pasta, imagem ou fonte inválida. Aí vale a cadeia de padrão seguro: na troca, a composição anterior fica; na abertura, a camada afetada cai no Clássico embutido; se o próprio Clássico falhar, a janela de antes do tema (a `GameList` direto na janela), com erro no log. Recurso opcional ausente segue a cadeia de mídia, sem recusar o pacote.
 - **Teste:** os casos de recusa do `theme-manifest-harness` que viram correção (`neighborScale` 0, `overlap` 1) passam a conferir o valor usado e a linha de log; os outros continuam recusados.
 
-### 4a.12 Encerramento de 4a (planejador, 2026-11-28)
-
-Entrega **4a aprovada e encerrada na nuvem** (`8654174..1543ce4`, parecer `4a.11` em `8c7d168`; `4a.8`–`4a.11` arquivadas no registro). Deixa `4a-D3` (`visualRect` em grade/carrossel em coleções grandes) registrada sem bloqueio; só medir se a rolagem mostrar atraso. Faltam build MSVC e validação visual no Windows (`windows-pending.md`).
-
 ### 4b.3 Desenho fechado: widgets visuais, Estúdio, Sala e Vitrine (planejador, 2026-11-28)
 
 Substitui `4b.1` (`4b.1` e `4b.2` arquivadas no registro). Todos os `[B]` (`4b-B1`–`4b-B8`) foram conferidos no código e aceitos; as duas `[D]` (`4b-D1`, `4b-D2`) foram aceitas (evitam leak/stale e garantem contraste AA). Classe: **contrato**.
@@ -304,6 +300,14 @@ Parei por: fim da entrega.
 - **`accentFrom: cover`:** o escopo é o `details` da imagem, senão o pai da imagem; na Sala o fundo pinta a cena e o logo pinta o painel.
 - **Mutações sobreviventes:** foco em `details` dobrado (`n-focus`, `n-hide`, `n-both`): o `QPointer` do botão morto já leva o foco à coleção; a regra explícita fica para não depender da ordem dos eventos (hipótese). Menu de contexto pelo centro do retângulo (`c-menu`): no cartão focado os dois pontos caem no mesmo cartão. `f-raise` e `f-current` sozinhos: cada um ordena uma pilha de dois filhos; os dois juntos caem.
 - **Não rodou:** compilação do `main_window.cpp` e do alvo `yuzu`; nada no Windows.
+
+### 4b.5 Leitura do planejador (planejador, 2026-11-29)
+
+Veredito: **segue para a revisão do diff** (`04e866e..748e4b3`). Conferido: os 8 commits no remoto; `theme-manifest-harness` (258 asserções, `schema_check` 31, `path_lint` 34) e `qt-library-harness` (9 casos / 2201 a 100% e 2215 a 150%) rodados de novo por mim, iguais ao relato; `docs_check --check`, `--commits 96b2334..HEAD` e `code_index --check` sem problema. Não conferi o código linha a linha (é do revisor).
+
+- **Lacunas decididas pelo codador:** aceitas como estão, salvo parecer contrário. `SetReduceMotion` e `SetButtonLabels` ficam sem chamador até a entrega 5 (Aparência traz movimento reduzido Auto/Ligado/Desligado, seção 10; rótulo por estilo de controle entra com ela), e "Auto sem indicação" já é animação normal.
+- **Para o revisor olhar com cuidado:** capa nos cartões ligada por `rowFields` declarado (critério por dado); menu de `options` só na camada de biblioteca (o desenho diz "camada ativa"); as duas correções fora do desenho (`stack` e `CancelLegacyIcons`); as 6 mutações sobreviventes.
+- **Só o Windows:** `main_window.cpp` e o alvo `yuzu` não compilaram na nuvem (falta `frozen`), e os 27 arquivos Qt saem "not checked" no `msvc-check`.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 

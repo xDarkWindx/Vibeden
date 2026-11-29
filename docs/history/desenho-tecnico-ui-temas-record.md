@@ -1592,3 +1592,10 @@ Classe: **contrato** (mexe no construtor de árvores `BuildHost`, na projeção/
 **Rodou:** leitura de 4b.1, do plano e da base em `c10e8162a`, e `git diff --check`.
 **Não rodou:** harnesses e Windows. A peça é um rascunho de desenho.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4a.12 Encerramento de 4a (planejador, 2026-11-28)
+
+Entrega **4a aprovada e encerrada na nuvem** (`8654174..1543ce4`, parecer `4a.11` em `8c7d168`; `4a.8`–`4a.11` arquivadas no registro). Deixa `4a-D3` (`visualRect` em grade/carrossel em coleções grandes) registrada sem bloqueio; só medir se a rolagem mostrar atraso. Faltam build MSVC e validação visual no Windows (`windows-pending.md`).
+
