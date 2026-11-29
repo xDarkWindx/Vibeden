@@ -3,21 +3,11 @@
 Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o piscar do Ocarina com `EDEN_MACRO_COND_POST=2` (`critical-path-study.md` 10.80 a 10.82)
-- Você roda só quando o usuário não está no PC, e sem admin. Build do `dev` em `25f6712a` ou depois, `Release`; o título
-  da janela tem de mostrar esse commit. **Uma instância só** (com outra aberta, o log não grava e o quadro cai).
-- **Cena:** rota `tools/debug-server/routes/oot-flicker-sweep.json` (a mesma de 10.80), o mesmo roteiro nos três braços;
-  anote o passo em que pisca (quadro estoura de branco, vegetação some).
-- **Três braços, todos `medio`, na mesma sessão:** `medio`; `medio EDEN_MACRO_COND_POST=2`; `medio
-  EDEN_POLICY=macro_query_reads=exact`. O overlay mostra a chave no painel da direita (`environment`).
-- **Por braço:** pisca ou não (prints dos passos), o `Avg` parado embaixo da sacada depois de assentar, `1% low`,
-  `>40 ms/min`, `Threads:`; no braço `=2`, a linha `[MacroCondPost] on, mode 2` e o trecho `macro_cond_post` da linha
-  `Render thread`: `recognized` (> 0 esperado), `refused (recognition)`, `drawn (report not landed)`, `ran (report
-  landed)`, `mode reads materialized`.
-- **Passa** se o braço `=2` não piscar e ficar com o `Avg` a até 1 ms do `medio`. **Pare e diga** se houver queda, ou se
-  piscar com `drawn` > 0.
-- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido, com os
-  prints do passo que pisca em cada braço.
+## 1. Agora: o Ocarina sem piscar com o padrão novo (`critical-path-study.md` 10.84)
+- Build do `dev` em `fa74a7a9` ou depois, `Release`, uma instância. `macro_query_reads=exact` é o padrão agora.
+- Rota `oot-flicker-sweep.json` e `oot-sign.json`, perfil `medio` puro (sem chave): conferir que não pisca nos prints e o
+  quadro parado embaixo da sacada e na placa (esperado ~38 e ~20 ms, `10.83`). Uma partida de cada; se piscar, pare e diga.
+- **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.
