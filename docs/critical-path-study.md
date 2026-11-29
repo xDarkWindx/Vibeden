@@ -2682,3 +2682,24 @@ Parei por: fim da entrega.
 - **`report_version_read`** (Ocarina, fim da partida 2): `direct (version landed)` 0/s, `packet-only waits` 0/s, `exact`: `others may write` 3/s, `untracked` 29.004/s, `not landed after its packet` 0/s. O caminho novo não foi tomado: toda leitura caiu no `exact` por `untracked`.
 - **`[UniformKeep]`** (último relatório): Ocarina `preserved=0`, invalidados `storage-write=7023`, `image-write=0`, `avoided UBO copies=0`; FE `preserved=0`, `storage-write=11`, `image-write=1035`, `avoided UBO copies=0`. Nenhuma fatia preservada nos dois jogos.
 - **Médias:** Ocarina 39,0 (`medio`), 38,4 (`REPORT_VERSION_READ`), 39,2 ms (`UBO_KEEP`), ruído entre partidas do `medio` 0,8 ms; FE 34,85 contra 34,9 ms. Nenhuma diferença acima do ruído na janela, coerente com os contadores em zero. Janelas com menos de 1000 quadros. Imagem certa nos prints da parada no save.
+
+### 10.95 Desenho: spans de draw por thread (planejador, 2026-11-29; achado do usuário sobre `3e50d896`)
+
+- **Defeito (verificado):** `draw_thread` é um global único (`back_thread_stats.cpp:95`); `Mark` (`back_thread_stats.h:1137`)
+  soma `now - draw_thread.last` e grava `last` sem trava. Com `render_thread=on`, `TryPostDraw` carimba o início em `E`
+  (`vk_rasterizer.cpp:1875`) e a metade de `R` (`PlayDraw`, `:2512`, em `ConfigureSplitImpl`) chama `Mark` no mesmo
+  estado, sem início próprio: corrida de dados (5.2) e tempo de `E` atribuído a baldes de `R`. O usuário reproduziu com o
+  `Mark` real: 50 ms de espera de `E` caíram em `Handles` de `R`. Lacunas: `CaptureHandles` (`:1942`) fica dentro de
+  `post entry`; `LockWait` só em `PrepareDraw`, fora das aquisições de `TryPostDraw` e `PlayDraw`.
+- **Retirada:** números de span medidos com `render_thread=on` (por exemplo `findings.md`, Lote 2, `stage buffers`)
+  valem como hipótese até a correção; `FrameStats` (cadência) e os perfis de CPU não passam por `Mark`.
+- **Desenho:** (1) estado de span por thread: `Mark` escreve num coletor `thread_local` (o de `E` continua sendo
+  `draw_thread`; `R` tem o seu); (2) `PlayDraw` carimba o início da metade de `R` quando `SpanProbes()`; (3) `R` soma o
+  coletor em atômicos de `Shared` (relaxado) no fim de cada pacote tocado, e o relatório de `E` os toma; (4) a linha de
+  spans ganha o segmento `on R` com os mesmos nomes, e a de `E` diz `on E`; a divisão de texturas de V10.3 fica só
+  em `E`, dito no comentário; (5) span próprio para `CaptureHandles` no caminho postado e `LockWait` nas aquisições
+  principais de `TryPostDraw` e `PlayDraw`; (6) `perf_report` lê os dois formatos. Custo só com `SpanProbes()`.
+- **Teste:** caso no `back-stats-harness` com duas threads e o `Mark` real: `E` espera 50 ms antes de `R` tocar; o
+  span de `R` fica abaixo de 5 ms. Mutante: `R` escrevendo no coletor de `E` tem de morrer. Classe: contrato (estado
+  entre threads); revisão do diff.
+- **Derrubaria:** o `R` não ser a única outra thread a chamar `Mark` (conferir todos os chamadores).

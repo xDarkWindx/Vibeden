@@ -1,3 +1,3 @@
 # Pedido em aberto ao codador
 
-Nada em aberto. `EDEN_REPORT_VERSION_READ` (10.92) e `EDEN_UBO_KEEP_COMPUTE` (10.93) entregues; esperando o A/B.
+Spans de draw por thread: `critical-path-study.md` 10.95 (desenho fechado, itens 1 a 6, teste e mutante ditos lá).

@@ -19,6 +19,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
 | 3 | **Lote 2 do porte** | medido (`10.89`): as chaves `EDEN_SUBMIT_RP_HALF` e `EDEN_PROTECT_UNLOCKED` sem ganho acima do ruído, apagadas; ficam as partes exatas (`Protect` restaurado no `Unmap` parcial, `InternalMap`, cinco correções de robustez) | — | `critical-path-study.md` 10.88, 10.89 |
 | 3b | **Cortes na trás** (`10.91`): (1) leitura `exact` por versão do report (`EDEN_REPORT_VERSION_READ`); (2) reuso de UBO em dispatch sem escrita (`EDEN_UBO_KEEP_COMPUTE`); (3) depois, `CaptureHandles` numa caminhada | (1) e (2) `entregue` (`10.92`, `10.93`), A/B com o testador numa build | testador | `critical-path-study.md` 10.91–10.93 |
+| 3c | **Spans de draw por thread** (`10.95`): `E` e `R` dividiam o mesmo carimbo do `Mark` | desenho fechado; com o codador | codador | `critical-path-study.md` 10.95 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
