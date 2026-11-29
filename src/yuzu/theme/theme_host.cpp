@@ -237,9 +237,7 @@ QWidget* ThemeHost::ShowDetails() {
     }
     Node shown = *hidden;
     shown.visible = true;
-    LeafContext context;
-    context.media = library.Media();
-    auto built = BuildHost(shown, "$.library.details", commands, {}, context);
+    auto built = BuildHost(shown, "$.library.details", commands, {}, library_leaves);
     if (auto* failure = std::get_if<BuildProblem>(&built)) {
         LOG_ERROR(Frontend, "Theme details popup not built: {} {}", failure->json_path,
                   failure->message);
@@ -733,6 +731,7 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     applied_ui_key = ui_res.key;
     applied_library_key = library_res.key;
     library_node = library_res.node;
+    library_leaves = std::move(leaf_context);
     ++applied_count;
 
     // The presentation leaves follow the selection; each connection dies with its leaf.
@@ -834,6 +833,7 @@ std::optional<ApplyProblem> ThemeHost::ReloadTransactional(
     auto old_library_key = applied_library_key;
     // Moving the vector keeps its buffer, so the node stays valid if the old catalog comes back.
     const auto* old_library_node = library_node;
+    auto old_library_leaves = library_leaves;
 
     SetPackages(std::move(list), std::move(resource_index), std::move(counts));
     auto problem = Apply(choice, ui_size, library_size);
@@ -844,6 +844,7 @@ std::optional<ApplyProblem> ThemeHost::ReloadTransactional(
         applied_ui_key = std::move(old_ui_key);
         applied_library_key = std::move(old_library_key);
         library_node = old_library_node;
+        library_leaves = std::move(old_library_leaves);
         return problem;
     }
     return std::nullopt;

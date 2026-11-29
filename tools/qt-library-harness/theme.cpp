@@ -2949,8 +2949,10 @@ void ExerciseNarrowLayout() {
     CHECK(!f.host->DetailsHidden());
 }
 
-// 4b-D8: image leaves hold their own copy of the package files (a reload replaces the host's index
-// while old leaves await deletion).
+// 4b-D8, 4b-D7: image leaves hold their own copy of the package files (a reload replaces the host's
+// index while old leaves await deletion), and the details popup builds with the live layer's leaf
+// context, so a `package:` image loads in it and its panel follows the layer's accent rule (art
+// that is not a cover gives no accent: the layer accent).
 void ExerciseLeafPackageArt() {
     QTemporaryDir temp;
     CHECK(temp.isValid());
@@ -2992,6 +2994,38 @@ void ExerciseLeafPackageArt() {
     CHECK(QTest::qWaitFor([&] { return !leaf->Pixmap().isNull(); }));
     CHECK(center_of(leaf->Pixmap()) == QColor(Qt::red));
 
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "popart", "name": "Popup art",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "style": {"accent": "#204060", "accentFrom": "cover"},
+        "layout": {"type": "row", "children": [
+          {"id": "games", "type": "collection", "view": "grid", "grow": 1},
+          {"id": "panel", "type": "details", "visible": false, "children": [
+            {"type": "image", "sources": ["package:art.png"], "minSize": [48, 48]},
+            {"type": "text", "field": "title"}]}]}
+      }
+    })json"));
+    std::map<std::string, DesktopTheme::ResourceMap> resources;
+    resources["popart"]["package:art.png"] = red;
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package}, resources);
+    f.base.window.resize(900, 600);
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    CHECK(f.Apply("popart"));
+    view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    view->setCurrentIndex(view->model()->index(0, 0));
+    CHECK(f.host->DetailsHidden());
+    auto* popup = f.host->ShowDetails();
+    CHECK(popup != nullptr);
+    auto* art = popup->findChild<DesktopTheme::ImageLeaf*>();
+    CHECK(art != nullptr);
+    CHECK(QTest::qWaitFor([&] { return !art->Pixmap().isNull(); }));
+    CHECK(center_of(art->Pixmap()) == QColor(Qt::red));
+    auto* panel = art->parentWidget();
+    CHECK(panel && panel->property("themeDetails").toBool() &&
+          panel->property("themeAccent").toString() == QStringLiteral("#204060"));
+    popup->close();
 }
 
 // 4b.3 item 3 (4b-B3): row fields read from their own columns and the visible order, cover cards with

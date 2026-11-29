@@ -172,6 +172,9 @@ private:
     std::vector<SizedNode> sized_nodes;
     // The resolved library layout of the live composition (owned by the package's layer cache).
     const Node* library_node = nullptr;
+    // The leaf context the live library layer was built with; the details popup rebuilds a hidden
+    // panel with it, so its images resolve package files and follow accentFrom too (4b-D7).
+    LeafContext library_leaves;
     QPointer<ControllerRouter> controller_router;
     std::vector<QPointer<HintsBar>> hint_bars;
     std::set<std::string> compression_logged;
