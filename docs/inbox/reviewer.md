@@ -1,5 +1,16 @@
 # Pedido em aberto ao revisor
 
+- **Partes sem chave dos experimentos das notas de patch** (`d688da94`, `f617a0c6`, `20fb747b`; os P1–P10 voltaram
+  inteiros em `7982fd85`, árvore idêntica à de `20fb747b`). Pré-revisão do planejador, por leitura: (1)
+  `PackAtDraw<false>` no `Fill`: o `delta` dele só chega ao `ApplyViewUpdate`, que usa `update.moved`
+  (`vk_rasterizer.cpp:171–179`); o único `Apply` que lê `raised` recebe outro `delta`, empacotado completo (`:2768`,
+  `:2786`). (2) `WfiSyncPages` em array plano com atalho da última página: a página só vira `last_page` depois de
+  entrar, e a limpeza zera as duas (busca linear até 256). (3) `NoteRegion` sai cedo só depois de atualizar o
+  alinhamento. (4) Slot de storage nulo pula o memo: `FindBuffer(0)` dá `NULL_BUFFER_ID` e `ResolveMultiRangeStorage`
+  sai sem segmento com `gpu_addr` ou `size` zero, o mesmo resultado. Com as chaves desligadas sobram 128 KiB de
+  contadores no cache de queries e dois `bool` por `ReportOperation`. `msvc-check` `91bb3dab..` 12/0;
+  `frame-stats-harness` 561 casos nos três builds.
+
 - Diff `3e50d896..f4c83bdf` (armadilhas do `perf_report` e rótulos do log; relato na linha do `validation-log.md` de
   `f4c83bdf`). Pré-revisado pelo planejador: testes 66 OK, `back-stats-harness` 48 casos, `msvc-check` 0; rodou no log
   real `9dfea432` (janela 50..70 s achada sozinha). Item 7 (`buffer downloads queued`) parado sem causa certa.
