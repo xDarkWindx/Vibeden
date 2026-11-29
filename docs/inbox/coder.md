@@ -1,3 +1,4 @@
 # Pedido em aberto ao codador
 
-Nada em aberto. `macro_query_reads=exact` padrão (`fa74a7a9`) e `EDEN_MACRO_COND_POST` retirado (`948d08dd`).
+- **Reverter a peça 2 do EXP35** (`critical-path-study.md` 10.85, 10.86). Agora.
+- Lote 2 do porte: proposto ao usuário (`plan.md` 1, item 3), esperando o ok.

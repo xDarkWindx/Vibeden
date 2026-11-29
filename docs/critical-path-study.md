@@ -2497,3 +2497,13 @@ Parei por: fim da entrega.
 real e modelou a memória do jogo. O sanitizador do GCC avisa que não instrumenta barreiras atômicas. A conclusão
 sobre a perda da relação de sincronização vem da leitura do contrato e do caminho real, corroborada pela sonda.
 **Não rodou:** Windows, jogo nem nova medição de custo. Harnesses da entrega em 10.70 e 10.74.
+
+### 10.86 Decisão sobre `10.85`: a peça 2 do EXP35 volta ao caminho antigo (planejador, 2026-11-29; sobre `e01d2618`)
+
+- **Peça 1 aprovada** (`3db0dde`): fica.
+- **EXP35-B1 mantido, sem rebaixar** (`roles/planner.md` 4): corrida nos bytes de lista que o emulador executa, no
+  caminho padrão (corrupção possível). **Decisão: restaurar o caminho anterior da peça 2** (`6d26a58`: `ListPages` com
+  `acq_rel` e o recheck com `fetch_or`) em vez de provar a sincronização: a peça foi feita para o ping-pong de cache dos
+  modos `collect-*`, que saíram (`10.73`); no `mirror` o ganho nunca foi medido, e a barreira nova roda em todo registro
+  (`10.85`, EXP35-D1). O teste de duas threads (litmus do LW-B1) fica, com o `fetch_or`.
+- O que derrubaria: uma medida no `mirror` que mostre custo do `fetch_or` acima de 1 ms no FE.

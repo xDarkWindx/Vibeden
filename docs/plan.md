@@ -16,7 +16,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | --- | --- | --- | --- | --- |
 | 0 | **Ocarina pisca ao girar a câmera** (imagem errada) | `macro_query_reads=exact` padrão desde `fa74a7a9` (`10.84`, +4,9 ms embaixo da sacada); `EDEN_MACRO_COND_POST` retirado (`948d08dd`); falta conferir no Windows; Neon busca recuperar os ~5 ms | testador, Neon | `critical-path-study.md` 10.83, 10.84 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
-| 2 | **EXP35** (peças mantidas no padrão) | peça 1 aprovada. Peça 2 bloqueada por perda de sincronização dos dados da lista (EXP35-B1). Modos `collect-*` retirados em 10.74 | planejador | `critical-path-study.md` 10.74, 10.85 |
+| 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 bloqueada (EXP35-B1) e revertida ao caminho antigo (`10.86`), com o codador | codador | `critical-path-study.md` 10.85, 10.86 |
 | 3 | **Lote 2 do porte** (o que sobrou de `perf-ledger.md` 6.3): submissão no fim do render pass (`92836488`), `Protect` sem trava e proteções restauradas no `Unmap` parcial (`e0ba4255`), `InternalMap` com uma busca (`c6dd1d02`), cinco correções de robustez; depois, recuperar os ~5 ms do `exact` (`10.84`) | proposto ao usuário; experimentos baratos, um build | codador, depois testador | `perf-ledger.md` 6.3; `critical-path-study.md` 10.84 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
@@ -35,7 +35,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Sem codador em curso | `inbox/coder.md` |
+| Planejador (subagentes) | Reverter a peça 2 do EXP35 (`10.86`) | `inbox/coder.md` |
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Testador | Nada até a troca do padrão; depois, conferir o Ocarina sem piscar no `medio` padrão | `handoff-tester.md` |
