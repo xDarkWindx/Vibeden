@@ -27,3 +27,9 @@ antes só por leitura, agora o caso passa), a história longa de QMD (`native_se
 **Testes fora do `CMakeLists.txt` (revisão de rotina de 2026-11-12, Rot-D6):** `src/tests/video_core/fence_manager_deferred.cpp` e
 `src/tests/video_core/query_publication.cpp` só são compilados pelos harnesses (`query-publication-harness`), não pelo
 `tests.exe`. É de propósito enquanto dependerem de fakes do harness; quem os puser no `tests.exe` tira esta nota.
+
+## Mutante sobrevivente `bad-alias-resets-others` (planejador, 2026-11-29)
+
+No `tools/policy-harness/mutants.py`, sobrevive já na base `bc856fc9`, e a bateria inteira do script para nele (visto
+na troca do padrão do `macro_query_reads`, `critical-path-study.md` 10.84). Estado: `aberto`; falta um caso que o
+derrube ou a prova de que é equivalente.
