@@ -59,8 +59,9 @@ public:
 
     enum class State : std::uint8_t { Landed, Pending, Untracked };
     /// Why a lookup is Untracked (docs/critical-path-study.md 10.98): the reason of the granule's last Forget, or the
-    /// range's shape. NeverStamped also covers a slot taken by another address (4096 slots, hashed).
-    enum class Why : std::uint8_t { Misaligned, OutsidePacket, Wfi, TooManyGranules, NeverStamped, Other, Count };
+    /// range's shape. Evicted: the slot holds another granule's stamp (4096 slots, hashed); NeverStamped: the slot is empty or
+    /// was last forgotten for another granule (docs/critical-path-study.md 10.100).
+    enum class Why : std::uint8_t { Misaligned, OutsidePacket, Wfi, TooManyGranules, NeverStamped, Evicted, Other, Count };
     struct Lookup {
         State state{State::Untracked};
         Why why{Why::Other};       ///< Untracked only
@@ -127,7 +128,9 @@ public:
         for (std::uint64_t g = first; g <= last; ++g) {
             const Slot& slot = slots[Index(g * Granule)];
             if (slot.tag != g * Granule) {
-                return Untracked(slot.forgotten == g * Granule ? slot.why : Why::NeverStamped);
+                return Untracked(slot.forgotten == g * Granule ? slot.why
+                                 : slot.tag != NoTag ? Why::Evicted
+                                                     : Why::NeverStamped);
             }
             // Acquire: the guest bytes written before the publication are visible to the read that follows.
             if (AtOrAfter(slot.published.load(std::memory_order_acquire), slot.posted)) {
@@ -210,7 +213,7 @@ inline Counters counters;
     const std::uint64_t untracked = take(counters.fallbacks[static_cast<std::size_t>(Fallback::Untracked)]);
     std::string why;
     static constexpr std::array<const char*, static_cast<std::size_t>(Table::Why::Count)> why_names{
-        "misaligned ", "outside a posted packet ", "WFI ", "more than 4 granules ", "never stamped or evicted ",
+        "misaligned ", "outside a posted packet ", "WFI ", "more than 4 granules ", "never stamped ", "evicted by another granule ",
         "other "};
     for (std::size_t i = 0; i < why_names.size(); ++i) {
         why += (i == 0 ? "" : ", ") + std::string{why_names[i]} + per_second(take(counters.untracked[i]));
