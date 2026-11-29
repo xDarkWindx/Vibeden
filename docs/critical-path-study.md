@@ -2666,3 +2666,19 @@ Custo esperado: classificação por dispatch com a chave; Ocarina e FE, a medir.
 Lacunas locais decididas: storage escrito invalida mesmo sem sobreposição com o UBO (conservador, primeira versão).
 Parei por: fim da entrega.
 ```
+
+### 10.94 Relato do testador: `EDEN_REPORT_VERSION_READ=1` (10.92) e `EDEN_UBO_KEEP_COMPUTE=1` (10.93) (`9752f776`, 2026-11-29)
+- **Estado:** medido. Logs `15d3a9f`. Build `Release` `9752f776`, uma instância, perfil `medio`; braços alternados na mesma sessão, `medio` comum aos dois experimentos; janela `quit` −36 a −6 s. Anúncios no log: `[RenderThread] EDEN_REPORT_VERSION_READ=1` e `[UniformKeep] EDEN_UBO_KEEP_COMPUTE=1` nos braços com chave.
+- **Não rodado:** `oot-flicker-sweep.json` e `oot-sign.json` com as chaves; o usuário (2026-11-29) dispensou a placa, com o piscar dado como resolvido.
+
+| Jogo | Braço | Quadro médio (2 partidas) | `1% low` | `>40 ms/min` | draws/quadro |
+| --- | --- | --- | --- | --- | --- |
+| Ocarina (sacada) | `medio` | 39,4 / 38,6 ms | 21,6 / 21,0 | 530 / 362 | 16 / 16 |
+| Ocarina (sacada) | `REPORT_VERSION_READ=1` | 38,3 / 38,5 ms | 21,4 / 21,0 | 302 / 328 | 16 / 16 |
+| Ocarina (sacada) | `UBO_KEEP_COMPUTE=1` | 39,1 / 39,3 ms | 20,5 / 21,1 | 440 / 581 | 15 / 14 |
+| FE (praça) | `medio` | 34,8 / 34,9 ms | 22,7 / 21,3 | 68 / 60 | 14 / 13 |
+| FE (praça) | `UBO_KEEP_COMPUTE=1` | 34,9 / 34,9 ms | 20,3 / 20,8 | 74 / 78 | 14 / 14 |
+
+- **`report_version_read`** (Ocarina, fim da partida 2): `direct (version landed)` 0/s, `packet-only waits` 0/s, `exact`: `others may write` 3/s, `untracked` 29.004/s, `not landed after its packet` 0/s. O caminho novo não foi tomado: toda leitura caiu no `exact` por `untracked`.
+- **`[UniformKeep]`** (último relatório): Ocarina `preserved=0`, invalidados `storage-write=7023`, `image-write=0`, `avoided UBO copies=0`; FE `preserved=0`, `storage-write=11`, `image-write=1035`, `avoided UBO copies=0`. Nenhuma fatia preservada nos dois jogos.
+- **Médias:** Ocarina 39,0 (`medio`), 38,4 (`REPORT_VERSION_READ`), 39,2 ms (`UBO_KEEP`), ruído entre partidas do `medio` 0,8 ms; FE 34,85 contra 34,9 ms. Nenhuma diferença acima do ruído na janela, coerente com os contadores em zero. Janelas com menos de 1000 quadros. Imagem certa nos prints da parada no save.
