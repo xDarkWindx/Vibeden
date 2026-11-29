@@ -594,7 +594,12 @@ def analyse(path, args):
         window = [r for r in reports if r[4] in chosen]
     if len(window) < 3:
         return f'{path}: only {len(window)} reports in the window', False
-    begin, end = window[0][0] - 4.0, window[-1][0]
+    # With --from/--to the frames are exactly the interval asked, the same one the tail uses, so the mean, the p95 and the
+    # 1% low describe the same frames; otherwise the frames of the reports (each covers the 4 s before it).
+    if args.start is not None:
+        begin, end = args.start, args.end
+    else:
+        begin, end = window[0][0] - 4.0, window[-1][0]
 
     csv_path = (path[:-3] if path.endswith('.gz') else path) + '.frametimes1.csv'
     stamps, anchor_notes, csv_ok = [], [], True
@@ -608,7 +613,8 @@ def analyse(path, args):
             stamps = [t / 1e6 + offset for t, interval in zip(times, intervals) if interval is not None]
     frames = [stamp for stamp in stamps if begin <= stamp <= end]
     ok = csv_ok
-    out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log, {len(window)} reports']
+    given = ' (given by --from/--to; frames, p95 and tail use this interval)' if args.start is not None else ''
+    out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log{given}, {len(window)} reports']
     out += anchor_notes
     out += settings_lines(lines)
     headers = report_headers(lines)

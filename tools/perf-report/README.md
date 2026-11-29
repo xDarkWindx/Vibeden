@@ -28,6 +28,8 @@ draws/s, without the very last one (it can hold the menu or the close). The star
 after the save loads (shaders, caches), not the scene. A window whose first and last report differ by more than 5% in
 back time per draw prints `WARNING: the window is still settling`. `--early` is the rule of before (the five reports
 right after the scene start), kept to reproduce figures already written in the docs.
+With `--from/--to` the frame figures (mean, median, p95) and the tail use that same interval, and the `window` line says so
+(the time per draw still comes from the reports whose end falls inside it).
 Since 2026-11-29 the draws/s of the threshold and the back time per draw count every draw the back prepares: the lent ones
 (`Back thread:`) plus the ones posted to the render thread (`Render thread:` ... `draws posted`). With `render_thread=on`
 the lent ones alone are a few hundred a second: the scene was never found without `--from`/`--to`, and the time per

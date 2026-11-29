@@ -585,6 +585,40 @@ class PostedDraws(unittest.TestCase):
         self.assertNotIn('to the render thread', text)
 
 
+class GivenWindow(unittest.TestCase):
+    """With --from/--to the mean, the p95 and the tail describe the same frames: the interval asked."""
+
+    def test_the_frames_of_the_mean_are_the_frames_of_the_tail(self):
+        lines, intervals = play_pair()
+        lines = with_reports(lines, GOOD)
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            # 12..26 s: the reports inside are 15.5, 19.5 and 23.5, whose own frames would be 11.5..23.5 s.
+            args = types.SimpleNamespace(start=12.0, end=26.0, threshold=40000)
+            text, ok = perf_report.analyse(log, args)
+            tail = perf_report.tail_report(log, lines, args)
+        self.assertTrue(ok, text)
+        taken = int(tail.split(' frames taken')[0].split()[-1])
+        self.assertIn('window 12..26 s of the log (given by --from/--to', text)
+        self.assertRegex(text, rf'frames {taken - 1}: ')  # n frames give n - 1 intervals
+
+    def test_without_from_to_the_frames_are_those_of_the_reports(self):
+        lines, intervals = play_pair()
+        lines = with_reports(lines, GOOD)
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            text, _ = perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))
+        self.assertNotIn('given by --from/--to', text)
+
+
 class Tail(unittest.TestCase):
     def run_tail(self, lines, intervals, start=None, end=None, csv=True):
         with tempfile.TemporaryDirectory() as folder:
