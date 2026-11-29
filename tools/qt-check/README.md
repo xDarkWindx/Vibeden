@@ -28,7 +28,7 @@ with the fetches), 105 files in 105 s (`--all`). `JOBS` sets the parallel compil
 | Input | Source |
 | --- | --- |
 | `QT_*` defines (`QT_USE_QSTRINGBUILDER`, `QT_NO_CAST_FROM_ASCII`, ...) | read from `target_compile_definitions(qt_common PUBLIC ...)` in `src/qt_common/CMakeLists.txt` on every run; an empty result or a missing `QT_USE_QSTRINGBUILDER` is exit 2 |
-| `HAS_OPENGL`, `ENABLE_WEB_SERVICE`, `BUILD_ID`, `FMT_HEADER_ONLY` | the one `EXTRA_DEFINES` line of `run.sh`, with a comment naming the CMake files they mirror (they depend on options, so they cannot be read) |
+| `HAS_OPENGL`, `HAS_RESHADE`, `YUZU_ROOM`, `ENABLE_WEB_SERVICE`, `BUILD_ID`, `FMT_HEADER_ONLY` | the one `EXTRA_DEFINES` line of `run.sh`, with a comment naming the CMake files they mirror (they depend on options, so they cannot be read) |
 | Include roots | the one `g++` command of `run.sh` (`src`, `src/yuzu`, `externals/glad/include`, uic output, the fetched folders) |
 | fmt 12.1.0, Vulkan headers 1.4.345, VMA, Sirit, SPIRV-Headers | `cpmfile.json`, fetched file by file into `$MSVC_CHECK_OUT/include`, the same folder and files as `msvc-check` (shared cache) |
 | frozen, SDL3 headers, httplib | `cpmfile.json`, fetched file by file into `$MSVC_CHECK_OUT/qt-check/<name>-<version>/`; the file lists of frozen and SDL3 are in `run.sh` (a new include that is not listed fails with "No such file", add it there) |
@@ -51,9 +51,10 @@ fmt: the pinned 12.1.0 from the `msvc-check` cache compiles with g++ 13 (verifie
 - **`_WIN32` code.** `#ifdef _WIN32` branches are not compiled; Linux-only branches are (`Qt6DBus`, X11 paths).
 - **Syntax only.** No link, no moc/rcc steps, no code generation (`-fsyntax-only`), no runtime. `moc` output is not
   built, so a signal or slot declaration error that only moc reports is not seen.
-- **Option-dependent code.** Only the defines of `EXTRA_DEFINES` are on: code under `YUZU_CRASH_DUMPS`
-  (`breakpad.cpp`, skipped), `ENABLE_UPDATE_CHECKER`, `USE_DISCORD_PRESENCE`, `YUZU_USE_QT_MULTIMEDIA` and
-  `YUZU_USE_QT_WEB_ENGINE` is not compiled.
+- **Option-dependent code.** The default-ON options that change `src/yuzu` code are compiled on (`ENABLE_OPENGL`,
+  `ENABLE_RESHADE` as `HAS_RESHADE`, `YUZU_ROOM`, `ENABLE_WEB_SERVICE`); the default-OFF ones are not:
+  `YUZU_CRASH_DUMPS` (`breakpad.cpp`, skipped), `ENABLE_UPDATE_CHECKER`, `USE_DISCORD_PRESENCE`,
+  `YUZU_USE_QT_MULTIMEDIA` and `YUZU_USE_QT_WEB_ENGINE`. The `#else` branches of the ON ones are not compiled either.
 - **The `dep_hashes.h` stub** and the uic output are stand-ins for the CMake-generated files.
 - The `src/` includes outside Qt (core, video_core) are parsed as headers only; their own `.cpp` files are not checked.
   Run `msvc-check` for those.

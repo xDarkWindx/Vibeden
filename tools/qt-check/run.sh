@@ -38,10 +38,14 @@ die() { echo "qt-check: $*" >&2; exit 2; }
 #   - src/qt_common/CMakeLists.txt  target_compile_definitions(qt_common PUBLIC ...): the QT_* list is READ from there
 #     (below), so it cannot drift; the lines here are the conditional ones CMake sets from options.
 #   - src/yuzu/CMakeLists.txt       ENABLE_WEB_SERVICE (PRIVATE), YUZU_CRASH_DUMPS, ENABLE_UPDATE_CHECKER
-#   - CMakeLists.txt                ENABLE_OPENGL (ON on Windows x86_64) and the option defaults
+#   - CMakeLists.txt                ENABLE_OPENGL (ON on Windows x86_64), ENABLE_RESHADE (ON, HAS_RESHADE comes from
+#                                   src/video_core/CMakeLists.txt), YUZU_ROOM (ON, add_compile_definitions) and the
+#                                   other option defaults
 #   - src/CMakeLists.txt            BUILD_ID
+# Every default-ON option that changes src/yuzu code is defined below; the default-OFF ones (YUZU_CRASH_DUMPS,
+# ENABLE_UPDATE_CHECKER, USE_DISCORD_PRESENCE, YUZU_USE_QT_MULTIMEDIA, YUZU_USE_QT_WEB_ENGINE) are not compiled.
 # ---------------------------------------------------------------------------------------------------------------
-EXTRA_DEFINES='-DHAS_OPENGL -DENABLE_WEB_SERVICE -DBUILD_ID="x86_64" -DFMT_HEADER_ONLY'
+EXTRA_DEFINES='-DHAS_OPENGL -DHAS_RESHADE -DYUZU_ROOM -DENABLE_WEB_SERVICE -DBUILD_ID="x86_64" -DFMT_HEADER_ONLY'
 # Include roots: src (qt_common/..., core/..., common/...), src/yuzu (the frontend's own headers), glad (vendored),
 # then the folders this tool fills: uic output, frozen, SDL3, httplib, and fmt/Vulkan from the msvc-check cache.
 # The cache comes first on purpose: the system fmt is version 9 and the project pins 12.
