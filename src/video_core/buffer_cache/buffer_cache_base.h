@@ -391,19 +391,23 @@ public:
     /// copies. Returns true when it recorded copies: the caller flushes once the locks are released (PD2-E4-B2).
     [[nodiscard]] bool RecordEarlyDownloads();
 
-    /// EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment, docs/env-switches.md): a read trap lands only downloads over its own
-    /// GPU-modified pages. Read once, logged when on.
-    [[nodiscard]] static bool ReadTrapSelectiveLand() {
-        static const bool on = [] {
-            const char* v = std::getenv("EDEN_READ_TRAP_SELECTIVE_LAND");
-            const bool enabled = v != nullptr && v[0] == '1';
-            if (enabled) {
-                LOG_INFO(HW_GPU, "[ReadTrap] EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment): a read trap lands only the "
-                                 "downloads over its GPU-modified pages");
+    /// EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): a uniform buffer on pages the session's GPU-written bits never saw skips
+    /// the memory tracker's walk. Hole, declared: a buffer copy marks its whole destination GPU-modified in the tracker
+    /// but only the source's modified intervals in the bits, so such a destination can read as clean here.
+    [[nodiscard]] bool UniformMaybeGpuModified(DAddr device_addr, u64 size) {
+        static const bool filter = [] {
+            const char* v = std::getenv("EDEN_UBO_GPU_PAGE_FILTER");
+            const bool on = v != nullptr && v[0] == '1';
+            if (on) {
+                LOG_INFO(HW_GPU, "[UniformBuffers] EDEN_UBO_GPU_PAGE_FILTER=1 (experiment): uniform buffers on pages "
+                                 "never written by the GPU skip the GPU-modified walk");
             }
-            return enabled;
+            return on;
         }();
-        return on;
+        if (filter && gpu_written_lists && !VideoCommon::SessionGpuWrittenPages().Any(device_addr, size)) {
+            return false;
+        }
+        return memory_tracker.IsRegionGpuModified(device_addr, size);
     }
 
     /// Lands every read download the device already ran, oldest first (any thread, under the cache's lock).

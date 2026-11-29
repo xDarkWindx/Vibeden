@@ -205,7 +205,18 @@ void BufferCache<P>::TickFrame() {
     channel_state->uniform_cache_shots[0] = 0;
 
     const bool skip_preferred = hits * 256 < shots * 251;
-    channel_state->uniform_buffer_skip_cache_size = skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0;
+    // EDEN_UBO_SKIP_CACHE_SIZE=N (experiment): fixes the largest uniform buffer copied to staging (0: never copied).
+    static const s64 ubo_skip_override = [] {
+        const char* v = std::getenv("EDEN_UBO_SKIP_CACHE_SIZE");
+        const s64 value = v != nullptr ? std::strtoll(v, nullptr, 10) : -1;
+        if (v != nullptr) {
+            LOG_INFO(HW_GPU, "[UniformBuffers] EDEN_UBO_SKIP_CACHE_SIZE={} (experiment){}", v,
+                     value >= 0 ? "" : ": not a size, ignored");
+        }
+        return value;
+    }();
+    channel_state->uniform_buffer_skip_cache_size =
+        ubo_skip_override >= 0 ? static_cast<u32>(ubo_skip_override) : (skip_preferred ? DEFAULT_SKIP_CACHE_SIZE : 0);
 
     // If we can obtain the memory info, use it instead of the estimate.
     if (runtime.CanReportMemoryUsage()) {
@@ -865,9 +876,6 @@ bool BufferCache<P>::RecordEarlyDownloads() {
         }
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
-        if (ReadTrapSelectiveLand() && !early_budget.Admits(copies.total_size_bytes, read_downloads.Size())) {
-            LandDoneReadDownloads(); // EDEN_READ_TRAP_SELECTIVE_LAND: the trap may have skipped these landings
-        }
         if (!early_budget.Admits(copies.total_size_bytes, read_downloads.Size())) {
             // Past the bound: dropped, counted; the bytes stay GPU-modified and armed, and their read downloads them.
             if (stats) {
@@ -982,12 +990,7 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
         const DAddr page_begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr page_end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
         modified_before_landing = IsRegionGpuModified(page_begin, page_end - page_begin);
-        // EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment): land only when a download in flight covers GPU-modified bytes
-        // of the read pages; RecordEarlyDownloads lands at its bound so the queue never fills from fewer landings.
-        if (!ReadTrapSelectiveLand() ||
-            (modified_before_landing && read_downloads.NewestOver(page_begin, page_end - page_begin).tick != 0)) {
-            LandDoneReadDownloads();
-        }
+        LandDoneReadDownloads();
     }
     VideoCore::RasterizerDownloadArea area =
         VideoCommon::ReadTraps::ReadArea(device_addr, size, texture_area, [this](DAddr start, u64 length) {
@@ -2066,7 +2069,7 @@ void BufferCache<P>::BindHostGraphicsUniformBuffer(size_t stage, u32 index, u32 
     }();
     const bool use_fast_buffer = needs_alignment_stream
         || (has_host_buffer && size <= channel_state->uniform_buffer_skip_cache_size
-            && !memory_tracker.IsRegionGpuModified(device_addr, size));
+            && !UniformMaybeGpuModified(device_addr, size));
     // UM-1 (docs/unified-memory-plan.md 4.2), statistics only: the binding as this draw uses it, before the paths split.
     NoteUnifiedMemoryBinding(use_fast_buffer ? VideoCommon::UnifiedMemory::Kind::FastUniform
                                              : VideoCommon::UnifiedMemory::Kind::CachedUniform,

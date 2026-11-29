@@ -1163,23 +1163,27 @@ public:
         }
         const auto first = *address & ~(PageSize - 1);
         const auto last = (*address + width - 1) & ~(PageSize - 1);
+        if (first == last && first == last_page) [[likely]] {
+            return false; // the page of the previous call (WFIs repeat a handful of pages)
+        }
         for (auto page = first; page <= last; page += PageSize) {
-            if (pages.contains(page)) {
+            if (std::find(pages.begin(), pages.begin() + count, page) != pages.begin() + count) {
                 continue;
             }
-            if (pages.size() == MaxPages) {
+            if (count == MaxPages) {
                 uncertain = true;
                 return true;
             }
-            pages.insert(page);
+            pages[count++] = page;
         }
+        last_page = first;
         return false;
     }
     [[nodiscard]] bool Uncertain() const noexcept { return uncertain; }
-    [[nodiscard]] bool Empty() const noexcept { return pages.empty(); }
-    [[nodiscard]] std::size_t Size() const noexcept { return pages.size(); }
+    [[nodiscard]] bool Empty() const noexcept { return count == 0; }
+    [[nodiscard]] std::size_t Size() const noexcept { return count; }
     [[nodiscard]] std::vector<Range> Coalesce() const {
-        std::vector<std::uint64_t> sorted(pages.begin(), pages.end());
+        std::vector<std::uint64_t> sorted(pages.begin(), pages.begin() + count);
         std::ranges::sort(sorted);
         std::vector<Range> ranges;
         for (const auto page : sorted) {
@@ -1192,12 +1196,16 @@ public:
         return ranges;
     }
     void Clear() {
-        pages.clear();
+        count = 0;
+        last_page = ~std::uint64_t{0};
         uncertain = false;
     }
 
 private:
-    std::unordered_set<std::uint64_t> pages;
+    // A flat array: a window holds a few pages, and a hash set cost a node and a hash per note.
+    std::array<std::uint64_t, MaxPages> pages{};
+    std::size_t count{};
+    std::uint64_t last_page{~std::uint64_t{0}};
     bool uncertain{};
 };
 
@@ -1498,6 +1506,9 @@ struct SamplesPressure {
             } else if (width != uniform_width) {
                 uniform_aligned = false;
             }
+        }
+        if (regions_overflow) {
+            return; // the kept regions are already a partial list: nothing to add
         }
         for (std::size_t i = 0; i < region_count; ++i) {
             if (regions[i].address == address && regions[i].width == width) {

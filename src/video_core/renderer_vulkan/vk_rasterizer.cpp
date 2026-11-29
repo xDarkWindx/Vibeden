@@ -606,6 +606,16 @@ struct RasterizerVulkan::PostedDraws {
     /// limit when bound through the header), followed through the memory manager's mapping generation. E's only.
     VideoCommon::RenderPages::PoolSet pools;
 
+    /// EDEN_GUARD_PAGE_CACHE=1 (experiment): the last single-page stream write E let run ahead on a quiet page, and the
+    /// state that made it safe. A later write to the same GPU page with all of it unchanged needs no translation, shader
+    /// check or stamp (the stamp is per page and already holds Posted() + 1). E's only.
+    u64 guard_mem_id{};
+    u64 guard_gpu_page{~u64{0}};
+    u64 guard_map_gen{};
+    u64 guard_quiet_epoch{};
+    u64 guard_posted{};
+    DAddr guard_dev_page{};
+
     /// EDEN_EXACT_QUERY_FLUSH (experiment): per hashed word, the number of the packet that carries (or will carry) the
     /// newest report accepted there; R has run it once Played() reaches that number. A collision only answers "pending".
     /// E's only.
@@ -1851,7 +1861,27 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         }
     };
     if ((address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE) {
+        static const bool page_cache = [] {
+            const char* v = std::getenv("EDEN_GUARD_PAGE_CACHE");
+            const bool on = v != nullptr && v[0] == '1';
+            if (on) {
+                LOG_INFO(Render_Vulkan, "[StreamGuard] EDEN_GUARD_PAGE_CACHE=1 (experiment): a repeated write to the last "
+                                        "quiet page runs ahead without a new lookup");
+            }
+            return on;
+        }();
+        const u64 gpu_page = address & ~GPUVAddr{Core::DEVICE_PAGEMASK};
+        const u64 posted_now = render_thread->Posted();
+        if (page_cache && quiet_pages != nullptr && gpu_page == posted.guard_gpu_page &&
+            memory.GetID() == posted.guard_mem_id && generation_before == posted.guard_map_gen &&
+            posted_now == posted.guard_posted && quiet_pages->Epoch() == posted.guard_quiet_epoch &&
+            !pipeline_cache.HasPendingRemovals() &&
+            !posted.marks.AnyPostedUse(posted.guard_dev_page, Core::DEVICE_PAGESIZE)) [[likely]] {
+            note_run_ahead();
+            return;
+        }
         // Contained in one device page (the common stream write): one translation, reused for the stamp.
+        const u64 quiet_epoch = page_cache && quiet_pages != nullptr ? quiet_pages->Epoch() : 0; // before the checks
         const auto device_address = memory.GpuToCpuAddress(address); // an unmapped page is skipped: no cache holds it
         // PD2-E5-B1: a posted counter report's page too (R registers the report when it plays it).
         const bool hit = device_address &&
@@ -1866,7 +1896,17 @@ void RasterizerVulkan::GuardStreamWrite(Tegra::MemoryManager& memory, GPUVAddr a
         }
         note_run_ahead();
         if (device_address) {
-            posted.marks.StampWrite(*device_address, size, render_thread->Posted() + 1);
+            posted.marks.StampWrite(*device_address, size, posted_now + 1);
+            const DAddr dev_page = *device_address & ~DAddr{Core::DEVICE_PAGEMASK};
+            if (page_cache && quiet_pages != nullptr && !pipeline_cache.HasPendingRemovals() &&
+                quiet_pages->AllQuiet(dev_page, Core::DEVICE_PAGESIZE)) {
+                posted.guard_mem_id = memory.GetID();
+                posted.guard_gpu_page = gpu_page;
+                posted.guard_map_gen = generation_before;
+                posted.guard_quiet_epoch = quiet_epoch;
+                posted.guard_posted = posted_now;
+                posted.guard_dev_page = dev_page;
+            }
         }
         return;
     }

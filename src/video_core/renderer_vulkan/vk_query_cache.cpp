@@ -240,16 +240,30 @@ public:
         pressure.packets = S::MaxPackets - ledger.InFlight();
         pressure.slices = S::MaxSlices - ledger.Slices();
         pressure.reports = S::MaxReports - ledger.TailReports();
+        // EDEN_SAMPLES_UNIFORM_ALIGN=1 (experiment): with 64 or more free slots in the current bank the next one is not
+        // asked (IsDead reads the device's timeline): fewer slots than the real room only makes the budget stricter.
+        static const bool uniform_fast = [] {
+            const char* v = std::getenv("EDEN_SAMPLES_UNIFORM_ALIGN");
+            return v != nullptr && v[0] == '1';
+        }();
         pressure.bank_slots = current_bank != nullptr ? current_bank->FreeSlots() : 0;
-        if (bank_pool[next_bank]->IsDead()) {
+        if ((!uniform_fast || pressure.bank_slots < 64) && bank_pool[next_bank]->IsDead()) {
             pressure.bank_slots += SamplesQueryBank::BANK_SIZE;
         }
         if (with_regions) {
             pressure.regions_known = true;
             pressure.uniform_from_notes = true;
-            ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
-                pressure.NoteRegion(address, width); // L4-D15: a region once, and the uniform alignment facts
-            });
+            if (uniform_fast && ledger.TailUniformAligned()) {
+                // O(1): no walk of the tail. The regions are not copied, so they count as overflowed: a report that is
+                // not of the tail's aligned width then takes the conservative answer (MaySeal true).
+                pressure.uniform_aligned = true;
+                pressure.uniform_width = ledger.TailUniformWidth();
+                pressure.regions_overflow = ledger.TailHasReport();
+            } else {
+                ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
+                    pressure.NoteRegion(address, width); // L4-D15: a region once, and the uniform alignment facts
+                });
+            }
         }
         return pressure;
     }

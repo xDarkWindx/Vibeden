@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -145,7 +146,20 @@ public:
             throw std::logic_error("sample report registered with an active slice or past the report budget");
         }
         tail_reports.push_back({query, slices, address, width, 0});
+        // EDEN_SAMPLES_UNIFORM_ALIGN: whether every report on the tail is naturally aligned to one power-of-two width
+        // (such regions are identical or disjoint), kept here so the budget's room needs no walk of the tail.
+        if (tail_uniform_aligned) {
+            const bool aligned = width != 0 && std::has_single_bit(width) && (address & (width - 1)) == 0 &&
+                                 address <= (std::numeric_limits<std::uint64_t>::max)() - width;
+            if (!aligned || (tail_uniform_width != 0 && width != tail_uniform_width)) {
+                tail_uniform_aligned = false;
+            } else {
+                tail_uniform_width = width;
+            }
+        }
     }
+    bool TailUniformAligned() const { return tail_uniform_aligned; }
+    std::uint64_t TailUniformWidth() const { return tail_uniform_width; }
     // Whether a report at [address, address + width) would cross, without being identical to it, the region of a
     // report already on the tail (7.5-B8). One copy command takes the values of a packet, and Vulkan forbids
     // destination regions that overlap inside it, so such a report seals the tail before it enters.
@@ -196,6 +210,8 @@ public:
         packets.push_back(packet);
         tail.clear();
         tail_reports.clear();
+        tail_uniform_aligned = true;
+        tail_uniform_width = 0;
         slices = 0;
         cursor = position;
         return packet;
@@ -232,6 +248,8 @@ private:
     std::array<std::uint32_t, MaxSlices / 32> tail_zero{};
     std::vector<Span> tail;
     std::vector<Report> tail_reports;
+    bool tail_uniform_aligned{true}; ///< the tail's reports (none: true) share one naturally aligned power-of-two width
+    std::uint64_t tail_uniform_width{};
     std::uint64_t used{}; // bit i: slot i belongs to a packet still in `packets`
     std::deque<std::shared_ptr<Packet>> packets;
 };
