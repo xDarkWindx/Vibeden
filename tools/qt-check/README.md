@@ -21,6 +21,9 @@ tool could not run (missing package or header, failed fetch, `uic` failure, bad 
 `JOBS` (positive integer only), a file that does not exist, a failed `xargs`, a file left without a result, or any other
 internal error of the script). A missing dependency is always an explicit exit 2 before any compile, never a skipped file.
 
+Compiler warnings are off (`-fsyntax-only` without `-W`): only errors count. A `.h` passed explicitly with `-- file.h`
+is checked as a header on its own (it must include what it uses); the default set and `<base>` never add headers.
+
 Measured on 2026-11-29 (4 cores, g++ 13.3, Qt 6.4.2): 23 files in 36 s (default set, warm cache; 49 s the first time
 with the fetches), 105 files in 105 s (`--all`). `JOBS` sets the parallel compiles.
 
