@@ -114,8 +114,8 @@ regra ou escolher entre jogos? Leia `docs/roles/planner.md` 5**; a mitigação g
 **Experimento de desempenho = barato e descartável** (usuário, 2026-11-28). No `tempo` ou atrás de `getenv` (~20 linhas,
 desligado por padrão, 1 linha de log): mínimo → `msvc-check` (0 achados) + harnesses existentes → 1 build no Windows →
 mede. **Sem `policy_registry`, harness/mutante novo, docs/índices nem revisão antes de provar ganho.** Deu < 1 ms:
-`git reset` / apaga. Só com ganho ≥ 1 ms e imagem certa entra a **promoção** (política, desenho curto, testes/mutantes,
-docs, revisão, A/B; salvo fundação, 4.2).
+`git reset` / apaga. Só com ganho ≥ 1 ms (da chave, ou do menor grupo que somado chega lá) e imagem certa entra a
+**promoção** (política, desenho curto, testes/mutantes, docs, revisão, A/B; salvo fundação, 4.2).
 
 ### 4.2 Fundação
 

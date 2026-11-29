@@ -15,6 +15,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
      `EDEN_UBO_GPU_PAGE_FILTER=1`; `EDEN_GUARD_PAGE_CACHE=1`; `EDEN_CAPTURE_FAST=1`; `EDEN_SAMPLES_UNIFORM_ALIGN=1`;
      `EDEN_NATIVE_GROUPED_STORAGE=0`. 6. Controle no fim.
 - FE na praça: controle, `Todas`, controle.
+- Se `Todas` ganhar ≥ 1 ms e nenhuma sozinha, pode vir uma segunda rodada que acumula as chaves; o planejador manda.
 - Em cada braço: quadro, `1% low`, `>40 ms/min`, linhas `Threads:` e `Back thread`; imagem a olho (print só se
   quebrar). No controle, as linhas do E1 (`[SessionLifecycle] ... violations=0`, `refused_remaps=`, `null_accesses=`).
 - **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md`, no rótulo 10.x livre do `origin/dev`,

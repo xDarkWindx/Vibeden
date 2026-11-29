@@ -347,6 +347,14 @@ rodar, ou o faz devagar demais, entra uma mitigação, **declarada**. O que se c
 - **Casos:** as janelas do binding de storage nativo (`docs/gpu-contract-inventory.md` 7.9.22), padrão de 8 MiB
   confirmado pelo usuário em 2026-11-10.
 
+### 4.1 Experimento em grupo (usuário, 2026-11-29)
+
+O usuário perguntou se chaves que separadas dão menos de 1 ms e juntas passam de 1 ms deveriam ser descartadas. Não:
+com 0,2 a 0,3 ms de ruído por braço, ganhos de 0,3 a 0,5 ms somem sozinhos e aparecem somados, e chaves que tiram
+esperas do mesmo gargalo podem só render juntas. A unidade de decisão passa a ser a chave ou o menor grupo que, somado,
+dá ≥ 1 ms; o grupo se acha acumulando as chaves na ordem do ganho individual, e chave que não acrescenta ao acumulado
+sai. O grupo é promovido junto, como uma peça.
+
 ### 4.2 Fundação (usuário, 2026-11-26)
 
 O usuário pediu tirar do `AGENTS.md` as regras que sabotavam o programa estrutural (`docs/critical-path-study.md` 10):
