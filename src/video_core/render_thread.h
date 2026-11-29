@@ -877,11 +877,6 @@ public:
     /// after seeing R played everything, R only inside a packet, so they never overlap; a spin flag still serializes the
     /// ring in case they do (counted nowhere: it only orders two stores).
     void Publish(std::uint64_t current) {
-        // The cap only rises: a tick at or below it changes nothing, so the spin flag is not taken (R, caught up most of
-        // the time, publishes at nearly every draw).
-        if (current <= cap.load(std::memory_order_acquire)) {
-            return;
-        }
         while (writing.test_and_set(std::memory_order_acquire)) {
         }
         const std::uint64_t newest = cap.load(std::memory_order_relaxed);

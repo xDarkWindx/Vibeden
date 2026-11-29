@@ -273,11 +273,6 @@ struct RasterizerVulkan::RenderViewState {
         update.stages_full = false;
         u32 count = 0;
         for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
-            // Equal bytes mean equal fields (padding only makes a stage that did not change look changed, and the field
-            // loop below then finds nothing): most packets change one or two bindings, in one stage.
-            if (std::memcmp(&stages[stage], &sent_stages[stage], sizeof(stages[stage])) == 0) {
-                continue;
-            }
             for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
                 const auto& now = stages[stage].const_buffers[index];
                 auto& sent = sent_stages[stage].const_buffers[index];
@@ -2131,9 +2126,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
         slot.params = MakeDrawParams(maxwell3d->draw_manager.draw_state, instance_count, is_indexed);
     }
     slot.configured = false;
-    // The scatter of written storage records into the scheduler after this packet's draw on R. Read under the first lock:
-    // only E's half fills the batch, so nothing changes it between here and the post.
-    bool scatter = false;
     {
         // E's half of the draw: the buffer side, its descriptor ranges, its commands detached into the slot.
         BackStats::Mark(BackStats::PostEntry);
@@ -2160,10 +2152,6 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
                 LOG_ERROR(Render_Vulkan, "Graphics descriptor binding failed on E's half of a posted draw: {} ({} so far)",
                           exception.what(), count);
             }
-        }
-        scatter = buffer_cache.runtime.HasStorageScatter();
-        if (!scatter) {
-            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
         }
     }
     if (macro_query_reads_stale || exact_query_flush != ExactQueryFlushMode::Off) {
@@ -2194,7 +2182,16 @@ bool RasterizerVulkan::TryPostDraw(bool is_indexed, u32 instance_count, std::opt
     RV::CheckCounters::Add(RV::checks.posted, 1);
     // After the draw on R: the scatter of written storage records into the scheduler, after this packet's draw. PD2-E4-B2:
     // the wait for the render thread it needs happens with no cache lock held (a catch-up first), never under the lock.
-    if (scatter) [[unlikely]] {
+    bool scatter = false;
+    {
+        std::scoped_lock lock{buffer_cache.mutex};
+        const VideoCommon::RenderThread::CacheLockMark lock_mark;
+        scatter = buffer_cache.runtime.HasStorageScatter();
+        if (!scatter) {
+            buffer_cache.runtime.FlushStorageWrites(); // clears the batch; records nothing
+        }
+    }
+    if (scatter) {
         RV::CheckCounters::Add(RV::checks.scatter_catch_ups, 1);
         CatchUpRender(VideoCommon::RenderView::CatchUpSite::StorageScatter);
         std::scoped_lock lock{buffer_cache.mutex};
@@ -3660,23 +3657,8 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         }
         return enabled;
     }();
-    // EDEN_PAYLOAD_FENCE_NO_CATCHUP=1 (experiment): a fence too, when fences are not delayed. Its report is then final and
-    // synced: SignalFenceCoalesced runs it at once and only marks the coalescing (atomic, R marks it too).
-    static const bool fences_too = [] {
-        const char* v = std::getenv("EDEN_PAYLOAD_FENCE_NO_CATCHUP");
-        const bool enabled = v != nullptr && v[0] == '1';
-        if (enabled) {
-            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_PAYLOAD_FENCE_NO_CATCHUP=1 (experiment): Payload fences with "
-                                    "relaxed fences run on E without a catch-up");
-        }
-        return enabled;
-    }();
-    const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
-                                    ? Settings::IsGPULevelHigh()
-                                    : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
-    const bool is_fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
     if (!on || exact_query_flush == ExactQueryFlushMode::Off || type != VideoCommon::QueryType::Payload ||
-        (is_fence && (!fences_too || fences_delayed)) ||
+        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence) ||
         VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) || !render_thread->OnLender() ||
         render_thread->OnRender() || VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire)) {
         return false;
@@ -3689,10 +3671,6 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         query_cache.HasActiveQueryInRange(device_addr, bytes)) {
         return false;
     }
-    payload_fence_on_engine = is_fence;
-    SCOPE_EXIT {
-        payload_fence_on_engine = false;
-    };
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
     // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.
     posted_draws->marks.StampWrite(device_addr, bytes, render_thread->Posted() + 1);
@@ -4073,24 +4051,7 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    // EDEN_MUST_FLUSH_NO_CATCHUP=1 (experiment): when only the buffer cache is asked, E answers without catching R up: R
-    // never takes the buffer cache's mutex, so it never changes what IsRegionGpuModified reads.
-    static const bool no_catchup = [] {
-        const char* v = std::getenv("EDEN_MUST_FLUSH_NO_CATCHUP");
-        const bool on = v != nullptr && v[0] == '1';
-        if (on) {
-            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_MUST_FLUSH_NO_CATCHUP=1 (experiment): a buffer-only "
-                                    "MustFlushRegion does not catch the render thread up");
-        }
-        return on;
-    }();
-    const bool buffer_only = !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush) ||
-                             !True(which & VideoCommon::CacheType::TextureCache);
-    if (no_catchup && buffer_only && render_thread_on && render_thread->OnLender() && !render_thread->OnRender()) {
-        VideoCommon::RenderThread::ThrowIfFatalHalt();
-    } else {
-        CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
-    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
@@ -4673,9 +4634,7 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
-    if (!payload_fence_on_engine) { // TryPayloadQueryOnEngine proved R cannot touch the report's bytes
-        CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
-    }
+    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }

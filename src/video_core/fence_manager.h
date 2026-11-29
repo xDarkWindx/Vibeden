@@ -293,7 +293,7 @@ public:
             .uncommitted_operations = !uncommitted_operations.empty(),
             .committed_flushes = ShouldWait(),
             .uncommitted_flushes = ShouldFlush(),
-            .coalesced_pending = coalesced_pending.load(),
+            .coalesced_pending = coalesced_pending,
         };
     }
 
@@ -439,9 +439,8 @@ private:
         query_cache.CommitAsyncFlushes();
     }
 
-    // Atomic: with EDEN_PAYLOAD_FENCE_NO_CATCHUP, E marks a coalesced signal while R may mark a deferred one.
-    std::atomic<bool> coalesced_pending{};
-    std::atomic<u32> coalesced_count{};
+    bool coalesced_pending{};
+    u32 coalesced_count{};
     /// Queued fences whose downloads and operations have not run yet (SignalFence adds, TryReleasePendingFences and
     /// ReleaseThreadFunc remove; docs/speed-round.md V9.1). Always kept, read by PendingFenceWork.
     std::atomic<u32> fences_in_flight{};
