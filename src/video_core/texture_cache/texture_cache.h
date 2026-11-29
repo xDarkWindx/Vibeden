@@ -1911,7 +1911,19 @@ ImageViewId TextureCache<P>::CreateImageView(const TICEntry& raw_config) {
         return NULL_IMAGE_VIEW_ID;
     }
     ImageBase& image = slot_images[image_id];
-    const SubresourceBase base = image.TryFindBase(config.Address()).value();
+    const std::optional<SubresourceBase> found_base = image.TryFindBase(config.Address());
+    if (!found_base) {
+        // The image found for the entry has no subresource at its address: .value() threw here
+        // (xLichx bce7acdb). The null view is bound, counted.
+        static Common::LogBudget budget;
+        const Common::LogBudget::Note note = budget.Next();
+        if (note.log) {
+            LOG_WARNING(HW_GPU, "texture entry with no subresource of its image: the null view is bound (image {:#x}, entry {:#x}, total {})",
+                        image.gpu_addr, config.Address(), note.total);
+        }
+        return NULL_IMAGE_VIEW_ID;
+    }
+    const SubresourceBase base = *found_base;
     ASSERT(base.level == 0);
     const ImageViewInfo view_info(config, base.layer);
     const ImageViewId image_view_id = FindOrEmplaceImageView(image_id, view_info);
