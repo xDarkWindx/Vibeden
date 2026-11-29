@@ -14,7 +14,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 0 | **Ocarina pisca ao girar a câmera** (imagem errada) | `macro_query_reads=exact` padrão desde `fa74a7a9` (`10.84`, +4,9 ms embaixo da sacada); falta conferir no Windows e retirar o `EDEN_MACRO_COND_POST`; Neon busca recuperar os ~5 ms | testador, codador, Neon | `critical-path-study.md` 10.83, 10.84 |
+| 0 | **Ocarina pisca ao girar a câmera** (imagem errada) | `macro_query_reads=exact` padrão desde `fa74a7a9` (`10.84`, +4,9 ms embaixo da sacada); `EDEN_MACRO_COND_POST` retirado (`948d08dd`); falta conferir no Windows; Neon busca recuperar os ~5 ms | testador, Neon | `critical-path-study.md` 10.83, 10.84 |
 | 1 | **Lote 1 do porte das pontas novas** (`xLichx` `d17f0ee`, `xFritchx` v6.5; experimentos baratos) | levantamento em `perf-ledger.md` 6.3; **em espera** até consolidar com o levantamento de outro agente (usuário, 2026-11-28) | planejador | `perf-ledger.md` 6.3; `inbox/coder.md` |
 | 2 | **EXP35** (peças 1 e 2: `host_ptr` sem 2º walk, LW-B1 com fence; caminho padrão) | `collect-*`, `occl_lean` e `flush_clean_on_e` saíram sem ganho (`10.73`, limpeza `10.74`); as peças 1 e 2 ficam, com o revisor | revisor | `critical-path-study.md` 10.70, 10.73, 10.74 |
 | 3 | **Lote de pequenas mudanças provadas** (dos forks mais novos: `xLichx` `nx2` `d17f0eee` e `xFritchx` `main` / v6.5 `15345d1`, sem `if` por jogo), começando depois da rodada atual: reuso O(1) de fast-UBO (`UniformRangeKept`/`EXP92`) + `EXP18=4` + cortes exatos no draw de `E` + censo/espelho de `GetFlushArea` (`EXP86`) | `aberto`; entra **em lote**, barato e descartável (`AGENTS.md` 4.1, 2026-11-28) assim que a rodada atual (`EXP35` delta, `OCCL_LEAN`, `flush_clean_on_e`) fechar | Neon, depois codador | `critical-path-study.md` 10.57, 10.65.3; `reference/README.md` |
@@ -35,7 +35,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | `macro_query_reads=exact` como padrão com o codador; depois, retirar o `EDEN_MACRO_COND_POST` | `inbox/coder.md` |
+| Planejador (subagentes) | Sem codador em curso | `inbox/coder.md` |
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Testador | Nada até a troca do padrão; depois, conferir o Ocarina sem piscar no `medio` padrão | `handoff-tester.md` |
