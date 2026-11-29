@@ -151,9 +151,7 @@ void ImageLeaf::Request() {
     request.custom_icon_path = entry.icon_path;
     request.encoded_icon_bytes = entry.icon_bytes;
     request.sources = sources;
-    if (context.resources != nullptr) {
-        request.package_resources = *context.resources;
-    }
+    request.package_resources = context.resources;
     request.logical_width = width();
     request.logical_height = height();
     request.dpr = dpr;

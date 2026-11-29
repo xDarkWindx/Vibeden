@@ -54,8 +54,10 @@ private:
 // What image leaves need beyond their node: where art comes from and the layer's accent rule.
 struct LeafContext {
     MediaProvider* media = nullptr;
-    // The package's validated files, keyed "package:<relative path>" like the node sources.
-    const ResourceMap* resources = nullptr;
+    // The package's validated files, keyed "package:<relative path>" like the node sources. A copy,
+    // not a pointer into ThemeHost: a reload replaces that index while the old leaves await their
+    // deleteLater (4b-D8).
+    ResourceMap resources;
     bool accent_from_cover = false;
     QColor text;   // the text color the cover accent must keep AA contrast with
     QColor accent; // the layer's accent, used when the cover gives none

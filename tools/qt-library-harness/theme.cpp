@@ -2949,6 +2949,51 @@ void ExerciseNarrowLayout() {
     CHECK(!f.host->DetailsHidden());
 }
 
+// 4b-D8: image leaves hold their own copy of the package files (a reload replaces the host's index
+// while old leaves await deletion).
+void ExerciseLeafPackageArt() {
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir dir(temp.path());
+    const auto save = [&](const char* name, Qt::GlobalColor color) {
+        QImage image(32, 32, QImage::Format_ARGB32);
+        image.fill(color);
+        CHECK(image.save(dir.filePath(QLatin1String(name)), "PNG"));
+        return std::filesystem::path(dir.filePath(QLatin1String(name)).toStdString());
+    };
+    const auto red = save("red.png", Qt::red);
+    const auto blue = save("blue.png", Qt::blue);
+    const auto center_of = [](const QPixmap& pixmap) {
+        const auto image = pixmap.toImage();
+        return image.pixelColor(image.width() / 2, image.height() / 2);
+    };
+
+    ThemeFixture f;
+    auto* view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    CHECK(view && view->model()->rowCount() > 0);
+    view->setCurrentIndex(view->model()->index(0, 0));
+    const auto entry = f.base.list->CurrentEntry();
+    CHECK(entry.valid);
+
+    DesktopTheme::Node node;
+    node.kind = DesktopTheme::Kind::Image;
+    node.sources = {"package:art.png"};
+    DesktopTheme::ResourceMap files{{"package:art.png", red}};
+    DesktopTheme::LeafContext context;
+    context.media = f.base.list->Media();
+    context.resources = files;
+    QWidget holder;
+    auto* leaf = new DesktopTheme::ImageLeaf(node, context, &holder);
+    files["package:art.png"] = blue; // the host's index changes after the leaf was built
+    holder.resize(64, 64);
+    leaf->resize(64, 64);
+    holder.show();
+    leaf->Update(entry);
+    CHECK(QTest::qWaitFor([&] { return !leaf->Pixmap().isNull(); }));
+    CHECK(center_of(leaf->Pixmap()) == QColor(Qt::red));
+
+}
+
 // 4b.3 item 3 (4b-B3): row fields read from their own columns and the visible order, cover cards with
 // the icon as fallback in the card's own size, and a text-only composition that asks for no art.
 void ExerciseThemedViews() {
@@ -3563,6 +3608,7 @@ void ExerciseTheme() {
     ExerciseMediaProviderAndRecovery();
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
+    ExerciseLeafPackageArt();
     ExerciseThemedViews();
     ExerciseDepthCarousel();
     ExercisePrimaryContrast();

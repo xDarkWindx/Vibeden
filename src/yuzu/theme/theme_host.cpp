@@ -560,8 +560,9 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     // and the layer's accent rule (accentFrom: cover keeps AA contrast with the layer's text).
     LeafContext leaf_context;
     leaf_context.media = library.Media();
-    leaf_context.resources =
-        library_files != resources.end() ? &library_files->second : nullptr;
+    if (library_files != resources.end()) {
+        leaf_context.resources = library_files->second;
+    }
     leaf_context.accent_from_cover = library_style.accent_from.has_value();
     const auto library_resolved =
         ResolveStyle(library_style, style != nullptr ? style->Base() : StyleBase{});
