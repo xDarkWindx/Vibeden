@@ -27,6 +27,7 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/game_list/model.h"
 #include "qt_common/util/game.h"
+#include "yuzu/game/carousel.h"
 #include "yuzu/game/row_fields.h"
 #include "yuzu/theme/entry_snapshot.h"
 
@@ -158,8 +159,11 @@ public:
         std::optional<Settings::GameListMode> mode;
         bool text_list = false;
         CardStyle style;
+        GameCarousel::Depth carousel; // the strip's depth and perspective (flat by default)
     };
     void SetCollection(CollectionSpec spec);
+    // Reduced motion: the carousel jumps to the selection instead of animating towards it.
+    void SetReduceMotion(bool reduce);
     // A layout that omits the search node keeps the field hidden; the filter bar toggle still applies.
     void SetSearchPlaced(bool placed);
     // The search field shows the shortcut of `action` (the window's filter command) while it has one.

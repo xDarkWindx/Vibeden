@@ -568,6 +568,8 @@ std::optional<ApplyProblem> ThemeHost::Apply(const ThemeChoice& choice, QSize ui
     collection.mode = view ? std::optional{ModeFor(*view)} : std::nullopt;
     collection.text_list = view == View::List;
     if (const auto* node = library_layer.collection_node) {
+        collection.carousel = {node->focus_anchor, node->neighbor_scale, node->overlap,
+                               node->visible_neighbors, node->tilt, node->tilt_step};
         auto& card = collection.style;
         card.fields = node->row_fields;
         card.card_rows = node->card_rows;

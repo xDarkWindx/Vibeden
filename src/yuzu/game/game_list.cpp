@@ -206,6 +206,10 @@ int GameList::TreeOrdinal(const QModelIndex& index) const {
     return tree_ordinals.value(QPersistentModelIndex(index.siblingAtColumn(0)), 0);
 }
 
+void GameList::SetReduceMotion(bool reduce) {
+    carousel_view->SetReduceMotion(reduce);
+}
+
 void GameList::SetCollection(CollectionSpec spec) {
     text_list = spec.text_list;
     collection_style = std::move(spec.style);
@@ -216,6 +220,7 @@ void GameList::SetCollection(CollectionSpec spec) {
         0, collection_style.Themed() || collection_style.card_rows ? tree_rows : nullptr);
     grid_view->SetCardStyle(collection_style);
     carousel_view->SetCardStyle(collection_style);
+    carousel_view->SetDepth(spec.carousel);
     SetCollectionView(spec.mode, true);
     tree_view->viewport()->update();
 }
@@ -750,6 +755,10 @@ void GameList::RestoreCursor(const LibraryCursor& cursor) {
                                         : QItemSelectionModel::ClearAndSelect;
         selection->setCurrentIndex(target, flags);
         m_currentView->scrollTo(target);
+        if (m_currentView == carousel_view) {
+            // A restored cursor is a jump: the strip settles on it without animating.
+            carousel_view->SettleOn(target);
+        }
         const auto rect = m_currentView->visualRect(target);
         const bool horizontal = game_list_mode == Settings::GameListMode::CarouselView;
         auto* scroll_bar = horizontal ? m_currentView->horizontalScrollBar()
@@ -832,7 +841,10 @@ void GameList::OpenCurrentContextMenu() {
         LOG_INFO(Frontend, "Game list context menu ignored: no entry is selected");
         return;
     }
-    PopupContextMenu(m_currentView->visualRect(current).center());
+    // On the carousel the menu opens on the projected centre of the card, which is the point the
+    // hit-test maps back to this entry even when its bounding rectangle overlaps a neighbour.
+    PopupContextMenu(m_currentView == carousel_view ? carousel_view->ProjectedCenter(current)
+                                                    : m_currentView->visualRect(current).center());
 }
 
 QModelIndex GameList::CurrentGameSource(const char* command) const {

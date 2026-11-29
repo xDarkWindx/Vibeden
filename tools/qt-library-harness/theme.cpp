@@ -3051,6 +3051,180 @@ void ExerciseThemedViews() {
     UISettings::values.game_dirs.removeLast();
 }
 
+// 4b.3 item 4 (4b-B4, 4b-D1): one geometry for painting, hit-test, visualRect, navigation, cursor
+// restoration and the context menu of the projective carousel, with the accumulated angle clamped.
+void ExerciseDepthCarousel() {
+    ThemeFixture f;
+    std::vector<std::unique_ptr<QTemporaryFile>> files;
+    for (int i = 0; i < 7; ++i) {
+        files.push_back(std::make_unique<QTemporaryFile>());
+        CHECK(files.back()->open());
+        f.base.source->AddEntry(LeafRow(files.back()->fileName(), QStringLiteral("Strip %1").arg(i),
+                                        kProgram + 0x100 + static_cast<u64>(i), {}, {}),
+                                f.base.folder);
+    }
+    f.base.source->DonePopulating({});
+    QApplication::processEvents();
+    auto package = ParseOrDie(Json::parse(R"json({
+      "formatVersion": 1, "id": "depth", "name": "Depth",
+      "ui": {"layout": {"type": "libraryHost"}},
+      "library": {
+        "layout": {"type": "collection", "id": "strip", "view": "carousel", "focusAnchor": 0.3,
+                   "neighborScale": 0.8, "overlap": 0.3, "visibleNeighbors": 3, "tilt": 0, "tiltStep": 45,
+                   "rowFields": [{"field": "title"}]},
+        "variants": {"flat": [{"target": "strip", "set": {"focusAnchor": 0.5, "neighborScale": 1,
+                                                          "overlap": 0, "tiltStep": 0}}]}
+      }
+    })json"));
+    f.host->SetPackages({ParseOrDie(Json::parse(ShippedClassic())), package});
+    f.base.window.resize(1200, 500);
+    f.base.window.activateWindow();
+    CHECK(QTest::qWaitForWindowActive(&f.base.window));
+    f.base.list->SetReduceMotion(true);
+    CHECK(f.Apply("depth"));
+    auto* strip = f.base.list->findChild<GameCarousel*>();
+    CHECK(f.base.list->CurrentView() == strip && strip->DepthMode());
+    auto* model = strip->model();
+    CHECK(model->rowCount() >= 8);
+    strip->setCurrentIndex(model->index(3, 0));
+    CHECK(strip->Position() == 3.0); // reduced motion: at once
+
+    // 0 + 2 x 45 = 90 degrees would be edge-on: clamped to 60, still invertible.
+    const auto far = strip->ItemGeometry(5);
+    CHECK(far.angle == GameCarousel::MaxAngle && far.transform.isInvertible());
+    CHECK(strip->ItemGeometry(4).angle == 45.0 && strip->ItemGeometry(1).angle == -GameCarousel::MaxAngle);
+    // The hierarchy holds: the focused card is the largest.
+    CHECK(strip->visualRect(model->index(3, 0)).height() > strip->visualRect(model->index(4, 0)).height());
+
+    // Painting order: far to near, the lower row first on a tie, the focused card last.
+    const auto order = strip->PaintOrder();
+    CHECK(!order.empty() && order.back() == 3);
+    for (std::size_t i = 1; i < order.size(); ++i) {
+        const double previous = std::abs(order[i - 1] - 3.0);
+        const double current = std::abs(order[i] - 3.0);
+        CHECK(previous > current || (previous == current && order[i - 1] < order[i]));
+    }
+    // Every card answers on its projected centre, and the menu point is that centre.
+    for (const int row : order) {
+        CHECK(strip->indexAt(strip->ProjectedCenter(model->index(row, 0))).row() == row);
+    }
+    // A point inside the bounding rectangle of the tilted card but outside its projected polygon
+    // never selects it; a point inside the polygon and under no nearer card does.
+    const auto polygon_of = [&](int row) {
+        const auto g = strip->ItemGeometry(row);
+        return g.transform.map(QPolygonF(g.local));
+    };
+    const QRect bounds = strip->visualRect(model->index(5, 0));
+    bool outside_checked = false;
+    bool inside_checked = false;
+    bool overlap_checked = false;
+    for (int y = bounds.top(); y <= bounds.bottom(); y += 3) {
+        for (int x = bounds.left(); x <= bounds.right(); x += 3) {
+            const QPoint point(x, y);
+            const bool in5 = polygon_of(5).containsPoint(point, Qt::OddEvenFill);
+            const bool under_nearer = polygon_of(4).containsPoint(point, Qt::OddEvenFill) ||
+                                      polygon_of(3).containsPoint(point, Qt::OddEvenFill);
+            if (!in5) {
+                outside_checked = true;
+                CHECK(strip->indexAt(point).row() != 5);
+            } else if (!under_nearer) {
+                inside_checked = true;
+                CHECK(strip->indexAt(point).row() == 5);
+            }
+        }
+    }
+    // Where the focused card overlaps its neighbour, the focused one (painted later) takes the click.
+    const QRect neighbour = strip->visualRect(model->index(4, 0));
+    for (int y = neighbour.top(); y <= neighbour.bottom(); y += 3) {
+        for (int x = neighbour.left(); x <= neighbour.right(); x += 3) {
+            const QPoint point(x, y);
+            if (polygon_of(4).containsPoint(point, Qt::OddEvenFill) &&
+                polygon_of(3).containsPoint(point, Qt::OddEvenFill)) {
+                overlap_checked = true;
+                CHECK(strip->indexAt(point).row() == 3);
+            }
+        }
+    }
+    CHECK(outside_checked && inside_checked && overlap_checked);
+
+    // Keyboard and controller move one entry at a time; Home and End go to the ends.
+    strip->setFocus();
+    QTest::keyClick(strip, Qt::Key_Right);
+    CHECK(strip->currentIndex().row() == 4 && strip->Position() == 4.0);
+    QTest::keyClick(strip, Qt::Key_Home);
+    CHECK(strip->currentIndex().row() == 0);
+    QTest::keyClick(strip, Qt::Key_End);
+    CHECK(strip->currentIndex().row() == model->rowCount() - 1);
+    QTest::keyClick(strip, Qt::Key_Up); // one row of entries: no move
+    CHECK(strip->currentIndex().row() == model->rowCount() - 1);
+    QTest::keyClick(strip, Qt::Key_Home);
+    QTest::keyClick(strip, Qt::Key_PageDown); // a page is the visible neighbours of one side
+    CHECK(strip->currentIndex().row() == 3);
+    DesktopTheme::ControllerRouter::Env env;
+    env.fallback = [&] { return f.base.list->CurrentView(); };
+    DesktopTheme::ControllerRouter router(&f.base.window, env);
+    router.Press(DesktopTheme::PadButton::Left, true);
+    router.Press(DesktopTheme::PadButton::Left, false);
+    CHECK(strip->currentIndex().row() == 2);
+
+    // The context menu opens on the selected entry, whatever overlaps its rectangle.
+    strip->setCurrentIndex(model->index(2, 0));
+    const auto expected_path = model->index(2, 0).data(GameListItemPath::FullPathRole).toString();
+    QTimer::singleShot(0, strip, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        CHECK(menu != nullptr);
+        for (auto* action : menu->actions()) {
+            if (action->text() == QObject::tr("Start Game")) {
+                action->trigger();
+            }
+        }
+        menu->close();
+    });
+    const auto boots_before = f.base.boots.size();
+    f.base.list->OpenCurrentContextMenu();
+    CHECK(f.base.boots.size() == boots_before + 1 && f.base.boots.back().first == expected_path);
+    f.base.list->RestoreAfterLaunch();
+
+    // Rendered cards: the band only, under the byte budget, and reused while nothing changes.
+    strip->viewport()->repaint();
+    const int renders = strip->CardRenders();
+    strip->viewport()->repaint();
+    CHECK(renders > 0 && strip->CardRenders() == renders && strip->CacheBytes() <= GameCarousel::MaxCacheBytes);
+    // Art arriving for a card renders it again.
+    f.base.source->setData(qobject_cast<QAbstractProxyModel*>(model)->mapToSource(model->index(2, 0)),
+                           QPixmap(8, 8), GameListItemPath::ArtRole);
+    strip->viewport()->repaint();
+    CHECK(strip->CardRenders() > renders);
+
+    // Flat variant and back: the same selection, the plain strip's geometry, then depth again.
+    CHECK(f.Apply("depth", "flat"));
+    CHECK(!strip->DepthMode() && strip->currentIndex().row() == 2);
+    const QRect flat_rect = strip->visualRect(model->index(2, 0));
+    CHECK(strip->indexAt(flat_rect.center()).row() == 2 && strip->ItemGeometry(2).transform.isIdentity());
+    // With motion on, the restored cursor still settles at once (a restore is a jump).
+    f.base.list->SetReduceMotion(false);
+    CHECK(f.Apply("depth"));
+    CHECK(strip->DepthMode() && strip->currentIndex().row() == 2 && strip->Position() == 2.0);
+
+    // Without reduced motion the move animates, and hit-testing follows what is painted meanwhile.
+    strip->setCurrentIndex(model->index(4, 0));
+    CHECK(strip->Position() < 4.0);
+    QTest::qWait(40);
+    const double midway = strip->Position();
+    if (midway > 2.0 && midway < 4.0) {
+        const int nearest = static_cast<int>(std::lround(midway));
+        CHECK(strip->indexAt(strip->ProjectedCenter(model->index(nearest, 0))).row() == nearest);
+    }
+    CHECK(QTest::qWaitFor([&] { return strip->Position() == 4.0; }));
+    // A restored view state is a jump even with motion on.
+    const auto saved = f.base.list->SaveViewState();
+    strip->setCurrentIndex(model->index(6, 0));
+    CHECK(QTest::qWaitFor([&] { return strip->Position() == 6.0; }));
+    f.base.list->RestoreViewState(saved);
+    CHECK(strip->currentIndex().row() == 4 && strip->Position() == 4.0);
+    f.base.list->SetReduceMotion(true);
+}
+
 } // namespace
 
 void ExerciseTheme() {
@@ -3081,4 +3255,5 @@ void ExerciseTheme() {
     ExerciseThemeLeaves();
     ExerciseNarrowLayout();
     ExerciseThemedViews();
+    ExerciseDepthCarousel();
 }
