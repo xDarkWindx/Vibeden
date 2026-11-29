@@ -53,13 +53,15 @@ private:
 
 class Table {
 public:
-    static constexpr std::size_t Slots = 4096;
+    // 10.101: at 4096 slots 96% of the untracked exact reads found the slot holding another granule's stamp (hypothesis: the
+    // reports of about one frame overwrite the table before the macro reads them); 65536 slots, about 2.6 MiB.
+    static constexpr std::size_t Slots = 65536;
     static constexpr std::uint64_t Granule = 16;
     static constexpr std::uint64_t NoTag = ~std::uint64_t{0};
 
     enum class State : std::uint8_t { Landed, Pending, Untracked };
     /// Why a lookup is Untracked (docs/critical-path-study.md 10.98): the reason of the granule's last Forget, or the
-    /// range's shape. Evicted: the slot holds another granule's stamp (4096 slots, hashed); NeverStamped: the slot is empty or
+    /// range's shape. Evicted: the slot holds another granule's stamp (Slots, hashed); NeverStamped: the slot is empty or
     /// was last forgotten for another granule (docs/critical-path-study.md 10.100).
     enum class Why : std::uint8_t { Misaligned, OutsidePacket, Wfi, TooManyGranules, NeverStamped, Evicted, Other, Count };
     struct Lookup {
@@ -173,7 +175,7 @@ private:
     }
     [[nodiscard]] static std::size_t Index(std::uint64_t address) noexcept {
         const std::uint64_t g = address / Granule;
-        return static_cast<std::size_t>((g ^ (g >> 12)) & (Slots - 1));
+        return static_cast<std::size_t>((g ^ (g >> 16)) & (Slots - 1));
     }
     std::array<Slot, Slots> slots{};
     std::uint32_t next{}; ///< E only
