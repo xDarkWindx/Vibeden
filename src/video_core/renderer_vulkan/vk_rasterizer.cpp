@@ -4054,7 +4054,24 @@ void RasterizerVulkan::ReadListSlots(std::span<const u32> slots, std::span<u32> 
 }
 
 bool RasterizerVulkan::MustFlushRegion(DAddr addr, u64 size, VideoCommon::CacheType which) {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    // EDEN_MUST_FLUSH_NO_CATCHUP=1 (experiment): when only the buffer cache is asked, E answers without catching R up: R
+    // never takes the buffer cache's mutex, so it never changes what IsRegionGpuModified reads.
+    static const bool no_catchup = [] {
+        const char* v = std::getenv("EDEN_MUST_FLUSH_NO_CATCHUP");
+        const bool on = v != nullptr && v[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_MUST_FLUSH_NO_CATCHUP=1 (experiment): a buffer-only "
+                                    "MustFlushRegion does not catch the render thread up");
+        }
+        return on;
+    }();
+    const bool buffer_only = !VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::TextureFlush) ||
+                             !True(which & VideoCommon::CacheType::TextureCache);
+    if (no_catchup && buffer_only && render_thread_on && render_thread->OnLender() && !render_thread->OnRender()) {
+        VideoCommon::RenderThread::ThrowIfFatalHalt();
+    } else {
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::MemoryFlush);
+    }
     if ((True(which & VideoCommon::CacheType::BufferCache))) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.other_locks};
         std::scoped_lock lock{buffer_cache.mutex};
