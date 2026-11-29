@@ -8,7 +8,8 @@
 // there; the thread that writes the report's value into guest memory (query_cache.h FinishCounterReport: R for a report
 // final at creation, the fencing thread for a deferred one) raises the granule's published version after the write.
 // Versions are global and increase, so a late landing of an older report never makes a newer one look landed. A report
-// E cannot stamp (not 16-byte aligned, run outside a posted packet, a WFI range) forgets its granules: the read is exact.
+// E cannot stamp (not 16-byte aligned, run outside a posted packet, a WFI range) forgets its granules, with the reason:
+// the read is exact and counted by that reason.
 
 #include <array>
 #include <atomic>
@@ -57,8 +58,12 @@ public:
     static constexpr std::uint64_t NoTag = ~std::uint64_t{0};
 
     enum class State : std::uint8_t { Landed, Pending, Untracked };
+    /// Why a lookup is Untracked (docs/critical-path-study.md 10.98): the reason of the granule's last Forget, or the
+    /// range's shape. NeverStamped also covers a slot taken by another address (4096 slots, hashed).
+    enum class Why : std::uint8_t { Misaligned, OutsidePacket, Wfi, TooManyGranules, NeverStamped, Other, Count };
     struct Lookup {
         State state{State::Untracked};
+        Why why{Why::Other};       ///< Untracked only
         std::uint32_t version{};   ///< the newest version still pending in the range (Pending)
         std::uint64_t posted_at{}; ///< the packet number posted when that version was accepted (Pending)
     };
@@ -67,7 +72,7 @@ public:
     /// then. Returns its version (0: untracked, its granules forgotten).
     std::uint32_t NotePosted(std::uint64_t address, std::uint64_t width, std::uint64_t posted_number) noexcept {
         if (address % Granule != 0 || width > Granule) {
-            Forget(address, width);
+            Forget(address, width, Why::Misaligned);
             return 0;
         }
         if (++next == 0) {
@@ -75,16 +80,22 @@ public:
         }
         Slot& slot = slots[Index(address)];
         slot.tag = address;
+        slot.forgotten = NoTag;
         slot.posted = next;
         slot.posted_at = posted_number;
         return next;
     }
     /// E: bytes a report or another GPU write E cannot stamp may change.
-    void Forget(std::uint64_t address, std::uint64_t size) noexcept {
+    /// `why` is kept per granule for the Untracked split; a range of every slot keeps it only for the tagged ones.
+    void Forget(std::uint64_t address, std::uint64_t size, Why why) noexcept {
         const std::uint64_t first = address / Granule;
         const std::uint64_t last = (address + (size == 0 ? 1 : size) - 1) / Granule;
         if (last - first >= Slots) {
             for (Slot& slot : slots) {
+                if (slot.tag != NoTag) {
+                    slot.forgotten = slot.tag;
+                    slot.why = why;
+                }
                 slot.tag = NoTag;
             }
             return;
@@ -94,6 +105,11 @@ public:
             if (slot.tag == g * Granule) {
                 slot.tag = NoTag;
             }
+            // Also for a granule never stamped: the read learns who wrote there last without a version.
+            if (slot.tag == NoTag) {
+                slot.forgotten = g * Granule;
+                slot.why = why;
+            }
         }
     }
     /// E: the state of every granule of [address, address + size). Untracked when one is not a stamped report's.
@@ -102,13 +118,16 @@ public:
         out.state = State::Landed;
         const std::uint64_t first = address / Granule;
         const std::uint64_t last = (address + size - 1) / Granule;
-        if (size == 0 || last - first >= 4) {
+        if (size == 0) {
             return {};
+        }
+        if (last - first >= 4) {
+            return Untracked(Why::TooManyGranules);
         }
         for (std::uint64_t g = first; g <= last; ++g) {
             const Slot& slot = slots[Index(g * Granule)];
             if (slot.tag != g * Granule) {
-                return {};
+                return Untracked(slot.forgotten == g * Granule ? slot.why : Why::NeverStamped);
             }
             // Acquire: the guest bytes written before the publication are visible to the read that follows.
             if (AtOrAfter(slot.published.load(std::memory_order_acquire), slot.posted)) {
@@ -137,11 +156,18 @@ public:
 
 private:
     struct Slot {
-        std::uint64_t tag{NoTag};  ///< E only
-        std::uint64_t posted_at{}; ///< E only
-        std::uint32_t posted{};    ///< E only
+        std::uint64_t tag{NoTag};       ///< E only
+        std::uint64_t forgotten{NoTag}; ///< E only: the granule the last Forget here was for
+        std::uint64_t posted_at{};      ///< E only
+        std::uint32_t posted{};         ///< E only
+        Why why{Why::Other};            ///< E only: that Forget's reason
         std::atomic<std::uint32_t> published{};
     };
+    [[nodiscard]] static Lookup Untracked(Why why) noexcept {
+        Lookup out;
+        out.why = why;
+        return out;
+    }
     [[nodiscard]] static std::size_t Index(std::uint64_t address) noexcept {
         const std::uint64_t g = address / Granule;
         return static_cast<std::size_t>((g ^ (g >> 12)) & (Slots - 1));
@@ -162,6 +188,8 @@ struct Counters {
     std::atomic<std::uint64_t> packet_waits{};  ///< waited for the report's packet only, then landed
     std::atomic<std::uint64_t> packet_wait_ticks{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Fallback::Count)> fallbacks{};
+    /// Fallback::Untracked split by Table::Why (the sum is fallbacks[Untracked]).
+    std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(Table::Why::Count)> untracked{};
 };
 inline Counters counters;
 
@@ -180,6 +208,13 @@ inline Counters counters;
     const std::uint64_t wait_ticks = take(counters.packet_wait_ticks);
     const std::uint64_t unsafe = take(counters.fallbacks[static_cast<std::size_t>(Fallback::Unsafe)]);
     const std::uint64_t untracked = take(counters.fallbacks[static_cast<std::size_t>(Fallback::Untracked)]);
+    std::string why;
+    static constexpr std::array<const char*, static_cast<std::size_t>(Table::Why::Count)> why_names{
+        "misaligned ", "outside a posted packet ", "WFI ", "more than 4 granules ", "never stamped or evicted ",
+        "other "};
+    for (std::size_t i = 0; i < why_names.size(); ++i) {
+        why += (i == 0 ? "" : ", ") + std::string{why_names[i]} + per_second(take(counters.untracked[i]));
+    }
     const std::uint64_t not_landed = take(counters.fallbacks[static_cast<std::size_t>(Fallback::NotLanded)]);
     const double wait_ms = ticks_per_us > 0.0 && seconds > 0.0
                                ? static_cast<double>(wait_ticks) / ticks_per_us / 1000.0 / seconds
@@ -188,7 +223,7 @@ inline Counters counters;
            per_second(waits) + " (wait " + std::to_string(static_cast<std::uint64_t>(wait_ms * 10.0 + 0.5) / 10) + "." +
            std::to_string(static_cast<std::uint64_t>(wait_ms * 10.0 + 0.5) % 10) +
            " ms/s, failed waits included), exact (others may write " + per_second(unsafe) + ", untracked " +
-           per_second(untracked) + ", not landed after its packet " + per_second(not_landed) + ")";
+           per_second(untracked) + " (" + why + "), not landed after its packet " + per_second(not_landed) + ")";
 }
 
 } // namespace VideoCommon::ReportVersions

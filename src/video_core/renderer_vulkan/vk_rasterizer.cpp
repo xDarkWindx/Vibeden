@@ -3523,7 +3523,8 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     if (report_version_read) { // EDEN_REPORT_VERSION_READ: a report run here carries no version
         if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr)) {
-            VideoCommon::ReportVersions::Session().Forget(*device_addr, 16);
+            namespace RVS = VideoCommon::ReportVersions;
+            RVS::Session().Forget(*device_addr, 16, RVS::Table::Why::OutsidePacket);
         }
     }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
@@ -3545,7 +3546,8 @@ bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType t
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
     if (report_version_read) { // EDEN_REPORT_VERSION_READ: a report run here carries no version
-        VideoCommon::ReportVersions::Session().Forget(device_addr, 16);
+        namespace RVS = VideoCommon::ReportVersions;
+        RVS::Session().Forget(device_addr, 16, RVS::Table::Why::OutsidePacket);
     }
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         NoteSamplesSyncRange(device_addr,
@@ -3610,9 +3612,13 @@ bool RasterizerVulkan::MacroQueryReadIsStale(DAddr addr, u64 size) {
 bool RasterizerVulkan::TryReportVersionRead(DAddr addr, u64 size) {
     namespace RV = VideoCommon::RenderView;
     namespace RVS = VideoCommon::ReportVersions;
-    const auto fall = [](RVS::Fallback why) {
+    // `untracked`: the reason of a Fallback::Untracked (Count for the other fallbacks).
+    const auto fall = [](RVS::Fallback why, RVS::Table::Why untracked = RVS::Table::Why::Count) {
         if (VideoCommon::BackStats::Enabled()) {
             RVS::counters.fallbacks[static_cast<std::size_t>(why)].fetch_add(1, std::memory_order_relaxed);
+            if (untracked != RVS::Table::Why::Count) {
+                RVS::counters.untracked[static_cast<std::size_t>(untracked)].fetch_add(1, std::memory_order_relaxed);
+            }
         }
         return false;
     };
@@ -3641,7 +3647,7 @@ bool RasterizerVulkan::TryReportVersionRead(DAddr addr, u64 size) {
     auto& table = RVS::Session();
     RVS::Table::Lookup found = table.Find(addr, size);
     if (found.state == RVS::Table::State::Untracked) {
-        return fall(RVS::Fallback::Untracked);
+        return fall(RVS::Fallback::Untracked, found.why);
     }
     if (found.state == RVS::Table::State::Pending) {
         // Only the report's packet: still in E's carried list, it leaves now (or runs here with R idle, as
@@ -4622,7 +4628,8 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
     for (const auto& [first, end] : ranges) {
         posted.marks.MarkQuery(first, end - first);
         if (report_version_read) { // EDEN_REPORT_VERSION_READ: the WFI's writes carry no version
-            VideoCommon::ReportVersions::Session().Forget(first, end - first);
+            namespace RVS = VideoCommon::ReportVersions;
+            RVS::Session().Forget(first, end - first, RVS::Table::Why::Wfi);
         }
     }
     const bool took_carried = !posted.pending_carried.Empty();
