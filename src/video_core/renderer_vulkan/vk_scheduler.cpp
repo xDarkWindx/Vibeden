@@ -90,7 +90,24 @@ void Scheduler::Finish(VkSemaphore signal_semaphore, VkSemaphore wait_semaphore)
 }
 
 bool Scheduler::IdleGpuAwaitsWork() {
-    static constexpr auto age = std::chrono::microseconds{100};
+    // Experiment EDEN_IDLE_SUBMIT_US=N (docs/env-switches.md, docs/critical-path-study.md 10.120; 100 without it): how
+    // long after the last flush an idle GPU makes the native draw path submit what was recorded.
+    static const auto age = [] {
+        const char* const value = std::getenv("EDEN_IDLE_SUBMIT_US");
+        long us = 100;
+        if (value != nullptr) {
+            char* end = nullptr;
+            const long parsed = std::strtol(value, &end, 10);
+            if (end != value && *end == '\0' && parsed >= 10 && parsed <= 100000) {
+                us = parsed;
+                LOG_INFO(Render_Vulkan, "[Experiment] EDEN_IDLE_SUBMIT_US={}: an idle GPU takes the recorded work {} us "
+                                        "after the last flush (100 without the key)", us, us);
+            } else {
+                LOG_ERROR(Render_Vulkan, "[Experiment] EDEN_IDLE_SUBMIT_US=\"{}\" ignored (10 to 100000): 100 us", value);
+            }
+        }
+        return std::chrono::microseconds{us};
+    }();
     if (pending_buffer_commands != nullptr || state.renderpass || deferred_clear.framebuffer ||
         !RecordedSinceSubmit()) {
         return false;
