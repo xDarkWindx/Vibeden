@@ -55,6 +55,8 @@ Como medir em casa, o que cada número diz e que ferramenta liga o quê. O usuá
   que não chega a isso (Ocarina): janela dita em segundos do log.
 - **Ferramenta:** `python3 -I tools/perf-report/perf_report.py <log>[.gz] ...` tira os números abaixo do log e do CSV e
   avisa quando a janela não é estacionária. Use-a em vez de contas à mão.
+  **Desde 2026-11-29 `draws per frame` soma os draws emprestados (E) e os postados à Render** (`posting (E4): draws posted`);
+  o `Back thread: N draws/s` sozinho, com `render_thread=on`, conta só os emprestados. Log sem a linha diz `posted: not in this log`.
   **Desde 2026-11-14 ela também imprime:** (a) em toda execução, a **cauda do trecho jogado** (a métrica 0 abaixo):
   com `--from/--to` sobre o trecho dado; sem eles, sobre um trecho automático (a maior sequência de relatórios com
   draws/s acima de 25% do percentil 75 da partida), **que inclui compilação de shaders e precisa ser lido antes de usar

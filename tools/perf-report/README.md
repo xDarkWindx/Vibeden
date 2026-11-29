@@ -2,6 +2,8 @@
 
 `perf_report.py` reads a log of `EDEN_BACK_THREAD_STATS=1` (plain or `.gz`) and the frame CSV next to it and prints, for
 the window of `AGENTS.md` 7, the figures `docs/perf-ledger.md` uses: FPS and frame time from the CSV, draws per frame,
+(lent on E plus posted to the render thread, both from the log, so scenes compare with `render_thread=on`; a log without
+the `Render thread` posting part says `posted: not in this log` and keeps the lent count),
 the back thread's time per frame and per draw, and what the other threads were waiting for, per frame.
 
 **Levels of the report** (`docs/back-thread-split-plan.md` 3.29). Since the levels, every report opens with

@@ -6,6 +6,7 @@
 Run: python3 -I tools/perf-report/test_perf_report.py
 """
 import os
+import re
 import sys
 import tempfile
 import types
@@ -535,6 +536,40 @@ def with_reports(lines, reports):
 
 
 GOOD = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, 50000) for k in range(5)]  # scene 7.5..27.5 s
+
+
+class PostedDraws(unittest.TestCase):
+    """The draws per frame add the draws posted to the render thread to the lent ones (render_thread=on)."""
+
+    def run_analyse(self, with_posted):
+        lines, intervals = play_pair()
+        reports = [(11.5 + 4 * k, 50000) for k in range(5)]
+        lines = with_reports(lines, reports)
+        if with_posted:
+            lines += [f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Render thread: verify off; posting (E4): draws posted '
+                      f'60000/s, clears posted 5/s' for t, _ in reports]
+            lines.sort(key=lambda line: float(line[1:13]))
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            return perf_report.analyse(log, types.SimpleNamespace(start=None, end=None, threshold=40000))[0]
+
+    def test_lent_and_posted_are_summed(self):
+        text = self.run_analyse(True)
+        m = re.search(r'draws per frame (\d+) \(lent (\d+) on E, posted (\d+) to the render thread', text)
+        self.assertIsNotNone(m, text)
+        total, lent, posted = (int(g) for g in m.groups())
+        self.assertGreater(posted, 1000)
+        self.assertAlmostEqual(total, lent + posted, delta=1)
+        self.assertIn('draws/s on E (lent)', text)
+
+    def test_no_render_thread_line_keeps_the_lent_count_and_says_so(self):
+        text = self.run_analyse(False)
+        self.assertRegex(text, r'draws per frame \d+ \(lent on E only; posted: not in this log')
+        self.assertNotIn('to the render thread', text)
 
 
 class Tail(unittest.TestCase):

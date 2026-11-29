@@ -34,6 +34,7 @@ from typing import NamedTuple, Optional
 REPORT = re.compile(r'\[\s*([\d.]+)\].*Back thread: (\d+) draws/s; busy ([\d.]+)%.*other busy[^0-9]*([\d.]+)%')
 # The first line of every report since the levels (back_thread_stats.cpp, Report) and the line BeginSession writes at the
 # start of a game with the statistics on.
+POSTED = re.compile(r'posting \(E4\): draws posted (\d+)/s')  # Render thread line: draws posted to the render thread
 REPORT_HEADER = re.compile(r'Statistics report #\d+: window [\d.]+ s; level (\w+); groups (\S+)')
 SELECTION_LINE = re.compile(r'Statistics on: EDEN_BACK_THREAD_STATS=(.*); level (\w+); groups (\S+); verify (\w+)')
 FULL_LEVEL = 'full'
@@ -601,6 +602,10 @@ def analyse(path, args):
     out = [f'== {path}', f'   window {begin:.0f}..{end:.0f} s of the log, {len(window)} reports']
     out += anchor_notes
     out += settings_lines(lines)
+    headers = report_headers(lines)
+    blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
+    posted = [int(m[1]) for block in blocks for line in block if (m := POSTED.search(line))]
+    posted_s = statistics.mean(posted) if posted else None
     per_draw = [busy * 1e4 / draws for _, draws, busy, _, _ in window]
     draws_s = statistics.mean(r[1] for r in window)
     busy = statistics.mean(r[2] for r in window)
@@ -610,12 +615,17 @@ def analyse(path, args):
         frame_ms = 1000.0 / fps
         out.append(f'   frames {len(gaps)}: {fps:.2f} FPS, mean {frame_ms:.1f} ms, median {1000 * gaps[len(gaps) // 2]:.1f} ms, '
                    f'p95 {1000 * gaps[int(len(gaps) * 0.95)]:.1f} ms')
-        out.append(f'   draws per frame {draws_s / fps:.0f} (compare runs only when this matches)')
+        if posted_s is None:
+            out.append(f'   draws per frame {draws_s / fps:.0f} (lent on E only; posted: not in this log; compare runs '
+                       'only when this matches)')
+        else:
+            out.append(f'   draws per frame {(draws_s + posted_s) / fps:.0f} (lent {draws_s / fps:.0f} on E, posted '
+                       f'{posted_s / fps:.0f} to the render thread; compare runs only when this matches)')
     else:
         fps = frame_ms = None
         out.append('   no frame CSV for this window: per-frame figures are missing')
     spread = statistics.stdev(per_draw) / statistics.mean(per_draw)
-    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s, {statistics.mean(per_draw):.2f} us per draw '
+    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), {statistics.mean(per_draw):.2f} us per draw '
                f'(per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     if abs(drift) > SETTLING:
@@ -628,8 +638,6 @@ def analyse(path, args):
     if monotonic and abs(drift) > 0.05:
         out.append(f'   NOT STATIONARY: the time per draw moves {100 * drift:+.0f}% across the window, one way; read it as a trend')
     out.append(f'   other busy (methods outside draws, not attributed): {statistics.mean(r[3] for r in window):.1f}%')
-    headers = report_headers(lines)
-    blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
     # A figure whose line the level left out is said, not dropped (absent is not zero), with the level that prints it.
     def outside(needed):
         return f'not in this log{absence_text(levels, groups, needed)}' if below_full(levels) else None
