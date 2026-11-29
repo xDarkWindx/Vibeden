@@ -250,6 +250,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/buffer_cache/held_write_mirror.h` | `HeldWriteMirror` (draw-path-plan.md 11): bits sem trava da resposta "segurada"; o recheck de LW-B1 com fence (10.65.1) |
 | `src/video_core/buffer_cache/table_entry.h` | M17 fase 1 (docs/gpu-contract-inventory.md 7.9.42): a resolução pura de uma entrada de tabela de ponteiros na ligação de storage (`ResolveTableEntry`) e `NO_TABLE_ENTRY` |
 | `src/video_core/buffer_cache/upload_reorder_flow.h` | The upload reordering flow (docs/t4-coherence-fix-plan.md, 10.5.7 and 10.5.13), taken out of the Vulkan and BufferCache code so |
+| `src/video_core/buffer_cache/volatile_pages.h` | critical-path-study.md 10.113, throwaway ceiling experiment (`EDEN_VOLATILE_PAGES=1`): table of the pages that reach `OnCPUWrite`'s lock often; the volatile ones stay CPU-modified after upload (`WordManager::ForEachModifiedRange`); no test (throwaway) |
 | `src/video_core/buffer_cache/write_page_census.h` | critical-path-study.md 10.110, statistics only: table of the 4 KiB pages the guest writes of `OnCPUWrite` touch, by batch (steady pages and their share of the calls); pure, no test (throwaway measurement) |
 
 ### `src/video_core/`

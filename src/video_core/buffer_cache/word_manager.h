@@ -19,6 +19,7 @@
 #include "common/common_types.h"
 #include "common/div_ceil.h"
 #include "video_core/buffer_cache/held_write_mirror.h"
+#include "video_core/buffer_cache/volatile_pages.h"
 #include "video_core/quiet_pages.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
@@ -285,6 +286,11 @@ struct WordManager {
         // docs/draw-path-plan.md 20.1: clearing CPU or CachedCPU takes pages out of the quiet state, and `func` below reads
         // guest memory for them: the arming of a word comes before any call of `func` for its pages.
         QuietPages::Arming arming{clear && (type == Type::CPU || type == Type::CachedCPU) ? SessionQuietPages() : nullptr};
+        // EDEN_VOLATILE_PAGES=1 (critical-path-study.md 10.113, experiment; null with the key off): the volatile pages of
+        // an upload are uploaded but keep their CPU and Untracked bits, so they are never tracked (protected) again here.
+        VolatilePages* const volatile_pages = clear && type == Type::CPU ? SessionVolatilePages() : nullptr;
+        std::int64_t volatile_now = 0;
+        bool kept_any = false;
         IterateWords(offset, size, [&](size_t index, u64 mask) {
             if (type == Type::GPU)
                 mask &= ~untracked_words[index];
@@ -294,14 +300,22 @@ struct WordManager {
                 if (mirror && type == Type::GPU) {
                     MirrorNotGpuModified(index, mask);
                 }
+                // A page whose raw GPU bit is set (the GPU wrote it since it became volatile, masked by Untracked) is
+                // cleared as before, which makes that GPU bit visible again.
+                const u64 keep = volatile_pages != nullptr
+                                     ? volatile_pages->KeepMask(MirrorWord(index) * PAGES_PER_WORD,
+                                                                word & ~Span(Type::GPU)[index], volatile_now)
+                                     : 0;
+                kept_any |= keep != 0;
+                const u64 clear_mask = mask & ~keep;
                 if (type == Type::CPU || type == Type::CachedCPU) {
-                    CollectChangedRanges(true, index, untracked_words[index], mask, ranges);
+                    CollectChangedRanges(true, index, untracked_words[index], clear_mask, ranges);
                 }
-                state_words[index] &= ~mask;
+                state_words[index] &= ~clear_mask;
                 if (type == Type::CPU || type == Type::CachedCPU)
-                    untracked_words[index] &= ~mask;
+                    untracked_words[index] &= ~clear_mask;
                 if (type == Type::CPU)
-                    cached_words[index] &= ~word;
+                    cached_words[index] &= ~(word & ~keep);
             }
             const size_t base_offset = index * PAGES_PER_WORD;
             IteratePages(word, [&](size_t pages_offset, size_t pages_size) {
@@ -323,6 +337,12 @@ struct WordManager {
         }
         if (!ranges.empty()) {
             ApplyCollectedRanges(ranges, 1);
+        }
+        if (kept_any) {
+            // BC-G1: a sync memo stores "clean" only when the generation did not move during the sync; the kept pages are
+            // still CPU-modified and the guest rewrites them unseen, so the memo must never take this range as clean.
+            RaiseDirtyGeneration();
+            volatile_pages->MaybeReport(volatile_now);
         }
         if (clear && type == Type::CPU) {
             // The only place the hint is lowered. Every word of the manager, not only the queried ones: the hint

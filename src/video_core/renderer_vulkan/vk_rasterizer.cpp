@@ -44,6 +44,7 @@
 #include "common/settings.h"
 #include "video_core/textures/decoders.h"
 #include "video_core/buffer_cache/buffer_cache.h"
+#include "video_core/buffer_cache/volatile_pages.h"
 #include "video_core/buffer_cache/word_manager.h"
 #include "video_core/gpu_logging/gpu_logging.h"
 #include "video_core/control/channel_state.h"
@@ -854,6 +855,7 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
     scheduler.SetQueryCache(query_cache);
     write_census_source = {&RasterizerVulkan::TakeWriteCensus, this};
     VideoCommon::BackStats::SetWriteCensusSource(&write_census_source);
+    VideoCommon::BeginSessionVolatilePages(); // EDEN_VOLATILE_PAGES=1 only (critical-path-study.md 10.113)
     // docs/critical-path-study.md 8.6, SL-5: the slots of carried command list words, with gpu_written_lists=indirect only.
     if (Core::Policy::Session().gpu_written_lists_indirect) {
         list_slots = std::make_unique<ListSlotBuffer>(memory_allocator, scheduler);
@@ -4471,6 +4473,19 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
             for (u64 page = addr >> 12; page <= last_page; ++page) {
                 write_census.Note(page, epoch);
             }
+        }
+        if (VideoCommon::VolatilePages* const volatile_pages = VideoCommon::SessionVolatilePages()) {
+            // EDEN_VOLATILE_PAGES=1 (critical-path-study.md 10.113, experiment): classify by lock passages, before this
+            // write's own effects. Only pages the GPU never wrote qualify, so the kept page never hides GPU data.
+            const s64 now = VideoCommon::VolatilePages::Now();
+            const u64 last_page = (size != 0 ? addr + size - 1 : addr) >> 12;
+            for (u64 page = addr >> 12; page <= last_page; ++page) {
+                volatile_pages->NotePassage(page, now, [&] {
+                    return !VideoCommon::SessionGpuWrittenPages().Test(page << 12) &&
+                           !buffer_cache.IsRegionGpuModified(page << 12, 4096);
+                });
+            }
+            volatile_pages->MaybeReport(now);
         }
         handled = buffer_cache.OnCPUWrite(addr, size);
     }
