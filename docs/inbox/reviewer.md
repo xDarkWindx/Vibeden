@@ -21,3 +21,4 @@ deste mod é idempotente, mas um cheat de alternância se cancelaria.
 
 Classe contrato, fundação E5. Rascunho em `critical-path-study.md` 10.112. Pede-se conferir a cobertura de consumidores,
 a revogação antes de mudar o dono da página e a ordem da cópia de staging entre a Trás, a Render e os limites de lote.
+**Aguarde o delta:** a pré-revisão do planejador (10.113) devolveu o rascunho ao autor com três [B].

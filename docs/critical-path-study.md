@@ -3139,3 +3139,39 @@ Separar bytes relidos da RAM dos bytes realmente copiados à GPU. A previsão de
 fundação. Na validação do contrato, reaproveitar os casos dos harnesses de `gpu-written-lists` e `buffer-commands` para
 cobrir revogação antes do primeiro uso incompatível, reuso de endereço, lote vazio, dois usos com escrita entre eles e
 reprodução atrasada da Render. Os casos novos derrubam a remoção de cada guarda correspondente.
+
+### 10.113 Pré-revisão do rascunho 10.112: a direção serve, três pontos impedem o código (planejador, 2026-11-29; a pedido do usuário)
+
+**Serve ao propósito?** Na direção, sim: tira a proteção das páginas que o jogo reescreve, mantém o grão de lote das
+escritas seguradas e troca "marcar tudo sujo" por conferir o conteúdo no primeiro uso, que era o risco de 10.111.
+A régua pede o que derrubou o `EXP35` (`slow writes/s` no ruído). Como está, porém, não entrega o ganho medido:
+
+- **[B1] Os limiares de entrada e saída contradizem o censo.** Entrada: 8 avisos em 250 ms. Medido em 10.111: cada
+  página passa pela trava ~21 vezes/s no FE (5 em 250 ms) e ~33/s no Ocarina (8 em 250 ms, no limite). No FE quase
+  nenhuma página entraria. Saída "8 lotes consumidos sem mudança": a página muda uma vez por quadro e há ~9 lotes com
+  dados por quadro (mais os vazios, que o rascunho também conta como época); ela sairia quase todo quadro. Os limiares
+  têm de ser na escala do quadro (por exemplo, escrita em N de M janelas de ~100 ms; saída por tempo sem mudança).
+- **[B2] Falta o teto do custo novo, e ele cai na Trás.** O ganho previsto é das threads do jogo; a comparação de
+  4 KiB e a cópia de referência rodam na Trás, que é o limite do FE em 70 a 82% do quadro. O custo depende de quantos
+  pares (página, época) são consumidos por segundo, e isso ninguém mediu: de ~1.890 por quadro (barato, ~0,2 ms) a
+  ~1.890 × dezenas de épocas (alguns ms, mais que o ganho). `AGENTS.md` 4.2 pede o teto antes do código: contar, só
+  com estatística, os usos por página do censo por época de `InvalidateGPUCache`, inclusive as vazias. O critério de
+  queda precisa de número do lado da Trás (por exemplo, `back` ocupada não sobe mais que o ruído).
+- **[B3] É contrato demais antes de provar que tirar a espera move o quadro.** O `EXP35` tirou a espera inteira e o
+  quadro do FE não andou; a hipótese de 10.110 (foi o caminho lento que comeu o ganho) ainda não foi medida. Antes de
+  elegibilidade por aliases, revogação em seis donos e cópias de referência, cabe um experimento de teto barato
+  (4.1, atrás de `getenv`): página do censo acima do limiar, nunca escrita pela GPU (`SessionGpuWrittenPages`), deixa
+  de voltar a "limpa" no cache de buffers (fica sempre suja, sem proteção própria; texturas seguem protegendo as
+  suas). Reenvia a cada uso, então mede o **lado do jogo** sem o caminho lento: se nem assim a cauda ou o quadro do
+  FE melhorarem (com o mod `60 FPS`), a fundação cai sem custo; se melhorarem, o contrato de 10.112 se justifica e a
+  conta de bytes reenviados sai do mesmo log.
+
+Sugestões, não bloqueiam:
+- **[D1] O grão como política** (`lote|quadro`): pela regra "na dúvida, o rápido" (4.1), o relaxado por quadro deve
+  ser braço medido, não descartado no desenho.
+- **[D2] Forks:** a leitura de `xLichx`/`xFritchx` ficou sem fazer (403 na sessão do autor); o planejador tem os
+  clones e confere antes do fechamento.
+- **[D3] Tamanho:** 2.048 páginas ativas cabem no FE medido (~1.890) com 8% de folga; uma cena maior satura. Dizer o
+  que acontece na saturação além de contar.
+
+**Estado:** `em desenho`; volta ao autor pelos três [B]. O revisor final lê depois do delta.
