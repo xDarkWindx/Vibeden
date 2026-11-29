@@ -269,6 +269,7 @@ A descrição vem do primeiro comentário do arquivo; quando ele não diz o que 
 | `src/video_core/quiet_pages.h` | 20.1 (ID, política `quiet_invalidations`): 1 bit por página de 4 KiB "invalidar não faz nada" e a época de armar; leitor, setor e pontos que armam |
 | `src/video_core/draw_shortcuts.h` | 18.2: decisões puras dos cortes do draw (chave, bind de índice, push de reescala), contadores e as linhas `Draw shortcuts` e `Quiet invalidations` |
 | `src/video_core/ring_shortcuts.h` | 23 (RR1, `ring_shortcuts`): decisões puras do atalho de macro, do memo de tradução e do salto do acumulador de uniformes; a linha `Ring shortcuts` |
+| `src/video_core/report_versions.h` | `critical-path-study.md` 10.91 item 1 (experimento `EDEN_REPORT_VERSION_READ`): versão de report por faixa de 16 B, publicada por quem escreve o valor; contadores do segmento da linha `Render thread` |
 | `src/video_core/download_staging.h` | The wait may be empty only when the caller already owns a completed fence (async pop). |
 | `src/video_core/draw_path_stats.h` | V10.3 (docs/speed-round.md), só estatística: coerência do draw, DP0, uniform rápido, spans por tabela, lotes do `FlushCaching`, escritas de macro, anel e custo por motor e método, com as linhas de log; puro |
 | `src/video_core/draw_sides.h`, `src/tests/video_core/draw_sides.cpp` | PD-0 (24), estatística: lado, sondas por sítio, veredito, linha `Draw sides`; puro |

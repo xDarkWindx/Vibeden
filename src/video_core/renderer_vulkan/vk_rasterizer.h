@@ -446,6 +446,11 @@ private:
     /// PD2-E5-M1 (docs/draw-path-plan.md 32.20 item 3): macro_query_reads=stale and render_thread=on (inactive, said in the
     /// log, otherwise).
     bool macro_query_reads_stale{};
+    /// EDEN_REPORT_VERSION_READ=1 (experiment; report_versions.h) with render_thread=on and macro_query_reads=exact.
+    bool report_version_read{};
+    /// FlushRegion of a macro's read with report_version_read: whether the read may go on without catching R up (the
+    /// needed report versions landed, waiting for their packet at most). Counted either way.
+    [[nodiscard]] bool TryReportVersionRead(DAddr addr, u64 size);
     /// docs/draw-path-plan.md 32.182 (native_read_back=trap, experiment; read once, the policy is frozen per process): guest
     /// reads of native channels take the buffer cache's read traps (GetFlushArea, FlushRegionForRead).
     const bool read_traps_policy{Core::Policy::NativeReadBackTraps(Core::Policy::Session().native_read_back)};

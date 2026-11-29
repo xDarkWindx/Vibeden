@@ -66,6 +66,7 @@ public:
     DAddr guest_address{};
     AtomicQueryFlags flags{};
     u64 value{};
+    u32 report_version{}; ///< EDEN_REPORT_VERSION_READ (report_versions.h): published with the value; 0 untracked
 
 protected:
     // Default constructor
