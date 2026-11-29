@@ -1,3 +1,3 @@
 # Pedido em aberto ao codador
 
-- Lote 2 do porte: proposto ao usuário (`plan.md` 1, item 3), esperando o ok.
+Nada em aberto. Lote 2 entregue (`critical-path-study.md` 10.88); esperando o A/B.
