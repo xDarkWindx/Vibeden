@@ -3023,13 +3023,26 @@ de 10.65.1, contra `mirror` na mesma sessão (10.72):
 
 ### 10.111 Leitura do censo de páginas: o conjunto é pequeno e fixo (planejador, 2026-11-29; partida `185103`, `26fd925a`, `medio`, relato do usuário por captura de tela)
 
-Medido, uma partida (carregada pela pasta; o usuário confirma o jogo), 11 janelas depois da carga, braço padrão
+Medido, uma partida (carregada pela pasta, logo depois da do Ocarina; FE por hipótese até o usuário confirmar), 11 janelas depois da carga, braço padrão
 (`held_write_answer=mirror`):
 
 | Janelas | `OnCPUWrite` na trava | Páginas distintas por janela | Lotes por janela | `calls past the table` |
 | --- | --- | --- | --- | --- |
 | carga (3) | 8,2 a 28,8 mil/s | 225 a 3.072 (teto numa) | 350 a 774 | 0, 0, 5 |
 | cena (11) | 35,9 a 41,0 mil/s; as 8 últimas 38,9 a 41,0 | 1.819 a 2.615; as 6 últimas **1.886 a 1.895** | 958 a 1.301 | 0 |
+
+Ocarina, partida `184935` (mesma build e perfil; o `.info` traz o nome do jogo), uma partida:
+
+| Janelas | `OnCPUWrite` na trava | Páginas distintas por janela | Lotes por janela | `calls past the table` |
+| --- | --- | --- | --- | --- |
+| abertura (6) | 0,1 a 2,6 mil/s | 3 a 851 | 0 a 285 | 0 |
+| cena (4) | 11,6 a 14,8 mil/s, depois 26,6 mil/s | **374 a 435** | 899 a 1.527 | 0 |
+| uma janela de troca | 66,9 mil/s | 3.072 (teto) | 2.237 | 1.998 |
+| cena seguinte (2) | 8,0 e 12,4 mil/s | 260 e 261 | 2.037 e 2.635 | 0 |
+
+- **Ocarina: mesmo padrão, conjunto menor** (~400 páginas, ~30 a 35 passagens por página por segundo). O conjunto
+  muda com a cena (435 → 260) e há uma janela de troca que estoura a tabela: a classificação tem de entrar e sair
+  rápido e aguentar a rajada da troca sem custo. Isso responde à segunda medida pedida abaixo para o Ocarina.
 
 - **O conjunto é fixo:** nas seis últimas janelas a contagem varia 9 páginas em ~1.890 (7,4 MiB). São as mesmas
   páginas voltando (hipótese forte: a contagem não diz quais, mas um conjunto que rodasse não pararia no mesmo número).
