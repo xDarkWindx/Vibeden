@@ -2,14 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
-// docs/critical-path-study.md 10.113 [B3], a throwaway ceiling experiment behind EDEN_VOLATILE_PAGES=1 (off by default):
+// docs/critical-path-study.md 10.113 [B3], a ceiling experiment behind EDEN_VOLATILE_PAGES (off by default):
 // a buffer page the guest rewrites about once per frame costs one trip through buffer_cache.mutex per frame on a guest
 // thread (the write traps, OnCPUWrite untracks it, the next upload protects it again). A page that reached the lock at
 // least PassagesToAdmit times within Window, and that the GPU never wrote, is "volatile" for Lifetime: the buffer cache
 // uploads it but leaves it CPU-modified and untracked (WordManager::ForEachModifiedRange), so the guest's writes stay on
-// the fast path. Every sync of a range over it uploads its bytes again: that waste is accepted, the experiment measures
-// the guest side only. Not thread safe: every member runs under buffer_cache.mutex (OnCPUWrite on guest threads, the
-// uploads on the draw threads).
+// the fast path. Mode 2 limits how often each page can skip re-protection after an upload. All members run under
+// buffer_cache.mutex (OnCPUWrite on guest threads, uploads on draw threads).
 
 #include <array>
 #include <atomic>
@@ -32,6 +31,9 @@ public:
     static constexpr std::int64_t Lifetime = 1'000'000'000;  // ns: the whole revalidation is this expiry
     static constexpr std::int64_t ReportPeriod = 4'000'000'000;
     static constexpr std::int64_t StaleAfter = 2'000'000'000; // a page with no passage for this long leaves the table
+    static constexpr std::int64_t KeepInterval = 16'000'000;
+
+    explicit VolatilePages(bool limit_keeps_) : limit_keeps{limit_keeps_} {}
 
     [[nodiscard]] static std::int64_t Now() noexcept {
         return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -75,6 +77,15 @@ public:
             }
             now = now != 0 ? now : Now();
             if (!Expire(*entry, now)) {
+                // The current upload still runs. On a repeat sync, let the normal path clear the dirty bit and re-track
+                // the page so the next guest write will be noticed. This limits redundant uploads without delaying one.
+                if (limit_keeps) {
+                    if (entry->last_kept != 0 && now - entry->last_kept < KeepInterval) {
+                        ++reprotected;
+                        continue;
+                    }
+                    entry->last_kept = now;
+                }
                 keep |= std::uint64_t{1} << bit;
                 ++skips;
             }
@@ -104,15 +115,16 @@ public:
         }
         LOG_INFO(Render_Vulkan,
                  "[VolatilePages] {} pages volatile now; in the last 4 s: {} admitted, {} expired, {} back-to-clean "
-                 "transitions skipped, {} passages on new pages refused (table full), {} pages in the table",
-                 volatile_count, admissions, expiries, skips, refused_full, used_count);
-        admissions = expiries = skips = refused_full = 0;
+                 "transitions skipped, {} re-protected at the interval limit, {} passages on new pages refused "
+                 "(table full), {} pages in the table",
+                 volatile_count, admissions, expiries, skips, reprotected, refused_full, used_count);
+        admissions = expiries = skips = reprotected = refused_full = 0;
     }
 
     void Clear() {
         entries.fill(Entry{});
         used_count = 0;
-        volatile_count = admissions = expiries = skips = refused_full = 0;
+        volatile_count = admissions = expiries = skips = reprotected = refused_full = 0;
         last_report = 0;
     }
 
@@ -122,6 +134,7 @@ private:
         std::int64_t window_start = 0;
         std::int64_t last_passage = 0;
         std::int64_t volatile_since = 0; ///< 0: not volatile
+        std::int64_t last_kept = 0;
         std::uint32_t passages = 0;
     };
 
@@ -160,8 +173,9 @@ private:
     std::array<Entry, Capacity> entries{};
     std::array<Entry, Capacity> scratch{};
     std::size_t used_count = 0;
-    std::uint64_t volatile_count = 0, admissions = 0, expiries = 0, skips = 0, refused_full = 0;
+    std::uint64_t volatile_count = 0, admissions = 0, expiries = 0, skips = 0, reprotected = 0, refused_full = 0;
     std::int64_t last_report = 0;
+    const bool limit_keeps;
 };
 
 /// Null with the key off: the word manager and OnCPUWrite test only this pointer. Set by BeginSessionVolatilePages (the
@@ -173,23 +187,24 @@ inline std::atomic<VolatilePages*> session_volatile_pages{nullptr};
 }
 
 inline void BeginSessionVolatilePages() {
-    static const bool enabled = [] {
+    static const char mode = [] {
         const char* const v = std::getenv("EDEN_VOLATILE_PAGES");
-        const bool on = v != nullptr && v[0] == '1';
-        if (on) {
+        const char selected = v != nullptr ? v[0] : '\0';
+        if (selected == '1' || (selected == '2' && v[1] == '\0')) {
             LOG_INFO(Render_Vulkan,
-                     "[VolatilePages] EDEN_VOLATILE_PAGES=1 (experiment): a buffer page never written by the GPU that "
-                     "reaches OnCPUWrite's lock {} times within {} ms stays CPU-modified and untracked for {} ms (uploaded "
-                     "again at every sync)",
-                     VolatilePages::PassagesToAdmit, VolatilePages::Window / 1'000'000,
-                     VolatilePages::Lifetime / 1'000'000);
+                     "[VolatilePages] EDEN_VOLATILE_PAGES={} (experiment): {} lock passages in {} ms admit a page "
+                     "for {} ms; minimum interval between skipping re-protection on the same page: {} ms",
+                     selected, VolatilePages::PassagesToAdmit, VolatilePages::Window / 1'000'000,
+                     VolatilePages::Lifetime / 1'000'000,
+                     selected == '2' ? VolatilePages::KeepInterval / 1'000'000 : 0);
+            return selected;
         }
-        return on;
+        return '\0';
     }();
     if (VolatilePages* const pages = session_volatile_pages.load(std::memory_order_relaxed)) {
         pages->Clear();
-    } else if (enabled) {
-        session_volatile_pages.store(new VolatilePages(), std::memory_order_release);
+    } else if (mode != '\0') {
+        session_volatile_pages.store(new VolatilePages(mode == '2'), std::memory_order_release);
     }
 }
 
