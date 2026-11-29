@@ -3046,8 +3046,19 @@ void TextureCache<P>::ForEachSparseSegment(ImageBase& image, Func&& func) {
     constexpr bool RETURNS_BOOL = std::is_same_v<FuncReturn, bool>;
     const auto segments = gpu_memory->GetSubmappedRange(image.gpu_addr, image.guest_size_bytes);
     for (const auto& [gpu_addr, size] : segments) {
-        std::optional<DAddr> cpu_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
-        ASSERT(cpu_addr);
+        const std::optional<DAddr> cpu_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
+        if (!cpu_addr) [[unlikely]] {
+            // A segment that no longer translates is skipped, counted, instead of an ASSERT and a
+            // dereference of the empty optional; the next segments are still visited
+            // (xLichx 4a558454).
+            static Common::LogBudget budget;
+            const Common::LogBudget::Note note = budget.Next();
+            if (note.log) {
+                LOG_WARNING(HW_GPU, "sparse texture segment {:#x}+{:#x} without a device address: skipped (image {:#x}, total {})",
+                            gpu_addr, size, image.gpu_addr, note.total);
+            }
+            continue;
+        }
         if constexpr (RETURNS_BOOL) {
             if (func(gpu_addr, *cpu_addr, size)) {
                 break;
