@@ -15,9 +15,9 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
 | 0 | **Ocarina pisca ao girar a câmera** (imagem errada) | `macro_query_reads=exact` padrão desde `fa74a7a9` (`10.84`, +4,9 ms embaixo da sacada); `EDEN_MACRO_COND_POST` retirado (`948d08dd`); falta conferir no Windows; Neon busca recuperar os ~5 ms | testador, Neon | `critical-path-study.md` 10.83, 10.84 |
-| 1 | **Lote 1 do porte das pontas novas** (`xLichx` `d17f0ee`, `xFritchx` v6.5; experimentos baratos) | levantamento em `perf-ledger.md` 6.3; **em espera** até consolidar com o levantamento de outro agente (usuário, 2026-11-28) | planejador | `perf-ledger.md` 6.3; `inbox/coder.md` |
+| 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2: `host_ptr` sem 2º walk, LW-B1 com fence; caminho padrão) | `collect-*`, `occl_lean` e `flush_clean_on_e` saíram sem ganho (`10.73`, limpeza `10.74`); as peças 1 e 2 ficam, com o revisor | revisor | `critical-path-study.md` 10.70, 10.73, 10.74 |
-| 3 | **Lote de pequenas mudanças provadas** (dos forks mais novos: `xLichx` `nx2` `d17f0eee` e `xFritchx` `main` / v6.5 `15345d1`, sem `if` por jogo), começando depois da rodada atual: reuso O(1) de fast-UBO (`UniformRangeKept`/`EXP92`) + `EXP18=4` + cortes exatos no draw de `E` + censo/espelho de `GetFlushArea` (`EXP86`) | `aberto`; entra **em lote**, barato e descartável (`AGENTS.md` 4.1, 2026-11-28) assim que a rodada atual (`EXP35` delta, `OCCL_LEAN`, `flush_clean_on_e`) fechar | Neon, depois codador | `critical-path-study.md` 10.57, 10.65.3; `reference/README.md` |
+| 3 | **Lote 2 do porte** (o que sobrou de `perf-ledger.md` 6.3): submissão no fim do render pass (`92836488`), `Protect` sem trava e proteções restauradas no `Unmap` parcial (`e0ba4255`), `InternalMap` com uma busca (`c6dd1d02`), cinco correções de robustez; depois, recuperar os ~5 ms do `exact` (`10.84`) | proposto ao usuário; experimentos baratos, um build | codador, depois testador | `perf-ledger.md` 6.3; `critical-path-study.md` 10.84 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
@@ -27,9 +27,9 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Rodada atual no testador:** `EXP35` (delta `10.70`), `OCCL_LEAN` (`10.68`) e `flush_clean_on_e` (`10.63`).
-- **Depois da rodada atual:** portar **em lote** as pequenas mudanças já provadas nas últimas versões de `xLichx` (`nx2`) e
-  `xFritchx` (`main` / v6.5), seguindo a diretriz nova de experimento barato e descartável (`AGENTS.md` 4.1).
+- **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
+  quando o Neon trouxer o desenho (`10.84`).
+- **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
 
 ## 3. Esperando
 
