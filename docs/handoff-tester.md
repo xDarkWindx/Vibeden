@@ -3,23 +3,17 @@
 Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: os experimentos das notas de patch (`d688da94`, `f617a0c6`, `20fb747b`; regra `AGENTS.md` 4.1)
-- Build `Release` do `dev` em `343cab49` ou depois (confira no título). Cada chave desligada por padrão; ligada, escreve
-  uma linha `(experiment)` no log: confira que saiu. Ocarina embaixo da sacada, `medio`, 60 s, na mesma sessão, nesta
-  ordem (`Todas` = a lista inteira abaixo, cada chave como token separado no perfil):
-  1. `medio` (controle) · 2. `Todas` · 3. controle · 4. conferência: `"medio; EDEN_EXACT_QUERY_FLUSH=verify;
-     EDEN_NATIVE_GROUPED_STORAGE=check"` (conte `[ExactQueryFlush] VERIFY MISMATCH` e avisos `[GroupedStorage]`; não
-     vale como medida de quadro).
-  5. Uma de cada, sozinha: `EDEN_EXACT_QUERY_FLUSH=1`; `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1` (a
-     segunda depende da primeira); `EDEN_RENDER_PERIODIC_FLUSH=1`; `EDEN_UBO_SKIP_CACHE_SIZE=0`;
-     `EDEN_UBO_GPU_PAGE_FILTER=1`; `EDEN_GUARD_PAGE_CACHE=1`; `EDEN_CAPTURE_FAST=1`; `EDEN_SAMPLES_UNIFORM_ALIGN=1`;
-     `EDEN_NATIVE_GROUPED_STORAGE=0`. 6. Controle no fim.
-- FE na praça: controle, `Todas`, controle.
-- Se `Todas` ganhar ≥ 1 ms e nenhuma sozinha, pode vir uma segunda rodada que acumula as chaves; o planejador manda.
-- Em cada braço: quadro, `1% low`, `>40 ms/min`, linhas `Threads:` e `Back thread`. Imagem: o usuário já
-  conferiu com todas juntas (2026-11-29); não olhe braço por braço. No controle, as linhas do E1 (`[SessionLifecycle] ... violations=0`, `refused_remaps=`, `null_accesses=`).
-- **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md`, no rótulo 10.x livre do `origin/dev`,
-  com uma tabela por braço. Sem leitura; uma linha no `validation-log.md`.
+## 1. Agora: o grupo das notas de patch (`critical-path-study.md` 10.108; regra `AGENTS.md` 4.1)
+- Build `Release` do `dev` em `fb02184a` ou depois (a mesma da rodada de 10.106 serve). `medio`, cada chave como token
+  separado; confira a linha `(experiment)` de cada chave ligada.
+- **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`.
+  **B** = A mais `EDEN_SAMPLES_UNIFORM_ALIGN=1; EDEN_CAPTURE_FAST=1; EDEN_UBO_GPU_PAGE_FILTER=1`.
+- Ocarina embaixo da sacada, 60 s parado: A, B, A, B, A, B (três pares alternados, sem instância empilhada: espere o
+  `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, A, B.
+- Em cada partida: quadro, `1% low`, `>40 ms/min`, `Threads:`, `Back thread` e, da linha `Render thread`, os alcances
+  `query`, `memory flush` e `wait for idle` por segundo. Imagem: já conferida pelo usuário com todas juntas.
+- **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md` (rótulo 10.x livre do `origin/dev`),
+  com a mediana de A e de B por jogo. Sem leitura; uma linha no `validation-log.md`.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

@@ -14,12 +14,13 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 
 | # | O quê | Estado e próximo passo | Com quem | Onde |
 | --- | --- | --- | --- | --- |
-| 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`); conferido no Windows sem piscar (`10.89`). Recuperar os ~5 ms do `exact` fica com o Neon (`10.84`) | Neon | `critical-path-study.md` 10.84, 10.89 |
+| 0 | **Ocarina pisca ao girar a câmera** | `resolvido` com `macro_query_reads=exact` padrão (`fa74a7a9`). Dos ~5 ms que o `exact` custou, `EDEN_EXACT_QUERY_FLUSH` + `EDEN_PAYLOAD_QUERY_NO_CATCHUP` recuperam 3,6 no Ocarina, com `verify` em 0 e o FE igual (`10.108`): **vão à promoção** (desenho curto do Neon, política, testes, revisão, A/B) | Neon, depois codador | `critical-path-study.md` 10.84, 10.108 |
 | 1 | **Lote 1 do porte** (pontas novas dos forks) | `promovido` pelo outro agente (`perf-ledger.md` 6.4): Ocarina −1,20 ms, FE −2,30 ms, com `uniform_keep_reuse=on` (o reuso de fast-UBO) | — | `perf-ledger.md` 6.3, 6.4 |
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
 | 3 | **Lote 2 do porte** | medido (`10.89`): as chaves `EDEN_SUBMIT_RP_HALF` e `EDEN_PROTECT_UNLOCKED` sem ganho acima do ruído, apagadas; ficam as partes exatas (`Protect` restaurado no `Unmap` parcial, `InternalMap`, cinco correções de robustez) | — | `critical-path-study.md` 10.88, 10.89 |
 | 3b | **Cortes na trás** (`10.91`): (1) leitura `exact` por versão do report; (2) reuso de UBO em dispatch sem escrita; (3) `CaptureHandles` numa caminhada | (1) e (2) apagados sem engatar (`10.97`, `10.104`); (3) é o próximo (`capture handles` 4,1% da parede em `E`, `10.100`) | planejador | `critical-path-study.md` 10.91, 10.97, 10.104 |
 | 3c | **Spans de draw por thread** | `aprovado` (10.105) e conferido no Windows (10.99) | — | `critical-path-study.md` 10.99, 10.105 |
+| 3d | **Chaves das notas de patch** (`10.106` a `10.108`) | duas à promoção (item 0); três pequenas (`SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`) na rodada de grupo do testador; quatro saem (`RENDER_PERIODIC_FLUSH`, `GUARD_PAGE_CACHE`, `NATIVE_GROUPED_STORAGE`, `UBO_SKIP_CACHE_SIZE`). Rumo: tirar as esperas restantes da trás pela render, sítio a sítio | testador; subagente (remoção) | `critical-path-study.md` 10.108 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 

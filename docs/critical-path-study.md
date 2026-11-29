@@ -2907,3 +2907,40 @@ e leitura dos diffs. **Não rodou:** jogo nem nova rodada Windows. Testes da ent
 | `EXACT_QUERY_FLUSH=1` + `PAYLOAD_QUERY_NO_CATCHUP=1` | 35,7 / 35,8 ms | 20,0 / 19,3 | 151 / 192 | 7,98 / 8,00 |
 
 - No FE nenhum dos dois braços se afasta do controle além de ~0,5 ms (controles 35,3 a 35,5 ms); no Ocarina (10.106) os mesmos braços deram −3,0 e −3,6 ms. Linhas `(experiment)` presentes (1 e 2).
+
+### 10.108 Leitura de 10.106 e 10.107: as nove chaves das notas de patch (planejador, 2026-11-29; logs `5a51230`, `9f15fbb`)
+
+Controles do Ocarina 34,7 / 35,4 / 35,6 ms (média 35,2, ruído 0,9); do FE 35,3 a 35,5 ms. Uma partida por braço.
+
+| Chave | Ocarina | FE | Decisão |
+| --- | --- | --- | --- |
+| `EDEN_EXACT_QUERY_FLUSH=1` | 32,2 ms (−3,0) | 35,5 / 35,4 (igual) | **promove**, junto da de baixo |
+| `+ EDEN_PAYLOAD_QUERY_NO_CATCHUP=1` | 31,6 ms (−3,6) | 35,7 / 35,8 (igual, até +0,4) | **promove** |
+| `EDEN_SAMPLES_UNIFORM_ALIGN=1` | 34,2 (−1,0) | não medido só | fica para o grupo |
+| `EDEN_CAPTURE_FAST=1` | 34,6 (−0,6) | não medido só | fica para o grupo |
+| `EDEN_UBO_GPU_PAGE_FILTER=1` | 34,7 (−0,5) | não medido só | fica para o grupo |
+| `EDEN_RENDER_PERIODIC_FLUSH=1`, `EDEN_GUARD_PAGE_CACHE=1`, `EDEN_NATIVE_GROUPED_STORAGE=0` | 35,6 / 35,5 / 35,6 (zero) | — | **saem** |
+| `EDEN_UBO_SKIP_CACHE_SIZE=0` | 42,6 (+7,4) | — | **sai** |
+
+- **Por que o `EXACT_QUERY_FLUSH` rende só no Ocarina (medido, linha `Render thread`):** no controle (`164338`) a trás
+  alcança a render 20.419 vezes/s por `memory flush`; com as duas chaves (`164943`), 1.464/s. O FE (`171848`) não tem
+  nenhum `memory flush`. O ganho é espera tirada, não trabalho movido. Exatidão: `verify` com 0 divergências em 999 mil
+  leituras (36,4% limpas). É a recuperação de 3,6 dos ~5 ms que o `macro_query_reads=exact` custou (10.84).
+- **`Todas` ruim (Ocarina 40,5, FE 45,3) não condena o grupo:** a `UBO_SKIP_CACHE_SIZE=0` sozinha custa 7,4 ms no
+  Ocarina (hipótese para o FE: a mesma chave). O grupo sem ela não foi medido.
+- **O FE mede pouco (usuário, 2026-11-29):** a praça está encostada no teto de 30 FPS do jogo (35,4 ms contra 33,3),
+  então só os quadros lentos podem melhorar e "igual" no FE subestima; o usuário vai pôr um mod de 60 FPS, e a
+  partir dele o FE ganha uma base nova de comparação.
+- **Ressalvas:** o `1% low` de `EXACT_QUERY_FLUSH` sozinho deu 19,1 (8 a 10 quadros na conta); uma abertura de
+  `SAMPLES_UNIFORM_ALIGN=1` não apresentou quadro e a repetição passou (instâncias empilhadas pelo testador); o `check`
+  de `NATIVE_GROUPED_STORAGE` não escreveu nem o anúncio.
+- **Próxima rodada (grupo, `AGENTS.md` 4.1):** três pares alternados de `EXACT_QUERY_FLUSH + PAYLOAD_QUERY_NO_CATCHUP`
+  contra as cinco chaves com sinal (as duas mais `SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`), no
+  Ocarina e no FE: as três pequenas ficam se o grupo render ≥ 1 ms sobre as duas.
+- **Rumo de longo prazo (o que as medidas dizem):** os ganhos que ficaram (`trap-early` −7,4, `inline_upload_runs`
+  −2,2, este −3,6) tiraram esperas entre threads; os que moveram trabalho (E2-1, E2-3) empataram. O que resta de espera
+  da trás pela render com as duas chaves: `query` 1.054/s (11,4 ms/s dormindo, mais o giro), `memory flush` 1.464/s,
+  `wait for idle` 902/s; no FE, `lend draw` 320/s (4,1 ms/s) e `blit or copy` 338/s. O caminho é o mesmo do
+  `EXACT_QUERY_FLUSH` em cada sítio: a trás só espera quando sabe, por registro exato, que a render tem trabalho
+  pendente naquela faixa. Derrubaria: um sítio em que a espera cai e o quadro não acompanha.
+
