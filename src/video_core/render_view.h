@@ -177,6 +177,7 @@ public:
         const std::uint64_t bit = std::uint64_t{1} << (index % 64);
         count += (word & bit) == 0 ? 1 : 0;
         word |= bit;
+        summary |= std::uint64_t{1} << (index / 64);
     }
     [[nodiscard]] std::size_t Count() const {
         return count;
@@ -187,21 +188,29 @@ public:
     /// Visits the written indices in increasing order.
     template <class F>
     void ForEach(F&& visit) const {
-        for (std::size_t i = 0; i < bits.size(); ++i) {
+        for (std::uint64_t s = summary; s != 0; s &= s - 1) {
+            const std::size_t i = static_cast<std::size_t>(std::countr_zero(s));
             for (std::uint64_t word = bits[i]; word != 0; word &= word - 1) {
                 visit(static_cast<std::uint32_t>(i * 64 + static_cast<std::size_t>(std::countr_zero(word))));
             }
         }
     }
     void Clear() {
-        bits = {};
+        for (std::uint64_t s = summary; s != 0; s &= s - 1) {
+            bits[static_cast<std::size_t>(std::countr_zero(s))] = 0;
+        }
+        summary = 0;
         count = 0;
     }
     /// Notes of an index past the register file (an engine bug; counted by the caller's checks).
     std::uint64_t out_of_range{};
 
 private:
-    std::array<std::uint64_t, (Words + 63) / 64> bits{};
+    static constexpr std::size_t NumWords = (Words + 63) / 64;
+    static_assert(NumWords <= 64, "one summary bit per word of bits");
+    std::array<std::uint64_t, NumWords> bits{};
+    /// Bit i: bits[i] may be nonzero. A packet writes a handful of registers, so ForEach and Clear touch those words only.
+    std::uint64_t summary{};
     std::size_t count{};
 };
 
