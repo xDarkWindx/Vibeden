@@ -121,6 +121,9 @@ bool State::PatchLastWord(u32 placeholder, u32 value) {
 
 void State::ProcessData(const u32* data, size_t num_data) {
     if (native_partial && is_linear && regs.line_count == 1) {
+        // Words taken one at a time (not the last call) wait in inner_buffer from flushed_offset: write them before the
+        // run below, which starts at write_offset and moves flushed_offset past them.
+        FlushPartial();
         const auto count = std::min<size_t>(num_data * sizeof(u32), copy_size - write_offset);
         if (count) {
             rasterizer->AccelerateInlineToMemory(regs.dest.Address() + write_offset, count,
