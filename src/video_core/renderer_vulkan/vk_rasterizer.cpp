@@ -273,6 +273,11 @@ struct RasterizerVulkan::RenderViewState {
         update.stages_full = false;
         u32 count = 0;
         for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
+            // Equal bytes mean equal fields (padding only makes a stage that did not change look changed, and the field
+            // loop below then finds nothing): most packets change one or two bindings, in one stage.
+            if (std::memcmp(&stages[stage], &sent_stages[stage], sizeof(stages[stage])) == 0) {
+                continue;
+            }
             for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
                 const auto& now = stages[stage].const_buffers[index];
                 auto& sent = sent_stages[stage].const_buffers[index];
