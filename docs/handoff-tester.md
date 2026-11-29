@@ -9,7 +9,7 @@ depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não d
 - **A** = `EDEN_EXACT_QUERY_FLUSH=1; EDEN_PAYLOAD_QUERY_NO_CATCHUP=1`.
   **B** = A mais `EDEN_SAMPLES_UNIFORM_ALIGN=1; EDEN_CAPTURE_FAST=1; EDEN_UBO_GPU_PAGE_FILTER=1`.
 - Ocarina embaixo da sacada, 60 s parado: A, B, A, B, A, B (três pares alternados, sem instância empilhada: espere o
-  `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, C, A, B, C, com **C** = B mais `EDEN_SPECULATIVE_HANDLES=1` (build em `afa2b149` ou depois; no C, o motivo `handle table GPU-modified` de `lend draw` e avisos `[SpeculativeHandles]`).
+  `quit` fechar antes de abrir a seguinte). FE na praça, 35 s parado: A, B, C, A, B, C, com **C** = B mais `EDEN_SPECULATIVE_HANDLES=1` (build em `a01f525f` ou depois; no C, o motivo `handle table GPU-modified` de `lend draw` e avisos `[SpeculativeHandles]`). De uma partida A de cada jogo, copie três linhas `Write page census` da janela da cena.
 - Em cada partida: quadro, `1% low`, `>40 ms/min`, `Threads:`, `Back thread` e, da linha `Render thread`, os alcances
   `query`, `memory flush` e `wait for idle` por segundo. Imagem: já conferida pelo usuário com todas juntas.
 - **Mande:** `logs -Push`; relato numa subseção nova de `critical-path-study.md` (rótulo 10.x livre do `origin/dev`),

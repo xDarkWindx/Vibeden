@@ -3010,9 +3010,12 @@ de 10.65.1, contra `mirror` na mesma sessão (10.72):
   caminho lento; o custo novo é reenviar páginas voláteis não escritas naquele lote.
 - **Antes do desenho (teto, 4.2):** metade da conta já está medida em 10.72 e 10.61, no FE: ~29 mil coletas de
   página/s para ~10,7 M acertos do memo, em ~1.090 lotes/s, ou seja ~27 páginas por lote com ~370 escritas cada (o
-  fork cita ~38 por lote na praça). Falta saber se são **as mesmas** páginas de lote em lote: contar, só com
-  estatística, as páginas distintas por segundo e a fração escrita em ≥ 90% dos lotes. Poucas centenas: segue para
-  desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é vizinho). Espalhado: a proposta cai.
+  fork cita ~38 por lote na praça). Falta saber se são **as mesmas** páginas de um lote para o outro: a linha
+  `Write page census` (`a01f525f`, `medio`, só estatística) dá, por janela do relatório, as páginas distintas das
+  chamadas de `OnCPUWrite` que chegam à trava. **Decide o número de páginas distintas contra o de chamadas**; a fração
+  "em ≥ 90% dos lotes" é só indício (página escrita uma vez por quadro, e não por lote, também serve e fica fora dela).
+  Poucas centenas a poucos milhares de páginas: segue para desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é
+  vizinho). `calls past the table` alto (mais de 3.072 páginas por janela): espalhado, a proposta cai.
 - **Derrubaria:** a contagem espalhada; ou o FE com o mod `60 FPS` (sem teto) e `collect-*` de volta não mostrar a
   cauda melhor em pares alternados, o que diria que o ganho de cauda de 10.72 era efeito do teto.
 - **`collect-*` de volta para o grupo?** Possível como reversão de `0d96d981` (1.360 linhas, com harness e mutantes),
