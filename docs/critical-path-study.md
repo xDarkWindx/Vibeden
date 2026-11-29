@@ -14,7 +14,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
-| Spans de draw por thread | `entregue`; falta a revisão do diff | 10.95, 10.96 |
+| Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
@@ -2824,3 +2824,38 @@ Parei por: fim da entrega (peça 2 sem certeza).
   lá; os números acima pedem algo que não dependa da etiqueta do `E` sobreviver ao WFI (por exemplo o valor publicado
   pela `R` por endereço, com o WFI como fronteira). Derrubaria: um log em que o macro leia sobretudo reports do
   mesmo quadro e ainda assim caia em `evicted`.
+
+### 10.105 Parecer do lote sobre `eadbcb81` (revisor, 2026-11-29)
+
+**Veredito:** partes sem chave, spans e três reverts aprovados. `perf_report` bloqueado. [B] abertos: PERF-REPORT-B1 e PERF-REPORT-B2.
+
+- **[B] PERF-REPORT-B1. Média e cauda contam intervalos diferentes na mesma janela explícita.** A média e o p95
+  usam a diferença entre instantes dentro da janela. A cauda inclui também o primeiro intervalo que termina na
+  janela, mesmo começando antes dela. Uma sonda com log e CSV consistentes e uma pausa cruzando a abertura de uma
+  janela de 12 s deu 590 quadros, 50 FPS e p95 de 20 ms na análise. A cauda da mesma janela deu 591 quadros,
+  13 s de duração, média de 45,5 FPS e 1% low de 4,6 FPS. Isso pode inverter um A/B no indicador de jogabilidade.
+  Fecha quando média, p95 e cauda usarem o mesmo conjunto de intervalos, com um caso que cruze a borda.
+- **[B] PERF-REPORT-B2. O resumo pode aceitar um log cuja checagem de relógio falhou.** Sem linhas de desempenho
+  da GPU, a única checagem útil é a da cauda. Numa sonda, o CSV bateu em contagens e durações, mas uma janela estava
+  deslocada 1 s. O resumo devolveu sucesso e imprimiu que as oito janelas batiam. A mensagem descartou a rejeição
+  do relógio. Fecha quando o resumo mostrar a causa e retornar erro também nesse caso.
+- **Spans por thread, aprovados.** A metade postada tem coleta própria. A execução emprestada continua no
+  coletor da GPUBack enquanto ela espera. O log real de 10.99 já mostrou os dois grupos. A medida ajuda a
+  localizar o custo, mas os percentuais das duas threads se sobrepõem no tempo. Um corte num grupo precisa
+  aparecer na espera entre as threads ou no tempo de quadro para demonstrar ganho.
+- **[D] Resíduo dos spans.** O caminho postado usa a tabela capturada e evita as rotas de download citadas
+  na pré-revisão. A estatística antiga de tabelas iguais ou alteradas, por sua vez, continua somando o resultado
+  da Render e da GPUBack em contadores comuns. Isso pode distorcer a linha de texturas, fora dos spans
+  separados. Até separar a coleta, essa linha não sustenta conclusão de desempenho com render paralela.
+- **Partes sem chave, aprovadas no diff.** O pacote de draw conserva as marcas consumidas pela Render, o
+  registro das páginas do WFI conserva o limite e a limpeza, e o slot vazio continua sem segmento.
+  **[D]** A busca linear do WFI aumenta com o número de páginas distintas. Os dois mapas reservam juntos
+  384 KiB com as chaves desligadas quando há Render, além do estado adicional por operação de query.
+  O A/B de uma promoção precisa separar esses custos do ganho da chave que estiver em teste.
+- **Reverts aprovados.** P1–P10 voltaram à árvore de `20fb747b`. O revert do UBO restaurou os arquivos
+  afetados. A remoção do `REPORT_VERSION_READ` preservou os spans e retirou os três deltas do experimento.
+  As quatro rodadas tiveram zero leituras diretas. A tabela maior deslocou recusas para outras causas. O
+  próximo desenho precisa atacar a disponibilidade do resultado da query após o WFI, como pede 10.104.
+
+**Rodou:** duas sondas Python com a ferramenta real e pares de log e CSV sintéticos. Conferência de árvores
+e leitura dos diffs. **Não rodou:** jogo nem nova rodada Windows. Testes da entrega constam nos relatos.
