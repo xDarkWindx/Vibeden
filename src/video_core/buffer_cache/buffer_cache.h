@@ -1279,10 +1279,36 @@ void BufferCache<P>::BindGraphicsUniformBuffer(size_t stage, u32 index, GPUVAddr
         memo.Clear();
         return;
     }
+    // EDEN_UBO_KEEP_BUFFER_ID=1 (experiment): the new range keeps the slot's resolved buffer when FindBuffer would give the
+    // same one: no binding epoch since the slot's last bind (no buffer joined or deleted since), the page still mapped to
+    // it and the range inside it. UpdateUniformBuffers then skips its FindBuffer.
+    static const bool keep_buffer_id = [] {
+        const char* v = std::getenv("EDEN_UBO_KEEP_BUFFER_ID");
+        const bool on = v != nullptr && v[0] == '1';
+        if (on) {
+            LOG_INFO(HW_GPU, "[UniformBuffers] EDEN_UBO_KEEP_BUFFER_ID=1 (experiment): a rebound uniform buffer inside "
+                             "the same cache buffer keeps its resolution");
+        }
+        return on;
+    }();
+    BufferId kept_id{};
+    if (keep_buffer_id && use_memo && current.buffer_id) {
+        const auto* const stored = memo.StoredKey();
+        // The memo is per slot, not per channel: its last bind must be this channel's.
+        if (stored != nullptr && stored->channel == key.channel && stored->address_space == key.address_space &&
+            stored->epoch == binding_epoch &&
+            page_table[*device_addr >> CACHING_PAGEBITS] == current.buffer_id &&
+            slot_buffers[current.buffer_id].IsInBounds(*device_addr, size)) {
+            kept_id = current.buffer_id;
+            if constexpr (HAS_PERSISTENT_UNIFORM_BUFFER_BINDINGS) {
+                channel_state->dirty_uniform_buffers[stage] |= 1U << index;
+            }
+        }
+    }
     current = Binding{
         .device_addr = *device_addr,
         .size = size,
-        .buffer_id = BufferId{},
+        .buffer_id = kept_id,
     };
     if (use_memo) {
         memo.Store(key, *device_addr);
