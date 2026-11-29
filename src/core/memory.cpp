@@ -801,12 +801,12 @@ struct Memory::Impl {
             if (const Common::LogBudget::Note note = unmapped_read_budget.Next(); note.log) {
                 LOG_ERROR(HW_Memory, "Unmapped Read{} @ {:#016x} (total {})", sizeof(T) * 8, addr, note.total);
             }
-        }, [&]() {
+        }, [&](u8* host_ptr) {
             // docs/draw-path-plan.md 32.182: with selective read traps, a read of a cached page none armed is served
             // from guest memory, as the fastmem read of it is (reactive flushing off).
             if (!read_traps_policy ||
                 ReadTraps::AsksRasterizer(SelectiveReadTraps(), ReadTrapArmed(addr & 0xffffffffffffULL, sizeof(T)))) {
-                HandleRasterizerDownload(addr, sizeof(T));
+                HandleRasterizerDownload(addr, sizeof(T), host_ptr);
             }
         }); ptr) [[likely]] {
             // It may be tempting to rewrite this particular section to use "reinterpret_cast";
@@ -894,10 +894,11 @@ struct Memory::Impl {
         return true;
     }
 
-    void HandleRasterizerDownload(VAddr v_address, size_t size) {
+    /// `host_ptr`: the host pointer of `v_address` when the caller's walk already found it (Read<T> passes it, as
+    /// HandleRasterizerWrite's callers do); null walks the page table here.
+    void HandleRasterizerDownload(VAddr v_address, size_t size, const u8* host_ptr = nullptr) {
         VideoCommon::BackStats::NoteGuestCachedRead(); // draw-path-plan 19.1
-        const auto* p = GetPointerImpl(
-            v_address, []() {}, []() {});
+        const auto* p = host_ptr != nullptr ? host_ptr : GetPointerImpl(v_address, []() {}, []() {});
         if (!gpu_device_memory) [[unlikely]] {
             gpu_device_memory = &system.Host1x().MemoryManager();
         }
