@@ -3008,10 +3008,11 @@ de 10.65.1, contra `mirror` na mesma sessão (10.72):
   jogo fica no caminho rápido. O relaxamento é o mesmo das escritas seguradas (visível à GPU no lote seguinte).
 - **Previsto (hipótese):** FE −2 a −5 ms, o teto do ETL de 10.53 (~164 ms/s), que o `EXP35` não entregou por causa do
   caminho lento; o custo novo é reenviar páginas voláteis não escritas naquele lote.
-- **Antes do desenho (teto, 4.2):** contar, só com estatística, quantas páginas distintas recebem as escritas limpas
-  por lote e por segundo e que fração é escrita em ≥ 90% dos lotes (o fork cita ~38 páginas por lote na praça). Poucas
-  centenas de páginas com quase todas as escritas: segue para desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é
-  vizinho). Espalhado: a proposta cai.
+- **Antes do desenho (teto, 4.2):** metade da conta já está medida em 10.72 e 10.61, no FE: ~29 mil coletas de
+  página/s para ~10,7 M acertos do memo, em ~1.090 lotes/s, ou seja ~27 páginas por lote com ~370 escritas cada (o
+  fork cita ~38 por lote na praça). Falta saber se são **as mesmas** páginas de lote em lote: contar, só com
+  estatística, as páginas distintas por segundo e a fração escrita em ≥ 90% dos lotes. Poucas centenas: segue para
+  desenho (Neon; forks primeiro, `xLichx` `2dad3dbe` é vizinho). Espalhado: a proposta cai.
 - **Derrubaria:** a contagem espalhada; ou o FE com o mod `60 FPS` (sem teto) e `collect-*` de volta não mostrar a
   cauda melhor em pares alternados, o que diria que o ganho de cauda de 10.72 era efeito do teto.
 - **`collect-*` de volta para o grupo?** Possível como reversão de `0d96d981` (1.360 linhas, com harness e mutantes),
