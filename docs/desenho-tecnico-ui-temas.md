@@ -141,7 +141,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
-| 4b | Widgets visuais, Estúdio, Sala e Vitrine | em implementação (desenho fechado `4b.3`). |
+| 4b | Widgets visuais, Estúdio, Sala e Vitrine | entregue (relato `4b.4`). |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -278,6 +278,32 @@ Substitui `4b.1` (`4b.1` e `4b.2` arquivadas no registro). Todos os `[B]` (`4b-B
 7. **Testes (`theme-manifest-harness` e `qt-library-harness` a 100% e 150%):**
    - `theme-manifest-harness`: `classic`, `studio`, `lounge` e `vitrine` válidos (0 erros); `details` com e sem filhos; os 7 campos de `text.field` + recusa de campo inválido; `visible` em patch/breakpoint; colisão externa com `studio`/`lounge` e recurso obrigatório ausente/inválido em embutido; conflito entre grupos de `options` recusado na carga com os dois caminhos JSON (`4b-B8`).
    - `qt-library-harness`: (a) seleção A → B sem arte → vazio com resposta atrasada de A descartada, troca de tema e retorno, e **Vitrine** renderizada offline só com título + ícone (logo ausente, sinopse recolhida, faixa navegável); (b) árvore filtrada com 2 ramos conferindo `ordinal`/`size`/`playTime`, capa + fallback por ícone em Estúdio/Sala, e `studio` variante `titles` com zero pedidos na composição inteira; (c) carrossel em profundidade + `tilt` extremo (`0° + 2×45°`), teclado/controle, `OpenCurrentContextMenu` no alvo, alternância plano/profundidade, clique dentro do `visualRect` fora do polígono projetado, movimento reduzido; (d) travessia de breakpoint a 150% com foco em `details` migrando para a coleção, acesso sob demanda aos detalhes e `LOG_WARNING` de compressão único; (e) `HintsBar` acompanhando foco/mapeamento e `Image` em `Stack` sem bloquear entrada; (f) menu de `options` recusando opção válida na base mas incompatível com a variante ativa (diagnóstico, check e composição preservados); (g) contraste AA do botão primário em gradiente claro→escuro. Mutações caem.
+
+### 4b.4 Relato: widgets visuais, Estúdio, Sala e Vitrine (codador, 2026-11-29; `2694098..748e4b3`)
+
+```text
+Item: 4b. Commits: `2694098..748e4b3` (8 commits). Relato: `desenho-tecnico-ui-temas.md` 8, 4b.4.
+Harnesses: theme-manifest-harness: 258 asserções (base 171), schema_check 31 casos (base 22), path_lint 34 arquivos; qt-library-harness: 9 casos / 2201 asserções a 100% e 9 casos / 2215 a 150% (base 1124 e 1138), qt_lint 273 RTTI / 31 C5245; build único -O0 do run.sh.
+Mutações: 47 de 53 derrubadas por asserção (o SIGSEGV que segue um CHECK falho é da saída do processo; conta a asserção impressa antes); 6 sobreviventes, abaixo; controle 0 (a ponta passa).
+msvc-check: 35 file(s): 8 checked, 0 partial, 27 not checked, 0 failed; 0 finding(s) (base `96b2334`; os 27 são Qt, sem headers no checker).
+Não compilou na nuvem: `main_window.cpp` (falta `frozen/map.h`; mudança: catálogo dos três embutidos, raiz de mídia, atalho da busca, roteador nas dicas) e o alvo `yuzu` com `themes.qrc`.
+Só o Windows confirma: build MSVC; leitura de `:/themes/<id>/...` via `QStringFromPath` no Windows; aparência de Estúdio, Sala e Vitrine com jogos reais a 100% e 150%; custo de pintura do carrossel em rolagem longa (4b-D1).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; só a biblioteca Qt (pintura e pedidos de mídia).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Lacuna decidida, capa nos cartões:** grade e carrossel pedem `cover` → `icon` quando o nó declara `rowFields`; sem `rowFields` ficam os cartões e ícones do Clássico (critério por dado, sem `if` por tema). Estúdio e Sala declaram `rowFields`.
+- **Lacuna decidida, "mapeamento ativo" (`4b-B7`):** não havia rótulo por estilo de controle no frontend; `ControllerRouter::SetButtonLabels` guarda o rótulo de cada `PadButton` (padrão: controle completo) e emite `MappingChanged`. Ninguém no `MainWindow` troca os rótulos ainda.
+- **Lacuna decidida, movimento reduzido:** não existe preferência; `GameList::SetReduceMotion` liga o salto (o `MainWindow` não chama, então vale a animação normal, como "Auto sem indicação" de 10).
+- **Lacuna decidida, detalhes sob demanda:** o menu principal (+) ganha "Details" quando o layout resolvido oculta um `details`; abre um popup com o mesmo nó reconstruído.
+- **Lacuna decidida, aviso de compressão:** uma linha por (chave resolvida, caminho JSON, `minSize` declarado), não por tamanho da janela.
+- **Lacuna decidida, menu de `options`:** só os grupos da camada de biblioteca (o menu − já é o da biblioteca).
+- **Desvio corrigido fora do desenho:** `stack` desenhava o primeiro filho por cima (`StackAll` eleva o atual); agora a ordem de declaração é a de pintura. E `GameList::CancelLegacyIcons` cancelava todos os slots do provedor; agora só os dela, senão o pedido de uma folha feito antes da troca de demanda morria sem callback.
+- **Esquema:** `children` de `details` restringe só o tipo dos filhos diretos; a proibição em todo o subárvore fica no leitor.
+- **`accentFrom: cover`:** o escopo é o `details` da imagem, senão o pai da imagem; na Sala o fundo pinta a cena e o logo pinta o painel.
+- **Mutações sobreviventes:** foco em `details` dobrado (`n-focus`, `n-hide`, `n-both`): o `QPointer` do botão morto já leva o foco à coleção; a regra explícita fica para não depender da ordem dos eventos (hipótese). Menu de contexto pelo centro do retângulo (`c-menu`): no cartão focado os dois pontos caem no mesmo cartão. `f-raise` e `f-current` sozinhos: cada um ordena uma pilha de dois filhos; os dois juntos caem.
+- **Não rodou:** compilação do `main_window.cpp` e do alvo `yuzu`; nada no Windows.
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
