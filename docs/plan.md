@@ -19,7 +19,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | 2 | **EXP35** (peças 1 e 2) | peça 1 aprovada (`10.85`); peça 2 revertida ao `fetch_or` (`10.87`, `3243d04e`) | — | `critical-path-study.md` 10.85–10.87 |
 | 3 | **Lote 2 do porte** | medido (`10.89`): as chaves `EDEN_SUBMIT_RP_HALF` e `EDEN_PROTECT_UNLOCKED` sem ganho acima do ruído, apagadas; ficam as partes exatas (`Protect` restaurado no `Unmap` parcial, `InternalMap`, cinco correções de robustez) | — | `critical-path-study.md` 10.88, 10.89 |
 | 3b | **Cortes na trás** (`10.91`): (1) leitura `exact` por versão do report (`EDEN_REPORT_VERSION_READ`); (2) reuso de UBO em dispatch sem escrita; (3) depois, `CaptureHandles` numa caminhada | medidos (`10.94`), nenhum engatou; (2) apagado (`10.97`); (1) ganha um delta que divide o `untracked` por motivo e fecha o dominante, depois dos spans (`3c`) | codador | `critical-path-study.md` 10.91–10.94, 10.97 |
-| 3c | **Spans de draw por thread** (`10.95`): `E` e `R` dividiam o mesmo carimbo do `Mark` | desenho fechado; com o codador | codador | `critical-path-study.md` 10.95 |
+| 3c | **Spans de draw por thread** (`10.95`): `E` e `R` dividiam o mesmo carimbo do `Mark` | `entregue` (`10.96`, no `dev`); falta ver a linha `on E`/`on R` num log real do Windows | revisor, testador | `critical-path-study.md` 10.95, 10.96 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
@@ -37,7 +37,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 | De quem | O quê | Onde |
 | --- | --- | --- |
-| Planejador (subagentes) | Codador nos spans por thread (`10.95`); depois o delta do `REPORT_VERSION_READ` (`10.97`) | `inbox/coder.md` |
+| Planejador (subagentes) | Codador no delta do `REPORT_VERSION_READ` (`10.97`) | `inbox/coder.md` |
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |

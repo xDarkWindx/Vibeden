@@ -4,3 +4,5 @@
   `f4c83bdf`). Pré-revisado pelo planejador: testes 66 OK, `back-stats-harness` 48 casos, `msvc-check` 0; rodou no log
   real `9dfea432` (janela 50..70 s achada sozinha). Item 7 (`buffer downloads queued`) parado sem causa certa.
 - Revert `124190ac` (`EDEN_UBO_KEEP_COMPUTE`, mecânico, `10.97`): `gpu-written-lists-harness` OK, `msvc-check` 0.
+- Spans de draw por thread (`0c986ff8..6370dc6a`, contrato, relato `critical-path-study.md` 10.96, desenho 10.95). Resíduo
+  declarado: contadores de download de tabela (`vk_graphics_pipeline.cpp:967`) que a metade de `R` pode tocar.

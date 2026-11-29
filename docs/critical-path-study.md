@@ -14,6 +14,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E1 Parte B | `encerrado`; aprovado em `10.11` e conferido em 6 partidas (`[Policy]` com 25 políticas, `10.24`) | 10.11, 10.24 |
 | E1 Parte A | `aprovado`; último bloqueio fechado no diff. Conferência nos logs das partidas normais segue no Windows | 10.36, 10.41, 10.43 |
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
+| Spans de draw por thread | `entregue`; falta a revisão do diff | 10.95, 10.96 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
@@ -2704,6 +2705,24 @@ Parei por: fim da entrega.
   entre threads); revisão do diff.
 - **Derrubaria:** o `R` não ser a única outra thread a chamar `Mark` (conferir todos os chamadores).
 
+### 10.96 Relato: spans de draw por thread (codador, 2026-11-29; `711cf2c7..6370dc6a`)
+
+```text
+Item: 10.95. Commits: `711cf2c7..6370dc6a` (3 commits). Relato: `critical-path-study.md` 10.96.
+Harnesses: back-stats-harness: 49 casos / 1289 asserções, O2 e ASan+UBSan, ordem declarada e seeds 11 e 12 (6 execuções); frame-stats-harness: 561 casos / 6008454 asserções, 3 execuções; test_perf_report: 67 casos; stats_sites --check: 127 sítios, 0 problemas.
+Mutações: 3 de 3 derrubadas por asserção (`r-writes-e-collector`, `mark-not-gated`, `prepare-end-is-last-span`); controle 0 de 49.
+msvc-check: 4 file(s): 4 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: nenhum (os dois .cpp do Vulkan só pelo msvc-check).
+Só o Windows confirma: a linha `on E: ...; on R: ...` num log real com `render_thread=on` e nível médio.
+Custo esperado: só com `SpanProbes()`: por draw, uma leitura do ponteiro `thread_local` em cada `Mark`; por pacote postado, dois carimbos, duas escritas `thread_local` e um `fetch_add` relaxado por balde tocado (`RenderSpans`). Desligado: o teste de `probe_lines` de sempre e o ponteiro não é lido.
+Lacunas locais decididas: coletor como base de `DrawThread` (`SpanCollector`), ponteiro `span_collector` e escopo `RenderSpans` em `back_thread_stats.h`; o coletor de `R` vive na pilha de `PlayDraw` e é somado em `shared.render_spans` no fim; baldes de `R`: `post entry` (entrada, view, carried), `query prepare`, `lock wait`, o resto da metade nos baldes de `ConfigureSplitImpl` e `tail` (estados dinâmicos até a submissão).
+Parei por: fim da entrega.
+```
+
+- Chamadores conferidos (verificado): `Mark` só em `PrepareDraw`, `TryPostDraw`, `PlayDraw`, `ConfigureImpl`, `ConfigureSplitImpl` e `ConfigureDraw`; rodam em `E`, ou em `R` num draw emprestado (com `E` parado, `render_thread.h:49`), ou em `R` na metade postada. O ajudante de `draw_sides=parallel` está aposentado (`vk_graphics_pipeline.cpp:1740`). Nenhuma terceira thread.
+- O draw emprestado em `R` continua escrevendo em `draw_thread` (o ponteiro só muda dentro de `PlayDraw`); `Post` rodado no lugar, sem `R`, conta a metade como `on R` (serial, sem corrida).
+- Fora do desenho, não mexido: outros campos de `draw_thread` escritos pela metade de `R` (`pipeline_helper.h:539`, `vk_descriptor_buffer.cpp:111`, `ConfigureDraw`). Os de `descriptors` nível cheio fazem o draw ser emprestado (`vk_rasterizer.cpp:1884`; verificado); os contadores de download de tabela (`vk_graphics_pipeline.cpp:967`, `textures` médio) não passam por esse filtro: chegar a eles na metade postada é hipótese.
+- `measure_table_split` ganhou `phase != RHalf` além do comentário: com a sonda ligada o draw já é emprestado, então não muda o que roda hoje.
 ### 10.97 Decisão: `EDEN_UBO_KEEP_COMPUTE` apagado; `EDEN_REPORT_VERSION_READ` ganha um delta (planejador, 2026-11-29; ok do usuário)
 
 - **`UBO_KEEP_COMPUTE`:** `preserved=0` nos dois jogos (`10.94`): todo dispatch invalida por `storage-write` (Ocarina)
