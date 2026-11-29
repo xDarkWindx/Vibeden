@@ -180,6 +180,41 @@ struct QueryCacheBase<Traits>::QueryCacheBaseImpl {
     std::mutex flush_guard;
     std::deque<u64> flushes_pending;
     std::vector<QueryCacheBase<Traits>::QueryLocation> pending_unregister;
+
+    /// EDEN_EXACT_QUERY_FLUSH (experiment): the report operations made but not finished yet, counted per hashed word of
+    /// their bytes (a collision only answers "active": safe). Counted only while `track_active_queries` holds, which the
+    /// rasterizer sets once before any report.
+    static constexpr std::size_t ActiveQueryBuckets = 32768;
+    static constexpr std::size_t ActiveQueryMask = ActiveQueryBuckets - 1;
+    std::array<std::atomic<u32>, ActiveQueryBuckets> active_query_buckets{};
+    bool track_active_queries{};
+
+    void NoteActiveQuery(DAddr cpu_addr, bool has_timestamp, bool add) noexcept {
+        const u64 bytes = has_timestamp ? 16 : 4;
+        for (u64 w = cpu_addr >> 2; w <= (cpu_addr + bytes - 1) >> 2; ++w) {
+            if (add) {
+                active_query_buckets[w & ActiveQueryMask].fetch_add(1, std::memory_order_release);
+            } else {
+                active_query_buckets[w & ActiveQueryMask].fetch_sub(1, std::memory_order_release);
+            }
+        }
+    }
+    [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept {
+        if (size == 0) {
+            return false;
+        }
+        const u64 first = addr >> 2;
+        const u64 last = (addr + size - 1) >> 2;
+        if (last - first >= 64) {
+            return true; // a wide range takes the exact path
+        }
+        for (u64 w = first; w <= last; ++w) {
+            if (active_query_buckets[w & ActiveQueryMask].load(std::memory_order_acquire) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
 };
 
 template <typename Traits>
@@ -247,6 +282,16 @@ template <typename Traits>
 void QueryCacheBase<Traits>::BindToChannel(s32 id) {
     VideoCommon::ChannelSetupCaches<VideoCommon::ChannelInfo>::BindToChannel(id);
     impl->runtime.Bind3DEngine(maxwell3d);
+}
+
+template <typename Traits>
+void QueryCacheBase<Traits>::SetTrackActiveQueries(bool on) noexcept {
+    impl->track_active_queries = on;
+}
+
+template <typename Traits>
+bool QueryCacheBase<Traits>::HasActiveQueryInRange(DAddr addr, u64 size) const noexcept {
+    return impl->HasActiveQueryInRange(addr, size);
 }
 
 template <typename Traits>
@@ -365,14 +410,20 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
         u8* pointer;
         u8* pointer_timestamp;
         DAddr cpu_addr;
-        u32 location; ///< QueryLocation::raw; the two small members last, so that they share one word
+        u32 location; ///< QueryLocation::raw; the small members last, so that they share one word
         bool is_synced;
+        bool tracked;       ///< EDEN_EXACT_QUERY_FLUSH: counted in active_query_buckets at creation
+        bool has_timestamp; ///< the bytes it counted: 16 with a timestamp, 4 otherwise
         void operator()() const {
             QueryLocation query_location{};
             query_location.raw = location;
             auto* const op_streamer = cache->impl->streamers[query_location.stream_id.Value()];
             cache->FinishCounterReport(is_synced, op_streamer, query_base, query_location, pointer, pointer_timestamp, cpu_addr >> Core::DEVICE_PAGEBITS,
                                        static_cast<u32>(cpu_addr & Core::DEVICE_PAGEMASK));
+            if (tracked) {
+                // Landed (memcpy before, release here) or dropped as Invalidated/Suppressed.
+                cache->impl->NoteActiveQuery(cpu_addr, has_timestamp, false);
+            }
         }
     };
     static_assert(sizeof(ReportOperation) <= 48);
@@ -383,7 +434,12 @@ void QueryCacheBase<Traits>::CounterReportAt(DAddr cpu_addr, QueryType counter_t
                                            VideoCommon::BackStatsSelection::Level::Full)) {
             VideoCommon::RingShortcuts::NoteCompactReport(VideoCommon::BackStats::shared.ring_shortcuts);
         }
-        return ReportOperation{this, query, pointer, pointer_timestamp, cpu_addr, query_location.raw, is_synced};
+        const bool tracked = impl->track_active_queries;
+        if (tracked) {
+            impl->NoteActiveQuery(cpu_addr, has_timestamp, true);
+        }
+        return ReportOperation{this,     query,          pointer,       pointer_timestamp, cpu_addr, query_location.raw,
+                               is_synced, tracked, has_timestamp};
     };
     if (is_fence) {
         if (is_synced) {

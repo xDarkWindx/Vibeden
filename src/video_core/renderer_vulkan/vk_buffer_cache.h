@@ -309,7 +309,18 @@ public:
     }
 
     void BeginStorageBatch(bool native) {
-        grouped_storage = native;
+        // EDEN_NATIVE_GROUPED_STORAGE=0 (experiment, docs/env-switches.md): native draws resolve storage per binding
+        // (ResolveStorageBinding and its memo) instead of grouping; the cross-view aliasing check is not run then.
+        static const bool disable_grouped = [] {
+            const char* v = std::getenv("EDEN_NATIVE_GROUPED_STORAGE");
+            const bool off = v != nullptr && v[0] == '0';
+            if (off) {
+                LOG_INFO(Render_Vulkan, "[GroupedStorage] EDEN_NATIVE_GROUPED_STORAGE=0 (experiment): native storage "
+                                        "bindings resolved one by one");
+            }
+            return off;
+        }();
+        grouped_storage = native && !disable_grouped;
         storage_batch.clear();
     }
 

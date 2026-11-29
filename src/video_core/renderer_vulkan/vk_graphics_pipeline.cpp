@@ -42,6 +42,8 @@
 #include "video_core/texture_cache/texture_cache.h"
 #include "video_core/vulkan_common/vulkan_device.h"
 #include "video_core/gpu_logging/gpu_logging.h"
+#include "video_core/gpu_written_pages.h"
+#include "core/policy_registry.h"
 #include "common/settings.h"
 
 #if defined(_MSC_VER) && defined(NDEBUG)
@@ -535,17 +537,49 @@ void GraphicsPipeline::AddTransition(GraphicsPipeline* transition) {
 
 VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture) const {
+                                                                     VideoCommon::RenderView::HandleCapture& capture,
+                                                                     bool record_index_words) const {
     namespace RV = VideoCommon::RenderView;
+    // EDEN_CAPTURE_FAST=1 (experiment, docs/env-switches.md): a range inside one 4 KiB device page skips the submapped
+    // walk, and with gpu_written_lists cut a page the GPU never wrote skips the buffer cache's mutex (its bits are a
+    // sticky superset of what IsRegionGpuModified can answer true for).
+    static const bool fast_capture = [] {
+        const char* v = std::getenv("EDEN_CAPTURE_FAST");
+        const bool on = v != nullptr && v[0] == '1';
+        if (on) {
+            LOG_INFO(Render_Vulkan, "[CaptureHandles] EDEN_CAPTURE_FAST=1 (experiment): single-page fast path, index "
+                                    "words not captured on posted draws");
+        }
+        return on;
+    }();
     capture.Clear();
     const auto& regs{engine.regs};
     const bool via_header_index{regs.sampler_binding == Maxwell::SamplerBinding::ViaHeaderBinding};
+    const bool page_bits_fed = fast_capture && Core::Policy::Session().gpu_written_lists_cut;
+    const auto single_page = [&](GPUVAddr address, u64 size) noexcept {
+        return fast_capture && size != 0 && memory.PageBits() >= Core::DEVICE_PAGEBITS &&
+               (address & Core::DEVICE_PAGEMASK) + size <= Core::DEVICE_PAGESIZE;
+    };
     // docs/draw-path-plan.md 31 (PD-2 E4e): whether the bytes of [address, address + size) were written by the GPU, walked by
     // device range as the legacy download walks them; false when a range is not mapped in order (the legacy path throws or
     // resolves the record as unmapped: such a draw is lent or keeps that outcome). Asked under the buffer cache's mutex,
     // held only for the walk (page table lookups and IsRegionGpuModified, which downloads nothing and never waits for the
     // render thread: PD2-E4-B2). R never takes this mutex.
     const auto gpu_modified = [&](GPUVAddr address, u64 size, bool& modified) {
+        if (single_page(address, size)) {
+            // One GPU page (GPU pages are at least a device page): one translation, mapped in order by construction.
+            const auto device_address = memory.GpuToCpuAddress(address);
+            if (!device_address) {
+                return false;
+            }
+            if (page_bits_fed && !VideoCommon::SessionGpuWrittenPages().Any(*device_address, size)) {
+                return true;
+            }
+            std::scoped_lock lock{buffer_cache.mutex};
+            const VideoCommon::RenderThread::CacheLockMark lock_mark;
+            modified = modified || buffer_cache.IsRegionGpuModified(*device_address, size);
+            return true;
+        }
         std::scoped_lock lock{buffer_cache.mutex};
         const VideoCommon::RenderThread::CacheLockMark lock_mark;
         GPUVAddr expected = address;
@@ -609,7 +643,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                     }
                     const GPUVAddr address{cbufs[bank].address + offset};
                     const u32 word = memory.Read<u32>(address);
-                    capture.Add(address, word);
+                    if (record_index_words) {
+                        capture.Add(address, word);
+                    }
                     return word;
                 })};
                 u64 base{}, size{};
@@ -628,6 +664,9 @@ VideoCommon::RenderView::LendReason GraphicsPipeline::CaptureHandles(const Tegra
                         record = VideoCommon::ResolveSingleRecord(
                             index, desc.buffer_source, base, size, regs.tex_header.limit, regs.tex_sampler.limit,
                             [&](GPUVAddr address, u64 bytes) -> bool {
+                                if (single_page(address, bytes)) {
+                                    return gpu_modified(address, bytes, modified) && !modified;
+                                }
                                 return memory.IsFullyMappedRange(address, bytes) &&
                                        gpu_modified(address, bytes, modified) && !modified;
                             },

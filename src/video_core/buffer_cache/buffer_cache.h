@@ -865,6 +865,9 @@ bool BufferCache<P>::RecordEarlyDownloads() {
         }
         const bool stats = VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Storage,
                                                           VideoCommon::BackStatsSelection::Level::Medium);
+        if (ReadTrapSelectiveLand() && !early_budget.Admits(copies.total_size_bytes, read_downloads.Size())) {
+            LandDoneReadDownloads(); // EDEN_READ_TRAP_SELECTIVE_LAND: the trap may have skipped these landings
+        }
         if (!early_budget.Admits(copies.total_size_bytes, read_downloads.Size())) {
             // Past the bound: dropped, counted; the bytes stay GPU-modified and armed, and their read downloads them.
             if (stats) {
@@ -979,7 +982,12 @@ VideoCore::RasterizerDownloadArea BufferCache<P>::ReadTrapFlushArea(
         const DAddr page_begin = Common::AlignDown(device_addr, Core::DEVICE_PAGESIZE);
         const DAddr page_end = Common::AlignUp(device_addr + size, Core::DEVICE_PAGESIZE);
         modified_before_landing = IsRegionGpuModified(page_begin, page_end - page_begin);
-        LandDoneReadDownloads();
+        // EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment): land only when a download in flight covers GPU-modified bytes
+        // of the read pages; RecordEarlyDownloads lands at its bound so the queue never fills from fewer landings.
+        if (!ReadTrapSelectiveLand() ||
+            (modified_before_landing && read_downloads.NewestOver(page_begin, page_end - page_begin).tick != 0)) {
+            LandDoneReadDownloads();
+        }
     }
     VideoCore::RasterizerDownloadArea area =
         VideoCommon::ReadTraps::ReadArea(device_addr, size, texture_area, [this](DAddr start, u64 length) {
@@ -2257,6 +2265,21 @@ void BufferCache<P>::PrepareGroupedStorage(std::span<const std::pair<Binding*, b
                     binding.buffer_id = FindBuffer(binding.device_addr, binding.size, false);
                 }
                 continue;
+            }
+            // EDEN_NATIVE_GROUPED_STORAGE=check (experiment): proof that a native group spans several device ranges,
+            // which per-binding resolution (=0) would bind without the aliasing check.
+            static const bool check_grouped = [] {
+                const char* v = std::getenv("EDEN_NATIVE_GROUPED_STORAGE");
+                return v != nullptr && std::string_view{v} == "check";
+            }();
+            if (check_grouped) {
+                static Common::LogBudget multi_budget{16};
+                if (const auto note = multi_budget.Next(); note.log) {
+                    LOG_WARNING(HW_GPU,
+                                "[GroupedStorage] multi-segment group: gpu_addr={:#x} size={:#x} segments={} members={} "
+                                "({} so far)",
+                                group.address, size, found->size(), group.members.size(), note.total);
+                }
             }
             const VirtualSegments segments = *found;
             const u32 first = static_cast<u32>(pool.size());

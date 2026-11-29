@@ -151,7 +151,8 @@ public:
     /// offsets or over the syncpoint shim, a root or mapping the legacy path throws for, an invalid exclusion field).
     [[nodiscard]] VideoCommon::RenderView::LendReason CaptureHandles(const Tegra::Engines::Maxwell3D& engine,
                                                                      Tegra::MemoryManager& memory,
-                                                                     VideoCommon::RenderView::HandleCapture& capture) const;
+                                                                     VideoCommon::RenderView::HandleCapture& capture,
+                                                                     bool record_index_words = true) const;
     bool SupportsAlphaToCoverage() const noexcept {
         return fragment_has_color0_output;
     }

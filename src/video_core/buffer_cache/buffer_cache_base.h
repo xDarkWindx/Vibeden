@@ -391,6 +391,21 @@ public:
     /// copies. Returns true when it recorded copies: the caller flushes once the locks are released (PD2-E4-B2).
     [[nodiscard]] bool RecordEarlyDownloads();
 
+    /// EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment, docs/env-switches.md): a read trap lands only downloads over its own
+    /// GPU-modified pages. Read once, logged when on.
+    [[nodiscard]] static bool ReadTrapSelectiveLand() {
+        static const bool on = [] {
+            const char* v = std::getenv("EDEN_READ_TRAP_SELECTIVE_LAND");
+            const bool enabled = v != nullptr && v[0] == '1';
+            if (enabled) {
+                LOG_INFO(HW_GPU, "[ReadTrap] EDEN_READ_TRAP_SELECTIVE_LAND=1 (experiment): a read trap lands only the "
+                                 "downloads over its GPU-modified pages");
+            }
+            return enabled;
+        }();
+        return on;
+    }
+
     /// Lands every read download the device already ran, oldest first (any thread, under the cache's lock).
     void LandDoneReadDownloads() {
         if constexpr (!IS_OPENGL && USE_MEMORY_MAPS) {

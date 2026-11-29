@@ -224,7 +224,7 @@ struct Delta {
 /// E: the delta of the words written since the last packet, with the flags their writes raised through the engine's dirty
 /// tables (`tables[t][index]` is a flag; 0 is the engine's null entry and raises nothing). Clears `written`. `seed`: the
 /// caller asks for a seed (an overflow asks for one too).
-template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
+template <bool ComputeRaised = true, std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table>
 void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
           Delta<MaxPairs>& out) {
     // PD2-SYNC-DIRTY: no written word and no seed asked: nothing to scan or clear (`written` has no bit set).
@@ -242,9 +242,11 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
         if (!out.overflow) {
             out.pairs[out.count++] = WordPair{index, words[index]};
         }
-        for (const Table& table : tables) {
-            if (const std::size_t flag = table[index]; flag != 0) {
-                out.raised.Set(flag);
+        if constexpr (ComputeRaised) {
+            for (const Table& table : tables) {
+                if (const std::size_t flag = table[index]; flag != 0) {
+                    out.raised.Set(flag);
+                }
             }
         }
     });
@@ -267,13 +269,14 @@ void Pack(WrittenWords<Words>& written, const Word* words, const std::array<Tabl
 /// still running re-noted first (an HLE program draws several times and assigns its fields directly between the draws: a
 /// note made only when it starts would be consumed by its first draw). `note_open_writer(written)` notes that producer's
 /// field set; it is called only while `open_writer` holds.
-template <std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table, class NoteFields>
+template <bool ComputeRaised = true, std::size_t Words, std::size_t MaxPairs, std::size_t Tables, class Table,
+          class NoteFields>
 void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::array<Table, Tables>& tables, bool seed,
                 bool open_writer, NoteFields&& note_open_writer, Delta<MaxPairs>& out) {
     if (open_writer) {
         note_open_writer(written);
     }
-    Pack(written, words, tables, seed, out);
+    Pack<ComputeRaised>(written, words, tables, seed, out);
 }
 
 /// PD2-SYNC-DIRTY (docs/draw-path-plan.md 32.65 2.2): whether a catch-up entry must copy the engine into the view
@@ -1467,6 +1470,12 @@ struct SamplesPressure {
     std::size_t region_count{};
     bool regions_known{};
     bool regions_overflow{};
+    /// EDEN_SAMPLES_UNIFORM_ALIGN (experiment): every region of the tail (all of them, past MaxSampleRegions too) is
+    /// naturally aligned to one power-of-two width. Such intervals are either identical or disjoint, so none crosses.
+    /// `uniform_from_notes`: computed by NoteRegion over the whole tail; otherwise Refresh derives it from `regions`.
+    bool uniform_from_notes{};
+    bool uniform_aligned{true};
+    std::uint64_t uniform_width{};
     /// PD2-SYNC-DIRTY (BC1-TRAP-4): the open tail holds a report / its last step is a zeroing (the Ledger's own answers), so
     /// a reset's outcome (Discard, AlreadyZero, Zeroed) is predicted exactly.
     bool tail_has_report{};
@@ -1474,6 +1483,33 @@ struct SamplesPressure {
     /// PD2-SYNC-DIRTY (BC1-B3, 32.67): the streamer's count of ledger mutations made outside a posted packet, as read when
     /// this room was taken. A different count later means something moved the ledger behind the budget's back.
     std::uint64_t unbudgeted_mutations{};
+
+    [[nodiscard]] static constexpr bool NaturallyAligned(std::uint64_t address, std::uint64_t width) noexcept {
+        return width != 0 && std::has_single_bit(width) && (address & (width - 1)) == 0 &&
+               address <= (std::numeric_limits<std::uint64_t>::max)() - width;
+    }
+    /// Adds [address, address + width) to the superset once (L4-D15) and keeps the uniform alignment facts.
+    void NoteRegion(std::uint64_t address, std::uint64_t width) noexcept {
+        if (uniform_aligned) {
+            if (!NaturallyAligned(address, width)) {
+                uniform_aligned = false;
+            } else if (uniform_width == 0) {
+                uniform_width = width;
+            } else if (width != uniform_width) {
+                uniform_aligned = false;
+            }
+        }
+        for (std::size_t i = 0; i < region_count; ++i) {
+            if (regions[i].address == address && regions[i].width == width) {
+                return;
+            }
+        }
+        if (region_count < MaxSampleRegions) {
+            regions[region_count++] = {address, width};
+        } else {
+            regions_overflow = true;
+        }
+    }
 };
 
 /// PD2-E5-B2/B3/B4': what E may still post that reaches the samples counter on R without it ever draining or sealing
@@ -1498,6 +1534,21 @@ public:
 
     void Refresh(const SamplesPressure& pressure) {
         room = pressure; // without the regions, region_count is 0 and regions_known false: every report spends a packet
+        if (!room.uniform_from_notes) {
+            // A room built without NoteRegion (tests, older callers): derive the facts from the kept regions; with an
+            // overflow the unkept ones are unknown, so no uniformity is claimed.
+            room.uniform_aligned = room.regions_known && !room.regions_overflow;
+            room.uniform_width = 0;
+            for (std::size_t i = 0; i < room.region_count && room.uniform_aligned; ++i) {
+                const SampleRegion& region = room.regions[i];
+                if (!SamplesPressure::NaturallyAligned(region.address, region.width) ||
+                    (room.uniform_width != 0 && region.width != room.uniform_width)) {
+                    room.uniform_aligned = false;
+                } else {
+                    room.uniform_width = region.width;
+                }
+            }
+        }
         valid = true;
         needs_refresh = false;
     }
@@ -1597,6 +1648,11 @@ public:
     void SetRecharge(bool on) noexcept {
         recharge = on;
     }
+    /// EDEN_SAMPLES_UNIFORM_ALIGN (experiment): a naturally aligned report of the tail's one power-of-two width never
+    /// seals, even past MaxSampleRegions. Set once, before anything is posted.
+    void SetUniformAlign(bool on) noexcept {
+        uniform_align = on;
+    }
     [[nodiscard]] bool Recharging() const noexcept {
         return recharge;
     }
@@ -1628,13 +1684,7 @@ public:
         --room.reports;
         room.tail_has_report = true;
         room.last_is_zeroing = false;
-        if (!HasRegion(address, width)) {
-            if (room.region_count < MaxSampleRegions) {
-                room.regions[room.region_count++] = {address, width};
-            } else {
-                room.regions_overflow = true;
-            }
-        }
+        room.NoteRegion(address, width);
         return true;
     }
     [[nodiscard]] bool TryReserveReset() {
@@ -1679,7 +1729,14 @@ private:
     /// Whether a report here may seal the tail: regions unknown, more than kept, or one that crosses without being
     /// identical (the superset).
     [[nodiscard]] bool MaySeal(std::uint64_t address, std::uint64_t width) const {
-        return !room.regions_known || room.regions_overflow || MayCross(address, width);
+        if (!room.regions_known) {
+            return true;
+        }
+        if (uniform_align && room.uniform_aligned && (room.uniform_width == 0 || room.uniform_width == width) &&
+            SamplesPressure::NaturallyAligned(address, width)) {
+            return false; // naturally aligned intervals of one power-of-two width are identical or disjoint
+        }
+        return room.regions_overflow || MayCross(address, width);
     }
     [[nodiscard]] bool HasRegion(std::uint64_t address, std::uint64_t width) const {
         for (std::size_t i = 0; i < room.region_count; ++i) {
@@ -1746,6 +1803,7 @@ private:
     bool needs_refresh{};
     bool last_query_spent_packet{true};
     bool recharge{};
+    bool uniform_align{};
     std::uint64_t recharged_slices{};
     std::uint64_t recharged_reports{};
 };

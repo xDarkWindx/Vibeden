@@ -246,18 +246,9 @@ public:
         }
         if (with_regions) {
             pressure.regions_known = true;
+            pressure.uniform_from_notes = true;
             ledger.ForEachTailRegion([&pressure](std::uint64_t address, std::size_t width) {
-                // L4-D15: a region once (the superset only needs the distinct ones).
-                for (std::size_t i = 0; i < pressure.region_count; ++i) {
-                    if (pressure.regions[i].address == address && pressure.regions[i].width == width) {
-                        return;
-                    }
-                }
-                if (pressure.region_count < VideoCommon::RenderView::MaxSampleRegions) {
-                    pressure.regions[pressure.region_count++] = {address, width};
-                } else {
-                    pressure.regions_overflow = true;
-                }
+                pressure.NoteRegion(address, width); // L4-D15: a region once, and the uniform alignment facts
             });
         }
         return pressure;

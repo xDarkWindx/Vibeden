@@ -134,6 +134,12 @@ public:
 
     void BindToChannel(s32 id) override;
 
+    /// EDEN_EXACT_QUERY_FLUSH (experiment): count report operations not yet finished, per address. Set once, before any
+    /// report.
+    void SetTrackActiveQueries(bool on) noexcept;
+    /// Whether a counted report operation over [addr, addr + size) has not finished yet (true for a wide range).
+    [[nodiscard]] bool HasActiveQueryInRange(DAddr addr, u64 size) const noexcept;
+
 protected:
     template <bool remove_from_cache, typename Func>
     void IterateCache(VAddr addr, std::size_t size, Func&& func) {

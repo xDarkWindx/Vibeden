@@ -305,7 +305,8 @@ private:
     /// PD2-CARRY, E: work R has not seen yet: a posted packet it has not played, or a carried operation not yet in a packet.
     [[nodiscard]] bool HasUnplayedWork() const noexcept;
     /// PD2-CARRY, E: puts an operation the budget accepted in the pending list (a full list leaves first as a packet of its own).
-    void CarryOp(const VideoCommon::RenderView::CarriedOp& op);
+    /// Returns false when it had to run the operation on E at once (the unreachable full-list fallback).
+    bool CarryOp(const VideoCommon::RenderView::CarriedOp& op);
     /// PD2-CARRY, E: the pending operations as a packet of their own (PacketKind::CarriedOnly); false when E cannot post.
     bool FlushPendingCarriedAsPacket(VideoCommon::RenderThread::CarriedFlush reason);
     /// PD2-CARRY, E with R caught up: runs the pending operations on E, in order (BC1-B1, BC1-B2).
@@ -452,6 +453,11 @@ private:
     /// FlushRegion of a macro's read of a counter report: whether the range is only a report's page, so it may be read
     /// without catching R up (render_view.h DecideMacroQueryRead).
     [[nodiscard]] bool MacroQueryReadIsStale(DAddr addr, u64 size);
+    /// EDEN_EXACT_QUERY_FLUSH (experiment, docs/env-switches.md): FlushRegion returns without catching R up when the range
+    /// is clean in every cache asked (On), or runs in full and checks that prediction against guest memory (Verify).
+    enum class ExactQueryFlushMode : u8 { Off, On, Verify };
+    ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
+    [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.
     [[nodiscard]] auto SamplesPressureSource() {
         return [this](bool with_regions) { return query_cache_runtime.SamplesPressure(with_regions); };
