@@ -2576,3 +2576,25 @@ Parei por: fim da entrega.
   2,7; FE 34,6 → 34,8, ruído 0,0). O contador `split_unmap_seq`, que só servia ao caminho sem trava, saiu junto. Ficam as
   partes exatas do lote. `msvc-check` (base `11e3ca5b`): 3 arquivos, 0 achados.
 
+
+### 10.91 Próximos dois cortes na thread de trás (usuário e planejador, 2026-11-29; sobre `aa23195b`)
+
+Desenho do usuário, a partir dos logs embaixo da sacada (`10.83`) e do perfil (`9.5`); experimentos baratos (`AGENTS.md`
+4.1). Régua: imagem igual ao `exact` na varredura e na placa, e ganho repetível ≥ 1 ms acima do ruído embaixo da sacada.
+
+1. **A leitura `exact` sem esperar a Render inteira** (`EDEN_REPORT_VERSION_READ=1`). Com `exact`, os catch-ups em
+   `memory flush` sobem de ~500 para ~19.500/s e a espera ali de ~24 para ~78 ms/s; ~60 mil reports e resets/s passam a
+   rodar na trás (contra ~4,5 mil com `stale`); o `Finish` da trás fica em 0. Experimento: rastrear o report por faixa
+   e versão; a macro lê os dois valores de 64 bits em `+0` e `+16`. Se as versões que ela precisa já foram publicadas e
+   nenhuma escrita posterior tocou os bytes, a leitura segue direto; com produtor pendente, espera só o pacote dele e a
+   publicação do valor; remap, sobreposição ou origem incerta caem no `exact` de hoje. O dado-chave é a taxa de acerto:
+   os ~98% de "report não pousou" do `=2` (`10.83`) vinham de uma marca persistente por página, que fica ligada depois
+   que o report pousa (`RasterizerVulkan::FlushRegion`, `MacroQueryReadIsStale`, as marcas de report da Render).
+2. **O reuso de UBO preservado em dispatch sem escrita** (`EDEN_UBO_KEEP_COMPUTE=1`). A metade de buffers custou
+   204,5 ms/s no Ocarina, 43 ms/s em `BindHostGraphicsUniformBuffer`; o reuso (`uniform_keep_reuse=on`) já está ligado,
+   mas `UpdateComputeBuffers` invalida todos os UBOs retidos em cada chamada. Experimento: manter a invalidação integral
+   em dispatch com escrita ou de efeito incerto e preservar o reuso nos comprovadamente sem escrita; contar as recópias
+   de UBO evitadas.
+3. **Depois:** `CaptureHandles` numa caminhada só (validar o mapeamento, percorrer os segmentos e traduzir uma vez,
+   entregando os intervalos traduzidos à verificação de escrita da GPU). A troca da varredura de constant buffers por
+   máscara fica de fora: o E2-1 levou esse corte ao jogo sem ganho de quadro (`10.39`).

@@ -1,3 +1,4 @@
 # Pedido em aberto ao codador
 
-Nada em aberto. Lote 2 entregue (`critical-path-study.md` 10.88); esperando o A/B.
+1. **`EDEN_REPORT_VERSION_READ`** (`critical-path-study.md` 10.91 item 1). Agora.
+2. **`EDEN_UBO_KEEP_COMPUTE`** (10.91 item 2). Depois do item 1.
