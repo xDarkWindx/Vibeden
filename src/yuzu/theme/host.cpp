@@ -180,6 +180,14 @@ private:
         layout->setStackingMode(QStackedLayout::StackAll);
         ApplyMetrics(layout, node);
         AddChildren(widget, layout, node, path);
+        // StackAll raises the current widget, which is the first one added: declared order is the
+        // painting order (the last on top), so raise each in turn and make the last current.
+        for (int i = 0; i < layout->count(); ++i) {
+            layout->widget(i)->raise();
+        }
+        if (layout->count() > 0) {
+            layout->setCurrentIndex(layout->count() - 1);
+        }
         return widget;
     }
 

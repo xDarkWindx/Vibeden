@@ -888,7 +888,11 @@ void GameList::ToggleFavorite(u64 program_id) {
 }
 
 void GameList::CancelLegacyIcons() {
-    media_provider->CancelAll();
+    // Only the list's own slots: the provider also serves the image leaves of the composition,
+    // whose requests must survive a change of what the view asks for.
+    for (std::size_t slot = 0; slot < legacy_icon_requests.size(); ++slot) {
+        media_provider->CancelSlot(this, QStringLiteral("legacy:%1").arg(slot));
+    }
     legacy_icon_requests = {};
     legacy_icon_results.clear();
 }

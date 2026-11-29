@@ -3382,7 +3382,7 @@ void ExerciseShippedPackages() {
     const QString covered_id = QStringLiteral("%1").arg(kCovered, 16, 16, QLatin1Char('0')).toUpper();
     CHECK(dir.mkpath(QStringLiteral("media/") + covered_id));
     QImage cover(200, 300, QImage::Format_ARGB32);
-    cover.fill(QColor(0x10, 0xA0, 0x50));
+    cover.fill(QColor(0x10, 0x50, 0x30)); // dark: AA against Living Room's light text
     CHECK(cover.save(dir.filePath(QStringLiteral("media/") + covered_id + QStringLiteral("/cover.png")), "PNG"));
     ThemeFixture f;
     f.base.list->SetMediaDirectory(std::filesystem::path(dir.filePath(QStringLiteral("media")).toStdString()));
@@ -3444,6 +3444,23 @@ void ExerciseShippedPackages() {
     CHECK(f.base.list->CurrentView() == strip && strip->DepthMode());
     CHECK(QTest::qWaitFor([&] { return !art_of("Covered").isNull() && !art_of("Icon only").isNull(); }));
     CHECK(f.host->HostWidget()->findChild<DesktopTheme::HintsBar*>() != nullptr);
+    // accentFrom: cover is local to each image: the backdrop's scene takes the cover's color (the
+    // layer accent without a cover); the details panel follows its own image, the logo (absent here).
+    view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    auto* scene = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("scene"));
+    auto* info = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("info"));
+    CHECK(scene != nullptr && info != nullptr);
+    // A stack paints in declaration order: the strip's column is above the backdrop, which takes no
+    // click, so the collection under the art still gets the input.
+    auto* backdrop_art = scene->findChild<QWidget*>(QStringLiteral("backdrop"));
+    auto* front = scene->findChild<QWidget*>(QStringLiteral("front"));
+    CHECK(backdrop_art && front && scene->children().indexOf(front) > scene->children().indexOf(backdrop_art));
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Covered")));
+    CHECK(QTest::qWaitFor([&] { return scene->property("themeAccent").toString() == QStringLiteral("#105030"); }));
+    CHECK(info->property("themeAccent").toString() == QStringLiteral("#ffb84d"));
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Icon only")));
+    CHECK(QTest::qWaitFor([&] { return scene->property("themeAccent").toString() == QStringLiteral("#ffb84d"); }));
+    CHECK(f.host->HostWidget()->property("themeAccent").isNull()); // never the whole window
     // The plain art option folds the backdrop away; the strip stays.
     DesktopTheme::ThemeChoice plain{"lounge", "", "lounge", "", {}, {{"art", "plain"}}};
     CHECK(!f.host->Apply(plain, f.base.window.size(), f.base.list->size()));
