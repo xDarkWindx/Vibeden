@@ -1,24 +1,21 @@
 # Handoff: testador
 
-Atualizado: 2026-11-28 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
+Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: o piscar do Ocarina com `EDEN_MACRO_COND_POST` (`critical-path-study.md` 10.75 a 10.79)
-- Você roda só quando o usuário não está no PC, e sem admin. Build do `dev` em `2e02a628` ou depois, `Release`; o título
+## 1. Agora: o piscar do Ocarina com `EDEN_MACRO_COND_POST=2` (`critical-path-study.md` 10.80 a 10.82)
+- Você roda só quando o usuário não está no PC, e sem admin. Build do `dev` em `25f6712a` ou depois, `Release`; o título
   da janela tem de mostrar esse commit. **Uma instância só** (com outra aberta, o log não grava e o quadro cai).
-- **Cena:** rota `ocarina-under-balcony.json` até o `wait_stable`; depois gire a câmera com `input_sequence` e
-  `right_stick` (passos de ~20 quadros, mesmo sentido, `screenshot` a cada passo) até dar a volta. O defeito: em certos
-  ângulos o quadro estoura de branco (vegetação e terreno somem, o céu e o bloom tomam a tela) e o tempo de quadro cai
-  quase pela metade. Anote o passo em que aparece e use o mesmo roteiro nos três braços.
-- **Três braços, todos `medio`, na mesma sessão:** `medio`; `medio EDEN_MACRO_COND_POST=1`; `medio
+- **Cena:** rota `tools/debug-server/routes/oot-flicker-sweep.json` (a mesma de 10.80), o mesmo roteiro nos três braços;
+  anote o passo em que pisca (quadro estoura de branco, vegetação some).
+- **Três braços, todos `medio`, na mesma sessão:** `medio`; `medio EDEN_MACRO_COND_POST=2`; `medio
   EDEN_POLICY=macro_query_reads=exact`. O overlay mostra a chave no painel da direita (`environment`).
-- **Por braço:** pisca ou não (prints dos passos), o `Avg` do overlay parado embaixo da sacada depois de assentar
-  (referência do usuário: `medio` Avg 31,7 ms nessa cena), `1% low`, `>40 ms/min`, `Threads:`, e no braço com a chave o
-  trecho `macro_cond_post` da linha `Render thread`: `posted` (> 0 esperado), `refused (recognition)`, `refused (no
-  predicate)`, `mode reads materialized`, `render pass breaks`, `target misses` (0 esperado); e as linhas
-  `[MacroCondPost]` do começo (qual macro foi `candidate`, qual foi recusada).
-- **Passa** se o braço com a chave não piscar e ficar com o `Avg` a até 1 ms do `medio`. **Pare e diga** se `target
-  misses` ≠ 0, se houver queda, ou se a chave piscar com `posted` > 0 (aí a suspeita é a comparação na GPU).
+- **Por braço:** pisca ou não (prints dos passos), o `Avg` parado embaixo da sacada depois de assentar, `1% low`,
+  `>40 ms/min`, `Threads:`; no braço `=2`, a linha `[MacroCondPost] on, mode 2` e o trecho `macro_cond_post` da linha
+  `Render thread`: `recognized` (> 0 esperado), `refused (recognition)`, `drawn (report not landed)`, `ran (report
+  landed)`, `mode reads materialized`.
+- **Passa** se o braço `=2` não piscar e ficar com o `Avg` a até 1 ms do `medio`. **Pare e diga** se houver queda, ou se
+  piscar com `drawn` > 0.
 - **Mande:** os logs pelo `logs -Push`; o relato no rótulo 10.x livre seguinte do `origin/dev`, só o medido, com os
   prints do passo que pisca em cada braço.
 

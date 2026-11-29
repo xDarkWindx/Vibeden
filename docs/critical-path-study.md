@@ -2406,3 +2406,25 @@ Parei por: condição de parada do handoff.
   trabalho a mais na GPU, sem espera, sem WFI e sem quebra de render pass. Hipótese a medir: imagem certa e quadro a
   ≤ 1 ms do `medio`. O braço `exact` entra na mesma rodada (custo limpo dele ainda não medido: os 27 FPS de antes
   tinham outra instância aberta).
+
+### 10.82 Relato: `EDEN_MACRO_COND_POST=2`, a macro reconhecida desenha quando o report não pousou (codador, 2026-11-29; `95a27c73..25f6712a`)
+
+```text
+Item: 10.81. Commits: `95a27c73..25f6712a` (1 commit de código). Relato: `critical-path-study.md` 10.82.
+Harnesses: back-stats-harness: 48 casos / 1278 asserções; stats-sites: 122 sítios, 0 problemas.
+Mutações: nenhuma (experimento, AGENTS.md 4.1; sem teste novo).
+msvc-check: 4 arquivos: 4 checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: `maxwell_3d.cpp`, `vk_rasterizer.cpp/.h`.
+Só o Windows confirma: o build, o piscar, o quadro, os contadores.
+Custo esperado: só com a chave, uma vez por chamada reconhecida da `0x142` (teste de marcas, sem espera); Ocarina.
+Lacunas locais decididas: o teste de "não pousou" só roda com `macro_query_reads=stale` (a política que alimenta as marcas); com `exact` toda chamada conta `ran`.
+Parei por: fim da entrega.
+```
+
+- Teste de "não pousou": `RasterizerVulkan::MacroQueryReadIsStale` (o `DecideMacroQueryRead` do `FlushRegion`) sobre os 24
+  bytes, dentro de `MacroQueryReadScope`, em E (a thread que roda os métodos do back), em `AccelerateMacroCondStale`.
+- "Sempre desenhar" = `render_enable.mode` `True` (1; `AcrModeTrue`, `MacroCondPost::ModeTrue`), escrito no registro do
+  back; o front segue com o modo da comparação e uma leitura de `0x556` por macro é exata (`FrontCondPostModeRead`, conta
+  `mode reads materialized`). Pousou: R alcançado e `ProcessQueryCondition` lê as palavras exatas, como hoje.
+- O `=1` não muda; com `=2` não há pacote nem WFI. Trecho da linha `Render thread`: `recognized`, `refused
+  (recognition)`, `drawn (report not landed)`, `ran (report landed)`, `mode reads materialized`.
