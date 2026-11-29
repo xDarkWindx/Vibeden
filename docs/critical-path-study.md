@@ -3256,3 +3256,23 @@ Caça no núcleo (`cpu_manager`, `core_timing`, `gpu_thread`, `gpu_split`, coloc
   `HostTiming` (`HIGHEST`) fica rodando para o sistema enquanto houver evento na fila, e um acordar espúrio devolve
   timeout antes da hora (`:688`). `timer_resolution_ns` é gravado e nunca lido. Hipótese, não conferida no STL do MSVC:
   `FrontWake::Sleep(500 µs)` dorme ≥ 1 ms, porque o `wait_for` arredonda para milissegundos.
+
+### 10.118 Conferência de uma análise externa do núcleo, e retirada de 10.117 (2026-11-29, sobre `9a50197f`)
+
+**Retirada (10.117):** o "previsto 1–3 ms" do false sharing não apareceu. Na partida do usuário, nada mudou no quadro
+com `82076d9b` nem com `EDEN_GPU_CPU_SETS=1`. O layout fica (não custa nada); a chave sai em `cdd82709`.
+
+Uma análise de outro agente, que leu 10 arquivos e o log `ultimo.txt` do usuário (os números dela não foram conferidos
+aqui), foi checada contra o código:
+
+| Alegação | Veredito | Evidência |
+| --- | --- | --- |
+| `GuestStreamer::pending_sync` guarda o id de um Payload publicado cedo; o WFI postado é recusado por `OtherStreamersHavePendingSync` | verificado, mas **não cortar** | `query_cache.h:66`, `:466`; `vk_rasterizer.cpp:4712`. O id "vazado" é o que leva o valor até a cópia da GPU no WFI seguinte (`SyncWrites`; o slot liberado guarda o valor, `query_stream.h:142`); levar essa sincronização dentro do pacote do WFI é contrato |
+| Flags compartilhadas presas em E; `ShouldSyncView` sempre verdadeiro | verificado, e pior | com vertex input e blending dinâmicos (padrão na RTX), nada em E limpa `VertexInput`, `VertexBinding*` e `Blending` (`fixed_pipeline_state.cpp:190`, `:248`; só `UpdateVertexInput` da R, `vk_rasterizer.cpp:6207`). Cada pacote as leva de novo à R, que refaz vertex input e blending a cada draw. Experimento `EDEN_VIEW_SHARED_FLAGS=1` (`e782256f`) |
+| `FrontTakeListDraw` cai sempre em `MacroOnBack` | verificado | `on_back` fixo em `On` desde o E1-B (`maxwell_3d.cpp:85`, `:1036`). Reabrir é contrato (posse dos registradores da macro) |
+| Gather agrupado copia a cada draw (`vk_buffer_cache.cpp:1094`) | verdade, **conserto proposto errado** | `needs_gather` vem do `write_tick`, que só muda em escrita de storage pela GPU (`buffer_cache.h:3129`), não em upload da CPU; o caminho não agrupado tem o mesmo risco latente |
+| `RETURNS_BOOL` sempre falso (`invoke_result` sem `_t`) | verificado, herdado; **não consertar como está** | ligar a saída antecipada muda o `FlushRegion`, que hoje faz semi-flush de todas as queries da faixa |
+| `CopyBlock` anda pelo destino (`memory.cpp:378`) | verificado, herdado | corrigido em `2fa9ebe1`; só `Read`/`WriteIoMemoryImpl` usam |
+| `IsGranularRange` usa `page_index` | verificado, herdado | sem chamador: código morto |
+| `IsRegionRegistered` aborta no primeiro buffer | falso | os buffers são alinhados à página de cache (`AlignedCacheBufferRange`): o primeiro achado sempre cobre a faixa |
+| Lock duplo no `TryPostDraw`; `played.notify_all()` a cada pacote | verdade, pequeno | uma trava a mais por draw postado; `notify_all` sem espera não entra no kernel. Não feito |
