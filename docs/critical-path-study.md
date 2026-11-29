@@ -3020,3 +3020,34 @@ de 10.65.1, contra `mirror` na mesma sessão (10.72):
   cauda melhor em pares alternados, o que diria que o ganho de cauda de 10.72 era efeito do teto.
 - **`collect-*` de volta para o grupo?** Possível como reversão de `0d96d981` (1.360 linhas, com harness e mutantes),
   mas não antes de fechar o alarme acima; fica atrás da contagem.
+
+### 10.111 Leitura do censo de páginas: o conjunto é pequeno e fixo (planejador, 2026-11-29; partida `185103`, `26fd925a`, `medio`, relato do usuário por captura de tela)
+
+Medido, uma partida (carregada pela pasta; o usuário confirma o jogo), 11 janelas depois da carga, braço padrão
+(`held_write_answer=mirror`):
+
+| Janelas | `OnCPUWrite` na trava | Páginas distintas por janela | Lotes por janela | `calls past the table` |
+| --- | --- | --- | --- | --- |
+| carga (3) | 8,2 a 28,8 mil/s | 225 a 3.072 (teto numa) | 350 a 774 | 0, 0, 5 |
+| cena (11) | 35,9 a 41,0 mil/s; as 8 últimas 38,9 a 41,0 | 1.819 a 2.615; as 6 últimas **1.886 a 1.895** | 958 a 1.301 | 0 |
+
+- **O conjunto é fixo:** nas seis últimas janelas a contagem varia 9 páginas em ~1.890 (7,4 MiB). São as mesmas
+  páginas voltando (hipótese forte: a contagem não diz quais, mas um conjunto que rodasse não pararia no mesmo número).
+- **Cada página passa pela trava ~21 vezes por segundo** (40 mil ÷ 1.890): perto de uma vez por quadro, não por lote.
+  Bate com `0 pages written in >=90%` dos lotes, que era só indício (10.110).
+- **Veredito pelo critério de 10.110: segue para desenho.** Poucos milhares de páginas concentram todas as ~40 mil
+  esperas de trava por segundo das threads do jogo.
+- **O que o número muda na proposta:** a página é escrita uma vez por quadro e há ~250 a 300 lotes por segundo. Marcar
+  as ~1.890 sujas a cada lote reenviaria, em todo lote, as que são usadas em vários lotes sem serem reescritas. O
+  desenho tem de escolher o grão da marca (por lote, exato como as escritas seguradas; ou relaxado declarado, com o
+  conteúdo conferido por amostra) e dizer o custo de reenvio de cada um.
+- **Pedido de desenho (Neon, classe contrato; fundação 4.2 se depender de outra peça):** classificar por comportamento
+  observado, sem jogo; entrada e saída da classe com contador e linha de log; página que a GPU escreve fica fora;
+  texturas ficam fora (filtro de página); caminho antigo intacto atrás de política; forks primeiro (`xLichx`
+  `2dad3dbe`). Grandeza direta: chamadas de `OnCPUWrite` na trava (40 mil/s → perto de 0) **sem** subir
+  `slow writes/s` (o que derrubou o `EXP35`), e bytes reenviados por segundo. Previsto no quadro: −2 a −5 ms no FE
+  (hipótese, teto do ETL de 10.53).
+- **Derrubaria:** os bytes reenviados custarem mais que as esperas tiradas; ou o conjunto mudar de cena para cena a
+  ponto de a classificação viver entrando e saindo (medir o censo numa segunda cena e no Ocarina).
+- **Custo do censo ligado:** uma busca numa tabela de 4.096 entradas por página, dentro da trava, em toda chamada; só
+  com `medio`. Sai junto com a decisão do desenho.
