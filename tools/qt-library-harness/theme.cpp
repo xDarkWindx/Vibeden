@@ -279,6 +279,45 @@ void ExerciseBuildHost() {
     CHECK(stack && stack->stackingMode() == QStackedLayout::StackAll && stack->count() == 2);
     CHECK(stack->widget(0)->objectName() == QStringLiteral("back") &&
           stack->widget(1)->objectName() == QStringLiteral("host"));
+
+    // 4b-B10: a hidden first or last child of a three-child stack stays hidden once the tree is on
+    // screen, the visible ones paint in declared order, and the current one is the topmost visible.
+    // With none hidden, three children tell the declared order from the one QStackedLayout leaves.
+    for (const int hidden : {-1, 0, 2}) {
+        Json children = Json::array();
+        for (int i = 0; i < 3; ++i) {
+            Json child = {{"id", "c" + std::to_string(i)}, {"type", "actions"},
+                          {"items", Json::array({"play"})}};
+            if (i == hidden) {
+                child["visible"] = false;
+            }
+            children.push_back(child);
+        }
+        const auto layers = ParseOrDie(UiLayer({{"type", "column"}, {"children", Json::array({
+            {{"id", "three"}, {"type", "stack"}, {"children", children}},
+            {{"type", "libraryHost"}}})}}));
+        auto built = BuildOrDie(*DesktopTheme::ResolveLayout(*layers.ui, "", {}, 800, 800).node,
+                                "$.ui.layout", registry);
+        std::unique_ptr<QWidget> layered(built.root);
+        layered->resize(300, 200);
+        layered->show();
+        QApplication::processEvents();
+        auto* holder = layered->findChild<QWidget*>(QStringLiteral("three"));
+        auto* three = qobject_cast<QStackedLayout*>(holder->layout());
+        CHECK(three && three->count() == 3);
+        std::vector<int> z; // the visible children, bottom to top
+        for (auto* object : holder->children()) {
+            auto* child = qobject_cast<QWidget*>(object);
+            if (child != nullptr && child->isVisible()) {
+                z.push_back(three->indexOf(child));
+            }
+        }
+        const std::vector<int> expected = hidden == -1 ? std::vector<int>{0, 1, 2}
+                                          : hidden == 0 ? std::vector<int>{1, 2}
+                                                        : std::vector<int>{0, 1};
+        CHECK((hidden == -1 || !three->widget(hidden)->isVisible()) && z == expected);
+        CHECK(three->currentIndex() == expected.back());
+    }
 }
 
 // Library layer: slots for the collection and search, the view mapping, and notes for components the
@@ -3484,8 +3523,15 @@ void ExerciseShippedPackages() {
     DesktopTheme::ThemeChoice plain{"lounge", "", "lounge", "", {}, {{"art", "plain"}}};
     CHECK(!f.host->Apply(plain, f.base.window.size(), f.base.list->size()));
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    QWidget* backdrop = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("backdrop"));
-    CHECK(backdrop && !backdrop->isVisibleTo(f.host->HostWidget()) && f.base.list->CurrentView() == strip);
+    // After the event loop, so the queued show of the new composition has run (4b-B10).
+    QTest::qWait(30);
+    auto* backdrop = f.host->HostWidget()->findChild<DesktopTheme::ImageLeaf*>(QStringLiteral("backdrop"));
+    CHECK(backdrop && !backdrop->isVisible() && backdrop->Requests() == 0 &&
+          f.base.list->CurrentView() == strip);
+    view = qobject_cast<QAbstractItemView*>(f.base.list->CurrentView());
+    view->setCurrentIndex(RowTitled(view, QStringLiteral("Covered")));
+    QTest::qWait(30);
+    CHECK(!backdrop->isVisible() && backdrop->Requests() == 0);
 }
 
 } // namespace

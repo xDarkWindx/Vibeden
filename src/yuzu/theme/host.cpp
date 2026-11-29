@@ -85,11 +85,16 @@ public:
         }
         if (widget != nullptr) {
             ApplySize(widget, node, path);
-            if (!node.visible) {
-                widget->setVisible(false);
-            }
         }
         return widget;
+    }
+
+    // Declared visibility is applied after the widget is in its layout: QStackedLayout shows the
+    // first widget it receives (it becomes current), which would undo an earlier hide (4b-B10).
+    static void ApplyVisibility(QWidget* widget, const Node& node) {
+        if (widget != nullptr && !node.visible) {
+            widget->setVisible(false);
+        }
     }
 
 private:
@@ -180,13 +185,17 @@ private:
         layout->setStackingMode(QStackedLayout::StackAll);
         ApplyMetrics(layout, node);
         AddChildren(widget, layout, node, path);
-        // StackAll raises the current widget, which is the first one added: declared order is the
-        // painting order (the last on top), so raise each in turn and make the last current.
+        // Declared order is the painting order (the last on top), so raise each in turn. The
+        // current widget is the topmost visible one: setCurrentIndex shows its widget, so a hidden
+        // child is never made current (4b-B10).
         for (int i = 0; i < layout->count(); ++i) {
             layout->widget(i)->raise();
         }
-        if (layout->count() > 0) {
-            layout->setCurrentIndex(layout->count() - 1);
+        for (int i = layout->count() - 1; i >= 0; --i) {
+            if (!layout->widget(i)->isHidden()) {
+                layout->setCurrentIndex(i);
+                break;
+            }
         }
         return widget;
     }
@@ -210,6 +219,7 @@ private:
             } else {
                 layout->addWidget(built);
             }
+            ApplyVisibility(built, child);
         }
     }
 
@@ -316,6 +326,7 @@ std::variant<BuiltLayer, BuildProblem> BuildHost(const Node& root, std::string_v
     Builder builder(commands, result, icons, leaves);
     try {
         result.root = builder.Build(root, std::string(base_path), Kind::Column);
+        Builder::ApplyVisibility(result.root, root);
         builder.FinishNotes();
     } catch (BuildProblem& problem) {
         return std::move(problem);
