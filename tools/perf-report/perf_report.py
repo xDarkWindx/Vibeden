@@ -961,9 +961,12 @@ def main():
             print('\n'.join(shader_lines(path, read_lines(path), args)))
         text, ok = analyse(path, args)
         print(text)
-        print(tail_report(path, read_lines(path), args))
-        # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it.
-        status |= 0 if ok or args.summary else 1
+        tail = tail_report(path, read_lines(path), args)
+        print(tail)
+        # A summary is asked for whatever the run was: a log with no window to analyse is not a failure of it. A failed
+        # self-check is, in both modes: its figures are not to be trusted.
+        failed = 'SELF-CHECK FAILED' in text or 'SELF-CHECK FAILED' in tail
+        status |= 0 if (ok or args.summary) and not failed else 1
     return status
 
 

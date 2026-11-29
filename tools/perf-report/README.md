@@ -116,7 +116,7 @@ It is an analysis tool, not a harness. The CSV's `t_ms = 0` is the session's fir
 line (a menu or loading screens sit between them). The tool replays the windows from the CSV by the recorder's own rule
 (`frame_stats.h`, `WindowAccumulator`) and requires each closed `[FrameStats] #N` line to match its replayed window:
 interval count, duration (to the 1 ms it is printed with) and longest interval. A mismatch is `SELF-CHECK FAILED` and exit
-1, and no per-frame figure is printed. The first present's log time is each line's time minus its replayed close time
+1 (with `--summary` too), and no per-frame figure is printed. The first present's log time is each line's time minus its replayed close time
 (median). A line more than 0.25 s from that is also a failure: that is a consistency check between the log clock and the
 presents, not a proof of the anchor. It also flags a window whose time per draw drifts one way by more than 5%. It only
 reads lines the emulator already logs: a counter the report does not print is not there.

@@ -590,6 +590,41 @@ class PostedDraws(unittest.TestCase):
         self.assertNotIn('to the render thread', text)
 
 
+class ExitCode(unittest.TestCase):
+    """--summary exits non-zero whenever SELF-CHECK FAILED is printed, as the normal mode does."""
+
+    def main_status(self, lines, intervals, extra):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as folder:
+            log = os.path.join(folder, 'run.txt')
+            with open(log, 'w', encoding='utf-8') as handle:
+                handle.write('\n'.join(lines) + '\n')
+            with open(log + '.frametimes1.csv', 'w', encoding='utf-8') as handle:
+                handle.write(csv_text(intervals))
+            saved, out = sys.argv, io.StringIO()
+            sys.argv = ['perf_report.py', log] + extra
+            try:
+                with contextlib.redirect_stdout(out):
+                    status = perf_report.main()
+            finally:
+                sys.argv = saved
+        return status, out.getvalue()
+
+    def test_summary_fails_when_the_self_check_fails(self):
+        lines, intervals = reviewer_counterexample()
+        for extra in (['--summary', '--from', '4', '--to', '33'], ['--from', '4', '--to', '33']):
+            status, text = self.main_status(lines, intervals, extra)
+            self.assertIn('SELF-CHECK FAILED', text)
+            self.assertEqual(status, 1, extra)
+
+    def test_summary_of_a_good_run_exits_zero(self):
+        lines, intervals = play_pair()
+        status, text = self.main_status(with_reports(lines, GOOD), intervals, ['--summary'])
+        self.assertNotIn('SELF-CHECK FAILED', text)
+        self.assertEqual(status, 0, text)
+
+
 class GivenWindow(unittest.TestCase):
     """With --from/--to the mean, the p95 and the tail describe the same frames: the interval asked."""
 
