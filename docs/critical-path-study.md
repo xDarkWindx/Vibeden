@@ -2443,3 +2443,12 @@ Parei por: fim da entrega.
 - **`=2`:** `[MacroCondPost] on, mode 2` no log; macro `0x142` candidata e `IfNotEqual: recognized`; `0x21`, `0x187`, `0x8`, `0x308` e `0x311` recusadas (`methods not known`). Linha `Render thread` na janela: `recognized` ~25.000/s, `refused (recognition)` ~190/s, `drawn (report not landed)` ~24.400/s, `ran (report landed)` ~700/s, `mode reads materialized` 0/s.
 - **Ruído entre as partidas `medio`:** 0,9 ms no quadro médio, 1,8 no `1% low`. Os dois braços com chave rodaram uma vez cada; as janelas têm menos de 1000 quadros (o `1% low` repousa em 7 a 10 quadros) e o perf_report avisa que o tempo por draw ainda assentava (−6 a −16%).
 - **Não medido:** o `Avg` do overlay, porque o print do servidor não pega o overlay; o `Avg` acima é do CSV.
+- **Refeito alinhado com a placa** (pedido do usuário: o brilho só ativa nesse ângulo): rota `oot-sign.json`, print no passo 14 e 40 s parado ali, janela `quit` −36 a −6 s, uma partida por braço (logs `7a455d9`).
+
+| Braço (na placa) | Quadro médio | `1% low` | `>40 ms/min` | Pisca |
+| --- | --- | --- | --- | --- |
+| `medio` | 19,7 ms | 37,2 | 0 | sim: as plantas em volta do Link estouram de branco |
+| `medio EDEN_MACRO_COND_POST=2` | 19,4 ms | 37,8 | 0 | não |
+| `medio EDEN_POLICY=macro_query_reads=exact` | 20,2 ms | 39,2 | 0 | não |
+
+- No `=2` na placa: `recognized` 11.441/s, `refused (recognition)` 52/s, `drawn (report not landed)` 9.824/s, `ran (report landed)` 1.621/s, `mode reads materialized` 0/s. Pelo critério do handoff, nesse ângulo o `=2` **passa** (não pisca, quadro a até 1 ms do `medio`). A queda a 45,6 ms da tabela de cima, na varredura embaixo da sacada, segue medida; uma partida por braço, ruído não medido nesta cena.
