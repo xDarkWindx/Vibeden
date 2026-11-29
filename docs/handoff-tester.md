@@ -4,8 +4,10 @@ Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuá
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
 ## 1. Agora
-- Nada em aberto. A última rodada (`10.92`/`10.93`) foi relatada em `critical-path-study.md` 10.94; a próxima
-  vem com o delta do `EDEN_REPORT_VERSION_READ` (`10.97`).
+- **Delta do `EDEN_REPORT_VERSION_READ`** (`critical-path-study.md` 10.98, `a4493213`): Ocarina embaixo da sacada, `medio`
+  contra `medio EDEN_REPORT_VERSION_READ=1`, duas partidas por braço. Com a chave, `oot-flicker-sweep.json` e
+  `oot-sign.json` sem piscar. Relatar o segmento `report_version_read` da linha `Render thread` com os motivos do
+  `untracked`.
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

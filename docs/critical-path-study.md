@@ -2730,3 +2730,33 @@ Parei por: fim da entrega.
 - **`REPORT_VERSION_READ`:** `direct` 0, `untracked` 29.004/s. Delta, depois dos spans (`10.95`): o `untracked` dividido
   pelos motivos (report desalinhado, report fora de pacote postado, faixa de WFI, mais de 4 faixas) e o dominante
   fechado; se ainda não engatar, apaga-se. Derrubaria: o dominante ser um caso em que a versão não pode valer.
+
+### 10.98 Relato: `untracked` do `EDEN_REPORT_VERSION_READ` dividido por motivo (codador, 2026-11-29; `a4493213`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão, anúncio de 10.92 sem mudança). Pedido: 10.97.
+- **Caminhos até `Untracked` (verificado):** `Table::Find` (`report_versions.h`) com faixa de mais de 4 grânulos
+  (`more than 4 granules`), ou com um grânulo cuja etiqueta não é a dele; aí vale o motivo do último `Forget` daquele
+  grânulo: `NotePosted` desalinhado (`misaligned`), `Query`/`QueryAtDevice` fora de pacote, no lugar ou emprestado
+  (`outside a posted packet`), a faixa do WFI (`WFI`); sem `Forget` registrado, ou fatia tomada por outro endereço
+  (4096 fatias com hash): `never stamped or evicted`; `size == 0`: `other`.
+- **Candidato dominante (hipótese, não fechado):** `WFI`. As faixas do WFI são as **páginas** de 4 KiB de todo report
+  desde o WFI anterior (`render_view.h:1145`, `WfiSyncPages`; `vk_rasterizer.cpp:4576`, `Coalesce`), e o `Forget` em
+  `vk_rasterizer.cpp:4631` apaga a etiqueta de cada report postado nessas páginas a cada WFI; a leitura seguinte, até o
+  próximo report, cai em `untracked`. Segundo candidato: `outside a posted packet`, pois só o `ZPassPixelCount64` é
+  postado (`render_view.h:1142`); payload e outros tipos rodam no lugar e esquecem o grânulo (`vk_rasterizer.cpp:3527`).
+- **Por que não fechado:** valer a versão no WFI pede saber que o WFI só regrava nos bytes do grânulo o valor do próprio
+  report (as escritas de `WfiDestinationOperation`); a leitura não dá essa certeza. Derrubaria: a linha no Windows mostrar
+  outro motivo dominante.
+- **Custo:** só com a chave; 16 B a mais por fatia (E) e um contador por leitura `untracked` com estatísticas.
+
+```text
+Item: 10.97 (delta de 10.91 item 1). Commits: `a4493213` (1 commit de código). Relato: `critical-path-study.md` 10.98.
+Harnesses: back-stats-harness 49 casos/1289 asserções x6; query-publication-harness 16 casos/179 x9 e 12 casos/848-903 x9; fence.sh 16 casos/179 x9; stats_sites 127 sítios, 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 2 file(s): 2 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp (msvc-check o verificou).
+Só o Windows confirma: o motivo dominante na linha `Render thread`; imagem sem piscar com a chave.
+Custo esperado: por report e por leitura de macro, só com a chave; Ocarina.
+Lacunas locais decididas: o `Forget` grava o motivo também em grânulo sem etiqueta; na limpeza total, só nas etiquetadas.
+Parei por: fim da entrega (peça 2 sem certeza).
+```

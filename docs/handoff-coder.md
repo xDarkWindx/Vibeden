@@ -4,8 +4,8 @@ Atualizado: 2026-11-29 · branch `dev`
 
 ## 1. Agora
 
-- **Delta do `EDEN_REPORT_VERSION_READ`** (`critical-path-study.md` 10.97): pedido em `inbox/coder.md`. Spans por thread
-  (10.96) e o relato de 10.92 já estão no `dev`.
+- **Delta do `EDEN_REPORT_VERSION_READ`** entregue em `critical-path-study.md` 10.98 (peça 1; dominante não fechado,
+  candidato WFI); aguarda a linha do Windows (`handoff-tester.md` 1).
 
 - **E1** entregue nas duas partes (`critical-path-study.md` 10.8 e 10.9); delta de 10.12 (B1, B3, B4) em 10.13; E1-A-B1 de 10.18 (IDs estáveis nas ações de syncpoint) entregue em 10.20, aguarda revisão do diff. **E1-A-B2:** passos 1 e 2 de 10.14 entregues (10.15); passo 3 pelo adendo 10.16 entregue (10.17): sessões e `audio_core` destruídos depois da Fase 4; adiamento dos desmapeamentos pelo adendo 10.19 entregue (10.21); os resíduos de 10.22 pelo adendo 10.23 (`MapSparse`, reuso de faixas, barreira de corpos em andamento, guarda do nulo) entregues em 10.25 (branch `coder/e1-a-b2-10-23`, sem push); o último resíduo (10.26: mapa ou reserva sobre liberação retida) recusado na janela em 10.32 (branch `coder/e1-a-b2-10-26`, sem push; STOP em `HeapMapper::Map`); o lote que libera e remapeia (10.33) recusado inteiro em 10.35 (branch `e1-batch-refusal`, sem push; STOP no despejo de `NvMap::PinHandle`); aguarda revisão do diff.
 
