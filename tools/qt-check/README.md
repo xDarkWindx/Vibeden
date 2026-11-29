@@ -6,14 +6,20 @@ whole translation units of `src/yuzu/` against the repository's own headers and 
 
 ```
 sh tools/qt-check/run.sh                    # main_window.cpp + src/yuzu/theme/*.cpp + src/yuzu/game/*.cpp
+sh tools/qt-check/run.sh <base>             # that set + every .cpp under src/yuzu changed in <base>..HEAD (deleted files ignored)
 sh tools/qt-check/run.sh --all              # also every other .cpp under src/yuzu (breakpad.cpp is printed as skipped)
-sh tools/qt-check/run.sh -- src/yuzu/x.cpp  # exactly these files
+sh tools/qt-check/run.sh -- src/yuzu/x.cpp  # exactly these files (an empty list is exit 2, not the default set)
 ```
+
+The `<base>` form is the one for a delivery: pass the commit the delivery started from, as for `msvc-check`. It looks at
+`.cpp` files only, so a change to a header that is not included by the default set needs `--all` or `-- <files>`. A file
+listed twice (default set and `<base>`, or by hand) is compiled once.
 
 One `ok` or `fail` line per file (the first `error`/`fatal` line under each failure, the whole log in
 `$MSVC_CHECK_OUT/qt-check/log/`) and a total line. Exit 0 only when every file is ok; 1 when a file failed; 2 when the
-tool could not run (missing package or header, failed fetch, `uic` failure, bad argument, a file that does not exist).
-A missing dependency is always an explicit exit 2 before any compile, never a skipped file.
+tool could not run (missing package or header, failed fetch, `uic` failure, bad argument, an empty explicit list, a bad
+`JOBS` (positive integer only), a file that does not exist, a failed `xargs`, a file left without a result, or any other
+internal error of the script). A missing dependency is always an explicit exit 2 before any compile, never a skipped file.
 
 Measured on 2026-11-29 (4 cores, g++ 13.3, Qt 6.4.2): 23 files in 36 s (default set, warm cache; 49 s the first time
 with the fetches), 105 files in 105 s (`--all`). `JOBS` sets the parallel compiles.

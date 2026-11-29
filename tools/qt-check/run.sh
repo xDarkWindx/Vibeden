@@ -8,14 +8,16 @@
 # README.md for what it cannot see. Nothing is skipped in silence: a missing package, a failed fetch or a failed uic
 # run stops the tool with exit 2, and every file ends as an "ok" or a "fail" line.
 #
-# Usage: sh tools/qt-check/run.sh [--all] [-- file.cpp ...]
+# Usage: sh tools/qt-check/run.sh [<base>] [--all] [-- file.cpp ...]
 #   (no arguments)  src/yuzu/main_window.cpp and every .cpp under src/yuzu/theme and src/yuzu/game
+#   <base>          that set plus every .cpp under src/yuzu changed in <base>..HEAD (deleted files ignored)
 #   --all           also every other .cpp under src/yuzu (breakpad.cpp excepted, it is printed as skipped)
-#   -- files        exactly these files, relative to the repository root
+#   -- files        exactly these files, relative to the repository root (an empty list is an error)
 # Env:   MSVC_CHECK_OUT  work directory (default ${TMPDIR:-/tmp}/msvc-check, shared with msvc-check; this tool uses
 #                        its include/ for fmt and Vulkan and its qt-check/ subfolder for the rest)
-#        JOBS            parallel compiles (default: number of cores)
-# Exit:  0 every file ok; 1 at least one file failed; 2 the tool could not run (dependency, fetch, uic, arguments).
+#        JOBS            parallel compiles, a positive integer (default: number of cores)
+# Exit:  0 every file ok; 1 at least one file failed; 2 the tool could not run (dependency, fetch, uic, arguments,
+#        JOBS, an internal failure of the runner itself).
 # Needs: g++ (13 tested), curl, Python 3, pkg-config and
 #        apt-get install -y qt6-base-dev qt6-base-dev-tools qt6-charts-dev libsimpleini-dev nlohmann-json3-dev \
 #                           libssl-dev libboost-dev
@@ -79,20 +81,40 @@ if [ "${1:-}" = "--one" ]; then
 fi
 
 # ----- arguments ----------------------------------------------------------------------------------------------
+usage="usage: sh tools/qt-check/run.sh [<base>] [--all] [-- file.cpp ...]"
 all=0
+base=""
+explicit=0
 files=""
 while [ "$#" -gt 0 ]; do
     case $1 in
         --all) all=1; shift ;;
-        --) shift; files="$*"; break ;;
-        *) die "unknown argument '$1' (usage: sh tools/qt-check/run.sh [--all] [-- file.cpp ...])" ;;
+        --) shift; explicit=1; files="$*"; break ;;
+        -*) die "unknown argument '$1' ($usage)" ;;
+        *) [ -z "$base" ] || die "more than one <base> ('$base' and '$1'; $usage)"; base=$1; shift ;;
     esac
 done
-[ -z "$files" ] || [ "$all" -eq 0 ] || die "--all and an explicit file list do not combine"
+if [ "$explicit" -eq 1 ]; then
+    case $files in
+        *[![:space:]]*) ;;
+        *) die "an explicit file list was given but it is empty ($usage)" ;;
+    esac
+    [ "$all" -eq 0 ] || die "--all and an explicit file list do not combine"
+    [ -z "$base" ] || die "<base> and an explicit file list do not combine"
+fi
+jobs=${JOBS:-$(nproc 2>/dev/null || echo 4)}
+case $jobs in
+    ''|*[!0-9]*|0|00*) die "JOBS must be a positive integer, got '$jobs'" ;;
+esac
+
+# Any other non-zero exit before the final verdict (a failed mkdir, a full disk, a `set -e` hit) is the tool failing, not
+# a file: it must not read as the exit 1 of "a file failed".
+verdict=0
+trap 'rc=$?; if [ "$rc" -ne 0 ] && [ "$verdict" -eq 0 ] && [ "$rc" -ne 2 ]; then echo "qt-check: internal failure (status $rc)" >&2; exit 2; fi' EXIT
 
 start=$(date +%s)
 cd "$root"
-for tool in g++ curl python3 pkg-config; do
+for tool in g++ curl python3 pkg-config git xargs awk; do
     command -v "$tool" >/dev/null 2>&1 || die "'$tool' not found (see the Needs line of tools/qt-check/run.sh)"
 done
 # shellcheck disable=SC2086
@@ -208,17 +230,32 @@ static const constexpr std::array<const char*, 1> dep_urls = {"stub"};
 EOF
 
 # ----- the file list ------------------------------------------------------------------------------------------
-if [ -z "$files" ]; then
+if [ "$explicit" -eq 0 ]; then
     for d in src/yuzu/theme src/yuzu/game src/yuzu/main_window.cpp; do
         [ -e "$d" ] || die "$d does not exist: the default set needs it (pass -- files to check others)"
     done
     files="src/yuzu/main_window.cpp $(find src/yuzu/theme src/yuzu/game -name '*.cpp' | sort)"
+    if [ -n "$base" ]; then
+        git rev-parse --verify -q "$base^{commit}" >/dev/null || die "<base> '$base' is not a commit of this repository"
+        # Changed files only: a deleted file has nothing to compile; a rename shows up under its new name.
+        changed=$(git diff --name-only --diff-filter=d "$base..HEAD" -- src/yuzu | grep '\.cpp$' || true)
+        for f in $changed; do
+            if [ "$f" = src/yuzu/breakpad.cpp ]; then
+                echo "skip src/yuzu/breakpad.cpp (YUZU_CRASH_DUMPS needs libbreakpad_client, not available here)"
+            else
+                files="$files $f"
+            fi
+        done
+    fi
     if [ "$all" -eq 1 ]; then
         files="$files $(find src/yuzu -name '*.cpp' -not -path 'src/yuzu/theme/*' -not -path 'src/yuzu/game/*' \
             -not -name main_window.cpp -not -name breakpad.cpp | sort)"
         echo "skip src/yuzu/breakpad.cpp (YUZU_CRASH_DUMPS needs libbreakpad_client, not available here)"
     fi
 fi
+# One entry per file, first occurrence wins (the same file can come from the default set and from <base>).
+# shellcheck disable=SC2086
+files=$(printf '%s\n' $files | awk '!seen[$0]++')
 for f in $files; do
     [ -f "$f" ] || die "$f does not exist (paths are relative to the repository root)"
 done
@@ -226,13 +263,15 @@ done
 # ----- compile ------------------------------------------------------------------------------------------------
 QC_QTF=$(pkg-config --cflags $QT_PACKAGES)
 export root gen inc logs QC_DEFINES QC_FROZEN QC_SDL QC_HTTPLIB QC_QTF
-jobs=${JOBS:-$(nproc 2>/dev/null || echo 4)}
 rm -f "$logs"/*.res "$logs"/*.log
 # shellcheck disable=SC2086
-printf '%s\n' $files | xargs -P "$jobs" -I{} sh "$self" --one {}
+printf '%s\n' $files | xargs -P "$jobs" -I{} sh "$self" --one {} ||
+    die "the parallel runner failed (xargs status $?); results are incomplete, see $logs"
 
+verdict=1
 nok=0
 nfail=0
+nlost=0
 for f in $files; do
     res="$logs/$(echo "$f" | tr '/' '_').res"
     if [ -f "$res" ]; then
@@ -241,8 +280,10 @@ for f in $files; do
     else
         echo "fail $f"
         echo "       no result recorded (the compile process was killed); see $logs"
-        nfail=$((nfail + 1))
+        nlost=$((nlost + 1))
     fi
 done
-echo "qt-check: $nok ok, $nfail fail, $((nok + nfail)) files, $(( $(date +%s) - start )) s (logs in $logs)"
+echo "qt-check: $nok ok, $nfail fail, $((nok + nfail + nlost)) files, $(( $(date +%s) - start )) s (logs in $logs)"
+# A file without a result is the runner's failure, not the file's: exit 2, never a quiet 1 or a 0.
+[ "$nlost" -eq 0 ] || die "$nlost file(s) without a result: the runner was interrupted, see $logs"
 [ "$nfail" -eq 0 ]
