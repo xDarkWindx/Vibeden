@@ -460,6 +460,8 @@ private:
     [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
     /// EDEN_PAYLOAD_QUERY_NO_CATCHUP (experiment): runs a Payload report on E without catching R up when R cannot touch
     /// its bytes; false when it did not run it.
+    /// E only: inside TryPayloadQueryOnEngine with a fence, so SignalFenceCoalesced skips its catch-up.
+    bool payload_fence_on_engine{};
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
                                  u32 payload, u32 subreport);
     /// L4-1 (32.53): the samples counter's room for SamplesPostBudget::RefreshIfCaughtUp, read with R idle.

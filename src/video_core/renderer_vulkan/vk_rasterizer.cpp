@@ -3660,8 +3660,23 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         }
         return enabled;
     }();
+    // EDEN_PAYLOAD_FENCE_NO_CATCHUP=1 (experiment): a fence too, when fences are not delayed. Its report is then final and
+    // synced: SignalFenceCoalesced runs it at once and only marks the coalescing (atomic, R marks it too).
+    static const bool fences_too = [] {
+        const char* v = std::getenv("EDEN_PAYLOAD_FENCE_NO_CATCHUP");
+        const bool enabled = v != nullptr && v[0] == '1';
+        if (enabled) {
+            LOG_INFO(Render_Vulkan, "[RenderThread] EDEN_PAYLOAD_FENCE_NO_CATCHUP=1 (experiment): Payload fences with "
+                                    "relaxed fences run on E without a catch-up");
+        }
+        return enabled;
+    }();
+    const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
+                                    ? Settings::IsGPULevelHigh()
+                                    : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+    const bool is_fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
     if (!on || exact_query_flush == ExactQueryFlushMode::Off || type != VideoCommon::QueryType::Payload ||
-        True(flags & VideoCommon::QueryPropertiesFlags::IsAFence) ||
+        (is_fence && (!fences_too || fences_delayed)) ||
         VideoCommon::IsHighAccuracyPart(VideoCommon::HighAccuracyPart::QueryOrdering) || !render_thread->OnLender() ||
         render_thread->OnRender() || VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire)) {
         return false;
@@ -3674,6 +3689,10 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
         query_cache.HasActiveQueryInRange(device_addr, bytes)) {
         return false;
     }
+    payload_fence_on_engine = is_fence;
+    SCOPE_EXIT {
+        payload_fence_on_engine = false;
+    };
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
     // Written ahead of R, as a stream write is (GuardStreamWrite): the first packet posted after it sees the stamp.
     posted_draws->marks.StampWrite(device_addr, bytes, render_thread->Posted() + 1);
@@ -4654,7 +4673,9 @@ void RasterizerVulkan::SignalFence(std::function<void()>&& func) {
 }
 
 void RasterizerVulkan::SignalFenceCoalesced(std::function<void()>&& func) {
-    CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    if (!payload_fence_on_engine) { // TryPayloadQueryOnEngine proved R cannot touch the report's bytes
+        CatchUpRender(VideoCommon::RenderView::CatchUpSite::SignalFence);
+    }
     if (Core::Policy::Session().uniform_keep_reuse != Core::Policy::UniformKeepReuse::Off) {
         buffer_cache.NoteExternalQuietUniformWrite();
     }
