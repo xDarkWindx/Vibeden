@@ -579,10 +579,19 @@ def analyse(path, args):
     if args.start is not None:
         window = [r for r in reports if args.start < r[0] <= args.end]
     else:
-        first = next((k for k, r in enumerate(reports) if r[1] > args.threshold), None)
+        # The scene is found by every draw, lent on E plus posted to the render thread: with render_thread=on the
+        # "Back thread:" count is only the lent ones, and alone it never passes the threshold.
+        scene_headers = report_headers(lines)
+        totals = []
+        for r in reports:
+            block = report_block(lines, scene_headers, r[4])[0]
+            posted_here = [int(m[1]) for line in block if (m := POSTED.search(line))]
+            totals.append((r[0], r[1] + (posted_here[0] if posted_here else 0), r[2], r[3], r[4]))
+        first = next((k for k, r in enumerate(totals) if r[1] > args.threshold), None)
         if first is None:
-            return f'{path}: no report above {args.threshold} draws/s; give --from and --to', False
-        window = scene_window(reports, first, args.threshold, getattr(args, 'early', False))
+            return f'{path}: no report above {args.threshold} draws/s (lent plus posted); give --from and --to', False
+        chosen = {r[4] for r in scene_window(totals, first, args.threshold, getattr(args, 'early', False))}
+        window = [r for r in reports if r[4] in chosen]
     if len(window) < 3:
         return f'{path}: only {len(window)} reports in the window', False
     begin, end = window[0][0] - 4.0, window[-1][0]
@@ -606,7 +615,13 @@ def analyse(path, args):
     blocks, levels, groups = zip(*(report_block(lines, headers, r[4]) for r in window))
     posted = [int(m[1]) for block in blocks for line in block if (m := POSTED.search(line))]
     posted_s = statistics.mean(posted) if posted else None
-    per_draw = [busy * 1e4 / draws for _, draws, busy, _, _ in window]
+    # Back time per draw over every draw the back prepares: the lent ones and the posted ones (render_thread=on).
+    posted_per_report = []
+    for block in blocks:
+        found = [int(m[1]) for line in block if (m := POSTED.search(line))]
+        posted_per_report.append(found[0] if found else 0)
+    per_draw = [busy * 1e4 / max(1, draws + posted_here)
+                for (_, draws, busy, _, _), posted_here in zip(window, posted_per_report)]
     draws_s = statistics.mean(r[1] for r in window)
     busy = statistics.mean(r[2] for r in window)
     if len(frames) > 10:
@@ -625,7 +640,7 @@ def analyse(path, args):
         fps = frame_ms = None
         out.append('   no frame CSV for this window: per-frame figures are missing')
     spread = statistics.stdev(per_draw) / statistics.mean(per_draw)
-    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), {statistics.mean(per_draw):.2f} us per draw '
+    out.append(f'   back thread: busy {busy:.1f}%, {draws_s:.0f} draws/s on E (lent), {statistics.mean(per_draw):.2f} us per draw (lent plus posted) '
                f'(per report: {" ".join(f"{value:.2f}" for value in per_draw)}; sd {100 * spread:.1f}%)')
     drift = (per_draw[-1] - per_draw[0]) / statistics.mean(per_draw)
     if abs(drift) > SETTLING:

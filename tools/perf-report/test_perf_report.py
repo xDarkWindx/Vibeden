@@ -541,9 +541,9 @@ GOOD = [(3.5, 100), (7.5, 100)] + [(11.5 + 4 * k, 50000) for k in range(5)]  # s
 class PostedDraws(unittest.TestCase):
     """The draws per frame add the draws posted to the render thread to the lent ones (render_thread=on)."""
 
-    def run_analyse(self, with_posted):
+    def run_analyse(self, with_posted, lent=50000):
         lines, intervals = play_pair()
-        reports = [(11.5 + 4 * k, 50000) for k in range(5)]
+        reports = [(11.5 + 4 * k, lent) for k in range(5)]
         lines = with_reports(lines, reports)
         if with_posted:
             lines += [f'[{t:12.6f}] Render.Vulkan <Info> x: Report: Render thread: verify off; posting (E4): draws posted '
@@ -565,6 +565,19 @@ class PostedDraws(unittest.TestCase):
         self.assertGreater(posted, 1000)
         self.assertAlmostEqual(total, lent + posted, delta=1)
         self.assertIn('draws/s on E (lent)', text)
+
+    def test_the_scene_is_found_by_lent_plus_posted(self):
+        # render_thread=on: few lent draws on E, most posted. The lent count alone is under the threshold.
+        text = self.run_analyse(True, lent=600)
+        self.assertNotIn('no report above', text)
+        self.assertRegex(text, r'draws per frame \d+ \(lent \d+ on E, posted \d+ to the render thread')
+
+    def test_back_time_per_draw_counts_lent_plus_posted(self):
+        # busy 50.0% of a second over 600 + 60000 draws: 500000 us / 60600 = 8.25 us per draw.
+        text = self.run_analyse(True, lent=600)
+        m = re.search(r'([\d.]+) us per draw \(lent plus posted\)', text)
+        self.assertIsNotNone(m, text)
+        self.assertAlmostEqual(float(m[1]), 500000 / 60600, delta=0.01)
 
     def test_no_render_thread_line_keeps_the_lent_count_and_says_so(self):
         text = self.run_analyse(False)

@@ -28,6 +28,10 @@ draws/s, without the very last one (it can hold the menu or the close). The star
 after the save loads (shaders, caches), not the scene. A window whose first and last report differ by more than 5% in
 back time per draw prints `WARNING: the window is still settling`. `--early` is the rule of before (the five reports
 right after the scene start), kept to reproduce figures already written in the docs.
+Since 2026-11-29 the draws/s of the threshold and the back time per draw count every draw the back prepares: the lent ones
+(`Back thread:`) plus the ones posted to the render thread (`Render thread:` ... `draws posted`). With `render_thread=on`
+the lent ones alone are a few hundred a second: the scene was never found without `--from`/`--to`, and the time per
+draw read ~100 times too high.
 
 After the window it prints the options of the run, read from the configuration the emulator logs when a game starts: a
 fixed list that decides which path is measured (`WATCHED` in the script: video memory mode, ASTC recompression and
