@@ -8,3 +8,4 @@
   declarado: contadores de download de tabela (`vk_graphics_pipeline.cpp:967`) que a metade de `R` pode tocar.
 - Divisão do `untracked` do `EDEN_REPORT_VERSION_READ` (`a4493213`, experimento atrás de chave, relato 10.98).
 - `never stamped` contra `evicted` no `REPORT_VERSION_READ` (experimento, `10.100`).
+- Tabela de versões com 65.536 slots (experimento, `10.102`).

@@ -2793,3 +2793,14 @@ Parei por: fim da entrega (peça 2 sem certeza).
 - **`report_version_read`** (os três últimos relatórios, por segundo): `direct` 0, `packet-only waits` 0; `exact`: `others may write` 3; `untracked` 26.087 / 26.445 / 26.755, dos quais `evicted by another granule` 25.052 / 25.202 / 25.621, `never stamped` 1.003 / 1.200 / 1.096, `outside a posted packet` 25 / 27 / 22, `WFI` 7 / 16 / 15, `misaligned` 0, `more than 4 granules` 0, `other` 0; `not landed after its packet` 0.
 - **Quadro** (janela `quit` −36 a −6 s, 708 quadros): média 42,3 ms, `1% low` 19,4, `>40 ms/min` 1159. Partida única, sem `medio` no mesmo dia; não comparável como delta (em 10.99 o mesmo braço deu 38,4 / 39,6 ms).
 - Imagem certa na parada no save.
+
+### 10.102 Leitura do 10.101 e corte seguinte (planejador, 2026-11-29; `fb5d2276`)
+
+- **Leitura:** `evicted by another granule` é 96% do `untracked` (cerca de 25.000/s); `never stamped` cerca de 1.100/s.
+  A tabela de 4.096 slots (64 KiB de grânulos) não segura os reports até o macro lê-los (hipótese: os de mais ou
+  menos um quadro a sobrescrevem). `fb5d2276`: 65.536 slots e o hash `g ^ (g >> 16)`, cerca de 2,6 MiB, só com a chave.
+- **Custo novo, só com a chave:** um `Forget` de faixa entre 64 KiB e 1 MiB percorre até 65.536 grânulos (antes limpava
+  4.096 slots).
+- **Decide:** `evicted` cai e `direct` sobe → A/B de duas partidas por braço, com as rotas de flicker; `evicted`
+  cai e `direct` fica em 0 → a causa está em outro lugar (o `published`, ou o pacote), relato antes de mais código;
+  `evicted` não cai → o hash, não o tamanho.
