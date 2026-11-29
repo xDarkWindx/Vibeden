@@ -714,9 +714,9 @@ TEST_CASE("BackStats levels: a basic report written as a log gives tools/perf-re
     }
     std::filesystem::remove(path);
     INFO(output);
-    CHECK(Contains(output, "window 0..20 s of the log, 5 reports"));
+    CHECK(Contains(output, "window 0..100 s of the log (given by --from/--to; frames, p95 and tail use this interval), 5 reports"));
     // 50000 draws/s over a window of ten seconds and the few microseconds the test itself takes.
-    CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s, )"}));
+    CHECK(std::regex_search(output, std::regex{R"(back thread: busy [0-9.]+%, (49[0-9]{3}|50000) draws/s on E \(lent\), )"}));
     // The figures of the basic lines, with a value (not "not in this log").
     for (const char* figure : {"Vulkan worker busy: [0-9.]+%", "front waiting for guest submissions: [0-9.]+% of a second",
                                "front waiting on the back \\(split drains\\): [0-9.]+% of a second",
@@ -1677,7 +1677,7 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     INFO(line);
     CHECK(line.find('\n') == std::string::npos);
     std::smatch rates; // the window is about ten seconds of the wall clock
-    REQUIRE(std::regex_search(line, rates, std::regex{"draws lent ([0-9]+)/s, posted 0/s, run in place 0/s;"}));
+    REQUIRE(std::regex_search(line, rates, std::regex{"packets lent ([0-9]+)/s, packets posted 0/s, run in place 0/s;"}));
     CHECK(std::abs(std::stoi(rates[1]) - 2'000) <= 4);
     CHECK(Contains(line, "ring high-water 1 of 64"));
     CHECK(Contains(line, "owner checks (must be 0, process): on E 0, on R 0, third thread 0, draws off R 0"));
@@ -1691,7 +1691,7 @@ TEST_CASE("BackStats levels: the render thread line (PD-2 E2) prints at every le
     }
     CHECK(RT::stats.lent.load() == 0);
     CHECK(RT::stats.high_water.load() == 0);
-    CHECK(Contains(Find(Window(), "Render thread"), "draws lent 0/s"));
+    CHECK(Contains(Find(Window(), "Render thread"), "packets lent 0/s"));
     // An owner check failed: kept across windows.
     RT::stats.owner_third.store(3);
     CHECK(Contains(Find(Window(), "Render thread"), "third thread 3"));

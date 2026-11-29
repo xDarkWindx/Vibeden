@@ -585,7 +585,8 @@ struct Shared {
     /// T4.3 M2: begin barriers really recorded into an upload command buffer (counted on the worker, not at the claim of the producer).
     std::atomic<u64> upload_begin_barriers{};
     /// Inventory 7.9.2: native storage bindings (count, and final bound bytes split by written/read; the written bytes are what
-    /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes).
+    /// MarkWrittenBuffer marks BEFORE the CPU-read filter, not transferred bytes; the line prints them as "bound range", the
+    /// size of each use added up, not traffic).
     std::atomic<u64> native_ssbo_bindings{}, native_ssbo_written_bytes{}, native_ssbo_read_bytes{};
     /// Inventory 7.9.19: bytes written native bindings mark (their window), and once-per-frame synchronizations
     /// of what native bindings bind past their window.

@@ -292,8 +292,8 @@ TEST_CASE("Storage report takes all byte stages and native dispatches in one win
     BS::shared.native_ssbo_read_bindings=20;
     ReportStorage(4);
     REQUIRE(report.find("(3/s written, 5/s read)")!=std::string::npos);
-    REQUIRE(report.find("written 4.00 MiB/s")!=std::string::npos);
-    REQUIRE(report.find("read 2.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("bound range written 4.00 MiB/s")!=std::string::npos);
+    REQUIRE(report.find("bound range read 2.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("native dispatches recorded 8/s")!=std::string::npos);
     REQUIRE(report.find("before coalescing) 1.00 MiB/s")!=std::string::npos);
     REQUIRE(report.find("PopAsyncBuffers) 0.50 MiB/s")!=std::string::npos);

@@ -312,7 +312,7 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
     STATS_LINE(Perf, Basic, false,
              "Back thread: {:.0f} draws/s; busy {}; prepare draw {:.1f}% ({:.2f} us/draw, spans "
              "{}), composite {:.1f}%, clear {:.1f}%, compute {:.1f}%, dma {:.1f}%, inline "
-             "upload {:.1f}%, other busy (all of the above subtracted) {}; draw lock held {:.1f}%",
+             "upload {:.1f}%, other busy (outside the lent draws) {}; draw lock held {:.1f}%",
              per_s(d.draws),
              d.back_loop ? fmt::format("{:.1f}% (idle {:.1f}%)", pct(d.back_busy), pct(d.back_idle))
                          : std::string{"n/a (split off)"},
@@ -1005,9 +1005,11 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                              "storage {}, storage resolution {}, uniform {} (alarm; {})",
                              mismatch_native, mismatch_resolution, mismatch_uniform, NOT_MEASURED);
         }
+        // "bound range written/read" is the SIZE of the bound range added at every use (the same buffer bound twice counts
+        // twice), not traffic: nothing here says a byte was transferred (that is the "buffer downloads queued" figure).
         STATS_LINE(Storage, Medium, false,
-                 "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
-                 "read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
+                 "Native storage bindings (7.9.2): {:.0f}/s ({:.0f}/s written, {:.0f}/s read), bound range written {:.2f} MiB/s ({:.1f} KiB per bound binding), "
+                 "bound range read {:.2f} MiB/s; clipped so far {}; null so far: unmapped {}, no contiguous run {}, empty range {}, "
                  "table holder null {}, table entry unmapped {}, table entry null {}, slot unmapped {}; "
                  "table entries (7.9.42) {:.0f}/s, of them in GPU-written memory {:.0f}/s; "
                  "dispatches with more than 32 storage buffers (7.9.50) {:.0f}/s, their storage bindings {:.0f}/s, "

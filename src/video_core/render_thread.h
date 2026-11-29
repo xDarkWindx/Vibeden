@@ -1155,8 +1155,8 @@ private:
     // docs/back-thread-split-plan.md 3.38: the per-packet times are n/a when the packets were not stamped.
     const auto timed = [&](const std::string& text) { return s.packets_timed ? text : std::string{"n/a"}; };
     return std::string{"Render thread (PD-2 E2, draw-path-plan 29, render_thread="} + ModeName(s.mode) +
-           "): draws lent " +
-           per_second(s.lent) + ", posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
+           "): packets lent " +
+           per_second(s.lent) + ", packets posted " + per_second(s.posted) + ", run in place " + per_second(s.in_place) +
            "; us per lent draw: post to R start " + timed(us_per_lent(s.hop_in)) + ", R running " +
            timed(us_per_lent(s.play)) + ", R end to E resumed " + timed(us_per_lent(s.hop_out)) + "; R busy " +
            timed(percent(s.r_busy)) + ", idle " + timed(percent(s.r_idle)) + ", R slept " + per_second(s.r_slept) + ", E slept " + per_second(s.e_slept) + " (" + ms_per_second(s.e_sleep_ticks) + " ms/s)" +

@@ -131,7 +131,7 @@ TEST_CASE("render thread: with the packets not stamped, the counts stay and the 
     CHECK(s.r_busy == 0);
     CHECK(s.r_idle == 0);
     const std::string line = R::FormatLine(s, 8, 1.0, 1.0);
-    CHECK(line.find("draws lent 2/s") != std::string::npos);
+    CHECK(line.find("packets lent 2/s") != std::string::npos);
     CHECK(line.find("post to R start n/a, R running n/a, R end to E resumed n/a; R busy n/a, idle n/a, R slept ") !=
           std::string::npos);
     // Stamped (the medium level), the same channel's line has its numbers again.
@@ -505,7 +505,7 @@ TEST_CASE("render thread line: the counters by name", "[render-thread]") {
     counters.owner_on_e.store(0);
     // ring_full and catch_up_waits: "full 0/s, E caught R up 0/s" below; their counting is the WaitPlayed case.
     const std::string line = R::FormatLine(counters.Take(), 64, 1.0, 2.0);
-    CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=on): draws lent 2000/s, posted 0/s, run in "
+    CHECK(line == "Render thread (PD-2 E2, draw-path-plan 29, render_thread=on): packets lent 2000/s, packets posted 0/s, run in "
                   "place 0/s; us per lent draw: post to R start 2.00, R running 10.00, R end to E resumed 3.00; R busy "
                   "20.0%, idle 30.0%, R slept 0/s, E slept 0/s (0.0 ms/s); ring high-water 1 of 64, full 0/s, E caught R up 0/s; "
                   "exceptions rethrown on E 0, "
