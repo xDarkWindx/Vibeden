@@ -1599,3 +1599,43 @@ Classe: **contrato** (mexe no construtor de árvores `BuildHost`, na projeção/
 
 Entrega **4a aprovada e encerrada na nuvem** (`8654174..1543ce4`, parecer `4a.11` em `8c7d168`; `4a.8`–`4a.11` arquivadas no registro). Deixa `4a-D3` (`visualRect` em grade/carrossel em coleções grandes) registrada sem bloqueio; só medir se a rolagem mostrar atraso. Faltam build MSVC e validação visual no Windows (`windows-pending.md`).
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4b.4 Relato: widgets visuais, Estúdio, Sala e Vitrine (codador, 2026-11-29; `2694098..748e4b3`)
+
+```text
+Item: 4b. Commits: `2694098..748e4b3` (8 commits). Relato: `desenho-tecnico-ui-temas.md` 8, 4b.4.
+Harnesses: theme-manifest-harness: 258 asserções (base 171), schema_check 31 casos (base 22), path_lint 34 arquivos; qt-library-harness: 9 casos / 2201 asserções a 100% e 9 casos / 2215 a 150% (base 1124 e 1138), qt_lint 273 RTTI / 31 C5245; build único -O0 do run.sh.
+Mutações: 47 de 53 derrubadas por asserção (o SIGSEGV que segue um CHECK falho é da saída do processo; conta a asserção impressa antes); 6 sobreviventes, abaixo; controle 0 (a ponta passa).
+msvc-check: 35 file(s): 8 checked, 0 partial, 27 not checked, 0 failed; 0 finding(s) (base `96b2334`; os 27 são Qt, sem headers no checker).
+Não compilou na nuvem: `main_window.cpp` (falta `frozen/map.h`; mudança: catálogo dos três embutidos, raiz de mídia, atalho da busca, roteador nas dicas) e o alvo `yuzu` com `themes.qrc`.
+Só o Windows confirma: build MSVC; leitura de `:/themes/<id>/...` via `QStringFromPath` no Windows; aparência de Estúdio, Sala e Vitrine com jogos reais a 100% e 150%; custo de pintura do carrossel em rolagem longa (4b-D1).
+Custo esperado: nenhum caminho por draw, report ou dispatch tocado; só a biblioteca Qt (pintura e pedidos de mídia).
+Lacunas locais decididas: abaixo.
+Parei por: fim da entrega.
+```
+
+- **Lacuna decidida, capa nos cartões:** grade e carrossel pedem `cover` → `icon` quando o nó declara `rowFields`; sem `rowFields` ficam os cartões e ícones do Clássico (critério por dado, sem `if` por tema). Estúdio e Sala declaram `rowFields`.
+- **Lacuna decidida, "mapeamento ativo" (`4b-B7`):** não havia rótulo por estilo de controle no frontend; `ControllerRouter::SetButtonLabels` guarda o rótulo de cada `PadButton` (padrão: controle completo) e emite `MappingChanged`. Ninguém no `MainWindow` troca os rótulos ainda.
+- **Lacuna decidida, movimento reduzido:** não existe preferência; `GameList::SetReduceMotion` liga o salto (o `MainWindow` não chama, então vale a animação normal, como "Auto sem indicação" de 10).
+- **Lacuna decidida, detalhes sob demanda:** o menu principal (+) ganha "Details" quando o layout resolvido oculta um `details`; abre um popup com o mesmo nó reconstruído.
+- **Lacuna decidida, aviso de compressão:** uma linha por (chave resolvida, caminho JSON, `minSize` declarado), não por tamanho da janela.
+- **Lacuna decidida, menu de `options`:** só os grupos da camada de biblioteca (o menu − já é o da biblioteca).
+- **Desvio corrigido fora do desenho:** `stack` desenhava o primeiro filho por cima (`StackAll` eleva o atual); agora a ordem de declaração é a de pintura. E `GameList::CancelLegacyIcons` cancelava todos os slots do provedor; agora só os dela, senão o pedido de uma folha feito antes da troca de demanda morria sem callback.
+- **Esquema:** `children` de `details` restringe só o tipo dos filhos diretos; a proibição em todo o subárvore fica no leitor.
+- **`accentFrom: cover`:** o escopo é o `details` da imagem, senão o pai da imagem; na Sala o fundo pinta a cena e o logo pinta o painel.
+- **Mutações sobreviventes:** foco em `details` dobrado (`n-focus`, `n-hide`, `n-both`): o `QPointer` do botão morto já leva o foco à coleção; a regra explícita fica para não depender da ordem dos eventos (hipótese). Menu de contexto pelo centro do retângulo (`c-menu`): no cartão focado os dois pontos caem no mesmo cartão. `f-raise` e `f-current` sozinhos: cada um ordena uma pilha de dois filhos; os dois juntos caem.
+- **Não rodou:** compilação do `main_window.cpp` e do alvo `yuzu`; nada no Windows.
+
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4b.5 Leitura do planejador (planejador, 2026-11-29)
+
+Veredito: **segue para a revisão do diff** (`04e866e..748e4b3`). Conferido: os 8 commits no remoto; `theme-manifest-harness` (258 asserções, `schema_check` 31, `path_lint` 34) e `qt-library-harness` (9 casos / 2201 a 100% e 2215 a 150%) rodados de novo por mim, iguais ao relato; `docs_check --check`, `--commits 96b2334..HEAD` e `code_index --check` sem problema. Não conferi o código linha a linha (é do revisor).
+
+- **Lacunas decididas pelo codador:** aceitas como estão, salvo parecer contrário. `SetReduceMotion` e `SetButtonLabels` ficam sem chamador até a entrega 5 (Aparência traz movimento reduzido Auto/Ligado/Desligado, seção 10; rótulo por estilo de controle entra com ela), e "Auto sem indicação" já é animação normal.
+- **Para o revisor olhar com cuidado:** capa nos cartões ligada por `rowFields` declarado (critério por dado); menu de `options` só na camada de biblioteca (o desenho diz "camada ativa"); as duas correções fora do desenho (`stack` e `CancelLegacyIcons`); as 6 mutações sobreviventes.
+- **Só o Windows:** `main_window.cpp` e o alvo `yuzu` não compilaram na nuvem (falta `frozen`), e os 27 arquivos Qt saem "not checked" no `msvc-check`.
+

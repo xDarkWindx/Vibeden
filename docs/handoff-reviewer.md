@@ -1,6 +1,6 @@
 # Handoff: revisor
 
-Atualizado em 2026-11-28. Parecer 4b.2 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
+Atualizado em 2026-11-29. Parecer 4b.6 de Temas Qt no commit deste handoff, em `ui/temas-v1`.
 
 ## 1. Agora
 
@@ -10,8 +10,10 @@ Atualizado em 2026-11-28. Parecer 4b.2 de Temas Qt no commit deste handoff, em `
 - Temas Qt (`ui/temas-v1`): delta de 3d bloqueado por `3d-B1` e `3d-B4` em
   `desenho-tecnico-ui-temas.md` 3d.15. B2 e B3 fechados. O planejador revê o pedido diante da reincidência.
 
-- Temas Qt 4b bloqueado no desenho por `4b-B1` a `4b-B8` em
-  `desenho-tecnico-ui-temas.md` 4b.2. O planejador lê o parecer e fecha o desenho.
+- Temas Qt 4b bloqueado no diff por `4b-B9` (cache do carrossel por linha) e `4b-B10` (`visible`
+  em `stack`) em `desenho-tecnico-ui-temas.md` 4b.6. Próximo: o codador corrige; o revisor vê só o delta.
+- Armadilha do harness Qt: `isVisibleTo` logo depois de `Apply` passa antes do `show` enfileirado da
+  composição nova; confira visibilidade depois do laço de eventos.
 
 ## 2. Aguardando validação
 
