@@ -3,8 +3,11 @@
 Atualizado: 2026-11-29 · branch `dev` · quem é: o agente na máquina do usuário que roda as partidas pelo servidor de
 depuração (`debug-server.md`), sem o usuário na frente. Mede e relata; não decide nem muda código (`AGENTS.md` 2).
 
-## 1. Agora: nada em aberto
-- O Lote 2 e o piscar foram lidos (`critical-path-study.md` 10.90). A próxima rodada vem com o próximo desenho do Neon.
+## 1. Agora: `EDEN_REPORT_VERSION_READ=1` (`critical-path-study.md` 10.92)
+- Build do `dev` com o experimento. Ocarina embaixo da sacada: `medio` contra `medio EDEN_REPORT_VERSION_READ=1`
+  (variáveis separadas por espaço no perfil; o log diz `[RenderThread] EDEN_REPORT_VERSION_READ=1`), duas partidas por braço.
+- Com a chave: `oot-flicker-sweep.json` e `oot-sign.json`, conferindo que não pisca. Relatar o segmento
+  `report_version_read` da linha `Render thread` (diretas, esperas só do pacote e caídas no `exact` por motivo).
 
 ## 2. O que mandar de volta
 - **Logs:** `.\vibeden.ps1 logs -Push` e o hash curto que ele imprimir.

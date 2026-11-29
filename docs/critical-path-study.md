@@ -2598,3 +2598,37 @@ Desenho do usuário, a partir dos logs embaixo da sacada (`10.83`) e do perfil (
 3. **Depois:** `CaptureHandles` numa caminhada só (validar o mapeamento, percorrer os segmentos e traduzir uma vez,
    entregando os intervalos traduzidos à verificação de escrita da GPU). A troca da varredura de constant buffers por
    máscara fica de fora: o E2-1 levou esse corte ao jogo sem ganho de quadro (`10.39`).
+
+### 10.92 Relato: `EDEN_REPORT_VERSION_READ=1`, a leitura `exact` pela versão do report (codador, 2026-11-29; `f87613ed..a945ef7c`)
+
+- **Estado:** entregue (experimento, `AGENTS.md` 4.1; desligado por padrão). Pedido: 10.91 item 1.
+- **Onde o report é publicado (verificado):** `query_cache.h:257-273` (`FinishCounterReport`, o `write`), na thread de R
+  para o report final na criação (publicação cedo, durante o `PlayCarried`) e na thread das fences para o diferido (sob o
+  `cache_mutex`, 7.5.13); o `Payload` em `query_cache.h:404-414`, em R. A versão sobe ali, depois do `memcpy`, por
+  `fetch-max` com `release` num atômico por faixa de 16 B (`report_versions.h`, `Table::Publish`); sem trava.
+- **Como a frente sabe a versão:** E carimba o report ao aceitá-lo (`TryPostQuery`, `NotePosted`; a versão vai no
+  `CarriedOp`, R a põe no `QueryBase` por `PlayingScope`). Etiqueta, versão postada e pacote ficam só com E; a leitura
+  (`TryReportVersionRead`, chamada em `FlushRegion` dentro do `MacroQueryReadScope`) lê a publicada com `acquire`.
+  Versões globais e crescentes: um pouso atrasado de report velho não faz o novo parecer pousado.
+- **Decisão por leitura:** as condições do `stale` (`DecideMacroQueryRead`, com `any_query` respondido pela versão)
+  ou `exact`; faixa sem etiqueta (report desalinhado, rodado fora de pacote postado, faixa de WFI: `Forget`) ou mais de
+  4 faixas: `exact`; versão pousada: direto; pendente: o pacote dele (sai da lista de carregados agora, ou roda em E com
+  R parado) e confere de novo; não pousou (report diferido esperando a fence): `exact`. As marcas de alvo de render
+  passam a ser alimentadas também com a chave.
+- **Contadores** (linha `Render thread`, com estatísticas): `report_version_read: direct`, `packet-only waits` (com
+  ms/s), `exact (others may write, untracked, not landed after its packet)`.
+- **Hipótese a medir:** se o report da `0x142` for diferido (fence), a maior parte cai em `not landed` e não há ganho.
+- **Interferência e custo desligado:** com a chave desligada, um `bool` por report e por leitura de macro, e 4 B a mais
+  no `QueryBase`; ligada, as marcas de alvo por draw (as do `stale`).
+
+```text
+Item: 10.91 item 1. Commits: `f87613ed..a945ef7c` (1 commit de código). Relato: `critical-path-study.md` 10.92.
+Harnesses: query-publication-harness todas passaram (16 casos/179 asserções x9; 12 casos/848-918 x9); frame-stats-harness 3 builds, 561 casos/6.008.454 asserções; back-stats-harness 48 casos x6; stats_sites 0.
+Mutações: nenhuma (sem teste novo; experimento).
+msvc-check: 7 file(s): 7 checked, 0 partial, 0 not checked, 0 failed; 0 finding(s).
+Não compilou na nuvem: vk_rasterizer.cpp, back_thread_stats.cpp (msvc-check os verificou).
+Só o Windows confirma: imagem sem piscar com a chave, taxa direta e ganho embaixo da sacada.
+Custo esperado: por report e por leitura de macro com a chave; marcas de alvo por draw; Ocarina, a medir.
+Lacunas locais decididas: `CarriedFlush::Drain` para o pacote só de carregados da espera; versões de 32 bits (alias após 2^31 posts sem tocar a faixa, declarado).
+Parei por: fim da entrega.
+```
