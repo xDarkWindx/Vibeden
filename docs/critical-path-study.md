@@ -2896,3 +2896,14 @@ e leitura dos diffs. **Não rodou:** jogo nem nova rodada Windows. Testes da ent
 
 - **E1 nos controles** (`[SessionLifecycle]` ao parar): `violations=0`, `refused_remaps=0`, `null_accesses=0` em todos os controles do Ocarina e do FE.
 - Uma partida por braço; janelas com menos de 1000 quadros no Ocarina (o `1% low` repousa em 8 a 10 quadros). Imagem não conferida braço a braço (o handoff dispensa).
+
+### 10.107 Relato do testador: `EDEN_EXACT_QUERY_FLUSH=1` e `+ EDEN_PAYLOAD_QUERY_NO_CATCHUP=1` no FE (`fb02184a`, 2026-11-29)
+- **Estado:** medido, a pedido do usuário. Logs `9f15fbb`. Mesma build e sessão de 10.106; FE na praça, 35 s parado, janela de 29 s até 6 s antes do `quit`. Duas partidas por braço com chave, alternadas; controle: um novo (`171848`) e os dois de 10.106 (o usuário dispensou mais controles na mesma build). Uma partida com `EXACT_QUERY_FLUSH=1` foi interrompida pelo testador e ficou fora (não salvou log).
+
+| Braço | Quadro | `1% low` | `>40 ms/min` | µs/draw (back) |
+| --- | --- | --- | --- | --- |
+| controle (`171848`; 10.106: 35,4 / 35,5) | 35,3 ms | 19,2 | 137 | 7,77 |
+| `EXACT_QUERY_FLUSH=1` | 35,5 / 35,4 ms | 18,9 / 20,3 | 130 / 170 | 7,93 / 7,99 |
+| `EXACT_QUERY_FLUSH=1` + `PAYLOAD_QUERY_NO_CATCHUP=1` | 35,7 / 35,8 ms | 20,0 / 19,3 | 151 / 192 | 7,98 / 8,00 |
+
+- No FE nenhum dos dois braços se afasta do controle além de ~0,5 ms (controles 35,3 a 35,5 ms); no Ocarina (10.106) os mesmos braços deram −3,0 e −3,6 ms. Linhas `(experiment)` presentes (1 e 2).
