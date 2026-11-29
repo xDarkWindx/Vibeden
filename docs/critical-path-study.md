@@ -16,7 +16,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | E2 (equilíbrio `GPUBack` ↔ `GPURender`) | `E2-1` medido sem ganho (`10.39`, `10.52`) e apagado (`10.55`); `E2-2` no codador (`10.40`); `E2-3` medido sem ganho (`10.52`) e apagado (`10.55`) | 10.37, 10.39, 10.40, 10.48, 10.51, 10.52, 10.55 |
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
-| Páginas voláteis de buffer | `em desenho`; o braço que reenvia a cada uso reprovou no FE | 10.111 a 10.113, 10.115 |
+| Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3208,3 +3208,26 @@ buffers` e `Finish` aponta para pressão de sincronização e upload na Trás. O
 registrados no 10.114 contam passagens repetidas. Continuam sem medida os bytes efetivamente reenviados, os pares
 distintos (página, época) de [B2] e o ganho que seria possível sem o reenvio repetido. [B3] fica sem evidência para
 promover o contrato. Manter a chave desligada. Uma eventual confirmação usa `390e10cb` nos dois braços na mesma cena.
+
+### 10.116 FE com o mod `60 FPS`: limite de 16 ms recupera o quadro (2026-11-29)
+
+Partida `195146`, log do usuário. O log confirma `131ed096`, FE pelo ID `04007EF01F8AE000`, stats `medio`, IPS `60 FPS`,
+swap interval 1 e modo `EDEN_VOLATILE_PAGES=2`. Faltam `.info`, CSV, imagem e controle no mesmo executável. Comparação
+com o 10.115, uma partida por braço. Quadro nas janelas `FrameStats` #8–11 e CPU pela mediana dos relatórios entre 43 e
+60 s de cada log (quatro nos braços anteriores, cinco no modo 2).
+
+| Grandeza | Controle histórico | Modo 1 | Modo 2 |
+| --- | ---: | ---: | ---: |
+| Quadro médio / FPS | 35,5 ms / 28,2 | 131,0 ms / 7,6 | 37,0 ms / 27,0 |
+| Acima de 40 ms no trecho | 30/451 | 123/125 | 78/433 |
+| Acima de 100 ms no trecho | 0/451 | 85/125 | 0/433 |
+| `stage buffers` em E | 10,9% | 47,1% | 11,4% |
+| Espera `Finish` na Trás | 15,6 ms/s | 135,3 ms/s | 16,2 ms/s |
+| Censo de escritas / tomadas `OnCPUWrite` | 40,7 / 71,8 mil/s | 9,6 / 15,2 mil/s | 39,4 / 69,1 mil/s |
+| Espera total `OnCPUWrite` | 777 ms/s | 474 ms/s | 809 ms/s |
+
+O limite entrou em ação cerca de 95–99 mil vezes por janela nas quatro janelas `[VolatilePages]` de 45–58 s. As
+transições adiadas caíram de milhões para cerca de 94–98 mil por janela. No modo 2, a segunda passagem dentro de 16 ms
+faz o upload atual e segue a transição normal para limpa. A volta de `stage buffers` e `Finish` para perto do controle
+sustenta a hipótese do reenvio repetido. A volta da espera de `OnCPUWrite` para perto do controle mostra que o limite
+também devolve o custo de proteção das escritas. Sem ganho demonstrado frente ao controle histórico. Manter `off`.
