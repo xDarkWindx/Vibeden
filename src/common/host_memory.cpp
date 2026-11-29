@@ -223,7 +223,37 @@ public:
         }
         const size_t virtual_end = virtual_offset + length;
 
+        // EDEN_PROTECT_UNLOCKED=1 (experiment, off by default; xLichx e0ba4255, xFritchx 6862d0b0
+        // adapted): almost every call protects a range inside one mapped view, which
+        // VirtualProtect changes whole without the lock; it fails on a range that reaches a
+        // placeholder or a second allocation, and those take the locked path below. Map and Unmap
+        // hold the lock across slow kernel calls, and the write traps queued behind them.
+        // A split Unmap remaps the kept parts and restores the protections it read with
+        // split_unmap_seq odd: a call that saw it odd or changed is redone under the lock, after
+        // the restore (VirtualProtect is idempotent).
+        const bool unlocked = ProtectUnlocked();
+        bool redo = false;
+        if (unlocked) {
+            const u64 seq_before = split_unmap_seq.load(std::memory_order_seq_cst);
+            if ((seq_before & 1) != 0) {
+                redo = true;
+            } else {
+                DWORD old_flags{};
+                if (VirtualProtect(virtual_base + virtual_offset, length, new_flags, &old_flags)) {
+                    std::atomic_thread_fence(std::memory_order_seq_cst);
+                    if (split_unmap_seq.load(std::memory_order_seq_cst) == seq_before) {
+                        NoteProtect(ProtectPath::Unlocked);
+                        return;
+                    }
+                    redo = true;
+                }
+            }
+        }
+
         std::scoped_lock lock{placeholder_mutex};
+        if (unlocked) {
+            NoteProtect(redo ? ProtectPath::SplitRedo : ProtectPath::Fallback);
+        }
         auto [it, end] = placeholders.equal_range({virtual_offset, virtual_end});
         while (it != end) {
             const size_t offset = (std::max)(it->lower(), virtual_offset);
@@ -233,6 +263,46 @@ public:
                 LOG_CRITICAL(HW_Memory, "Failed to change virtual memory protect rules");
             }
             ++it;
+        }
+    }
+
+    /// EDEN_PROTECT_UNLOCKED's value, read once; one log line when on.
+    static bool ProtectUnlocked() {
+        static const bool on = [] {
+            const char* const value = std::getenv("EDEN_PROTECT_UNLOCKED");
+            const bool enabled = value != nullptr && value[0] == '1';
+            if (enabled) {
+                LOG_INFO(HW_Memory, "EDEN_PROTECT_UNLOCKED: Protect inside one view without the placeholder lock");
+            }
+            return enabled;
+        }();
+        return on;
+    }
+
+    enum class ProtectPath { Unlocked, Fallback, SplitRedo };
+
+    /// Counts the unlocked path's calls by outcome; logs the totals when the fallbacks plus redos
+    /// reach a power of two (the calls that still waited on the lock), so the log is bounded.
+    static void NoteProtect(ProtectPath path) {
+        static std::atomic<u64> fast{};
+        static std::atomic<u64> slow{};
+        static std::atomic<u64> redone{};
+        if (path == ProtectPath::Unlocked) {
+            fast.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+        const u64 waited = (path == ProtectPath::Fallback ? slow : redone)
+                               .fetch_add(1, std::memory_order_relaxed) +
+                           1;
+        const u64 total = waited + (path == ProtectPath::Fallback
+                                        ? redone.load(std::memory_order_relaxed)
+                                        : slow.load(std::memory_order_relaxed));
+        if ((total & (total - 1)) == 0) {
+            LOG_INFO(HW_Memory,
+                     "EDEN_PROTECT_UNLOCKED: {} unlocked, {} fell back to the lock, {} redone "
+                     "after a split unmap",
+                     fast.load(std::memory_order_relaxed), slow.load(std::memory_order_relaxed),
+                     redone.load(std::memory_order_relaxed));
         }
     }
 
