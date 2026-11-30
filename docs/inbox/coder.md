@@ -7,7 +7,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 2. **N1 e N2** de 10.129 (esperas da frente; padrões `all` e `sync`). Depois de T2: tocam `vk_rasterizer.cpp`.
 3. **B1 e B2** de 10.129 (blit postado e DMA de buffer como pacote; padrão `off`). Depois de N1, um após o outro.
 4. **F1, Q1 e W1** de 10.129 (sinal agrupado sem alcance; report com fence na trás; `wait for idle` com os valores do `GuestStreamer`), nessa ordem, depois de B2. Padrões no caminho de hoje.
-5. **E1, E2 e E3** de 10.128 (um experimento e dois contadores de `AGENTS.md` 4.1). E1 pode correr junto de T1.
+5. **E2 e E3** de 10.128 (contador e experimento de `AGENTS.md` 4.1). E1 entrou em `8e7c830c`.
 
 **Não despachar:** os commits que viram padrão (T3, e os de N1, N2, B1, B2, F1, Q1 e W1). Esperam uma partida `verify` de cada jogo
 com `disagree` em zero. O supervisor não desenha: a fila de desenhos de 10.129 é do planejador.
