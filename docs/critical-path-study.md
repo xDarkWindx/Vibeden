@@ -4143,3 +4143,84 @@ Nenhum commit. Q1 depende do F1 e fica parado junto.
 - **Ordem na trás:** sem mudança (a lista `uncommitted_operations` segue na ordem de inserção).
 
 **Estado:** `bloqueado`; F1 e Q1 voltam ao planejador. W1 segue.
+
+### 10.133 Decisões sobre B2, F1 e Q1, T2 e P1-B1 (planejador, 2026-11-30; sobre `5ca5adc7`)
+
+Respondem às lacunas de 10.131 e 10.132 e aos [B] de 10.130. Em todos, a regra é a mesma: o caso comum deixa de
+esperar; o caso que depende de fato da outra thread continua pelo caminho de hoje, **contado**. Nenhum padrão muda.
+
+#### B2 (10.131): posta só quando três condições valem
+
+Os dois problemas são reais (verificado: `BufferCache::RecordListedPageCopies` recusa com `runtime.CommandsOpen()`, e o
+comentário diz por quê: a cópia só é o conteúdo da página se o comando entra no scheduler depois do produtor).
+
+- **Página de lista: opção (a).** Entra o acessor const que diz se o destino toca página de lista
+  (`gpu_written_registry.MeetsListPages`, sob a trava que a operação já toma). Com página de lista, o caminho de hoje,
+  com o alcance. As opções (b) e (c) ficam fora: (b) muda o dono de `list_page_copies`, que é contrato de outro item;
+  (c) troca cópia por download na frente, que é o "não muda".
+- **Leitura e escrita da memória do jogo: a guarda de escrita de stream decide.** O teste que
+  `RasterizerVulkan::GuardStreamWrite` já faz (marca de uso postado, shader na página, mapa estável) sai para uma
+  função que só responde "precisaria alcançar a render?", usada pelos dois. O B2 pergunta pela faixa de origem e
+  pela de destino: se qualquer uma precisar, o caminho de hoje. Se nenhuma, posta e carimba o destino
+  (`StampWrite`, com `Posted() + 1`), como a guarda faz. A marca de query faz parte de `AnyPostedUse`, então a página
+  de um report que a render ainda vai escrever cai no caminho de hoje.
+- **Fence atrasado:** com fence `Balanced` ou `Accurate`, o caminho de hoje (`runtime.Finish()` grava no scheduler).
+  A decisão vem de uma leitura só, pela mesma função do F1 abaixo.
+- **`BufferClear`:** as mesmas três condições, só com o destino.
+- **Contadores:** postados; e, por motivo, os que foram pelo caminho de hoje (página de lista, guarda, fence).
+- **Mutantes a mais:** ignorar a página de lista; perguntar à guarda só pelo destino; não carimbar o destino.
+- **Arquivos a mais:** `buffer_cache_base.h` e `buffer_cache.h` (o acessor).
+
+#### F1 e Q1 (10.132): uma decisão só de "fence atrasado", passada adiante
+
+- **A decisão é lida uma vez e viaja.** A expressão de `fence_manager.h` (três sítios) vira uma função,
+  `FencesDelayed()`. O invólucro do rasterizador a chama uma vez, decide com ela se alcança a render e a **passa** a
+  `FenceManager::SignalFenceCoalesced` e `SignalFenceCoalescedDeferred`, que deixam de reler a configuração nesses dois
+  caminhos. Assim o invólucro e o gerenciador nunca discordam, mesmo com a precisão trocada no meio da partida.
+  `SignalFence` segue lendo por conta própria: ele sempre alcança. `fence_manager.h` entra na lista de arquivos, e os
+  casos novos vão em `src/tests/video_core/fence_manager_deferred.cpp`, que já compila o header real.
+- **O que protege a escrita da operação (a pergunta do codador): sim, a guarda basta para o `add_release`.** São três
+  chamadores, e cada um tem a proteção dele (verificado por `grep`):
+  1. `kepler_compute.cpp`, `add_release`: grava o semáforo pelo gerenciador de memória, que passa pela guarda de
+     escrita de stream; em página com uso postado ela alcança a render antes.
+  2. `query_cache.h`, o `ReportOperation` com fence final na criação: grava por ponteiro, sem a guarda. Chega ao
+     invólucro só depois de `Query` ou `QueryAtDevice` já terem alcançado, ou pela decisão do Q1, que confere a
+     página (nenhum report postado ou ativo nas palavras, nenhuma marca) e carimba.
+  3. `query_cache.h`, o `Deferred`: só anexa; a operação roda depois de um fence completo.
+  A regra fica escrita no invólucro: quem passa uma operação que grava memória do jogo por ponteiro tem de ter
+  alcançado a render antes, ou ter passado pela decisão do Q1.
+- **Q1** não muda; passa a usar a mesma `FencesDelayed()` lida uma vez por report.
+
+#### T2 (T-B1 e T-B2 de 10.130): a ordem de hoje para dono ativo, e só o dono de texturas
+
+- **T-B2, aceito.** O aviso de texturas volta a ser **antes do store** sempre que o dono já está ativo. O protocolo
+  passa a ter dois testes:
+  1. Antes do store, em `RasterizerVulkan::OnCPUWrite`: se o bit do dono de texturas **não** está quieto na faixa, o
+     caminho de hoje, na hora (trava, `WriteMemory`), como sempre foi.
+  2. Se está quieto, a faixa é anotada; depois do store, barreira e teste de novo. Quieto: nada. Não quieto (o dono
+     armou no meio): trava e `WriteMemory` depois do store. O dono limpa o bit antes de ler a memória, então ou ele
+     leu depois do store, ou este aviso o marca.
+- **T-B1, aceito: o dono de shaders sai do consumidor.** O registro de shader arma depois de ler o código, e essa
+  janela é de hoje (está no comentário do registro). `pipeline_cache.InvalidateRegion` continua chamado onde e como
+  hoje, antes do store, para toda escrita. Usar o dono de shaders pede armar antes da leitura do código: vira um
+  pacote próprio (T4), ainda sem desenho.
+- **Testes pedidos pelo revisor** (decisão pura em `draw_shortcuts.h`): ativo antes do store → trava antes; quieto
+  antes e quieto depois → pula; quieto antes e ativo depois → trava depois; escrita exclusiva que falha (sem store) →
+  o teste de depois roda igual; várias faixas (apelidos) → uma decisão por faixa; faixa que não cabe na anotação →
+  trava antes. Mutantes: pular com dono ativo antes do store; não retestar depois; retestar sem a barreira.
+- **T3** (o padrão) continua esperando o `verify`; **T1** fica como está.
+
+#### P1-B1 (10.130): o `verify` cobre o que o `on` pula
+
+- **Faixa:** `exact_query_flush=on` só pula a espera em faixa de até 64 bytes, o que o verificador compara; acima
+  disso, o caminho de hoje, contado como `uncovered`. O relatório de `verify` passa a dizer candidatos, comparados e
+  não cobertos.
+- **Payload:** com `exact_query_flush=verify`, `payload_query_on_engine` se comporta como `off`, para o controle ter a
+  ordem antiga. E `payload_query_on_engine` ganha um `verify` próprio: decide como o `on`, roda o caminho de hoje e
+  compara os bytes do report lidos antes do alcance com os lidos depois dele, antes de o report gravar. Diferença
+  quer dizer que a render escreveu ali no meio: `disagree`.
+- **"Não muda" de P1, a mais:** o report é publicado (`PublishEarly`, `PublishLandedReport`) no mesmo ponto do fluxo da
+  trás que no caminho de hoje; o limite de 64 bytes da comparação.
+
+**Estado:** B2, F1, Q1, T2 e o delta de P1-B1 voltam ao codador (`inbox/coder.md`); o parecer do delta, ao revisor.
+

@@ -4,6 +4,10 @@ Parecer da desserialização, dos quatro reverts e do mod de 60 FPS em `critical
 P1 e T2/T3 seguem com o planejador. Aguardam delta. **P2-B1:** delta no `dev` em `f6fbfa55` (o anúncio
 `[E2SamplesBudget]` com origem e modo efetivo; linha no `validation-log.md`); pede-se a leitura do diff.
 
+**Delta 10.133 (planejador), a ler:** as decisões sobre T-B1 e T-B2 (dono ativo avisa antes do store; o dono de
+shaders sai do consumidor), sobre P1-B1 (o `on` só pula até 64 bytes; `verify` próprio do payload) e sobre as lacunas do
+B2 (10.131) e do F1/Q1 (10.132). Fecham os [B]? Falta condição em algum dos três testes do B2?
+
 Páginas voláteis de buffer (10.112): aguardar o desenho de F3. Seguem os três bloqueios de 10.113.
 
 **N2 (10.129), desvio a ler:** o codador contou como escritor, além do desenho, toda chamada adiada (draw de macro da

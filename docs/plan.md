@@ -36,7 +36,7 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 
 ## 2. Em foco
 
-- **Desserialização:** T1, T2, N1, N2, B1, B2, F1, Q1, W1 e E1 a E3 com o supervisor (`inbox/coder.md`); o planejador segue a fila de desenho de 10.129; o build do usuário da leva 1 continua devido.
+- **Desserialização:** no `dev`: T1, N1, N2, B1, W1, E1 a E3 e a leva 1. Com o supervisor, pelas decisões de 10.133: P1-B1, F1, Q1, B2, T2. O planejador segue a fila de desenho de 10.129. O build do usuário continua devido: nada disso compilou no Windows.
 - **Piscar do Ocarina:** imagem certa com `exact` padrão; conferir no Windows; recuperar os ~5 ms vira item de desempenho
   quando o Neon trouxer o desenho (`10.84`).
 - **Lote 2 do porte:** a lista do item 3, como experimentos baratos (`AGENTS.md` 4.1).
@@ -50,8 +50,9 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
 | Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D1, D2, D4, D7, D9 e D12 entram pelas fundações de 10.123; D10 e D16 caem pelo log de hoje | `critical-path-study.md` 10.121, 10.123 |
-| Planejador | Deltas de P1 e T2/T3 após o parecer 10.130 (P2-B1 corrigido em `f6fbfa55`, com o revisor); as lacunas do B2 e do F1/Q1 (10.131, 10.132). Rever a validação antes da promoção | `critical-path-study.md` 10.130 a 10.132 |
-| Planejador | Desenhos dos consumidores 4 a 9 de 10.126, um por vez, no modelo de pacote de lá | `critical-path-study.md` 10.126 |
+| Supervisor e codadores | Os deltas decididos em 10.133: P1-B1, F1 e Q1, B2, T2 (nessa ordem); padrões só depois do `verify` | `inbox/coder.md`; `critical-path-study.md` 10.133 |
+| Revisor | Parecer do delta 10.133 (as decisões sobre T-B1, T-B2, P1-B1 e as lacunas do B2 e do F1); P2-B1 em `f6fbfa55` | `inbox/reviewer.md` |
+| Planejador | A fila de desenho de 10.129 (recusas restantes de WFI e query, fence de verdade postado, dispatch e upload inline, leitura do jogo, metade de buffers da escrita, N3) e o T4 (dono de shaders armado antes da leitura) | `critical-path-study.md` 10.129, 10.133 |
 | Testador / usuário | Confirmações, sem segurar desenho nem código: M5 e M6 pelo testador; o ETL e os perfis de `8584985f` já foram lidos (10.124) | `critical-path-study.md` 10.123, 10.124; `handoff-tester.md` 1b |
 | Usuário (Windows) | Build do `dev` com a leva 1 (primeira compilação dos `vk_*`); as partidas de P1, P2, P3, X2 e X4 | `windows-pending.md` |
 | Usuário | O "vai" para T1 a T3 e cada consumidor que ganhar desenho fechado | `critical-path-study.md` 10.126 |
