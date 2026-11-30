@@ -16,6 +16,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -4115,10 +4116,25 @@ struct ToyMaxwell {
         Tables tables{};
     };
     struct DrawManager {
-        struct State {
+        /// The shape of the engine's own: a plain part (every field below) and the inline index bytes on top of it.
+        struct FlatState {
+            struct Span {
+                std::uint32_t first{};
+                std::uint32_t count{};
+                bool operator==(const Span&) const = default;
+            };
             std::uint32_t topology{};
-            std::uint32_t vertex_count{};
-            bool operator==(const State&) const = default;
+            std::uint32_t draw_mode{};
+            bool draw_indexed{};
+            std::uint32_t base_index{};
+            Span vertex_buffer;
+            Span index_buffer;
+            std::uint32_t base_instance{};
+            std::uint32_t instance_count{};
+            bool operator==(const FlatState&) const = default;
+        };
+        struct State : FlatState {
+            std::vector<std::uint8_t> inline_index_draw_indexes;
         };
         State draw_state;
     };
@@ -4176,6 +4192,29 @@ struct ViewStats {
     }
 };
 
+/// A plain draw state with the two fields most tests move.
+using ToyFlatState = ToyMaxwell::DrawManager::FlatState;
+ToyFlatState ToyFlat(std::uint32_t topology, std::uint32_t vertex_count) {
+    ToyFlatState flat;
+    flat.topology = topology;
+    flat.vertex_buffer.count = vertex_count;
+    return flat;
+}
+
+/// What a game's engine has: every plain field set to a value of its own (a field a copy forgets stays 0 and shows), and
+/// `inline_bytes` inline index bytes.
+void ToyFillDrawState(ToyMaxwell::DrawManager::State& state, std::size_t inline_bytes) {
+    state.topology = 3;
+    state.draw_mode = 2;
+    state.draw_indexed = true;
+    state.base_index = 11;
+    state.vertex_buffer = {12, 13};
+    state.index_buffer = {14, 15};
+    state.base_instance = 16;
+    state.instance_count = 17;
+    state.inline_index_draw_indexes.assign(inline_bytes, 0xab);
+}
+
 using ToyUpdate = V::ViewUpdate<ToyMaxwell>;
 using ToyFeed = V::ViewFeed<ToyMaxwell, ViewStats>;
 
@@ -4194,7 +4233,7 @@ struct FeedFixture {
         feed.forwarded_bits[24] = true;
         feed.both_bits[24] = true;
         bound.state.shader_stages[1].const_buffers[2] = {0x1000, 0x40, true};
-        bound.draw_manager.draw_state = {7, 300};
+        static_cast<ToyFlatState&>(bound.draw_manager.draw_state) = ToyFlat(7, 300);
         bound.engine_state = ToyMaxwell::EngineHint::Hle;
         bound.execute_on = false;
         bound.host_conditional = true;
@@ -4257,7 +4296,7 @@ TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the 
     f.bound.Write(30, 0x33);
     f.bound.Write(5, 0x55);
     f.bound.Write(30, 0x34); // twice: one pair, the last value
-    f.bound.draw_manager.draw_state = {8, 301};
+    static_cast<ToyFlatState&>(f.bound.draw_manager.draw_state) = ToyFlat(8, 301);
     f.bound.engine_state = ToyMaxwell::EngineHint::None;
     f.bound.dirty.flags[1] = true;
     const ToyUpdate update = f.Fill();
@@ -4270,7 +4309,7 @@ TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the 
     CHECK(update.delta.pairs[1].value == 0x34);
     CHECK_FALSE(update.stages_full);
     CHECK(update.cbuf_change_count == 0);
-    CHECK(update.draw_state == ToyMaxwell::DrawManager::State{8, 301});
+    CHECK(update.draw_state == ToyFlat(8, 301));
     CHECK(update.engine_state == ToyMaxwell::EngineHint::None);
     CHECK(update.moved[1]);
     CHECK(f.tracker.Count() == 0);
@@ -4286,6 +4325,53 @@ TEST_CASE("view feed delta: only the written words, no seed, no stage copy, the 
     const ToyUpdate quiet = f.Fill();
     CHECK(quiet.delta.count == 0);
     CHECK_FALSE(quiet.delta.seed);
+}
+
+namespace {
+/// Every plain field of the draw state, one check each: a field a copy forgets stays 0 on the target.
+void CheckPlainDrawState(const ToyFlatState& got, const ToyFlatState& want) {
+    CHECK(got.topology == want.topology);
+    CHECK(got.draw_mode == want.draw_mode);
+    CHECK(got.draw_indexed == want.draw_indexed);
+    CHECK(got.base_index == want.base_index);
+    CHECK(got.vertex_buffer == want.vertex_buffer);
+    CHECK(got.index_buffer == want.index_buffer);
+    CHECK(got.base_instance == want.base_instance);
+    CHECK(got.instance_count == want.instance_count);
+}
+} // namespace
+
+TEST_CASE("view feed draw state: the packet carries the plain part only, never the inline index bytes", "[render-view]") {
+    FeedFixture f;
+    ToyFillDrawState(f.bound.draw_manager.draw_state, 4096);
+    const ToyUpdate update = f.Fill();
+    // The packet's draw state has no room for the vector: a plain, trivially copyable struct, so no allocation per packet.
+    CHECK(std::is_trivially_copyable_v<decltype(update.draw_state)>);
+    CHECK(sizeof(update.draw_state) == sizeof(ToyFlatState));
+    CheckPlainDrawState(update.draw_state, f.bound.draw_manager.draw_state);
+    CHECK(update.draw_state.topology == 3);
+    CHECK(update.draw_state.instance_count == 17);
+    // E's own state is untouched: its vector is the draw's input on E (the buffer side reads it there).
+    CHECK(f.bound.draw_manager.draw_state.inline_index_draw_indexes.size() == 4096);
+}
+
+TEST_CASE("view feed draw state: applied, the plain fields arrive equal and the render side's own vector is left alone", "[render-view]") {
+    FeedFixture f;
+    ToyFillDrawState(f.bound.draw_manager.draw_state, 4096);
+    f.view.draw_manager.draw_state.inline_index_draw_indexes.assign(3, 0x5a);
+    const ToyUpdate update = f.Fill();
+    V::ApplyViewUpdate(update, f.view);
+    CheckPlainDrawState(f.view.draw_manager.draw_state, f.bound.draw_manager.draw_state);
+    CHECK(f.view.draw_manager.draw_state.base_instance == 16);
+    CHECK(f.view.draw_manager.draw_state.vertex_buffer.count == 13);
+    // Neither emptied nor replaced with E's bytes.
+    CHECK(f.view.draw_manager.draw_state.inline_index_draw_indexes == std::vector<std::uint8_t>(3, 0x5a));
+    // A second packet with the engine's vector gone (the draw ended) leaves it alone too.
+    f.bound.draw_manager.draw_state.inline_index_draw_indexes.clear();
+    f.bound.draw_manager.draw_state.base_instance = 99;
+    V::ApplyViewUpdate(f.Fill(), f.view);
+    CHECK(f.view.draw_manager.draw_state.base_instance == 99);
+    CHECK(f.view.draw_manager.draw_state.inline_index_draw_indexes.size() == 3);
 }
 
 TEST_CASE("view feed delta: a running HLE program's fields are noted again at each packet", "[render-view]") {

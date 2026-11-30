@@ -304,7 +304,9 @@ struct ViewUpdate {
     bool stages_full{true};
     std::uint32_t cbuf_change_count{};
     std::array<CbufChange, kCbufBindings> cbuf_changes;
-    typename Engine::DrawManager::State draw_state;
+    /// The plain part of the draw state only (docs/critical-path-study.md 10.145 HD2): the inline index bytes stay on E, a draw
+    /// that has them is lent (LendReason::InlineIndex), so a packet never needs them and never copies the vector.
+    typename Engine::DrawManager::FlatState draw_state;
     typename Engine::EngineHint engine_state{};
     bool execute_on{true};
     bool host_conditional{};
@@ -330,7 +332,8 @@ void ApplyViewUpdate(const ViewUpdate<Engine>& update, Engine& view) {
             view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
         }
     }
-    view.draw_manager.draw_state = update.draw_state;
+    // A slice: the view engine never executes a method, its own inline index vector stays as it is (empty).
+    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;
     view.engine_state = update.engine_state;
     view.SetConditionState(update.execute_on, update.host_conditional);
 }
@@ -407,6 +410,7 @@ struct ViewFeed {
         update.moved = bound.dirty.flags & forwarded_bits;
         bound.dirty.flags &= ~r_only_bits;
         FillStages(update, bound);
+        // Slices the bound state to its plain part: the inline index vector is not copied (HD2).
         update.draw_state = bound.draw_manager.draw_state;
         update.engine_state = bound.engine_state;
         update.execute_on = bound.ShouldExecute();

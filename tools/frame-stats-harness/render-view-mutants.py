@@ -591,7 +591,23 @@ MUTATIONS = {
     "apply-stages-whole-dropped": ("        view.state.shader_stages = update.stages;", "        (void)update.stages;"),
     "apply-cbuf-index-as-stage": ("const_buffers[change.index] = change.info;", "const_buffers[change.stage] = change.info;"),
     "apply-cbuf-stage-as-index": ("view.state.shader_stages[change.stage].const_buffers", "view.state.shader_stages[change.index % update.stages.size()].const_buffers"),
-    "apply-draw-state-dropped": ("    view.draw_manager.draw_state = update.draw_state;\n", "    (void)update.draw_state;\n"),
+    "apply-draw-state-dropped": ("    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;\n", "    (void)update.draw_state;\n"),
+    # docs/critical-path-study.md 10.145 HD2: the draw state of a packet is the plain part only. A mutant never drops the use of
+    # a parameter (-Werror); the field a copy forgets keeps the view's old value (the test fills every field with a value of its own).
+    "apply-draw-state-forgets-instance-count": ("    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;\n",
+        "    {\n        auto& d = view.draw_manager.draw_state;\n        const auto kept = d.instance_count;\n"
+        "        static_cast<typename Engine::DrawManager::FlatState&>(d) = update.draw_state;\n        d.instance_count = kept;\n    }\n"),
+    "apply-draw-state-forgets-vertex-buffer": ("    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;\n",
+        "    {\n        auto& d = view.draw_manager.draw_state;\n        const auto kept = d.vertex_buffer;\n"
+        "        static_cast<typename Engine::DrawManager::FlatState&>(d) = update.draw_state;\n        d.vertex_buffer = kept;\n    }\n"),
+    "apply-draw-state-clears-render-vector": ("    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;\n",
+        "    static_cast<typename Engine::DrawManager::FlatState&>(view.draw_manager.draw_state) = update.draw_state;\n    view.draw_manager.draw_state.inline_index_draw_indexes.clear();\n"),
+    "fill-draw-state-forgets-base-instance": ("        update.draw_state = bound.draw_manager.draw_state;\n",
+        "        update.draw_state = bound.draw_manager.draw_state;\n        update.draw_state.base_instance = {};\n"),
+    "fill-draw-state-forgets-topology": ("        update.draw_state = bound.draw_manager.draw_state;\n",
+        "        update.draw_state = bound.draw_manager.draw_state;\n        update.draw_state.topology = {};\n"),
+    "update-draw-state-carries-vector": ("    typename Engine::DrawManager::FlatState draw_state;\n    typename Engine::EngineHint engine_state{};",
+        "    typename Engine::DrawManager::State draw_state;\n    typename Engine::EngineHint engine_state{};"),
     "apply-engine-hint-dropped": ("    view.engine_state = update.engine_state;\n", "    (void)update.engine_state;\n"),
     "apply-condition-dropped": ("    view.SetConditionState(update.execute_on, update.host_conditional);\n", "    (void)update.execute_on;\n    (void)update.host_conditional;\n"),
     "apply-condition-swapped": ("view.SetConditionState(update.execute_on, update.host_conditional);", "view.SetConditionState(update.host_conditional, update.execute_on);"),

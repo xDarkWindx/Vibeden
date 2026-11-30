@@ -3078,7 +3078,10 @@ public:
 
     struct DrawManager {
         enum class DrawMode : u32 { General = 0, Instance, InlineIndex };
-        struct State {
+        /// The plain fields of a draw: what the render thread's view takes per packet (docs/critical-path-study.md 10.145
+        /// HD2). A field added here travels with the packet by itself; the inline index bytes below do not (a draw with
+        /// them is lent, never posted).
+        struct FlatState {
             Maxwell3D::Regs::PrimitiveTopology topology{};
             DrawMode draw_mode{};
             bool draw_indexed{};
@@ -3087,6 +3090,9 @@ public:
             Maxwell3D::Regs::IndexBuffer index_buffer;
             u32 base_instance{};
             u32 instance_count{};
+        };
+        static_assert(std::is_trivially_copyable_v<FlatState>, "a packet copies the flat part by value");
+        struct State : FlatState {
             std::vector<u8> inline_index_draw_indexes;
         };
         struct DrawTextureState {
