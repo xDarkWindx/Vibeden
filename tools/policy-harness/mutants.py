@@ -241,6 +241,12 @@ MUTATIONS = [
     ("poe-on-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.125 P1, relaxed, declared \(10\.108\): a Payload report clear of the render "\n     "thread\'s work runs on the engine\'s thread without a catch-up \(needs exact_query_flush other than off and "\n     "render_thread=on; inactive otherwise, said in the log\); counted; A/B against off owed before main"', '""'),
     ("poe-projection-always-off", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = false;'),
     ("poe-projection-reads-exact", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = Sel(resolution, "exact_query_flush").mode == 1;'),
+    # list_cut_render_wait (docs/critical-path-study.md 10.129 N1), the registry entry and the projection.
+    ("lcrw-default-mark", REGISTRY, r'kListCutRenderWaitModes, 0,', 'kListCutRenderWaitModes, 1,'),
+    ("lcrw-mark-classified-compat", REGISTRY, r'\{"mark", "experimental",', '{"mark", "compat",'),
+    ("lcrw-mark-note-missing", REGISTRY, r'"relaxed, declared \(critical-path-study\.md 10\.129 N1\): a list cut waits for the render thread only up to its last "\n     "packet that writes guest memory \(render_thread=on; inactive otherwise, said in the log\)"', '""'),
+    ("lcrw-projection-reads-neighbour", REGISTRY, r'static_cast<ListCutRenderWait>\(Sel\(resolution, "list_cut_render_wait"\)\.mode\)', 'static_cast<ListCutRenderWait>(Sel(resolution, "exact_query_flush").mode)'),
+    ("lcrw-enum-order-swapped", REGISTRY, r'ListCutRenderWait : std::uint8_t \{ All = 0, Mark = 1, Verify = 2 \}', 'ListCutRenderWait : std::uint8_t { All = 0, Mark = 2, Verify = 1 }'),
     # gpu_thread_placement (docs/draw-path-plan.md 34), the registry entry, the projection and the pure plan.
     ("gtp-default-off", REGISTRY, r'kGpuThreadPlacementModes, 1,', 'kGpuThreadPlacementModes, 0,'),
     ("gtp-pin-note-missing", REGISTRY, r'"default since draw-path-plan\.md 32\.215: the GPU threads get a physical core each and the guest cores keep off them "\n     "\(Windows; elsewhere nothing is placed, said in the log\)"', '""'),

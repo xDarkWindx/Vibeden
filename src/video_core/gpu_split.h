@@ -459,6 +459,9 @@ private:
     u64 cut_target{};
     /// 15.59: see ListCutEpoch.
     u64 list_cut_epoch{};
+    /// docs/critical-path-study.md 10.129 N1, policy list_cut_render_wait: how far a list cut waits for the render
+    /// thread (WaitListCutSlow). Read at each start; all (the wait before N1) until the first.
+    RenderThread::CutRenderWait cut_render_wait{RenderThread::CutRenderWait::All};
     /// Words between publishes: small right after a drain, while the back has nothing to do.
     size_t publish_every{PublishEvery};
     /// front_publish (ring_publish.h): the mode, read at each start, and the threshold Commit compares with.

@@ -1431,3 +1431,190 @@ TEST_CASE("render thread N1: the list cut's wait for R by mode, guest write mark
     CHECK(std::string{R::CutRenderWaitName(W::Mark)} == "mark");
     CHECK(std::string{R::CutRenderWaitName(W::Verify)} == "verify");
 }
+
+namespace {
+// N1 helpers: a packet that holds R until its gate opens, and a front call with a deadline (a wait that never ends is
+// reported as a failed check, then released by posting what it waits for).
+void HoldUntilOpen(void* gate) {
+    auto* const open = static_cast<std::atomic<bool>*>(gate);
+    while (!open->load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+}
+void NoOp(void*) {}
+template <class F>
+bool FinishesWithin(std::thread& worker, const std::atomic<bool>& done, F&& release) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!done.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool finished = done.load(std::memory_order_acquire);
+    if (!finished) {
+        release();
+    }
+    worker.join();
+    return finished;
+}
+const auto no_pause = [](std::uint32_t) { std::this_thread::yield(); };
+} // namespace
+
+TEST_CASE("render thread N1: the guest write mark only grows; a cut waits for R up to it, not past it",
+          "[render-thread][n1]") {
+    R::Counters counters;
+    std::atomic<bool> first_open{false};
+    std::atomic<bool> second_open{false};
+    std::atomic<bool> pending{false};
+    R::Channel<8> channel{counters, nullptr, 32};
+    CHECK(channel.GuestWriteMark() == 0);
+    channel.Start();
+    channel.Post(&HoldUntilOpen, &first_open);
+    channel.Post(&HoldUntilOpen, &second_open);
+    channel.PublishGuestWriteMark(1); // packet 1 writes guest memory; packet 2 does not
+    channel.PublishGuestWriteMark(0); // only grows: E's later, lower number does not move it back
+    CHECK(channel.GuestWriteMark() == 1);
+
+    R::CutRequest request{R::CutRenderWait::Mark};
+    std::atomic<bool> done{false};
+    bool everything = false;
+    std::thread front([&] {
+        (void)R::WaitAtCut(channel, pending, request, [&] { everything = true; return true; }, no_pause);
+        done.store(true, std::memory_order_release);
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK_FALSE(done.load(std::memory_order_acquire)); // R has not played the mark's packet
+    first_open.store(true, std::memory_order_release);
+    CHECK(FinishesWithin(front, done, [&] { second_open.store(true, std::memory_order_release); }));
+    CHECK_FALSE(everything);
+    CHECK(channel.Played() == 1); // packet 2 still holds R: the cut did not wait for it
+    CHECK(request.behind);
+    second_open.store(true, std::memory_order_release);
+    channel.Drain();
+
+    // R past the mark: nothing to wait for, and nothing behind once R played everything.
+    R::CutRequest caught_up{R::CutRenderWait::Verify};
+    CHECK_FALSE(R::WaitAtCut(channel, pending, caught_up, [] { return true; }, no_pause));
+    CHECK_FALSE(caught_up.behind);
+    // A pending carried operation counts as behind (R still has it to play).
+    pending.store(true, std::memory_order_relaxed);
+    R::CutRequest carried{R::CutRenderWait::Mark};
+    (void)R::WaitAtCut(channel, pending, carried, [] { return true; }, no_pause);
+    CHECK(carried.behind);
+    // All: the hook's wait before N1, whatever the mark.
+    R::CutRequest all{R::CutRenderWait::All, true};
+    bool all_everything = false;
+    CHECK(R::WaitAtCut(channel, pending, all, [&] { all_everything = true; return true; }, no_pause));
+    CHECK(all_everything);
+    CHECK_FALSE(all.behind);
+}
+
+TEST_CASE("render thread N1: a mark still in E's carried operations is asked for, then waited for once posted",
+          "[render-thread][n1]") {
+    R::front_asks_carried.store(false, std::memory_order_release);
+    R::Counters counters;
+    std::atomic<bool> pending{true};
+    std::atomic<bool> played_op{false};
+    R::Channel<8> channel{counters, nullptr, 32};
+    channel.Start();
+    channel.AdoptLender();
+    // The report travels in Posted() + 1, not posted yet: E holds it in its carried operations.
+    channel.PublishGuestWriteMark(channel.Posted() + 1);
+    std::atomic<bool> asked{false};
+    std::atomic<bool> e_stop{false};
+    std::thread e([&] {
+        // E lets its carried operations go when the front asks (or after a while, so that a front that never asks still
+        // ends): it posts them, then clears its flag.
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (!R::front_asks_carried.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline &&
+               !e_stop.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        asked.store(R::front_asks_carried.load(std::memory_order_acquire), std::memory_order_relaxed);
+        channel.AdoptLender();
+        channel.Post([](void* p) { static_cast<std::atomic<bool>*>(p)->store(true, std::memory_order_release); },
+                     &played_op);
+        pending.store(false, std::memory_order_release);
+    });
+    R::CutRequest request{R::CutRenderWait::Mark};
+    std::atomic<bool> done{false};
+    std::thread front([&] {
+        (void)R::WaitAtCut(channel, pending, request, [] { return true; }, no_pause);
+        done.store(true, std::memory_order_release);
+    });
+    CHECK(FinishesWithin(front, done, [&] { e_stop.store(true, std::memory_order_release); }));
+    e.join();
+    CHECK(asked.load());
+    CHECK(played_op.load(std::memory_order_acquire)); // the report's packet was played before the cut went on
+    CHECK_FALSE(R::front_asks_carried.load(std::memory_order_acquire)); // the request is withdrawn
+    channel.Drain();
+}
+
+TEST_CASE("render thread N1: a mark whose carried operation E ran itself ends the wait at what is posted",
+          "[render-thread][n1]") {
+    R::front_asks_carried.store(false, std::memory_order_release);
+    R::Counters counters;
+    std::atomic<bool> pending{true};
+    R::Channel<8> channel{counters, nullptr, 32};
+    channel.Start();
+    channel.AdoptLender();
+    channel.Post(&NoOp, nullptr);
+    channel.Drain();
+    channel.PublishGuestWriteMark(channel.Posted() + 1); // 2, never posted below
+    std::thread e([&] {
+        // As in the case above: a front that never asks still ends (that case checks the request).
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        while (!R::front_asks_carried.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::yield();
+        }
+        // R idle: E runs its carried operations itself (DrainCarriedOnEngine) and posts nothing.
+        pending.store(false, std::memory_order_release);
+    });
+    R::CutRequest request{R::CutRenderWait::Mark};
+    std::atomic<bool> done{false};
+    std::thread front([&] {
+        (void)R::WaitAtCut(channel, pending, request, [] { return true; }, no_pause);
+        done.store(true, std::memory_order_release);
+    });
+    CHECK(FinishesWithin(front, done, [&] {
+        channel.Post(&NoOp, nullptr); // packet 2: what a wait past the posted packets would be waiting for
+    }));
+    e.join();
+    CHECK(channel.Played() == 1);
+    CHECK_FALSE(request.behind);
+    channel.Drain();
+}
+
+TEST_CASE("render thread N1: the cut's request reaches the front_drain hook only during the call", "[render-thread][n1]") {
+    struct Seen {
+        R::CutRequest* request{};
+        unsigned calls{};
+    } seen;
+    auto& hook = VideoCommon::SessionLifecycle::Current().Hooks().front_drain;
+    hook.context.store(&seen, std::memory_order_relaxed);
+    hook.function.store(
+        [](void* context) {
+            auto& s = *static_cast<Seen*>(context);
+            s.request = R::cut_request;
+            ++s.calls;
+            if (s.request != nullptr) {
+                s.request->behind = true;
+            }
+            return true;
+        },
+        std::memory_order_release);
+    R::CutRequest request{R::CutRenderWait::Mark};
+    CHECK(R::WaitForRenderAtCut(request));
+    CHECK(seen.calls == 1);
+    CHECK(seen.request == &request);
+    CHECK(request.behind);
+    CHECK(R::cut_request == nullptr);
+    // A drain (not a cut) sends no request: the hook waits for everything.
+    CHECK(R::WaitForRenderAtDrain());
+    CHECK(seen.calls == 2);
+    CHECK(seen.request == nullptr);
+    hook.function.store(nullptr, std::memory_order_release);
+    // No hook (no render thread): nothing waited for, the request untouched.
+    R::CutRequest alone{R::CutRenderWait::Mark};
+    CHECK_FALSE(R::WaitForRenderAtCut(alone));
+    CHECK_FALSE(alone.behind);
+    CHECK(R::cut_request == nullptr);
+}

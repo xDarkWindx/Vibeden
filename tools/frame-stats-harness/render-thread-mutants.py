@@ -160,6 +160,19 @@ MUTATIONS = {
                        "    const std::uint64_t until = played > mark ? 0 : mark;"),
     "n1-all-not-everything": ("        return {0, true, false};", "        return {0, false, false};"),
     "n1-verify-no-compare": ("    return {until, false, mode == CutRenderWait::Verify};", "    return {until, false, false};"),
+    # N1: the mark, the wait up to it and the hook's request.
+    "n1-mark-shrinks": ("        if (number > guest_write_mark.load(std::memory_order_relaxed)) {", "        if (true) {"),
+    "n1-carried-not-asked": ("                front_asks_carried.store(true, std::memory_order_release);\n                ask.active = true;",
+                             "                ask.active = true;"),
+    "n1-target-unclamped": ("    const std::uint64_t target = (std::min)(mark, channel.PostedPublished());",
+                            "    const std::uint64_t target = (std::max)(mark, channel.PostedPublished());"),
+    "n1-wait-past-mark": ("    waited = channel.WaitForPlayed(target) || waited;",
+                          "    waited = channel.WaitForPlayed((std::max)(target, channel.PostedPublished())) || waited;"),
+    "n1-not-behind": ("    request.behind = pending_carried.load(std::memory_order_acquire) || channel.Played() < channel.PostedPublished();",
+                      "    request.behind = pending_carried.load(std::memory_order_acquire) || channel.Played() < channel.Played();"),
+    "n1-all-skips-everything": ("    if (plan.everything) {\n        request.behind = false;", "    if (false) {\n        request.behind = false;"),
+    "n1-request-not-set": ("    cut_request = &request;\n    return WaitForRenderAtDrain();", "    (void)request;\n    return WaitForRenderAtDrain();"),
+    "n1-request-kept": ("            cut_request = nullptr;\n", "            (void)0;\n"),
 }
 
 

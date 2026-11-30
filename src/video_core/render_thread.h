@@ -340,7 +340,24 @@ public:
     /// Any thread but R (the split's front at a drain, E4e): waits until R retired every packet posted before the call.
     /// Returns whether it waited. A no-op without a running R.
     bool WaitForAllPosted() {
-        const std::uint64_t target = PostedPublished();
+        return WaitForPlayed(PostedPublished());
+    }
+    /// docs/critical-path-study.md 10.129 N1 (E): `number` is a packet that carries a write R makes to guest memory
+    /// without a loan (a report, a posted wait for idle's sync). The mark only grows: E is its only writer. Release:
+    /// the split's front reads it after the back's `consumed` reached a cut (GuestWriteMark), and E published it before
+    /// it handed that position back, so the front sees every mark of the entries before the cut.
+    void PublishGuestWriteMark(std::uint64_t number) {
+        if (number > guest_write_mark.load(std::memory_order_relaxed)) {
+            guest_write_mark.store(number, std::memory_order_release);
+        }
+    }
+    /// Any thread: the last guest write mark E published (0: none since the channel was made).
+    [[nodiscard]] std::uint64_t GuestWriteMark() const {
+        return guest_write_mark.load(std::memory_order_acquire);
+    }
+    /// Any thread but R: WaitForAllPosted up to packet `target` only (N1: the guest write mark). The caller makes sure
+    /// `target` is posted (a packet E never posts would keep it waiting). Returns whether it waited.
+    bool WaitForPlayed(std::uint64_t target) {
         if (!Running() || OnRender() || played.load(std::memory_order_acquire) >= target) {
             return false;
         }
@@ -659,6 +676,7 @@ private:
     // ways). front_waiters, written only by a waiting front, sits with R's group: R reads it at every Retire.
     std::uint64_t next_number{0}; ///< E's
     std::atomic<std::uint64_t> posted_published{0}; ///< E's next_number, published for other threads
+    std::atomic<std::uint64_t> guest_write_mark{0}; ///< N1: E's, see PublishGuestWriteMark
     alignas(64) std::atomic<std::uint64_t> played{0};
     std::atomic<std::uint32_t> front_waiters{0}; ///< threads past the early return of WaitForAllPosted
     std::atomic<std::uint64_t> playing{0};  ///< the packet R plays, 0 between packets (owner checks)
@@ -1114,6 +1132,82 @@ struct CutRenderPlan {
     // R played the mark's packet: the guest words it writes are in memory, nothing to wait for.
     const std::uint64_t until = played >= mark ? 0 : mark;
     return {until, false, mode == CutRenderWait::Verify};
+}
+
+/// N1, the front: waits until R played packet `mark`. A report's mark is Posted() + 1 when E publishes it: the report
+/// still sits in E's pending carried operations until the next post. While the mark is not posted and E still holds
+/// carried operations, the front asks for them as WaitForPostedAndCarried does. Once E's flag is clear (E clears it after
+/// posting them, or after running them itself when R was idle), nothing past what is posted now can carry the mark's
+/// write: the wait ends there (it would never end at a number E does not post). Returns whether it waited.
+template <std::size_t Capacity, class Pause>
+bool WaitForMark(Channel<Capacity>& channel, const std::atomic<bool>& pending_carried, std::uint64_t mark,
+                 Pause&& pause) {
+    struct AskCarried {
+        bool active{};
+        ~AskCarried() {
+            if (active) {
+                front_asks_carried.store(false, std::memory_order_release);
+            }
+        }
+    };
+    bool waited = false;
+    {
+        AskCarried ask;
+        for (std::uint32_t spins = 0; channel.Running() && channel.PostedPublished() < mark &&
+                                      pending_carried.load(std::memory_order_acquire);
+             ++spins) {
+            ThrowIfFatalHalt();
+            if (spins == 0) {
+                front_asks_carried.store(true, std::memory_order_release);
+                ask.active = true;
+                waited = true;
+            }
+            pause(spins);
+        }
+    }
+    // Read after the flag: E publishes a post before it clears the flag.
+    const std::uint64_t target = (std::min)(mark, channel.PostedPublished());
+    waited = channel.WaitForPlayed(target) || waited;
+    ThrowIfFatalHalt();
+    return waited;
+}
+
+/// N1: a list cut's request to the front_drain hook, whose signature the session's registry fixes (bool(void*)): the
+/// front sets it only around its call (WaitForRenderAtCut), on its own thread. Null: the hook waits for everything.
+struct CutRequest {
+    CutRenderWait mode{CutRenderWait::All};
+    bool behind{}; ///< out: R still had posted packets or E carried operations to play when the cut's wait ended
+};
+inline thread_local CutRequest* cut_request{nullptr};
+
+/// The front, after its wait for the back reached a list cut: WaitForRenderAtDrain with `request` for the hook. Without
+/// a hook (no render thread) nothing is waited for and `request` stays as it is.
+inline bool WaitForRenderAtCut(CutRequest& request) {
+    struct Clear {
+        ~Clear() {
+            cut_request = nullptr;
+        }
+    } clear;
+    cut_request = &request;
+    return WaitForRenderAtDrain();
+}
+
+/// N1, the hook's side of a cut. The guest write mark is read here, after the caller's wait for the back reached the cut,
+/// and `played` after it (PlanCutRenderWait). `wait_everything`: the hook's wait before N1 (the mode all; the split
+/// does not send a request with it, it calls WaitForRenderAtDrain as before).
+template <std::size_t Capacity, class WaitEverything, class Pause>
+bool WaitAtCut(Channel<Capacity>& channel, const std::atomic<bool>& pending_carried, CutRequest& request,
+               WaitEverything&& wait_everything, Pause&& pause) {
+    const std::uint64_t mark = channel.GuestWriteMark();
+    const CutRenderPlan plan = PlanCutRenderWait(request.mode, mark, channel.Played());
+    if (plan.everything) {
+        request.behind = false;
+        return wait_everything();
+    }
+    const bool waited = plan.until != 0 && WaitForMark(channel, pending_carried, plan.until, pause);
+    ThrowIfFatalHalt();
+    request.behind = pending_carried.load(std::memory_order_acquire) || channel.Played() < channel.PostedPublished();
+    return waited;
 }
 
 /// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and

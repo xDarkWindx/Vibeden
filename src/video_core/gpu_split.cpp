@@ -188,6 +188,23 @@ void GpuSplit::MaybeStart(Core::System& system_) {
         // releases (front_release_notes=all, always since E1-B).
         all_release_notes = true;
     }
+    // docs/critical-path-study.md 10.129 N1: the policy's values are the render thread's.
+    static_assert(static_cast<int>(Core::Policy::ListCutRenderWait::All) ==
+                  static_cast<int>(RenderThread::CutRenderWait::All));
+    static_assert(static_cast<int>(Core::Policy::ListCutRenderWait::Mark) ==
+                  static_cast<int>(RenderThread::CutRenderWait::Mark));
+    static_assert(static_cast<int>(Core::Policy::ListCutRenderWait::Verify) ==
+                  static_cast<int>(RenderThread::CutRenderWait::Verify));
+    cut_render_wait = static_cast<RenderThread::CutRenderWait>(Core::Policy::Session().list_cut_render_wait);
+    if (cut_render_wait != RenderThread::CutRenderWait::All) {
+        const bool render_on = Core::Policy::Session().render_thread == Core::Policy::RenderThread::On;
+        LOG_INFO(HW_GPU,
+                 "[ListCutRenderWait] list_cut_render_wait={}: a list cut waits for the render thread only up to its last "
+                 "packet that writes guest memory{} (docs/critical-path-study.md 10.129 N1){}",
+                 RenderThread::CutRenderWaitName(cut_render_wait),
+                 cut_render_wait == RenderThread::CutRenderWait::Verify ? ", then for everything as before" : "",
+                 render_on ? "" : "; inactive: render_thread is not on, there is no render thread to wait for");
+    }
     ++starts;
     last_compute_entry = 0;
     LOG_INFO(HW_GPU, "GPU thread split: engine methods run on a second thread{}",
@@ -483,7 +500,19 @@ void GpuSplit::WaitListCutSlow() {
         BackStats::Add(BackStats::shared.gpu_lists.cut_ticks, ticks);
     }
     // The drain can throw a fatal halt to the caller before it reads the list.
-    (void)RenderThread::WaitForRenderAtDrain();
+    if (cut_render_wait == RenderThread::CutRenderWait::All) {
+        (void)RenderThread::WaitForRenderAtDrain();
+        return;
+    }
+    // docs/critical-path-study.md 10.129 N1 (list_cut_render_wait): R only up to the guest write mark, which the hook
+    // reads now, after `consumed` reached the cut. The drain request above (front_waiting_drain) still made the back
+    // let go of its carried operations.
+    RenderThread::CutRequest request{cut_render_wait};
+    (void)RenderThread::WaitForRenderAtCut(request);
+    if (cut_render_wait == RenderThread::CutRenderWait::Verify) {
+        // The full wait is still owed (the comparison around it is a later step of N1).
+        [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();
+    }
 }
 
 void GpuSplit::NoteEngineSwitch(Tegra::Engines::EngineInterface* engine) {

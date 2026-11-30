@@ -80,6 +80,9 @@ struct CommandListDiagnosticHarness {
     static void Full(GpuSplit& s) { s.write_position=s.RingWords; s.consumed=0; }
     static void NearWrap(GpuSplit& s) { s.write_position=s.RingWords-1; s.consumed=s.RingWords-1; }
     static u64 Published(GpuSplit& s) { return s.published.load(); }
+    static u64 Consumed(GpuSplit& s) { return s.consumed.load(); }
+    // docs/critical-path-study.md 10.129 N1: the mode MaybeStart reads from list_cut_render_wait.
+    static void CutRenderWait(GpuSplit& s, RenderThread::CutRenderWait mode) { s.cut_render_wait = mode; }
     /// Runs the entry at ring position `at` as the back does; returns its size in words.
     static size_t ExecuteAt(GpuSplit& s,u64 at) { return s.Execute(s.ring.get()+(at & s.RingMask)); }
     static u64 WritePosition(GpuSplit& s) { return s.write_position; }
@@ -556,4 +559,82 @@ TEST_CASE("BC1-D11: handing back GPU ring space flushes carry only for a drain",
     SplitHarness::StoreConsumed(fixture.split, 3);
     CHECK(hooks.flushes == 2);
     CHECK_FALSE(hooks.pending.load(std::memory_order_acquire));
+}
+
+namespace {
+// docs/critical-path-study.md 10.129 N1: what the render thread's hook sees at a list cut.
+struct CutMarkHooks {
+    VideoCommon::GpuSplit* split{};
+    std::atomic<unsigned> cut_calls{};
+    std::atomic<unsigned> drain_calls{};
+    u64 consumed_at_first_cut{~u64{}};
+    RT::CutRenderWait first_mode{RT::CutRenderWait::All};
+
+    explicit CutMarkHooks(VideoCommon::GpuSplit& split_) : split{&split_} {
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.context.store(this, std::memory_order_relaxed);
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store([](void* context) {
+            auto& hooks = *static_cast<CutMarkHooks*>(context);
+            if (RT::CutRequest* const request = RT::cut_request) {
+                // The emulator's hook reads the guest write mark here (RenderThread::WaitAtCut).
+                if (hooks.cut_calls.load() == 0) {
+                    hooks.consumed_at_first_cut = SplitHarness::Consumed(*hooks.split);
+                    hooks.first_mode = request->mode;
+                }
+                ++hooks.cut_calls;
+            } else {
+                ++hooks.drain_calls;
+            }
+            return false;
+        }, std::memory_order_release);
+    }
+    ~CutMarkHooks() {
+        VideoCommon::SessionLifecycle::Current().Hooks().front_drain.function.store(nullptr, std::memory_order_release);
+    }
+};
+} // namespace
+
+TEST_CASE("N1: a list cut asks the render thread for the guest write mark only after the back reached the cut",
+          "[cmd-integration][n1]") {
+    using W = RT::CutRenderWait;
+    for (const W mode : {W::All, W::Mark, W::Verify}) {
+        DYNAMIC_SECTION("list_cut_render_wait=" << RT::CutRenderWaitName(mode)) {
+            Fixture fixture;
+            CutMarkHooks hooks{fixture.split};
+            Cancel(true);
+            ReferenceBackend backend;
+            fixture.p.BindRasterizer(&backend);
+            Engine engine;
+            fixture.p.BindSubchannel(&engine, 0, Tegra::Engines::EngineTypes::Fermi2D);
+            Tegra::CommandListDiagnosticHarness::EnableListCuts(fixture.p);
+            Push(fixture, Increasing(), false);
+            SplitHarness::CutRenderWait(fixture.split, mode);
+            SplitHarness::CutPosition(fixture.split, 1, 0);
+            std::jthread back{[&] {
+                while (SplitHarness::Published(fixture.split) == 0) {
+                    std::this_thread::yield();
+                }
+                // Gives a hook called before the back's position (the order N1 forbids) the time to be seen.
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+                while (hooks.cut_calls.load() == 0 && hooks.drain_calls.load() == 0 &&
+                       std::chrono::steady_clock::now() < deadline) {
+                    std::this_thread::yield();
+                }
+                SplitHarness::StoreConsumed(fixture.split, 1);
+            }};
+            CHECK(Tegra::CommandListDiagnosticHarness::Step(fixture.p));
+            back.join();
+            SplitHarness::CutRenderWait(fixture.split, W::All);
+            if (mode == W::All) {
+                // The wait before N1: everything, no request.
+                CHECK(hooks.cut_calls.load() == 0);
+                CHECK(hooks.drain_calls.load() == 1);
+            } else {
+                CHECK(hooks.cut_calls.load() == 1);
+                CHECK(hooks.consumed_at_first_cut >= 1);
+                CHECK(hooks.first_mode == mode);
+                // verify still owes the full wait; mark does not.
+                CHECK(hooks.drain_calls.load() == (mode == W::Verify ? 1u : 0u));
+            }
+        }
+    }
 }

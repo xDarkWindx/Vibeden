@@ -64,15 +64,17 @@ const std::string held_answer_text =
     "experimental: new default: a held answer comes from a lock-free page bitmap, not from the buffer cache lock; A/B "
     "against lock owed before main; boundary: process)";
 const std::string held_answer_default = ", held_write_answer=mirror (origin: default; " + held_answer_text;
-// payload_query_on_engine (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) is the
-// last on every line.
+// list_cut_render_wait (docs/critical-path-study.md 10.129 N1) at its default (all) is the last on every line.
+const std::string list_cut_render_wait_default = ", list_cut_render_wait=all (origin: default; compat; boundary: process)";
+// payload_query_on_engine (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes
+// before it.
 const std::string payload_query_on_engine_on_text =
     "experimental: default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear "
     "of the render thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off "
     "and render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main; boundary: "
     "process)";
 const std::string payload_query_on_engine_default =
-    ", payload_query_on_engine=on (origin: default; " + payload_query_on_engine_on_text;
+    ", payload_query_on_engine=on (origin: default; " + payload_query_on_engine_on_text + list_cut_render_wait_default;
 // exact_query_flush (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes before it.
 const std::string exact_query_flush_on_text =
     "experimental: default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a guest memory flush of a "
@@ -1021,7 +1023,7 @@ TEST_CASE("policy held_write_answer: mirror by default, lock selectable, said in
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].default_mode == 1);
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].alias.empty());
     CHECK(P::kEntries[P::IndexOf("held_write_answer")].parse_alias == nullptr);
-    CHECK(P::kEntries.size() == 29);
+    CHECK(P::kEntries.size() == 30);
 }
 
 TEST_CASE("policy macro_memory_reads: snapshot by default, drain and verify selectable, said in the effective line; no alias",
@@ -2060,7 +2062,7 @@ TEST_CASE("policy uniform_keep_reuse: on by default, off and verify selectable, 
     CHECK(entry.default_mode == 0);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 3);
+    CHECK(P::IndexOf("uniform_keep_reuse") == P::kEntries.size() - 4);
 }
 
 TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify selectable, said in the effective line; no "
@@ -2133,7 +2135,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(static_cast<int>(P::ExactQueryFlush::Off) == 0);
     CHECK(static_cast<int>(P::ExactQueryFlush::On) == 1);
     CHECK(static_cast<int>(P::ExactQueryFlush::Verify) == 2);
-    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 2);
+    CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 3);
 }
 
 TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectable, said in the effective line; no alias",
@@ -2151,7 +2153,8 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
         // It does not turn exact_query_flush back on: the rasterizer says it is inactive without it.
         CHECK(s.exact_query_flush == P::ExactQueryFlush::Off);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", payload_query_on_engine=on (origin: EDEN_POLICY; " +
-                                                             payload_query_on_engine_on_text));
+                                                             payload_query_on_engine_on_text +
+                                                             list_cut_render_wait_default));
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=verify,payload_query_on_engine=on"}});
@@ -2164,7 +2167,8 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
         CHECK_FALSE(s.payload_query_on_engine);
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
-            ", payload_query_on_engine=off (origin: EDEN_POLICY; compat; boundary: process)"));
+            ", payload_query_on_engine=off (origin: EDEN_POLICY; compat; boundary: process)" +
+            list_cut_render_wait_default));
     }
     {
         const auto s = Resolve({{"EDEN_PAYLOAD_QUERY_NO_CATCHUP", "0"}});
@@ -2189,5 +2193,71 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
     CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
-    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 1);
+    CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 2);
+}
+
+TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectable, said in the effective line; no alias",
+          "[policy-pure]") {
+    // docs/critical-path-study.md 10.129 N1: how far a list cut of the split's front waits for the render thread.
+    CHECK(Resolve().list_cut_render_wait == P::ListCutRenderWait::All);
+    CHECK(P::Sel(Resolve().resolution, "list_cut_render_wait").origin == M::Origin::Default);
+    CHECK(P::Sel(Resolve().resolution, "list_cut_render_wait").mode == 0);
+    CHECK(P::Describe(Resolve(), {}, settings)[0].text.ends_with(list_cut_render_wait_default));
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "list_cut_render_wait=mark"}});
+        CHECK(s.list_cut_render_wait == P::ListCutRenderWait::Mark);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "list_cut_render_wait").origin == M::Origin::Policy);
+        // It moves no other policy.
+        CHECK(s.render_thread == P::RenderThread::On);
+        CHECK(s.payload_query_on_engine);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", list_cut_render_wait=mark (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
+            "10.129 N1): a list cut waits for the render thread only up to its last packet that writes guest memory "
+            "(render_thread=on; inactive otherwise, said in the log); boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "list_cut_render_wait=verify"}});
+        CHECK(s.list_cut_render_wait == P::ListCutRenderWait::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", list_cut_render_wait=verify (origin: EDEN_POLICY; experimental: diagnostic: the mark's wait, then the "
+            "full wait as with all; boundary: process)"));
+    }
+    {
+        const auto s = Resolve({{"EDEN_POLICY", "list_cut_render_wait=all"}});
+        CHECK(s.list_cut_render_wait == P::ListCutRenderWait::All);
+        CHECK(P::Sel(s.resolution, "list_cut_render_wait").origin == M::Origin::Policy);
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
+            ", list_cut_render_wait=all (origin: EDEN_POLICY; compat; boundary: process)"));
+    }
+    // The policy is read whatever render_thread says; the split says it is inactive without render_thread=on.
+    CHECK(Resolve({{"EDEN_POLICY", "render_thread=off,list_cut_render_wait=mark"}}).list_cut_render_wait ==
+          P::ListCutRenderWait::Mark);
+    for (const char* raw : {"list_cut_render_wait=Mark", "list_cut_render_wait=1", "list_cut_render_wait=",
+                            "list_cut_render_wait=writer", "list_cut_render_wait=all,list_cut_render_wait=mark"}) {
+        INFO(raw);
+        const auto s = Resolve({{"EDEN_POLICY", raw}});
+        CHECK(s.list_cut_render_wait == P::ListCutRenderWait::All); // an invalid value keeps the default, with an error
+        REQUIRE(s.resolution.problems.size() == 1);
+        CHECK(s.resolution.problems.front().level == M::Level::Error);
+    }
+    const auto& entry = P::kEntries[P::IndexOf("list_cut_render_wait")];
+    CHECK(entry.name == "list_cut_render_wait");
+    REQUIRE(entry.modes.size() == 3);
+    CHECK(entry.modes[0].name == "all");
+    CHECK(entry.modes[0].classification == "compat");
+    CHECK(entry.modes[1].name == "mark");
+    CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
+    CHECK(entry.default_mode == 0);
+    CHECK(entry.alias.empty());
+    CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index (video_core/render_thread.h CutRenderWait has the same values).
+    CHECK(static_cast<int>(P::ListCutRenderWait::All) == 0);
+    CHECK(static_cast<int>(P::ListCutRenderWait::Mark) == 1);
+    CHECK(static_cast<int>(P::ListCutRenderWait::Verify) == 2);
+    CHECK(P::IndexOf("list_cut_render_wait") == P::kEntries.size() - 1);
 }

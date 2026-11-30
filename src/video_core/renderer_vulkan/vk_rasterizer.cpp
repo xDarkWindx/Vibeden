@@ -2530,24 +2530,33 @@ void RasterizerVulkan::FlushCarriedOnBack(VideoCommon::RenderThread::CarriedFlus
 bool RasterizerVulkan::WaitRenderAtFrontDrain() {
     std::chrono::steady_clock::time_point start;
     bool logged = false;
-    return VideoCommon::RenderThread::WaitForPostedAndCarried(
-        posted_draws->has_pending_carried, [this] { return render_thread->WaitForAllPosted(); },
-        [&](u32 spins) {
-            if (spins == 0) {
-                start = std::chrono::steady_clock::now();
-            }
-            if (spins < 2048) {
-                std::this_thread::yield();
-                return;
-            }
-            std::this_thread::sleep_for(std::chrono::microseconds(50));
-            if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
-                logged = true;
-                LOG_ERROR(Render_Vulkan,
-                          "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
-                          "counter operations (still waiting)");
-            }
-        });
+    const auto pause = [&](u32 spins) {
+        if (spins == 0) {
+            start = std::chrono::steady_clock::now();
+        }
+        if (spins < 2048) {
+            std::this_thread::yield();
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+        if (!logged && std::chrono::steady_clock::now() - start > std::chrono::seconds(2)) {
+            logged = true;
+            LOG_ERROR(Render_Vulkan,
+                      "[RenderThread] the split's front has waited over 2 s for the back to flush its carried "
+                      "counter operations (still waiting)");
+        }
+    };
+    const auto wait_everything = [&] {
+        return VideoCommon::RenderThread::WaitForPostedAndCarried(
+            posted_draws->has_pending_carried, [this] { return render_thread->WaitForAllPosted(); }, pause);
+    };
+    if (VideoCommon::RenderThread::CutRequest* const cut = VideoCommon::RenderThread::cut_request) [[unlikely]] {
+        // docs/critical-path-study.md 10.129 N1 (list_cut_render_wait other than all): a list cut waits for R only up
+        // to the guest write mark (the split's front sets the request only around this call, on its own thread).
+        return VideoCommon::RenderThread::WaitAtCut(*render_thread, posted_draws->has_pending_carried, *cut,
+                                                    wait_everything, pause);
+    }
+    return wait_everything();
 }
 
 void RasterizerVulkan::PlayOutsideDraw(PostedSlot& slot) {
@@ -2714,8 +2723,13 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     NoteSamplesSyncRange(device_addr, report_width);
     // PD2-CARRY: in the next packet, not a packet of its own. exact_query_flush: marked after CarryOp, which may
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
-    if (CarryOp(op) && exact_query_flush != ExactQueryFlushMode::Off) {
-        posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
+    if (CarryOp(op)) {
+        if (exact_query_flush != ExactQueryFlushMode::Off) {
+            posted_draws->posted_queries.Mark(device_addr, has_timestamp ? 16 : sizeof(u32), render_thread->Posted() + 1);
+        }
+        // docs/critical-path-study.md 10.129 N1: R writes this report to guest memory in that packet; a list cut of the
+        // split's front waits up to it (list_cut_render_wait). Not when CarryOp ran it here.
+        render_thread->PublishGuestWriteMark(render_thread->Posted() + 1);
     }
     RV::CheckCounters::Add(RV::checks.posted_queries, 1);
     return true;
@@ -4955,7 +4969,12 @@ bool RasterizerVulkan::TryPostWaitForIdle() {
     } else {
         slot->carried.Clear();
     }
-    (void)render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+    const std::uint64_t wfi_number = render_thread->Post(&RasterizerVulkan::PlayPosted, slot);
+    // docs/critical-path-study.md 10.129 N1: R syncs guest memory in this packet (Posted() + 1 before the post); a list
+    // cut of the split's front waits up to it. 0: it ran here, no R to wait for.
+    if (wfi_number != 0) {
+        render_thread->PublishGuestWriteMark(wfi_number);
+    }
     if (took_carried) {
         posted.has_pending_carried.store(false, std::memory_order_release);
     }

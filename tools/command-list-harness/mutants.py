@@ -80,6 +80,15 @@ MUTANTS={
  'bc1-b5-waiting-cut-skips-render':('gpu_split.cpp','    (void)RenderThread::WaitForRenderAtDrain();','    (void)0;'),
  'bc1-d11-space-flushes-carry':('gpu_split.cpp','    if (drain || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {',
                                 '    if (drain || front_waiting.load(std::memory_order_seq_cst) || RenderThread::front_asks_carried.load(std::memory_order_acquire)) {'),
+ # docs/critical-path-study.md 10.129 N1: the hook reads the guest write mark; asked before the back reached the cut, a
+ # report of an entry before the cut could be missed.
+ 'n1-mark-before-consumed':('gpu_split.cpp','    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });',
+                            '''    if (cut_render_wait != RenderThread::CutRenderWait::All) {
+        RenderThread::CutRequest early_request{cut_render_wait};
+        (void)RenderThread::WaitForRenderAtCut(early_request);
+    }
+    WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });'''),
+ 'n1-mark-skips-render':('gpu_split.cpp','    (void)RenderThread::WaitForRenderAtCut(request);','    (void)request;'),
 
  'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',
     'if (fs.parameters.empty() && amount == methods_pending) {',
