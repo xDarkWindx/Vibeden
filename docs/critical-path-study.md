@@ -4905,3 +4905,68 @@ hipótese, e o contador de HT1 "produtor sem cópia" é o que a confirma ou derr
 
 **Estado:** `em desenho`. HT1 a HT3 esperam o parecer.
 
+### 10.145 Desenho: entrega do draw e bytes de UBO na trás (planejador, 2026-11-30; sobre `03f57881`)
+
+Quinto item da fila de 10.139. Base: levantamento de leitura (subagente; "levantado" = não relido por mim, salvo a
+pressão de amostras em `vk_query_cache.cpp` e o orçamento em `render_view.h`).
+
+**O que a trás faz por draw postado** (levantado, `TryPostDraw`): busca do pipeline; captura de handles (uma leitura
+de memória por elemento de descritor); orçamento de amostras; a metade de buffers sob a trava (por binding); `Fill`
+(palavras de registrador escritas, mais uma comparação fixa de 160 bindings de constant buffer, mais a cópia de
+`draw_state`); marcas; post.
+
+**Medido** (10.123, 10.124; % da trás, FE e Ocarina): metade de buffers 24,8 e 19,9 (`stage buffers` ~10,7 e ~10;
+`buffers` ~7,8 e ~5,6); `Fill` 4,2 e 3,5; captura 3,2 e 4,3; orçamento de amostras 3,0 no Ocarina, mais 5,2 de
+`SamplesStreamer::Pressure`; `DrainQuietUniformWrites` 4,5 no FE. Não há medida por função da cópia de UBO, nem a
+taxa de acerto do keep de uniformes.
+
+#### A fonte imutável de UBO: não existe além da que já há
+
+- **Como os bytes chegam** (levantado): o constant buffer pequeno (até 4 KiB, não escrito pela GPU) é copiado da
+  memória do jogo para staging mapeado, na trás, por draw e por binding (`BindHostGraphicsUniformBuffer`,
+  `ReadBlockUnsafe`). O dado inline do stream passa antes pela memória do jogo (`ProcessCBMultiData`) e é relido de lá.
+- **Por que não sai da trás:** a memória do jogo muda sem aviso (o UBO pequeno não é rastreado, de propósito), então
+  quem copia depois copia outra coisa. As palavras do anel só cobrem o trecho escrito, e um UBO é contíguo: a fatia
+  nova precisa de todos os bytes, e eles só estão na memória do jogo. Segurar o anel até a render tocar pararia a
+  frente quando ele desse a volta. **A fatia de staging que a trás escreve já é a fonte imutável, com uma cópia só.**
+- **Retirada:** "cópia de UBO na render com fonte imutável (bytes do anel ou do pacote)" de 10.123 F1 (b). O que há
+  para ganhar é copiar menos vezes e invalidar mais barato.
+- **O que já existe e é isso:** o keep (`uniform_keep_reuse`, padrão ligado) religa a fatia anterior quando endereço e
+  tamanho são os mesmos. Morre em três casos: escrita na faixa; **troca de tick** (a fatia mora no staging do tick);
+  update de compute. E a invalidação varre até 160 keeps por escrita quieta (os 4,5% do FE; o E1 é o filtro dela).
+
+#### Pacotes
+
+- **UB0, censo dos uniformes** (experimento de `AGENTS.md` 4.1, `EDEN_UNIFORM_CENSUS=1`, uma linha por janela):
+  bindings de uniforme por caminho (banco nativo, cópia para staging, keep religado, cache); bytes copiados; keeps
+  mortos por causa (escrita, tick, compute, endereço novo); e, dentro de `stage buffers`, o tempo de uniformes contra
+  o de storage. É o que ordena UB1 e UB2 e diz onde estão os ~10% de `stage buffers`.
+- **UB1, o keep como dono de página** (depois do U1 de 10.140). As páginas com keep vivo viram um dono no livro; a
+  escrita pergunta `AnyOwner` e só então procura o keep, pelo índice da página, em vez de varrer. É a forma exata do
+  filtro de 64 bits do E1, que sai quando esta entrar. Política `uniform_keep_index` = `sweep` | `page` | `verify`
+  (`verify` varre e compara o conjunto invalidado; diferença é `disagree`).
+- **UB2, fatias com vida por posição.** As fatias de uniforme saem do staging do tick para uma arena própria; a fatia
+  só é reciclada quando `Played()` passou do último pacote que a cita e o tick dele terminou. O keep deixa de morrer
+  na troca de tick. Teto de bytes com contador; estourou, volta à cópia (nunca espera). Entra depois do UB0, que diz
+  quantos keeps morrem por tick; **não sai da fila** se forem poucos, só vai para depois.
+- **HD1, a vista da render num header testado** (mecânico). `ViewUpdate`, `ApplyViewUpdate`, `RenderViewState::Fill`
+  e `FillStages` moram em `vk_rasterizer.cpp`, que nenhum harness compila (levantado): saem para um header com casos
+  (semente, delta, estouro das 512 palavras, bindings trocados) e mutantes. Sem mudança de comportamento; é o que
+  permite mexer na entrega com rede.
+- **HD2, `draw_state` sem o vetor** (localizado, depois do HD1). O `Fill` copia `DrawManager::State` inteiro por
+  pacote, com o `std::vector` dos índices inline dentro; draw com índice inline já é emprestado
+  (`LendReason::InlineIndex`), então o pacote postado nunca usa o vetor. Copiar só a parte plana.
+
+**Não refazer** (já tentado ou já na fila): notar os binds em vez da comparação de 160 (`draw_handoff=lean`, retirado
+sem ganho, 35,9 contra 35,2 ms); memo de bind de UBO (10.119, ~86% de falha). **Esperam medida no Windows e cobrem
+parte desta conta:** `EDEN_SAMPLES_UNIFORM_ALIGN=1` (a pressão de amostras sem percorrer a cauda),
+`EDEN_CAPTURE_FAST=1`, `EDEN_KEEP_PAGE_FILTER=1`.
+
+**O que esperar:** nada aqui tira os ~20% da metade de buffers; ela é trabalho por binding que a referência também
+paga (32.171). O que sobra de teto na trás, depois do dispatch postado (10.141) e destes, é a soma de coisas pequenas.
+
+**Lacunas declaradas:** não reli `BindHostGraphicsUniformBuffer` nem o keep; não sei quantos ticks o FE abre por
+quadro (o UB0 diz); a arena do UB2 precisa de um teto escolhido com o número do censo.
+
+**Estado:** `em desenho`. UB0, HD1 e HD2 podem ir ao codador; UB1 e UB2 esperam o parecer e o U1.
+

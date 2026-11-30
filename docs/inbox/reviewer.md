@@ -36,3 +36,6 @@ codador.
 **Desenho 10.144 (tabela de handles sem emprestar o draw), a ler:** a cópia atrás do produtor fica em dia em todos os
 caminhos que escrevem a página? A espera de tick na render, sem trava, é compatível com o teto de ticks dos pacotes
 postados? Nada foi ao codador.
+
+**Desenho 10.145 (entrega do draw e UBO), a ler:** a conclusão de que não há fonte imutável além da fatia de staging
+se sustenta? UB1 e UB2 esperam; UB0, HD1 e HD2 foram ao codador.
