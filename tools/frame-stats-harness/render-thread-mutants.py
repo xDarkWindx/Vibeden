@@ -176,8 +176,10 @@ MUTATIONS = {
     # N1: the list cut part of the line.
     "n1-line-all-printed": ("    if (mode == CutRenderWait::All) {\n        return {};\n    }\n    const auto per_s",
                             "    if (false) {\n        return {};\n    }\n    const auto per_s"),
-    "n1-take-keeps-disagree": ("        s.disagree = take(disagree);", "        s.disagree = disagree.load(std::memory_order_relaxed);"),
-    "n1-line-disagree-as-compared": ("\", disagree \" + per_s(s.disagree)", "\", disagree \" + per_s(s.compared)"),
+    "n1-take-keeps-disagree": ("        s.disagree = take(disagree);\n        return s;\n    }\n};\ninline CutWaitCounters",
+                               "        s.disagree = disagree.load(std::memory_order_relaxed);\n        return s;\n    }\n};\ninline CutWaitCounters"),
+    "n1-line-disagree-as-compared": ("\", disagree \" + per_s(s.disagree) + \" (must be 0)\";\n    }\n    return line;\n}\n\n/// N1: a list cut's request",
+                                     "\", disagree \" + per_s(s.compared) + \" (must be 0)\";\n    }\n    return line;\n}\n\n/// N1: a list cut's request"),
     # docs/critical-path-study.md 10.129 N2: the cut's target (PlanCutTarget) and which entries are writers
     # (CutWriterEntry). "A register write counted as a writer" stays out: it is equivalent in effect (the cut only waits
     # longer, as sync does; what the front reads is the same).
@@ -190,6 +192,13 @@ MUTATIONS = {
                                     "    if (other_engine && false) {\n        return true;\n    }\n    return kind"),
     "n2-call-not-counted": ("    case CutRingEntry::Call:\n        return true;", "    case CutRingEntry::Call:\n        return false;"),
     "n2-3d-macro-write-pure": ("    return kind != CutRingEntry::Method || executable;", "    return executable;"),
+    # N2: the list cut target line.
+    "n2-line-sync-printed": ("    if (mode == CutTarget::Sync) {\n        return {};\n    }\n    const auto per_s",
+                             "    if (false) {\n        return {};\n    }\n    const auto per_s"),
+    "n2-take-keeps-disagree": ("        s.disagree = take(disagree);\n        return s;\n    }\n};\ninline CutTargetCounters",
+                               "        s.disagree = disagree.load(std::memory_order_relaxed);\n        return s;\n    }\n};\ninline CutTargetCounters"),
+    "n2-line-disagree-as-compared": ("\", disagree \" + per_s(s.disagree) + \" (must be 0)\";\n    }\n    return line;\n}\n\n/// The thread-local",
+                                     "\", disagree \" + per_s(s.compared) + \" (must be 0)\";\n    }\n    return line;\n}\n\n/// The thread-local"),
 }
 
 

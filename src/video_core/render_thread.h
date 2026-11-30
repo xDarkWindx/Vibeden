@@ -1317,6 +1317,49 @@ enum class CutRingEntry : std::uint8_t {
     return kind != CutRingEntry::Method || executable;
 }
 
+/// N2, the counters of the "List cut target" line (list_cut_target other than sync). Written by the split's front at
+/// its cuts (relaxed: one writer), taken by the report.
+struct CutTargetCounters {
+    std::atomic<std::uint64_t> cuts{};      ///< cuts noted
+    std::atomic<std::uint64_t> shortened{}; ///< ... whose writer's target is before the sync one (writer reads earlier)
+    std::atomic<std::uint64_t> compared{};  ///< verify: cuts left with the back between the two targets, classified twice
+    std::atomic<std::uint64_t> uncovered{}; ///< verify: such cuts not compared (no classification to read: no coverage)
+    std::atomic<std::uint64_t> disagree{};  ///< verify: compared entries classified differently at the two targets (must be 0)
+
+    struct Snapshot {
+        std::uint64_t cuts{}, shortened{}, compared{}, uncovered{}, disagree{};
+    };
+    [[nodiscard]] Snapshot Take() {
+        const auto take = [](std::atomic<std::uint64_t>& value) { return value.exchange(0, std::memory_order_relaxed); };
+        Snapshot s;
+        s.cuts = take(cuts);
+        s.shortened = take(shortened);
+        s.compared = take(compared);
+        s.uncovered = take(uncovered);
+        s.disagree = take(disagree);
+        return s;
+    }
+};
+inline CutTargetCounters cut_target_counters;
+
+/// The "List cut target" line: empty with the mode sync (nothing is counted then).
+[[nodiscard]] inline std::string FormatCutTarget(const CutTargetCounters::Snapshot& s, CutTarget mode, double seconds) {
+    if (mode == CutTarget::Sync) {
+        return {};
+    }
+    const auto per_s = [seconds](std::uint64_t count) {
+        return ShaderBuildStats::Fixed(seconds > 0.0 ? static_cast<double>(count) / seconds : 0.0, 0) + "/s";
+    };
+    std::string line = std::string{"List cut target (docs/critical-path-study.md 10.129 N2, list_cut_target="} +
+                       CutTargetName(mode) + "): cuts " + per_s(s.cuts) + ", the last writer before the sync position " +
+                       per_s(s.shortened);
+    if (mode == CutTarget::Verify) {
+        line += "; verify: compared " + per_s(s.compared) + ", not compared (no coverage) " + per_s(s.uncovered) +
+                ", disagree " + per_s(s.disagree) + " (must be 0)";
+    }
+    return line;
+}
+
 /// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and
 /// `static Type& Get();` naming one thread-local of the calling thread.
 template <class... Slot>

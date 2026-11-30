@@ -319,10 +319,12 @@ public:
     /// docs/critical-path-study.md 10.129 N1, list_cut_render_wait=verify: a summary of the guest words of the entry the
     /// front reads after the cut, taken after the mark's wait and again after the full one. False: none (the words cannot
     /// be read: no coverage, counted).
+    /// docs/critical-path-study.md 10.129 N2, list_cut_target=verify: `classify` sums up the entry's page classification
+    /// (the same context), taken once the back passed the writer's target and again at the sync one. False: none.
     using EntryDigest = bool (*)(void* context, u64* digest);
-    void WaitListCut(EntryDigest digest = nullptr, void* digest_context = nullptr) {
+    void WaitListCut(EntryDigest digest = nullptr, void* digest_context = nullptr, EntryDigest classify = nullptr) {
         if (cut_target > consumed_cache) [[unlikely]] {
-            WaitListCutSlow(digest, digest_context);
+            WaitListCutSlow(digest, digest_context, classify);
         } else {
             RenderThread::ThrowIfFatalHalt();
         }
@@ -444,7 +446,9 @@ private:
         publish_check = RingPublish::CheckFrom(publish_mode, words);
     }
     void WaitForSpace(size_t words);
-    void WaitListCutSlow(EntryDigest digest, void* digest_context);
+    void WaitListCutSlow(EntryDigest digest, void* digest_context, EntryDigest classify);
+    /// N2, verify: the entry classified again after the wait of sync, against `before` (taken at the writer's target).
+    void CompareCutClass(EntryDigest classify, void* context, bool covered, u64 before);
     /// Front: the wait of Drain and WaitUntil, counted under `site`. `target`: the consumed position that ends it.
     void WaitForPosition(u64 target, u32 site);
     /// Front: spins up to spin_limit pauses, then sleeps until the back moves `consumed`, until

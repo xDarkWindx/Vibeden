@@ -57,6 +57,21 @@ bool DigestCutEntryWords(void* context, u64* digest) {
     *digest = hash;
     return true;
 }
+// The page classification of a command list entry (docs/gpu-produced-data-plan.md 15.13 step 3): the front's, and the one
+// list_cut_target=verify takes twice around the wait of sync (docs/critical-path-study.md 10.129 N2).
+VideoCommon::GpuWrittenList::EntryPages ClassifyListEntry(const MemoryManager& memory, GPUVAddr address, u64 bytes) {
+    // 15.9 item 4: a translation and an atomic load per page of the entry (two for a page with no written bit).
+    return VideoCommon::GpuWrittenList::ClassifyEntry(
+        address, bytes, [&memory](GPUVAddr at) -> std::optional<u64> { return memory.GpuToCpuAddress(at); },
+        VideoCommon::SessionGpuWrittenPages(), VideoCommon::SessionGpuReachPages());
+}
+// N2 verify: the classification as one number (0: no page written nor reached; 1: written; else the reached page).
+bool ClassifyCutEntry(void* context, u64* digest) {
+    const auto& entry = *static_cast<const CutEntryWords*>(context);
+    const auto pages = ClassifyListEntry(*entry.memory, entry.address, entry.words * sizeof(u32));
+    *digest = pages.written ? 1 : pages.reach_page ? 2 | (*pages.reach_page << 2) : 0;
+    return true;
+}
 } // namespace
 
 void DmaPusher::NoteBoundEngine(const Engines::EngineInterface* engine, Engines::EngineTypes engine_type) {
@@ -237,9 +252,10 @@ bool DmaPusher::Step() {
             if (lists_indirect && IndirectSkipsCut(static_cast<u32>(header.size))) [[unlikely]] {
                 indirect_cut_skipped = true;
             } else {
-                // N1 verify: the entry's words, should the cut compare them (read only then).
+                // N1 verify: the entry's words, N2 verify: its classification, should the cut compare them (read only
+                // then).
                 CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
-                cut_split.WaitListCut(&DigestCutEntryWords, &entry_words);
+                cut_split.WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);
             }
         }
     }
@@ -302,7 +318,7 @@ bool DmaPusher::Step() {
         if (!carried && std::exchange(indirect_cut_skipped, false)) [[unlikely]] {
             // SL-5: read as cut after all: the wait skipped above (the entry's page bits were set already).
             CutEntryWords entry_words{&memory_manager, dma_state.dma_get, u64{header.size}};
-            VideoCommon::GpuSplit::Get().WaitListCut(&DigestCutEntryWords, &entry_words);
+            VideoCommon::GpuSplit::Get().WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);
         }
         indirect_cut_skipped = false;
         // The words as submitted, unless this entry resumes after an acquire (the words after it
@@ -454,10 +470,7 @@ bool DmaPusher::Step() {
 }
 
 VideoCommon::GpuWrittenList::EntryPages DmaPusher::ClassifyGpuWrittenEntry(GPUVAddr address, u64 bytes) const {
-    // 15.9 item 4: a translation and an atomic load per page of the entry (two for a page with no written bit).
-    return VideoCommon::GpuWrittenList::ClassifyEntry(
-        address, bytes, [this](GPUVAddr at) -> std::optional<u64> { return memory_manager.GpuToCpuAddress(at); },
-        VideoCommon::SessionGpuWrittenPages(), VideoCommon::SessionGpuReachPages());
+    return ClassifyListEntry(memory_manager, address, bytes);
 }
 
 void DmaPusher::NoteReachedEntry(GPUVAddr address, u64 device_page) const {

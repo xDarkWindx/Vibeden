@@ -95,6 +95,13 @@ struct CommandListDiagnosticHarness {
     static u64 LastWriter(GpuSplit& s) { return s.last_writer_position; }
     static u64 CutTarget(GpuSplit& s) { return s.cut_target; }
     static u64 CutWriterTarget(GpuSplit& s) { return s.cut_writer_target; }
+    // N2 verify: the two targets of a cut, as NoteListCut leaves them, and whether the front sleeps in a wait.
+    static void CutTargets(GpuSplit& s, u64 writer_target, u64 sync_target, u64 consumed) {
+        s.write_position = s.cut_target = sync_target;
+        s.cut_writer_target = writer_target;
+        s.consumed.store(consumed, std::memory_order_relaxed);
+    }
+    static bool FrontSleeps(GpuSplit& s) { return s.front_waiting_drain.load(std::memory_order_seq_cst); }
     /// Runs the entry at ring position `at` as the back does; returns its size in words.
     static size_t ExecuteAt(GpuSplit& s,u64 at) { return s.Execute(s.ring.get()+(at & s.RingMask)); }
     static u64 WritePosition(GpuSplit& s) { return s.write_position; }
@@ -726,6 +733,7 @@ TEST_CASE("N2: the front notes the last entry that may write guest memory, and a
             Fixture fixture;
             auto& split = fixture.split;
             SplitHarness::CutTargetMode(split, mode);
+            (void)RT::cut_target_counters.Take();
             const bool notes = mode != T::Sync;
             Engine other;                        // another engine (copy, 2D...): every entry counts
             Tegra::Engines::Maxwell3D maxwell3d; // the 3D engine, by its type
@@ -775,6 +783,10 @@ TEST_CASE("N2: the front notes the last entry that may write guest memory, and a
             if (mode == T::Verify) {
                 CHECK(SplitHarness::CutWriterTarget(split) == sent);
             }
+            // Both cuts counted, and both had their last writer (or the queued release) before the sync position.
+            const RT::CutTargetCounters::Snapshot counted = RT::cut_target_counters.Take();
+            CHECK(counted.cuts == (notes ? 2u : 0u));
+            CHECK(counted.shortened == (notes ? 2u : 0u));
             // writer: the back past the last writer is enough; the front reads the entry without waiting.
             if (mode == T::Writer && SplitHarness::CutTarget(split) <= sent) {
                 SplitHarness::StoreConsumed(split, sent);
@@ -783,4 +795,87 @@ TEST_CASE("N2: the front notes the last entry that may write guest memory, and a
             }
         }
     }
+}
+
+TEST_CASE("N2 verify: the entry is classified past the last writer and again after the one wait of sync",
+          "[cmd-integration][n2]") {
+    using T = RT::CutTarget;
+    struct Row {
+        const char* name;
+        T mode;
+        u64 consumed;       // where the back stands when the front reaches the cut
+        bool reach_between; // a page bit set on the entry while the front waits for the sync target
+        u64 compared, uncovered, disagree;
+    };
+    const Row rows[] = {
+        // The back past the sync target already: writer and sync read at once, nothing to compare.
+        {"verify, back past both targets", T::Verify, 3, false, 0, 0, 0},
+        // The back between the two targets: classified twice, the same.
+        {"verify, back between, classification kept", T::Verify, 1, false, 1, 0, 0},
+        // ... and a page bit set while the front waited for sync: the disagreement writer would have missed.
+        {"verify, back between, a page bit set", T::Verify, 1, true, 1, 0, 1},
+        // writer: no second wait, no comparison.
+        {"writer, back past the last writer", T::Writer, 1, false, 0, 0, 0},
+    };
+    for (const Row& row : rows) {
+        DYNAMIC_SECTION(row.name) {
+            (void)RT::cut_target_counters.Take();
+            VideoCommon::SessionGpuReachPages().Clear();
+            Fixture fixture;
+            CutMarkHooks hooks{fixture.split};
+            Cancel(true);
+            ReferenceBackend backend;
+            fixture.p.BindRasterizer(&backend);
+            Engine engine;
+            fixture.p.BindSubchannel(&engine, 0, Tegra::Engines::EngineTypes::Fermi2D);
+            Tegra::CommandListDiagnosticHarness::EnableListCuts(fixture.p);
+            Push(fixture, Increasing(), false);
+            SplitHarness::CutTargetMode(fixture.split, row.mode);
+            // The last writer at 1, the cut sent at 3 (writer waits for 1 only).
+            SplitHarness::CutTargets(fixture.split, 1, row.mode == T::Writer ? 1 : 3, row.consumed);
+            std::jthread back{[&] {
+                if (row.consumed >= 3 || row.mode == T::Writer) {
+                    return;
+                }
+                // The front classified at the writer's target, then sleeps in the wait of sync.
+                while (!SplitHarness::FrontSleeps(fixture.split)) {
+                    std::this_thread::yield();
+                }
+                if (row.reach_between) {
+                    VideoCommon::SessionGpuReachPages().Mark(4096, 4); // the entry's second page (4092 + 16 bytes)
+                }
+                SplitHarness::StoreConsumed(fixture.split, 3);
+            }};
+            CHECK(Tegra::CommandListDiagnosticHarness::Step(fixture.p));
+            back.join();
+            SplitHarness::CutTargetMode(fixture.split, T::Sync);
+            VideoCommon::SessionGpuReachPages().Clear();
+            const RT::CutTargetCounters::Snapshot s = RT::cut_target_counters.Take();
+            CHECK(s.compared == row.compared);
+            CHECK(s.uncovered == row.uncovered);
+            CHECK(s.disagree == row.disagree);
+            CHECK(SplitHarness::Consumed(fixture.split) >= (row.mode == T::Writer ? 1u : 3u));
+        }
+    }
+}
+
+TEST_CASE("N2 verify: a cut with no classification to read is counted as not compared", "[cmd-integration][n2]") {
+    (void)RT::cut_target_counters.Take();
+    Fixture fixture;
+    CutMarkHooks hooks{fixture.split};
+    SplitHarness::CutTargetMode(fixture.split, RT::CutTarget::Verify);
+    SplitHarness::CutTargets(fixture.split, 1, 3, 1);
+    std::jthread back{[&] {
+        while (!SplitHarness::FrontSleeps(fixture.split)) {
+            std::this_thread::yield();
+        }
+        SplitHarness::StoreConsumed(fixture.split, 3);
+    }};
+    fixture.split.WaitListCut(); // no classify: a caller outside the command list entries
+    back.join();
+    SplitHarness::CutTargetMode(fixture.split, RT::CutTarget::Sync);
+    const RT::CutTargetCounters::Snapshot s = RT::cut_target_counters.Take();
+    CHECK(s.compared == 0);
+    CHECK(s.uncovered == 1);
+    CHECK(s.disagree == 0);
 }

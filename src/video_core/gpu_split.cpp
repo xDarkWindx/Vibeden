@@ -494,7 +494,7 @@ void GpuSplit::WaitForPosition(u64 target, u32 site) {
     }
 }
 
-void GpuSplit::WaitListCutSlow(EntryDigest digest, void* digest_context) {
+void GpuSplit::WaitListCutSlow(EntryDigest digest, void* digest_context, EntryDigest classify) {
     consumed_cache = consumed.load(std::memory_order_acquire);
     if (!active || consumed_cache >= cut_target) {
         RenderThread::ThrowIfFatalHalt();
@@ -511,7 +511,21 @@ void GpuSplit::WaitListCutSlow(EntryDigest digest, void* digest_context) {
     if (early) {
         front_wants_cut.store(true, std::memory_order_relaxed);
     }
+    // docs/critical-path-study.md 10.129 N2, list_cut_target=verify: the entry classified where writer would read it (the
+    // back past the writer's target), then the wait of sync once, and the entry classified again (CompareCutClass). Only
+    // a cut whose back stood between the two targets can differ; the others are not counted.
+    bool target_candidate = false;
+    bool target_covered = false;
+    u64 class_at_writer = 0;
+    if (cut_target_mode == RenderThread::CutTarget::Verify) [[unlikely]] {
+        WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_writer_target; });
+        target_candidate = consumed_cache < cut_target;
+        target_covered = target_candidate && classify != nullptr && classify(digest_context, &class_at_writer);
+    }
     WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });
+    if (target_candidate) [[unlikely]] {
+        CompareCutClass(classify, digest_context, target_covered, class_at_writer);
+    }
     if (early) {
         front_wants_cut.store(false, std::memory_order_relaxed);
     }
@@ -654,11 +668,39 @@ void GpuSplit::NoteCutWriterSlow(RenderThread::CutRingEntry kind, const Tegra::E
 }
 
 u64 GpuSplit::NoteCutTargets() {
-    if (cut_target_mode == RenderThread::CutTarget::Verify) {
+    const bool verify = cut_target_mode == RenderThread::CutTarget::Verify;
+    if (verify) {
         cut_writer_target = RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target,
                                                         write_position, last_writer_position);
     }
-    return RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);
+    const u64 target = RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);
+    auto& counters = RenderThread::cut_target_counters;
+    counters.cuts.fetch_add(1, std::memory_order_relaxed);
+    if ((verify ? cut_writer_target : target) < write_position) {
+        counters.shortened.fetch_add(1, std::memory_order_relaxed);
+    }
+    return target;
+}
+
+void GpuSplit::CompareCutClass(EntryDigest classify, void* context, bool covered, u64 before) {
+    auto& counters = RenderThread::cut_target_counters;
+    u64 after = 0;
+    if (!covered || !classify(context, &after)) {
+        counters.uncovered.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    counters.compared.fetch_add(1, std::memory_order_relaxed);
+    if (after != before) {
+        counters.disagree.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutTarget] verify: the entry after a list cut is classified differently once the back ran "
+                      "past the last writer (writer would have read it as {:#x}, sync reads it as {:#x}); {} in this "
+                      "session",
+                      before, after, note.total);
+        }
+    }
 }
 
 bool GpuSplit::TryCommandCapture(void (*execute)(void*), void* context) {

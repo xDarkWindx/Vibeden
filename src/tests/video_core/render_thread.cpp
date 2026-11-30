@@ -1722,3 +1722,28 @@ TEST_CASE("render thread N2: which ring entries may write guest memory through t
         CHECK(R::CutWriterEntry(row.kind, row.other_engine, row.executable) == row.writer);
     }
 }
+
+TEST_CASE("render thread N2: the list cut target line, by mode; the counters are a window's", "[render-thread][n2]") {
+    R::CutTargetCounters counters;
+    counters.cuts.store(40);
+    counters.shortened.store(30);
+    counters.compared.store(12);
+    counters.uncovered.store(6);
+    counters.disagree.store(2);
+    const R::CutTargetCounters::Snapshot s = counters.Take();
+    CHECK(s.cuts == 40);
+    CHECK(s.shortened == 30);
+    CHECK(s.compared == 12);
+    CHECK(s.uncovered == 6);
+    CHECK(s.disagree == 2);
+    const R::CutTargetCounters::Snapshot empty = counters.Take();
+    CHECK(empty.cuts + empty.shortened + empty.compared + empty.uncovered + empty.disagree == 0);
+    // sync: nothing is counted and nothing printed.
+    CHECK(R::FormatCutTarget(s, R::CutTarget::Sync, 2.0).empty());
+    CHECK(R::FormatCutTarget(s, R::CutTarget::Writer, 2.0) ==
+          "List cut target (docs/critical-path-study.md 10.129 N2, list_cut_target=writer): cuts 20/s, the last writer "
+          "before the sync position 15/s");
+    CHECK(R::FormatCutTarget(s, R::CutTarget::Verify, 2.0) ==
+          "List cut target (docs/critical-path-study.md 10.129 N2, list_cut_target=verify): cuts 20/s, the last writer "
+          "before the sync position 15/s; verify: compared 6/s, not compared (no coverage) 3/s, disagree 1/s (must be 0)");
+}

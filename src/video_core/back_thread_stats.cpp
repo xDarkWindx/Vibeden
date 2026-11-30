@@ -441,6 +441,15 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.129 N2: printed at every level while list_cut_target is not sync (with or without the
+    // render thread); verify's disagreements (must be 0) are the line's alarm. Taken every window.
+    if (const RenderThread::CutTargetCounters::Snapshot cut_target = RenderThread::cut_target_counters.Take();
+        Core::Policy::Session().list_cut_target != Core::Policy::ListCutTarget::Sync) {
+        STATS_LINE(Perf, Basic, cut_target.disagree != 0, "{}",
+                   RenderThread::FormatCutTarget(
+                       cut_target, static_cast<RenderThread::CutTarget>(Core::Policy::Session().list_cut_target), seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

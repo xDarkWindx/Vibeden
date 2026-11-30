@@ -56,7 +56,7 @@ MUTANTS={
                         maxwell3d->FrontCallMultiMethod'''),
  'no-ring-observation':('gpu_split.cpp','if (observation) observation->Ring({reinterpret_cast<const u32*>(entry + head), piece}, word_offset);','(void)observation;'),
  'macro-end-no-clear':('gpu_split.cpp','        ClearNativeFailures(reinterpret_cast<Tegra::Engines::EngineInterface*>(entry[1]));\n        return 2;','        return 2;'),
- 'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    Publish();','Commit(words);'),
+ 'no-immediate-publish':('gpu_split.cpp','Commit(words);\n    NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);\n    Publish();','Commit(words);\n    NoteCutWriter(RenderThread::CutRingEntry::Call, nullptr, 0);'),
  'no-suffix-resume':('dma_pusher.cpp','id.resume = command_resume_offset;','id.resume = 0;'),
  # docs/speed-round.md V1.2: the native acquire's fences when a suspended channel is checked again.
  'acquire-check-ignores-idle':('engines/puller.cpp','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, idle)','acquire_fences.OnCheck(EffectiveFencesMode(dma_pusher).mode, true)'),
@@ -68,10 +68,10 @@ MUTANTS={
  'acquire-idle-release-no-reread':('engines/puller.cpp','            observed = ReadNativeSemaphoreWord(dma_pusher, native_acquire->address);\n            matched = native_acquire->Matches(observed);\n            break;\n        case NativeAcquireFences::Action::Force:','            break;\n        case NativeAcquireFences::Action::Force:'),
  'acquire-idle-force-no-reread':('engines/puller.cpp','BackStats::shared.acquire_idle_force_ticks);\n            matched = native_acquire->Matches(observed);','BackStats::shared.acquire_idle_force_ticks);'),
  'acquire-forced-wait-releases':('engines/puller.cpp','dma_pusher.rasterizer->ReleaseFences(true);\n        word','dma_pusher.rasterizer->ReleaseFences(false);\n        word'),
- 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow(digest, digest_context);
+ 'bc1-b5-cached-cut-ignores-halt':('gpu_split.h','''            WaitListCutSlow(digest, digest_context, classify);
         } else {
             RenderThread::ThrowIfFatalHalt();
-        }''','''            WaitListCutSlow(digest, digest_context);
+        }''','''            WaitListCutSlow(digest, digest_context, classify);
         }'''),
  'bc1-b5-slow-early-cut-ignores-halt':('gpu_split.cpp','''    if (!active || consumed_cache >= cut_target) {
         RenderThread::ThrowIfFatalHalt();
@@ -94,7 +94,14 @@ MUTANTS={
     [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();''','''    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();
     const bool covered = request.behind && digest != nullptr && digest(digest_context, &before);'''),
  'n1-verify-skips-full-wait':('gpu_split.cpp','    [[maybe_unused]] const bool full_waited = RenderThread::WaitForRenderAtDrain();','    [[maybe_unused]] const bool full_waited = false;'),
- 'n1-verify-disagree-uncounted':('gpu_split.cpp','        counters.disagree.fetch_add(1, std::memory_order_relaxed);\n',''),
+ 'n1-verify-disagree-uncounted':('gpu_split.cpp','''        counters.disagree.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutRenderWait]''','''        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutRenderWait]'''),
  'n1-behind-uncounted':('gpu_split.cpp','        counters.behind.fetch_add(1, std::memory_order_relaxed);\n',''),
  # docs/critical-path-study.md 10.129 N2: the front's writer notes and the cut's target.
  'n2-other-engine-entry-uncounted':('gpu_split.cpp','        front_engine_other = dynamic_cast<const Tegra::Engines::Maxwell3D*>(engine) == nullptr;',
@@ -114,11 +121,29 @@ MUTANTS={
                     '        engine != nullptr && method < engine->execution_mask.size();'),
  'n2-cut-ignores-writer':('gpu_split.h','            cut_target = note_writers ? NoteCutTargets() : write_position;',
                           '            cut_target = note_writers ? (NoteCutTargets(), write_position) : write_position;'),
- 'n2-queued-release-lowered':('gpu_split.cpp','    return RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);',
-                              '    return RenderThread::PlanCutTarget(cut_target_mode, 0, write_position, last_writer_position);'),
+ 'n2-queued-release-lowered':('gpu_split.cpp','    const u64 target = RenderThread::PlanCutTarget(cut_target_mode, cut_target, write_position, last_writer_position);',
+                              '    const u64 target = RenderThread::PlanCutTarget(cut_target_mode, 0, write_position, last_writer_position);'),
  'n2-verify-writer-target-unset':('gpu_split.cpp','''        cut_writer_target = RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target,
                                                         write_position, last_writer_position);''','''        (void)RenderThread::PlanCutTarget(RenderThread::CutTarget::Writer, cut_writer_target, write_position,
                                           last_writer_position);'''),
+ # N2 verify: the classification around the one wait of sync, and the counters.
+ 'n2-verify-classifies-after-sync':('gpu_split.cpp','''        WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_writer_target; });''',
+                                    '''        WaitForBack(16384, front_waiting_drain, [&] { return consumed_cache >= cut_target; });'''),
+ 'n2-verify-disagree-uncounted':('gpu_split.cpp','''        counters.disagree.fetch_add(1, std::memory_order_relaxed);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutTarget]''','''        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(HW_GPU,
+                      "[ListCutTarget]'''),
+ 'n2-verify-uncovered-as-compared':('gpu_split.cpp','''    if (!covered || !classify(context, &after)) {
+        counters.uncovered.fetch_add(1, std::memory_order_relaxed);''','''    if (!covered || !classify(context, &after)) {
+        counters.compared.fetch_add(1, std::memory_order_relaxed);'''),
+ 'n2-shortened-uncounted':('gpu_split.cpp','        counters.shortened.fetch_add(1, std::memory_order_relaxed);\n',''),
+ 'n2-cuts-uncounted':('gpu_split.cpp','    counters.cuts.fetch_add(1, std::memory_order_relaxed);\n    if ((verify','    if ((verify'),
+ 'n2-classify-not-passed':('dma_pusher.cpp','''                cut_split.WaitListCut(&DigestCutEntryWords, &entry_words, &ClassifyCutEntry);''',
+                           '''                cut_split.WaitListCut(&DigestCutEntryWords, &entry_words, nullptr);'''),
  'n1-verify-compares-caught-up':('gpu_split.cpp','    if (!request.behind) {\n        return;\n    }\n    u64 after = 0;','    u64 after = 0;'),
 
  'fm-1-copies-the-one-shot': ('engines/maxwell_3d.cpp',
