@@ -151,8 +151,11 @@ void SetupDirtyStateEnable(Maxwell3D::DirtyState::Tables& tables) {
     setup(OFF(logic_op.enable), LogicOpEnable);
     setup(OFF(viewport_clip_control.geometry_clip), DepthClampEnable);
     setup(OFF(line_stipple_enable), LineStippleEnable);
-    setup(OFF(anti_alias_alpha_control.alpha_to_coverage), AlphaToCoverageEnable);
-    setup(OFF(anti_alias_alpha_control.alpha_to_one), AlphaToOneEnable);
+    // Both bits share one register word, and a word raises at most one flag per table: the second setup overwrote the
+    // first, so AlphaToCoverageEnable never rose on a write (inherited). One flag in each table; StateEnable, the depth
+    // and stencil gate, does not read this word.
+    tables[0][OFF(anti_alias_alpha_control.alpha_to_coverage)] = AlphaToCoverageEnable;
+    tables[1][OFF(anti_alias_alpha_control.alpha_to_one)] = AlphaToOneEnable;
 }
 
 void SetupDirtyDepthCompareOp(Maxwell3D::DirtyState::Tables& tables) {
