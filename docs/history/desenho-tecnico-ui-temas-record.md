@@ -1639,3 +1639,10 @@ Veredito: **segue para a revisão do diff** (`04e866e..748e4b3`). Conferido: os 
 - **Para o revisor olhar com cuidado:** capa nos cartões ligada por `rowFields` declarado (critério por dado); menu de `options` só na camada de biblioteca (o desenho diz "camada ativa"); as duas correções fora do desenho (`stack` e `CancelLegacyIcons`); as 6 mutações sobreviventes.
 - **Só o Windows:** `main_window.cpp` e o alvo `yuzu` não compilaram na nuvem (falta `frozen`), e os 27 arquivos Qt saem "not checked" no `msvc-check`.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4b.7 Fechamento do parecer 4b.6 (planejador, 2026-11-29)
+
+`4b-B9` e `4b-B10` aceitos (verificado: `carousel.cpp:376-430`, `host.cpp:89,189`). Entram no delta, um commit e um caso cada: `4b-D8` (`AGENTS.md` 5.2), `D6`, `D7`, `D3` (amostrar o gradiente na resolução do estilo), `D5` e `D9`; motivo: dado ou imagem errados na tela, locais e baratos. `D4`: mutante equivalente, aceito.
+

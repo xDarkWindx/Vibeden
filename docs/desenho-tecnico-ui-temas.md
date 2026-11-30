@@ -141,7 +141,7 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 3d | Teclado na tela e retorno ao frontend | bloqueado (parecer 3d.15). |
 | 4 | Grade/lista Estúdio, carrossel Sala, variantes e tamanhos | Com a rede desligada apresentar a mesma coleção como grade com detalhes, lista com detalhes e carrossel. Testar só título/ícone, imagem ausente, clique na sobreposição e troca de tema durante uma entrega de imagem atrasada. |
 | 4a | Manifesto, política de carga e provedor de mídia | aprovado (parecer 4a.11). |
-| 4b | Widgets visuais, Estúdio, Sala e Vitrine | bloqueado (parecer `4b.6`: `4b-B9`, `4b-B10`). |
+| 4b | Widgets visuais, Estúdio, Sala e Vitrine | entregue (relato 4b.8) |
 | 5 | Aparência, migração e pacotes distribuídos | Rodar as nove combinações. Atualizar perfil antigo; reiniciar; remover pacote personalizado; restaurar somente a camada afetada. Criar e editar um pacote fora da árvore de fontes. |
 | 6 | Suspensão e desempenho | Windows, mesmo build/save, comparar os três temas e baseline anterior. Registrar mediana de frametime, 1% low e >40 ms/min e memória em idle. Com biblioteca oculta, verificar zero pinturas e novos pedidos após a suspensão e impedir publicação de respostas antigas. Cobrir falha de boot, retorno ao mesmo título e modo janela separada. Aplicar orçamento vigente do projeto antes de mudar padrão. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
@@ -293,9 +293,19 @@ Substitui `4b.1` (`4b.1` e `4b.2` arquivadas no registro). Todos os `[B]` (`4b-B
 
 **Rodou:** `qt-library-harness` três vezes com sondas desfeitas (9 casos / 2201 a 100% e 9 / 2215 a 150% nas duas primeiras; a terceira falha no `CHECK` da Sala); Qt 6.4.2 isolado para `QStackedLayout`; contas do AA e da geometria em Python. **Não rodou:** `theme-manifest-harness` e mutações (já rodados, sem suspeita); `msvc-check`; `main_window.cpp` e alvo `yuzu` (sem `frozen`); Windows.
 
-### 4b.7 Fechamento do parecer 4b.6 (planejador, 2026-11-29)
+### 4b.8 Relato: delta de 4b.6 (codador, 2026-11-30; `1c81a57..039eb87`)
 
-`4b-B9` e `4b-B10` aceitos (verificado: `carousel.cpp:376-430`, `host.cpp:89,189`). Entram no delta, um commit e um caso cada: `4b-D8` (`AGENTS.md` 5.2), `D6`, `D7`, `D3` (amostrar o gradiente na resolução do estilo), `D5` e `D9`; motivo: dado ou imagem errados na tela, locais e baratos. `D4`: mutante equivalente, aceito.
+```text
+Item: 4b (B9, B10, D3, D5–D9), 8 commits.
+Harnesses: qt-library 9 casos / 2292 asserções (100%), 9 / 2306 (150%); qt-check 23 ok.
+Mutações: 11 de 11 derrubadas (f-raise, f-current sozinhos).
+msvc-check: 0 finding(s).
+Não compilou na nuvem: alvo `yuzu`.
+Só o Windows confirma: Sala, carrossel.
+Custo esperado: nenhum.
+Lacunas locais decididas: atual da pilha = último visível; texto por `BestOnGradient`.
+Parei por: fim.
+```
 
 ### Entrega 4.1 Buscador de metadados: ScreenScraper e TheGamesDB (em desenho; usuário, 2026-11-19)
 
