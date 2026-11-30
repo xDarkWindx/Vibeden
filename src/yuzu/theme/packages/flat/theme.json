@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "flat",
-  "name": "Plano",
+  "name": "Flat",
   "overlay": {
     "blocks": ["fps", "frametime", "graph", "tail", "vram", "shaders"],
     "anchor": "topLeft",

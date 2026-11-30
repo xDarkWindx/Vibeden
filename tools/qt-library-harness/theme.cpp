@@ -4206,7 +4206,7 @@ void ExerciseAppearanceDialog() {
         CHECK(pick(picker, "libraryTheme", "studio"));
         button(picker, "libraryCopy")->click();
         CHECK(reloads == 1 && combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("studio-copy"));
-        CHECK(combo(picker, "libraryTheme")->currentText() == QStringLiteral("Estúdio (copy)"));
+        CHECK(combo(picker, "libraryTheme")->currentText() == QStringLiteral("Studio (copy)"));
         CHECK(combo(picker, "interfaceTheme")->currentData().toString() == QStringLiteral("classic"));
         CHECK(button(picker, "libraryOpenFolder")->isEnabled());
         CHECK(pick(picker, "libraryTheme", "studio"));

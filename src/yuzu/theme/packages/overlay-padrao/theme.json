@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "overlay-padrao",
-  "name": "Overlay padrão",
+  "name": "Default overlay",
   "overlay": {
     "blocks": ["frametime", "fps", "graph", "threads", "policies", "stats", "header", "tail", "settling",
                "shaders", "vram"],

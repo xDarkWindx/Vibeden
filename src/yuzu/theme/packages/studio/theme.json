@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "studio",
-  "name": "Estúdio",
+  "name": "Studio",
   "ui": {
     "style": {"surface": "#16181d", "text": "#e8eaf0", "accent": "#5b8cff", "focus": "#8fb0ff",
               "radius": 8},
@@ -45,9 +45,9 @@
       {"maxWidth": 760, "patches": [{"target": "panel", "set": {"visible": false}}]}
     ],
     "options": {
-      "scheme": {"name": "Esquema", "default": "dark", "choices": {
-        "dark": {"name": "Escuro"},
-        "light": {"name": "Claro", "style": {"surface": "#f3f4f7", "text": "#15171c", "accent": "#2f5fd0"}}
+      "scheme": {"name": "Scheme", "default": "dark", "choices": {
+        "dark": {"name": "Dark"},
+        "light": {"name": "Light", "style": {"surface": "#f3f4f7", "text": "#15171c", "accent": "#2f5fd0"}}
       }}
     }
   }

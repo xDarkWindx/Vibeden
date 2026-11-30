@@ -10,12 +10,12 @@
               "label": "#7fbfd0", "graph": "#05050c", "frametime": "#ff4fd8", "good": "#39ff14",
               "warn": "#ffd60a", "bad": "#ff3860"},
     "options": {
-      "cor": {"name": "Cor", "default": "ciano", "choices": {
-        "ciano": {"name": "Ciano", "style": {"border": {"color": "#00e5ff", "width": 1},
+      "cor": {"name": "Color", "default": "ciano", "choices": {
+        "ciano": {"name": "Cyan", "style": {"border": {"color": "#00e5ff", "width": 1},
           "glow": {"color": "#00e5ffaa", "radius": 12}, "fps": "#00e5ff"}},
         "magenta": {"name": "Magenta", "style": {"border": {"color": "#ff2bd6", "width": 1},
           "glow": {"color": "#ff2bd6aa", "radius": 12}, "fps": "#ff2bd6"}},
-        "verde": {"name": "Verde", "style": {"border": {"color": "#39ff14", "width": 1},
+        "verde": {"name": "Green", "style": {"border": {"color": "#39ff14", "width": 1},
           "glow": {"color": "#39ff14aa", "radius": 12}, "fps": "#39ff14"}}
       }}
     }

@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "compacto",
-  "name": "Compacto",
+  "name": "Compact",
   "overlay": {
     "blocks": ["fps", "frametime", "graph", "tail", "vram"],
     "columns": 2,
@@ -12,9 +12,9 @@
               "label": "#b0b0b0", "graph": "#00000000", "fps": "#ff5252", "frametime": "#448aff",
               "good": "#69f0ae", "warn": "#ffd740", "bad": "#ff5252"},
     "options": {
-      "tamanho": {"name": "Tamanho", "default": "pequeno", "choices": {
-        "pequeno": {"name": "Pequeno"},
-        "medio": {"name": "Médio", "scale": 1}
+      "tamanho": {"name": "Size", "default": "pequeno", "choices": {
+        "pequeno": {"name": "Small"},
+        "medio": {"name": "Medium", "scale": 1}
       }}
     }
   }

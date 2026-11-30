@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "id": "lounge",
-  "name": "Sala",
+  "name": "Lounge",
   "ui": {
     "style": {"surface": "#0d0f14", "text": "#f2f2f5", "accent": "#ffb84d", "density": "large"},
     "layout": {"type": "column", "children": [
@@ -29,13 +29,13 @@
       ]}
     ]},
     "options": {
-      "art": {"name": "Arte", "default": "backdrop", "choices": {
-        "backdrop": {"name": "Fundo"},
-        "plain": {"name": "Simples", "patches": [{"target": "backdrop", "set": {"visible": false}}]}
+      "art": {"name": "Art", "default": "backdrop", "choices": {
+        "backdrop": {"name": "Backdrop"},
+        "plain": {"name": "Plain", "patches": [{"target": "backdrop", "set": {"visible": false}}]}
       }},
-      "scheme": {"name": "Esquema", "default": "night", "choices": {
-        "night": {"name": "Noite"},
-        "warm": {"name": "Quente", "style": {"accent": "#ff7a59"}}
+      "scheme": {"name": "Scheme", "default": "night", "choices": {
+        "night": {"name": "Night"},
+        "warm": {"name": "Warm", "style": {"accent": "#ff7a59"}}
       }}
     }
   }
