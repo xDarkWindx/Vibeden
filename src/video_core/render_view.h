@@ -1015,17 +1015,28 @@ enum class PacketKind : std::uint8_t { Draw, Clear, Query, ResetCounter, EndCond
 /// raw ones of the engine's types (this header knows none of them): `type` is VideoCommon::QueryType, `flags`
 /// VideoCommon::QueryPropertiesFlags.
 enum class CarriedKind : std::uint8_t { ResetCounter, Query };
+/// 10.135 Q1-B1: `fences_delayed` is the VideoCommon::FencesDelayed() answer E read when it accepted the report. The report
+/// is played later, on R or on E's drain, and acts on that answer instead of reading the accuracy again, so a report accepted
+/// to publish at once is not turned into one that waits for a fence by a change of accuracy in between. `type` is narrowed to
+/// 16 bits (the engine's report types are below 64) to give the bit a place in the 32 bytes of a CarriedOp (BC1-D5).
 struct CarriedQueryArgs {
     std::uint64_t address{};
-    std::uint32_t type{};
     std::uint32_t flags{};
     std::uint32_t payload{};
     std::uint32_t subreport{};
+    std::uint16_t type{};
+    bool fences_delayed{};
 };
 struct CarriedOp {
     CarriedKind kind{CarriedKind::ResetCounter};
     CarriedQueryArgs query{};
 };
+static_assert(sizeof(CarriedOp) == 32, "BC1-D5: the carried queue is 8 operations of 32 bytes");
+
+/// The fence decision a carried report runs with wherever it is played: the one E took at the post (10.135 Q1-B1).
+[[nodiscard]] constexpr bool CarriedReportFencesDelayed(const CarriedQueryArgs& args) noexcept {
+    return args.fences_delayed;
+}
 
 /// The carried operations of one packet, or of E's pending list (BC1-D5: 8 of 32 bytes, 256 B plus the count). E's only
 /// before it is moved into a slot; R's afterwards (the packet's release order makes the move visible).
@@ -1722,7 +1733,7 @@ enum class PayloadRoute : std::uint8_t {
 inline constexpr std::uint64_t PayloadReportMaxBytes = 16;
 
 /// docs/critical-path-study.md 10.129 Q1, 10.135 Q1-B1: the answer of FencesDelayed() the caller of a counter report with a
-/// fence read once (DecidePayloadOnEngine's for a Payload report on E, the call's for the
+/// fence read once (DecidePayloadOnEngine's for a Payload report on E, the post's for a carried one, the call's for the
 /// rest), on its way to the rasterizer's wrapper of FenceManager::SignalFenceCoalesced*. The report reaches the wrapper
 /// through CounterReportAt and RasterizerInterface, which carry the answer only as CounterReportAt's parameter, in the same
 /// call on the same thread: ReportAt hands it over (Hand) before CounterReportAt, the wrapper takes it (Take) instead of

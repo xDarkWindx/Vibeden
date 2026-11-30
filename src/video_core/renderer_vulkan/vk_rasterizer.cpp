@@ -2783,7 +2783,7 @@ void RasterizerVulkan::RunCarried(const VideoCommon::RenderView::CarriedOp& op) 
     case RV::CarriedKind::Query:
         ReportAt(static_cast<DAddr>(op.query.address), static_cast<VideoCommon::QueryType>(op.query.type),
                  static_cast<VideoCommon::QueryPropertiesFlags>(op.query.flags), op.query.payload, op.query.subreport,
-                 VideoCommon::FencesDelayed());
+                 RV::CarriedReportFencesDelayed(op.query)); // the answer E took at the post (10.135 Q1-B1)
         break;
     }
 }
@@ -3024,7 +3024,7 @@ bool RasterizerVulkan::TryPostReset(VideoCommon::QueryType type) {
     }
     RV::CarriedOp op;
     op.kind = RV::CarriedKind::ResetCounter;
-    op.query.type = static_cast<std::uint32_t>(type);
+    op.query.type = static_cast<std::uint16_t>(type);
     CarryOp(op);
     RV::CheckCounters::Add(RV::checks.posted_resets, 1);
     census.Accepted();
@@ -3071,10 +3071,9 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     VideoCommon::RenderThread::ThrowIfFatalHalt();
     namespace RV = VideoCommon::RenderView;
     CatchUpCensus::Refusal census{CatchUpCensus::Refused::Query};
-    // The fence manager delays a fence with this setting (its SignalFence* read the same one).
-    const bool fences_delayed = Settings::IsGPUFenceBehaviorDefault()
-                                    ? Settings::IsGPULevelHigh()
-                                    : Settings::IsGPUFenceBehaviorBalanced() || Settings::IsGPUFenceBehaviorAccurate();
+    // Read once, here: this decides whether the report is posted and it travels in the packet (10.135 Q1-B1), so the report
+    // played later on R acts on this answer, not on the accuracy of that moment.
+    const bool fences_delayed = VideoCommon::FencesDelayed();
     if (!RV::PostsQuery(type == VideoCommon::QueryType::ZPassPixelCount64,
                         True(flags & VideoCommon::QueryPropertiesFlags::IsAFence), fences_delayed)) {
         return false;
@@ -3100,8 +3099,12 @@ bool RasterizerVulkan::TryPostQuery(DAddr device_addr, VideoCommon::QueryType ty
     posted_draws->marks.MarkQuery(device_addr, has_timestamp ? 16 : sizeof(u32));
     RV::CarriedOp op;
     op.kind = RV::CarriedKind::Query;
-    op.query = {static_cast<std::uint64_t>(device_addr), static_cast<std::uint32_t>(type),
-                static_cast<std::uint32_t>(flags), payload, subreport};
+    op.query.address = static_cast<std::uint64_t>(device_addr);
+    op.query.type = static_cast<std::uint16_t>(type);
+    op.query.flags = static_cast<std::uint32_t>(flags);
+    op.query.payload = payload;
+    op.query.subreport = subreport;
+    op.query.fences_delayed = fences_delayed;
     NoteSamplesSyncRange(device_addr, report_width);
     // PD2-CARRY: in the next packet, not a packet of its own. exact_query_flush: marked after CarryOp, which may
     // have posted the full list first; every Post takes pending_carried, so this op travels in Posted() + 1.
