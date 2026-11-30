@@ -399,8 +399,8 @@ inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
 }};
 // exact_query_flush (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h DecideExactFlush and
 // PostedQueryWords), only with render_thread=on: what a flush of guest memory (the Vulkan rasterizer's FlushRegion) does
-// for a range no posted work can still touch. "off" catches the render thread up before every flush, as any read of
-// guest memory did before. "on": a range clean in every cache asked (no image or render target of E's posts, no counter
+// for a range no posted work can still touch. "off" (the default until 10.125 P1) catches the render thread up before
+// every flush, as any read of guest memory did before. "on" (the default since 10.125 P1): a range clean in every cache asked (no image or render target of E's posts, no counter
 // report the render thread has not run or that has not landed, no GPU write of the buffer cache) returns without the
 // catch-up. "verify": the full flush, and each clean prediction is checked against guest memory ("VERIFY MISMATCH" in
 // the log). Either feeds the maps of posted and active reports that payload_query_on_engine reads. Inactive, said in the
@@ -408,24 +408,25 @@ inline constexpr std::array<Machine::Mode, 3> kUniformKeepReuseModes{{
 inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
     {"off", "compat", ""},
     {"on", "experimental",
-     "relaxed, declared (critical-path-study.md 10.108): a guest memory flush of a range no posted work can touch does "
-     "not catch the render thread up (render_thread=on; inactive otherwise, said in the log)"},
+     "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a guest memory flush of a range no "
+     "posted work can touch does not catch the render thread up (render_thread=on; inactive otherwise, said in the log); "
+     "counted; A/B against off owed before main"},
     {"verify", "experimental",
      "diagnostic: the full flush, each clean prediction compared with guest memory; a difference is logged as VERIFY "
      "MISMATCH"},
 }};
 // payload_query_on_engine (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h
 // DecidePayloadOnEngine), only with render_thread=on and exact_query_flush other than off (whose report maps it reads;
-// inactive, said in the log, otherwise): "off" catches the render thread up before a Payload report it does not post, as
-// before. "on": a Payload report that is not a fence runs at once on the engine's thread, without the catch-up, when the
+// inactive, said in the log, otherwise): "off" (the default until 10.125 P1) catches the render thread up before a
+// Payload report it does not post, as before. "on" (the default since 10.125 P1): a Payload report that is not a fence runs at once on the engine's thread, without the catch-up, when the
 // render thread cannot still write or read its bytes (no report it has not run or that has not landed there, no image,
 // pool or render target of a posted packet). Read once when the Vulkan rasterizer is created. No alias.
 inline constexpr std::array<Machine::Mode, 2> kPayloadQueryOnEngineModes{{
     {"off", "compat", ""},
     {"on", "experimental",
-     "relaxed, declared (critical-path-study.md 10.108): a Payload report clear of the render thread's work runs on the "
-     "engine's thread without a catch-up (needs exact_query_flush other than off and render_thread=on; inactive "
-     "otherwise, said in the log)"},
+     "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear of the render "
+     "thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off and "
+     "render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main"},
 }};
 // draw_handoff (docs/draw-path-plan.md 32.193, 32.207) is gone (32.214: lean no gain over the noise): an EDEN_POLICY item
 // that names it is an unknown policy, an error, and EDEN_POLICY is not applied.
@@ -467,8 +468,8 @@ inline constexpr std::array<Machine::Entry, 29> kEntries{{
     {"diag_ceiling", kDiagCeilingModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"e2_samples_budget", kE2SamplesBudgetModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
     {"uniform_keep_reuse", kUniformKeepReuseModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"exact_query_flush", kExactQueryFlushModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
-    {"payload_query_on_engine", kPayloadQueryOnEngineModes, 0, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"exact_query_flush", kExactQueryFlushModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
+    {"payload_query_on_engine", kPayloadQueryOnEngineModes, 1, Machine::Boundary::Process, "", nullptr, "", {}},
 }};
 
 /// Projection of native_table_pointers, in the order of what each level binds (HostTranslateInfo takes the same values).
