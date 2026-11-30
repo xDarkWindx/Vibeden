@@ -102,6 +102,10 @@ MUTATIONS = {
     "tn-verify-raced-as-disagree": ("    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.raced, 1);\n    }\n}\n\n[[nodiscard]] inline TextureNoticeTotals",
                                     "    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.disagree, 1);\n    }\n}\n\n[[nodiscard]] inline TextureNoticeTotals"),
     "tn-take-keeps-disagree": ("    t.disagree = Detail::Take(counters.disagree);", "    t.disagree = counters.disagree.load();"),
+    # The component (critical-path-study.md 10.135 T2-B1), killed by the fake owner that arms and reads mid-write.
+    "tn-component-no-notice-when-armed": ("{ (void)notify(range_address, range_size); });",
+                                          "{ if (range_size == 0) { (void)notify(range_address, range_size); } });"),
+    "tn-component-completion-without-fence": ("pending, [] { Map::Fence(); },", "pending, [] {},"),
     "tn-line-verify-shows-map": ("    if (verify) {\n        return line + \"verify: compared \"",
                                  "    if (verify && false) {\n        return line + \"verify: compared \""),
     "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),

@@ -497,4 +497,53 @@ inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdi
            "); told before the store past the slots " + rate(t.overflow) + ", too large to note " + rate(t.unfit);
 }
 
+// The flow of map as one component (docs/critical-path-study.md 10.135, T2-B1): note the range before the store, and
+// after it the barrier, the test again and the notice, with the owner's map and the notice as parameters, so that the
+// tests drive the same calls RasterizerVulkan::OnCPUWrite and CompleteCPUWrite make. Locked never reaches it (the
+// rasterizer keeps the code of before).
+//   `Map`: the owner's quiet map, QuietPages or a stand-in: AllQuietUnfenced(address, size) and a static Fence(). Null:
+//   no owner map (no Vulkan session): every range is told before the store and every noted one after it, none dropped.
+//   `notify(address, size)`: the notice with the texture cache lock (its result, if any, is ignored here).
+//   `count`: map's counters (the statistics are on).
+// Threads: the writing guest thread, on its own pending ranges; the map is shared (atomics) and the notice takes its lock.
+
+/// Before the store, for one range of the write.
+template <class Map, class Notify>
+void TextureNoticeBeforeStore(const Map* map, PendingTextureNotices& pending, std::uint64_t address, std::uint64_t size,
+                              Notify&& notify, TextureNoticeCounters& counters, bool count) {
+    if (map == nullptr) {
+        (void)notify(address, size);
+        return;
+    }
+    // No fence before this test: a stale "quiet" only moves the range to the after-test, which fences.
+    const TextureNoticeBefore before = NoteTextureNotice(
+        pending, address, size,
+        [map](std::uint64_t range_address, std::uint64_t range_size) {
+            return map->AllQuietUnfenced(range_address, range_size);
+        });
+    if (count) {
+        NoteTextureBefore(counters, before);
+    }
+    if (before != TextureNoticeBefore::Noted) {
+        (void)notify(address, size);
+    }
+}
+
+/// After the store (or a failed exclusive store), for every range this thread noted. Returns the ranges told.
+template <class Map, class Notify>
+std::uint32_t TextureNoticeAfterStore(const Map* map, PendingTextureNotices& pending, Notify&& notify,
+                                      TextureNoticeCounters& counters, bool count) {
+    const std::uint32_t noted = pending.count;
+    const std::uint32_t told = CompleteTextureNotices(
+        pending, [] { Map::Fence(); },
+        [map](std::uint64_t range_address, std::uint64_t range_size) {
+            return map != nullptr && map->AllQuietUnfenced(range_address, range_size);
+        },
+        [&notify](std::uint64_t range_address, std::uint64_t range_size) { (void)notify(range_address, range_size); });
+    if (count && noted != 0) {
+        NoteTextureAfter(counters, noted, told);
+    }
+    return told;
+}
+
 } // namespace VideoCommon::DrawShortcuts

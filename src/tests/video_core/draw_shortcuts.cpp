@@ -4,13 +4,17 @@
 // docs/draw-path-plan.md 18.2: the pure decisions and the two statistics lines of video_core/draw_shortcuts.h. Run by
 // tools/frame-stats-harness (the [draw-shortcuts] cases) and by the emulator's test target.
 
+#include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include "video_core/draw_shortcuts.h"
+#include "video_core/quiet_pages.h"
 
 namespace DS = VideoCommon::DrawShortcuts;
 
@@ -389,4 +393,251 @@ TEST_CASE("texture notice: the counters and the CPU write texture notice line", 
           "quiet) 3/s; disagree 1 (must be 0), raced with an arming 2");
     // The rate is per second of the window.
     CHECK(DS::FormatTextureNotice(t, false, 2.0).find("noted 3/s") != std::string::npos);
+}
+
+namespace {
+// docs/critical-path-study.md 10.135 T2-B1: the component of draw_shortcuts.h (TextureNoticeBeforeStore and
+// TextureNoticeAfterStore) driven with the real QuietPages behind a stand-in that logs every fence and bit test, a guest
+// memory of one page seen at one or more device addresses (aliases), and a fake texture owner that arms and reads that
+// memory at a chosen point of the write. The owner's image is CPU-modified while its bits are quiet (that is what the
+// bits mean), so it uploads again at its next use; a notice makes it CPU-modified again.
+struct LoggedOwnerMap {
+    static inline thread_local std::vector<std::string>* log = nullptr;
+    std::unique_ptr<VideoCommon::QuietPages> pages = std::make_unique<VideoCommon::QuietPages>();
+
+    static void Fence() noexcept {
+        if (log != nullptr) {
+            log->push_back("fence");
+        }
+        VideoCommon::QuietPages::Fence();
+    }
+    [[nodiscard]] bool AllQuietUnfenced(std::uint64_t address, std::uint64_t size) const {
+        if (log != nullptr) {
+            log->push_back("test " + std::to_string(address));
+        }
+        return pages->AllQuietUnfenced(address, size);
+    }
+};
+
+/// Where the fake owner arms and reads, relative to the write.
+enum class ArmPoint { Never, BeforeFirstTest, BetweenTestAndStore, BetweenStoreAndCompletion };
+
+struct OwnerWorld {
+    static constexpr std::uint64_t Page = VideoCommon::QuietPages::PageSize;
+    std::vector<std::string> events;
+    LoggedOwnerMap map;
+    std::vector<std::uint8_t> memory = std::vector<std::uint8_t>(Page, 0x11); ///< one guest page
+    std::vector<std::uint64_t> device;     ///< the device addresses of that page (aliases)
+    std::uint64_t image_device{};          ///< the device address the owner's image uses
+    std::vector<std::uint8_t> image_bytes; ///< the owner's copy
+    bool image_cpu_modified = true;
+    std::uint32_t notices = 0;
+    std::uint32_t image_notices = 0; ///< notices over the owner's image
+    DS::PendingTextureNotices pending;
+    DS::TextureNoticeCounters counters;
+
+    OwnerWorld(std::vector<std::uint64_t> device_, std::uint64_t image_device_)
+        : device{std::move(device_)}, image_device{image_device_}, image_bytes{memory} {
+        LoggedOwnerMap::log = &events;
+        for (const std::uint64_t address : device) {
+            const VideoCommon::QuietPages::Range range{address, static_cast<std::size_t>(Page)};
+            REQUIRE(map.pages->SetBatch(map.pages->Epoch(), std::span{&range, 1}));
+        }
+    }
+    ~OwnerWorld() {
+        LoggedOwnerMap::log = nullptr;
+    }
+    OwnerWorld(const OwnerWorld&) = delete;
+    OwnerWorld& operator=(const OwnerWorld&) = delete;
+
+    /// The owner arms its pages (the bit first, as every arming site) and then reads guest memory into its image.
+    void OwnerArmsAndReads() {
+        events.push_back("owner arms and reads");
+        map.pages->Arm(image_device, Page);
+        image_bytes = memory;
+        image_cpu_modified = false;
+    }
+    /// The notice with the texture cache lock: the owner's image over the range becomes CPU-modified.
+    bool Notify(std::uint64_t address, std::uint64_t size) {
+        events.push_back("notify " + std::to_string(address));
+        ++notices;
+        const bool hits = address < image_device + Page && image_device < address + size;
+        if (hits) {
+            image_cpu_modified = true;
+            ++image_notices;
+        }
+        return hits;
+    }
+    void Before(std::uint64_t address, std::uint64_t size) {
+        DS::TextureNoticeBeforeStore(
+            static_cast<const LoggedOwnerMap*>(&map), pending, address, size,
+            [this](std::uint64_t a, std::uint64_t s) { return Notify(a, s); }, counters, true);
+    }
+    std::uint32_t After() {
+        events.push_back("complete");
+        return DS::TextureNoticeAfterStore(
+            static_cast<const LoggedOwnerMap*>(&map), pending,
+            [this](std::uint64_t a, std::uint64_t s) { return Notify(a, s); }, counters, true);
+    }
+    /// One guest write of `bytes` at `offset` of the page, told at every device address of the page; `stored` false is
+    /// an exclusive store that fails. The owner arms and reads at `point`.
+    void Write(std::uint64_t offset, const std::vector<std::uint8_t>& bytes, ArmPoint point, bool stored = true) {
+        if (point == ArmPoint::BeforeFirstTest) {
+            OwnerArmsAndReads();
+        }
+        for (const std::uint64_t address : device) {
+            Before(address + offset, bytes.size());
+        }
+        if (point == ArmPoint::BetweenTestAndStore) {
+            OwnerArmsAndReads();
+        }
+        if (stored) {
+            events.push_back("store");
+            std::copy(bytes.begin(), bytes.end(), memory.begin() + static_cast<std::ptrdiff_t>(offset));
+        }
+        if (point == ArmPoint::BetweenStoreAndCompletion) {
+            OwnerArmsAndReads();
+        }
+        (void)After();
+    }
+    /// The owner's next use: an image CPU-modified uploads again from guest memory.
+    void OwnerUses() {
+        if (image_cpu_modified) {
+            image_bytes = memory;
+            image_cpu_modified = false;
+        }
+    }
+};
+
+const char* ArmPointName(ArmPoint point) {
+    switch (point) {
+    case ArmPoint::Never:
+        return "never";
+    case ArmPoint::BeforeFirstTest:
+        return "before the first test";
+    case ArmPoint::BetweenTestAndStore:
+        return "between the first test and the store";
+    case ArmPoint::BetweenStoreAndCompletion:
+        return "between the store and the completion";
+    }
+    return "?";
+}
+
+constexpr ArmPoint AllArmPoints[] = {ArmPoint::Never, ArmPoint::BeforeFirstTest, ArmPoint::BetweenTestAndStore,
+                                     ArmPoint::BetweenStoreAndCompletion};
+} // namespace
+
+TEST_CASE("texture notice component: an owner that arms and reads at any point of the write ends with the new bytes",
+          "[draw-shortcuts]") {
+    for (const ArmPoint point : AllArmPoints) {
+        INFO(ArmPointName(point));
+        OwnerWorld world{{0x40000}, 0x40000};
+        world.Write(0x10, {0xa1, 0xa2, 0xa3, 0xa4}, point);
+        world.OwnerUses();
+        CHECK(world.image_bytes == world.memory);
+        CHECK(world.image_bytes[0x10] == 0xa1);
+        CHECK(world.pending.count == 0);
+        // The owner that read the old bytes is the one the notice must reach.
+        if (point == ArmPoint::BeforeFirstTest || point == ArmPoint::BetweenTestAndStore) {
+            CHECK(world.notices == 1);
+        }
+    }
+}
+
+TEST_CASE("texture notice component: the owner that armed in between is told after the store, behind the barrier",
+          "[draw-shortcuts]") {
+    OwnerWorld world{{0x40000}, 0x40000};
+    world.Write(0x20, {0x5a}, ArmPoint::BetweenTestAndStore);
+    CHECK(world.events == std::vector<std::string>{"test 262176", "owner arms and reads", "store", "complete", "fence",
+                                                   "test 262176", "notify 262176"});
+    const DS::TextureNoticeTotals t = DS::TakeTextureNotice(world.counters);
+    CHECK(t.noted == 1);
+    CHECK(t.told_after == 1);
+    CHECK(t.quiet_after == 0);
+    // Quiet throughout: one test before, the barrier and one test after, no notice.
+    OwnerWorld quiet{{0x40000}, 0x40000};
+    quiet.Write(0x20, {0x5a}, ArmPoint::Never);
+    CHECK(quiet.events == std::vector<std::string>{"test 262176", "store", "complete", "fence", "test 262176"});
+    CHECK(quiet.notices == 0);
+    CHECK(DS::TakeTextureNotice(quiet.counters).quiet_after == 1);
+}
+
+TEST_CASE("texture notice component: an exclusive store that fails ends with the owner holding guest memory",
+          "[draw-shortcuts]") {
+    for (const ArmPoint point : AllArmPoints) {
+        INFO(ArmPointName(point));
+        OwnerWorld world{{0x40000}, 0x40000};
+        world.Write(0x30, {0xee, 0xef}, point, false);
+        world.OwnerUses();
+        CHECK(world.image_bytes == world.memory);
+        CHECK(world.memory[0x30] == 0x11); // nothing stored
+        CHECK(world.pending.count == 0);   // no range stays pending on the thread
+        if (point == ArmPoint::BetweenTestAndStore || point == ArmPoint::BetweenStoreAndCompletion) {
+            // The same after-test as with a store: the owner that armed in between is told.
+            CHECK(world.notices == 1);
+        }
+    }
+}
+
+TEST_CASE("texture notice component: device aliases of one page get one decision each, past the slots told before",
+          "[draw-shortcuts]") {
+    for (const ArmPoint point : AllArmPoints) {
+        INFO(ArmPointName(point));
+        // Three aliases; the owner's image is on the second.
+        OwnerWorld world{{0x40000, 0x80000, 0xc0000}, 0x80000};
+        world.Write(0x40, {0x77, 0x78}, point);
+        world.OwnerUses();
+        CHECK(world.image_bytes == world.memory);
+        CHECK(world.image_bytes[0x40] == 0x77);
+        if (point == ArmPoint::BetweenTestAndStore) {
+            // Only the armed alias is told, after the store.
+            CHECK(world.notices == 1);
+            CHECK(std::find(world.events.begin(), world.events.end(), "notify " + std::to_string(0x80040)) !=
+                  world.events.end());
+        }
+    }
+    // More aliases than slots: the one past the slots is told before the store, in the order of locked. Its owner either
+    // ends with the new bytes or got the notice; an owner that reads between that notice and the store keeps the old
+    // bytes, the window of locked itself (10.133 T-B2 keeps it for every range told before the store).
+    for (const ArmPoint point : AllArmPoints) {
+        INFO(ArmPointName(point));
+        std::vector<std::uint64_t> aliases;
+        for (std::uint32_t index = 0; index <= DS::PendingTextureNotices::Slots; ++index) {
+            aliases.push_back(0x100000 + std::uint64_t{index} * 0x40000);
+        }
+        OwnerWorld world{aliases, aliases.back()};
+        world.Write(0x8, {0x99}, point);
+        world.OwnerUses();
+        CHECK((world.image_bytes == world.memory || world.image_notices != 0));
+        CHECK(world.image_notices == 1); // past the slots: told before the store whatever the bits say
+        CHECK(DS::TakeTextureNotice(world.counters).overflow == (point == ArmPoint::BeforeFirstTest ? 0u : 1u));
+    }
+    // Past the slots, the alias with the owner's image noted: the owner that armed in between is told after the store.
+    OwnerWorld first{{0x100000, 0x140000, 0x180000, 0x1c0000, 0x200000}, 0x100000};
+    first.Write(0x8, {0x99}, ArmPoint::BetweenTestAndStore);
+    first.OwnerUses();
+    CHECK(first.image_bytes == first.memory);
+    CHECK(first.image_notices == 1);
+}
+
+TEST_CASE("texture notice component: no owner map tells every range, none dropped", "[draw-shortcuts]") {
+    std::vector<std::string> events;
+    DS::PendingTextureNotices pending;
+    DS::TextureNoticeCounters counters;
+    const auto notify = [&](std::uint64_t address, std::uint64_t) {
+        events.push_back("notify " + std::to_string(address));
+        return false;
+    };
+    DS::TextureNoticeBeforeStore(static_cast<const LoggedOwnerMap*>(nullptr), pending, 0x1000, 8, notify, counters,
+                                 true);
+    CHECK(events == std::vector<std::string>{"notify 4096"});
+    CHECK(pending.count == 0);
+    // A range noted while a map existed and completed without one is told, not dropped.
+    pending.ranges[0] = {0x2000, 8};
+    pending.count = 1;
+    events.clear();
+    CHECK(DS::TextureNoticeAfterStore(static_cast<const LoggedOwnerMap*>(nullptr), pending, notify, counters, true) ==
+          1);
+    CHECK(events == std::vector<std::string>{"notify 8192"});
+    CHECK(pending.count == 0);
 }

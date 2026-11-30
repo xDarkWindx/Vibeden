@@ -5148,18 +5148,14 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
         lock_timer.Acquired();
         texture_cache.WriteMemory(addr, size);
     } else if (cpu_write_texture_notice == Core::Policy::CpuWriteTextureNotice::Map) {
-        // No fence before this test: a stale "quiet" only moves the range to the after-test, which fences.
-        const VideoCommon::DrawShortcuts::TextureNoticeBefore before = VideoCommon::DrawShortcuts::NoteTextureNotice(
-            VideoCommon::DrawShortcuts::ThreadTextureNotices(), addr, size,
-            [texture_owner](u64 range_addr, u64 range_size) {
-                return texture_owner->AllQuietUnfenced(range_addr, range_size);
-            });
-        if (VideoCommon::BackStats::Enabled()) {
-            VideoCommon::DrawShortcuts::NoteTextureBefore(VideoCommon::DrawShortcuts::texture_notice_counters, before);
-        }
-        if (before != VideoCommon::DrawShortcuts::TextureNoticeBefore::Noted) {
-            (void)TextureWriteLocked(addr, size, texture_owner);
-        }
+        // 10.135 T2-B1: the flow is the component of draw_shortcuts.h, with this owner map and the locked notice.
+        VideoCommon::DrawShortcuts::TextureNoticeBeforeStore(
+            static_cast<const VideoCommon::QuietPages*>(texture_owner), VideoCommon::DrawShortcuts::ThreadTextureNotices(),
+            addr, size,
+            [this, texture_owner](u64 range_addr, u64 range_size) {
+                return TextureWriteLocked(range_addr, range_size, texture_owner);
+            },
+            VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());
     } else {
         // Verify: what map's before-test would see (fenced here, as the after-test would be), then the path of locked
         // with the classification; an image to mark while the bits still say quiet (asked again under the lock, where no
@@ -5191,24 +5187,17 @@ bool RasterizerVulkan::OnCPUWrite(DAddr addr, u64 size) {
 
 void RasterizerVulkan::CompleteCPUWrite() {
     // docs/critical-path-study.md 10.133 T2, the after-test: the guest's store is in memory (or an exclusive store failed).
-    // The owner map is created before any guest thread runs and never freed; a null one (no Vulkan session) tells every
-    // noted range, so none is dropped.
+    // The flow is the component of draw_shortcuts.h (10.135 T2-B1). The owner map is created before any guest thread runs
+    // and never freed; a null one (no Vulkan session) tells every noted range, so none is dropped.
     VideoCommon::QuietPages* const owner = VideoCommon::SessionOwnerQuietPages(VideoCommon::QuietOwner::Texture);
     device_memory.BeginDeferredCachedUpdates(); // as OnCPUWrite: an unmap waits for this notice
     SCOPE_EXIT {
         device_memory.EndDeferredCachedUpdates();
     };
-    VideoCommon::DrawShortcuts::PendingTextureNotices& pending = VideoCommon::DrawShortcuts::ThreadTextureNotices();
-    const u32 noted = pending.count;
-    const u32 told = VideoCommon::DrawShortcuts::CompleteTextureNotices(
-        pending, [] { VideoCommon::QuietPages::Fence(); },
-        [owner](u64 range_addr, u64 range_size) {
-            return owner != nullptr && owner->AllQuietUnfenced(range_addr, range_size);
-        },
-        [this, owner](u64 range_addr, u64 range_size) { (void)TextureWriteLocked(range_addr, range_size, owner); });
-    if (VideoCommon::BackStats::Enabled()) {
-        VideoCommon::DrawShortcuts::NoteTextureAfter(VideoCommon::DrawShortcuts::texture_notice_counters, noted, told);
-    }
+    (void)VideoCommon::DrawShortcuts::TextureNoticeAfterStore(
+        static_cast<const VideoCommon::QuietPages*>(owner), VideoCommon::DrawShortcuts::ThreadTextureNotices(),
+        [this, owner](u64 range_addr, u64 range_size) { return TextureWriteLocked(range_addr, range_size, owner); },
+        VideoCommon::DrawShortcuts::texture_notice_counters, VideoCommon::BackStats::Enabled());
 }
 
 bool RasterizerVulkan::TextureWriteLocked(DAddr addr, u64 size, VideoCommon::QuietPages* owner, bool* still_quiet) {
