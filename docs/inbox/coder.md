@@ -5,8 +5,7 @@ Usuário, 2026-11-30: desserializar independente do ganho. Todo pacote entra com
 
 Deltas de `critical-path-study.md` 10.135, que aceita os seis [B] do parecer 10.134. Em ordem, um por vez:
 
-1. **Delta do F1** (F1-B1 e F1-B2): `coalesced_pending` e `coalesced_count` atômicos, a regra de quem anexa escrita no
-   header, a guarda antes da leitura na release que soma; o teste dos dois sinais em paralelo sob ThreadSanitizer.
+1. Delta do F1 entrou no `dev` (cherry-pick de `7da06a7e`, `909e789e`).
 2. **Delta do Q1** (Q1-B1): a escolha entre publicar e adiar vira parâmetro de `CounterReportAt`; o report postado
    leva a decisão no pacote. Depois do delta do F1.
 3. **Delta do B2** (B2-B1 e B2-B2): só posta com faixas contíguas e mapa da mesma geração; o teste de página de lista
