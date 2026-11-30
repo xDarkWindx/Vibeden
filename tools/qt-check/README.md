@@ -21,7 +21,11 @@ tool could not run (missing package or header, failed fetch, `uic` failure, bad 
 `JOBS` (positive integer only), a file that does not exist, a failed `xargs`, a file left without a result, or any other
 internal error of the script). A missing dependency is always an explicit exit 2 before any compile, never a skipped file.
 
-Compiler warnings are off (`-fsyntax-only` without `-W`): only errors count. A `.h` passed explicitly with `-- file.h`
+With `clang++` on the PATH (18 tested) the tool compiles with it and turns two warnings into errors, the two MSVC
+errors of the project's `/we` list that reached the user's build on 2026-11-30: a local or parameter hiding a member,
+another local or a global (C4456 to C4459, `-Werror=shadow`) and an unused lambda capture (C5233,
+`-Werror=unused-lambda-capture`); a temporary mutant of each failed the check. Without `clang++` it is g++ with every
+warning off, and the total line names which ran. Other warnings stay off: only errors count. A `.h` passed explicitly with `-- file.h`
 is checked as a header on its own (it must include what it uses); the default set and `<base>` never add headers.
 
 Measured on 2026-11-29 (4 cores, g++ 13.3, Qt 6.4.2): 23 files in 36 s (default set, warm cache; 49 s the first time

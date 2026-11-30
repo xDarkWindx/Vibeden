@@ -18,7 +18,11 @@
 #        JOBS            parallel compiles, a positive integer (default: number of cores)
 # Exit:  0 every file ok; 1 at least one file failed; 2 the tool could not run (dependency, fetch, uic, arguments,
 #        JOBS, an internal failure of the runner itself).
-# Needs: g++ (13 tested), curl, Python 3, pkg-config and
+# Warnings: with clang++ on the PATH (18 tested) the compile also fails on the two MSVC errors of the project's /we
+#        list that g++ cannot see the same way and that reached the user's build (2026-11-30): a local hiding a
+#        member, another local or a global (C4456-C4459, clang -Wshadow) and an unused lambda capture (C5233).
+#        Without clang++ it is g++ with no extra warning, and the final line says so.
+# Needs: g++ (13 tested) or clang++, curl, Python 3, pkg-config and
 #        apt-get install -y qt6-base-dev qt6-base-dev-tools qt6-charts-dev libsimpleini-dev nlohmann-json3-dev \
 #                           libssl-dev libboost-dev
 set -eu
@@ -64,7 +68,7 @@ if [ "${1:-}" = "--one" ]; then
     rm -f "$res"
     status=0
     # shellcheck disable=SC2086
-    g++ -std=c++20 -fsyntax-only -fPIC $QC_DEFINES \
+    $QC_CXX -std=c++20 -fsyntax-only -fPIC $QC_WARN $QC_DEFINES \
         -I"$root/src" -I"$root/src/yuzu" -I"$root/externals/glad/include" -I"$gen" -I"$inc" \
         -I"$QC_FROZEN/include" -I"$QC_SDL/include" -I"$QC_HTTPLIB" $QC_QTF "$root/$f" >"$log" 2>&1 || status=$?
     if [ "$status" -eq 0 ]; then
@@ -135,6 +139,16 @@ qt_defs=$(sed -n '/^target_compile_definitions(qt_common PUBLIC$/,/^)/p' src/qt_
 [ -n "$qt_defs" ] || die "no QT_* definitions found in src/qt_common/CMakeLists.txt (the block layout changed; update the sed in run.sh)"
 echo "$qt_defs" | grep -qx 'QT_USE_QSTRINGBUILDER' ||
     die "QT_USE_QSTRINGBUILDER is not in the qt_common PUBLIC definitions; read the CMake file and fix run.sh"
+if command -v clang++ >/dev/null 2>&1; then
+    QC_CXX=clang++
+    QC_WARN="-Wno-nullability-completeness -Werror=shadow -Werror=unused-lambda-capture"
+    QC_NOTE="clang++ with the MSVC shadowing and lambda-capture errors"
+else
+    QC_CXX=g++
+    QC_WARN=""
+    QC_NOTE="g++ without clang++: shadowing and lambda captures not checked"
+fi
+export QC_CXX QC_WARN
 QC_DEFINES="$EXTRA_DEFINES $(echo "$qt_defs" | sed 's/^/-D/' | tr '\n' ' ')"
 
 # ----- dependencies: pinned to cpmfile.json, fetched file by file (the session proxy refuses archives) --------
@@ -283,7 +297,7 @@ for f in $files; do
         nlost=$((nlost + 1))
     fi
 done
-echo "qt-check: $nok ok, $nfail fail, $((nok + nfail + nlost)) files, $(( $(date +%s) - start )) s (logs in $logs)"
+echo "qt-check: $nok ok, $nfail fail, $((nok + nfail + nlost)) files, $(( $(date +%s) - start )) s, $QC_NOTE (logs in $logs)"
 # A file without a result is the runner's failure, not the file's: exit 2, never a quiet 1 or a 0.
 [ "$nlost" -eq 0 ] || die "$nlost file(s) without a result: the runner was interrupted, see $logs"
 [ "$nfail" -eq 0 ]
