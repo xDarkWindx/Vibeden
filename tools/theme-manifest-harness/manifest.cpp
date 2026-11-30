@@ -928,11 +928,14 @@ int main() {
         const auto rt = ParseChoice(FormatChoice(c));
         check(std::holds_alternative<ThemeChoice>(rt) && std::get<ThemeChoice>(rt) == c,
               "ThemeChoice round-trips uiOptions and libraryOptions");
+        // v1 JSON never survived the ini (quotes stripped), so it is reported and Classic is used.
         const auto v1 = ParseChoice(R"({"v":1,"ui":"classic","uiVariant":"","library":"classic","libraryVariant":""})");
-        check(std::holds_alternative<ThemeChoice>(v1) &&
-                  std::get<ThemeChoice>(v1).ui_options.empty() &&
-                  std::get<ThemeChoice>(v1).library_options.empty(),
-              "ThemeChoice keeps v1 JSON compatibility");
+        check(std::holds_alternative<ChoiceError>(v1), "ThemeChoice reports a v1 JSON value");
+        for (const char* bad : {"v2|ui=a|uiv=|uio=|lib=a|libv=", "v2|ui=a|uiv=|uio=|lib=a|libv=|libo=|x=1",
+                                "v2|ui=a|ui=b|uiv=|uio=|lib=a|libv=", "v2|ui=a|uiv=|uio=g|lib=a|libv=|libo=",
+                                "v2|ui=a|uiv=|uio=g:a+g:b|lib=a|libv=|libo=", "v3|ui=a|uiv=|uio=|lib=a|libv=|libo="}) {
+            check(std::holds_alternative<ChoiceError>(ParseChoice(bad)), bad);
+        }
     }
 
     // 4a-B2: aspect breakpoints & height-only crossing

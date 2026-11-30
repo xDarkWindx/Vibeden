@@ -26,8 +26,11 @@ struct ChoiceError {
     std::string message;
 };
 
-// The saved appearance preference is one versioned JSON object:
-// {"v":1,"ui":"classic","uiVariant":"","library":"classic","libraryVariant":""}
+// The saved appearance preference is one versioned line of IDs and separators only:
+// v2|ui=studio|uiv=titles|uio=scheme:dark|lib=classic|libv=|libo=
+// It holds no '"', '\\' or "//", because frontend_common/config.cpp strips quotes and rewrites
+// backslashes and double slashes on the way through the ini; IDs are [a-z0-9-] so '|', '=', ':'
+// and '+' (between options) never occur inside them.
 [[nodiscard]] std::string FormatChoice(const ThemeChoice& choice);
 
 // An empty text is the default choice (nothing saved yet). Any other text must parse, or the result

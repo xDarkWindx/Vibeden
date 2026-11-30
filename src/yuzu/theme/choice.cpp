@@ -4,13 +4,11 @@
 #include "yuzu/theme/choice.h"
 
 #include <algorithm>
-
-#include <nlohmann/json.hpp>
+#include <array>
+#include <vector>
 
 namespace DesktopTheme {
 namespace {
-
-using Json = nlohmann::json;
 
 bool ValidId(std::string_view id) {
     return !id.empty() && std::ranges::all_of(id, [](char c) {
@@ -18,73 +16,90 @@ bool ValidId(std::string_view id) {
     });
 }
 
+std::vector<std::string_view> Split(std::string_view text, char separator) {
+    std::vector<std::string_view> parts;
+    std::size_t begin = 0;
+    while (true) {
+        const auto end = text.find(separator, begin);
+        parts.push_back(text.substr(begin, end == std::string_view::npos ? end : end - begin));
+        if (end == std::string_view::npos) {
+            return parts;
+        }
+        begin = end + 1;
+    }
+}
+
+std::string FormatOptions(const std::map<std::string, std::string>& options) {
+    std::string out;
+    for (const auto& [group, value] : options) {
+        if (!out.empty()) {
+            out += '+';
+        }
+        out += group + ':' + value;
+    }
+    return out;
+}
+
+bool ParseOptions(std::string_view text, std::map<std::string, std::string>& out) {
+    if (text.empty()) {
+        return true;
+    }
+    for (const auto pair : Split(text, '+')) {
+        const auto colon = pair.find(':');
+        if (colon == std::string_view::npos) {
+            return false;
+        }
+        const auto group = pair.substr(0, colon);
+        const auto value = pair.substr(colon + 1);
+        if (!ValidId(group) || !ValidId(value) ||
+            !out.emplace(std::string(group), std::string(value)).second) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::string FormatChoice(const ThemeChoice& choice) {
-    Json object{{"v", 1},
-                {"ui", choice.ui_id},
-                {"uiVariant", choice.ui_variant},
-                {"library", choice.library_id},
-                {"libraryVariant", choice.library_variant}};
-    if (!choice.ui_options.empty()) {
-        object["uiOptions"] = choice.ui_options;
-    }
-    if (!choice.library_options.empty()) {
-        object["libraryOptions"] = choice.library_options;
-    }
-    return object.dump();
+    return "v2|ui=" + choice.ui_id + "|uiv=" + choice.ui_variant +
+           "|uio=" + FormatOptions(choice.ui_options) + "|lib=" + choice.library_id +
+           "|libv=" + choice.library_variant + "|libo=" + FormatOptions(choice.library_options);
 }
 
 std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
     if (text.empty()) {
         return ThemeChoice{};
     }
-    const auto json = Json::parse(text, nullptr, /*allow_exceptions=*/false);
-    if (!json.is_object()) {
-        return ChoiceError{"Appearance preference is not a JSON object"};
-    }
-    const auto version = json.find("v");
-    if (version == json.end() || !version->is_number_integer() || *version != 1) {
+    const auto fields = Split(text, '|');
+    // v1 was JSON, which the ini layer corrupted (quotes stripped), so it is not read back.
+    if (fields.front() != "v2") {
         return ChoiceError{"Unsupported appearance preference version"};
     }
+    std::map<std::string_view, std::string_view> values;
+    for (std::size_t i = 1; i < fields.size(); ++i) {
+        const auto eq = fields[i].find('=');
+        if (eq == std::string_view::npos ||
+            !values.emplace(fields[i].substr(0, eq), fields[i].substr(eq + 1)).second) {
+            return ChoiceError{"Appearance preference has a malformed or repeated field"};
+        }
+    }
+    constexpr std::array<std::string_view, 6> keys{"ui", "uiv", "uio", "lib", "libv", "libo"};
+    if (values.size() != keys.size() ||
+        !std::ranges::all_of(keys, [&](std::string_view k) { return values.contains(k); })) {
+        return ChoiceError{"Appearance preference has a missing or unknown field"};
+    }
     ThemeChoice choice;
-    const auto read = [&](const char* key, std::string& out, bool required_id) -> bool {
-        const auto it = json.find(key);
-        if (it == json.end() || !it->is_string()) {
-            return false;
-        }
-        out = it->get<std::string>();
-        return !required_id || ValidId(out);
-    };
-    const auto read_options = [&](const char* key,
-                                  std::map<std::string, std::string>& out) -> bool {
-        const auto it = json.find(key);
-        if (it == json.end()) {
-            return true;
-        }
-        if (!it->is_object()) {
-            return false;
-        }
-        for (const auto& [group, value] : it->items()) {
-            if (!ValidId(group) || !value.is_string()) {
-                return false;
-            }
-            const auto selected = value.get<std::string>();
-            if (!ValidId(selected)) {
-                return false;
-            }
-            out.emplace(group, selected);
-        }
-        return true;
-    };
+    choice.ui_id = values["ui"];
+    choice.ui_variant = values["uiv"];
+    choice.library_id = values["lib"];
+    choice.library_variant = values["libv"];
     // Variants may be empty (the base layout) but must be valid IDs when present.
-    if (!read("ui", choice.ui_id, true) || !read("library", choice.library_id, true) ||
-        !read("uiVariant", choice.ui_variant, false) ||
-        !read("libraryVariant", choice.library_variant, false) ||
+    if (!ValidId(choice.ui_id) || !ValidId(choice.library_id) ||
         (!choice.ui_variant.empty() && !ValidId(choice.ui_variant)) ||
         (!choice.library_variant.empty() && !ValidId(choice.library_variant)) ||
-        !read_options("uiOptions", choice.ui_options) ||
-        !read_options("libraryOptions", choice.library_options)) {
+        !ParseOptions(values["uio"], choice.ui_options) ||
+        !ParseOptions(values["libo"], choice.library_options)) {
         return ChoiceError{"Appearance preference has a missing or invalid field"};
     }
     return choice;
