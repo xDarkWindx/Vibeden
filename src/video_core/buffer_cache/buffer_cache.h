@@ -69,8 +69,9 @@ BufferCache<P>::BufferCache(Tegra::MaxwellDeviceMemoryManager& device_memory_, R
         // non-OpenGL path; with the policy at `lock` no object exists, the tracker has no pointer to one and
         // ChangeRegister tests a null pointer: nothing else changes.
         if (Core::Policy::Session().held_write_answer_mirror) {
-            held_write_mirror = std::make_unique<VideoCommon::HeldWriteMirror>();
-            memory_tracker.SetHeldMirror(held_write_mirror.get());
+            // 10.140 (U1): the page ledger's mirror, empty here (the session lifecycle cleared it, or it is new).
+            held_write_mirror = VideoCommon::session_page_ledger.AttachHeldWriteMirror();
+            memory_tracker.SetHeldMirror(held_write_mirror);
             LOG_INFO(HW_GPU,
                      "[HeldWriteAnswer] held_write_answer=mirror: a guest write whose 4 KiB pages all carry a bit of the "
                      "lock-free mirror (GPU-modified, registered, not a list page) is answered held without the buffer "

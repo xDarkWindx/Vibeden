@@ -1060,8 +1060,9 @@ private:
     /// docs/draw-path-plan.md 11 (E2a): the lock-free copy of the "held" answer of OnCPUWrite, with the policy
     /// held_write_answer=mirror on a backend that has the reader (Vulkan); null with `lock`, and then nothing is kept.
     /// Written under `mutex` (the tracker's words, ChangeRegister, RegisterGpuWrittenListPages), read by guest threads
-    /// through HeldWriteMirrorCovers without it. Created in the constructor, before any other thread can call.
-    std::unique_ptr<VideoCommon::HeldWriteMirror> held_write_mirror;
+    /// through HeldWriteMirrorCovers without it. Taken in the constructor, before any other thread can call; owned by the
+    /// page ledger (critical-path-study.md 10.140 U1), which outlives this cache.
+    VideoCommon::HeldWriteMirror* held_write_mirror{};
     /// docs/draw-path-plan.md 32.30 item 2 (BC-G1): the geometry memos, keyed by the cache's existing `binding_epoch`
     /// below (bumped on CreateBuffer, ChangeRegister and DeleteBuffer).
     VideoCommon::GeometryBindingMemo::UpdateMemo<Binding> geometry_update_memo;
