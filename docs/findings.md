@@ -7,8 +7,7 @@ apaga: ganha "**retirada:**" e o motivo. Rótulo que não está no doc citado es
 
 Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 
-**Primeira versão (2026-11-14):** leitura dos docs conferida por script e amostra (170 de 181 linhas batem; nas
-11, 5 números buscados e achados). Fork citado por commit ou nota de versão: `hipótese`. Na dúvida, vale a seção citada.
+**Primeira versão (2026-11-14):** conferida por script e amostra (170 de 181 linhas batem). Fork citado por commit ou nota de versão: `hipótese`. Na dúvida, vale a seção citada.
 
 ## Desempenho: onde o tempo vai
 
@@ -167,7 +166,7 @@ Para achar: `grep -n -i '<palavra>' docs/findings.md`.
 | Reports e fences sem alocação (3965ffbd, 5944a098, ed74cb00) dão quanto? | As mensagens não citam número; o "45 → 50 FPS" do ledger vem de combinar com c338269b; não temos (std::function aloca no MSVC). | hipótese | `history/speed-survey-2026-11-14.md` 2; Fritchii `3965ffbd` |
 | Fixar frente e trás cada uma num núcleo físico ajuda? | Referência (7800X3D, Lake Hylia): 51,3 → 55,6 FPS, pior janela 28,8 → 53,8; só Windows; diff lido e portado como `gpu_thread_placement=pin` (`draw-path-plan.md` 34.3), A/B devido. | hipótese | `history/speed-survey-2026-11-14.md` 16.3; `speed-round.md` V5; Fritchii `bcb57076` |
 | Timer de alta resolução na thread de timing resolve algo? | Um jogador relatou 30-40 → 50 FPS no Windows 11 (não medido pelo autor); não temos (~70 linhas). | hipótese | `history/speed-survey-2026-11-14.md` 11; Fritchii `5e8db75a` |
-| Há atrito oculto entre threads da GPU? | **retirada:** false sharing e CPU sets sem efeito. Real: VIDS desligado em todo NVIDIA (bug de versão), `uploads` nativo sem fim, flags presas. | verificado | `critical-path-study.md` 10.121 |
+| Há atrito oculto entre threads da GPU? E a RFC externa? | **retirada:** false sharing e CPU sets sem efeito. Real: VIDS desligado (bug de versão), `uploads` nativo sem fim, flags presas. RFC: UBO na render e `lazy_cut` caem; sem tetos. | verificado | `critical-path-study.md` 10.121, 10.122 |
 | Despachos dimensionados pela GPU (INDIRECT_GRID) valem? | Lake Hylia 49,0 → 51,1 FPS na referência; não temos; grande, mexe em frente e trás. | hipótese | `history/speed-survey-2026-11-14.md` 16.5; Fritchii `3606d26f` |
 | Os tetos do coletor de texturas da referência apontam para o mesmo lado? | Não: 669751e2 e 78f38e07 sobem o teto em placas ≥10 GiB (RTX 5080 53,0 → 58,7 FPS), c43b2932 e 5b970411 baixam (VRAM 10 → ~6 GB); dependem da placa. | hipótese | `history/speed-survey-2026-11-14.md` 15; Fritchii `78f38e07`, `5b970411` |
 | A referência pré-compila e liga pipelines por bibliotecas? | Sim: cache v2 com binários do driver (Lichii #1036), pipelines por GPL (ligado na NVIDIA), pré-compilação por receita (~0,7 s → 40-70 ms por shader novo), tradução assíncrona (7,5 → 4,4 s na GPU thread). | hipótese | `perf-ledger.md` 6, itens 19-20; 6.1 "shaders (P7)"; Fritchii `a5de5055`; Lichii `0ab7736` |

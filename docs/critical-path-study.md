@@ -17,6 +17,7 @@ hipóteses de partida do estudo 3 (9.3 de 2026-11-25) estão no registro `histor
 | Spans de draw por thread | `aprovado`; os dois grupos aparecem no log do Windows em 10.99 | 10.95, 10.96, 10.99, 10.105 |
 | D1 (integridade das cópias da GPU) | `bloqueado` para fechamento. O Ocarina registrou sobreposições que ficam fora da comparação de integridade. A aplicação extra por quadro foi retirada | 10.44, 10.50, 10.52, 10.55, 10.67 |
 | Páginas voláteis de buffer | `em desenho`; limite de 16 ms removeu a queda grande, sem ganho frente ao controle histórico | 10.111 a 10.113, 10.115, 10.116 |
+| Desserialização (RFC externa) | `aberto`; conferida no código, ordem em quatro passos; começa pelas medidas sem código (Etapa 0) | 10.122 |
 
 ## 9. Estudo 3 (2026-11-25): o quadro da base nova de cima para baixo, antes do próximo corte (CP-8)
 
@@ -3352,3 +3353,119 @@ frente respeita `EDEN_MME_JIT=0`) e `8dcbeb8d` (o fim de um laço de `DrawArrayI
 | D15 | Leituras lentas do núcleo do jogo: armadilhas seletivas sob `trap-early`; geração por página | `CPUCore_0` lendo páginas em cache | 10.119 |
 | D16 | `RingCapacity` 64 → 128 (também dimensiona os `PostedSlot`), depois da medida do `e2-2` | anel cheio no FE | 10.119 |
 | D17 | Checagem de VIDS da Intel: mesmo erro de formato, limiar no formato da Intel a definir | sem placa para conferir | 10.120 |
+
+### 10.122 Plano de desserialização: conferência da RFC externa e ordem (planejador, 2026-11-30; sobre `97a8962c`)
+
+**De onde vem.** Quarta rodada da análise externa (10.118 a 10.120), agora como RFC (`vibeden_pipeline_redesign.md`, na
+conversa; escrita sobre `9a50197f`, `ecdbd9d8` e `362d3c94`). Tese: no FE nenhuma thread satura (trás 22,3 de 37,4 ms,
+render 12,1, frente 12,6, jogo 21,9; relato, uma captura), então o quadro é espera em cadeia, e o caminho é tirar
+espera e passar trabalho da trás à render. Conferida no código de hoje por três subagentes (um por bloco) e por
+amostra minha em cada bloco; os números da RFC não foram conferidos aqui.
+
+**A base de medida da RFC tem quatro furos (verificado nos docs):**
+- "`EDEN_IDLE_SUBMIT_US=300` piorou 36,2 → 37,4 ms": a partida tinha cinco chaves juntas (`e2-2`, `CONSUMED_EARLY`,
+  `IDLE_SUBMIT_US`, `NVIDIA_VIDS`, `VIEW_SHARED_FLAGS`), uma partida por braço, ruído do FE 0,7 a 0,9 ms (10.52). Não
+  se atribui a uma chave.
+- O alvo de 18,2 ms é o Fritchii v6.5 no **Ocarina** (tabela 1.1 da RFC); não há medida da referência no FE com o mod.
+- "Bolha = quadro − trás" é a conta de `performance-roadmap.md` 4, item 4: fecha por coincidência.
+- As esperas de kernel citadas (frente 431 ms/s na trás, trás 214, 44 pelos núcleos) são as de 9.5 (`a8e735fa`,
+  2026-11-26): antes do mod `60 FPS` e de tudo o que entrou desde então. O grafo de espera de hoje não foi medido.
+
+**A direção confere com o que já se mediu aqui:** ficou o que tirou espera entre threads (`trap-early`,
+`inline_upload_runs`, `EXACT_QUERY_FLUSH`); o que moveu trabalho empatou (E2-1, E2-3; 10.108). O plano segue a
+primeira metade da tese e segura a segunda.
+
+**Item a item** (veredito: verificado em `97a8962c`, salvo onde dito):
+
+| RFC | Veredito no código | Já medido ou feito | Destino |
+| --- | --- | --- | --- |
+| 3, B1 a B9 | B1, B2, B4, B5, B8, B9 já entraram; B3 em outra forma (padding zerado, não compactado); B7 não ocorre nesta máquina; B6 sem caso dado | 10.120, 10.121 | nada; B6 pede o caso |
+| 4.1 `OnCPUWrite` sem trava | causa confere (`PlanHeldWrite`, `RasterizerVulkan::OnCPUWrite`). **Protocolo inseguro como escrito:** sob a trava, `BufferCache::OnCPUWrite` também derruba keeps de UBO (`NoteUniformWrite`), retira proveniência de palavra de lista, subtrai de `early_landed` e mexe em palavras `u64` comuns do `WordManager`; há janela de escrita perdida (a trás consome o bit e reprotege entre o `fetch_or` do núcleo e a desproteção); `GPU_MOD` não sai de `SessionGpuWrittenPages` (`CopyBuffer` marca o destino inteiro só no tracker) | `EXP35` zerou a espera e o quadro do FE empatou, cauda melhor (10.110); "devolver ao fastmem" rejeitado (10.65.1); EXP35-B1 (10.85) | **C1**, depois de M7 |
+| 4.2 lock do `TryPostDraw`, pré-teste no `CaptureHandles` | o lock já saiu (`c62222c9`); o pré-teste é `EDEN_CAPTURE_FAST=1` | grupo de 10.108 | grupo do testador |
+| 4.3 `Finish` fora das travas | cadeia confere (`CaptureHandles` → `LendDraw` → `PrepareDraw` → `DownloadBufferMemory` com as duas travas); `SubmitForHostRead`, `WaitForHostRead` e a fila `read_downloads` existem. Risco: coletada, a faixa deixa de ser GPU-modified; escrita do jogo na janela é aplicada direto e o pouso a cobre com bytes velhos | `EDEN_SPECULATIVE_HANDLES=1` (`afa2b149`) tira a mesma espera | M5, depois **C2** |
+| 4.4 A (pousar antes do orçamento) | confere; o descarte é limite (bytes seguem GPU-modified e armados), `read_early_dropped` não separa fila de bytes | — | **X2** |
+| 4.4 B e C | guardas deliberados: escrita tomada por `Gather` fica em `thread_local` de outra thread, sem endereço a filtrar; pouso parcial marcaria `early_landed` errado | D1 (10.47, 10.67) | cai |
+| 4.5 `WordManager`, `FenceManager` | leitura confere; `Read<T>` já feito (`da11bf9a`); pular as travas do `PopAsyncFlushes` pede sinal sem trava que não existe | D5, D6 | `parado` até um perfil dar ≥ 1 ms |
+| 4.6 armadilhas de leitura | não conferido nesta rodada | D15 | fica em D15 |
+| 4.7 páginas sempre sujas | é a sonda das páginas voláteis | 131 ms com ela; empate com o limite de 16 ms (10.115, 10.116) | cai como está; valem os [B] de 10.113 |
+| 5.1 corte sem a render | confere: `WaitListCutSlow` espera com `front_waiting_drain` e termina em `WaitForRenderAtDrain`; os bits de página são postos pela trás. `NoteQueuedRelease` sobe até a posição da liberação, não até `write_position`; todo bit de sync sobe (`NoteListCut`). `cut_ticks` para antes da espera da render: esse tempo não tem contador. `min(pos, last_gpu_producer_pos)`: o rastreador não existe | teto 0,0 ms no FE com `gpu_written_lists=off` (9.4), no teto de 30 FPS; D7 | M1, depois **X3** |
+| 5.2 QMD na frente | fluxo confere (`PlaceUpload` descarta os bytes → `Waited` → `Behind` → dreno). "Copia e refaz o mapa a cada retomada": **falso**, `CopyStatesFrom` é incremental (janela de 4.096) | D10 | contar antes (**C4**) |
+| 5.3 cadência da trás | constantes conferem (256, 8, `AfterIdle` 8, giro 8.192); a releitura de `published` já existe no topo do laço; sem chave | — | **X1** |
+| 5.4 `FrontTakeListDraw` | cai sempre em `MacroOnBack` (`on_back` fixo); a forma `owner.Any()` é de risco baixo, a por registrador não (não há conjunto de leitura da macro) | D2 | **X4** |
+| 5.5 `lazy_cut` | **infundado:** os bits só existem depois que a trás roda o produtor, e o corte é o que garante isso antes de classificar | — | cai; o teto é M1 |
+| 6.1 `e2-2` padrão, anel 128 | `e2-2` segue `off`; "validado" não: quadro no ruído em 10.52. `alignas` e `notify` condicional já feitos (`94a99458`). Anel: `PostedSlot` leva cópia de registradores | D16 | M3; **X5** se o `draw slot` pesar |
+| 6.2 upload inline | já passa sem alcançar com as páginas quietas (`AllQuiet`); os pacotes novos não existem | D9 | **C3** |
+| 6.2 fence, cópia, DMA | todos alcançam a render antes; fence tem efeito visível ao jogo (semáforo, syncpoint) | o Fritchii posta esses (`ONEF_LEAN`, `findings.md`) | **C3** |
+| 6.2 `QueryHeldWriteMirror` | `CatchUpRender` volta na hora para thread que não é trás nem frente | — | cai: sem efeito |
+| 6.2 `FlushCommandsBatched` | **inseguro como escrito:** o `if` lê `draw_counter`, que a render escreve enquanto toca (`MaybeSubmitAfterPlay`) | — | cai |
+| 6.3 UBO copiado na render | **premissa cai:** o guarda de escrita (`render_pages.h`) só cobre página de imagem, shader, pool e query. A escrita seguinte da trás no mesmo cbuf chegaria antes da leitura da render; marcar a página faria toda escrita alcançar a render | a referência deixa a metade de buffers na trás (`draw-path-plan.md` 32.171); E2-3 empatou | cai |
+| 6.4 dispatch na render | as peças só existem para draw; o scheduler grava de uma thread só | teto 0,3 a 0,5 ms (10.65.3) | `parado` |
+| 6.5 `FillStages` | varre 5 × 32, não 6 × 18; pular a cópia de `draw_state` deixa a vista da render velha | E2-1 sem ganho (10.39, 10.52) | cai |
+| 6.6 submit ocioso | o padrão já é 100 µs; `record_serial` não é atômico | — | M2 |
+| 6.6 `NATIVE_FLUSH_DRAWS` | já é `EDEN_FLUSH_DRAWS`; `RenderPeriodicFlush` foi apagado com ganho zero (10.108) | — | M4 |
+| 6.6 `DispatchWork` com o gate recusado | é a janela em que a trás prepara: `UNREACHABLE` de duas threads no scheduler | — | cai |
+| 6.7 `occl-lean` | — | medido e apagado (10.73) | cai; D8 só reabre com dado novo |
+| 6.7 WFI por valor, gather | não conferidos de novo | D1, D3 | ficam |
+| 7.1 bindless | não conferido; sem teto | — | `backlog.md` |
+| 7.2 clang e PGO | — | Clang sem ganho; PGO fora da régua (`plan.md` 4) | cai |
+
+**Ordem.** Nada de contrato antes de o teto aparecer na base de hoje (`AGENTS.md` 4.2).
+
+1. **Etapa 0, medidas sem código** (build do `dev` de hoje, `Release`, `medio`; FE na praça com o mod `60 FPS`, pares
+   alternados contra o padrão, **uma chave por braço**; no Ocarina, embaixo da sacada, só M2 a M4 e M6):
+   - **M1** `EDEN_POLICY=gpu_written_lists=off`, só no FE (lá não há página de lista; imagem igual em 9.4): teto de
+     todo o corte de lista (5.1 e 5.5 juntos).
+   - **M2** `EDEN_IDLE_SUBMIT_US=50` e `=300`. **M3** `EDEN_CONSUMED_EARLY=1`; `e2_samples_budget=e2-2`.
+     **M4** `EDEN_FLUSH_DRAWS=256` e `=384`. **M5** `EDEN_SPECULATIVE_HANDLES=1` (o braço C de 10.108): teto de 4.3.
+   - **M6** `render_thread=off` contra `on` (pedido de 10.109, ainda aberto): diz se a render se paga.
+   - **M7** ETL de trocas de contexto com admin (usuário), FE com o mod e Ocarina, padrão: quem espera quem hoje.
+   - De cada partida: quadro e cauda pelo CSV, `Threads:`, `Back thread`, `Render thread` (alcances por sítio),
+     `Split drains by caller`, `Cache locks`.
+2. **Etapa 1, experimentos baratos** (`AGENTS.md` 4.1: `getenv`, desligado, uma linha de log, `msvc-check` e os
+   harnesses que já cobrem; um build, medidos em grupo e separados só com regressão):
+   - **X1** giro e publicação da trás por número (giro 8.192, `PublishEvery`, piso pós-dreno, `AfterIdle`). Move:
+     `back idle episodes/s` e o giro da trás. Previsto 0 a 1 ms (hipótese: giro não é trabalho do caminho crítico).
+   - **X2** `RecordEarlyDownloads` pousa os prontos antes do orçamento; `read_early_dropped` separado por causa.
+     Move: descartes/s e `Read back wait`. Previsto 0 a 0,5 ms.
+   - **X3** corte sem a render (`front_waiting`, sem `WaitForRenderAtDrain`, com `ThrowIfFatalHalt`) e o contador do
+     tempo que essa espera custa hoje. Só entra se M1 der ≥ 1 ms no FE, ou pelo Ocarina (149 ms/s de corte, 10.1).
+     Relaxado declarado: report que a render grava e o jogo usa como palavra de lista seria lido velho (sem caso).
+     Antes do pedido, conferir o `NoteSync` da referência. Imagem: Ocarina e Bananza.
+   - **X4** `FrontTakeListDraw` só cai com `owner.Any()`. Ocarina; imagem. **X5** anel de 128, por build, só se o
+     `draw slot` passar de 1 ms por quadro nos logs de M3.
+3. **Ponto de parada.** Com as Etapas 0 e 1 lidas, o que ficou tem de somar ≥ 2 ms ou melhorar a cauda no FE com o
+   mod. Se não somar, replaneja-se antes de qualquer desenho.
+4. **Etapa 2, desenhos de contrato** (um desenho e um delta cada; só o que tiver teto ≥ 1 ms na Etapa 0):
+   - **C1** `OnCPUWrite` fora da trava (4.1; é a fundação E5). Entra se M7 puser a espera núcleo↔trás no caminho.
+   - **C2** tabela de handles sem `Finish` sob trava (4.3, D4). Entra se M5 der ≥ 1 ms; decide entre promover o
+     especulativo (relaxado) e o exato.
+   - **C3** alcances da trás pela render, sítio a sítio (6.2, D9, D1), pelos maiores de `E waited for R`.
+   - **C4** QMD na frente (5.2, D10). Entra se os drenos por acquire de QMD passarem de ~30 ms/s.
+
+**O que o desenho tem de trazer (é o que a revisão confere; falta de um item é [B]):**
+1. Base no commit de hoje, por arquivo e símbolo; a RFC cita linhas de três builds antigas.
+2. Grandeza direta, faixa prevista e o que derruba, com o teto da Etapa 0 citado.
+3. **Tabela de estado:** cada campo que o caminho de hoje lê ou escreve sob a trava ou a espera que sai, quem mais o
+   toca, em que thread, e o que o protege depois.
+4. **A intercalação ruim escrita passo a passo**, com a ordem de memória de cada lado, e por que não acontece.
+5. O que a referência faz (`xFritchx` `main`, `xLichx` `nx2`: arquivo e símbolo) e por que se segue ou não.
+6. Política: desligado é o caminho antigo intacto; modo no log; contador de quando age; exato selecionável.
+7. Teste que falha sem a mudança; onde há par de barreiras, litmus de duas threads com bytes reais.
+8. O que difere do que já caiu: `EXP35`, páginas voláteis, E2-1, E2-3, `OP_DISPATCH`, `occl-lean`.
+
+Por desenho, além disso:
+- **C1:** o que substitui cada efeito de `BufferCache::OnCPUWrite` além de marcar a página; a janela de escrita
+  perdida; a objeção de 10.65.1 (contagem de cache ≥ 1, `VirtualProtect` e TLB a ~55 mil páginas/s); de onde sai
+  `GPU_MOD`; quem escreve o mapa de presença de texturas (a render registra imagens); o custo do lado da trás
+  (10.113 B2); por que este e não as páginas voláteis. `PAGE_HELD_R_UBO` sai junto com 6.3.
+- **C2:** a escrita do jogo entre a coleta e o pouso; a profundidade da trava recursiva; o que muda nos dois caches
+  com as travas soltas no meio do `PrepareDraw`. Avaliar primeiro a forma sem soltar trava: a trás baixa a tabela
+  pelo caminho de leitura que já existe (`DownloadMemoryForRead`) antes de pegar qualquer trava do draw, e o draw
+  segue postado (hipótese do planejador).
+- **C3:** por sítio, o registro exato que diz que a render tem trabalho pendente naquela faixa (o molde de
+  `EXACT_QUERY_FLUSH`), antes de pacote novo; em fence, a lista dos efeitos visíveis ao jogo e a ordem deles.
+- **C4:** a janela parcial de 256 B, `upload_pending` e `FlushPartial`, o conjunto de invalidação, e a contagem de
+  cópias inteiras contra incrementais que explique os 10% do perfil.
+
+**Derrubaria o plano:** M6 com `render_thread=off` igual ou melhor (o rumo vira cortar alcances ou a própria
+render, não C3); M1 de novo em 0,0 ms (o corte sai da fila no FE); M7 sem espera núcleo↔trás no caminho (C1 cai).

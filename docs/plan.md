@@ -3,7 +3,7 @@
 O que vem agora, em que ordem e com quem. É o lugar único da **ordem**; o **estado** de cada item fica no quadro do doc
 dele (`README.md` diz qual). Dono: o planejador, que o reescreve (não acrescenta) a cada mudança de ordem.
 
-Atualizado: 2026-11-27 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
+Atualizado: 2026-11-30 · `dev` no commit deste arquivo · `main` em `76f1eb3b` (base nova, 2026-11-26).
 
 ## 1. Ordem agora
 
@@ -23,6 +23,7 @@ entregas médias (usuário, 2026-11-27; `critical-path-study.md` 10.57).
 | 3d | **Chaves das notas de patch** (`10.106` a `10.108`) | duas à promoção (item 0); três pequenas (`SAMPLES_UNIFORM_ALIGN`, `CAPTURE_FAST`, `UBO_GPU_PAGE_FILTER`) na rodada de grupo do testador; quatro saem (`RENDER_PERIODIC_FLUSH`, `GUARD_PAGE_CACHE`, `NATIVE_GROUPED_STORAGE`, `UBO_SKIP_CACHE_SIZE`). Rumo: tirar as esperas restantes da trás pela render, sítio a sítio | testador; subagente (remoção) | `critical-path-study.md` 10.108 |
 | 3e | **Fortune's Eden: o que portar** (`10.109`) | `aberto`; medidas pedidas (A/B `render_thread=off` × `on`; as chaves do binário deles na praça); mod `60 FPS` do FE entregue como dado | testador / usuário | `critical-path-study.md` 10.109; `tools/windows/mods/04007EF01F8AE000/README.md` |
 | 3f | **Páginas voláteis** (releitura do `EXP35`, `10.110`) | `em desenho`; pré-revisão do planejador com três [B] (`10.113`: limiares contra o censo, teto do custo na Trás, experimento de teto antes do contrato) | autor do rascunho | `critical-path-study.md` 10.111 a 10.113 |
+| 3g | **Desserialização** (RFC externa, `10.122`) | `aberto`; conferida no código: parte já está no `dev`, dez itens caem, o resto em ordem. **Etapa 0** (medidas sem código, M1 a M7) → **Etapa 1** (experimentos X1 a X5) → ponto de parada (≥ 2 ms ou cauda no FE com o mod) → **Etapa 2** (desenhos C1 a C4, só com teto ≥ 1 ms) | testador e usuário (M1 a M7); depois subagentes (X); desenho do Neon, revisão do planejador | `critical-path-study.md` 10.122 |
 | 4 | **D1** (integridade das cópias da GPU) | `bloqueado` (`10.67`, D1-B1 mantido em `10.69`): sobreposição observada, inclusive com a política padrão; desenho do Neon (limite de sincronização para a cópia adiantada, custo contra o `trap-early`) | Neon, depois codador | `critical-path-study.md` 10.67, 10.69 |
 | 5 | **E1** (ciclo de vida) | `aprovado` (`10.43`); `[SessionLifecycle]` limpo nas 16 partidas de `10.52` | — | `critical-path-study.md` 10.43, 10.52 |
 
@@ -44,7 +45,9 @@ custo, e só vai ao revisor se for promovido). **E3** e **E4** seguem `parado` (
 | Neon | (1) Recuperar os ~5 ms do `exact` sem piscar (`10.84`; a versão por grânulo não serviu, `10.104`); (2) D1-B1 (`10.69`); (3) reuso de fast-UBO | `critical-path-study.md` 10.69, 10.84 |
 | Planejador | D1-B1. Garantir a ordem da escrita ou validar os bytes nos casos sinalizados | `critical-path-study.md` 10.67 |
 | Planejador | `perf_report`. Alinhar os quadros da média e da cauda e propagar falha de relógio no resumo | `critical-path-study.md` 10.105 |
-| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); os consertos de bug já entraram | `critical-path-study.md` 10.121 |
+| Neon / planejador | Desenho D1 a D17 do núcleo (usuário, 2026-11-30: anotar para depois); D2, D4, D7, D9, D10 e D16 entram pela ordem de 10.122 | `critical-path-study.md` 10.121, 10.122 |
+| Testador / usuário | Etapa 0 da desserialização: M1 a M6 pelo testador, M7 (ETL com admin) pelo usuário | `critical-path-study.md` 10.122; `handoff-tester.md` 1b |
+| Neon | Desenhos C1 a C4, só depois do ponto de parada e com o que o desenho tem de trazer | `critical-path-study.md` 10.122 |
 | Usuário (Windows) | Imagem do Ocarina (sombra que pisca), Etapa 1 do `32.115`, jogos secundários | `windows-pending.md` |
 
 Sem pedido nem dono: `backlog.md`.
@@ -88,5 +91,6 @@ Conclusões que caíram e ainda enganam quem chega no trabalho de hoje. As demai
 | "As cópias adiantadas são 98% desperdício" como regra geral (leitura do Neon, 2026-11-26) | vale no FE (1.601 cópias/s para 25 leituras); no Ocarina elas servem (`nrte` 35,0 contra `nrta` 37,9 ms, 32.189). E4 agrupa envios e esquece páginas frias, não corta cópias. O `landed before` do Ocarina (1.746/s) é teto, não leituras servidas (`critical-path-study.md` 9.3, H3) |
 | "O plano de Carbon leva o Ocarina de 40 a ~18 ms em quatro gargalos" (32.184) | o gargalo 1 saiu em outra forma (armadilhas com cópia adiantada, base nova, ~31 ms); os outros três viraram as fases E2 a E5 com o tamanho medido de hoje (`critical-path-study.md` 10) |
 | "A divisão do draw já é igual à da referência; mover trabalho do E para o R é artefato de contabilidade" (32.160) | leitura de código sem medida por thread; no ETL o Fritchii v6.2 tem trás 15,3 e render 16,0 ms na CPU, nós 28,2 e 19,9 (32.167) |
+| "Copiar os UBOs na render, `lazy_cut`, filtrar `PendingApplies` por faixa e mover o catch-up do `FlushCommandsBatched` são 100% seguros" (RFC externa) | conferidos no código: o guarda de escrita não cobre página de UBO; os bits de página só existem depois do corte; a escrita tomada por `Gather` não tem endereço; o `if` lê `draw_counter` da render (`critical-path-study.md` 10.122) |
 | "Reaproveitar o draw do quadro anterior" e "cache de command lists decodificadas" como alavancas | tetos medidos: 0,0% dos draws e 33,7% das palavras de lista repetem (`draw-path-plan.md` 32.148) |
 | "A camada 2 leva o quadro a 18 a 22 ms" | o teto de 10,6 ms supunha tirar do E toda a gravação de draw; a metade de buffers, a busca de pipeline e os handles ficaram no E; rendeu 1,3 a 2,5 ms (`draw-path-plan.md` 32.136, 32.145) |
