@@ -20,8 +20,8 @@ Atualizado: 2026-11-29 · `dev` no commit deste handoff · todas as frentes fora
   Configurar → UI, `--validate-theme` no console, `tests.exe` do injetor, A/B da suspensão). O `dev` avança por
   `--ff-only` quando o usuário liberar o push lá.
   Ordem (usuário, 2026-11-30: "até o final", validação depois): revisão do lote, 8 (`8.2`), 6b (`gameSurface` e
-  overlay `dock`), 8.1 (prova Fritchii), 4.2 (metadados), 8.1b (prova lista com detalhes),
-  7 (painéis), 4.1 (buscador).
+  overlay `dock`), peças e pacote do EmuAmp (`8.1c`), 8.1 (Fritchii), 4.2 (metadados), 8.1b (lista
+  com detalhes), resto da 7 (painéis), 4.1 (buscador).
 - `critical-path-study.md` 10.108 e 10.109; `plan.md`.
 
 ## 3. Aguardando validação

@@ -149,7 +149,8 @@ Registrar os pacotes `classic`, `studio` e `lounge` em recursos da aplicação. 
 | 5d | Menu Themes e editor de metadados | entregue (validation-log.md) |
 | 6 | Suspensão e desempenho (desenho fechado `6`) | aprovado (parecer 6.2; `6-B1` fechado em 6.3); falta o A/B no Windows |
 | 8 | Overlay personalizável | desenho fechado (`8.2`); `dock` com a 6b; métricas novas na 8b (rascunho). |
-| 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8. |
+| 8.1c | Prova principal "EmuAmp" (rascunho `8.1c`) | em desenho; depois da 8 e da 6b. |
+| 8.1 | Prova "Fritchii" (rascunho `8.1`) | em desenho; depois da 8.1c. |
 | 8.1b | Prova "lista com detalhes" (rascunho `8.1b`) | em desenho; depois da 8.1 e da 4.2. |
 | 7 | Painéis personalizados da seção 9 | 7a: AA e volume na página e no menu da barra de status. 7b: VSync com capacidades reais do dispositivo e escopo global/por jogo. Validar sincronização com os controles padrão. |
 
@@ -278,6 +279,15 @@ O que o overlay do Fritchii mostra e nós não: RAM usada e livre (`GetProcessMe
 - **GPU ocupada:** experimento barato (4.1, "Experimento de desempenho"), atrás de chave, desligado; só vira bloco se o A/B mostrar custo dentro do orçamento com o overlay ligado e zero com ele desligado.
 - **"Limitado por":** depois da GPU ocupada; o alvo vem do limite de velocidade e da taxa do jogo, nunca de ajuste por título (o do Fritchii usa o `oot_30fps`, do Ocarina).
 - **Fora:** os padrões do Fritchii ligados ao ID do Ocarina (herói da biblioteca, cache de shaders, alvo do gráfico): proibidos aqui (`AGENTS.md` 4).
+
+### 8.1c Prova principal "EmuAmp" (planejador, 2026-11-30; pedido do usuário, com maquete: "quero um tema assim")
+
+Vem logo depois da 8 e da 6b, antes das outras provas. Pacote `emuamp`: janela em painéis de estilo retrô (borda chanfrada, barra de título com botões decorativos), visor de cristal líquido, tela do jogo dentro de um painel com moldura, monitor de desempenho num painel ao lado e barra inferior de botões e chips. Molduras, botões e fonte feitos para o pacote (imagens geradas por script nosso, fonte de licença livre); nenhum recurso de skin de terceiros.
+
+- **Já existe:** molduras de 9 fatias (`frame`, 4.0d) e texto de título; `statusChips`; `open-file` (LOAD ROM); fonte e cores do pacote.
+- **Peças novas, nesta ordem:** (1) 6b: `gameSurface` e `visibleWhen`; (2) o overlay da 8 como folha de layout (`overlay`, com os mesmos blocos e estilo), além do `dock`; (3) comandos de emulação ligados às ações que já existem: `pause-toggle`, `stop`, `restart`, `speed-toggle` (acelerar = limite de velocidade), `fullscreen`, `screenshot`, `mute-toggle`, `close`, com habilitação seguindo a ação; (4) folha `status` (7c) com `gameTitle`, `activeTime`, `backend`, `dockedMode`, `scale`, `fps`, `frameTime`, `speed`; (5) folha `setting` (7a) para volume e limite de velocidade como slider; (6) MEM e RAM da 8b.
+- **Não existe no emulador:** save state (nenhum emulador de Switch tem). S.STATE e L.STATE da maquete viram Screenshot e Mute, e SLOT vira o visor de velocidade; o layout fica.
+- **Aceite:** passa no `--validate-theme`; print ao lado da maquete; todos os botões agem pelo comando e pelo controle; sem jogo, a tela mostra a biblioteca no painel; o custo com o jogo rodando é medido como o da 6b (A/B, orçamento de 3%).
 
 ### 8.1 Prova "Fritchii" (planejador, 2026-11-30; pedido do usuário, com prints do Fritchii v6.5)
 
