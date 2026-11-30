@@ -124,7 +124,9 @@ MUTATIONS = {
     "cap-ignores-preparing": ("        if (preparing) {\n            return false;\n        }\n        if (lent) {",
                               "        if (preparing && !lent && !playing) {\n            return false;\n        }\n        if (lent) {"),
     # E4e: the front's drain.
-    "wait-all-posted-early": ("            if (now >= target) {\n                return true;", "            if (now + 1 >= target) {\n                return true;"),
+    # The wait loop lives in WaitForPlayed since the guest write mark (WaitForAllPosted calls it). `now != 0` keeps the
+    # front-catch-up case (target 1, played 0, waits for FrontWaiters() != 0) from hanging when the wait ends at once.
+    "wait-all-posted-early": ("            if (now >= target) {\n                Common::ThreadBudget::SpinEnd(spin);", "            if (now + 1 >= target && now != 0) {\n                Common::ThreadBudget::SpinEnd(spin);"),
     "posted-not-published": ("        posted_published.store(number, std::memory_order_release);\n", ""),
     # PD2-E4-B8: front full-drain interval in CheckThirdThread.
     "front-drain-enter-noop": ("inline void EnterFrontDrain() noexcept {\n    front_drained = true;",
@@ -137,7 +139,7 @@ MUTATIONS = {
                                          "    return front_thread;"),
     "front-drain-ignores-r-behind": ("            if (done >= posted && playing.load(std::memory_order_relaxed) == 0) {",
                                      "            (void)done; (void)posted; if (true) {"),
-    "line-hop-out-as-hop-in": ("\", R end to E resumed \" + us_per_lent(s.hop_out)", "\", R end to E resumed \" + us_per_lent(s.hop_in)"),
+    "line-hop-out-as-hop-in": ("\", R end to E resumed \" + timed(us_per_lent(s.hop_out))", "\", R end to E resumed \" + timed(us_per_lent(s.hop_in))"),
     # PD2-E5-S1: RouteStagingRequest and SharedGuard::OnStreamOwner.
     "s1-route-ignores-owner": ("    if (!deferred && is_upload && size <= region_size && (!shared || on_stream_owner)) {",
                                "    (void)shared;\n    (void)on_stream_owner;\n    if (!deferred && is_upload && size <= region_size) {"),

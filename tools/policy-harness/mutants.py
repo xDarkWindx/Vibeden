@@ -357,8 +357,9 @@ MUTATIONS = [
     ("rdl-replaced-stays-clean", RDL, r'entry\.land\.Subtract\(addr, size\);\n            entry\.clean\.Subtract\(addr, size\);', 'entry.land.Subtract(addr, size);'),
     ("rdl-pop-past-tick", RDL, r'entries\.front\(\)\.tick <= tick', 'entries.front().tick <= tick + 1'),
     ("rdl-land-wrong-offset", RDL, r'copy\.offset \+ \(lower - copy\.addr\)', 'copy.offset'),
-    # Anchored on the lambda: entry.clean.ForEachInRange (CleanIn) shares the prefix.
-    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[', 'entry.land.ForEach(['),
+    # Anchored on the plain Land (its clean pass ends in `return written;`): LandGuarded and the retract in
+    # LandGuardedChecked have the same lambda, and entry.clean.ForEachInRange (CleanIn) shares the prefix.
+    ("rdl-land-ignores-clean", RDL, r'entry\.clean\.ForEach\(\[&\]\(DAddr lower, DAddr upper\) \{ clean\(lower, upper - lower\); \}\);\n    return written;', 'entry.land.ForEach([&](DAddr lower, DAddr upper) { clean(lower, upper - lower); });\n    return written;'),
     # 32.186 step 2: trap-async has its name and its class.
     # The names are aligned by clang-format: the spaces before the '?' vary.
     ("rtb-active-every-channel", RTB, r'return policy_trap && !async_buffer_downloads;', 'return policy_trap && (async_buffer_downloads || true);'),
