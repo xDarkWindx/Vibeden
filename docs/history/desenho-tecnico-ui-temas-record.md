@@ -1646,3 +1646,38 @@ Veredito: **segue para a revisão do diff** (`04e866e..748e4b3`). Conferido: os 
 
 `4b-B9` e `4b-B10` aceitos (verificado: `carousel.cpp:376-430`, `host.cpp:89,189`). Entram no delta, um commit e um caso cada: `4b-D8` (`AGENTS.md` 5.2), `D6`, `D7`, `D3` (amostrar o gradiente na resolução do estilo), `D5` e `D9`; motivo: dado ou imagem errados na tela, locais e baratos. `D4`: mutante equivalente, aceito.
 
+
+<!-- moved from docs/desenho-tecnico-ui-temas.md -->
+
+### 4b.6 Parecer do diff sobre `748e4b3` (revisor, 2026-11-29)
+
+**Veredito:** bloqueado. [B] abertos: `4b-B9`, `4b-B10`. Relato `4b.4` e leitura `4b.5` no registro.
+
+- **[B] 4b-B9:** o cache de cartões do carrossel em profundidade é chaveado pela linha e não cai quando a linha muda de jogo (filtro, ordenação, repovoamento): a faixa pinta o cartão de outro jogo (4b.3 item 4). Evidência: `carousel.cpp:401-430` (`CardPixmap` reaproveita por `row`, `selected` e tamanho); `GameListProjection::Rebuild` faz `beginResetModel` (`game_list_projection.cpp:154`) e `GameCarousel` não trata reset, inserção, remoção nem `layoutChanged`. Sonda em `ExerciseDepthCarousel` (verificado): linha 0 selecionada com "Strip 6", filtro "Strip 4"; o `grab()` do viewport difere do feito com o cache limpo. Fecha quando: o cache cai (ou é chaveado pela entrada) nesses sinais, e um caso em profundidade filtra ou reordena e compara com o quadro de cache limpo; a mutação que tira a invalidação cai.
+- **[B] 4b-B10:** `visible: false` não vale no primeiro nem no último filho de `stack`: `Build` esconde antes de inserir (`host.cpp:89`), `QStackedLayout::insertWidget` faz `setCurrentIndex` (e `show()`) no primeiro, e `BuildStack` faz `setCurrentIndex(count - 1)` (`host.cpp:189`). Na Sala, `art: plain` deixa o `backdrop` visível e pedindo arte. Evidência (verificado): Qt 6.4.2 isolado mostra os dois; sonda depois de `plain` e do laço de eventos: `backdrop->isVisible() == 1`, `Requests() == 1`. O `CHECK` de `theme.cpp:3469` é vazio: roda antes do `show` enfileirado da composição nova e falha depois do laço. Por isso `f-raise` e `f-current` sobrevivem (pilha de dois filhos visíveis). Fecha quando: a visibilidade declarada vale depois da inserção em qualquer layout, sem `setCurrentIndex` que mostre filho; a Sala confere `isVisible()` falso e zero pedidos do `backdrop` depois do laço; um `stack` de três filhos com o primeiro ou o último escondido confere visibilidade e ordem; `f-raise` e `f-current` caem sozinhos.
+- **[D] 4b-D3:** o AA do primário só confere as pontas (`style.cpp:99`, fiel a 4b.3), mas o Qt interpola em sRGB e o pior ponto pode ser o meio: `#f20253` → `#0e8b34` com texto preto dá 4,91 e 4,76 nas pontas e 2,88 no meio (calculado; hipótese na tela). O texto de cartão e linha selecionados olha só `gradient[0]` (`game_card.cpp:129`). Alternativa: amostrar o gradiente.
+- **[D] 4b-D4:** `n-focus`, `n-hide` e `n-both` são equivalentes enquanto a raiz antiga é escondida e a restauração exige `isVisible()` (`theme_host.cpp:668`): aceitas; uma das regras é redundante.
+- **[D] 4b-D5:** `c-menu` é equivalente com o cartão assentado (simulação da geometria do fixture, hipótese). No salto longo animado o atual sai da faixa, `ProjectedCenter` devolve `QPoint()` (`carousel.cpp:258`) e o menu testa `(0, 0)`. Alternativa: `SettleOn(current)` antes do menu.
+- **[D] 4b-D6:** expandir, recolher e reordenar só marcam `tree_ordinals_stale` (`game_list.cpp:187`): o `ordinal` da folha fica velho até a próxima seleção. Alternativa: `PublishSelection()` nesses sinais.
+- **[D] 4b-D7:** o popup de detalhes monta as folhas sem `resources` nem `accentFrom` (`theme_host.cpp:241`): `package:` num `image` de `details` não carrega nele.
+- **[D] 4b-D8:** depois de `ReloadTransactional`, folhas antigas guardam `LeafContext::resources` solto até o `deleteLater`; só não o leem porque a raiz antiga está escondida e `ImageLeaf::Request` sai em `!isVisible()` (verificado por leitura). Alternativa: copiar o mapa no contexto.
+- **[D] 4b-D9:** rótulos dos botões traduzidos só no construtor (`controller_router.cpp:35`); `LanguageChange` reusa o antigo.
+- **Lacunas e correções fora do desenho:** capa por `rowFields`, `options` só da biblioteca, movimento reduzido e rótulos sem chamador, detalhes pelo menu (+) e aviso por `minSize` declarado: aceitas, por dado e sem `if` por ID. `CancelLegacyIcons` por slot está certa (verificado). A correção do `stack` acerta a ordem e abre `4b-B10`.
+- **Fora do diff:** nada. O agente auxiliar só tem `tools/qt-check/` não rastreado, sem mudança de tema.
+
+**Rodou:** `qt-library-harness` três vezes com sondas desfeitas (9 casos / 2201 a 100% e 9 / 2215 a 150% nas duas primeiras; a terceira falha no `CHECK` da Sala); Qt 6.4.2 isolado para `QStackedLayout`; contas do AA e da geometria em Python. **Não rodou:** `theme-manifest-harness` e mutações (já rodados, sem suspeita); `msvc-check`; `main_window.cpp` e alvo `yuzu` (sem `frozen`); Windows.
+
+### 4b.8 Relato: delta de 4b.6 (codador, 2026-11-30; `1c81a57..039eb87`)
+
+```text
+Item: 4b (B9, B10, D3, D5–D9), 8 commits.
+Harnesses: qt-library 9 casos / 2292 asserções (100%), 9 / 2306 (150%); qt-check 23 ok.
+Mutações: 11 de 11 derrubadas (f-raise, f-current sozinhos).
+msvc-check: 0 finding(s).
+Não compilou na nuvem: alvo `yuzu`.
+Só o Windows confirma: Sala, carrossel.
+Custo esperado: nenhum.
+Lacunas locais decididas: atual da pilha = último visível; texto por `BestOnGradient`.
+Parei por: fim.
+```
+
