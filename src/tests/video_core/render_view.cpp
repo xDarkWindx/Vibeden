@@ -1697,6 +1697,40 @@ TEST_CASE("DecidePayloadOnEngine: on E only when every condition holds, each one
     CHECK(V::DecidePayloadOnEngine(all, written));
 }
 
+// docs/critical-path-study.md 10.133 P1-B1.
+TEST_CASE("RoutePayloadOnEngine and ResolvePayloadOnEngine: verify decides as on and runs the path of before",
+          "[render-view]") {
+    using PM = V::PayloadOnEngineMode;
+    using Route = V::PayloadRoute;
+    using EM = V::ExactQueryFlushMode;
+    // Refused by DecidePayloadOnEngine: the path of before in every mode.
+    for (const PM mode : {PM::Off, PM::On, PM::Verify}) {
+        CHECK(V::RoutePayloadOnEngine(mode, false) == Route::CatchUp);
+    }
+    CHECK(V::RoutePayloadOnEngine(PM::Off, true) == Route::CatchUp);
+    CHECK(V::RoutePayloadOnEngine(PM::On, true) == Route::OnEngine);
+    // verify never runs the report on E: the path of before, with the comparison around the catch-up.
+    CHECK(V::RoutePayloadOnEngine(PM::Verify, true) == Route::Verify);
+    // The widest report verify reads (16 bytes with a timeout).
+    CHECK(V::PayloadReportMaxBytes == 16);
+    // The mode in effect: the selection with render_thread=on and the exact flush's maps fed, off otherwise (said why).
+    for (const PM mode : {PM::On, PM::Verify}) {
+        INFO(static_cast<int>(mode));
+        const auto active = V::ResolvePayloadOnEngine(mode, true, EM::On);
+        CHECK(active.mode == mode);
+        CHECK(active.inactive == V::PayloadInactive::None);
+        const auto no_render = V::ResolvePayloadOnEngine(mode, false, EM::Off);
+        CHECK(no_render.mode == PM::Off);
+        CHECK(no_render.inactive == V::PayloadInactive::RenderThread);
+        const auto exact_off = V::ResolvePayloadOnEngine(mode, true, EM::Off);
+        CHECK(exact_off.mode == PM::Off);
+        CHECK(exact_off.inactive == V::PayloadInactive::ExactOff);
+    }
+    const auto off = V::ResolvePayloadOnEngine(PM::Off, true, EM::On);
+    CHECK(off.mode == PM::Off);
+    CHECK(off.inactive == V::PayloadInactive::None); // off by selection is not "inactive"
+}
+
 TEST_CASE("RenderPages marks: a render target page is sticky, by device page, apart from images, pools and reports",
           "[render-view]") {
     namespace P = VideoCommon::RenderPages;
@@ -1764,30 +1798,42 @@ TEST_CASE("RenderView query flush counters: the window takes them, the line says
     V::CheckCounters::Add(counters.payload_reports_on_e, 4);
     V::CheckCounters::Add(counters.exact_flush_uncovered, 6);
     V::CheckCounters::Add(counters.exact_flush_compared, 10);
+    V::CheckCounters::Add(counters.payload_verify_compared, 12);
+    V::CheckCounters::Add(counters.payload_verify_disagree, 1);
     const V::CheckSnapshot window = counters.Take();
     CHECK(window.exact_flush_clean == 8);
     CHECK(window.payload_reports_on_e == 4);
     CHECK(window.exact_flush_uncovered == 6);
     CHECK(window.exact_flush_compared == 10);
+    CHECK(window.payload_verify_compared == 12);
+    CHECK(window.payload_verify_disagree == 1);
+    using PM = V::PayloadOnEngineMode;
     // Both off: nothing, whatever the counters say.
-    CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, true).empty());
-    CHECK(V::FormatQueryFlush(window, 2.0, false, false, false, false).empty());
-    CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, true) ==
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Off, true).empty());
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Off, false).empty());
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::On, true) ==
           "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s, payload reports on E 2/s");
-    CHECK(V::FormatQueryFlush(window, 2.0, true, false, false, true) ==
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Off, true) ==
           "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s");
-    CHECK(V::FormatQueryFlush(window, 2.0, false, true, true, true) ==
+    CHECK(V::FormatQueryFlush(window, 2.0, false, true, PM::On, true) ==
           "; exact_query_flush=verify: full flushes, candidates 8/s (compared 5/s, uncovered 3/s), mismatches in the "
           "log, payload reports on E 2/s");
+    // 10.133 P1-B1: the payload's verify mode says what it compared and the disagreements (a count, must be 0).
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::Verify, true) ==
+          "; exact_query_flush=on: exact flush clean 4/s, uncovered 3/s; payload_query_on_engine=verify: reports "
+          "compared 6/s, disagree 1 (must be 0)");
     // Inactive: without render_thread=on, and the payload without the exact flush.
-    CHECK(V::FormatQueryFlush(window, 2.0, true, false, true, false) ==
+    CHECK(V::FormatQueryFlush(window, 2.0, true, false, PM::On, false) ==
           "; exact_query_flush=on: inactive (render_thread is not on); payload_query_on_engine=on: inactive "
           "(render_thread is not on)");
-    CHECK(V::FormatQueryFlush(window, 2.0, false, false, true, true) ==
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::On, true) ==
           "; payload_query_on_engine=on: inactive (exact_query_flush=off)");
+    CHECK(V::FormatQueryFlush(window, 2.0, false, false, PM::Verify, true) ==
+          "; payload_query_on_engine=verify: inactive (exact_query_flush=off)");
     // Taken: the next window starts at zero.
     const V::CheckSnapshot next = counters.Take();
-    CHECK(next.exact_flush_clean + next.payload_reports_on_e + next.exact_flush_uncovered + next.exact_flush_compared ==
+    CHECK(next.exact_flush_clean + next.payload_reports_on_e + next.exact_flush_uncovered + next.exact_flush_compared +
+              next.payload_verify_compared + next.payload_verify_disagree ==
           0);
 }
 

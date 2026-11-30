@@ -479,19 +479,29 @@ private:
     /// exact_query_flush (policy, docs/critical-path-study.md 10.125 P1; render_thread=on only): FlushRegion returns
     /// without catching R up when the range is clean in every cache asked (On), or runs in full and checks that prediction
     /// against guest memory (Verify).
-    enum class ExactQueryFlushMode : u8 { Off, On, Verify };
+    using ExactQueryFlushMode = VideoCommon::RenderView::ExactQueryFlushMode;
     ExactQueryFlushMode exact_query_flush{ExactQueryFlushMode::Off};
     [[nodiscard]] bool ExactFlushIsClean(DAddr addr, u64 size, VideoCommon::CacheType which);
     /// exact_query_flush=verify's process totals (E's only), said every 16384 ranges asked in [ExactQueryFlush] lines.
     VideoCommon::RenderView::ExactFlushVerifyCounts exact_flush_counts;
     /// E's bookkeeping for one range, as render_view.h DecideExactFlush and DecidePayloadOnEngine ask it.
     struct QueryFlushProbe;
-    /// payload_query_on_engine=on, active only with exact_query_flush other than off (set once at creation).
-    bool payload_query_on_engine{};
-    /// payload_query_on_engine: runs a Payload report on E without catching R up when R cannot touch
-    /// its bytes; false when it did not run it.
+    /// payload_query_on_engine in effect (render_view.h ResolvePayloadOnEngine; set once at creation): off unless
+    /// render_thread=on and exact_query_flush other than off.
+    VideoCommon::RenderView::PayloadOnEngineMode payload_query_on_engine{VideoCommon::RenderView::PayloadOnEngineMode::Off};
+    /// payload_query_on_engine=verify: a report's bytes read before the catch-up, compared after it (10.133 P1-B1).
+    struct PayloadVerifyRead {
+        DAddr addr{};
+        u64 bytes{};
+        std::array<u8, VideoCommon::RenderView::PayloadReportMaxBytes> before{};
+    };
+    /// payload_query_on_engine: runs a Payload report on E without catching R up when R cannot touch its bytes (on);
+    /// false when it did not run it. With verify it never runs it: it fills `verify_read` for a report on would have run,
+    /// and the caller catches R up, calls CheckPayloadVerify and makes the report as before.
     bool TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type, VideoCommon::QueryPropertiesFlags flags,
-                                 u32 payload, u32 subreport);
+                                 u32 payload, u32 subreport, std::optional<PayloadVerifyRead>& verify_read);
+    /// After the catch-up and before the report writes: R changed the bytes in between (disagree), counted and logged.
+    void CheckPayloadVerify(const std::optional<PayloadVerifyRead>& verify_read);
     /// posted_blit (policy, docs/critical-path-study.md 10.129 B1) as in effect: the selection with render_thread=on, off
     /// otherwise (said in the log). Read once by the constructor; off: every surface copy runs as before.
     VideoCommon::RenderView::PostedBlitMode posted_blit{VideoCommon::RenderView::PostedBlitMode::Off};

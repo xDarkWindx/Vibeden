@@ -429,7 +429,8 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                    RenderView::FormatQueryFlush(
                        view, seconds, Core::Policy::Session().exact_query_flush == Core::Policy::ExactQueryFlush::On,
                        Core::Policy::Session().exact_query_flush == Core::Policy::ExactQueryFlush::Verify,
-                       Core::Policy::Session().payload_query_on_engine, render.mode == RenderThread::Mode::On),
+                       static_cast<RenderView::PayloadOnEngineMode>(Core::Policy::Session().payload_query_on_engine),
+                       render.mode == RenderThread::Mode::On),
                    // docs/critical-path-study.md 10.37.2: empty with e2_samples_budget=off.
                    E2SamplesBudget::FormatLine(
                        e2_samples, seconds,

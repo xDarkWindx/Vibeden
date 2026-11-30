@@ -239,8 +239,12 @@ MUTATIONS = [
     ("eqf-enum-order-swapped", REGISTRY, r'ExactQueryFlush : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'ExactQueryFlush : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
     ("poe-default-off", REGISTRY, r'kPayloadQueryOnEngineModes, 1,', 'kPayloadQueryOnEngineModes, 0,'),
     ("poe-on-note-missing", REGISTRY, r'"default since critical-path-study\.md 10\.125 P1, relaxed, declared \(10\.108\): a Payload report clear of the render "\n     "thread\'s work runs on the engine\'s thread without a catch-up \(needs exact_query_flush other than off and "\n     "render_thread=on; inactive otherwise, said in the log\); counted; A/B against off owed before main"', '""'),
-    ("poe-projection-always-off", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = false;'),
-    ("poe-projection-reads-exact", REGISTRY, r'const bool payload_query_on_engine = Sel\(resolution, "payload_query_on_engine"\)\.mode == 1;', 'const bool payload_query_on_engine = Sel(resolution, "exact_query_flush").mode == 1;'),
+    ("poe-projection-always-off", REGISTRY, r'static_cast<PayloadQueryOnEngine>\(Sel\(resolution, "payload_query_on_engine"\)\.mode\)', 'PayloadQueryOnEngine::Off'),
+    ("poe-projection-reads-exact", REGISTRY, r'static_cast<PayloadQueryOnEngine>\(Sel\(resolution, "payload_query_on_engine"\)\.mode\)', 'static_cast<PayloadQueryOnEngine>(Sel(resolution, "exact_query_flush").mode)'),
+    # docs/critical-path-study.md 10.133 P1-B1: payload_query_on_engine's verify mode.
+    ("poe-verify-classified-compat", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"verify", "compat",\n     "diagnostic: the path of off, each report on would run'),
+    ("poe-verify-named-check", REGISTRY, r'\{"verify", "experimental",\n     "diagnostic: the path of off, each report on would run', '{"check", "experimental",\n     "diagnostic: the path of off, each report on would run'),
+    ("poe-enum-order-swapped", REGISTRY, r'PayloadQueryOnEngine : std::uint8_t \{ Off = 0, On = 1, Verify = 2 \}', 'PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 2, Verify = 1 }'),
     # list_cut_render_wait (docs/critical-path-study.md 10.129 N1), the registry entry and the projection.
     ("lcrw-default-mark", REGISTRY, r'kListCutRenderWaitModes, 0,', 'kListCutRenderWaitModes, 1,'),
     ("lcrw-mark-classified-compat", REGISTRY, r'\{"mark", "experimental",', '{"mark", "compat",'),

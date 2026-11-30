@@ -1657,6 +1657,49 @@ template <class Probe>
              probe.pending_posted_query() || probe.active_query());
 }
 
+/// exact_query_flush's modes (core/policy_registry.h ExactQueryFlush, same values); the rasterizer's, in effect.
+enum class ExactQueryFlushMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+/// payload_query_on_engine's modes (core/policy_registry.h PayloadQueryOnEngine, same values; 10.133 P1-B1).
+enum class PayloadOnEngineMode : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+/// Why a selected payload_query_on_engine acts as off (None: it acts).
+enum class PayloadInactive : std::uint8_t {
+    None,
+    RenderThread, ///< render_thread is not running posted draws
+    ExactOff,     ///< exact_query_flush=off: the report maps DecidePayloadOnEngine reads are not fed
+};
+struct PayloadOnEngineEffect {
+    PayloadOnEngineMode mode{PayloadOnEngineMode::Off};
+    PayloadInactive inactive{PayloadInactive::None};
+};
+/// The payload_query_on_engine in effect, read once when the rasterizer is created (and by the report line).
+[[nodiscard]] constexpr PayloadOnEngineEffect ResolvePayloadOnEngine(PayloadOnEngineMode selected, bool render_thread_on,
+                                                                     ExactQueryFlushMode exact) noexcept {
+    if (selected == PayloadOnEngineMode::Off) {
+        return {};
+    }
+    if (!render_thread_on) {
+        return {PayloadOnEngineMode::Off, PayloadInactive::RenderThread};
+    }
+    if (exact == ExactQueryFlushMode::Off) {
+        return {PayloadOnEngineMode::Off, PayloadInactive::ExactOff};
+    }
+    return {selected, PayloadInactive::None};
+}
+/// What E does with a Payload report DecidePayloadOnEngine answered for (`decided`).
+enum class PayloadRoute : std::uint8_t {
+    CatchUp,  ///< the path of before: R caught up, then the report
+    OnEngine, ///< on: the report at once on E, without the catch-up
+    Verify,   ///< verify: the path of before, the report's bytes read before the catch-up compared after it
+};
+[[nodiscard]] constexpr PayloadRoute RoutePayloadOnEngine(PayloadOnEngineMode mode, bool decided) noexcept {
+    if (!decided || mode == PayloadOnEngineMode::Off) {
+        return PayloadRoute::CatchUp;
+    }
+    return mode == PayloadOnEngineMode::Verify ? PayloadRoute::Verify : PayloadRoute::OnEngine;
+}
+/// The widest Payload report (with a timeout: 16 bytes), what verify reads around the catch-up.
+inline constexpr std::uint64_t PayloadReportMaxBytes = 16;
+
 /// posted_blit (docs/critical-path-study.md 10.129 B1): a Fermi2D surface copy whose answer is known before it runs becomes
 /// a packet R plays in stream order (PacketKind::Blit), instead of E catching R up and running it. The texture cache's
 /// BlitImage declines a copy only when GetBlitImages finds no image and the copy is not must_accelerate; a
@@ -2357,6 +2400,9 @@ struct CheckSnapshot {
     /// 10.133 P1-B1: clean ranges wider than ExactFlushComparedBytes, caught up in either mode (neither skipped nor
     /// compared), and, with verify, the clean ranges compared.
     std::uint64_t exact_flush_uncovered{}, exact_flush_compared{};
+    /// payload_query_on_engine=verify (10.133 P1-B1; counted in that diagnostic mode whatever the level): reports
+    /// compared around the catch-up, and those whose bytes R changed in between (must be 0).
+    std::uint64_t payload_verify_compared{}, payload_verify_disagree{};
     std::uint64_t payload_reports_on_e{}; ///< payload_query_on_engine=on: Payload reports run on E without a catch-up
 };
 
@@ -2379,6 +2425,7 @@ struct CheckCounters {
     std::atomic<std::uint64_t> sync_view_skipped{}, samples_reports_no_packet{};
     std::atomic<std::uint64_t> exact_flush_clean{}, payload_reports_on_e{};
     std::atomic<std::uint64_t> exact_flush_uncovered{}, exact_flush_compared{};
+    std::atomic<std::uint64_t> payload_verify_compared{}, payload_verify_disagree{};
     std::atomic<std::uint64_t> posted_wfis{}, wfi_sync_pages{}, wfi_page_budget_exceeded{}, wfi_seals_charged{};
     std::atomic<std::uint64_t> wfi_sync_target_misses{};
     std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(WfiRefusal::Count)> wfi_refusals{};
@@ -2485,6 +2532,8 @@ struct CheckCounters {
         s.exact_flush_clean = take(exact_flush_clean);
         s.exact_flush_uncovered = take(exact_flush_uncovered);
         s.exact_flush_compared = take(exact_flush_compared);
+        s.payload_verify_compared = take(payload_verify_compared);
+        s.payload_verify_disagree = take(payload_verify_disagree);
         s.payload_reports_on_e = take(payload_reports_on_e);
         return s;
     }
@@ -2648,7 +2697,7 @@ inline CheckCounters checks;
 /// exact flush's report maps). The verify mode's process totals stay in its [ExactQueryFlush] log lines; here its
 /// candidates per second, compared or uncovered (10.133 P1-B1), and the on mode's uncovered ranges.
 [[nodiscard]] inline std::string FormatQueryFlush(const CheckSnapshot& c, double seconds, bool exact_on, bool exact_verify,
-                                                  bool payload_on, bool render_thread_on) {
+                                                  PayloadOnEngineMode payload, bool render_thread_on) {
     using ShaderBuildStats::Fixed;
     const auto per_second = [&](std::uint64_t value) {
         return Fixed(seconds > 0.0 ? static_cast<double>(value) / seconds : 0.0, 0) + "/s";
@@ -2668,13 +2717,25 @@ inline CheckCounters checks;
                     per_second(c.exact_flush_uncovered);
         }
     }
-    if (payload_on) {
-        if (!render_thread_on || !exact_any) {
-            line += std::string{"; payload_query_on_engine=on: inactive ("} +
-                    (render_thread_on ? "exact_query_flush=off" : "render_thread is not on") + ")";
-        } else {
+    const PayloadOnEngineEffect effect = ResolvePayloadOnEngine(
+        payload, render_thread_on,
+        exact_verify ? ExactQueryFlushMode::Verify : exact_on ? ExactQueryFlushMode::On : ExactQueryFlushMode::Off);
+    const char* const payload_name = payload == PayloadOnEngineMode::Verify ? "verify" : "on";
+    switch (effect.inactive) {
+    case PayloadInactive::RenderThread:
+        line += std::string{"; payload_query_on_engine="} + payload_name + ": inactive (render_thread is not on)";
+        break;
+    case PayloadInactive::ExactOff:
+        line += std::string{"; payload_query_on_engine="} + payload_name + ": inactive (exact_query_flush=off)";
+        break;
+    case PayloadInactive::None:
+        if (effect.mode == PayloadOnEngineMode::On) {
             line += ", payload reports on E " + per_second(c.payload_reports_on_e);
+        } else if (effect.mode == PayloadOnEngineMode::Verify) {
+            line += "; payload_query_on_engine=verify: reports compared " + per_second(c.payload_verify_compared) +
+                    ", disagree " + std::to_string(c.payload_verify_disagree) + " (must be 0)";
         }
+        break;
     }
     return line;
 }

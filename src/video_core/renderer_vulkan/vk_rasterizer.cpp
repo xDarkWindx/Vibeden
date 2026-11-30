@@ -1350,16 +1350,35 @@ RasterizerVulkan::RasterizerVulkan(Core::Frontend::EmuWindow& emu_window_, Tegra
                         name);
         }
     }
-    if (Core::Policy::Session().payload_query_on_engine) {
-        if (exact_query_flush != ExactQueryFlushMode::Off) {
-            payload_query_on_engine = true;
-            LOG_INFO(Render_Vulkan, "[RenderThread] payload_query_on_engine=on (docs/critical-path-study.md 10.125): "
-                                    "Payload reports clear of R's work run on E without a catch-up");
-        } else {
+    if (const auto payload_selected =
+            static_cast<VideoCommon::RenderView::PayloadOnEngineMode>(Core::Policy::Session().payload_query_on_engine);
+        payload_selected != VideoCommon::RenderView::PayloadOnEngineMode::Off) {
+        namespace RV = VideoCommon::RenderView;
+        static_assert(static_cast<int>(Core::Policy::PayloadQueryOnEngine::Verify) ==
+                      static_cast<int>(RV::PayloadOnEngineMode::Verify));
+        const char* const name = payload_selected == RV::PayloadOnEngineMode::Verify ? "verify" : "on";
+        const RV::PayloadOnEngineEffect effect =
+            RV::ResolvePayloadOnEngine(payload_selected, render_thread_on, exact_query_flush);
+        payload_query_on_engine = effect.mode;
+        switch (effect.inactive) {
+        case RV::PayloadInactive::None:
+            LOG_INFO(Render_Vulkan, "[RenderThread] payload_query_on_engine={} (docs/critical-path-study.md 10.125, "
+                                    "10.133): {}",
+                     name,
+                     effect.mode == RV::PayloadOnEngineMode::Verify
+                         ? "Payload reports on would run on E catch up as with off, their bytes compared around the "
+                           "catch-up (disagree counted and logged)"
+                         : "Payload reports clear of R's work run on E without a catch-up");
+            break;
+        case RV::PayloadInactive::RenderThread:
+        case RV::PayloadInactive::ExactOff:
             LOG_WARNING(Render_Vulkan,
-                        "[RenderThread] payload_query_on_engine=on is inactive: it needs render_thread=on and "
+                        "[RenderThread] payload_query_on_engine={} is inactive: it needs render_thread=on and "
                         "exact_query_flush other than off (here {}); Payload reports catch up as with off",
-                        render_thread_on ? "exact_query_flush=off" : "render_thread is not running posted draws");
+                        name,
+                        effect.inactive == RV::PayloadInactive::ExactOff ? "exact_query_flush=off"
+                                                                         : "render_thread is not running posted draws");
+            break;
         }
     }
     // docs/critical-path-study.md 10.129 W1: wfi_guest_sync acts only on the posted path (render_thread=on); said once
@@ -4021,14 +4040,18 @@ struct RasterizerVulkan::QueryFlushProbe {
 };
 
 bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::QueryType type,
-                                               VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+                                               VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport,
+                                               std::optional<PayloadVerifyRead>& verify_read) {
     // payload_query_on_engine=on (docs/critical-path-study.md 10.125 P1): a Payload report that is not a fence is
     // published at once by PublishEarly on E's guest streamer (R never touches it). It goes on without catching R up when
     // R cannot still write or read its bytes: no samples report accepted there that R has not run or that has not landed
     // (the maps of exact_query_flush, which must not be off), and no image, pool or render target a posted packet uses.
-    const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout) ? 16 : sizeof(u32);
+    // With a timeout the report is 16 bytes, the widest verify reads.
+    const u64 bytes = True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)
+                          ? VideoCommon::RenderView::PayloadReportMaxBytes
+                          : sizeof(u32);
     VideoCommon::RenderView::PayloadOnEngineInputs in;
-    in.enabled = payload_query_on_engine;
+    in.enabled = payload_query_on_engine != VideoCommon::RenderView::PayloadOnEngineMode::Off;
     in.exact_query_flush = exact_query_flush != ExactQueryFlushMode::Off;
     in.payload = type == VideoCommon::QueryType::Payload;
     in.fence = True(flags & VideoCommon::QueryPropertiesFlags::IsAFence);
@@ -4036,7 +4059,22 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
     in.on_lender = render_thread && render_thread->OnLender();
     in.on_render = render_thread && render_thread->OnRender();
     in.fatal_halt = VideoCommon::RenderThread::fatal_halt.load(std::memory_order_acquire);
-    if (!VideoCommon::RenderView::DecidePayloadOnEngine(in, QueryFlushProbe{*this, device_addr, bytes})) {
+    const VideoCommon::RenderView::PayloadRoute route = VideoCommon::RenderView::RoutePayloadOnEngine(
+        payload_query_on_engine,
+        VideoCommon::RenderView::DecidePayloadOnEngine(in, QueryFlushProbe{*this, device_addr, bytes}));
+    if (route == VideoCommon::RenderView::PayloadRoute::CatchUp) {
+        return false;
+    }
+    if (route == VideoCommon::RenderView::PayloadRoute::Verify) {
+        // payload_query_on_engine=verify (docs/critical-path-study.md 10.133 P1-B1): the path of off, so the report is
+        // published at the same point of E's flow as before. The bytes are read here, on E, without a lock, as
+        // exact_query_flush=verify reads a flush's: R may be writing them, which is what the comparison after the
+        // catch-up looks for; a guest CPU write in between would also show as a disagreement (a false alarm, said in
+        // the log line).
+        verify_read.emplace();
+        verify_read->addr = device_addr;
+        verify_read->bytes = bytes;
+        device_memory.ReadBlockUnsafe(device_addr, verify_read->before.data(), bytes);
         return false;
     }
     query_cache.CounterReportAt(device_addr, type, flags, payload, subreport);
@@ -4048,18 +4086,40 @@ bool RasterizerVulkan::TryPayloadQueryOnEngine(DAddr device_addr, VideoCommon::Q
     return true;
 }
 
+void RasterizerVulkan::CheckPayloadVerify(const std::optional<PayloadVerifyRead>& verify_read) {
+    if (!verify_read) {
+        return;
+    }
+    namespace RV = VideoCommon::RenderView;
+    std::array<u8, RV::PayloadReportMaxBytes> after{};
+    device_memory.ReadBlockUnsafe(verify_read->addr, after.data(), verify_read->bytes);
+    RV::CheckCounters::Add(RV::checks.payload_verify_compared, 1);
+    if (std::memcmp(verify_read->before.data(), after.data(), verify_read->bytes) != 0) [[unlikely]] {
+        RV::CheckCounters::Add(RV::checks.payload_verify_disagree, 1);
+        static Common::LogBudget budget{16};
+        if (const auto note = budget.Next(); note.log) {
+            LOG_ERROR(Render_Vulkan,
+                      "[RenderThread] payload_query_on_engine=verify disagree: addr={:#x} size={} changed during the "
+                      "catch-up (R wrote there, or a guest CPU write; on would have run the report before it) ({} so far)",
+                      verify_read->addr, verify_read->bytes, note.total);
+        }
+    }
+}
+
 void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
                              VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    std::optional<PayloadVerifyRead> payload_verify;
     if (render_thread_on) {
         // docs/draw-path-plan.md 32 (PD-2 E5): E translates (R reads no page table); an address with no translation is
         // dropped, as CounterReport drops it.
         if (const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
             device_addr && (TryPostQuery(*device_addr, type, flags, payload, subreport) ||
-                            TryPayloadQueryOnEngine(*device_addr, type, flags, payload, subreport))) {
+                            TryPayloadQueryOnEngine(*device_addr, type, flags, payload, subreport, payload_verify))) {
             return;
         }
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    CheckPayloadVerify(payload_verify);
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         const auto device_addr = gpu_memory->GpuToCpuAddress(gpu_addr);
         NoteSamplesSyncRange(device_addr,
@@ -4074,11 +4134,13 @@ void RasterizerVulkan::Query(GPUVAddr gpu_addr, VideoCommon::QueryType type,
 
 bool RasterizerVulkan::QueryAtDevice(DAddr device_addr, VideoCommon::QueryType type,
                                      VideoCommon::QueryPropertiesFlags flags, u32 payload, u32 subreport) {
+    std::optional<PayloadVerifyRead> payload_verify;
     if (render_thread_on && (TryPostQuery(device_addr, type, flags, payload, subreport) ||
-                             TryPayloadQueryOnEngine(device_addr, type, flags, payload, subreport))) {
+                             TryPayloadQueryOnEngine(device_addr, type, flags, payload, subreport, payload_verify))) {
         return true;
     }
     CatchUpRender(VideoCommon::RenderView::CatchUpSite::Query);
+    CheckPayloadVerify(payload_verify);
     if (render_thread_on && type == VideoCommon::QueryType::ZPassPixelCount64) {
         NoteSamplesSyncRange(device_addr,
                              VideoCommon::Samples::ReportWidth(True(flags & VideoCommon::QueryPropertiesFlags::HasTimeout)));

@@ -416,18 +416,24 @@ inline constexpr std::array<Machine::Mode, 3> kExactQueryFlushModes{{
      "diagnostic: the full flush, each clean prediction compared with guest memory; a difference is logged as VERIFY "
      "MISMATCH"},
 }};
-// payload_query_on_engine (docs/critical-path-study.md 10.108 and 10.125 P1; video_core/render_view.h
-// DecidePayloadOnEngine), only with render_thread=on and exact_query_flush other than off (whose report maps it reads;
-// inactive, said in the log, otherwise): "off" (the default until 10.125 P1) catches the render thread up before a
-// Payload report it does not post, as before. "on" (the default since 10.125 P1): a Payload report that is not a fence runs at once on the engine's thread, without the catch-up, when the
-// render thread cannot still write or read its bytes (no report it has not run or that has not landed there, no image,
-// pool or render target of a posted packet). Read once when the Vulkan rasterizer is created. No alias.
-inline constexpr std::array<Machine::Mode, 2> kPayloadQueryOnEngineModes{{
+// payload_query_on_engine (docs/critical-path-study.md 10.108, 10.125 P1 and 10.133 P1-B1; video_core/render_view.h
+// DecidePayloadOnEngine and RoutePayloadOnEngine, same values as PayloadOnEngineMode), only with render_thread=on and
+// exact_query_flush other than off (whose report maps it reads; inactive, said in the log, otherwise): "off" (the
+// default until 10.125 P1) catches the render thread up before a Payload report it does not post, as before. "on" (the
+// default since 10.125 P1): a Payload report that is not a fence runs at once on the engine's thread, without the
+// catch-up, when the render thread cannot still write or read its bytes (no report it has not run or that has not
+// landed there, no image, pool or render target of a posted packet). "verify": decided as on, run as off, the report's
+// bytes read before the catch-up compared with the ones after it, before the report writes (a difference: the render
+// thread wrote there in between). Read once when the Vulkan rasterizer is created. No alias.
+inline constexpr std::array<Machine::Mode, 3> kPayloadQueryOnEngineModes{{
     {"off", "compat", ""},
     {"on", "experimental",
      "default since critical-path-study.md 10.125 P1, relaxed, declared (10.108): a Payload report clear of the render "
      "thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off and "
      "render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main"},
+    {"verify", "experimental",
+     "diagnostic: the path of off, each report on would run on the engine's thread compared around the catch-up; a "
+     "difference is counted (disagree) and logged"},
 }};
 // list_cut_render_wait (docs/critical-path-study.md 10.129 N1; video_core/render_thread.h PlanCutRenderWait, same values),
 // only with render_thread=on (inactive, said in the log, otherwise): how far the split's front waits for the render
@@ -604,6 +610,10 @@ enum class UniformKeepReuse : std::uint8_t { On = 0, Off = 1, Verify = 2 };
 /// Projection of exact_query_flush, in the order of its modes (docs/critical-path-study.md 10.125 P1).
 enum class ExactQueryFlush : std::uint8_t { Off = 0, On = 1, Verify = 2 };
 
+/// Projection of payload_query_on_engine, in the order of its modes (docs/critical-path-study.md 10.133 P1-B1;
+/// video_core/render_view.h PayloadOnEngineMode has the same values).
+enum class PayloadQueryOnEngine : std::uint8_t { Off = 0, On = 1, Verify = 2 };
+
 /// Projection of list_cut_render_wait, in the order of its modes (docs/critical-path-study.md 10.129 N1;
 /// video_core/render_thread.h CutRenderWait has the same values).
 enum class ListCutRenderWait : std::uint8_t { All = 0, Mark = 1, Verify = 2 };
@@ -672,8 +682,8 @@ struct Snapshot {
     UniformKeepReuse uniform_keep_reuse;
     /// exact_query_flush (docs/critical-path-study.md 10.125 P1): the mode (ExactQueryFlush).
     ExactQueryFlush exact_query_flush;
-    /// payload_query_on_engine (docs/critical-path-study.md 10.125 P1): true for "on", false for "off".
-    bool payload_query_on_engine;
+    /// payload_query_on_engine (docs/critical-path-study.md 10.125 P1, 10.133 P1-B1): the mode (PayloadQueryOnEngine).
+    PayloadQueryOnEngine payload_query_on_engine;
     /// list_cut_render_wait (docs/critical-path-study.md 10.129 N1): the mode (ListCutRenderWait).
     ListCutRenderWait list_cut_render_wait;
     /// list_cut_target (docs/critical-path-study.md 10.129 N2): the mode (ListCutTarget).
@@ -762,7 +772,8 @@ Snapshot Resolve(Reader&& reader) {
     const auto e2_samples_budget = static_cast<E2SamplesBudget>(Sel(resolution, "e2_samples_budget").mode);
     const auto uniform_keep_reuse = static_cast<UniformKeepReuse>(Sel(resolution, "uniform_keep_reuse").mode);
     const auto exact_query_flush = static_cast<ExactQueryFlush>(Sel(resolution, "exact_query_flush").mode);
-    const bool payload_query_on_engine = Sel(resolution, "payload_query_on_engine").mode == 1;
+    const auto payload_query_on_engine =
+        static_cast<PayloadQueryOnEngine>(Sel(resolution, "payload_query_on_engine").mode);
     const auto list_cut_render_wait = static_cast<ListCutRenderWait>(Sel(resolution, "list_cut_render_wait").mode);
     const auto list_cut_target = static_cast<ListCutTarget>(Sel(resolution, "list_cut_target").mode);
     const auto posted_blit = static_cast<PostedBlit>(Sel(resolution, "posted_blit").mode);

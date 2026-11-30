@@ -82,6 +82,9 @@ const std::string payload_query_on_engine_on_text =
     "of the render thread's work runs on the engine's thread without a catch-up (needs exact_query_flush other than off "
     "and render_thread=on; inactive otherwise, said in the log); counted; A/B against off owed before main; boundary: "
     "process)";
+const std::string payload_query_on_engine_verify_text =
+    "experimental: diagnostic: the path of off, each report on would run on the engine's thread compared around the "
+    "catch-up; a difference is counted (disagree) and logged; boundary: process)";
 const std::string payload_query_on_engine_default =
     ", payload_query_on_engine=on (origin: default; " + payload_query_on_engine_on_text + list_cut_render_wait_default;
 // exact_query_flush (docs/critical-path-study.md 10.125 P1) at its default (on since 10.125, off before) comes before it.
@@ -2089,7 +2092,7 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
         CHECK(P::Sel(s.resolution, "exact_query_flush").origin == M::Origin::Policy);
         // It moves no other policy.
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.payload_query_on_engine);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
         CHECK_FALSE(s.macro_query_reads_stale);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", exact_query_flush=on (origin: EDEN_POLICY; " +
                                                              exact_query_flush_on_text +
@@ -2147,16 +2150,17 @@ TEST_CASE("policy exact_query_flush: on by default (10.125), off and verify sele
     CHECK(P::IndexOf("exact_query_flush") == P::kEntries.size() - 6);
 }
 
-TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectable, said in the effective line; no alias",
+TEST_CASE("policy payload_query_on_engine: on by default (10.125), off and verify selectable (10.133), said in the "
+          "effective line; no alias",
           "[policy-pure]") {
     // docs/critical-path-study.md 10.125 P1: the experiment key EDEN_PAYLOAD_QUERY_NO_CATCHUP became this policy, then
-    // the default.
-    CHECK(Resolve().payload_query_on_engine);
+    // the default; 10.133 P1-B1 gave it a verify mode.
+    CHECK(Resolve().payload_query_on_engine == P::PayloadQueryOnEngine::On);
     CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").origin == M::Origin::Default);
     CHECK(P::Sel(Resolve().resolution, "payload_query_on_engine").mode == 1);
     {
         const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=off,payload_query_on_engine=on"}});
-        CHECK(s.payload_query_on_engine);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
         CHECK(s.resolution.problems.empty());
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
         // It does not turn exact_query_flush back on: the rasterizer says it is inactive without it.
@@ -2167,13 +2171,23 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
     }
     {
         const auto s = Resolve({{"EDEN_POLICY", "exact_query_flush=verify,payload_query_on_engine=on"}});
-        CHECK(s.payload_query_on_engine);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::Verify);
         CHECK(s.resolution.problems.empty());
     }
     {
+        const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=verify"}});
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Verify);
+        CHECK(s.resolution.problems.empty());
+        CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
+        CHECK(s.exact_query_flush == P::ExactQueryFlush::On); // it moves no other policy
+        CHECK(P::Describe(s, {}, settings)[0].text.ends_with(", payload_query_on_engine=verify (origin: EDEN_POLICY; " +
+                                                             payload_query_on_engine_verify_text +
+                                                             list_cut_render_wait_default));
+    }
+    {
         const auto s = Resolve({{"EDEN_POLICY", "payload_query_on_engine=off"}});
-        CHECK_FALSE(s.payload_query_on_engine);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::Off);
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Policy);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", payload_query_on_engine=off (origin: EDEN_POLICY; compat; boundary: process)" +
@@ -2181,27 +2195,34 @@ TEST_CASE("policy payload_query_on_engine: on by default (10.125), off selectabl
     }
     {
         const auto s = Resolve({{"EDEN_PAYLOAD_QUERY_NO_CATCHUP", "0"}});
-        CHECK(s.payload_query_on_engine); // the old key is not an alias
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On); // the old key is not an alias
         CHECK(P::Sel(s.resolution, "payload_query_on_engine").origin == M::Origin::Default);
     }
     for (const char* raw : {"payload_query_on_engine=0", "payload_query_on_engine=OFF", "payload_query_on_engine=",
-                            "payload_query_on_engine=verify", "payload_query_on_engine=off,payload_query_on_engine=on"}) {
+                            "payload_query_on_engine=Verify", "payload_query_on_engine=off,payload_query_on_engine=on"}) {
         INFO(raw);
         const auto s = Resolve({{"EDEN_POLICY", raw}});
-        CHECK(s.payload_query_on_engine); // an invalid value keeps the default (on), with an error
+        // An invalid value keeps the default (on), with an error.
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
         REQUIRE(s.resolution.problems.size() == 1);
         CHECK(s.resolution.problems.front().level == M::Level::Error);
     }
     const auto& entry = P::kEntries[P::IndexOf("payload_query_on_engine")];
     CHECK(entry.name == "payload_query_on_engine");
-    REQUIRE(entry.modes.size() == 2);
+    REQUIRE(entry.modes.size() == 3);
     CHECK(entry.modes[0].name == "off");
     CHECK(entry.modes[0].classification == "compat");
     CHECK(entry.modes[1].name == "on");
     CHECK(entry.modes[1].classification == "experimental");
+    CHECK(entry.modes[2].name == "verify");
+    CHECK(entry.modes[2].classification == "experimental");
     CHECK(entry.default_mode == 1);
     CHECK(entry.alias.empty());
     CHECK(entry.parse_alias == nullptr);
+    // The projection takes the mode's index (render_view.h PayloadOnEngineMode has the same values).
+    CHECK(static_cast<int>(P::PayloadQueryOnEngine::Off) == 0);
+    CHECK(static_cast<int>(P::PayloadQueryOnEngine::On) == 1);
+    CHECK(static_cast<int>(P::PayloadQueryOnEngine::Verify) == 2);
     CHECK(P::IndexOf("payload_query_on_engine") == P::kEntries.size() - 5);
 }
 
@@ -2219,7 +2240,7 @@ TEST_CASE("policy list_cut_render_wait: all by default, mark and verify selectab
         CHECK(P::Sel(s.resolution, "list_cut_render_wait").origin == M::Origin::Policy);
         // It moves no other policy.
         CHECK(s.render_thread == P::RenderThread::On);
-        CHECK(s.payload_query_on_engine);
+        CHECK(s.payload_query_on_engine == P::PayloadQueryOnEngine::On);
         CHECK(s.exact_query_flush == P::ExactQueryFlush::On);
         CHECK(P::Describe(s, {}, settings)[0].text.ends_with(
             ", list_cut_render_wait=mark (origin: EDEN_POLICY; experimental: relaxed, declared (critical-path-study.md "
