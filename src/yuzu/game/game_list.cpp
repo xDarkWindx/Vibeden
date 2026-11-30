@@ -1196,6 +1196,7 @@ void GameList::AddGamePopup(QMenu& context_menu, const QModelIndex& selected) {
         shortcut_menu->addAction(tr("Add to Applications Menu"));
 #endif
     context_menu.addSeparator();
+    QAction* edit_metadata = context_menu.addAction(tr("Edit Metadata..."));
     QAction* properties = context_menu.addAction(tr("Configure Game"));
 
     favorite->setVisible(program_id != 0);
@@ -1282,6 +1283,8 @@ void GameList::AddGamePopup(QMenu& context_menu, const QModelIndex& selected) {
 #endif
     connect(properties, &QAction::triggered, this,
             [this, path, program_id]() { emit OpenPerGameGeneralRequested(path, program_id); });
+    connect(edit_metadata, &QAction::triggered, this,
+            [this, path, program_id]() { emit EditMetadataRequested(path, program_id); });
 
     connect(ryujinx, &QAction::triggered, this,
             [this, program_id]() { emit LinkToRyujinxRequested(program_id); });

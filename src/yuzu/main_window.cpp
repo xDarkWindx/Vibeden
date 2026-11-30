@@ -50,6 +50,7 @@
 #include "yuzu/theme/search_keyboard.h"
 #include "yuzu/theme/status_chips.h"
 #include "yuzu/theme/style_apply.h"
+#include "yuzu/game/metadata_dialog.h"
 #include "yuzu/theme/theme_host.h"
 
 #include "applets/qt_amiibo_settings.h"
@@ -1708,6 +1709,8 @@ void MainWindow::ConnectWidgetEvents() {
 
     connect(game_list, &GameList::OpenPerGameGeneralRequested, this,
             &MainWindow::OnGameListOpenPerGameProperties);
+    connect(game_list, &GameList::EditMetadataRequested, this,
+            &MainWindow::OnGameListEditMetadata);
     connect(game_list, &GameList::LinkToRyujinxRequested, this, &MainWindow::OnLinkToRyujinx);
 
     connect(this, &MainWindow::UpdateInstallProgress, this, &MainWindow::IncrementInstallProgress);
@@ -2943,6 +2946,17 @@ void MainWindow::OnGameListShowList(bool show) {
     LibrarySurface()->setVisible(show);
     game_list_placeholder->setVisible(!show);
 };
+
+void MainWindow::OnGameListEditMetadata(const std::string& file, u64 program_id) {
+    const auto config_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir);
+    MetadataDialog dialog(file, program_id, config_dir, config_dir / "media", this);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    // The model has no per-entry refresh: a "this ID" edit can change several entries, so the
+    // whole list is rescanned (the worker reads the metadata files on every entry it builds).
+    game_list->PopulateAsync(UISettings::values.game_dirs);
+}
 
 void MainWindow::OnGameListOpenPerGameProperties(const std::string& file, u64 program_id) {
     const auto v_file = Core::GetGameFileFromPath(QtCommon::vfs, file);

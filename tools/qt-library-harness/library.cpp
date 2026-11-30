@@ -10,6 +10,8 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QStandardItemModel>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
@@ -715,6 +717,106 @@ void ExerciseMetadataChain() {
           WarnedAbout("Invalid library icon"));
 }
 
+bool Failed(const std::optional<QString>& problem) {
+    return problem.has_value();
+}
+
+// 5d: the editor's writer round-trips through the reader, keeps unknown fields, removes empty ones,
+// leaves the old file on refusal and has no shared destination or cover for program ID zero.
+void ExerciseMetadataWrite() {
+    using QtCommon::GameList::LibraryMetadataEdit;
+    using QtCommon::GameList::MetadataDestination;
+    constexpr u64 id = 0x0100ABCD00000000ULL;
+    QTemporaryDir temp;
+    CHECK(temp.isValid());
+    const QDir root(temp.path());
+    const QString exefs = root.filePath(QStringLiteral("game/exefs"));
+    CHECK(QDir().mkpath(exefs));
+    const std::string main_path = QDir(exefs).filePath(QStringLiteral("main")).toStdString();
+    WriteText(QString::fromStdString(main_path), "main");
+    const std::filesystem::path config_dir = root.filePath(QStringLiteral("config")).toStdString();
+    const std::filesystem::path media_dir = root.filePath(QStringLiteral("media")).toStdString();
+    const auto path_of = [&](u64 program_id, MetadataDestination destination) {
+        return QtCommon::GameList::LibraryMetadataPath(main_path, program_id, config_dir,
+                                                       destination);
+    };
+    const auto find = [&] { return QtCommon::GameList::FindLibraryMetadata(main_path, id, config_dir); };
+    const auto read_object = [](const std::filesystem::path& path) {
+        QFile f(QString::fromStdString(path.string()));
+        CHECK(f.open(QIODevice::ReadOnly));
+        return QJsonDocument::fromJson(f.readAll()).object();
+    };
+
+    // ID zero: no shared destination and no cover; the copy destination stays.
+    CHECK(!path_of(0, MetadataDestination::AllCopiesOfId));
+    CHECK(path_of(0, MetadataDestination::ThisCopy).has_value());
+    CHECK(Failed(QtCommon::GameList::WriteLibraryCover(media_dir, 0, {})));
+    CHECK(!QtCommon::GameList::LibraryMetadataPath("/library/game.nsp", id, config_dir,
+                                                   MetadataDestination::ThisCopy));
+
+    // Round trip through the reader: the icon is copied next to the JSON and referenced by name.
+    const auto shared = *path_of(id, MetadataDestination::AllCopiesOfId);
+    CHECK(shared.parent_path().filename() == "0100ABCD00000000");
+    const QString outside_icon = root.filePath(QStringLiteral("picked.png"));
+    WritePng(outside_icon, Qt::blue);
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryMetadata(
+        shared, LibraryMetadataEdit{QStringLiteral(" Shared "), QStringLiteral("Story"), outside_icon})));
+    auto result = find();
+    CHECK(result.title == QStringLiteral("Shared") && result.description == QStringLiteral("Story") &&
+          result.icon_path.endsWith(QStringLiteral("0100ABCD00000000/icon.png")));
+
+    // Unknown fields stay; an empty field is removed; an icon already in the folder is kept by name.
+    auto object = read_object(shared);
+    object.insert(QStringLiteral("developer"), QStringLiteral("Someone"));
+    WriteText(QString::fromStdString(shared.string()), QJsonDocument(object).toJson().constData());
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryMetadata(
+        shared, LibraryMetadataEdit{{}, QStringLiteral("Story"), result.icon_path})));
+    object = read_object(shared);
+    CHECK(object.value(QStringLiteral("developer")).toString() == QStringLiteral("Someone"));
+    CHECK(!object.contains(QStringLiteral("title")) &&
+          object.value(QStringLiteral("icon")).toString() == QStringLiteral("icon.png"));
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryMetadata(shared, LibraryMetadataEdit{})));
+    object = read_object(shared);
+    CHECK(!object.contains(QStringLiteral("icon")) && !object.contains(QStringLiteral("description")) &&
+          object.contains(QStringLiteral("developer")));
+
+    // This copy overrides the shared title, field by field.
+    const auto copy = *path_of(id, MetadataDestination::ThisCopy);
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryMetadata(
+        copy, LibraryMetadataEdit{QStringLiteral("Copy"), {}, {}})));
+    CHECK(find().title == QStringLiteral("Copy"));
+
+    // Refusals leave the target as it was and no temporary file behind: a file that is not a JSON
+    // object, an invalid icon (JPEG bytes under .png), and a target that is a folder.
+    const QString copy_json = QString::fromStdString(copy.string());
+    WriteText(copy_json, "not json");
+    CHECK(Failed(QtCommon::GameList::WriteLibraryMetadata(copy, LibraryMetadataEdit{QStringLiteral("X"), {}, {}})));
+    QFile kept(copy_json);
+    CHECK(kept.open(QIODevice::ReadOnly) && kept.readAll() == QByteArray("not json"));
+    QImage jpeg(8, 8, QImage::Format_ARGB32);
+    jpeg.fill(Qt::green);
+    const QString fake = root.filePath(QStringLiteral("fake.png"));
+    CHECK(jpeg.save(fake, "JPEG"));
+    CHECK(Failed(QtCommon::GameList::WriteLibraryMetadata(shared, LibraryMetadataEdit{{}, {}, fake})));
+    const QString folder_target = root.filePath(QStringLiteral("blocked/metadata.json"));
+    CHECK(QDir().mkpath(folder_target));
+    CHECK(Failed(QtCommon::GameList::WriteLibraryMetadata(folder_target.toStdString(),
+                                                   LibraryMetadataEdit{QStringLiteral("X"), {}, {}})));
+    CHECK(QDir(root.filePath(QStringLiteral("blocked"))).entryList(QDir::Files | QDir::Hidden).isEmpty());
+    CHECK(QDir(exefs).entryList(QDir::Files | QDir::Hidden).size() == 2); // main, vibeden-game.json
+
+    // Cover: PNG, then a JPEG replaces it (the PNG would shadow it), then empty removes it.
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryCover(media_dir, id, outside_icon)));
+    CHECK(QtCommon::GameList::FindLibraryCover(media_dir, id).endsWith(QStringLiteral("cover.png")));
+    const QString real_jpeg = root.filePath(QStringLiteral("cover.jpeg"));
+    CHECK(jpeg.save(real_jpeg, "JPEG"));
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryCover(media_dir, id, real_jpeg)));
+    CHECK(QtCommon::GameList::FindLibraryCover(media_dir, id).endsWith(QStringLiteral("cover.jpg")));
+    CHECK(Failed(QtCommon::GameList::WriteLibraryCover(media_dir, id, fake)));
+    CHECK(!Failed(QtCommon::GameList::WriteLibraryCover(media_dir, id, {})));
+    CHECK(QtCommon::GameList::FindLibraryCover(media_dir, id).isEmpty());
+}
+
 bool FilterListsPath(const QString& filter, const QString& path, const QString& title) {
     QStandardItemModel model;
     auto* item = new QStandardItem(title);
@@ -749,8 +851,9 @@ int main(int argc, char** argv) {
     ExerciseZeroId();
     ExerciseIdFilterMinimum();
     ExerciseMetadataChain();
+    ExerciseMetadataWrite();
     ExerciseFilterUsesFileName();
     ExerciseTheme();
     ExerciseValidateThemeCli();
-    std::printf("Qt library: 12 cases / %d assertions passed\n", checks);
+    std::printf("Qt library: 13 cases / %d assertions passed\n", checks);
 }
