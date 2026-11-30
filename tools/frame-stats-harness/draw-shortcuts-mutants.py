@@ -93,7 +93,18 @@ MUTATIONS = {
     "tn-pending-kept": ("    pending.count = 0;\n    fence();", "    fence();"),
     "tn-one-decision-for-all": ("        const NoticeRange range = pending.ranges[index];",
                                 "        const NoticeRange range = pending.ranges[0];"),
-    "line-set-and-cleared-swapped":("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),
+    "tn-count-overflow-as-unfit": ("    case TextureNoticeBefore::Overflow:\n        Detail::Add(counters.overflow, 1);",
+                                   "    case TextureNoticeBefore::Overflow:\n        Detail::Add(counters.unfit, 1);"),
+    "tn-count-told-as-quiet": ("    Detail::Add(counters.told_after, told);\n    Detail::Add(counters.quiet_after, noted - told);",
+                               "    Detail::Add(counters.told_after, told * 0);\n    Detail::Add(counters.quiet_after, noted);"),
+    "tn-verify-notasked-compared": ("    if (verdict == BitsVerdict::NotAsked) {\n        Detail::Add(counters.not_compared, 1);\n        return;\n    }\n    Detail::Add(counters.compared, 1);",
+                                    "    if (verdict == BitsVerdict::NotAsked) {\n        Detail::Add(counters.compared, 1);\n        return;\n    }\n    Detail::Add(counters.compared, 1);"),
+    "tn-verify-raced-as-disagree": ("    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.raced, 1);\n    }\n}\n\n[[nodiscard]] inline TextureNoticeTotals",
+                                    "    } else if (verdict == BitsVerdict::Raced) {\n        Detail::Add(counters.disagree, 1);\n    }\n}\n\n[[nodiscard]] inline TextureNoticeTotals"),
+    "tn-take-keeps-disagree": ("    t.disagree = Detail::Take(counters.disagree);", "    t.disagree = counters.disagree.load();"),
+    "tn-line-verify-shows-map": ("    if (verify) {\n        return line + \"verify: compared \"",
+                                 "    if (verify && false) {\n        return line + \"verify: compared \""),
+    "line-set-and-cleared-swapped": ("\"; bits set \" + rate(t.bits_set) +\n            \", cleared by arming \" + rate(t.bits_cleared)", "\"; bits set \" + rate(t.bits_cleared) +\n            \", cleared by arming \" + rate(t.bits_set)"),
 }
 
 if __name__ == "__main__":

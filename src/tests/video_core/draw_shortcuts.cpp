@@ -341,3 +341,52 @@ TEST_CASE("texture notice: a range that does not fit the note is told before the
     // The thread's own pending set starts empty.
     CHECK(DS::ThreadTextureNotices().count == 0);
 }
+
+TEST_CASE("texture notice: the counters and the CPU write texture notice line", "[draw-shortcuts]") {
+    using B = DS::TextureNoticeBefore;
+    using V = DS::BitsVerdict;
+    DS::TextureNoticeCounters counters;
+    for (int i = 0; i < 6; ++i) {
+        DS::NoteTextureBefore(counters, B::Noted);
+    }
+    for (int i = 0; i < 4; ++i) {
+        DS::NoteTextureBefore(counters, B::LockNow);
+    }
+    DS::NoteTextureBefore(counters, B::Overflow);
+    DS::NoteTextureBefore(counters, B::Overflow);
+    DS::NoteTextureBefore(counters, B::Unfit);
+    DS::NoteTextureAfter(counters, 4, 1);
+    DS::NoteTextureAfter(counters, 2, 0);
+    DS::NoteTextureVerify(counters, V::NotAsked);
+    DS::NoteTextureVerify(counters, V::NotAsked);
+    DS::NoteTextureVerify(counters, V::NotAsked);
+    DS::NoteTextureVerify(counters, V::Agree);
+    DS::NoteTextureVerify(counters, V::Disagree);
+    DS::NoteTextureVerify(counters, V::Raced);
+    DS::NoteTextureVerify(counters, V::Raced);
+    const DS::TextureNoticeTotals t = DS::TakeTextureNotice(counters);
+    CHECK(t.noted == 6);
+    CHECK(t.locked_before == 4);
+    CHECK(t.overflow == 2);
+    CHECK(t.unfit == 1);
+    CHECK(t.quiet_after == 5);
+    CHECK(t.told_after == 1);
+    CHECK(t.not_compared == 3);
+    CHECK(t.compared == 4); // agree, disagree and the two races
+    CHECK(t.disagree == 1);
+    CHECK(t.raced == 2);
+    const DS::TextureNoticeTotals again = DS::TakeTextureNotice(counters); // Take empties the counters
+    CHECK(again.noted == 0);
+    CHECK(again.quiet_after == 0);
+    CHECK(again.compared == 0);
+    CHECK(again.disagree == 0);
+    CHECK(DS::FormatTextureNotice(t, false, 1.0) ==
+          "CPU write texture notice (critical-path-study 10.133 T2): map: told before the store (owner active) 4/s, "
+          "noted 6/s (quiet after the store 5/s, told after it 1/s); told before the store past the slots 2/s, too "
+          "large to note 1/s");
+    CHECK(DS::FormatTextureNotice(t, true, 1.0) ==
+          "CPU write texture notice (critical-path-study 10.133 T2): verify: compared 4/s, not compared (bits not "
+          "quiet) 3/s; disagree 1 (must be 0), raced with an arming 2");
+    // The rate is per second of the window.
+    CHECK(DS::FormatTextureNotice(t, false, 2.0).find("noted 3/s") != std::string::npos);
+}

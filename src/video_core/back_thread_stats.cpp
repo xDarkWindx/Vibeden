@@ -496,6 +496,19 @@ static void Report(bool drain, std::chrono::steady_clock::time_point now_time, u
                        seconds));
     }
 
+    // docs/critical-path-study.md 10.133 T2: printed at every level while cpu_write_texture_notice is not locked (Vulkan
+    // only: zeros on the other renderers); verify's disagreement (must be 0) is the line's alarm. Map counts only with the
+    // statistics on, verify always. Taken every window.
+    if (const DrawShortcuts::TextureNoticeTotals notice =
+            DrawShortcuts::TakeTextureNotice(DrawShortcuts::texture_notice_counters);
+        Core::Policy::Session().cpu_write_texture_notice != Core::Policy::CpuWriteTextureNotice::Locked) {
+        STATS_LINE(Perf, Basic, notice.disagree != 0, "{}",
+                   DrawShortcuts::FormatTextureNotice(
+                       notice,
+                       Core::Policy::Session().cpu_write_texture_notice == Core::Policy::CpuWriteTextureNotice::Verify,
+                       seconds));
+    }
+
     // The ring's entries as the back executed them. Draws, clears, compute, DMA and inline uploads
     // run inside method entries; composites and TickWork inside calls (or inside draws).
     const u64 method_like = d.ring_ticks[0] + d.ring_ticks[1] + d.ring_ticks[2];

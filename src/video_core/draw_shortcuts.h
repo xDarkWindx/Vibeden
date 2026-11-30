@@ -400,4 +400,101 @@ std::uint32_t CompleteTextureNotices(PendingTextureNotices& pending, Fence&& fen
     return pending;
 }
 
+/// The line "CPU write texture notice": what the two tests decided (map, counted with the statistics on) and what the
+/// check of verify found (counted always). Relaxed atomics, guest threads add, the report takes.
+struct TextureNoticeCounters {
+    std::atomic<std::uint64_t> locked_before{}; ///< map: the owner active before the store (LockNow)
+    std::atomic<std::uint64_t> noted{};         ///< map: noted for after the store
+    std::atomic<std::uint64_t> overflow{};      ///< map: quiet, past the slots, told before the store
+    std::atomic<std::uint64_t> unfit{};         ///< map: quiet, size past a slot, told before the store
+    std::atomic<std::uint64_t> quiet_after{};   ///< map: noted and still quiet after the store: no lock at all
+    std::atomic<std::uint64_t> told_after{};    ///< map: noted, the owner armed in between: told after the store
+    std::atomic<std::uint64_t> compared{};      ///< verify: the bits said quiet, judged against the classification
+    std::atomic<std::uint64_t> not_compared{};  ///< verify: the bits said not quiet (the lock either way): not judged
+    std::atomic<std::uint64_t> disagree{};      ///< verify: an image to mark with the bits still quiet (must be 0)
+    std::atomic<std::uint64_t> raced{};         ///< verify: an image to mark, the bits cleared by an arming in between
+};
+
+struct TextureNoticeTotals {
+    std::uint64_t locked_before{};
+    std::uint64_t noted{};
+    std::uint64_t overflow{};
+    std::uint64_t unfit{};
+    std::uint64_t quiet_after{};
+    std::uint64_t told_after{};
+    std::uint64_t compared{};
+    std::uint64_t not_compared{};
+    std::uint64_t disagree{};
+    std::uint64_t raced{};
+};
+
+inline TextureNoticeCounters texture_notice_counters;
+
+/// One before-test of map.
+inline void NoteTextureBefore(TextureNoticeCounters& counters, TextureNoticeBefore before) {
+    switch (before) {
+    case TextureNoticeBefore::LockNow:
+        Detail::Add(counters.locked_before, 1);
+        return;
+    case TextureNoticeBefore::Noted:
+        Detail::Add(counters.noted, 1);
+        return;
+    case TextureNoticeBefore::Overflow:
+        Detail::Add(counters.overflow, 1);
+        return;
+    case TextureNoticeBefore::Unfit:
+        Detail::Add(counters.unfit, 1);
+        return;
+    }
+}
+
+/// One after-test of map: `noted` ranges were tested, `told` of them were no longer quiet.
+inline void NoteTextureAfter(TextureNoticeCounters& counters, std::uint32_t noted, std::uint32_t told) {
+    Detail::Add(counters.told_after, told);
+    Detail::Add(counters.quiet_after, noted - told);
+}
+
+/// One write under verify, by the verdict of JudgeQuietBits (the bits before the lock, the classification under it).
+inline void NoteTextureVerify(TextureNoticeCounters& counters, BitsVerdict verdict) {
+    if (verdict == BitsVerdict::NotAsked) {
+        Detail::Add(counters.not_compared, 1);
+        return;
+    }
+    Detail::Add(counters.compared, 1);
+    if (verdict == BitsVerdict::Disagree) {
+        Detail::Add(counters.disagree, 1);
+    } else if (verdict == BitsVerdict::Raced) {
+        Detail::Add(counters.raced, 1);
+    }
+}
+
+[[nodiscard]] inline TextureNoticeTotals TakeTextureNotice(TextureNoticeCounters& counters) {
+    TextureNoticeTotals t;
+    t.locked_before = Detail::Take(counters.locked_before);
+    t.noted = Detail::Take(counters.noted);
+    t.overflow = Detail::Take(counters.overflow);
+    t.unfit = Detail::Take(counters.unfit);
+    t.quiet_after = Detail::Take(counters.quiet_after);
+    t.told_after = Detail::Take(counters.told_after);
+    t.compared = Detail::Take(counters.compared);
+    t.not_compared = Detail::Take(counters.not_compared);
+    t.disagree = Detail::Take(counters.disagree);
+    t.raced = Detail::Take(counters.raced);
+    return t;
+}
+
+/// `verify`: the mode is verify (else map). The map part counts only with the statistics on; verify's part always.
+[[nodiscard]] inline std::string FormatTextureNotice(const TextureNoticeTotals& t, bool verify, double seconds) {
+    const auto rate = [&](std::uint64_t value) { return Fixed(Detail::PerSecond(value, seconds), 0) + "/s"; };
+    std::string line = "CPU write texture notice (critical-path-study 10.133 T2): ";
+    if (verify) {
+        return line + "verify: compared " + rate(t.compared) + ", not compared (bits not quiet) " +
+               rate(t.not_compared) + "; disagree " + std::to_string(t.disagree) +
+               " (must be 0), raced with an arming " + std::to_string(t.raced);
+    }
+    return line + "map: told before the store (owner active) " + rate(t.locked_before) + ", noted " + rate(t.noted) +
+           " (quiet after the store " + rate(t.quiet_after) + ", told after it " + rate(t.told_after) +
+           "); told before the store past the slots " + rate(t.overflow) + ", too large to note " + rate(t.unfit);
+}
+
 } // namespace VideoCommon::DrawShortcuts
