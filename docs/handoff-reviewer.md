@@ -17,7 +17,7 @@ Atualizado em 2026-11-29. Parecer do lote em 10.105 do estudo do caminho crític
 - 1A/1B parados por 32.117/32.119. Camada 2 aprovada como direção, com desenho próprio.
 - Blocos Críticos 1 a 4 aprovados no diff. Evidência da rodada Windows em 32.115.
 
-- Temas Qt (`ui/temas-v1`): delta `4b` (`4b.9`) e delta do `tools/qt-check` em revisão; última rodada.
+- Temas Qt (`ui/temas-v1`): `4b` aprovada (`4b.9`; `4b-D10`, `D11` deixadas); falta o Windows. Delta do `tools/qt-check` em revisão.
 
 ## 2. Aguardando validação
 
