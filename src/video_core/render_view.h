@@ -279,6 +279,141 @@ void PackAtDraw(WrittenWords<Words>& written, const Word* words, const std::arra
     Pack<ComputeRaised>(written, words, tables, seed, out);
 }
 
+/// docs/critical-path-study.md 10.145 HD1: what the render thread's view engine takes from the bound engine at a packet, by
+/// value (moved out of vk_rasterizer.cpp unchanged; templated on the engine only because the header cannot include
+/// maxwell_3d.h, which includes this one). `Engine` is Tegra::Engines::Maxwell3D; the tests use a small stand-in with the same
+/// nested types and members. The written register words, the flags moved to the render thread, the constant buffer bindings,
+/// the draw state and the condition and HLE hint state. Applied by R at the packet, or by E itself while R is caught up.
+template <class Engine>
+struct ViewUpdate {
+    using Regs = typename Engine::Regs;
+    using StageInfo = typename Engine::State::ShaderStageInfo;
+    using ConstBuffer = typename decltype(StageInfo::const_buffers)::value_type;
+    static constexpr std::size_t kPairs = 512;
+    Delta<kPairs> delta;
+    typename Engine::DirtyState::Flags moved;
+    std::array<StageInfo, Regs::MaxShaderStage> stages;
+    /// XP-3 C2-2 (docs/draw-path-plan.md 32.136, 32.140): `stages` is carried whole only for a seed (the first packet to
+    /// a view engine); otherwise only the constant buffer bindings that differ from the last packet to the same view.
+    struct CbufChange {
+        std::uint8_t stage;
+        std::uint8_t index;
+        ConstBuffer info;
+    };
+    static constexpr std::size_t kCbufBindings = Regs::MaxShaderStage * Regs::MaxConstBuffers;
+    bool stages_full{true};
+    std::uint32_t cbuf_change_count{};
+    std::array<CbufChange, kCbufBindings> cbuf_changes;
+    typename Engine::DrawManager::State draw_state;
+    typename Engine::EngineHint engine_state{};
+    bool execute_on{true};
+    bool host_conditional{};
+    /// Every word, only when the delta asks for a seed (a channel bind, more words than a packet holds).
+    std::array<Word, Regs::NUM_REGS> words{};
+};
+
+template <class Engine>
+void ApplyViewUpdate(const ViewUpdate<Engine>& update, Engine& view) {
+    if (update.delta.seed) {
+        view.regs.reg_array = update.words;
+    } else {
+        for (std::uint32_t i = 0; i < update.delta.count; ++i) {
+            view.regs.reg_array[update.delta.pairs[i].index] = update.delta.pairs[i].value;
+        }
+    }
+    view.dirty.flags |= update.moved;
+    if (update.stages_full) {
+        view.state.shader_stages = update.stages;
+    } else {
+        for (std::uint32_t i = 0; i < update.cbuf_change_count; ++i) {
+            const auto& change = update.cbuf_changes[i];
+            view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
+        }
+    }
+    view.draw_manager.draw_state = update.draw_state;
+    view.engine_state = update.engine_state;
+    view.SetConditionState(update.execute_on, update.host_conditional);
+}
+
+/// docs/critical-path-study.md 10.145 HD1, E's half of the update (RenderViewState::Fill and FillStages, moved out of
+/// vk_rasterizer.cpp unchanged): the bookkeeping of what E has sent to the view engine. `Stats` is the one thing taken from
+/// outside, so the header stays free of the statistics header: `Stats::StagesWhole()` at a whole-stages update (render_thread=on
+/// only) and `Stats::StagesDelta(count)` at a delta one, each deciding for itself whether its counter is probed.
+template <class Engine, class Stats>
+struct ViewFeed {
+    using Update = ViewUpdate<Engine>;
+    using Regs = typename Engine::Regs;
+    using Flags = typename Engine::DirtyState::Flags;
+    using Written = WrittenWords<Regs::NUM_REGS>;
+
+    ViewFeed(Written& tracker, bool render_thread_on) : written(tracker), render_thread_on_policy(render_thread_on) {}
+
+    Written& written;
+    bool need_seed{true};
+    /// The view engine of the bound channel (made at its first bind).
+    Engine* engine{};
+    /// The ownership as the engine's own bitset type (the move at every packet, E4c).
+    Flags r_only_bits;
+    Flags forwarded_bits;
+    /// The shared ones (FlagOwner::Both): cleared on E after a posted draw's packet (TryPostDraw).
+    Flags both_bits;
+
+    /// XP-3 C2-2: the bindings as the view engine `engine` has them after every update filled so far (each filled update is
+    /// applied once, in order: by R at its packet or by E at a sync). Compared with the bound engine, whoever wrote it (the
+    /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
+    std::array<typename Update::StageInfo, Regs::MaxShaderStage> sent_stages{};
+    const Engine* sent_engine{};
+    void FillStages(Update& update, const Engine& bound) {
+        const auto& stages = bound.state.shader_stages;
+        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
+            update.stages_full = true;
+            update.stages = stages;
+            sent_stages = stages;
+            sent_engine = engine;
+            if (render_thread_on_policy) {
+                Stats::StagesWhole(); // the medium XP-3 line (3.38)
+            }
+            return;
+        }
+        update.stages_full = false;
+        std::uint32_t count = 0;
+        for (std::uint8_t stage = 0; stage < Regs::MaxShaderStage; ++stage) {
+            for (std::uint8_t index = 0; index < Regs::MaxConstBuffers; ++index) {
+                const auto& now = stages[stage].const_buffers[index];
+                auto& sent = sent_stages[stage].const_buffers[index];
+                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
+                    update.cbuf_changes[count++] = {stage, index, now};
+                    sent = now;
+                }
+            }
+        }
+        update.cbuf_change_count = count;
+        Stats::StagesDelta(count);
+    }
+    /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
+    bool render_thread_on_policy;
+
+    /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
+    /// leave the bound engine, the shared ones stay for E's own reader).
+    void Fill(Update& update, Engine& bound) {
+        // update.delta.raised is never read on this path (update.moved carries the flags): no table lookups.
+        PackAtDraw<false>(
+            written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
+            [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
+        need_seed = false;
+        if (update.delta.seed) {
+            update.words = bound.regs.reg_array;
+        }
+        update.moved = bound.dirty.flags & forwarded_bits;
+        bound.dirty.flags &= ~r_only_bits;
+        FillStages(update, bound);
+        update.draw_state = bound.draw_manager.draw_state;
+        update.engine_state = bound.engine_state;
+        update.execute_on = bound.ShouldExecute();
+        update.host_conditional = bound.HostConditionalRendering();
+    }
+};
+
 /// PD2-SYNC-DIRTY (docs/draw-path-plan.md 32.65 2.2): whether a catch-up entry must copy the engine into the view
 /// (SyncViewEngine). It may be skipped only when every input says nothing moved since the last sync: R was already caught
 /// up, the last sync ran at a catch-up entry of this same bound engine and epoch (`same_epoch`: no register write outside

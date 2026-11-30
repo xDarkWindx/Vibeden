@@ -143,54 +143,24 @@ using VideoCommon::ImageViewId;
 // docs/draw-path-plan.md 29 (PD-2 E3, render_thread=verify): R's view of the bound 3D engine (render_view.h). E packs the
 // delta of the written words before it lends a draw; R, inside the lent packet with E parked, applies it and compares.
 namespace {
-/// docs/draw-path-plan.md 29 (PD-2 E4c): what the render thread's view engine takes from the bound engine at a packet, by
-/// value: the written register words, the flags moved to the render thread, the constant buffer bindings, the draw state
-/// and the condition and HLE hint state. Applied by R at the packet, or by E itself while R is caught up.
-struct ViewUpdate {
-    static constexpr std::size_t kPairs = 512;
-    VideoCommon::RenderView::Delta<kPairs> delta;
-    Tegra::Engines::Maxwell3D::DirtyState::Flags moved;
-    std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> stages;
-    /// XP-3 C2-2 (docs/draw-path-plan.md 32.136, 32.140): `stages` is carried whole only for a seed (the first packet to
-    /// a view engine); otherwise only the constant buffer bindings that differ from the last packet to the same view.
-    struct CbufChange {
-        u8 stage;
-        u8 index;
-        Tegra::Engines::ConstBufferInfo info;
-    };
-    static constexpr std::size_t kCbufBindings = Maxwell::MaxShaderStage * Maxwell::MaxConstBuffers;
-    bool stages_full{true};
-    u32 cbuf_change_count{};
-    std::array<CbufChange, kCbufBindings> cbuf_changes;
-    Tegra::Engines::Maxwell3D::DrawManager::State draw_state;
-    Tegra::Engines::Maxwell3D::EngineHint engine_state{};
-    bool execute_on{true};
-    bool host_conditional{};
-    /// Every word, only when the delta asks for a seed (a channel bind, more words than a packet holds).
-    std::array<u32, Maxwell::NUM_REGS> words{};
-};
+/// docs/critical-path-study.md 10.145 HD1: the update, its application and E's half of its filling live in render_view.h
+/// (tested by the render-view harness); only the counters of the stages line stay here.
+using ViewUpdate = VideoCommon::RenderView::ViewUpdate<Tegra::Engines::Maxwell3D>;
+using VideoCommon::RenderView::ApplyViewUpdate;
 
-void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) {
-    if (update.delta.seed) {
-        view.regs.reg_array = update.words;
-    } else {
-        for (u32 i = 0; i < update.delta.count; ++i) {
-            view.regs.reg_array[update.delta.pairs[i].index] = update.delta.pairs[i].value;
+struct ViewFeedStats {
+    static void StagesWhole() {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
         }
     }
-    view.dirty.flags |= update.moved;
-    if (update.stages_full) {
-        view.state.shader_stages = update.stages;
-    } else {
-        for (u32 i = 0; i < update.cbuf_change_count; ++i) {
-            const auto& change = update.cbuf_changes[i];
-            view.state.shader_stages[change.stage].const_buffers[change.index] = change.info;
+    static void StagesDelta(u32 count) {
+        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
+            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, count);
         }
     }
-    view.draw_manager.draw_state = update.draw_state;
-    view.engine_state = update.engine_state;
-    view.SetConditionState(update.execute_on, update.host_conditional);
-}
+};
 
 /// docs/critical-path-study.md 10.135 T2-B1: the mode of the texture notice component for a policy that is not locked.
 [[nodiscard]] VideoCommon::DrawShortcuts::TextureNoticeMode NoticeMode(
@@ -200,7 +170,7 @@ void ApplyViewUpdate(const ViewUpdate& update, Tegra::Engines::Maxwell3D& view) 
 }
 } // namespace
 
-struct RasterizerVulkan::RenderViewState {
+struct RasterizerVulkan::RenderViewState : VideoCommon::RenderView::ViewFeed<Tegra::Engines::Maxwell3D, ViewFeedStats> {
     static constexpr std::size_t kWords = Maxwell::NUM_REGS;
     /// Words a packet carries by value; more written words in one packet ask for a seed (E parked: cheap in E3).
     static constexpr std::size_t kPairs = 512;
@@ -212,7 +182,6 @@ struct RasterizerVulkan::RenderViewState {
         return written;
     }
 
-    Written& written{SharedWritten()};
     VideoCommon::RenderView::View<kWords> view;
     VideoCommon::RenderView::FlagOwnership owners;
     VideoCommon::RenderView::Delta<kPairs> delta;
@@ -220,10 +189,8 @@ struct RasterizerVulkan::RenderViewState {
     VideoCommon::RenderView::HandleCapture capture;
     /// The engine the tracker is attached to (compared, dereferenced only while it is the bound one).
     Tegra::Engines::Maxwell3D* tracked{};
-    bool need_seed{true};
-    /// E4c (render_thread=on): the view engine of each channel (made at its first bind) and the bound one's.
+    /// E4c (render_thread=on): the view engine of each channel (made at its first bind); the bound one's is `engine`.
     std::unordered_map<s32, std::unique_ptr<Tegra::Engines::Maxwell3D>> engines;
-    Tegra::Engines::Maxwell3D* engine{};
     /// E4c: E's scratch for SyncViewEngine (applied at once).
     ViewUpdate sync;
     /// A catch-up entry ran on E since the last packet: it may have consumed or raised R's flags on the engine, which the
@@ -235,7 +202,8 @@ struct RasterizerVulkan::RenderViewState {
     const Tegra::Engines::Maxwell3D* synced_bound{nullptr};
     u64 synced_epoch{0};
 
-    RenderViewState() {
+    RenderViewState()
+        : ViewFeed(SharedWritten(), Core::Policy::Session().render_thread == Core::Policy::RenderThread::On) {
         using Owner = VideoCommon::RenderView::FlagOwner;
         namespace CommonDirty = VideoCommon::Dirty;
         const auto assign = [this](std::size_t first, std::size_t last, Owner owner) {
@@ -258,69 +226,6 @@ struct RasterizerVulkan::RenderViewState {
             forwarded_bits[flag] = owners.Forwarded().Test(flag);
             both_bits[flag] = owners.both.Test(flag);
         }
-    }
-    /// The ownership as the engine's own bitset type (the move at every packet, E4c).
-    Tegra::Engines::Maxwell3D::DirtyState::Flags r_only_bits;
-    Tegra::Engines::Maxwell3D::DirtyState::Flags forwarded_bits;
-    /// The shared ones (FlagOwner::Both): cleared on E after a posted draw's packet (TryPostDraw).
-    Tegra::Engines::Maxwell3D::DirtyState::Flags both_bits;
-
-    /// XP-3 C2-2: the bindings as the view engine `engine` has them after every update filled so far (each filled update is
-    /// applied once, in order: by R at its packet or by E at a sync). Compared with the bound engine, whoever wrote it (the
-    /// bind funnel, a channel change, an HLE macro), so a binding changed outside the funnel still goes.
-    std::array<Tegra::Engines::Maxwell3D::State::ShaderStageInfo, Maxwell::MaxShaderStage> sent_stages{};
-    const Tegra::Engines::Maxwell3D* sent_engine{};
-    void FillStages(ViewUpdate& update, const Tegra::Engines::Maxwell3D& bound) {
-        const auto& stages = bound.state.shader_stages;
-        if (update.delta.seed || sent_engine != engine || !render_thread_on_policy) {
-            update.stages_full = true;
-            update.stages = stages;
-            sent_stages = stages;
-            sent_engine = engine;
-            if (render_thread_on_policy && VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) { // the medium XP-3 line (3.38)
-                VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_whole, 1);
-            }
-            return;
-        }
-        update.stages_full = false;
-        u32 count = 0;
-        for (u8 stage = 0; stage < Maxwell::MaxShaderStage; ++stage) {
-            for (u8 index = 0; index < Maxwell::MaxConstBuffers; ++index) {
-                const auto& now = stages[stage].const_buffers[index];
-                auto& sent = sent_stages[stage].const_buffers[index];
-                if (now.address != sent.address || now.size != sent.size || now.enabled != sent.enabled) {
-                    update.cbuf_changes[count++] = {stage, index, now};
-                    sent = now;
-                }
-            }
-        }
-        update.cbuf_change_count = count;
-        if (VideoCommon::BackStats::Probes(VideoCommon::BackStatsSelection::Group::Split, VideoCommon::BackStatsSelection::Level::Medium)) {
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_stages_delta, 1);
-            VideoCommon::BackStats::Add(VideoCommon::BackStats::shared.xp3_view_cbuf_changes, count);
-        }
-    }
-    /// XP-3 C2-2 is part of render_thread=on, the only mode that posts packets.
-    bool render_thread_on_policy{Core::Policy::Session().render_thread == Core::Policy::RenderThread::On};
-
-    /// E4c, E: the update of the view engine since the last packet (MoveForwarded on the engine's bitset: the R-only flags
-    /// leave the bound engine, the shared ones stay for E's own reader).
-    void Fill(ViewUpdate& update, Tegra::Engines::Maxwell3D& bound) {
-        // update.delta.raised is never read on this path (update.moved carries the flags): no table lookups.
-        VideoCommon::RenderView::PackAtDraw<false>(
-            written, bound.regs.reg_array.data(), bound.dirty.tables, need_seed, bound.hle_writing,
-            [&bound](auto&) { bound.NoteHleMacroFields(); }, update.delta);
-        need_seed = false;
-        if (update.delta.seed) {
-            update.words = bound.regs.reg_array;
-        }
-        update.moved = bound.dirty.flags & forwarded_bits;
-        bound.dirty.flags &= ~r_only_bits;
-        FillStages(update, bound);
-        update.draw_state = bound.draw_manager.draw_state;
-        update.engine_state = bound.engine_state;
-        update.execute_on = bound.ShouldExecute();
-        update.host_conditional = bound.HostConditionalRendering();
     }
 };
 using VideoCommon::ImageViewType;
