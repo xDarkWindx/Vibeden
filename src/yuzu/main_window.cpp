@@ -1019,6 +1019,22 @@ DesktopTheme::ThemeChoice MainWindow::ReadThemeChoice(bool allow_layer_recovery)
         return theme_host->Current();
     }
     DesktopTheme::ThemeChoice choice;
+    // Once: the old Qt style name becomes Classic with the matching colors, saved as the choice so
+    // the old key leaves the ini (QtConfig::SaveUIValues). An unknown name keeps the system colors.
+    if (auto& legacy = UISettings::values.legacy_theme;
+        !legacy.empty() && UISettings::values.appearance_choice.GetValue().empty()) {
+        if (const auto migrated = DesktopTheme::MigrateLegacyTheme(legacy)) {
+            UISettings::values.appearance_choice = DesktopTheme::FormatChoice(*migrated);
+            LOG_INFO(Frontend, "Old theme '{}' migrated to the appearance choice {}", legacy,
+                     UISettings::values.appearance_choice.GetValue());
+        } else {
+            UISettings::values.appearance_choice =
+                DesktopTheme::FormatChoice(DesktopTheme::ThemeChoice{});
+            LOG_WARNING(Frontend, "Old theme '{}' is unknown, using Classic with the system colors",
+                        legacy);
+        }
+        legacy.clear();
+    }
     auto saved = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
     if (auto* error = std::get_if<DesktopTheme::ChoiceError>(&saved)) {
         LOG_ERROR(Frontend, "Saved appearance ignored, using Classic: {}", error->message);
@@ -3830,7 +3846,6 @@ void MainWindow::ToggleShowGameName() {
 }
 
 void MainWindow::OnConfigure() {
-    const auto old_theme = UISettings::values.theme;
     const bool old_discord_presence = UISettings::values.enable_discord_presence.GetValue();
     const auto old_language_index = Settings::values.language_index.GetValue();
     const bool old_gamemode = UISettings::values.enable_gamemode.GetValue();
@@ -3895,9 +3910,6 @@ void MainWindow::OnConfigure() {
     }
     InitializeHotkeys();
 
-    if (UISettings::values.theme != old_theme) {
-        UpdateUITheme();
-    }
     if (UISettings::values.enable_discord_presence.GetValue() != old_discord_presence) {
         SetDiscordEnabled(UISettings::values.enable_discord_presence.GetValue());
     }

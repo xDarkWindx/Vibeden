@@ -68,15 +68,6 @@ const std::array<Shortcut, 34> default_hotkeys{{
 }};
 // clang-format on
 
-const Themes themes{{
-    {"Default", "default"},
-    {"Default Colorful", "colorful"},
-    {"Dark", "qdarkstyle"},
-    {"Dark Colorful", "colorful_dark"},
-    {"Midnight Blue", "qdarkstyle_midnight_blue"},
-    {"Midnight Blue Colorful", "colorful_midnight_blue"},
-}};
-
 Values values = {};
 
 u32 CalculateWidth(u32 height, Settings::AspectRatio ratio) {

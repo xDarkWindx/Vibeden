@@ -105,4 +105,24 @@ std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text) {
     return choice;
 }
 
+std::optional<ThemeChoice> MigrateLegacyTheme(std::string_view old_name) {
+    // The six Qt styles of the old Configure -> UI combo, each recreated as one of Classic's colors.
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 6> names{{
+        {"default", "default"},
+        {"colorful", "default-colorful"},
+        {"qdarkstyle", "dark"},
+        {"colorful_dark", "dark-colorful"},
+        {"qdarkstyle_midnight_blue", "midnight-blue"},
+        {"colorful_midnight_blue", "midnight-blue-colorful"},
+    }};
+    for (const auto& [old_id, colors] : names) {
+        if (old_id == old_name) {
+            ThemeChoice choice;
+            choice.ui_options.emplace("colors", std::string(colors));
+            return choice;
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace DesktopTheme

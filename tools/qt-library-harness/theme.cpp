@@ -3818,6 +3818,42 @@ void ExerciseClassicColors() {
     QIcon::setThemeName(startup_icons);
 }
 
+// 5a item 4: with no saved choice, the old Qt style name becomes Classic with its colors, once, and is
+// saved; an unknown one is logged and keeps the system colors; a saved choice wins over the old key.
+void ExerciseLegacyThemeMigration() {
+    ThemeFixture f;
+    const ThemeChoiceReceiver receiver{f.host.get()};
+    const auto saved = UISettings::values.appearance_choice.GetValue();
+    UISettings::values.appearance_choice.SetValue({});
+    UISettings::values.legacy_theme = "qdarkstyle_midnight_blue";
+    auto choice = receiver.ReadThemeChoice(true);
+    CHECK(choice.ui_id == "classic" && choice.ui_options.at("colors") == "midnight-blue");
+    CHECK(UISettings::values.legacy_theme.empty());
+    auto stored = DesktopTheme::ParseChoice(UISettings::values.appearance_choice.GetValue());
+    CHECK(std::holds_alternative<DesktopTheme::ThemeChoice>(stored) &&
+          std::get<DesktopTheme::ThemeChoice>(stored).ui_options.at("colors") == "midnight-blue");
+    CHECK(!f.host->Apply(choice, QSize(900, 900), QSize(900, 900)));
+    CHECK(QApplication::palette().color(QPalette::Window).name() == QStringLiteral("#19232d"));
+
+    logged_warnings_cleared();
+    UISettings::values.appearance_choice.SetValue({});
+    UISettings::values.legacy_theme = "solarized";
+    choice = receiver.ReadThemeChoice(true);
+    CHECK(choice.ui_id == "classic" && choice.ui_options.empty() && WarnedAbout("solarized"));
+    CHECK(!UISettings::values.appearance_choice.GetValue().empty() &&
+          UISettings::values.legacy_theme.empty());
+
+    // A choice already saved is not overwritten by an old key still in the ini.
+    const DesktopTheme::ThemeChoice studio{.ui_id = "top", .library_id = "classic"};
+    UISettings::values.appearance_choice.SetValue(DesktopTheme::FormatChoice(studio));
+    UISettings::values.legacy_theme = "qdarkstyle";
+    choice = receiver.ReadThemeChoice(true);
+    CHECK(choice.ui_id == "top" && choice.ui_options.empty());
+    UISettings::values.legacy_theme.clear();
+    UISettings::values.appearance_choice.SetValue(saved);
+    CHECK(f.Apply("classic"));
+}
+
 void ExerciseTheme() {
     ExerciseCommandRegistry();
     ExerciseBuildHost();
@@ -3855,4 +3891,5 @@ void ExerciseTheme() {
     ExerciseOptionMenu();
     ExerciseShippedPackages();
     ExerciseClassicColors();
+    ExerciseLegacyThemeMigration();
 }

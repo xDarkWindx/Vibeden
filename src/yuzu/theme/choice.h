@@ -4,6 +4,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -36,5 +37,10 @@ struct ChoiceError {
 // An empty text is the default choice (nothing saved yet). Any other text must parse, or the result
 // names why it did not: the caller logs it and uses the default.
 [[nodiscard]] std::variant<ThemeChoice, ChoiceError> ParseChoice(std::string_view text);
+
+// The Qt style name the old `theme` key saved ("default", "colorful", "qdarkstyle", "colorful_dark",
+// "qdarkstyle_midnight_blue", "colorful_midnight_blue") as Classic with the matching `colors`
+// option; nullopt for any other name (the caller logs it and keeps the system colors).
+[[nodiscard]] std::optional<ThemeChoice> MigrateLegacyTheme(std::string_view old_name);
 
 } // namespace DesktopTheme

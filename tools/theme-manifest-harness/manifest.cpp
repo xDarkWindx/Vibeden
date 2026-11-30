@@ -1302,5 +1302,43 @@ int main() {
               "the structural sheet uses the palette and no image of the old sheets");
     }
 
+    // 5a item 4: each old Qt style name becomes Classic with its colors, once; an unknown one is
+    // reported (nullopt) so the caller keeps the system colors. The migrated choice, with its option,
+    // survives the ini like any other.
+    {
+        constexpr std::pair<const char*, const char*> old_names[] = {
+            {"default", "default"},
+            {"colorful", "default-colorful"},
+            {"qdarkstyle", "dark"},
+            {"colorful_dark", "dark-colorful"},
+            {"qdarkstyle_midnight_blue", "midnight-blue"},
+            {"colorful_midnight_blue", "midnight-blue-colorful"},
+        };
+        const auto through_ini = [](std::string value) {
+            for (const std::string_view from : {"\\", "//", "\"", "//"}) {
+                const std::string_view to = from == "\\" || from == "//" ? "/" : "";
+                for (auto at = value.find(from); at != std::string::npos;
+                     at = value.find(from, at + to.size())) {
+                    value.replace(at, from.size(), to);
+                }
+            }
+            return value;
+        };
+        for (const auto& [old_name, colors] : old_names) {
+            const auto migrated = MigrateLegacyTheme(old_name);
+            ThemeChoice want;
+            want.ui_options = {{"colors", colors}};
+            check(migrated && *migrated == want && migrated->ui_id == "classic" &&
+                      migrated->library_id == "classic",
+                  std::string("old theme ") + old_name + " migrates to Classic " + colors);
+            const auto stored = ParseChoice(through_ini(FormatChoice(want)));
+            check(std::holds_alternative<ThemeChoice>(stored) && std::get<ThemeChoice>(stored) == want,
+                  std::string("Classic colors ") + colors + " round-trip through the ini");
+        }
+        for (const char* unknown : {"", "default_dark", "Dark", "solarized"}) {
+            check(!MigrateLegacyTheme(unknown), std::string("old theme '") + unknown + "' is unknown");
+        }
+    }
+
     std::cout << checks << " assertions passed\n";
 }

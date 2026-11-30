@@ -50,18 +50,7 @@
          </layout>
         </item>
         <item>
-         <layout class="QHBoxLayout" name="horizontalLayout_3">
-          <item>
-           <widget class="QLabel" name="theme_label">
-            <property name="text">
-             <string>Theme:</string>
-            </property>
-           </widget>
-          </item>
-          <item>
-           <widget class="QComboBox" name="theme_combobox"/>
-          </item>
-         </layout>
+         <layout class="QVBoxLayout" name="appearance_layout"/>
         </item>
        </layout>
       </item>

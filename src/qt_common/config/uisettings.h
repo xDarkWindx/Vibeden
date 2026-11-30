@@ -52,26 +52,6 @@ struct Shortcut {
     ContextualShortcut shortcut;
 };
 
-enum class Theme {
-    Default,
-    DefaultColorful,
-    Dark,
-    DarkColorful,
-    MidnightBlue,
-    MidnightBlueColorful,
-};
-
-static constexpr Theme default_theme{
-#ifdef _WIN32
-    Theme::DarkColorful
-#else
-    Theme::DefaultColorful
-#endif
-};
-
-using Themes = std::array<std::pair<const char*, const char*>, 6>;
-extern const Themes themes;
-
 struct GameDir {
     std::string path;
     bool deep_scan = false;
@@ -170,7 +150,10 @@ struct Values {
     QStringList recent_files;
     Setting<std::string> language{linkage, {}, "language", Category::Paths};
 
-    std::string theme;
+    // The old `theme` key (a Qt style name), read once by QtConfig: ReadThemeChoice maps it to
+    // Classic's colors when no appearance choice is saved yet, and the key leaves the ini on the next
+    // save that has a choice. Not a setting of its own.
+    std::string legacy_theme;
 
     // Shortcut name <Shortcut, context>
     std::vector<Shortcut> shortcuts;
