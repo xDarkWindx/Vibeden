@@ -238,6 +238,10 @@ struct FixedPipelineState {
     u32 driver_version;
     u32 alpha_test_ref;
     u32 point_size;
+    // Static pipeline state (VK_DYNAMIC_STATE_LINE_STIPPLE is not set): inside every Size(), so that pipelines that
+    // differ only here do not compare equal. They were past xfb_state, hashed only with transform feedback.
+    u32 line_stipple_factor;
+    u32 line_stipple_pattern;
 
     std::array<u16, Maxwell::NumViewports> viewport_swizzles;
     union {
@@ -253,12 +257,6 @@ struct FixedPipelineState {
     std::array<u16, Maxwell::NumVertexArrays> vertex_strides;
 
     VideoCommon::TransformFeedbackState xfb_state;
-
-    u32 depth_bounds_min;
-    u32 depth_bounds_max;
-
-    u32 line_stipple_factor;
-    u32 line_stipple_pattern;
 
     void Refresh(Tegra::Engines::Maxwell3D& maxwell3d, DynamicFeatures& features);
 

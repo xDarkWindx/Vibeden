@@ -116,9 +116,10 @@ using VideoCommon::GraphicsEnvironment;
 // (shader_recompiler/translation_revision.h, where the rule and the history of the bumps are). A change of what a
 // record means bumps RECORD_REVISION; a change of only what is computed from a record bumps TRANSLATION_REVISION, which
 // does not drop the cache (the load translates every record again). Bump this base only for a change of what a record
-// means that only the Vulkan translation sees (as the compute storage buffer limit of inventory 7.9.50, the base's last
-// bump, 38 -> 39).
-constexpr u32 CACHE_VERSION_BASE = 39;
+// means that only the Vulkan translation sees (as the compute storage buffer limit of inventory 7.9.50, 38 -> 39, and the
+// FixedPipelineState layout with the line stipple in the hashed part and no depth bounds, 39 -> 40,
+// docs/critical-path-study.md 10.121).
+constexpr u32 CACHE_VERSION_BASE = 40;
 constexpr u32 CACHE_VERSION = CACHE_VERSION_BASE + Shader::RECORD_REVISION;
 // R1 (docs/architecture-plan.md 12.6) and the split of the record revision (docs/speed-round.md V7.2) kept the number
 // the cache had: the caches written before them stay valid.

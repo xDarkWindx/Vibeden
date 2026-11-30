@@ -3474,8 +3474,10 @@ void GraphicsPipeline::MakePipeline(VkRenderPass render_pass) {
         .stencilTestEnable = dynamic.stencil_enable,
         .front = GetStencilFaceState(dynamic.front),
         .back = GetStencilFaceState(dynamic.back),
-        .minDepthBounds = f32(key.state.depth_bounds_min),
-        .maxDepthBounds = f32(key.state.depth_bounds_max),
+        // VK_DYNAMIC_STATE_DEPTH_BOUNDS is always set: the bounds come from the dynamic state (the key held them truncated
+        // to integers, unused).
+        .minDepthBounds = 0.0f,
+        .maxDepthBounds = 1.0f,
     };
     if (dynamic.depth_bounds_enable && !device.IsDepthBoundsSupported()) {
         LOG_WARNING(Render_Vulkan, "Depth bounds is enabled but not supported");
