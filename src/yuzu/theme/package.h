@@ -15,10 +15,12 @@
 
 namespace DesktopTheme {
 
-// Classic first: it is the fallback of the interface and library layers. The overlay packages
-// follow; overlay-padrao (DefaultOverlayPackage) is the fallback of the overlay layer.
-inline constexpr std::array<std::string_view, 9> BuiltinIds{
-    "classic", "studio", "lounge", "overlay-padrao", "neon", "flat", "compacto", "vidro", "emuamp",
+// The packages in the executable (8.12 item 1). Classic first: it is the fallback of the interface
+// and library layers. The overlay packages follow; overlay-padrao (DefaultOverlayPackage) is the
+// fallback of the overlay layer. Every other package is data in <exe dir>/themes/ or the player's
+// themes/ folder.
+inline constexpr std::array<std::string_view, 6> BuiltinIds{
+    "classic", "overlay-padrao", "neon", "flat", "compacto", "vidro",
 };
 
 [[nodiscard]] bool IsBuiltinId(std::string_view id);

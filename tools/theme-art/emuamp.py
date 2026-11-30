@@ -8,7 +8,7 @@ Everything is drawn here from flat colors and 1 px bevels; no third-party skin, 
 
     python3 -I tools/theme-art/emuamp.py [OUT_DIR] [--preview FILE]
 
-OUT_DIR defaults to src/yuzu/theme/packages/emuamp/art/. Every 9-slice image is written at 1x and @2x
+OUT_DIR defaults to dist/themes/emuamp/art/. Every 9-slice image is written at 1x and @2x
 (`name.png`, `name@2x.png`, the @2x one has every measure doubled and is drawn pixel-exact, not resized),
 plus `slices.json`: for each image the four cut distances in 1x pixels in the order top, right, bottom,
 left (the order of `Frame::slice` in src/yuzu/theme/manifest.h), the 1x size and what the center holds.
@@ -344,7 +344,7 @@ def preview(images, slices, font_dir, path):
 def main(argv):
     here = os.path.dirname(os.path.abspath(__file__))
     root = os.path.normpath(os.path.join(here, "..", ".."))
-    package = os.path.join(root, "src", "yuzu", "theme", "packages", "emuamp")
+    package = os.path.join(root, "dist", "themes", "emuamp")
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("out_dir", nargs="?", default=os.path.join(package, "art"))
     ap.add_argument("--preview", metavar="FILE", help="also compose a 1280x720 layout mock")

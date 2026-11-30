@@ -308,8 +308,9 @@ int main() {
     // 4b.3 items 6 and 7: the three shipped packages and the Vitrine fixture load with no error and no
     // clamp warning, and every variant and option combination they declare resolves.
     for (const std::string id : {"classic", "studio", "lounge", "vitrine"}) {
-        std::ifstream file(id == "vitrine" ? std::string("tools/theme-manifest-harness/fixtures/vitrine.json")
-                                           : "src/yuzu/theme/packages/" + id + "/theme.json");
+        std::ifstream file(id == "vitrine"   ? std::string("tools/theme-manifest-harness/fixtures/vitrine.json")
+                           : id == "classic" ? std::string("src/yuzu/theme/packages/classic/theme.json")
+                                             : "dist/themes/" + id + "/theme.json");
         const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         const auto official = ParseManifest(bytes);
         if (const auto* error = std::get_if<Error>(&official)) {
@@ -699,17 +700,20 @@ int main() {
             head.assign(bytes, 4);
             return true;
         };
-        const auto with_builtins = BuildCatalog(shipped, themes_dir, {}, decoder, fonts);
+        // 8.12: the built-ins from the resources, then the packages of dist/themes/ (what the build copies
+        // next to the executable) through the external loader.
+        const auto with_builtins = BuildCatalog(shipped, themes_dir, "dist/themes", decoder, fonts);
         check(!with_builtins.builtin_error && with_builtins.builtins.size() == BuiltinIds.size() &&
-                  with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "studio" &&
-                  with_builtins.manifests[2].id == "lounge" && with_builtins.warning_counts.empty() &&
+                  with_builtins.manifests[0].id == "classic" && with_builtins.manifests[1].id == "overlay-padrao" &&
+                  with_builtins.shipped.size() == 3 && with_builtins.overrides.empty() &&
+                  with_builtins.warning_counts.empty() &&
                   with_builtins.problems.size() == discovered.problems.size(),
-              "the shipped packages load first, without warnings or problems");
+              "the built-in and the dist/themes packages load, without warnings or problems");
         {
             // 8.6: EmuAmp carries the three layers, its own status bar, art and two font files.
-            const auto emuamp = std::ranges::find(with_builtins.builtins, std::string("emuamp"),
+            const auto emuamp = std::ranges::find(with_builtins.shipped, std::string("emuamp"),
                                                   [](const PackageEntry& e) { return e.manifest.id; });
-            check(emuamp != with_builtins.builtins.end() && emuamp->manifest.ui && emuamp->manifest.library &&
+            check(emuamp != with_builtins.shipped.end() && emuamp->manifest.ui && emuamp->manifest.library &&
                       emuamp->manifest.overlay && !emuamp->manifest.ui->native_status_bar &&
                       emuamp->resources.contains("font:fonts/VT323-Regular.ttf") &&
                       emuamp->resources.contains("font:fonts/DSEG7Classic-Regular.ttf") &&
@@ -717,7 +721,7 @@ int main() {
                       emuamp->resources.contains("package:art/title-bar.png") &&
                       emuamp->resources.contains("package:art/led-orange.png"),
                   "8.6: the EmuAmp package loads with its layers, art and fonts");
-            if (emuamp != with_builtins.builtins.end() && emuamp->manifest.overlay) {
+            if (emuamp != with_builtins.shipped.end() && emuamp->manifest.overlay) {
                 check(std::holds_alternative<OverlaySettings>(ResolveOverlay("emuamp", *emuamp->manifest.overlay, "", {})),
                       "8.6: the EmuAmp overlay resolves");
             }
@@ -758,10 +762,11 @@ int main() {
                   "compacto has two columns");
         }
         const auto index = ResourceIndex(with_builtins);
-        check(index.contains("studio") && index.contains("lounge") && index.contains("my-theme"),
-              "the resource index lists built-in and external packages");
+        check(index.contains("classic") && index.contains("studio") && index.contains("emuamp") &&
+                  index.contains("my-theme"),
+              "the resource index lists built-in, shipped and external packages");
 
-        auto art = Json::parse(read("src/yuzu/theme/packages/lounge/theme.json"));
+        auto art = Json::parse(read("dist/themes/lounge/theme.json"));
         art["id"] = "art-builtin";
         art["library"]["layout"]["children"][0]["sources"] = Json::array({"package:art/back.png", "cover"});
         art["ui"]["style"]["icons"] = {{"settings", "icons/gear.png"}};
@@ -781,7 +786,7 @@ int main() {
         check(std::holds_alternative<PackageProblem>(LoadBuiltinPackage(art.dump(), "art-builtin", nullptr)),
               "without a decoder built-in images are not taken on trust");
         const auto misnamed =
-            LoadBuiltinPackage(read("src/yuzu/theme/packages/studio/theme.json"), "lounge", decoder);
+            LoadBuiltinPackage(read("src/yuzu/theme/packages/neon/theme.json"), "vidro", decoder);
         const auto* misnamed_problem = std::get_if<PackageProblem>(&misnamed);
         check(misnamed_problem && misnamed_problem->json_path == "$.id",
               "a built-in must be named by its resource folder");

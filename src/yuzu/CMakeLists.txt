@@ -471,8 +471,33 @@ if (YUZU_USE_QT_WEB_ENGINE)
     target_compile_definitions(yuzu PRIVATE YUZU_USE_QT_WEB_ENGINE)
 endif ()
 
+# 8.12: the official theme packages are data, not resources. Each folder of dist/themes/ is copied to
+# <exe dir>/themes/<id>/ after every build (no install step needed to run from the build folder) and
+# installed next to the executable, where the catalog looks after the player's themes/ folder. The
+# list is read at configure time: a new package folder needs a CMake re-run.
+file(GLOB YUZU_THEME_ENTRIES LIST_DIRECTORIES true "${PROJECT_SOURCE_DIR}/dist/themes/*")
+set(YUZU_THEME_PACKAGES)
+foreach(entry IN LISTS YUZU_THEME_ENTRIES)
+    if (IS_DIRECTORY "${entry}")
+        list(APPEND YUZU_THEME_PACKAGES "${entry}")
+    endif()
+endforeach()
+if (NOT YUZU_THEME_PACKAGES)
+    message(FATAL_ERROR "No theme package folder found in ${PROJECT_SOURCE_DIR}/dist/themes")
+endif()
+foreach(package_dir IN LISTS YUZU_THEME_PACKAGES)
+    get_filename_component(package_id "${package_dir}" NAME)
+    add_custom_command(TARGET yuzu POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
+            "${package_dir}"
+            "$<TARGET_FILE_DIR:yuzu>/themes/${package_id}"
+        VERBATIM)
+endforeach()
+
 if(UNIX AND NOT APPLE)
+    include(GNUInstallDirs)
     install(TARGETS yuzu)
+    install(DIRECTORY ${YUZU_THEME_PACKAGES} DESTINATION "${CMAKE_INSTALL_BINDIR}/themes")
 endif()
 
 # The theme authoring files sit next to the executable: THEMES.md (the guide to paste into an AI agent)

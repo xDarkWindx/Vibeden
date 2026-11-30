@@ -5,6 +5,7 @@
 // format "file<TAB>json path<TAB>message" and the loader shared with the catalog. The image validator
 // is the production one (ReadPackageImage), as main.cpp passes it.
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -164,15 +165,15 @@ void ExerciseValidateTheme() {
     CHECK(no_manifest.code == DesktopTheme::ValidateProblems && no_manifest.lines.size() == 1);
     CHECK(no_manifest.lines[0][2] == "Missing theme.json");
 
-    // A built-in ID is reserved, and the message names the three of them.
-    for (const char* id : {"classic", "studio", "lounge"}) {
+    // A built-in ID is reserved, and the message names them (8.12: Classic and the overlay packages).
+    for (const char* id : {"classic", "overlay-padrao", "vidro"}) {
         const auto clash = make(id);
         WriteManifest(clash, Manifest(id, "{}"));
         const auto reserved = Validate(PathOf(clash.absolutePath()));
         CHECK(reserved.code == DesktopTheme::ValidateProblems && reserved.lines.size() == 1);
         CHECK(reserved.lines[0][1] == "$.id");
         CHECK(reserved.lines[0][2].find("reserved for a built-in theme") != std::string::npos);
-        CHECK(reserved.lines[0][2].find("classic, studio, lounge") != std::string::npos);
+        CHECK(reserved.lines[0][2].find("classic, overlay-padrao, neon, flat, compacto, vidro") != std::string::npos);
     }
 
     // A folder that cannot be read, a file in its place and an empty argument: exit 2, one line.
@@ -193,31 +194,19 @@ void ExerciseValidateTheme() {
     CHECK(columns.code == DesktopTheme::ValidateProblems && columns.lines.size() == 1 &&
           columns.lines[0].size() == 3);
 
-    // 8.6: the shipped EmuAmp folder, copied out under another ID (its own is reserved), passes the
-    // external loader with its art and font files: the check an author runs on a derived skin.
+    // 8.12: every folder of dist/themes/ (what the build copies next to the executable) passes the
+    // check an author runs, with its art and font files, and none takes a built-in ID.
     {
-        const auto copy = make("emuamp-copy");
-        const QDir source(QStringLiteral("src/yuzu/theme/packages/emuamp"));
-        for (const char* sub : {"art", "fonts"}) {
-            CHECK(copy.mkpath(QLatin1String(sub)));
-            const QDir from(source.filePath(QLatin1String(sub)));
-            for (const auto& name : from.entryList(QDir::Files)) {
-                CHECK(QFile::copy(from.filePath(name), copy.filePath(QLatin1String(sub) + QLatin1Char('/') + name)));
+        const QDir shipped(QStringLiteral("dist/themes"));
+        const auto folders = shipped.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        CHECK(folders.size() >= 3 && folders.contains(QStringLiteral("emuamp")));
+        for (const auto& folder : folders) {
+            const auto run = Validate(PathOf(shipped.absoluteFilePath(folder)));
+            if (run.code != DesktopTheme::ValidateOk) {
+                std::fprintf(stderr, "dist/themes/%s: %s", folder.toUtf8().constData(), run.output.c_str());
             }
+            CHECK(run.code == DesktopTheme::ValidateOk && run.output.empty());
         }
-        QFile manifest(source.filePath(QStringLiteral("theme.json")));
-        CHECK(manifest.open(QIODevice::ReadOnly));
-        auto json = manifest.readAll().toStdString();
-        const auto at = json.find("\"id\": \"emuamp\"");
-        CHECK(at != std::string::npos);
-        json.replace(at, std::string("\"id\": \"emuamp\"").size(), "\"id\": \"emuamp-copy\"");
-        WriteManifest(copy, json);
-        const auto emuamp = Validate(PathOf(copy.absolutePath()));
-        CHECK(emuamp.code == DesktopTheme::ValidateOk && emuamp.output.empty());
-        // Untouched, the folder is refused for its reserved ID only.
-        const auto reserved = Validate(PathOf(source.absolutePath()));
-        CHECK(reserved.code == DesktopTheme::ValidateProblems && reserved.lines.size() == 1 &&
-              reserved.lines[0][1] == "$.id");
     }
 }
 

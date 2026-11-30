@@ -3695,7 +3695,7 @@ void ExerciseShippedPackages() {
     f.base.source->DonePopulating({});
     QApplication::processEvents();
     const auto read = [](const std::string& id) {
-        std::ifstream file("src/yuzu/theme/packages/" + id + "/theme.json");
+        std::ifstream file("dist/themes/" + id + "/theme.json");
         return ParseOrDie(Json::parse(std::string{std::istreambuf_iterator<char>(file),
                                                   std::istreambuf_iterator<char>()}));
     };
@@ -4070,8 +4070,8 @@ void ExerciseAppearancePicker() {
 }
 
 
-// 5b: the Appearance tab over the three shipped packages (from the compiled resources, as the app
-// reads them) and the user's themes/ folder: each change applies and saves at once and the dialog
+// 5b: the Appearance tab over the built-in packages (from the compiled resources, as the app reads
+// them), the shipped ones of dist/themes/ (8.12) and the user's themes/ folder: each change applies and saves at once and the dialog
 // going changes nothing, editable copies, Open folder, the opening recovery line and the nine built-in combinations.
 void ExerciseAppearanceDialog() {
     QTemporaryDir temp;
@@ -4099,7 +4099,7 @@ void ExerciseAppearanceDialog() {
             builtins.push_back({std::string(id), file.readAll().toStdString()});
         }
         return DesktopTheme::BuildCatalog(
-            builtins, themes_dir, {},
+            builtins, themes_dir, "dist/themes",
             +[](const std::filesystem::path& path, std::string& error) {
                 return !DesktopTheme::ReadPackageImage(path, error).isNull();
             },
@@ -4107,14 +4107,17 @@ void ExerciseAppearanceDialog() {
     };
     const auto packages_of = [](const DesktopTheme::Catalog& catalog) {
         DesktopTheme::AppearancePicker::Packages out{catalog.manifests, {}};
-        for (const auto& entry : catalog.externals) {
-            out.external_roots.emplace(entry.manifest.id, entry.root);
+        for (const auto* entries : {&catalog.shipped, &catalog.externals}) {
+            for (const auto& entry : *entries) {
+                out.external_roots.emplace(entry.manifest.id, entry.root);
+            }
         }
         return out;
     };
     ThemeFixture f;
     auto catalog = build();
-    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.externals.size() == 1 && !catalog.problems.empty());
+    CHECK(catalog.builtins.size() == DesktopTheme::BuiltinIds.size() && catalog.shipped.size() == 3 &&
+          catalog.externals.size() == 1 && !catalog.problems.empty());
     f.host->SetPackages(catalog.manifests, DesktopTheme::ResourceIndex(catalog));
     CHECK(f.Apply("classic"));
     int commits = 0;
@@ -4189,7 +4192,7 @@ void ExerciseAppearanceDialog() {
     settle();
     CHECK(f.host->Current().library_id == "studio" && commits == 4);
 
-    // (3) Open folder: disabled with a tip on a built-in, the package root on an external one.
+    // (3) Open folder: disabled with a tip on a built-in, the package root on a shipped or external one.
     {
         DesktopTheme::AppearancePicker picker(context());
         auto* open_ui = button(picker, "interfaceOpenFolder");
@@ -4200,9 +4203,14 @@ void ExerciseAppearanceDialog() {
         CHECK(opened.size() == 1 &&
               std::filesystem::path(opened[0].toLocalFile().toStdString()) ==
                   catalog.externals.front().root);
-        CHECK(pick(picker, "libraryTheme", "lounge") && !open_library->isEnabled());
+        CHECK(pick(picker, "libraryTheme", "classic") && !open_library->isEnabled());
+        CHECK(pick(picker, "libraryTheme", "lounge") && open_library->isEnabled());
+        open_library->click();
+        CHECK(opened.size() == 2 && std::filesystem::path(opened[1].toLocalFile().toStdString()) ==
+                                        std::filesystem::canonical("dist/themes/lounge"));
 
-        // (2) Copies: a built-in from the resources, then again (a free ID), then an external one.
+        // (2) Copies: a shipped package into the user's folder (8.12), then again (a free ID), a
+        // built-in from the resources, then an external one.
         CHECK(pick(picker, "libraryTheme", "studio"));
         button(picker, "libraryCopy")->click();
         CHECK(reloads == 1 && combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("studio-copy"));
@@ -4212,6 +4220,9 @@ void ExerciseAppearanceDialog() {
         CHECK(pick(picker, "libraryTheme", "studio"));
         button(picker, "libraryCopy")->click();
         CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("studio-copy-2"));
+        CHECK(pick(picker, "libraryTheme", "classic"));
+        button(picker, "libraryCopy")->click();
+        CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("classic-copy"));
         CHECK(pick(picker, "libraryTheme", "ext-a"));
         button(picker, "libraryCopy")->click();
         CHECK(combo(picker, "libraryTheme")->currentData().toString() == QStringLiteral("ext-a-copy") &&
@@ -4224,15 +4235,16 @@ void ExerciseAppearanceDialog() {
     const auto entries = [&] {
         return themes.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden, QDir::Name);
     };
-    CHECK(entries() == QStringList({QStringLiteral("bad"), QStringLiteral("ext-a"), QStringLiteral("ext-a-copy"),
-                                    QStringLiteral("studio-copy"), QStringLiteral("studio-copy-2")}));
+    CHECK(entries() == QStringList({QStringLiteral("bad"), QStringLiteral("classic-copy"), QStringLiteral("ext-a"),
+                                    QStringLiteral("ext-a-copy"), QStringLiteral("studio-copy"),
+                                    QStringLiteral("studio-copy-2")}));
     // A copy that fails half-way (its manifest is not JSON) says why and leaves no folder.
     const auto failed = DesktopTheme::CreateEditableCopy(themes.filePath(QStringLiteral("bad")), "bad",
                                                          QStringLiteral("Bad (copy)"), catalog.manifests,
                                                          themes_dir);
     CHECK(std::holds_alternative<QString>(failed) &&
           std::get<QString>(failed).contains(QStringLiteral("not a JSON object")));
-    CHECK(entries().size() == 5);
+    CHECK(entries().size() == 6);
     // In the tab the reason is shown.
     {
         auto c = context();
@@ -4243,7 +4255,7 @@ void ExerciseAppearanceDialog() {
         auto* status = picker.findChild<QLabel*>(QStringLiteral("appearanceStatus"));
         CHECK(status && !status->isHidden() && status->text().contains(QStringLiteral("not created")));
     }
-    CHECK(entries().size() == 5);
+    CHECK(entries().size() == 6);
 
     // (4) Opening recovery: a saved package that is gone, and one the catalog refused.
     CHECK(!f.host->ApplyWithLayerRecovery({"gone", "", "classic", ""}, size, size));
@@ -4284,11 +4296,16 @@ void ExerciseAppearanceDialog() {
         };
         const auto baseline_orphans = orphans();
         const auto picker_widgets = picker.findChildren<QComboBox*>().size();
-        // The built-ins that declare each layer (the overlay packages declare neither).
+        // The built-in and shipped packages that declare each layer (the overlay packages declare
+        // neither; the copies made above are left out).
         const auto with_layer = [&](bool library_layer) {
             std::vector<std::string> ids;
             for (const auto& manifest : catalog.manifests) {
-                if (DesktopTheme::IsBuiltinId(manifest.id) &&
+                const bool official = DesktopTheme::IsBuiltinId(manifest.id) ||
+                                      std::ranges::any_of(catalog.shipped, [&](const auto& entry) {
+                                          return entry.manifest.id == manifest.id;
+                                      });
+                if (official &&
                     (library_layer ? manifest.library.has_value() : manifest.ui.has_value())) {
                     ids.push_back(manifest.id);
                 }
@@ -4707,7 +4724,7 @@ void ExerciseSkinLooks() {
     put("key.png", QSize(16, 16), QColor(0, 0x80, 0));
     put("key-down.png", QSize(16, 16), QColor(0x80, 0, 0x80));
     // A real font of the shipped EmuAmp package, so registering it gives a family.
-    CHECK(QFile::copy(QStringLiteral("src/yuzu/theme/packages/emuamp/fonts/VT323-Regular.ttf"),
+    CHECK(QFile::copy(QStringLiteral("dist/themes/emuamp/fonts/VT323-Regular.ttf"),
                       dir.filePath(QStringLiteral("skin/fonts/lcd.ttf"))));
     {
         QFile manifest(dir.filePath(QStringLiteral("skin/theme.json")));
@@ -4939,7 +4956,7 @@ void ExerciseJoinedLayersPicker() {
     CHECK(f.Apply("classic"));
 }
 
-// Cloud preview of the shipped EmuAmp package (8.6), off by default: with THEME_PREVIEW_DIR naming a
+// Cloud preview of the EmuAmp package (8.6), read from dist/themes/ (8.12), off by default: with THEME_PREVIEW_DIR naming a
 // folder, the applied composition is grabbed at 1280x720 and 1920x1080, with no game (the library in
 // the screen panel) and "running" (a dark gray widget in the game's place, the overlay and the status
 // fields fed by hand). Only at a scale of 1, so the 150% run does not write the same files again.
@@ -4966,7 +4983,7 @@ void CaptureEmuAmpPreview() {
     }
     QTemporaryDir none;
     const auto catalog = DesktopTheme::BuildCatalog(
-        builtins, std::filesystem::path(none.path().toStdString()) / "themes", {},
+        builtins, std::filesystem::path(none.path().toStdString()) / "themes", "dist/themes",
         +[](const std::filesystem::path& path, std::string& error) {
             return !DesktopTheme::ReadPackageImage(path, error).isNull();
         },

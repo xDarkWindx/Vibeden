@@ -6,29 +6,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
 <RCC>
     <qresource prefix="/themes">
         <file alias="classic/theme.json">packages/classic/theme.json</file>
-        <file alias="studio/theme.json">packages/studio/theme.json</file>
-        <file alias="lounge/theme.json">packages/lounge/theme.json</file>
         <file alias="overlay-padrao/theme.json">packages/overlay-padrao/theme.json</file>
         <file alias="neon/theme.json">packages/neon/theme.json</file>
         <file alias="flat/theme.json">packages/flat/theme.json</file>
         <file alias="compacto/theme.json">packages/compacto/theme.json</file>
         <file alias="vidro/theme.json">packages/vidro/theme.json</file>
-        <file alias="emuamp/theme.json">packages/emuamp/theme.json</file>
-        <file alias="emuamp/art/button-pressed.png">packages/emuamp/art/button-pressed.png</file>
-        <file alias="emuamp/art/button.png">packages/emuamp/art/button.png</file>
-        <file alias="emuamp/art/chip-inset.png">packages/emuamp/art/chip-inset.png</file>
-        <file alias="emuamp/art/game-frame.png">packages/emuamp/art/game-frame.png</file>
-        <file alias="emuamp/art/glyph-close.png">packages/emuamp/art/glyph-close.png</file>
-        <file alias="emuamp/art/glyph-minimize.png">packages/emuamp/art/glyph-minimize.png</file>
-        <file alias="emuamp/art/lcd-inset.png">packages/emuamp/art/lcd-inset.png</file>
-        <file alias="emuamp/art/led-green.png">packages/emuamp/art/led-green.png</file>
-        <file alias="emuamp/art/led-off.png">packages/emuamp/art/led-off.png</file>
-        <file alias="emuamp/art/led-orange.png">packages/emuamp/art/led-orange.png</file>
-        <file alias="emuamp/art/led-red.png">packages/emuamp/art/led-red.png</file>
-        <file alias="emuamp/art/panel-frame.png">packages/emuamp/art/panel-frame.png</file>
-        <file alias="emuamp/art/title-bar.png">packages/emuamp/art/title-bar.png</file>
-        <file alias="emuamp/fonts/DSEG7Classic-Regular.ttf">packages/emuamp/fonts/DSEG7Classic-Regular.ttf</file>
-        <file alias="emuamp/fonts/VT323-Regular.ttf">packages/emuamp/fonts/VT323-Regular.ttf</file>
         <file alias="structure.qss">structure.qss</file>
     </qresource>
 </RCC>
