@@ -153,6 +153,13 @@ MUTATIONS = {
                                    "        return true;"),
     "s1-guard-owner-ignores-unshared": ("        return !shared || (is_stream_owner != nullptr && is_stream_owner(owner_context));",
                                         "        return is_stream_owner != nullptr && is_stream_owner(owner_context);"),
+    # docs/critical-path-study.md 10.129 N1: the list cut's wait for R (PlanCutRenderWait).
+    "n1-mark-ignored": ("    const std::uint64_t until = played >= mark ? 0 : mark;",
+                        "    const std::uint64_t until = played >= mark ? 0 : played * 0;"),
+    "n1-mark-strict": ("    const std::uint64_t until = played >= mark ? 0 : mark;",
+                       "    const std::uint64_t until = played > mark ? 0 : mark;"),
+    "n1-all-not-everything": ("        return {0, true, false};", "        return {0, false, false};"),
+    "n1-verify-no-compare": ("    return {until, false, mode == CutRenderWait::Verify};", "    return {until, false, false};"),
 }
 
 

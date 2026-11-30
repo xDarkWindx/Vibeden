@@ -1079,6 +1079,43 @@ inline bool WaitForRenderAtDrain() {
     return false;
 }
 
+/// docs/critical-path-study.md 10.129 N1 (policy list_cut_render_wait, core/policy_registry.h, same values): how far the
+/// split's front waits for R at a list cut, after the back reached the cut. All: every posted packet and E's carried
+/// operations (WaitForRenderAtDrain, the wait before N1). Mark: only up to the guest write mark, the last packet that
+/// carries a write R makes to guest memory without a loan (a report, a posted wait for idle's sync); what R plays after
+/// it does not change the words the front reads. Verify: the mark's wait, then the front compares the entry's words
+/// around the full wait it still owes.
+enum class CutRenderWait : std::uint8_t { All = 0, Mark = 1, Verify = 2 };
+
+[[nodiscard]] constexpr const char* CutRenderWaitName(CutRenderWait mode) {
+    switch (mode) {
+    case CutRenderWait::All:
+        return "all";
+    case CutRenderWait::Mark:
+        return "mark";
+    case CutRenderWait::Verify:
+        return "verify";
+    }
+    return "?";
+}
+
+/// What the cut waits for. Pure: the caller reads `mark` after the back's `consumed` reached the cut (a report of an
+/// entry before the cut is then in it; a newer one only makes the wait longer), and `played` after `mark`.
+struct CutRenderPlan {
+    std::uint64_t until{}; ///< the packet number R must have played (0: none to wait for)
+    bool everything{};     ///< the wait before N1: every posted packet and E's carried operations
+    bool compare{};        ///< verify: the front still owes the full wait, with the entry's words compared around it
+};
+
+[[nodiscard]] constexpr CutRenderPlan PlanCutRenderWait(CutRenderWait mode, std::uint64_t mark, std::uint64_t played) {
+    if (mode == CutRenderWait::All) {
+        return {0, true, false};
+    }
+    // R played the mark's packet: the guest words it writes are in memory, nothing to wait for.
+    const std::uint64_t until = played >= mark ? 0 : mark;
+    return {until, false, mode == CutRenderWait::Verify};
+}
+
 /// The thread-local state E lends to R with a packet. Each Slot is a type with `using Type = ...;` and
 /// `static Type& Get();` naming one thread-local of the calling thread.
 template <class... Slot>

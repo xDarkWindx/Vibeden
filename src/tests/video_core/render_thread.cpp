@@ -1384,3 +1384,50 @@ TEST_CASE("render thread: E's sleep ticks are counted with the statistics clock 
     CHECK(R::FormatLine(counters.Take(), 64, 1.0, 2.0).find("E slept 0/s (4.0 ms/s)") != std::string::npos);
     CHECK(counters.Take().e_sleep_ticks == 0); // a window count: taken
 }
+
+TEST_CASE("render thread N1: the list cut's wait for R by mode, guest write mark and played packet (truth table)",
+          "[render-thread][n1]") {
+    // docs/critical-path-study.md 10.129 N1, policy list_cut_render_wait.
+    using W = R::CutRenderWait;
+    struct Row {
+        W mode;
+        std::uint64_t mark;
+        std::uint64_t played;
+        std::uint64_t until;
+        bool everything;
+        bool compare;
+    };
+    const Row rows[] = {
+        // all: the wait before N1, whatever the mark says.
+        {W::All, 0, 0, 0, true, false},
+        {W::All, 9, 3, 0, true, false},
+        {W::All, 3, 9, 0, true, false},
+        // mark: no write to guest memory posted yet, or its packet already played: nothing.
+        {W::Mark, 0, 0, 0, false, false},
+        {W::Mark, 0, 7, 0, false, false},
+        {W::Mark, 5, 5, 0, false, false},
+        {W::Mark, 5, 6, 0, false, false},
+        // R behind the mark: up to the mark only, not past it.
+        {W::Mark, 5, 4, 5, false, false},
+        {W::Mark, 5, 0, 5, false, false},
+        {W::Mark, 1, 0, 1, false, false},
+        // verify: the mark's wait, and the full wait still owed with the entry compared around it.
+        {W::Verify, 0, 0, 0, false, true},
+        {W::Verify, 5, 5, 0, false, true},
+        {W::Verify, 5, 4, 5, false, true},
+    };
+    for (const Row& row : rows) {
+        INFO("mode " << R::CutRenderWaitName(row.mode) << " mark " << row.mark << " played " << row.played);
+        const R::CutRenderPlan plan = R::PlanCutRenderWait(row.mode, row.mark, row.played);
+        CHECK(plan.until == row.until);
+        CHECK(plan.everything == row.everything);
+        CHECK(plan.compare == row.compare);
+    }
+    // The values are the policy's (core/policy_registry.h ListCutRenderWait), in the order of its modes.
+    CHECK(static_cast<int>(W::All) == 0);
+    CHECK(static_cast<int>(W::Mark) == 1);
+    CHECK(static_cast<int>(W::Verify) == 2);
+    CHECK(std::string{R::CutRenderWaitName(W::All)} == "all");
+    CHECK(std::string{R::CutRenderWaitName(W::Mark)} == "mark");
+    CHECK(std::string{R::CutRenderWaitName(W::Verify)} == "verify");
+}
