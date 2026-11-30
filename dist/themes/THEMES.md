@@ -53,7 +53,7 @@ UI layer only: `visibleWhen`, `idle` (no game running), `running` (a game runs, 
 | type | layer | extra keys |
 | --- | --- | --- |
 | `row`, `column`, `stack` | both | `children` (nonempty array of nodes), `gap`, `padding` (integers 0 to 32767) |
-| `actions` | both | `items` (nonempty array of commands), `presentation`, `emphasis`; in `ui` also `look` (below) with `pressedFrame` |
+| `actions` | both | `items` (nonempty array; each item a command or `{"command": …, "label": …}`, `label` the button text, up to 24 bytes, the tooltip keeping the action's text), `presentation`, `emphasis`; in `ui` also `look` (below) with `pressedFrame` |
 | `hints` | both | none (controller hints bar) |
 | `libraryHost` | ui | none; exactly one |
 | `gameSurface` | ui | none; at most one. In the single window the running game is drawn here and the rest stays. It is a native window that covers anything on top: a `stack` holding it has no other child. It and every ancestor must stay shown while the game runs: `visible: false` or `visibleWhen: idle` on any of them is an error, in the base layout and in every variant, option and breakpoint. Without it the game takes the whole window, and fullscreen always shows only the game |

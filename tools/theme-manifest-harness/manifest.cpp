@@ -2258,6 +2258,33 @@ int main() {
         refused(ui_row({{"type", "status"}, {"field", "shaderState"}, {"states", {{"stall", {{"image", "led.png"}}}}}}),
                 "$.ui.layout.children[0].states.stall.image", "8.6: a state image is a package: path");
 
+        // 8.9 item 1: an actions item is a command or {"command", "label"}; the label is up to 24 bytes.
+        parsed = ParseManifest(ui_row({{"type", "actions"},
+                                       {"items", Json::array({"open-file", {{"command", "settings"}, {"label", "SETTINGS"}}})}}).dump());
+        check(std::holds_alternative<ParsedManifest>(parsed) &&
+                  std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0].items ==
+                      std::vector<std::string>{"open-file", "settings"} &&
+                  std::get<ParsedManifest>(parsed).manifest.ui->layout->base.children[0].item_labels ==
+                      std::vector<std::string>{"", "SETTINGS"},
+              "8.9: an item with a label keeps its command and label, a string item has none");
+        check(std::holds_alternative<ParsedManifest>(ParseManifest(
+                  ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "stop"}, {"label", std::string(24, 'x')}}})}}).dump())),
+              "8.9: a label of 24 bytes is accepted");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "stop"}, {"label", std::string(25, 'x')}}})}}),
+                "$.ui.layout.children[0].items[0].label", "8.9: a label above 24 bytes is refused");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "stop"}, {"label", ""}}})}}),
+                "$.ui.layout.children[0].items[0].label", "8.9: an empty label is refused");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "stop"}}})}}),
+                "$.ui.layout.children[0].items[0].label", "8.9: an object item needs a label");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"label", "X"}}})}}),
+                "$.ui.layout.children[0].items[0].command", "8.9: an object item needs a command");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "pause"}, {"label", "X"}}})}}),
+                "$.ui.layout.children[0].items[0]", "8.9: the command of an object item is checked");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({{{"command", "stop"}, {"label", "X"}, {"icon", "y"}}})}}),
+                "$.ui.layout.children[0].items[0].icon", "8.9: an unknown item key is refused");
+        refused(ui_row({{"type", "actions"}, {"items", Json::array({3})}}),
+                "$.ui.layout.children[0].items[0]", "8.9: an item is a string or an object");
+
         // nativeStatusBar.
         auto native = ui_row({{"type", "status"}, {"field", "fps"}});
         check(std::get<ParsedManifest>(ParseManifest(native.dump())).manifest.ui->native_status_bar,

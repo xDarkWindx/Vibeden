@@ -350,7 +350,8 @@ private:
                 }
             }
         }
-        for (const auto& id : node.items) {
+        for (std::size_t index = 0; index < node.items.size(); ++index) {
+            const auto& id = node.items[index];
             auto* action = commands.Resolve(id);
             if (action == nullptr) {
                 delete holder;
@@ -395,6 +396,17 @@ private:
             QObject::connect(action, &QAction::changed, button, [button, action] {
                 button->setAccessibleName(action->text().remove(QLatin1Char('&')));
             });
+            if (index < node.item_labels.size() && !node.item_labels[index].empty()) {
+                // 8.9 item 1: the package's text on the button, the action's in the tooltip. QToolButton
+                // copies the action's text and tooltip again when it changes, so they are put back after.
+                const auto label = QString::fromStdString(node.item_labels[index]);
+                const auto relabel = [button, action, label] {
+                    button->setText(label);
+                    button->setToolTip(action->text().remove(QLatin1Char('&')));
+                };
+                relabel();
+                QObject::connect(action, &QAction::changed, button, relabel);
+            }
             layout->addWidget(button);
         }
         return holder;

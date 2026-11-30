@@ -94,6 +94,9 @@ struct Node {
     int gap{};
     int padding{};
     std::vector<std::string> items;
+    // `actions`: the package's text of each button, parallel to `items`; empty keeps the action's own
+    // text (8.9 item 1).
+    std::vector<std::string> item_labels;
     Presentation presentation{Presentation::Buttons};
     Emphasis emphasis{Emphasis::Normal};
     View view{View::Tree};

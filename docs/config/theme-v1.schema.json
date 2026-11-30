@@ -488,11 +488,69 @@
                   {
                     "type": "string",
                     "pattern": "^panel-toggle:[a-z0-9-]+$"
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "command": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "open-file",
+                              "add-directory",
+                              "settings",
+                              "play",
+                              "properties",
+                              "filter-favorites",
+                              "sort-title",
+                              "sort-playtime",
+                              "fullscreen",
+                              "restart",
+                              "stop",
+                              "pause-toggle",
+                              "speed-toggle",
+                              "screenshot",
+                              "mute-toggle"
+                            ]
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^panel-toggle:[a-z0-9-]+$"
+                          }
+                        ],
+                        "description": "The command, from the same closed set as a plain item.",
+                        "examples": [
+                          "open-file"
+                        ]
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 24,
+                        "description": "The package's text on the button, up to 24 bytes; the tooltip shows the action's own text.",
+                        "examples": [
+                          "LOAD",
+                          "SETTINGS"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "command",
+                      "label"
+                    ],
+                    "additionalProperties": false,
+                    "description": "A command with the package's text on its button.",
+                    "examples": [
+                      {
+                        "command": "open-file",
+                        "label": "LOAD"
+                      }
+                    ]
                   }
                 ]
               },
               "minItems": 1,
-              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout.",
+              "description": "Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
               "examples": [
                 [
                   "open-file",
@@ -2259,7 +2317,7 @@
                     "close": {
                       "type": "string",
                       "pattern": "^package:.+",
-                      "description": "Image of the close button, as package:<relative path>. Omitted: the text \u00d7.",
+                      "description": "Image of the close button, as package:<relative path>. Omitted: the text ×.",
                       "examples": [
                         "package:art/glyph-close.png"
                       ]
@@ -3426,11 +3484,69 @@
                     {
                       "type": "string",
                       "pattern": "^panel-toggle:[a-z0-9-]+$"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "command": {
+                          "anyOf": [
+                            {
+                              "enum": [
+                                "open-file",
+                                "add-directory",
+                                "settings",
+                                "play",
+                                "properties",
+                                "filter-favorites",
+                                "sort-title",
+                                "sort-playtime",
+                                "fullscreen",
+                                "restart",
+                                "stop",
+                                "pause-toggle",
+                                "speed-toggle",
+                                "screenshot",
+                                "mute-toggle"
+                              ]
+                            },
+                            {
+                              "type": "string",
+                              "pattern": "^panel-toggle:[a-z0-9-]+$"
+                            }
+                          ],
+                          "description": "The command, from the same closed set as a plain item.",
+                          "examples": [
+                            "open-file"
+                          ]
+                        },
+                        "label": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 24,
+                          "description": "The package's text on the button, up to 24 bytes; the tooltip shows the action's own text.",
+                          "examples": [
+                            "LOAD",
+                            "SETTINGS"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "command",
+                        "label"
+                      ],
+                      "additionalProperties": false,
+                      "description": "A command with the package's text on its button.",
+                      "examples": [
+                        {
+                          "command": "open-file",
+                          "label": "LOAD"
+                        }
+                      ]
                     }
                   ]
                 },
                 "minItems": 1,
-                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout.",
+                "description": "Patch: replaces the target node's items. Commands the node offers, in order. Closed set: open-file, add-directory, settings, play, properties, filter-favorites, sort-title, sort-playtime, fullscreen, restart, stop, pause-toggle, speed-toggle (the speed limit), screenshot, mute-toggle; and panel-toggle:<id>, UI layer only, which collapses and expands the panel <id> of the same layout. An item is a command, or {\"command\", \"label\"} with the button text of the package.",
                 "examples": [
                   [
                     "open-file",

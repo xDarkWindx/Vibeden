@@ -148,6 +148,11 @@ SKIN_CASES = [
      "state image"),
     (False, ui_row({"type": "status", "field": "shaderState", "states": {"idle": {"image": "led.png"}}}),
      "state image without package:"),
+    (True, ui_row({"type": "actions", "items": ["stop", {"command": "settings", "label": "SETTINGS"}]}),
+     "labeled actions item"),
+    (False, ui_row({"type": "actions", "items": [{"command": "settings", "label": "x" * 25}]}), "label above 24"),
+    (False, ui_row({"type": "actions", "items": [{"command": "pause", "label": "P"}]}), "labeled unknown command"),
+    (False, ui_row({"type": "actions", "items": [{"command": "stop"}]}), "item object without label"),
     (True, base(ui={**UI, "nativeStatusBar": False}), "nativeStatusBar false"),
     (False, base(ui={**UI, "nativeStatusBar": "no"}), "nativeStatusBar as text"),
 ]

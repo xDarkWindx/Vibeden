@@ -4680,7 +4680,7 @@ const char* kSkin = R"json({"formatVersion": 1, "id": "skin", "name": "Skin",
                     "frame": {"image": "package:art/lcd.png", "slice": [3, 3, 3, 3]}}},
           {"type": "status", "id": "light", "field": "shaderState",
            "states": {"compiling": {"image": "package:art/led-orange.png"}}},
-          {"type": "actions", "id": "keys", "items": ["settings"],
+          {"type": "actions", "id": "keys", "items": [{"command": "settings", "label": "SET"}],
            "look": {"font": "Sans", "color": "#101010", "padding": 1,
                     "frame": {"image": "package:art/key.png", "slice": [4, 4, 4, 4]},
                     "pressedFrame": {"image": "package:art/key-down.png", "slice": [4, 4, 4, 4]}}}]},
@@ -4770,6 +4770,14 @@ void ExerciseSkinLooks() {
     auto* keys = f.host->HostWidget()->findChild<QWidget*>(QStringLiteral("keys"));
     auto* key = keys ? keys->findChild<QToolButton*>() : nullptr;
     CHECK(key && key->font().family() == QStringLiteral("Sans"));
+    // 8.9 item 1: the package's label on the button, the action's text in its tooltip, also after the
+    // action changes (QToolButton copies the action's text again then).
+    CHECK(key && key->text() == QStringLiteral("SET") && !key->toolTip().isEmpty() &&
+          key->toolTip() == key->defaultAction()->text().remove(QLatin1Char('&')));
+    if (key != nullptr) {
+        key->defaultAction()->setText(QStringLiteral("Configure again"));
+        CHECK(key->text() == QStringLiteral("SET") && key->toolTip() == QStringLiteral("Configure again"));
+    }
     if (key != nullptr) {
         QImage up = key->grab().toImage();
         // Inside the outline the widget style may draw, away from the centered text.

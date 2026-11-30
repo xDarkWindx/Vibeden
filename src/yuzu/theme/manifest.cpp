@@ -554,7 +554,30 @@ struct LayoutReader {
                 Require(!library, path + ".look", "look requires the UI layer");
                 node.look = ReadLook(warnings, *package_sources, *look, path + ".look", true);
             }
-            node.items = Strings(object, "items", path);
+            {
+                // An item is a command, or {"command", "label"} with the package's text (8.9 item 1).
+                const auto list = object.find("items");
+                Require(list != object.end() && list->is_array() && !list->empty(), path + ".items",
+                        "Expected a nonempty array");
+                for (std::size_t i = 0; i < list->size(); ++i) {
+                    const auto where = path + ".items[" + std::to_string(i) + "]";
+                    const auto& item = (*list)[i];
+                    std::string label;
+                    if (item.is_object()) {
+                        CheckKeys(item, {"command", "label"}, where);
+                        label = String(item, "label", where);
+                        Require(!label.empty() && label.size() <= 24, where + ".label",
+                                "Expected a nonempty label of up to 24 bytes");
+                    }
+                    const auto command = item.is_object() ? String(item, "command", where)
+                                                          : (item.is_string() ? item.get<std::string>()
+                                                                              : std::string{});
+                    Require(!command.empty(), item.is_object() ? where + ".command" : where,
+                            "Expected a nonempty string");
+                    node.items.push_back(command);
+                    node.item_labels.push_back(std::move(label));
+                }
+            }
             for (std::size_t i = 0; i < node.items.size(); ++i) {
                 const auto where = path + ".items[" + std::to_string(i) + "]";
                 Require(IsLayoutCommand(node.items[i]), where, "Unknown command");
