@@ -3791,7 +3791,7 @@ O P1 de 10.125 já tem essa forma (é o primeiro consumidor de G2); o P2 é o pr
 | 3 | escrita do jogo, metade de texturas | G1 | pronto: T1 a T3, abaixo |
 | 4 | leitura do jogo e `GetFlushArea` | G1 | na fila de desenho (10.129) |
 | 5 | escrita do jogo, metade de buffers | G1 | na fila de desenho; mapa de estado em 10.128 |
-| 6 | os outros alcances da trás | G2 | sinal agrupado e `wait for idle` prontos: F1 e W1 (10.129); o resto na fila |
+| 6 | os outros alcances da trás | G2 | sinal agrupado, `wait for idle` e report com fence prontos: F1, W1 e Q1 (10.129); o resto na fila |
 | 7 | dispatch, blit e fence postados | G3 | blit e DMA de buffer prontos: B1 e B2 (10.129); o resto na fila |
 | 8 | metade de buffers do draw | G3 | não é espera entre threads: fica depois da desserialização (10.128) |
 | 9 | esperas da frente | G2 | pronto: N1 e N2 (10.129); N3 na fila |
@@ -4019,15 +4019,25 @@ Hoje (verificado): `Fermi2D::Blit` chama `RasterizerVulkan::AccelerateSurfaceCop
   - *Lacuna declarada:* não li o trecho de `QueryCacheRuntime::SyncValues` que monta o buffer de base; o codador para
     se o staging da render não servir de origem para `RecordQueryValueCopies`.
 
+- **Q1, o report `Payload` com fence roda na trás.** Hoje (verificado) `TryPayloadQueryOnEngine` (P1) recusa todo
+  report com `IsAFence`, e `RasterizerVulkan::Query` alcança a render. Com fence não atrasado, `CounterReportAt`
+  entrega a operação a `SignalFenceCoalesced`, que a roda na hora, na trás, sobre o streamer de `Payload`, que é da
+  trás. Depois de F1 esse caminho não toca nada da render. Depois: `DecidePayloadOnEngine` aceita `IsAFence` quando o
+  fence não é atrasado e `coalesced_signal_wait=none`, com as mesmas condições do P1 (nenhum report postado ou ativo
+  nas palavras, nenhuma marca de imagem, pool ou alvo) e o mesmo `StampWrite`.
+  - *Política:* `payload_query_on_engine` ganha o modo `fence` (`off` | `on` | `fence`). *Contador:* reports com
+    fence rodados na trás. *Mutantes:* aceitar com fence atrasado; aceitar com `coalesced_signal_wait=catchup`.
+  - *Depende de:* F1. *Arquivos:* `render_view.h`, `vk_rasterizer.cpp`, `policy_registry.h`, testes.
+
 #### A fila, na ordem, sem filtro de ganho
 
 | Ordem | O quê | O que falta eu ler para fechar |
 | --- | --- | --- |
-| 1 | consumidor 6: report `Payload` com fence rodando na trás sem alcance; as outras recusas do `wait for idle` | o ramo de fence de `CounterReportAt` |
+| 1 | consumidor 6: as outras recusas do `wait for idle` (`TransformFeedback`, `Uncertain`, `Budget`) e do `TryPostQuery` (orçamento de amostras) | os streamers de transform feedback e o orçamento de amostras |
 | 2 | consumidor 7: fence de verdade postado. A render passa a ser quem enfileira o fence; o estado do `FenceManager` hoje tem um produtor só (a trás) | como separar o que a trás anexa (`uncommitted_operations`, a marca de agrupado) do que a render enfileira |
 | 3 | consumidor 7: dispatch postado; a metade de buffers do upload inline em página escrita pela GPU, no molde do B2 | a metade de imagens de `ComputePipeline::Configure` |
 | 4 | consumidor 4: leitura só com armadilha em página com dono de GPU | `RasterizerMarkRegionCached` e onde uma imagem vira escrita pela GPU |
 | 5 | consumidor 5: metade de buffers da escrita sem a trava | `word_manager.h` inteiro; o censo P3 ajuda, não segura |
 | 6 | consumidor 9, N3 | a conferência na trás da referência |
 
-**Estado:** `em desenho`. N1, N2, B1, B2, F1 e W1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
+**Estado:** `em desenho`. N1, N2, B1, B2, F1, W1 e Q1 vão à caixa do codador com T1 e T2; os commits de padrão esperam o `verify`.
